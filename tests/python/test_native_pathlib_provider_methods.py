@@ -15,11 +15,15 @@ import sys
 _SOURCE = """
 import os
 import sys
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 
 
 def main():
     base = Path(sys.argv[1])
+    for raw in ("", ".", "a/./b//", "a/../b", "//host/a", "///root", "a\\\\b"):
+        logical = PurePosixPath(raw)
+        print(str(logical), logical.parts, logical.is_absolute(), str(logical.parent))
+        print(str(logical / "child"), logical.as_posix(), logical.name)
     print(Path("a/b") == Path("a//b"), Path("a/./b") == Path("a/b"), Path("a") == Path("b"))
     print(Path("a/b") != Path("a/c"), Path("a") == "a")
     print(len({Path("x/y"), Path("x//y"), Path("x/z")}))

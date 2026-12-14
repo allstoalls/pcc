@@ -143,3 +143,71 @@ def test_bindings_after_the_if_are_the_union_of_both_arms():
     )
     assert _read_types(source, "x") == ["IntType"]
     assert _read_types(source, "y") == ["IntType"]
+
+
+@pytest.mark.parametrize("branch", [
+    "if flag:\n        rows = []",
+    "if flag:\n        if nested:\n            rows = []",
+    "while flag:\n        rows = []\n        break",
+    "try:\n        check()\n    except ValueError:\n        rows = []",
+])
+def test_iteration_after_a_mixed_layout_join_uses_the_object_protocol(branch):
+    source = (
+        "def f(flag, nested, check):\n    rows = (1, 2)\n    " + branch
+        + "\n    for row in rows:\n        print(row)\n"
+    )
+    function = infer_module(parse_and_lift(source, "<join>", "join")).body[0]
+    assert isinstance(function.body[-1].iter.ty, A.DynType)
+
+
+def test_same_layout_exits_need_only_linear_comparisons(monkeypatch):
+    from pcc.frontends.python import type_infer as inference
+
+    count = 0
+    original = inference._typeconf_join_type
+
+    def counted(left, right):
+        nonlocal count
+        count += 1
+        return original(left, right)
+
+    monkeypatch.setattr(inference, "_typeconf_join_type", counted)
+    for size in (16, 64, 256):
+        count = 0
+        candidates = [A.ListType("list", A.DynType("dyn")) for _ in range(size)]
+        assert inference._typeconf_loop_join_kind(candidates) == inference._LOOP_JOIN_NONE
+        assert count <= size
+        candidates.append(A.TupleType("tuple", ()))
+        assert inference._typeconf_loop_join_kind(candidates) == inference._LOOP_JOIN_READ_DYN
+        candidates.append(A.FloatType("float"))
+        assert inference._typeconf_loop_join_kind(candidates) == inference._LOOP_JOIN_OBJECT_SLOT
+
+
+def test_optional_rebinding_preserves_tuple_fields(tmp_path, python_program_compiler, pcc_runtime_archive):
+    import subprocess
+    import sys
+
+    source = tmp_path / "read_fields.py"
+    source.write_text('''def read_fields(select, nested):
+    fields = {}
+    fields["a"] = {"name": "a"}
+    fields["b"] = {"name": "b"}
+    fields = tuple(fields.values())
+    if select:
+        if nested:
+            fields = []
+            fields.append({"name": "z"})
+    names = []
+    for field in fields:
+        names.append(field.get("name"))
+    print(names)
+read_fields(False, False)
+read_fields(True, False)
+read_fields(True, True)
+''', encoding="utf-8")
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, timeout=30, check=True)
+    binary = tmp_path / "fields"
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    native = subprocess.run([str(binary)], capture_output=True, timeout=30)
+    assert native.returncode == 0, native.stderr
+    assert native.stdout == reference.stdout

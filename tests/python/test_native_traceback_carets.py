@@ -94,6 +94,47 @@ def test_frame_display_matches_cpython_formatter_on_sample(tmp_path):
     assert mismatches == []
 
 
+@pytest.mark.parametrize("size", [8, 32, 128])
+def test_simple_attribute_spans_need_no_parser(monkeypatch, size):
+    from pcc.frontends.python.codegen import exception_lowering as lowering
+
+    def unexpected(*args):
+        pytest.fail("plain attribute source was reparsed")
+
+    monkeypatch.setattr(lowering, "_tb_parse_body", unexpected)
+    lines = ["    answer = self.field" + str(i) for i in range(size)]
+    for line, source in enumerate(lines, 1):
+        text, carets = traceback_frame_display(lines, line, 13, line, len(source))
+        assert text == source.strip()
+        assert carets == 9 | ((len(source) - 13) << 32)
+
+
+@pytest.mark.parametrize("line", [
+    "return f(a)", "return obj.f(a)", "name = f(a)", "name: int = f(a)",
+    "return (f(a))", "return f(a) + d[a]", "return f(a) ** 2",
+    "return f(a) << 1", "return f(a) @ b", "return f(a) // 2",
+    "return f(a) if a else obj.field", "return obj.π + f(a)",
+    "value = f(a)  # comment", "return λ(变量)", "return f(a)[1:3]",
+])
+def test_call_and_operator_carets_match_cpython(tmp_path, line):
+    path = tmp_path / "statement.py"
+    path.write_text("def example(a):\n    " + line + "\n", encoding="utf-8")
+    total, mismatches = _display_mismatches(path)
+    assert total > 1
+    assert mismatches == []
+
+
+def test_traceback_display_preserves_unpacked_long_runs():
+    prefix = "result = "
+    for width in (65535, 65536):
+        source = prefix + "x" * width
+        display = traceback_frame_display([source], 1, len(prefix), 1, len(source))
+        if width == 65535:
+            assert display == (source, len(prefix) | (width << 32))
+        else:
+            assert display == (source + "\n" + " " * len(prefix) + "^" * width, 0)
+
+
 @pytest.mark.parametrize("module", ["datetime", "asyncio", "fractions"])
 def test_frame_display_matches_cpython_formatter_on_stdlib_port(module):
     total, mismatches = _display_mismatches(

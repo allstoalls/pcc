@@ -640,6 +640,14 @@ class OwnershipLoweringMixin:
             if hint is not None:
                 property_owner = self._resolve_property_mro(hint, expr.name)
                 if property_owner is not None:
+                    # A live descriptor read takes a new object from the
+                    # result slot even if the original getter returned a scalar.
+                    if isinstance(expr.ty, DynType):
+                        receiver = self.class_lowering.classes.get(hint)
+                        if receiver is not None and self.class_lowering.uses_live_class_attribute(
+                            receiver, expr.name, expr.ty,
+                        ):
+                            return True
                     getter_def = self.class_lowering._find_method_def(
                         property_owner.name,
                         expr.name,

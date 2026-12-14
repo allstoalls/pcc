@@ -124,6 +124,7 @@ from pcc.frontends.python.py_ast import (
     ListType,
     MemoryViewType,
     Module as AstModule,
+    module_assigned_attribute_names,
     Name,
     NoneLit,
     NoneType,
@@ -367,6 +368,42 @@ def _classgen_effective_field_names(info) -> tuple:
 _EXTERN_CLASS_DECL_PLAN_CACHE = {}
 
 
+def _classgen_extern_args(mdesc, span):
+    from pcc.frontends.python.py_ast import Arg as _Arg
+
+    call_sig = mdesc.get("call_sig")
+    synth_args = []
+    if call_sig is not None:
+        for arg in call_sig:
+            synth_args.append(
+                _Arg(
+                    name=arg["name"],
+                    annotation=decode_type(arg.get("annotation")),
+                    default=_classgen_extern_default_expr(arg, span),
+                    kind=arg.get("kind", "pos"),
+                    has_default=bool(
+                        arg.get("default_factory")
+                        or arg.get(
+                            "has_default",
+                            arg.get("default") is not None,
+                        )
+                    ),
+                )
+            )
+    else:
+        for i, ty in enumerate(mdesc["param_types"]):
+            synth_args.append(
+                _Arg(
+                    name=f"arg{i}" if i > 0 else "self",
+                    annotation=decode_type(ty),
+                    default=None,
+                    kind="pos",
+                    has_default=False,
+                )
+            )
+    return tuple(synth_args)
+
+
 def _extern_class_decl_plan(
     owning_module: str,
     class_name: str,
@@ -385,7 +422,7 @@ def _extern_class_decl_plan(
     if cached is not None:
         return cached
 
-    from pcc.frontends.python.py_ast import FuncDef as _FuncDef, Arg as _Arg, SourceSpan as _Span
+    from pcc.frontends.python.py_ast import FuncDef as _FuncDef, SourceSpan as _Span
 
     span = _Span(
         file="<extern>",
@@ -397,42 +434,18 @@ def _extern_class_decl_plan(
     synth_defs = {}
     method_plans = []
     for mdesc in methods:
-        call_sig = mdesc.get("call_sig")
-        synth_args = []
-        if call_sig is not None:
-            for arg in call_sig:
-                synth_args.append(
-                    _Arg(
-                        name=arg["name"],
-                        annotation=decode_type(arg.get("annotation")),
-                        default=_classgen_extern_default_expr(arg, span),
-                        kind=arg.get("kind", "pos"),
-                        has_default=bool(
-                            arg.get("default_factory")
-                            or arg.get(
-                                "has_default",
-                                arg.get("default") is not None,
-                            )
-                        ),
-                    )
-                )
-        else:
-            for i, ty in enumerate(mdesc["param_types"]):
-                synth_args.append(
-                    _Arg(
-                        name=f"arg{i}" if i > 0 else "self",
-                        annotation=decode_type(ty),
-                        default=None,
-                        kind="pos",
-                        has_default=False,
-                    )
-                )
+        synth_args = _classgen_extern_args(mdesc, span)
+        dataclass_args = None
+        if mdesc.get("dataclass_init", False):
+            dataclass_args = synth_args
+        elif "dataclass_fields" in mdesc:
+            dataclass_args = _classgen_extern_args(mdesc["dataclass_fields"], span)
         mname = mdesc["name"]
         return_ty = decode_type(mdesc["return_ty"])
         synth_defs[mname] = _FuncDef(
             span=span,
             name=mname,
-            args=tuple(synth_args),
+            args=synth_args,
             return_ty=return_ty,
             body=(),
             decorators=(),
@@ -462,6 +475,7 @@ def _extern_class_decl_plan(
                 or f"user_{owning_module.replace('.', '_').replace('-', '_')}_{class_name}_{mname}",
                 returns_none,
                 bool(mdesc.get("may_park", False)),
+                dataclass_args,
             )
         )
     cached = (
@@ -716,16 +730,15 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
     not prove indices in that returned class. Imported and inherited classes
     carry the same uncertainty through the existing closed-world exports.
     """
-    pending = [info]
-    seen = []
+    # A leaf never needs traversal scratch. Export and metaclass facts
+    # remain live across calls, including registrations of later bases.
+    pending = None
+    seen = None
+    current = info
     native_table = classgen.parent._native_module_exports
     module_name = classgen.parent.ast_module.name
     metaclass_names = getattr(classgen, "_metaclass_declarations", None)
-    while pending:
-        current = pending.pop()
-        if current is None or current in seen:
-            continue
-        seen.append(current)
+    while current is not None:
         if current.metaclass_name is not None:
             return True
         owner = current.owning_module or module_name
@@ -747,7 +760,18 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
                                 return True
         for base in current.bases_ast:
             if _is_ast_node(base, Name):
-                pending.append(classgen.classes.get(base.ident))
+                parent = classgen.classes.get(base.ident)
+                if parent is not None:
+                    if pending is None:
+                        pending = []
+                        seen = {id(info)}
+                    # Aliases can register the same class under several names.
+                    # Visit each object at most once, even in a wide diamond.
+                    key = id(parent)
+                    if key not in seen:
+                        seen.add(key)
+                        pending.append(parent)
+        current = pending.pop() if pending else None
     return False
 
 
@@ -3726,30 +3750,18 @@ class ClassLowering:
         if _class_has_valueclass_decorator(cd):
             options["frozen"] = True
 
-        # Inherited @dataclass fields: walk each base that's itself an
-        # expanded @dataclass in this module and prepend its fields
-        # (fields declared on the base come FIRST in the synthetic
-        # __init__, matching CPython's dataclass inheritance MRO).
-        inherited_fields: list[tuple[str, Optional[Type], Optional[Expr]]] = []
+        # Override by name without moving the first declaration. Imported
+        # bases carry the same generated field signature as local bases.
+        fields = {}
         for base_expr in reversed(cd.bases):
             if not _is_ast_node(base_expr, Name):
                 continue
             base_info = self.classes.get(base_expr.ident)
             if base_info is None:
                 continue
-            base_init = self._find_method_def(base_info.name, "__init__")
             base_args = base_info.dataclass_init_args
-            if base_args is None and base_init is None:
-                continue
-            if base_args is None and base_info.expanded_cd is None and not any(
-                _is_ast_node(arg.default, Call)
-                and _is_ast_node(arg.default.func, Name)
-                and arg.default.func.ident == _DATACLASS_FACTORY_DEFAULT_SENTINEL
-                for arg in base_init.args
-            ):
-                continue
             if base_args is None:
-                base_args = base_init.args
+                continue
             for default_index, a in enumerate(base_args):
                 if a.name in ("", "self"):
                     continue
@@ -3778,18 +3790,8 @@ class ClassLowering:
                         Name(span, DynType("dyn"), "__pcc_dataclass_inherited_default__"),
                         (Name(cd.span, DynType("dyn"), base_expr.ident), IntLit(span, IntType("int"), default_index)), (),
                     )
-                inherited = (a.name, _classgen_annotation_or_none(a), default)
-                for index, previous in enumerate(inherited_fields):
-                    if previous[0] == a.name:
-                        inherited_fields[index] = inherited
-                        break
-                else:
-                    inherited_fields.append(inherited)
+                fields[a.name] = (_classgen_annotation_or_none(a), default)
 
-        # Collect ``name: annotation [= default]`` class-body entries.
-        fields: list[tuple[str, Optional[Type], Optional[Expr]]] = list(
-            inherited_fields
-        )
         remaining_body: list = []
         for stmt in cd.body:
             ann = _classgen_annotation_or_none(stmt)
@@ -3831,27 +3833,9 @@ class ClassLowering:
                     default = Name(default.span, ann or DynType("dyn"), name)
                 # Required fields have no initializer; explicit None remains
                 # a real default in the generated constructor signature.
-                for index, previous in enumerate(fields):
-                    if previous[0] == name:
-                        fields[index] = (name, ann, default)
-                        break
-                else:
-                    fields.append((name, ann, default))
+                fields[name] = (ann, default)
                 continue
             remaining_body.append(stmt)
-
-        if not fields:
-            # Decorator present but no fields — still a valid class,
-            # just strip the decorator and return.
-            return ClassDef(
-                span=cd.span,
-                name=cd.name,
-                bases=cd.bases,
-                keywords=cd.keywords,
-                decorators=(),
-                body=tuple(cd.body) + self._dataclass_match_args(cd, options, remaining_body, []),
-                source_name=cd.source_name,
-            )
 
         # Build synthetic __init__(self, <fields>): self.<f> = <f>.
         span = cd.span
@@ -3866,7 +3850,8 @@ class ClassLowering:
         ]
         init_stmts: list = []
         field_names: list[str] = []
-        for fname, ann, default in fields:
+        for fname, field in fields.items():
+            ann, default = field
             field_names.append(fname)
             init_args.append(
                 Arg(
@@ -4905,6 +4890,15 @@ class ClassLowering:
         sanitised_mod = module_symbol_suffix(owning_module)
         g_name = f".class.{sanitised_mod}.{identifier_symbol(class_name)}"
         qualified = f"{owning_module}.{class_name}"
+        existing = self.classes.get(local)
+        # Recursive edges use the canonical name. A populated base list
+        # means this branch has already been declared, including its parents.
+        # A forward declaration with missing bases still needs the walk.
+        if (
+            local == qualified and existing is not None
+            and existing.global_var.name == g_name and existing.bases_ast
+        ):
+            return existing
 
         # Extern declarations can be created before type-driven registration
         # reaches ``_ensure_class_type_registered``.  Recover the base graph
@@ -4970,7 +4964,6 @@ class ClassLowering:
                             )
                         extern_bases_ast = tuple(base_nodes)
 
-        existing = self.classes.get(local)
         if existing is not None and existing.global_var.name == g_name:
             # Already declared correctly — return existing.
             if not existing.bases_ast and extern_bases_ast:
@@ -5146,6 +5139,7 @@ class ClassLowering:
             info.methods[mname] = fn
             info.method_refs[mname] = ir.Value(fn.type, "@" + sym)
             if mname == "__init__":
+                info.dataclass_init_args = method_plan[8]
                 info.init_fn = fn
                 info.init_param_types = list(param_types)
                 info.init_returns_void = _classgen_ir_type_is_void(ret_ir)
@@ -9207,49 +9201,71 @@ class ClassLowering:
         if _classgen_has_dynamic_field_layout(self, info):
             return None
         name = self.private_field_key(name)
-        field_names = _classgen_effective_field_names(info)
-        i = 0
-        while i < len(field_names):
-            if _classgen_str_eq(field_names[i], name):
-                return i
-            i += 1
-        # Phase 3: also check direct bases for inherited field slots.
-        for b in info.bases_ast:
-            if _is_ast_node(b, Name):
-                # Try local module first.
-                base_info = self.classes.get(b.ident)
-                if base_info is not None:
-                    idx = self.declared_field_index(base_info, name)
-                    if idx is not None:
-                        return idx
-
-                # Cross-module lookup: check the native exports registry.
-                # Use the module name from the ClassInfo if it's an extern class.
-                native_table = (
-                    getattr(self.parent, "_native_module_exports", None) or {}
-                )
-                owning_mod = getattr(info, "owning_module", None)
-                if owning_mod is not None:
-                    rem_info = native_table.get(owning_mod, {}).get(b.ident)
-                    if isinstance(rem_info, dict) and rem_info.get("kind") == "class":
-                        f_names = rem_info.get("field_names", ())
-                        if name in f_names:
-                            return f_names.index(name)
-        return None
+        # The layout check above already covers every reachable local
+        # base. Search a shared base once, keeping the existing depth-first
+        # order and trying each export immediately after its local subtree.
+        current = info
+        pending = None
+        visited = None
+        while True:
+            field_names = _classgen_effective_field_names(current)
+            i = 0
+            while i < len(field_names):
+                if _classgen_str_eq(field_names[i], name):
+                    return i
+                i += 1
+            if current.bases_ast:
+                if pending is None:
+                    pending = []
+                    visited = {id(info)}
+                owner = current.owning_module
+                exports = None
+                if owner is not None and self.parent._native_module_exports:
+                    exports = self.parent._native_module_exports.get(owner)
+                pos = len(current.bases_ast)
+                while pos:
+                    pos -= 1
+                    base = current.bases_ast[pos]
+                    if _is_ast_node(base, Name):
+                        if exports:
+                            pending.append((None, exports.get(base.ident)))
+                        parent = self.classes.get(base.ident)
+                        if parent is not None:
+                            pending.append((parent, None))
+            while pending:
+                current, export = pending.pop()
+                if current is None:
+                    if isinstance(export, dict) and export.get("kind") == "class":
+                        fields = export.get("field_names", ())
+                        if name in fields:
+                            return fields.index(name)
+                else:
+                    key = id(current)
+                    if key not in visited:
+                        visited.add(key)
+                        break
+            else:
+                return None
 
     def _derives_from(self, info: ClassInfo, base_name: str) -> bool:
-        """True if ``base_name`` is a transitive base of ``info``.
-
-        Mirrors :meth:`lookup_class_attr`'s base walk. Python forbids
-        inheritance cycles, so no visited-set is needed.
-        """
-        for b in info.bases_ast:
-            if _is_ast_node(b, Name):
-                if b.ident == base_name:
+        """Visit each reachable class once even for shared base subgraphs."""
+        if not info.bases_ast:
+            return False
+        pending = [info]
+        seen = {id(info)}
+        while pending:
+            current = pending.pop()
+            for base in current.bases_ast:
+                if not _is_ast_node(base, Name):
+                    continue
+                if base.ident == base_name:
                     return True
-                base_info = self.classes.get(b.ident)
-                if base_info is not None and self._derives_from(base_info, base_name):
-                    return True
+                parent = self.classes.get(base.ident)
+                if parent is not None and parent.bases_ast:
+                    key = id(parent)
+                    if key not in seen:
+                        seen.add(key)
+                        pending.append(parent)
         return False
 
     def class_attr_overridden_by_subclass(
@@ -9388,7 +9404,7 @@ class ClassLowering:
         name or another module's assignment is not seen.
         """
         if self._assigned_attribute_names is None:
-            self._assigned_attribute_names = _module_assigned_attribute_names(
+            self._assigned_attribute_names = module_assigned_attribute_names(
                 self.parent.ast_module
             )
         return method_name in self._assigned_attribute_names
@@ -9407,15 +9423,32 @@ class ClassLowering:
         self,
         info: ClassInfo,
         name: str,
+        visited=None,
     ) -> Optional[tuple[ir.GlobalVariable, Type]]:
         name = self.mangle_private_attr_name(info, name)
         if name in info.class_attrs:
             return info.class_attrs[name]
+        dict_member = name in self._DICT_SUBCLASS_RUNTIME_METHODS
+        container_member = (name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["list"]
+                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["set"])
         for b in info.bases_ast:
             if _is_ast_node(b, Name):
                 base_info = self.classes.get(b.ident)
                 if base_info is not None:
-                    found = self.lookup_class_attr(base_info, name)
+                    # Imported leaves may still inherit runtime members via
+                    # exports. Other names require a declaration or a base.
+                    if (not dict_member and not container_member
+                            and not base_info.class_attrs and not base_info.bases_ast):
+                        continue
+                    # Keep visits local to this lookup. Two branches may
+                    # reach the same class with different private spellings.
+                    if visited is None:
+                        visited = set()
+                    key = (id(base_info), name)
+                    if key in visited:
+                        continue
+                    visited.add(key)
+                    found = self.lookup_class_attr(base_info, name, visited)
                     if found is not None:
                         return found
         # Dict-subclass inherited methods (collections.Counter.get, ...) are
@@ -9429,15 +9462,14 @@ class ClassLowering:
         # py_cpy_* dispatch, which is a compile error under
         # ``--python-libpython=off``. emit_class_attr_load below checks the
         # None global and refuses to emit a static load for this sentinel.
-        if name in self._DICT_SUBCLASS_RUNTIME_METHODS and self._class_subclasses_dict(
-            info
-        ):
+        if dict_member and self._class_subclasses_dict(info):
             return (None, DynType(name="dyn"))
         # list's and set's members likewise come from the runtime, through the
         # builtin's MRO entry (py_class_mark_builtin_container_subclass).
-        container = self._class_builtin_container_base(info)
-        if container is not None and name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS[container]:
-            return (None, DynType(name="dyn"))
+        if container_member:
+            container = self._class_builtin_container_base(info)
+            if container is not None and name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS[container]:
+                return (None, DynType(name="dyn"))
         return None
 
     def emit_class_attr_load(
@@ -9526,8 +9558,8 @@ class ClassLowering:
         """
         builder = self.parent.builder
         runtime = self.parent.runtime
-        idx = self.lookup_field_index(info, attr_name)
-        if idx is not None:
+        idx = self.declared_field_index(info, attr_name)
+        if idx is not None and self.field_slot_is_stable(info, self.private_field_key(attr_name), idx):
             result = builder.call(
                 runtime["py_instance_get_field"],
                 [self_val, ir.Constant(_I32, idx)],
@@ -9543,8 +9575,7 @@ class ClassLowering:
         # load when no subclass redeclares the attribute; otherwise fall
         # through to the runtime MRO lookup. An instance field without a
         # fixed slot shadows any class attribute of that name: read it by name.
-        if (self.declared_field_index(info, attr_name) is None
-                and not self.class_attr_overridden_by_subclass(info, attr_name)):
+        if idx is None and not self.class_attr_overridden_by_subclass(info, attr_name):
             class_attr = self.emit_class_attr_load(info, attr_name)
             if class_attr is not None:
                 return class_attr
@@ -9770,19 +9801,24 @@ class ClassLowering:
         materializes Name stubs from the export's ``base_names``), so fall
         back to the exports registry keyed by ``owning_module`` — mirrors the
         cross-module lookup in :meth:`lookup_field_index`."""
-        names: list[str] = []
-        for base_expr in getattr(info, "bases_ast", ()) or ():
-            name = getattr(base_expr, "ident", None)
-            if name is not None:
-                names.append(name)
-        if names:
-            return tuple(names)
+        bases = getattr(info, "bases_ast", None)
+        if bases:
+            names: list[str] = []
+            for base_expr in bases:
+                name = getattr(base_expr, "ident", None)
+                if name is not None:
+                    names.append(name)
+            if names:
+                return tuple(names)
         owning_mod = getattr(info, "owning_module", None)
         if owning_mod is None:
             return ()
-        native_table = getattr(self.parent, "_native_module_exports", None) or {}
+        native_table = getattr(self.parent, "_native_module_exports", None)
+        exports = native_table.get(owning_mod) if native_table else None
+        if not exports:
+            return ()
         export_name = getattr(info, "export_class_name", None) or info.name
-        rem_info = native_table.get(owning_mod, {}).get(export_name)
+        rem_info = exports.get(export_name)
         if isinstance(rem_info, dict) and rem_info.get("kind") == "class":
             return tuple(rem_info.get("base_names", ()))
         return ()
@@ -9825,12 +9861,17 @@ class ClassLowering:
         """Every base-class name reachable from ``info``: local classes through
         their declared bases, other modules' classes through the exports
         registry's ``base_names``."""
+        bases = self._class_declared_base_names(info)
+        if not bases:
+            return []
         names: list[str] = []
         visited: set[str] = set()
-        queue: list[str] = list(self._class_declared_base_names(info))
-        native_table = getattr(self.parent, "_native_module_exports", None) or {}
-        while queue:
-            name = queue.pop(0)
+        queue: list[str] = list(bases)
+        native_table = getattr(self.parent, "_native_module_exports", None)
+        cursor = 0
+        while cursor < len(queue):
+            name = queue[cursor]
+            cursor += 1
             if name in visited:
                 continue
             visited.add(name)
@@ -9842,6 +9883,8 @@ class ClassLowering:
                 continue
             # Base class not registered locally: consult the cross-module
             # exports registry directly (first module exporting that name).
+            if not native_table:
+                continue
             for mod_exports in native_table.values():
                 rem_info = mod_exports.get(name)
                 if isinstance(rem_info, dict) and rem_info.get("kind") == "class":
@@ -10460,54 +10503,6 @@ def _classgen_annotation_or_none(node):
         return node.annotation
     except AttributeError:
         return None
-
-
-def _note_assigned_attribute_target(target, names: dict) -> None:
-    if _is_ast_node(target, Attr):
-        names[target.name] = True
-    elif _is_ast_node(target, (TupleExpr, ListExpr)):
-        for element in target.elems:
-            _note_assigned_attribute_target(element, names)
-
-
-def _module_assigned_attribute_names(module) -> dict:
-    """Attribute names any statement of ``module`` assigns or deletes."""
-    names: dict = {}
-    pending = list(module.body)
-    while pending:
-        statement = pending.pop()
-        if _is_ast_node(statement, (Assign, Delete)):
-            for target in statement.targets:
-                _note_assigned_attribute_target(target, names)
-        elif _is_ast_node(statement, AugAssign):
-            _note_assigned_attribute_target(statement.target, names)
-        elif _is_ast_node(statement, ExprStmt):
-            call = statement.expr
-            if (_is_ast_node(call, Call) and _is_ast_node(call.func, Name)
-                    and call.func.ident in ("setattr", "delattr")
-                    and len(call.args) >= 2 and _is_ast_node(call.args[1], StrLit)):
-                names[call.args[1].value] = True
-        elif _is_ast_node(statement, For):
-            _note_assigned_attribute_target(statement.target, names)
-            pending.extend(statement.body)
-            pending.extend(statement.else_body)
-        elif _is_ast_node(statement, (If, While)):
-            pending.extend(statement.body)
-            pending.extend(statement.else_body)
-        elif _is_ast_node(statement, With):
-            for item in statement.items:
-                if item[1] is not None:
-                    _note_assigned_attribute_target(item[1], names)
-            pending.extend(statement.body)
-        elif _is_ast_node(statement, Try):
-            pending.extend(statement.body)
-            for handler in statement.handlers:
-                pending.extend(handler.body)
-            pending.extend(statement.else_body)
-            pending.extend(statement.finally_body)
-        elif _is_ast_node(statement, (FuncDef, ClassDef)):
-            pending.extend(statement.body)
-    return names
 
 
 def _is_ast_node(node, expected_types) -> bool:

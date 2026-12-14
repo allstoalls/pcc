@@ -641,6 +641,14 @@ FOR_ELEMENT = "for.element"
 IRREFUTABLE_PATTERNS = frozenset({"tuple", "reference", "binding", "wildcard", "unit"})
 
 
+def _append_metadata(records, item):
+    """Allocate a module buffer only on its first record."""
+    if isinstance(records, tuple):
+        records = list(records)
+    records.append(item)
+    return records
+
+
 class Parser:
     # Built-in derives and core's macros (env!, option_env!, matches!) come
     # from core; lang-item context inspection (a crate defining core items
@@ -685,11 +693,11 @@ class Parser:
         if source_path is not None:
             self.tokens = [replace(token, source_path=source_path) for token in self.tokens]
         self.crate_documentation: tuple[Documentation, ...] = ()
-        self.crate_lint_attributes: tuple = ()
-        self.crate_cfg_attributes: tuple = ()
-        self.crate_cfg_syntax: tuple = ()
-        self.item_cfg_syntax: tuple = ()
-        self.conditional_items: tuple = ()
+        self.crate_lint_attributes: tuple | list = ()
+        self.crate_cfg_attributes: tuple | list = ()
+        self.crate_cfg_syntax: tuple | list = ()
+        self.item_cfg_syntax: tuple | list = ()
+        self.conditional_items: tuple | list = ()
         self._rustc_check = rustc_check
         self.crate_stability = None
         self.attribute_requirements = []
@@ -1384,6 +1392,23 @@ class Parser:
         self.crate_aliases.append(CrateSelfAlias(item.alias, item.public, item.documentation))
 
     def parse(self, *, _module=False, _inline=False) -> list[Function]:
+        # Each module owns its buffers. Publish immutable metadata once,
+        # including partial syntax when a later item raises a diagnostic.
+        try:
+            return self._parse_items(_module, _inline)
+        finally:
+            if self.crate_lint_attributes:
+                self.crate_lint_attributes = tuple(self.crate_lint_attributes)
+            if self.crate_cfg_syntax:
+                self.crate_cfg_syntax = tuple(self.crate_cfg_syntax)
+            if self.crate_cfg_attributes:
+                self.crate_cfg_attributes = tuple(self.crate_cfg_attributes)
+            if self.item_cfg_syntax:
+                self.item_cfg_syntax = tuple(self.item_cfg_syntax)
+            if self.conditional_items:
+                self.conditional_items = tuple(self.conditional_items)
+
+    def _parse_items(self, _module, _inline) -> list[Function]:
         functions: list[Function] = []
         first_expansion = len(self.macro_expansions)
         crate_docs = []
@@ -1398,7 +1423,7 @@ class Parser:
             if attribute.text in {'allow', 'warn', 'deny', 'forbid'}:
                 from .attribute_metadata import crate_lint_attribute
                 lint = crate_lint_attribute(self, attribute, start)
-                self.crate_lint_attributes += (lint,)
+                self.crate_lint_attributes = _append_metadata(self.crate_lint_attributes, lint)
                 self.crate_documentation = tuple(crate_docs)
                 if lint.builtin_lints:
                     self.require_checked_crate_lint(lint)
@@ -1406,11 +1431,11 @@ class Parser:
             if attribute.text == 'cfg_attr':
                 from .configuration import crate_cfg_attribute, apply_crate_cfg
                 syntax = crate_cfg_attribute(self, attribute, start)
-                self.crate_cfg_syntax += (syntax,)
+                self.crate_cfg_syntax = _append_metadata(self.crate_cfg_syntax, syntax)
                 self.crate_documentation = tuple(crate_docs)
                 context = self.cfg_configuration(attribute, 'cfg_attr')
                 self.crate_policy, configured = apply_crate_cfg(syntax, context, self.crate_policy)
-                self.crate_cfg_attributes += (configured,)
+                self.crate_cfg_attributes = _append_metadata(self.crate_cfg_attributes, configured)
                 continue
             if attribute.text == "stable":
                 from .attribute_metadata import stable_metadata
@@ -1475,7 +1500,7 @@ class Parser:
                     if attribute.text == 'cfg':
                         from .configuration import item_cfg_attribute, ConfiguredItemAttribute
                         syntax = item_cfg_attribute(self, attribute, attribute_start)
-                        self.item_cfg_syntax += (syntax,)
+                        self.item_cfg_syntax = _append_metadata(self.item_cfg_syntax, syntax)
                         context = self.cfg_configuration(attribute, 'cfg')
                         cfg_attributes.append(ConfiguredItemAttribute(syntax, context, context.predicate(syntax.predicate)))
                         continue
@@ -1754,7 +1779,7 @@ class Parser:
                             from .configuration import ConfiguredItem
                             configured = ConfiguredItem(tuple(cfg_attributes), item,
                                                         tuple(self.tokens[item_start:self.pos]), item.source_span)
-                            self.conditional_items += (configured,)
+                            self.conditional_items = _append_metadata(self.conditional_items, configured)
                             if not configured.enabled:
                                 del self.visibility_restrictions[cfg_snapshot[-1]:]
                                 continue
@@ -1832,7 +1857,7 @@ class Parser:
             self.expect('[')
             token = self.take()
             syntax = item_cfg_attribute(self, token, start)
-            self.item_cfg_syntax += (syntax,)
+            self.item_cfg_syntax = _append_metadata(self.item_cfg_syntax, syntax)
             context = self.cfg_configuration(token, 'cfg')
             cfg.append(ConfiguredItemAttribute(syntax, context, context.predicate(syntax.predicate)))
 
@@ -1935,8 +1960,10 @@ class Parser:
             self.take()
         first, last = self.tokens[start], self.tokens[self.pos - 1]
         end = last.source_end if last.source_end is not None else offset(self, last) + len(last.text)
-        self.conditional_items += (ConfiguredItem(attributes, (), tuple(self.tokens[start:self.pos]),
-                                                  (offset(self, first), end)),)
+        configured = ConfiguredItem(
+            attributes, (), tuple(self.tokens[start:self.pos]), (offset(self, first), end),
+        )
+        self.conditional_items = _append_metadata(self.conditional_items, configured)
 
     def item_snapshot(self, functions):
         return (len(functions),) + tuple(len(getattr(self, name)) for name in self._ITEM_COLLECTIONS)
@@ -1953,7 +1980,7 @@ class Parser:
         end = last.source_end if last.source_end is not None else offset(self, last) + len(last.text)
         configured = ConfiguredItem(attributes, tuple(item for group in declared for item in group),
                                     tuple(self.tokens[start:self.pos]), (offset(self, first), end))
-        self.conditional_items += (configured,)
+        self.conditional_items = _append_metadata(self.conditional_items, configured)
         if not configured.enabled:
             del functions[snapshot[0]:]
             for name, length in zip(self._ITEM_COLLECTIONS, snapshot[1:]):

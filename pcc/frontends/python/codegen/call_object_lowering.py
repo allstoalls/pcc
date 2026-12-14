@@ -3381,14 +3381,16 @@ class CallObjectLoweringMixin:
                 and lowering.uses_live_class_attribute(info, runtime_name)
                 and not self._instance_field_shadows_class_value(info, expr.name)):
             return None
-        if self._resolve_property_mro(hint, expr.name) is not None:
+        # An import alias can resolve a different declaration. For the
+        # ordinary spelling the presence test already includes the getter.
+        if hint != info.name and self._resolve_property_mro(hint, expr.name) is not None:
             return None
         if self._class_attr_descriptor_class(hint, expr.name) is not None:
             return None
         if self._class_has_property(info.name, expr.name):
             return None
-        if lowering.declared_field_index(info, expr.name) is None:
-            return None
+        # lookup_field_index already checks the declaration before proving
+        # that its position is stable across subclasses.
         return lowering.lookup_field_index(info, expr.name)
 
     def _emit_slot_call_attribute(self, expr, label):

@@ -784,11 +784,19 @@ class CParser(PLYParser):
         parts += [None] * (4 - len(parts))
         p[0] = tuple(part or [] for part in parts)
 
+    def _append_list_item(self, p, index):
+        """A left-recursive production owns its unpublished prefix."""
+        if len(p) == 2:
+            p[0] = [p[1]]
+        else:
+            p[1].append(p[index])
+            p[0] = p[1]
+
     def p_asm_qualifier_list(self, p):
         """ asm_qualifier_list  : asm_qualifier
                                 | asm_qualifier_list asm_qualifier
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[2]]
+        self._append_list_item(p, 2)
 
     def p_asm_qualifier(self, p):
         """ asm_qualifier   : VOLATILE
@@ -801,7 +809,7 @@ class CParser(PLYParser):
         """ asm_operands    : asm_operand
                             | asm_operands COMMA asm_operand
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[3]]
+        self._append_list_item(p, 3)
 
     def p_asm_operand(self, p):
         """ asm_operand : unified_string_literal LPAREN expression RPAREN
@@ -816,13 +824,13 @@ class CParser(PLYParser):
         """ asm_clobbers    : unified_string_literal
                             | asm_clobbers COMMA unified_string_literal
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[3]]
+        self._append_list_item(p, 3)
 
     def p_asm_labels(self, p):
         """ asm_labels  : ID
                         | asm_labels COMMA ID
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[3]]
+        self._append_list_item(p, 3)
 
     def p_asm_label(self, p):
         """ asm_label   : ASM LPAREN unified_string_literal RPAREN
@@ -981,7 +989,9 @@ class CParser(PLYParser):
         """ declaration_list    : declaration
                                 | declaration_list declaration
         """
-        p[0] = p[1] if len(p) == 2 else p[1] + p[2]
+        if len(p) > 2:
+            p[1].extend(p[2])
+        p[0] = p[1]
 
     def p_declaration_specifiers_1(self, p):
         """ declaration_specifiers  : type_qualifier declaration_specifiers_opt
@@ -1022,13 +1032,15 @@ class CParser(PLYParser):
         """ attribute_specifier_list    : attribute_specifier %prec ATTRIBUTE_LIST
                                         | attribute_specifier_list attribute_specifier %prec ATTRIBUTE_LIST
         """
-        p[0] = p[1] if len(p) == 2 else p[1] + p[2]
+        if len(p) > 2:
+            p[1].extend(p[2])
+        p[0] = p[1]
 
     def p_attribute_list(self, p):
         """ attribute_list  : attribute_opt
                             | attribute_list COMMA attribute_opt
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[3]]
+        self._append_list_item(p, 3)
 
     def p_attribute_1(self, p):
         """ attribute   : attribute_name
@@ -1105,7 +1117,7 @@ class CParser(PLYParser):
         """ init_declarator_list    : init_declarator
                                     | init_declarator_list COMMA init_declarator
         """
-        p[0] = p[1] + [p[3]] if len(p) == 4 else [p[1]]
+        self._append_list_item(p, 3)
 
     # If the code is declaring a variable that was declared a typedef in an
     # outer scope, yacc will think the name is part of declaration_specifiers,
@@ -1237,7 +1249,9 @@ class CParser(PLYParser):
         if len(p) == 2:
             p[0] = p[1] or []
         else:
-            p[0] = p[1] + (p[2] or [])
+            if p[2]:
+                p[1].extend(p[2])
+            p[0] = p[1]
 
     def p_struct_declaration_1(self, p):
         """ struct_declaration : specifier_qualifier_list struct_declarator_list_opt SEMI
@@ -1304,7 +1318,7 @@ class CParser(PLYParser):
         """ struct_declarator_list  : struct_declarator
                                     | struct_declarator_list COMMA struct_declarator
         """
-        p[0] = p[1] + [p[3]] if len(p) == 4 else [p[1]]
+        self._append_list_item(p, 3)
 
     # struct_declarator passes up a dict with the keys: decl (for
     # the underlying declarator) and bitsize (for the bitsize)
@@ -1579,7 +1593,7 @@ class CParser(PLYParser):
         """ type_qualifier_list : type_qualifier
                                 | type_qualifier_list type_qualifier
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[2]]
+        self._append_list_item(p, 2)
 
     def p_parameter_type_list(self, p):
         """ parameter_type_list : parameter_list
@@ -1742,7 +1756,7 @@ class CParser(PLYParser):
         """ designator_list : designator
                             | designator_list designator
         """
-        p[0] = [p[1]] if len(p) == 2 else p[1] + [p[2]]
+        self._append_list_item(p, 2)
 
     def p_designator(self, p):
         """ designator  : LBRACKET constant_expression RBRACKET
@@ -1911,7 +1925,9 @@ class CParser(PLYParser):
                             | block_item_list block_item
         """
         # Empty block items (plain ';') produce [None], so ignore them
-        p[0] = p[1] if (len(p) == 2 or p[2] == [None]) else p[1] + p[2]
+        if len(p) > 2 and p[2] != [None]:
+            p[1].extend(p[2])
+        p[0] = p[1]
 
     def p_compound_statement_1(self, p):
         """ compound_statement : brace_open block_item_list_opt brace_close """

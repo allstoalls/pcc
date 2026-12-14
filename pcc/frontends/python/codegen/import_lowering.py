@@ -922,7 +922,7 @@ class ImportLoweringMixin:
         )
         _emit_owned_import_roots(self, "py_compiled_module_import_by_name", (mod_ptr,))
 
-    def _emit_ir_scaffold_provider_init(self, import_module) -> None:
+    def _emit_ir_scaffold_provider_init(self, import_module, names) -> None:
         """Run the IR provider's top-level init for an elided scaffold import.
 
         In ON mode ``_filter_ir_scaffold_closure`` drops
@@ -949,7 +949,18 @@ class ImportLoweringMixin:
             return
         if provider not in getattr(self, "_sibling_module_inits", ()):
             return
-        self._emit_compiled_module_ensure_initialized(provider)
+        # A direct ir.X call can use a compile-time symbol, but passing
+        # the namespace to another function needs the actual module.
+        # Bind at the import statement so locals and later rebinding keep
+        # ordinary Python lifetime, scope and object identity.
+        bound = False
+        for name, alias in names:
+            if name == "ir" or (import_module == self._IR_RUNTIME_COMPAT_MODULE
+                                and name in ("ir_py", "ir_c", "ir_passes")):
+                self._emit_compiled_module_import(provider, alias or name)
+                bound = True
+        if not bound:
+            self._emit_compiled_module_ensure_initialized(provider)
 
     def _emit_native_extension_import_from(
         self,
@@ -1289,7 +1300,7 @@ class ImportLoweringMixin:
         raw_import_module = import_module
         if self._is_extern_scaffold_import_module(import_module):
             self._register_extern_scaffold_imports(stmt)
-            self._emit_ir_scaffold_provider_init(import_module)
+            self._emit_ir_scaffold_provider_init(import_module, stmt.names)
             if import_module == self._IR_RUNTIME_COMPAT_MODULE:
                 helpers = []
                 unprovided = []

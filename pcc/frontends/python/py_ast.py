@@ -494,3 +494,58 @@ class Module:
     name: str
     body: tuple[Stmt, ...]
     docstring: Optional[str] = None
+
+
+def _note_assigned_attribute_target(target, names: dict) -> None:
+    if isinstance(target, Attr):
+        names[target.name] = True
+    elif isinstance(target, (TupleExpr, ListExpr)):
+        for element in target.elems:
+            _note_assigned_attribute_target(element, names)
+
+
+def module_assigned_attribute_names(module, instance_stores=None) -> dict:
+    """Collect writes and deletes, including literal setattr/delattr calls.
+
+    Instance stores can shadow methods. Only the descriptor replacement
+    query supplies a set of known instance targets to exclude.
+    """
+    names: dict = {}
+    pending = list(module.body)
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, (Assign, Delete)):
+            for target in statement.targets:
+                if instance_stores and id(target) in instance_stores:
+                    continue
+                _note_assigned_attribute_target(target, names)
+        elif isinstance(statement, AugAssign):
+            if not instance_stores or id(statement.target) not in instance_stores:
+                _note_assigned_attribute_target(statement.target, names)
+        elif isinstance(statement, ExprStmt):
+            call = statement.expr
+            if (isinstance(call, Call) and isinstance(call.func, Name)
+                    and call.func.ident in ("setattr", "delattr")
+                    and len(call.args) >= 2 and isinstance(call.args[1], StrLit)):
+                names[call.args[1].value] = True
+        elif isinstance(statement, For):
+            _note_assigned_attribute_target(statement.target, names)
+            pending.extend(statement.body)
+            pending.extend(statement.else_body)
+        elif isinstance(statement, (If, While)):
+            pending.extend(statement.body)
+            pending.extend(statement.else_body)
+        elif isinstance(statement, With):
+            for item in statement.items:
+                if item[1] is not None:
+                    _note_assigned_attribute_target(item[1], names)
+            pending.extend(statement.body)
+        elif isinstance(statement, Try):
+            pending.extend(statement.body)
+            for handler in statement.handlers:
+                pending.extend(handler.body)
+            pending.extend(statement.else_body)
+            pending.extend(statement.finally_body)
+        elif isinstance(statement, (FuncDef, ClassDef)):
+            pending.extend(statement.body)
+    return names

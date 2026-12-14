@@ -40,6 +40,36 @@ def source(declarations, body=''):
     return prefix + 'func main(){' + body + '}'
 
 
+@pytest.mark.parametrize("size", [16, 64, 256])
+@pytest.mark.parametrize("signature", ["type I interface { F(%s) }", "func f[T func(%s)]() {}"])
+def test_unnamed_signature_lookahead_is_linear(monkeypatch, signature, size):
+    from pcc.frontends.go import syntax
+
+    class Tokens(list):
+        reads = 0
+
+        def __getitem__(self, index):
+            self.reads += 1
+            return super().__getitem__(index)
+
+    scan = syntax.scan
+    monkeypatch.setattr(syntax, "scan", lambda *args: Tokens(scan(*args)))
+    parser = syntax.GoParser()
+    parser.parse(source(signature % ",".join(["int"] * size)))
+    assert parser.tokens.reads < 40 * size + 150
+
+
+@pytest.mark.parametrize("signature", ["type I interface { F(%s) }", "func f[T func(%s)]() {}"])
+def test_unnamed_prefix_ends_before_nested_and_mixed_groups(signature):
+    from pcc.frontends.go.syntax import GoParser
+
+    parser = GoParser()
+    parser.parse(source(signature % "int, int, func(x, y int), int"))
+    parser.parse(source(signature % "x, y int, z [2]int"))
+    with pytest.raises(GoDiagnostic, match="mixed named and unnamed parameters"):
+        parser.parse(source(signature % "int, int, *int, x int"))
+
+
 def test_source_helper_preserves_complete_empty_declaration_runtime_original():
     original = source('', 'var i any;_=i')
     assert original == 'package main;func main(){var i any;_=i}'

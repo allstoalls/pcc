@@ -38,6 +38,48 @@ def _get_parser():
 _native = CParseDriver()
 
 
+@pytest.mark.parametrize("size", [16, 64, 256])
+def test_reductions_reuse_owned_prefixes_and_keep_source_order(monkeypatch, size):
+    from pcc.frontends.c.parse import c_parse_driver as driver
+
+    views = []
+    init = driver._PSlot.__init__
+
+    def observe(slot, symbols):
+        views.append(slot)
+        init(slot, symbols)
+
+    monkeypatch.setattr(driver._PSlot, "__init__", observe)
+    observed = {}
+
+    def watch(rule):
+        action = getattr(driver.CParserActions, rule)
+
+        def reduce(actions, p):
+            prefix = p[1]
+            action(actions, p)
+            if len(p) > 2:
+                assert p[0] is prefix
+                observed[rule] = observed.get(rule, 0) + 1
+
+        monkeypatch.setattr(driver.CParserActions, rule, reduce)
+
+    for rule in ("p_block_item_list", "p_init_declarator_list_1", "p_struct_declaration_list"):
+        watch(rule)
+    fields = "".join(f"int a{i};" for i in range(size))
+    names = ",".join(f"x{i}" for i in range(size))
+    source = f"struct S {{{fields}}}; int {names}; int f(void) {{{fields} return a0;}}"
+    parser = CParseDriver()
+    tree = parser.parse(source, "lists.c")
+    assert observed == {"p_block_item_list": size, "p_init_declarator_list_1": size - 1,
+                        "p_struct_declaration_list": size - 1}
+    assert len(views) == 1
+    assert [decl.name for decl in tree.ext[1:-1]] == [f"x{i}" for i in range(size)]
+    assert normalize(tree) == normalize(_get_parser().parse(source, filename="lists.c"))
+    parser.parse("int next;", "next.c")
+    assert len(views) == 2 and views[0] is not views[1]
+
+
 @pytest.mark.parametrize("name", sorted(CORPUS))
 def test_native_driver_matches_ply(name: str) -> None:
     src = CORPUS[name]

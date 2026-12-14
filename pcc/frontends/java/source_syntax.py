@@ -30,6 +30,9 @@ LABEL_CONTEXTUAL_NAMES = frozenset("record sealed permits yield var".split())
 # JLS 3.8: these spellings are ordinary value/member identifiers. The method
 # invocation grammar separately excludes an unqualified yield(...) call.
 VALUE_CONTEXTUAL_NAMES = LABEL_CONTEXTUAL_NAMES
+_LABEL_KEYWORDS = KEYWORDS - LABEL_CONTEXTUAL_NAMES
+_VALUE_KEYWORDS = KEYWORDS - VALUE_CONTEXTUAL_NAMES
+_LOCAL_TYPE_KEYWORDS = KEYWORDS - {"var"}
 MODIFIERS = frozenset("public protected private static final abstract native synchronized strictfp".split())
 PRECEDENCE = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5,
               "==": 6, "!=": 6, "<": 7, ">": 7, "<=": 7, ">=": 7,
@@ -363,8 +366,8 @@ class SourceParser:
 
     def identifier(self, *, label=False, type_name=False):
         token = self.take()
-        keywords = (KEYWORDS - LABEL_CONTEXTUAL_NAMES if label else
-                    KEYWORDS if type_name else KEYWORDS - VALUE_CONTEXTUAL_NAMES)
+        keywords = (_LABEL_KEYWORDS if label else
+                    KEYWORDS if type_name else _VALUE_KEYWORDS)
         if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) or token.text in keywords:
             token.error("expected a non-keyword Java identifier")
         return token
@@ -424,7 +427,7 @@ class SourceParser:
         """Retain original names and arguments for type checking, never infer a class layout."""
         if token.text in DECLARED | {"void"}:
             return token.text
-        if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) and token.text not in KEYWORDS - {"var"}:
+        if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) and token.text not in _LOCAL_TYPE_KEYWORDS:
             names = [token]
             while self.accept("."):
                 names.append(self.identifier())
@@ -494,38 +497,39 @@ class SourceParser:
         self.close_type_arguments()
         return tuple(arguments)
 
-    def named_local_start(self):
-        """Recognize declaration prefixes without reclassifying value calls."""
+    def _type_name_end(self):
+        """Last token of a possible qualified name, relative to the cursor."""
         index = 0
         while True:
             token = self.peek(index)
-            if token.text in KEYWORDS - {"var"} or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text):
-                return False
+            if token.text in _LOCAL_TYPE_KEYWORDS or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text):
+                return -1
             if self.peek(index + 1).text != ".":
-                break
+                return index
             index += 2
+
+    def named_local_start(self):
+        """Recognize declaration prefixes without reclassifying value calls."""
+        index = self._type_name_end()
+        if index < 0:
+            return False
         following = self.peek(index + 1)
-        return (following.text not in KEYWORDS - VALUE_CONTEXTUAL_NAMES
+        return (following.text not in _VALUE_KEYWORDS
                 and re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", following.text) is not None
                 or following.text == "[" and self.peek(index + 2).text == "]"
                 or following.text == "<")
 
     def reference_cast_start(self):
-        index = 0
-        while True:
-            token = self.peek(index)
-            if token.text in KEYWORDS - {"var"} or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text):
-                return False
-            if self.peek(index + 1).text != ".":
-                break
-            index += 2
+        index = self._type_name_end()
+        if index < 0:
+            return False
         if self.peek(index + 1).text != ")" or self.peek(index).text == "var":
             return False
         operand = self.peek(index + 2)
         # Reference casts use UnaryExpressionNotPlusMinus. Preserve ordinary
         # grouped variables followed by +, -, *, comparisons and postfix ops.
         return (operand.text in {"null", "this", "new", "!", "~", "("}
-                or operand.text not in KEYWORDS - VALUE_CONTEXTUAL_NAMES
+                or operand.text not in _VALUE_KEYWORDS
                 and re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", operand.text) is not None
                 or operand.text[0:1].isdigit() or operand.text.startswith(('"', "'")))
 
@@ -937,7 +941,7 @@ class SourceParser:
 
     def statement(self, in_block=False):
         token = self.peek()
-        if token.text not in KEYWORDS - LABEL_CONTEXTUAL_NAMES and self.peek(1).text == ":":
+        if token.text not in _LABEL_KEYWORDS and self.peek(1).text == ":":
             label = self.identifier(label=True)
             self.expect(":")
             return Node("label", label, label.text, [self.statement()])
@@ -1116,7 +1120,7 @@ class SourceParser:
         following = self.peek(1)
         inferred = (self.peek().text == "var" and
                     (following.text == "[" and self.peek(2).text == "]"
-                     or following.text not in KEYWORDS - VALUE_CONTEXTUAL_NAMES
+                     or following.text not in _VALUE_KEYWORDS
                      and re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", following.text)))
         if inferred:
             if not allow_declaration:
@@ -1320,7 +1324,7 @@ class SourceParser:
             # A local record declaration is not a value named record. Preserve
             # its capability diagnostic before the ordinary identifier branch.
             token.error("unsupported Java expression or statement", code="java.unsupported.local-types")
-        elif re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) and token.text not in KEYWORDS - VALUE_CONTEXTUAL_NAMES:
+        elif re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) and token.text not in _VALUE_KEYWORDS:
             parts = [token.text]
             while self.accept("."):
                 parts.append(self.identifier().text)

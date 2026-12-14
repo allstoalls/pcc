@@ -49,30 +49,25 @@ class _PSlot:
                            look at ``.type`` (grammar symbol name)
     """
 
-    __slots__ = ("_symbols", "_values")
+    __slots__ = ("_symbols",)
 
     def __init__(self, symbols: list[_Symbol]) -> None:
         # symbols[0] is a placeholder for the LHS; the action writes
         # its synthesized value into it via ``p[0] = ...``. The driver
         # reads it back after the call.
         self._symbols = symbols
-        # Parallel values list so ``p[i] = ...`` / ``p[i]`` read are
-        # O(1). Kept in sync with _symbols[i].value.
-        self._values = [s.value for s in symbols]
 
     def __len__(self) -> int:
         # PLY semantics: ``len(p)`` returns RHS length + 1 (for the
         # LHS slot at index 0). Some grammar actions use ``len(p)``
         # to pick the right alternative in a combined rule.
-        return len(self._values)
+        return len(self._symbols)
 
     def __getitem__(self, i: int) -> Any:
-        return self._values[i]
+        return self._symbols[i].value
 
     def __setitem__(self, i: int, value: Any) -> None:
-        self._values[i] = value
-        if i < len(self._symbols):
-            self._symbols[i].value = value
+        self._symbols[i].value = value
 
     def lineno(self, i: int) -> int:
         return self._symbols[i].lineno
@@ -153,6 +148,9 @@ class CParseDriver:
         productions = _tab.PRODUCTIONS
         next_token = lexer.token
         empty_row: dict = {}
+        # The action view never escapes a reduction. Each parse owns its
+        # own view, including a parse nested inside an action.
+        p_slot = _PSlot([])
 
         while True:
             if lookahead is None:
@@ -199,14 +197,7 @@ class CParseDriver:
             # Build the p slot: position 0 = LHS placeholder, 1..rlen = RHS.
             lhs_sym = _Symbol(type=lhs, value=None,
                               lineno=rhs_syms[0].lineno if rhs_syms else 0)
-            p_slot = _PSlot([lhs_sym] + rhs_syms)
-
-            # Dispatch action.
-            if action_name == "_accept":
-                # Augmented: just pop the single RHS into LHS
-                lhs_sym.value = rhs_syms[0].value if rhs_syms else None
-            elif action_name == "_opt_rule":
-                # Synthetic ``x_opt -> x | empty`` — identity: p[0] = p[1]
+            if action_name == "_accept" or action_name == "_opt_rule":
                 lhs_sym.value = rhs_syms[0].value if rhs_syms else None
             else:
                 fn = action_table.get(action_name)
@@ -215,9 +206,9 @@ class CParseDriver:
                         f"no action registered for {action_name!r} "
                         f"(production {prod_idx}: {_str})"
                     )
+                rhs_syms.insert(0, lhs_sym)
+                p_slot._symbols = rhs_syms
                 fn(actions, p_slot)
-                # p_slot[0] may have been set by the action.
-                lhs_sym.value = p_slot[0]
 
             # Push the reduced nonterminal and look up GOTO.
             sym_stack.append(lhs_sym)

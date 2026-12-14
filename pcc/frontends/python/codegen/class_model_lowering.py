@@ -63,6 +63,48 @@ def _first_mro_class_export(native_table, cname):
     return None
 
 
+def _declared_member_owner(classes, class_name: str, name: str, kind: str):
+    """Walk live class declarations in the existing breadth-first order.
+
+    Only presence checks can stop at a different property accessor. Keep
+    the queue local to a query and avoid allocating it for a leaf.
+    """
+    cname = class_name
+    queue = None
+    visited = None
+    cursor = 0
+    while True:
+        info = classes.get(cname)
+        if info is not None:
+            if kind == "attribute":
+                if name in info.class_attrs:
+                    return info
+            elif kind == "property":
+                if (name in info.properties or name in info.property_setters
+                        or name in info.property_deleters):
+                    return info
+            elif kind == "getter":
+                if name in info.properties:
+                    return info
+            elif kind == "setter":
+                if name in info.property_setters:
+                    return info
+            elif kind == "deleter" and name in info.property_deleters:
+                return info
+            for base in info.bases_ast:
+                if isinstance(base, Name) and base.ident != "object":
+                    if queue is None:
+                        queue = []
+                        visited = {class_name}
+                    if base.ident not in visited:
+                        visited.add(base.ident)
+                        queue.append(base.ident)
+        if queue is None or cursor >= len(queue):
+            return None
+        cname = queue[cursor]
+        cursor += 1
+
+
 class ClassModelLoweringMixin:
     def _self_receiver_class_name(self) -> Optional[str]:
         # Prefer the inferred ``self`` slot type over ``current_class``.
@@ -486,60 +528,14 @@ class ClassModelLoweringMixin:
 
     def _resolve_property_setter_mro(self, class_name: str, prop_name: str):
         """Walk the MRO of ``class_name`` for a ``@<prop>.setter``."""
-        visited: set[str] = set()
-        queue = [class_name]
-        while queue:
-            cname = queue.pop(0)
-            if cname in visited:
-                continue
-            visited.add(cname)
-            info = self.class_lowering.classes.get(cname)
-            if info is None:
-                continue
-            if prop_name in info.property_setters:
-                return info
-            for base_expr in info.bases_ast:
-                if isinstance(base_expr, Name) and base_expr.ident != "object":
-                    queue.append(base_expr.ident)
-        return None
+        return _declared_member_owner(self.class_lowering.classes, class_name, prop_name, "setter")
 
     def _resolve_property_deleter_mro(self, class_name: str, prop_name: str):
         """Walk the MRO of ``class_name`` for a ``@<prop>.deleter``."""
-        visited: set[str] = set()
-        queue = [class_name]
-        while queue:
-            cname = queue.pop(0)
-            if cname in visited:
-                continue
-            visited.add(cname)
-            info = self.class_lowering.classes.get(cname)
-            if info is None:
-                continue
-            if prop_name in info.property_deleters:
-                return info
-            for base_expr in info.bases_ast:
-                if isinstance(base_expr, Name) and base_expr.ident != "object":
-                    queue.append(base_expr.ident)
-        return None
+        return _declared_member_owner(self.class_lowering.classes, class_name, prop_name, "deleter")
 
     def _resolve_property_mro(self, class_name: str, prop_name: str):
-        """Walk the MRO of ``class_name`` for a ``@property`` ``prop_name``."""
-        visited: set[str] = set()
-        queue = [class_name]
-        while queue:
-            cname = queue.pop(0)
-            if cname in visited:
-                continue
-            visited.add(cname)
-            info = self.class_lowering.classes.get(cname)
-            if info is None:
-                continue
-            if prop_name in info.properties:
-                return info
-            for base_expr in info.bases_ast:
-                if isinstance(base_expr, Name) and base_expr.ident != "object":
-                    queue.append(base_expr.ident)
-        return None
+        return _declared_member_owner(self.class_lowering.classes, class_name, prop_name, "getter")
 
     def _class_has_property(self, class_name: str, attr_name: str) -> bool:
         """Whether ``attr_name`` is a property somewhere in the class's MRO.
@@ -548,11 +544,7 @@ class ClassModelLoweringMixin:
         it, never through an instance field that a ``self.<name> = ...`` in a
         method also declared.
         """
-        return (
-            self._resolve_property_mro(class_name, attr_name) is not None
-            or self._resolve_property_setter_mro(class_name, attr_name) is not None
-            or self._resolve_property_deleter_mro(class_name, attr_name) is not None
-        )
+        return _declared_member_owner(self.class_lowering.classes, class_name, attr_name, "property") is not None
 
     def _property_accessor_takes_protocol_args(self, owner_info, prop_name: str, kind: str, accessor) -> bool:
         """Whether ``accessor`` can be called with ``property``'s own arguments.
@@ -601,22 +593,7 @@ class ClassModelLoweringMixin:
         return found
 
     def _resolve_class_attr_mro(self, class_name: str, attr_name: str):
-        visited: set[str] = set()
-        queue = [class_name]
-        while queue:
-            cname = queue.pop(0)
-            if cname in visited:
-                continue
-            visited.add(cname)
-            info = self.class_lowering.classes.get(cname)
-            if info is None:
-                continue
-            if attr_name in info.class_attrs:
-                return info
-            for base_expr in info.bases_ast:
-                if isinstance(base_expr, Name) and base_expr.ident != "object":
-                    queue.append(base_expr.ident)
-        return None
+        return _declared_member_owner(self.class_lowering.classes, class_name, attr_name, "attribute")
 
     def _class_attr_descriptor_class(self, class_name: str, attr_name: str):
         owner_info = self._resolve_class_attr_mro(class_name, attr_name)

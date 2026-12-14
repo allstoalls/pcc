@@ -712,8 +712,9 @@ class GoParser:
 
     def interface_parameters(self, *, allow_variadic=True):
         types, names, naming, variadic = [], [], None, False
+        unnamed_end = 0
         while not self.at(")"):
-            named = self.named_parameters()
+            named, unnamed_end = self._parameter_prefix(unnamed_end)
             if naming is not None and naming != named:
                 self.fail(self.current, "mixed named and unnamed parameters")
             naming = named
@@ -770,22 +771,32 @@ class GoParser:
         return declarations
 
     def named_parameters(self):
-        # Identifier lists need a following type. A comma-separated list ending
-        # directly in ')' is instead a list of unnamed result/parameter types.
+        return self._parameter_prefix(0)[0]
+
+    def _parameter_prefix(self, unnamed_end):
+        """Classify a parameter group and return its unnamed prefix boundary.
+
+        When a run of names ends without a following type, every remaining
+        suffix of that run is also unnamed. Stop before a nested signature
+        or a new group, which must make its own decision.
+        """
+        if self.index < unnamed_end:
+            return False, unnamed_end
         index = self.index
         while self.tokens[index].kind == "name":
             index += 1
-            if self.tokens[index].kind == "[":
+            kind = self.tokens[index].kind
+            if kind == "[":
                 end = self.constraint_bracket_end(index)
                 if end is not None and self.tokens[end].kind in (",", ")"):
-                    return False  # Box[T], not the named array parameter x [N]T.
-            if self.tokens[index].kind in ("name", "[", "struct", "*", "interface", "(",
-                                           "map", "chan", "<-", "func", "..."):
-                return True
-            if self.tokens[index].kind != ",":
-                return False
+                    return False, index  # Box[T], unlike x [N]T.
+            if kind in ("name", "[", "struct", "*", "interface", "(",
+                        "map", "chan", "<-", "func", "..."):
+                return True, 0
+            if kind != ",":
+                break
             index += 1
-        return False
+        return False, index
 
     def parameter_list(self, *, allow_variadic=False):
         # In Go the final ...T parameter has type []T inside the body, but
@@ -980,24 +991,9 @@ class GoParser:
 
     def constraint_parameters(self, *, allow_variadic=True):
         naming = None
+        unnamed_end = 0
         while not self.at(")"):
-            # Distinguish identifier lists followed by a type from unnamed
-            # types. Scope/type validity is intentionally not claimed here.
-            index, named = self.index, False
-            while self.tokens[index].kind == "name":
-                index += 1
-                if self.tokens[index].kind == "[":
-                    end = self.constraint_bracket_end(index)
-                    if end is not None and self.tokens[end].kind in (",", ")"):
-                        break  # Unnamed instantiated type, not a named array.
-                if self.tokens[index].kind in (
-                    "name", "*", "[", "(", "struct", "interface", "map", "chan", "<-", "func", "...",
-                ):
-                    named = True
-                    break
-                if self.tokens[index].kind != ",":
-                    break
-                index += 1
+            named, unnamed_end = self._parameter_prefix(unnamed_end)
             if naming is not None and naming != named:
                 self.fail(self.current, "mixed named and unnamed parameters")
             naming = named

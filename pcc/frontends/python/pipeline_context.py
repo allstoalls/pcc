@@ -199,7 +199,6 @@ def build_closed_world_context(
         exports = {}
         known_scalar_names = {}
         class_field_defs = {}
-        class_init_field_defs = {}
         class_field_names = {}
         top_level_func_names = set()
         top_level_class_names = set()
@@ -672,9 +671,11 @@ def build_closed_world_context(
             class_uses_declared_fields = (
                 class_is_dataclass or class_is_valueclass
             )
-            field_names = []
-            field_defs = []
-            init_field_defs = []
+            # A shared ancestor contributes once, even before export workers
+            # merge their shards. Keep the first slot when a field is refined.
+            field_names = {}
+            field_defs = {}
+            init_field_defs = {}
             constructor_field_names = set()
             constructor_none_fields = set()
             constructor_value_fields = set()
@@ -735,12 +736,9 @@ def build_closed_world_context(
                     continue
                 base_ident = _py_ast_field_value(base_expr, "ident", "")
                 for inherited_name in class_field_names.get(base_ident, ()):
-                    if inherited_name not in field_names:
-                        field_names.append(inherited_name)
+                    field_names[inherited_name] = True
                 for inherited in class_field_defs.get(base_ident, ()):
-                    field_defs.append(inherited)
-                for inherited_init in class_init_field_defs.get(base_ident, ()):
-                    init_field_defs.append(inherited_init)
+                    field_defs[inherited["name"]] = inherited
 
             methods = []
             for body_stmt in stmt_body:
@@ -781,11 +779,8 @@ def build_closed_world_context(
                                             slot_names.append(slot_value)
                             for slot_name in slot_names:
                                 slot_name = mangle_private_name(stmt_name, slot_name)
-                                if (
-                                    slot_name not in ("__dict__", "__weakref__")
-                                    and slot_name not in field_names
-                                ):
-                                    field_names.append(slot_name)
+                                if slot_name not in ("__dict__", "__weakref__"):
+                                    field_names[slot_name] = True
                         if class_uses_declared_fields and _closed_world_is_node(
                             target, _Name
                         ):
@@ -804,16 +799,16 @@ def build_closed_world_context(
                                     body_ann, body_value if body_value is not None else body_stmt.value,
                                     body_stmt.has_value,
                                 )
-                            if target_ident not in field_names:
-                                field_names.append(target_ident)
+                            field_names[target_ident] = True
                             declared_field_def = {
                                 "name": target_ident,
                                 "annotation": body_ann,
                                 "default": body_value,
                                 "has_default": body_value is not None,
                             }
-                            field_defs.append(declared_field_def)
-                            init_field_defs.append(declared_field_def)
+                            field_defs[target_ident] = declared_field_def
+                            if class_is_dataclass:
+                                init_field_defs[target_ident] = declared_field_def
                     continue
 
                 if not _closed_world_is_node(body_stmt, _FuncDef):
@@ -891,8 +886,7 @@ def build_closed_world_context(
                             target_name = mangle_private_name(
                                 stmt_name, _py_ast_field_value(target, "name", ""),
                             )
-                            if target_name not in field_names:
-                                field_names.append(target_name)
+                            field_names[target_name] = True
                             # Constructor ownership is independent of method
                             # source order and of whether exports can infer its
                             # RHS type. Unknown constructor types stay unknown.
@@ -914,24 +908,8 @@ def build_closed_world_context(
                                 "default": None,
                                 "has_default": False,
                             }
-                            field_already_defined = False
-                            for existing_field_def in field_defs:
-                                if existing_field_def["name"] == target_name:
-                                    field_already_defined = True
-                                    break
-                            if not field_already_defined:
-                                field_defs.append(field_def)
-                            # Runtime field metadata includes every method's
-                            # writes. Synthetic dataclass constructor metadata
-                            # includes only declarations and constructor fields.
-                            if body_stmt_name == "__init__":
-                                init_field_known = False
-                                for init_field_def in init_field_defs:
-                                    if init_field_def["name"] == target_name:
-                                        init_field_known = True
-                                        break
-                                if not init_field_known:
-                                    init_field_defs.append(field_def)
+                            if target_name not in field_defs:
+                                field_defs[target_name] = field_def
 
                 kind = "instance"
                 for dec in body_stmt_decorators:
@@ -1010,24 +988,25 @@ def build_closed_world_context(
             # a permanent concrete field type. Copy inherited definitions so
             # a subclass's nullable write cannot change its base's schema.
             if not class_is_valueclass:
-                for field_index, field_def in enumerate(field_defs):
-                    field_name = field_def["name"]
+                for field_name, field_def in field_defs.items():
                     if (
                         field_name in constructor_none_fields
                         and field_name in constructor_value_fields
                     ):
                         nullable_field_def = dict(field_def)
                         nullable_field_def["annotation"] = _DynType(name="dyn")
-                        field_defs[field_index] = nullable_field_def
-            class_field_defs[stmt_name] = tuple(field_defs)
-            class_init_field_defs[stmt_name] = tuple(init_field_defs)
+                        field_defs[field_name] = nullable_field_def
+            field_defs = tuple(field_defs.values())
+            class_field_defs[stmt_name] = field_defs
             class_field_names[stmt_name] = tuple(field_names)
-            init_method_exists = False
+            init_method = None
             for method in methods:
                 if method["name"] == "__init__":
-                    init_method_exists = True
+                    init_method = method
                     break
-            if class_is_dataclass and init_field_defs and not init_method_exists:
+            # Only the declaring class owns these defaults. Merge the base
+            # signatures after imports and aliases have been resolved.
+            if class_is_dataclass:
                 init_sig = [
                     {
                         "name": "self",
@@ -1038,7 +1017,7 @@ def build_closed_world_context(
                     }
                 ]
                 init_param_types = [("dyn",)]
-                for field in init_field_defs:
+                for field in init_field_defs.values():
                     field_ann = field.get("annotation")
                     init_sig.append(
                         {
@@ -1075,30 +1054,38 @@ def build_closed_world_context(
                     init_param_types.append(
                         encode_type(field_ann) if field_ann is not None else ("dyn",)
                     )
-                methods.append(
-                    {
-                        "name": "__init__",
-                        "symbol": _export_method_symbol(
-                            mod_name,
-                            stmt_name,
-                            "__init__",
-                            top_level_func_names,
-                        ),
-                        "kind": "instance",
-                        "return_ty": ("none",),
+                if init_method is not None:
+                    # A user constructor controls calls to this class only.
+                    # Its children still inherit the declared fields.
+                    init_method["dataclass_fields"] = {
                         "param_types": tuple(init_param_types),
                         "call_sig": tuple(init_sig),
-                        "box_int_abi": module_box_int_abi if class_is_valueclass else not freestanding_int_abi,
                     }
-                )
+                else:
+                    methods.append(
+                        {
+                            "name": "__init__",
+                            "symbol": _export_method_symbol(
+                                mod_name,
+                                stmt_name,
+                                "__init__",
+                                top_level_func_names,
+                            ),
+                            "kind": "instance",
+                            "return_ty": ("none",),
+                            "dataclass_init": True,
+                            "param_types": tuple(init_param_types),
+                            "call_sig": tuple(init_sig),
+                            "box_int_abi": module_box_int_abi if class_is_valueclass else not freestanding_int_abi,
+                        }
+                    )
 
             if (
                 mod_name == "pcc.frontends.python.codegen.layer1"
                 and stmt_name == "L1CodeGen"
             ):
                 for host_attr_name in L1_CODEGEN_HOST_ATTRS:
-                    if host_attr_name not in field_names:
-                        field_names.append(host_attr_name)
+                    field_names[host_attr_name] = True
 
             if mod_name == "pcc.frontends.python.py_ast":
                 override_names = _PY_AST_FIELD_NAME_OVERRIDES.get(str(stmt_name))

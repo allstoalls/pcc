@@ -723,15 +723,27 @@ class CppParser:
         return self._apply_declarator(declaration, dtype, allow_class_element=allow_class_element)
 
     def _is_declaration(self, allow_range=False):
-        if self._peek().value == "static":
+        first = self._peek()
+        if first.value == "static":
             return True
-        if self._peek().value in (":", "::"):
+        # A single builtin followed by a plain declarator name and its
+        # delimiter needs no tentative AST. The committed parse still
+        # validates the type, enters the name and checks the initializer.
+        if first.value in TYPE_WORDS:
+            pos = self.cursor.position
+            tokens = self.cursor.tokens
+            name = tokens[pos + 1]
+            if (name.kind == "ID" and name.value not in _KEYWORDS
+                    and name.value.isascii() and "$" not in name.value
+                    and tokens[pos + 2].value in (";", "=", "(", ",", "[", "{")):
+                return True
+        if first.value in (":", "::"):
             from pcc.frontends.cpp.allocation import global_delete_ahead, global_new_ahead
             # A leading global allocation expression has no qualified type
             # name. Leave its keyword/operand parsing to the unary owner.
             if global_delete_ahead(self) or global_new_ahead(self):
                 return False
-        if not self._is_type(self._peek()):
+        if not self._is_type(first):
             return False
         with self.cursor.tentative():
             try:

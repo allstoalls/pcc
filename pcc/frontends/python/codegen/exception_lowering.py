@@ -189,6 +189,16 @@ def _tb_caret_anchors(segment: str):
     operation the operator, for a subscript or call the brackets, as
     (left_end_lineno, left_end_offset, right_start_lineno,
     right_start_offset) within ``segment``; None otherwise."""
+    # A name or attribute chain has no anchors. Only a call, subscript
+    # or binary operator can split the caret runs. Keep strings and
+    # escaped input on the parser path, including f-string expressions.
+    if ("(" not in segment and "[" not in segment and "+" not in segment
+            and "-" not in segment and "*" not in segment and "/" not in segment
+            and "%" not in segment and "@" not in segment and "|" not in segment
+            and "&" not in segment and "^" not in segment and "<<" not in segment
+            and ">>" not in segment and "'" not in segment and '"' not in segment
+            and "\\" not in segment):
+        return None
     from pcc.frontends.python import py_parse
 
     body = _tb_parse_body("(\n" + segment + "\n)")
@@ -237,7 +247,16 @@ def _tb_show_carets(start_offset: int, end_offset: int, all_lines: list, anchors
     """CPython's StackSummary._should_show_carets."""
     from pcc.frontends.python import py_parse
 
-    body = _tb_parse_body("\n".join(all_lines))
+    # The only nonempty statements that suppress a mark have a call at
+    # exactly this range after a return or assignment. ASCII columns are
+    # byte offsets, so unrelated spans on that line need no second parse.
+    first = all_lines[0]
+    body = None
+    if (len(all_lines) != 1 or not first.isascii() or not first
+            or first[0].isspace() or first.startswith("#") or "\\" in first
+            or ("(" in first[start_offset:end_offset]
+                and ("=" in first[:start_offset] or first.startswith("return")))):
+        body = _tb_parse_body("\n".join(all_lines))
     if body is not None:
         if not body:
             return False
@@ -331,6 +350,22 @@ def traceback_frame_display(source_lines: list, line: int, col: int, end_line: i
     except Exception:
         anchors = None
     show_carets = _tb_show_carets(start_offset, end_offset, all_lines, anchors)
+    if last == 0 and all_lines[0] == stripped:
+        if not show_carets:
+            return (stripped, 0)
+        # Write the runtime's four run lengths directly. The general
+        # renderer still owns oversized counts and irregular source ranges.
+        if 0 <= dp_start_offset < dp_end_offset <= 0xFFFF:
+            if anchors is None:
+                return (stripped, dp_start_offset | ((dp_end_offset - dp_start_offset) << 32))
+            if anchors[0] == 0 and anchors[2] == 0 and all_lines[0].isascii():
+                left = anchors[1]
+                right = anchors[3]
+                width = dp_end_offset - dp_start_offset
+                if 0 <= left < right <= width:
+                    packed = (dp_start_offset | (left << 16)
+                              | ((right - left) << 32) | ((width - right) << 48))
+                    return (stripped, packed)
     significant = {0, last}
     left_end_lineno = 0
     right_start_lineno = 0
@@ -1733,10 +1768,7 @@ class ExceptionLoweringMixin:
     def _traceback_display(self, span: SourceSpan) -> tuple:
         """``(text, carets)`` a traceback frame prints for ``span``: see
         traceback_frame_display."""
-        key = (
-            str(span.file) + ":" + str(span.line) + ":" + str(span.col)
-            + ":" + str(span.end_line) + ":" + str(span.end_col)
-        )
+        key = (str(span.file), span.line, span.col, span.end_line, span.end_col)
         cached = self._tb_display_cache.get(key)
         if cached is not None:
             return cached
@@ -1785,7 +1817,7 @@ class ExceptionLoweringMixin:
         if by_site is None:
             by_site = {}
             self._tb_index_by_file[file_name] = by_site
-        site_key = str(line) + ":" + str(display[1]) + ":" + display[0]
+        site_key = (line, display[1], display[0])
         existing = by_site.get(site_key)
         if existing is not None:
             return existing

@@ -91,6 +91,7 @@ from pcc.frontends.python.py_ast import (
     ListType,
     MemoryViewType,
     Module,
+    module_assigned_attribute_names,
     Name,
     NoneLit,
     NoneType,
@@ -977,6 +978,7 @@ class _InferCtx:
     _preload_dependency_modules: list[str]
     _record_preload_dependencies: bool
     _attribute_interceptors: Optional[set[str]]
+    _assigned_attribute_names: Optional[dict]
     module_bound_builtin_names: frozenset
 
     def __init__(
@@ -1123,6 +1125,7 @@ class _InferCtx:
         self._preload_dependency_modules = []
         self._record_preload_dependencies = False
         self._attribute_interceptors = None
+        self._assigned_attribute_names = None
 
     # -- helpers -----------------------------------------------------------
 
@@ -2452,7 +2455,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             # property) routes through the native runtime instead of
             # ``py_cpy_getattr``. See
             # docs/investigations/pcc-py-type-infer-property-return-type.md.
-            attr_ty = _lookup_class_attr_type(obj_ty, expr.name)
+            attr_ty = _lookup_class_attr_type(ctx, obj_ty, expr.name)
             if attr_ty is not None:
                 return replace(expr, obj=obj, ty=ctx.resolve_type_refs(attr_ty))
         if isinstance(obj_ty, ComplexType) and expr.name in ("real", "imag"):
@@ -3062,22 +3065,27 @@ def _typeconf_storage_class(ty: Type) -> str:
     return "object"
 
 
-def _typeconf_container_joined_with_unknown(a: Type, b: Type) -> bool:
-    """True when one arm specialises to list/tuple and the other is unknown.
+# Indexed iteration can only survive a join if every reaching sequence
+# uses the same representation. A shared object slot alone cannot prove it.
+_JOIN_LIST = 1
+_JOIN_TUPLE = 2
+_JOIN_OTHER_ITERABLE = 4
 
-    That pair shares the PyObject* slot, so no storage widening is required,
-    but the container type authorises an unchecked indexed-iteration lowering
-    that the unknown side cannot honour.
-    """
-    def _is_plain_dyn(ty: Type) -> bool:
-        return isinstance(ty, DynType) and ty.name == "dyn"
 
-    def _is_container(ty: Type) -> bool:
-        return isinstance(ty, (ListType, TupleType))
+def _typeconf_iteration_layout(ty: Type) -> int:
+    if isinstance(ty, ListType):
+        return _JOIN_LIST
+    if isinstance(ty, TupleType):
+        return _JOIN_TUPLE
+    if isinstance(ty, DynType) and ty.name == "dyn":
+        return _JOIN_OTHER_ITERABLE
+    if isinstance(ty, (DictType, SetType, StrType, BytesType)):
+        return _JOIN_OTHER_ITERABLE
+    return 0
 
-    if _is_container(a) and _is_plain_dyn(b):
-        return True
-    return _is_container(b) and _is_plain_dyn(a)
+
+def _typeconf_mixed_iteration(layouts: int) -> bool:
+    return layouts not in (0, _JOIN_LIST, _JOIN_TUPLE, _JOIN_OTHER_ITERABLE)
 
 
 def _typeconf_join_type(a: Optional[Type], b: Optional[Type]) -> Optional[Type]:
@@ -3193,15 +3201,13 @@ def _typeconf_widen_try_join(
             handler_exits.append(last)
     finally_last: dict = {}
     _typeconf_collect_arm_assignments(finally_body, finally_last, annotated)
-    names: list = []
+    names = {}
     for table in [normal, finally_last] + handler_exits:
         for name in table:
-            if name not in names:
-                names.append(name)
+            names[name] = True
     if handler_exits:
         for name in partial:
-            if name not in names:
-                names.append(name)
+            names[name] = True
     widen: dict = {}
     for name in names:
         if annotated.get(name) or name in finally_last:
@@ -3220,12 +3226,10 @@ def _typeconf_widen_try_join(
         for ty in exits:
             if ty is not None:
                 types.append(ty)
-        index = 1
-        while index < len(types):
-            if _typeconf_join_type(types[0], types[index]) is not None:
-                widen[name] = True
-            index += 1
-        if widen.get(name):
+        join = _typeconf_loop_join_kind(types)
+        if join == _LOOP_JOIN_OBJECT_SLOT:
+            widen[name] = True
+        if join != _LOOP_JOIN_NONE:
             scope.update(name, TYPE_DYN)
     if not widen:
         return (body, handlers, else_body, finally_body)
@@ -3351,12 +3355,9 @@ def _typeconf_widen_if_join(
     _typeconf_collect_arm_assignments(body, then_assigned, annotated)
     _typeconf_collect_arm_assignments(else_body, else_assigned, annotated)
 
-    names: list = []
-    for name in then_assigned:
-        if name not in names:
-            names.append(name)
+    names = list(then_assigned)
     for name in else_assigned:
-        if name not in names:
+        if name not in then_assigned:
             names.append(name)
 
     widen: dict = {}
@@ -3379,22 +3380,11 @@ def _typeconf_widen_if_join(
         if widened is not None:
             scope.update(name, widened)
             widen[name] = True
-        elif _typeconf_container_joined_with_unknown(cand_then, cand_else):
-            # Same storage slot, but a *container-specialised* type joined
-            # with an unknown one.  `_typeconf_join_type` answers a storage
-            # question ("do the arms need one boxed slot"); a list/tuple and a
-            # `dyn` already share the PyObject* slot, so it reports no
-            # widening -- and the arm's ListType/TupleType stayed in scope.
-            #
-            # `for x in xs` then lowers to `py_list_len`/`py_tuple_get` with
-            # no runtime check (`for_loop_lowering._emit_for_list_index`), so
-            # `if xs is None: xs = <tuple field>` -- the ordinary default-
-            # argument idiom -- made a caller-supplied generator get read
-            # through the tuple layout: garbage rows, then SIGSEGV.
-            #
-            # Only the recorded type widens; the arms keep their storage, and
-            # the rule is confined to container-vs-unknown so struct-backed
-            # bindings are untouched.
+        elif cand_then is not cand_else and _typeconf_mixed_iteration(
+            _typeconf_iteration_layout(cand_then) | _typeconf_iteration_layout(cand_else)
+        ):
+            # The stores already use one pointer slot. Change only reads
+            # after the join, keeping each branch's local specialisation.
             scope.update(name, TYPE_DYN)
 
     if not widen:
@@ -3404,18 +3394,18 @@ def _typeconf_widen_if_join(
     return (new_body, new_else)
 
 
-def _typeconf_collect_target_names(target, names: list) -> None:
+def _typeconf_collect_target_names(target, names: dict) -> None:
     """Add the plain names an assignment or ``for`` target binds."""
     if isinstance(target, Name):
         ident = _name_ident(target)
-        if ident is not None and ident not in names:
-            names.append(ident)
+        if ident is not None:
+            names[ident] = True
     elif isinstance(target, TupleExpr):
         for element in target.elems:
             _typeconf_collect_target_names(element, names)
 
 
-def _typeconf_collect_loop_bindings(body: tuple, names: list, annotated: dict) -> None:
+def _typeconf_collect_loop_bindings(body: tuple, names: dict, annotated: dict) -> None:
     """Record every simple local a loop body binds, at any depth of its scope.
 
     Nested ``if``/loop/``try``/``with`` blocks run in the loop's scope, so a
@@ -3434,8 +3424,7 @@ def _typeconf_collect_loop_bindings(body: tuple, names: list, annotated: dict) -
         elif isinstance(s, AugAssign):
             _typeconf_collect_target_names(s.target, names)
         elif isinstance(s, FuncDef):
-            if s.name not in names:
-                names.append(s.name)
+            names[s.name] = True
         elif isinstance(s, If) or isinstance(s, While):
             _typeconf_collect_loop_bindings(s.body, names, annotated)
             _typeconf_collect_loop_bindings(s.else_body, names, annotated)
@@ -3460,25 +3449,25 @@ _LOOP_JOIN_OBJECT_SLOT = 2
 
 
 def _typeconf_loop_join_kind(candidates: list) -> int:
-    """Join every type a loop local can hold at the loop top or exit.
+    """Check storage and iteration layout once per reachable binding.
 
-    ``_LOOP_JOIN_OBJECT_SLOT`` when two of them need different storage (the
-    ``if`` join's slot rule), ``_LOOP_JOIN_READ_DYN`` when a container type
-    meets an unknown one in the shared object slot (reads must not assume the
-    container layout), else ``_LOOP_JOIN_NONE``.
+    Storage compatibility is transitive, so comparing each candidate to
+    the first is sufficient. Keep the union of observed sequence layouts
+    independently for reads at loop and exception-handler exits.
     """
-    kind = _LOOP_JOIN_NONE
-    i = 0
-    while i < len(candidates):
-        j = i + 1
-        while j < len(candidates):
-            if _typeconf_join_type(candidates[i], candidates[j]) is not None:
-                return _LOOP_JOIN_OBJECT_SLOT
-            if _typeconf_container_joined_with_unknown(candidates[i], candidates[j]):
-                kind = _LOOP_JOIN_READ_DYN
-            j += 1
-        i += 1
-    return kind
+    if len(candidates) < 2:
+        return _LOOP_JOIN_NONE
+    first = candidates[0]
+    layouts = _typeconf_iteration_layout(first)
+    for candidate in candidates:
+        if candidate is first:
+            continue
+        if _typeconf_join_type(first, candidate) is not None:
+            return _LOOP_JOIN_OBJECT_SLOT
+        layouts |= _typeconf_iteration_layout(candidate)
+    if _typeconf_mixed_iteration(layouts):
+        return _LOOP_JOIN_READ_DYN
+    return _LOOP_JOIN_NONE
 
 
 def _record_loop_exit(ctx: "_InferCtx", scope: _Scope) -> None:
@@ -3665,11 +3654,12 @@ def _infer_loop_to_fixed_point(
     ``for`` target), the inferred body, the locals given an object slot and
     every local read as ``dyn`` at the loop top.
     """
-    names: list = []
+    bindings: dict = {}
     annotated: dict = {}
-    _typeconf_collect_loop_bindings(stmt.body, names, annotated)
+    _typeconf_collect_loop_bindings(stmt.body, bindings, annotated)
     if isinstance(stmt, For):
-        _typeconf_collect_target_names(stmt.target, names)
+        _typeconf_collect_target_names(stmt.target, bindings)
+    names = list(bindings)
     pre_bindings = dict(scope.bindings)
     pre_class_objects = set(scope.class_objects)
     pre_types: dict = {}
@@ -4660,47 +4650,23 @@ def _class_type_bases(ty):
     return bases or ()
 
 
-def _class_key_seen(
-    seen_modules: list[str],
-    seen_names: list[str],
-    module: str,
-    name: str,
-) -> bool:
-    i = 0
-    while i < len(seen_names):
-        if seen_names[i] == name and seen_modules[i] == module:
-            return True
-        i += 1
-    return False
-
-
 def _class_mro_list(cls_ty: ClassType) -> list[ClassType]:
-    """Return ``cls_ty`` and its bases breadth-first, guarding cycles.
+    """Breadth-first order with one entry per qualified class name.
 
-    This is intentionally list-based rather than a generator plus ``set``:
-    self-hosted pcc runs this in a very hot type-inference path, and the
-    generator/set shape allocates heavily under the pcc-Python runtime.
+    Reuse the output as the work queue. Mark bases on discovery so a
+    diamond never enqueues its shared ancestor once per incoming path.
     """
-    seen_modules: list[str] = []
-    seen_names: list[str] = []
-    queue: list[ClassType] = [cls_ty]
-    out: list[ClassType] = []
+    out = [cls_ty]
+    seen = {(_class_type_module(cls_ty), _class_type_name(cls_ty))}
     idx = 0
-    while idx < len(queue):
-        cur = queue[idx]
+    while idx < len(out):
+        cur = out[idx]
         idx += 1
-        cur_name = _class_type_name(cur)
-        cur_module = _class_type_module(cur)
-        if _class_key_seen(seen_modules, seen_names, cur_module, cur_name):
-            continue
-        seen_modules.append(cur_module)
-        seen_names.append(cur_name)
-        out.append(cur)
-        bases = _class_type_bases(cur)
-        i = 0
-        while i < len(bases):
-            queue.append(bases[i])
-            i += 1
+        for base in _class_type_bases(cur):
+            key = (_class_type_module(base), _class_type_name(base))
+            if key not in seen:
+                seen.add(key)
+                out.append(base)
     return out
 
 
@@ -4709,13 +4675,60 @@ def _iter_class_mro(cls_ty: ClassType):
         yield cur
 
 
-def _lookup_class_attr_type(cls_ty: ClassType, attr_name: str) -> Optional[Type]:
-    mro = _class_mro_list(cls_ty)
+def _ordinary_instance_stores(module: Module) -> set:
+    """Direct stores to the unmodified receiver of an ordinary method.
+
+    A sibling class can use the same spelling for an instance field.
+    Keep decorated methods, possible metaclasses, rebinding and nested
+    targets conservative. The module keeps each target alive for the scan.
+    """
+    stores = set()
+    for cls in module.body:
+        if not isinstance(cls, ClassDef) or cls.bases or cls.keywords or cls.decorators:
+            continue
+        for fn in cls.body:
+            if (not isinstance(fn, FuncDef) or fn.decorators or not fn.args
+                    or fn.args[0].name != "self" or fn.name in ("__new__", "__init_subclass__", "__class_getitem__")):
+                continue
+            bound = None
+            for stmt in fn.body:
+                if isinstance(stmt, Assign) and len(stmt.targets) == 1:
+                    target = stmt.targets[0]
+                elif isinstance(stmt, AugAssign):
+                    target = stmt.target
+                else:
+                    continue
+                if not (isinstance(target, Attr) and isinstance(target.obj, Name)
+                        and target.obj.ident == "self"):
+                    continue
+                if bound is None:
+                    bound = set()
+                    if not _stmts_bound_names(fn.body, bound) or "self" in bound:
+                        break
+                stores.add(id(target))
+    return stores
+
+
+def _lookup_class_attr_type(ctx: _InferCtx, cls_ty: ClassType, attr_name: str) -> Optional[Type]:
+    # A leaf needs none of the traversal and cycle detection lists.
+    mro = _class_mro_list(cls_ty) if _class_type_bases(cls_ty) else (cls_ty,)
     i = 0
     while i < len(mro):
         cur = mro[i]
         for pname, pty in getattr(cur, "properties", ()):
             if pname == attr_name:
+                # An assignment can replace the descriptor with an arbitrary
+                # value. Keep that read boxed from inference through lookup,
+                # including reads through an inherited declaration.
+                if (not ctx.pointer_lane and not cls_ty.valueclass
+                        and not isinstance(pty, (DynType, RawPointerType, ValueArrayType))
+                        and not _is_valueclass_type(pty)):
+                    if ctx._assigned_attribute_names is None:
+                        ctx._assigned_attribute_names = module_assigned_attribute_names(
+                            ctx.module, _ordinary_instance_stores(ctx.module),
+                        )
+                    if attr_name in ctx._assigned_attribute_names:
+                        return TYPE_DYN
                 return pty
         i += 1
 

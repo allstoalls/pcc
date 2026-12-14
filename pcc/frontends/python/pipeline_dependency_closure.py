@@ -1175,15 +1175,26 @@ def _locate_stdlib_module_source(mod_name: str) -> Optional[str]:
 
 def _native_stdlib_root_for_path(path: str) -> Optional[str]:
     normalized = os.path.abspath(path)
-    for pcc_package_dir in _pcc_package_dir_candidates():
-        for dirname in ("stdlib",):
-            root = os.path.abspath(os.path.join(pcc_package_dir, dirname))
+    candidates = _pcc_package_dir_candidates()
+    for pcc_package_dir in candidates:
+        root = os.path.abspath(os.path.join(pcc_package_dir, "stdlib"))
+        try:
+            common = os.path.commonpath([root, normalized])
+        except ValueError:
+            continue
+        if common == root:
+            return root
+    # Retained ASTs can name a port via a checkout symlink while a worker
+    # sees the physical checkout. Keep the spelling used by the importer.
+    parent = os.path.dirname(normalized)
+    if os.path.basename(parent) == "stdlib":
+        for pcc_package_dir in candidates:
             try:
-                common = os.path.commonpath([root, normalized])
-            except ValueError:
+                root = os.path.join(pcc_package_dir, "stdlib")
+                if os.path.realpath(parent) == os.path.realpath(root):
+                    return parent
+            except (OSError, ValueError):
                 continue
-            if common == root:
-                return root
     return None
 
 

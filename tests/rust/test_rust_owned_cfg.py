@@ -32,6 +32,40 @@ FAST = CfgOptions(cfg=('feature="fast"',), debug_assertions=False, panic='abort'
 LINUX_X86_64 = sys.platform.startswith('linux') and platform.machine() in {'x86_64', 'AMD64'}
 
 
+def test_plain_module_does_not_allocate_attribute_buffers():
+    class PlainParser(Parser):
+        def __setattr__(self, name, value):
+            if name in ("item_cfg_syntax", "conditional_items", "crate_lint_attributes",
+                        "crate_cfg_syntax", "crate_cfg_attributes"):
+                assert value == ()
+            super().__setattr__(name, value)
+
+    assert len(PlainParser("fn f() -> i32 { 42 }").parse()) == 1
+
+
+@pytest.mark.parametrize("size", [16, 64, 256])
+def test_cfg_items_publish_immutable_metadata_once_per_module(size):
+    class ObservedParser(Parser):
+        publications = 0
+
+        def __setattr__(self, name, value):
+            if name in ("item_cfg_syntax", "conditional_items") and isinstance(value, tuple) and value:
+                self.publications += 1
+            super().__setattr__(name, value)
+
+    source = "".join(
+        f'#[cfg(feature="{("fast" if i % 2 else "slow")}")] fn f{i}() -> i32 {{ 42 }}\n'
+        for i in range(size)
+    )
+    config = OwnedRustConfiguration("x86_64-unknown-linux-gnu", 2021, FAST)
+    parser = ObservedParser(source, configuration=config)
+    assert len(parser.parse()) == size // 2
+    assert type(parser.item_cfg_syntax) is type(parser.conditional_items) is tuple
+    assert len(parser.item_cfg_syntax) == len(parser.conditional_items) == size
+    assert [item.enabled for item in parser.conditional_items] == [False, True] * (size // 2)
+    assert parser.publications == 2
+
+
 def compile_source(source, cfg=FAST, **options):
     return compile_rust(source, experimental_rustc_checked=True, cfg=cfg, **options)
 

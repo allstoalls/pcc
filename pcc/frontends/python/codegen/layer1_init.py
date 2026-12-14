@@ -230,12 +230,12 @@ class Layer1InitMixin:
         self._tb_index_lines: list[int] = []
         self._tb_index_sources: list = []
         self._tb_index_carets: list[int] = []
-        self._tb_index_by_file: dict[str, dict[str, int]] = {}
+        self._tb_index_by_file: dict[str, dict[tuple, int]] = {}
         self._tb_lines_global = None
         self._tb_sources_global = None
         self._tb_carets_global = None
         # (source text, carets) per traceback site span.
-        self._tb_display_cache: dict[str, tuple] = {}
+        self._tb_display_cache: dict[tuple, tuple] = {}
         self.current_class = None
         self.current_method_kind = None
         self._async_body_depth = 0

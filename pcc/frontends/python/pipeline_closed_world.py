@@ -219,61 +219,65 @@ def _closed_world_dyn_module_global_export(
     return result
 
 
-def _identity_list_contains(values, target) -> bool:
-    for value in values:
-        if value is target:
-            return True
-    return False
+def _merge_dataclass_init(init, bases) -> None:
+    """Use the same reverse base order and field overrides as class lowering."""
+    fields = {}
+    for method in reversed(bases):
+        for index, arg in enumerate(method["call_sig"]):
+            if index:
+                fields[arg["name"]] = (arg, method["param_types"][index])
+    if not fields:
+        return
+    sig = init["call_sig"]
+    types = init["param_types"]
+    for index, arg in enumerate(sig):
+        if index:
+            fields[arg["name"]] = (arg, types[index])
+    args = [sig[0]]
+    params = [types[0]]
+    for arg, ty in fields.values():
+        # Annotation expansion may rewrite a child argument in place.
+        args.append(dict(arg))
+        params.append(ty)
+    init["call_sig"] = tuple(args)
+    init["param_types"] = tuple(params)
 
 
 def _flatten_closed_world_class_export_fields(native_exports) -> None:
-    """Publish the runtime's inherited-first instance-field order."""
+    """Resolve each live class export once, including aliases and diamonds."""
+    resolved = {}
+    visiting = set()
 
-    resolved = []
-    visiting = []
-
-    def resolve(info) -> None:
-        if _identity_list_contains(resolved, info):
-            return
-        if _identity_list_contains(visiting, info):
+    def resolve(info):
+        marker = id(info)
+        if marker in resolved:
+            return resolved[marker]
+        if marker in visiting:
             raise PyPipelineError("cyclic native class base graph: " + info.get("owning_module", "") + "." + info.get("class_name", ""))
-        visiting.append(info)
+        visiting.add(marker)
 
-        names = []
-        type_names = []
-        type_values = []
+        names = {}
+        types = {}
 
         def append_fields(source_info) -> None:
             for field_name in source_info.get("field_names", ()):
-                if field_name not in names:
-                    names.append(field_name)
+                names[field_name] = True
             for field_entry in source_info.get("field_types", ()):
-                if not isinstance(field_entry, tuple) or len(field_entry) != 2:
-                    continue
-                field_name = field_entry[0]
-                field_type = field_entry[1]
-                replaced = False
-                index = 0
-                while index < len(type_names):
-                    if type_names[index] == field_name:
-                        type_values[index] = field_type
-                        replaced = True
-                        break
-                    index += 1
-                if not replaced:
-                    type_names.append(field_name)
-                    type_values.append(field_type)
+                if isinstance(field_entry, tuple) and len(field_entry) == 2:
+                    types[field_entry[0]] = field_entry[1]
 
         owning_module = info.get("owning_module", "")
-        visible_exports = native_exports.get(owning_module, {})
         dynamic_field_layout = bool(info.get("dynamic_field_layout", False))
         runtime_layout = bool(info.get("runtime_layout", False))
+        base_inits = []
         for base_name in info.get("base_names", ()):
             resolved_base = resolve_class_base_export(native_exports, owning_module, base_name)
             if resolved_base is None:
                 continue
             _base_module, base_info = resolved_base
-            resolve(base_info)
+            base_init = resolve(base_info)
+            if base_init is not None:
+                base_inits.append(base_init)
             if base_info.get("dynamic_field_layout", False):
                 dynamic_field_layout = True
             if base_info.get("runtime_layout", False):
@@ -281,17 +285,23 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
             append_fields(base_info)
         append_fields(info)
 
-        flattened_types = []
-        index = 0
-        while index < len(type_names):
-            flattened_types.append((type_names[index], type_values[index]))
-            index += 1
+        init = None
+        for method in info.get("methods", ()):
+            if method.get("dataclass_init", False):
+                init = method
+            else:
+                init = method.get("dataclass_fields")
+            if init is not None:
+                if base_inits:
+                    _merge_dataclass_init(init, base_inits)
+                break
         info["field_names"] = tuple(names)
-        info["field_types"] = tuple(flattened_types)
+        info["field_types"] = tuple(types.items())
         info["dynamic_field_layout"] = dynamic_field_layout or runtime_layout
         info["runtime_layout"] = runtime_layout
-        visiting.pop()
-        resolved.append(info)
+        visiting.remove(marker)
+        resolved[marker] = init
+        return init
 
     for module_exports in native_exports.values():
         for info in module_exports.values():

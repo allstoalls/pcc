@@ -271,6 +271,75 @@ class PurePath(os.PathLike):
         return self.name == pattern or self._raw == pattern
 
 
+class PurePosixPath(PurePath):
+    """A lexical POSIX path, including on hosts with another separator."""
+
+    def __init__(self, path="", *extra) -> None:
+        raw = os.fspath(path)
+        for value in extra:
+            part = os.fspath(value)
+            if not raw or part.startswith("/"):
+                raw = part
+            elif part:
+                raw += ("" if raw.endswith("/") else "/") + part
+        root = ""
+        if raw.startswith("/"):
+            root = "//" if raw.startswith("//") and not raw.startswith("///") else "/"
+        pieces = [p for p in raw.split("/") if p and p != "."]
+        self._raw = (root + "/".join(pieces)) or "."
+
+    def __repr__(self) -> str:
+        return f"PurePosixPath({self._raw!r})"
+
+    def _normalized(self) -> str:
+        return self._raw
+
+    def _compare_text(self) -> str:
+        return self._raw
+
+    def is_absolute(self) -> bool:
+        return self._raw.startswith("/")
+
+    def as_posix(self) -> str:
+        return self._raw
+
+    @property
+    def parts(self) -> tuple:
+        if self._raw == ".":
+            return ()
+        if not self.is_absolute():
+            return tuple(self._raw.split("/"))
+        root = "//" if self._raw.startswith("//") else "/"
+        if self._raw == root:
+            return (root,)
+        return (root,) + tuple(self._raw[len(root):].split("/"))
+
+    @property
+    def name(self) -> str:
+        if self._raw == ".":
+            return ""
+        return self._raw[self._raw.rfind("/") + 1:]
+
+    @property
+    def parent(self) -> "PurePosixPath":
+        if self._raw in (".", "/", "//"):
+            return self
+        pos = self._raw.rfind("/")
+        return self.__class__(self._raw[:pos + 1])
+
+    @property
+    def parents(self) -> list:
+        out = []
+        current = self
+        while current._raw not in (".", "/", "//"):
+            current = current.parent
+            out.append(current)
+        return out
+
+    def __truediv__(self, other) -> "PurePosixPath":
+        return self.__class__(self._raw, other)
+
+
 class _StatResult:
     """The ``os.stat_result`` fields ``Path.stat`` provides."""
 

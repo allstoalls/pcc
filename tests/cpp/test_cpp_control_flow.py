@@ -10,6 +10,25 @@ TARGET = "x86_64-unknown-linux-gnu"
 
 
 class ScalarControlFlowTests(unittest.TestCase):
+    def test_plain_builtin_declarators_are_parsed_once(self):
+        class CountingParser(CppParser):
+            tentative_count = 0
+            committed_count = 0
+
+            def _declarator(self, dtype, parse_arrays=True, **kwargs):
+                if parse_arrays:
+                    self.committed_count += 1
+                else:
+                    self.tentative_count += 1
+                return super()._declarator(dtype, parse_arrays=parse_arrays, **kwargs)
+
+        for size in (8, 32, 128):
+            parser = CountingParser(TARGET)
+            body = "".join(f"int x{i} = {i};" for i in range(size))
+            parser.parse("int f() {" + body + "return x0;}", "decl.cpp")
+            self.assertEqual(parser.tentative_count, 0)
+            self.assertEqual(parser.committed_count, size)
+
     def parse(self, source):
         self.parser = CppParser(TARGET)
         return self.parser.parse(source, "control.cpp")

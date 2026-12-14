@@ -25,9 +25,8 @@ _RANKS = {"bool": 0, "char": 1, "signed char": 1, "unsigned char": 1,
 _FLOAT_RANKS = {"float": 1, "double": 2, "long double": 3}
 
 
-def canonical_type(words):
-    """Validate a complete builtin decl-specifier sequence, not a width guess."""
-    key = sorted(words)
+def _builtin_type_spellings():
+    spellings = {}
     for name in _CODES:
         variants = [name.split()]
         if name in ("short", "long", "long long"):
@@ -40,8 +39,18 @@ def canonical_type(words):
         elif name == "unsigned int":
             variants.append(["unsigned"])
         for variant in variants:
-            if sorted(variant) == key:
-                return name
+            spellings[tuple(sorted(variant))] = name
+    return spellings
+
+
+_BUILTIN_TYPE_SPELLINGS = _builtin_type_spellings()
+
+
+def canonical_type(words):
+    """Keep duplicate specifiers significant while allowing any word order."""
+    name = _BUILTIN_TYPE_SPELLINGS.get(tuple(sorted(words)))
+    if name is not None:
+        return name
     raise ValueError("invalid or unsupported arithmetic type: " + " ".join(words))
 
 

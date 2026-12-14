@@ -145,3 +145,17 @@ def test_codegen_uses_retained_source_identity_with_synthetic_file(monkeypatch):
     text = str(codegen.generate(module))
     assert bool('@py_os_open_function' in body(text, '_pcc_py_module_top_os'))
     assert not bool('strict.nolib.stub' in text)
+
+
+def test_retained_provider_under_an_aliased_checkout(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(ROOT, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable on this host ({exc})")
+    monkeypatch.setattr(closure, "_pcc_package_dir_candidates", lambda: [str(ROOT / "pcc")])
+    provider = alias / "pcc/stdlib/os.py"
+    assert closure._native_stdlib_root_for_path(str(provider)) == str(provider.parent)
+    assert closure._native_stdlib_root_for_path(str(tmp_path / "stdlib/os.py")) is None

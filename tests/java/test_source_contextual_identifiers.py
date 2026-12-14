@@ -26,6 +26,23 @@ NAMES = ("record", "sealed", "permits")
 RESTRICTED_TYPES = (*NAMES, "var", "yield")
 
 
+@pytest.mark.parametrize("name", ["pkg.Thing", "pkg.Inner.Thing", "Thing"])
+def test_qualified_type_probes_leave_the_cursor_at_the_first_name(name):
+    for source, declaration, cast in (
+        (name + " record;", True, False),
+        (name + ") value", False, True),
+        (name + ") + value", False, False),
+        (name + "()", False, False),
+        ("var) value", False, False),
+        ("int record;", False, False),
+    ):
+        parser = SourceParser(source, "Probe.java")
+        first = parser.peek()
+        assert parser.named_local_start() is declaration
+        assert parser.reference_cast_start() is cast
+        assert parser.peek() is first
+
+
 def original(body, members=""):
     return {"ContextNames.java": "public class ContextNames{" + members + "public static int run(){" + body + "}}"}
 
