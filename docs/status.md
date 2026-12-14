@@ -34,13 +34,13 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-With ordered text relocation packing (#200), local macOS arm64 cold Stage1 and
-Stage2 matched byte for byte in 893 s and 1,201 s including execution checks
-(6 and 10 workers, 3.96 and 5.39 GiB peak tree RSS). Both compiled 784 modules
-without action cache hits. Stage2 captured 25,112,973 records with zero fallbacks.
-Since `40fe169b4`, Stage2 worker time rose from 801 to 907 s and link time fell from
-173 to 136 s. Neither stage met 500 s. Stage3 was deferred with 598 s left.
-The local [packed-link test](../tests/python/test_native_object_fastpath.py) still exceeds 90 s after the encoder split.
+AArch64 range capture and sparse pairing (#200) cut native backend CPU by 10.4%
+on ten fixed modules across five pairs. Local macOS arm64 cold Stage1 and Stage2
+matched byte for byte in 794 s and 1,097 s including execution checks (6 and 10
+workers, 3.95 and 5.46 GiB peak tree RSS). Both rebuilt 784 modules without
+action cache hits. Stage2 captured 25,121,086 records with zero fallbacks.
+Both exceeded 500 s. Stage3 was deferred with 702 s left. The 90 s, 1 GiB
+[packed-link test](../tests/python/test_native_object_fastpath.py) timed out. A 278 s diagnostic spent 245 s on 77 serial codegen tasks.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)

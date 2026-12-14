@@ -19,7 +19,8 @@ _TARGETS = (
     "arm64-apple-darwin23.6.0",
 )
 _CASES = (
-    ("fixed", 0), ("fixed", 12), ("fp", 8), ("fp", 9),
+    ("fixed", 0), ("fixed", 1), ("fixed", 8), ("fixed", 9),
+    ("fixed", 12), ("fp", 1), ("fp", 8), ("fp", 9),
     ("vararg", 12), ("mixed", 12), ("register-align", 12),
     ("stack-align", 12), ("indirect", 12),
 )

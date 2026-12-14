@@ -20,7 +20,7 @@ from .self_backend_aarch64_semantics import (
     FORM_CANONICAL, OPCODE_NAMES, append_semantic_instruction, semantic_opcode_id,
     AArch64InstructionSemantics,
 )
-from .self_backend_value_arena import CompilerInt4, CompilerIntArena
+from .self_backend_value_arena import CompilerInt2, CompilerInt4, CompilerIntArena
 
 
 def _exact_host_headers(fragments, semantics, limit):
@@ -200,6 +200,23 @@ class TypedPassContext:
         )
 
     def validate_span(self, span):
+        if self.native_headers and not self.verify_each:
+            self.fragments._require_open()
+            spans = self.fragments.spans
+            bounds: CompilerInt2 = spans.single_run_bounds(span)
+            if bounds.first >= 0 and spans.runs._address != 0:
+                # No callback or allocation while the native run is borrowed.
+                # Validation alone needs neither a second arena nor boxed IDs.
+                runs = spans.runs
+                base = int_to_ptr(runs._address)
+                index: int = bounds.first
+                limit: int = self.fragments.records._length // 4
+                while index < bounds.second:
+                    record_id: int = load_i64(base, index * 8)
+                    if record_id < 0 or record_id >= limit:
+                        raise EncodeError("AArch64 typed pass record ID is invalid")
+                    index += 1
+                return
         self.read_span(span)
 
     def read_span(self, span):
@@ -208,6 +225,24 @@ class TypedPassContext:
             flat = flat_read_span(self, span)
             if flat is not None:
                 return flat
+        if self.native_headers and not self.verify_each:
+            self.fragments._require_open()
+            spans = self.fragments.spans
+            bounds: CompilerInt2 = spans.single_run_bounds(span)
+            if bounds.first >= 0 and spans.runs._address != 0:
+                # Keep an independent list for passes that append replacements.
+                # Read the original run directly instead of copying it first.
+                runs = spans.runs
+                records = []
+                index = bounds.first
+                limit = self.fragments.records._length // 4
+                while index < bounds.second:
+                    record_id = runs.get_unchecked(index)
+                    if record_id < 0 or record_id >= limit:
+                        raise EncodeError("AArch64 typed pass record ID is invalid")
+                    records.append(record_id)
+                    index += 1
+                return records
         # One bulk span copy; every record is still validated by record().
         ids = CompilerIntArena()
         try:

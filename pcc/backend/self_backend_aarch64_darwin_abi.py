@@ -287,6 +287,22 @@ def abi_register_code_indexed(
     return 9
 
 
+# Indexed lowering repeatedly formats the same GPR names for moves,
+# loads and stores. Keep the spelling table private to the emitter.
+_X_NAMES = (
+    "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+    "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+    "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+    "x24", "x25", "x26", "x27", "x28", "x29", "x30", "x31",
+)
+_W_NAMES = (
+    "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7",
+    "w8", "w9", "w10", "w11", "w12", "w13", "w14", "w15",
+    "w16", "w17", "w18", "w19", "w20", "w21", "w22", "w23",
+    "w24", "w25", "w26", "w27", "w28", "w29", "w30", "w31",
+)
+
+
 def reg_name_indexed(
     kernel: IndexedFunctionKernel, type_id: int, index: int
 ) -> str:
@@ -294,9 +310,11 @@ def reg_name_indexed(
     width = kernel.type_width(type_id)
     if kind_id == TYPE_KIND_FP:
         return fp_register_prefix(width) + str(fp_register_number(index))
-    if kind_id == TYPE_KIND_PTR:
-        return "x" + str(index)
-    if kind_id == TYPE_KIND_INT:
+    if kind_id == TYPE_KIND_PTR or kind_id == TYPE_KIND_INT:
+        if type(index) is int and 0 <= index < 32:
+            return _X_NAMES[index] if kind_id == TYPE_KIND_PTR or width > 32 else _W_NAMES[index]
+        if kind_id == TYPE_KIND_PTR:
+            return "x" + str(index)
         return ("x" if width > 32 else "w") + str(index)
     hfa_code = _indexed_hfa_code(kernel, type_id)
     if hfa_code:

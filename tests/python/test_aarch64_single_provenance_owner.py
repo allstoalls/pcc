@@ -35,7 +35,7 @@ def _snapshot(sink):
     return ids, rows
 
 
-def _capture(shared, packed):
+def _capture(shared, packed, *, ranges=False, repetitions=0):
     from pcc.backend import self_backend_aarch64_host_flat_sequence as flat
     from pcc.backend.self_backend_aarch64_typed_peepholes import _SpanOwnerTransfer
     mem.begin_direct_instruction_capture(capture_semantics=True)
@@ -50,6 +50,8 @@ def _capture(shared, packed):
             assert flat.begin_private_module_ids(sink)
         if shared:
             sink._bind_shared_direct_capture()
+        sink._capture_ranges = ranges
+        sink._defer_module_span = ranges and not packed
         sink.append_code_directive(frag.EMISSION_DIRECTIVE_TEXT_SECTION)
         sink.append_code_directive(frag.EMISSION_DIRECTIVE_GLOBAL, symbol="_f")
         sink.append_label("_f")
@@ -69,11 +71,22 @@ def _capture(shared, packed):
             assert len(sink.direct_symbols) == 0
         else:
             assert pending_count == len(parts) * 4
-        sink.extend(parts[:2])
+        if ranges:
+            sink._capture_range(parts, 0, 2)
+        else:
+            sink.extend(parts[:2])
         sink.append_label("L_pcc_smap_1")
         sink.append_empty()
-        sink.extend(parts[2:])
+        if ranges:
+            sink._capture_range(parts, 2, len(parts))
+        else:
+            sink.extend(parts[2:])
         sink.append_label("L_exit")
+        for _ in range(repetitions):
+            part = sink.fragments.new_fragment()
+            sink.fragments.append_nop(part)
+            sink.publish_fragment(part)
+            sink.extend([mem.emitted_move_register_line("x0", "x1")])
         # Indirect marker, then an interleaved label and local instruction.
         indirect = mem.emitted_indirect_branch_line("blr", "x10")
         result = mem.emitted_move_register_line("x0", "x2")
@@ -97,6 +110,15 @@ def _capture(shared, packed):
         sink.release_captured_function()
         if packed:
             flat.commit_private_module_ids(sink)
+        elif ranges:
+            spans = sink.fragments.spans
+            assert spans.length(sink.module_span) == 0
+            size = len(sink.scratch)
+            sink._commit_module_span()
+            bounds = spans.single_run_bounds(sink.module_span)
+            assert bounds.first >= 0 and bounds.second - bounds.first == size
+            assert not spans.is_checked_run(sink.module_span)
+            assert len(sink.scratch) == 0
         order, rows = _snapshot(sink)
         if shared:
             assert order != sorted(order)
@@ -122,6 +144,54 @@ def _capture(shared, packed):
 @pytest.mark.parametrize("packed", (False, True))
 def test_shared_capture_interleaves_exact_events_and_native_object(packed):
     assert _capture(False, packed) == _capture(True, packed)
+
+
+@pytest.mark.parametrize("repetitions", (4, 16, 64))
+@pytest.mark.parametrize("packed", (False, True))
+def test_private_ranges_preserve_order_and_final_bytes(repetitions, packed):
+    expected = _capture(True, packed, repetitions=repetitions)
+    assert _capture(True, packed, ranges=True, repetitions=repetitions) == expected
+
+
+def test_private_selection_rejects_wrong_marker_pending_commit_and_partial_event(monkeypatch):
+    mem.begin_direct_instruction_capture(capture_semantics=True)
+    sink = emitter._NativeAArch64Emission(optimize=True)
+    try:
+        sink._bind_shared_direct_capture()
+        sink._defer_module_span = sink._capture_ranges = True
+        call = mem.emitted_direct_call_line("callee")
+        with pytest.raises(BackendUnavailable, match="does not match"):
+            sink.extend([sink._direct_placeholder])
+        with pytest.raises(BackendUnavailable, match="pending records"):
+            sink._commit_module_span()
+        assert sink.direct_index == len(sink.scratch) == 0
+        sink.extend([call])
+        sink.release_captured_function()
+        f = sink.fragments
+        size = len(f.records)
+        original = CompilerIntArena.append
+
+        def fail(arena, value):
+            original(arena, value)
+            if arena is sink.scratch:
+                raise MemoryError("selection interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(CompilerIntArena, "append", fail)
+            with pytest.raises(MemoryError, match="selection interrupted"):
+                sink.append_empty()
+        assert len(f.records) == len(f.semantics.headers) == size
+        assert len(sink.scratch) == 1
+        sink._commit_module_span()
+        assert f.spans.length(sink.module_span) == 1
+        f.spans.append(sink.module_span, 0)
+        assert f.spans.single_run_bounds(sink.module_span).first == -1
+        f.spans.reset()
+        with pytest.raises(RuntimeError, match="stale"):
+            f.spans.single_run_bounds(sink.module_span)
+    finally:
+        sink.close()
+        mem.end_direct_instruction_capture()
 
 
 @pytest.mark.parametrize("failure_lane", ("records", "pending"))

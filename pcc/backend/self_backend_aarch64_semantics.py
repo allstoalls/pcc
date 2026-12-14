@@ -668,7 +668,7 @@ def append_copied_semantic_instruction(
 
 def append_semantic_event(
     fragments, semantics: AArch64InstructionSemantics, destination: CompilerInt2,
-    event: CompilerInt4,
+    event: CompilerInt4, pending_ids: CompilerIntArena | None = None,
 ) -> int:
     """Append a zero-width/module event with its aligned noninstruction slot."""
     fragments._require_open()
@@ -679,11 +679,19 @@ def append_semantic_event(
         raise EncodeError("AArch64 provenance record IDs do not match encoded records")
     if event.second not in (-1, -2, -3, -4):
         raise EncodeError("AArch64 semantic event family is unsupported")
+    pending_start = 0 if pending_ids is None else pending_ids._length
     try:
         semantics.append_unproven()
-        fragments._append_record(destination, event)
+        if pending_ids is None:
+            fragments._append_record(destination, event)
+        else:
+            # Private capture publishes the complete module as one run.
+            fragments.records.append4(event.first, event.second, event.third, event.fourth)
+            pending_ids.append(old_records // 4)
     except Exception:
         fragments.records.truncate(old_records)
         semantics.headers.truncate(old_headers)
+        if pending_ids is not None:
+            pending_ids.truncate(pending_start)
         raise
     return old_records // 4

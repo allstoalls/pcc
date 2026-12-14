@@ -159,10 +159,13 @@ def _sparse_pair_records(ctx, records, positions, enabled=True):
     exclusive = False
     cursor = 0
     count = len(records)
-    for index in positions:
+    # A matching second transfer must itself have a position. Keep the
+    # unmodified prefix pending until a barrier or a successful pair edits
+    # the stream. Isolated transfers need no operand tuples or output slice.
+    position_count = len(positions)
+    for position, index in enumerate(positions):
         if index < cursor:
             continue
-        out.extend(records[cursor:index])
         record_id = records[index]
         barrier = ctx.memory_pair_barrier(record_id)
         if barrier is not None:
@@ -172,26 +175,32 @@ def _sparse_pair_records(ctx, records, positions, enabled=True):
                 raise BackendUnavailable("self AArch64 memory-pair pass saw an unmatched barrier end")
             else:
                 depth -= 1
+            if cursor < index:
+                out.extend(records[cursor:index])
             cursor = index + 1
             continue
         opcode = ctx.opcode(record_id)
         if opcode.startswith(_PAIR_EXCLUSIVE_BEGIN):
             exclusive = True
         if (enabled and depth == 0 and not exclusive and index + 1 < count
+                and position + 1 < position_count and positions[position + 1] == index + 1
                 and opcode in ("ldr", "str", "ldur", "stur")):
             if ctx.memory_pair_barrier(records[index + 1]) is None:
                 paired = _pair(ctx, record_id, records[index + 1])
                 if paired is not None:
+                    if cursor < index:
+                        out.extend(records[cursor:index])
                     out.append(paired)
                     cursor = index + 2
                     continue
-        out.append(record_id)
         if opcode == "clrex" or opcode.startswith(_PAIR_EXCLUSIVE_END):
             exclusive = False
-        cursor = index + 1
     if depth != 0:
         raise BackendUnavailable("self AArch64 memory-pair pass saw an unterminated barrier")
-    out.extend(records[cursor:])
+    if not cursor:
+        return records
+    if cursor < count:
+        out.extend(records[cursor:])
     return out
 
 

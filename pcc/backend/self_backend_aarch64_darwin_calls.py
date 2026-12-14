@@ -2112,6 +2112,23 @@ def emit_scalar_register_arguments(
     where this order changes nothing.
     """
 
+    # A single source cannot participate in a parallel move cycle.
+    if not entries:
+        return []
+    if len(entries) == 1:
+        register_index, value, type_id, value_id = entries[0]
+        source = _register_argument_source(func, kernel, value, type_id, value_id)
+        if source < 0:
+            return materialize_scalar_value_indexed(
+                func, kernel, value, type_id, register_index, module_symbols,
+                value_id=value_id,
+            )
+        destination_register = reg_name_indexed(kernel, type_id, register_index)
+        source_register = reg_name_indexed(kernel, type_id, source)
+        if destination_register == source_register:
+            return []
+        return [emitted_move_register_line(destination_register, source_register)]
+
     lines: list[str] = []
     moves: list[list[int]] = []
     loads: list[tuple[int, str, int, int]] = []
@@ -2207,10 +2224,12 @@ def emit_call_instruction_indexed(
     linux_known = is_vararg_call
     linux = linux_known and is_aarch64_linux_triple(module_symbols.target_triple)
     fixed_count = fixed_arg_count if is_vararg_call and not linux else arg_count
-    stack_arg_entries: list[tuple[int, int]] = []
-    indirect_stack_ptr_entries: list[tuple[int, int]] = []
-    pending_indirect_stack_literals: list[tuple[int, int]] = []
-    pending_indirect_reg_literals: list[tuple[int, str]] = []
+    # Register-only calls need no stack or aggregate work lists. Keep
+    # separate queues for the ABI order once an argument actually spills.
+    stack_arg_entries: list[tuple[int, int]] | None = None
+    indirect_stack_ptr_entries: list[tuple[int, int]] | None = None
+    pending_indirect_stack_literals: list[tuple[int, int]] | None = None
+    pending_indirect_reg_literals: list[tuple[int, str]] | None = None
     scalar_register_args: list[tuple[int, str, int, int]] = []
     lines: list[str] = []
     stack_offset = 0
@@ -2279,14 +2298,20 @@ def emit_call_instruction_indexed(
                 ptr_offset = stack_offset
                 stack_offset += 8
                 if _can_spill_aggregate_constant(value):
+                    if pending_indirect_stack_literals is None:
+                        pending_indirect_stack_literals = []
                     pending_indirect_stack_literals.append(
                         (ptr_offset, arg_index)
                     )
                 else:
+                    if indirect_stack_ptr_entries is None:
+                        indirect_stack_ptr_entries = []
                     indirect_stack_ptr_entries.append(
                         (ptr_offset, arg_index)
                     )
             else:
+                if stack_arg_entries is None:
+                    stack_arg_entries = []
                 stack_arg_entries.append((stack_offset, arg_index))
                 stack_offset += (
                     stack_arg_storage_size_indexed(kernel, arg_type_id, linux=linux)
@@ -2296,6 +2321,8 @@ def emit_call_instruction_indexed(
         if arg_is_indirect:
             first_register = "x" + str(first_register_index)
             if _can_spill_aggregate_constant(value):
+                if pending_indirect_reg_literals is None:
+                    pending_indirect_reg_literals = []
                 pending_indirect_reg_literals.append(
                     (arg_index, first_register)
                 )
@@ -2337,6 +2364,8 @@ def emit_call_instruction_indexed(
     while arg_index < arg_count:
         raw: CompilerInt4 = kernel.call_arg(header.fourth + arg_index)
         stack_offset = _align_to(stack_offset, 8)
+        if stack_arg_entries is None:
+            stack_arg_entries = []
         stack_arg_entries.append((stack_offset, arg_index))
         variadic_kind_id = kernel.type_kind_id(raw.first)
         stack_offset += (
@@ -2344,21 +2373,25 @@ def emit_call_instruction_indexed(
         )
         arg_index += 1
 
-    indirect_reg_literal_entries: list[tuple[int, int, str]] = []
-    for indexed_arg, reg in pending_indirect_reg_literals:
+    indirect_reg_literal_entries: list[tuple[int, int, str]] | None = None
+    for indexed_arg, reg in pending_indirect_reg_literals or ():
         raw: CompilerInt4 = kernel.call_arg(header.fourth + indexed_arg)
         arg_span: CompilerInt4 = kernel.type_span(raw.first)
         stack_offset = _align_to(stack_offset, arg_span.fourth)
         temp_offset = stack_offset
         stack_offset += arg_span.third
+        if indirect_reg_literal_entries is None:
+            indirect_reg_literal_entries = []
         indirect_reg_literal_entries.append((temp_offset, indexed_arg, reg))
-    indirect_stack_literal_entries: list[tuple[int, int, int]] = []
-    for ptr_offset, indexed_arg in pending_indirect_stack_literals:
+    indirect_stack_literal_entries: list[tuple[int, int, int]] | None = None
+    for ptr_offset, indexed_arg in pending_indirect_stack_literals or ():
         raw: CompilerInt4 = kernel.call_arg(header.fourth + indexed_arg)
         arg_span: CompilerInt4 = kernel.type_span(raw.first)
         stack_offset = _align_to(stack_offset, arg_span.fourth)
         temp_offset = stack_offset
         stack_offset += arg_span.third
+        if indirect_stack_literal_entries is None:
+            indirect_stack_literal_entries = []
         indirect_stack_literal_entries.append(
             (ptr_offset, temp_offset, indexed_arg)
         )
@@ -2376,7 +2409,7 @@ def emit_call_instruction_indexed(
         lines.extend(emit_slot_base_address_parts(dest_offset, "x8"))
     if stack_size:
         lines.extend(emit_add_offset("sp", "sp", -stack_size, scratch_reg="x15"))
-        for temp_offset, indexed_arg, reg in indirect_reg_literal_entries:
+        for temp_offset, indexed_arg, reg in indirect_reg_literal_entries or ():
             raw: CompilerInt4 = kernel.call_arg(header.fourth + indexed_arg)
             arg_type = kernel.type_desc(raw.first)
             value = (
@@ -2395,7 +2428,7 @@ def emit_call_instruction_indexed(
                     module_symbols=module_symbols,
                 )
             )
-        for ptr_offset, temp_offset, indexed_arg in indirect_stack_literal_entries:
+        for ptr_offset, temp_offset, indexed_arg in indirect_stack_literal_entries or ():
             raw: CompilerInt4 = kernel.call_arg(header.fourth + indexed_arg)
             arg_type = kernel.type_desc(raw.first)
             value = (
@@ -2419,7 +2452,7 @@ def emit_call_instruction_indexed(
                 lines.append(emitted_memory_instruction_line("str", "x12", "x14"))
             else:
                 lines.append(emitted_memory_instruction_line("str", "x12", "sp"))
-        for ptr_offset, indexed_arg in indirect_stack_ptr_entries:
+        for ptr_offset, indexed_arg in indirect_stack_ptr_entries or ():
             raw: CompilerInt4 = kernel.call_arg(header.fourth + indexed_arg)
             arg_type = kernel.type_desc(raw.first)
             value = (
@@ -2441,7 +2474,7 @@ def emit_call_instruction_indexed(
                 lines.append(emitted_memory_instruction_line("str", "x12", "x14"))
             else:
                 lines.append(emitted_memory_instruction_line("str", "x12", "sp"))
-        for offset, indexed_arg in stack_arg_entries:
+        for offset, indexed_arg in stack_arg_entries or ():
             raw: CompilerInt4 = kernel.call_arg(header.fourth + indexed_arg)
             emit_kind_id = kernel.type_kind_id(raw.first)
             emit_value = (

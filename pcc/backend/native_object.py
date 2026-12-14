@@ -56,6 +56,7 @@ from .macho_obj import (
     _DATA_IN_CODE_UNITS,
     _PROVEN_RELOCATION_SHAPES,
     _claim_relocation_offset,
+    _empty_text_shape,
     _relocation_offset_bitmap,
     _validate_relocation,
     _validate_section,
@@ -2492,6 +2493,8 @@ def _validate_packed_native_object(
             raise NativeObjectError("native object virtual layout exceeds uint64")
         vm_cursor += section.vm_size
 
+        section_symbols = symbols_by_section[section_index]
+        empty_text = False
         is_zerofill = _packed_is_zerofill(section)
         if is_zerofill:
             seen_zerofill_segments.add(section.segname)
@@ -2517,16 +2520,20 @@ def _validate_packed_native_object(
                     f"content section {section.sectname} after a zerofill section"
                 )
             if section.data_size == 0:
-                raise NativeObjectError(
-                    f"empty section {section.segname},{section.sectname}"
+                empty_text = _empty_text_shape(
+                    section.segname, section.sectname, section_symbols,
+                    section.relocation_count, section.data_in_code,
                 )
+                if not empty_text:
+                    raise NativeObjectError(
+                        f"empty section {section.segname},{section.sectname}"
+                    )
             if section.zerofill_size:
                 raise NativeObjectError(
                     f"{section.sectname}: zerofill_size on a non-zerofill section"
                 )
 
         section_type = section.flags & spec.SECTION_TYPE
-        section_symbols = symbols_by_section[section_index]
         if section.flags & spec.S_ATTR_DEBUG:
             if section_type != spec.S_REGULAR or section_symbols:
                 raise NativeObjectError(
@@ -2536,7 +2543,7 @@ def _validate_packed_native_object(
         for symbol in section_symbols:
             if symbol.weak_definition and not (section.flags & spec.S_ATTR_PURE_INSTRUCTIONS):
                 raise NativeObjectError("weak definition requires an external code symbol")
-            if not 0 <= symbol.offset < section.vm_size:
+            if not 0 <= symbol.offset < section.vm_size and not (empty_text and symbol.offset == 0):
                 raise NativeObjectError(
                     f"symbol {symbol.name!r} offset {symbol.offset} outside "
                     f"{section.sectname}"

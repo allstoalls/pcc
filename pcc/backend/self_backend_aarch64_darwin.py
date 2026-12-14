@@ -255,6 +255,10 @@ class _NativeAArch64Emission:
         self._owned_stack_windows = owned_stack_windows
         self._owns_window_mask: bool = False
         self._shared_direct_capture: bool = False
+        # Only the private driver can defer its module span. Public spans
+        # must remain observable after each append, including on failure.
+        self._defer_module_span: bool = False
+        self._capture_ranges: bool = False
         self._span_owner_transfer: _SpanOwnerTransfer | None = None
         self._peephole_boundary_retirement: _PeepholeBoundaryRetirement | None = None
         direct_semantics = borrow_direct_instruction_semantics() if optimize else None
@@ -323,7 +327,10 @@ class _NativeAArch64Emission:
         semantics = self.fragments.semantics
         if semantics is None:
             raise BackendUnavailable("optimized AArch64 semantics owner is missing")
-        append_semantic_event(self.fragments, semantics, self.module_span, event)
+        if self._defer_module_span:
+            append_semantic_event(self.fragments, semantics, self.module_span, event, self.scratch)
+        else:
+            append_semantic_event(self.fragments, semantics, self.module_span, event)
         if event.second == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
             self.barrier_depth = advance_aarch64_memory_pair_barrier(self.barrier_depth, event.first == 1)
 
@@ -429,8 +436,60 @@ class _NativeAArch64Emission:
             _require_indirect_call_record(records.get4_unchecked(record_id))
         if (line == DIRECT_CALL_INSTRUCTION_PLACEHOLDER) != (family == EMITTED_INSTRUCTION_CALL):
             raise BackendUnavailable("direct call marker does not match record family")
-        fragments.append_existing_record_id(self.module_span, record_id)
+        if self._defer_module_span:
+            self.scratch.append(record_id)
+        else:
+            fragments.append_existing_record_id(self.module_span, record_id)
         self.direct_index += 1
+
+    def _capture_range(self, parts: list[str], start: int, stop: int) -> None:
+        """Consume the pending instruction IDs in event order, without slicing."""
+        pending = self.direct_records
+        records = self.fragments.records
+        selected = self.scratch
+        direct = self._direct_placeholder
+        call = self._direct_call_placeholder
+        indirect = self._direct_indirect_call_placeholder
+        call_family = self._family_call
+        if sys.implementation.name == "cpython":
+            host_ids = getattr(self.fragments, "_private_module_ids", None)
+        index = start
+        while index < stop:
+            raw = parts[index]
+            if raw == direct or raw == call or raw == indirect:
+                position = self.direct_index
+                if position >= pending._length:
+                    raise BackendUnavailable("direct instruction transport is truncated")
+                record_id = pending.get_unchecked(position)
+                if record_id < 0 or record_id >= records._length // 4:
+                    raise BackendUnavailable("emission fragment record ID is invalid")
+                if raw == indirect:
+                    _require_indirect_call_record(records.get4_unchecked(record_id))
+                if (raw == call) != (records.get_unchecked(record_id * 4 + 1) == call_family):
+                    raise BackendUnavailable("direct call marker does not match record family")
+                if sys.implementation.name == "cpython":
+                    if host_ids is not None:
+                        host_ids.append(record_id)
+                    else:
+                        selected.append(record_id)
+                else:
+                    selected.append(record_id)
+                self.direct_index = position + 1
+            elif "\n" in raw or "\r" in raw:
+                for line in raw.splitlines():
+                    self.append(line)
+            else:
+                self.append(raw)
+            index += 1
+
+    def _commit_module_span(self) -> None:
+        if (self.direct_index or self.direct_records._length
+                or self.fragments.spans.length(self.module_span)):
+            raise BackendUnavailable("private module span has pending records or a published root")
+        # The first pass must still validate the run and its window mask.
+        self.fragments.spans.append_ids(self.module_span, self.scratch)
+        self.scratch.clear()
+        self._defer_module_span = False
 
 
     def _capture_direct_host(self, line: str) -> bool:
@@ -559,6 +618,8 @@ class _NativeAArch64Emission:
             _observe_peephole_boundary_permission(boundary_retirement, phase_timing)
             if not self.collecting_optimized or self.fragments.semantics is None:
                 raise BackendUnavailable("optimized module capture is not active")
+            if self._defer_module_span:
+                self._commit_module_span()
             if self._span_owner_transfer is not None and not _owned_timer_is_canonical(phase_timing):
                 self._span_owner_transfer.revoke()
             if phase_timing is not None:
@@ -691,6 +752,9 @@ class _NativeAArch64Emission:
 
     def publish_fragment(self, fragment: CompilerInt2) -> None:
         if self.collecting_optimized:
+            if self._defer_module_span:
+                self._collect_fragment(fragment)
+                return
             self.fragments.start_cursor(fragment)
             record_id = self.fragments.next_record_id()
             while record_id >= 0:
@@ -714,7 +778,16 @@ class _NativeAArch64Emission:
             if flat_ids is not None:
                 words = flat_publication_words(records)
         flat_index = 0
-        if flat_ids is None:
+        run_index = -1
+        run_end = -1
+        runs: CompilerIntArena = fragments.spans.runs
+        if records._address != 0 and self._capture_ranges and flat_ids is None:
+            bounds: CompilerInt2 = fragments.spans.single_run_bounds(fragment)
+            run_index = bounds.first
+            run_end = bounds.second
+        if run_index >= 0:
+            record_id = runs.get_unchecked(run_index)
+        elif flat_ids is None:
             fragments.start_cursor(fragment)
             record_id = fragments.next_record_id()
         else:
@@ -813,13 +886,41 @@ class _NativeAArch64Emission:
                 elif family == EMITTED_INSTRUCTION_CALL:
                     self.call_count += 1
             self.fragment_record_count += 1
-            if flat_ids is None:
+            if run_index >= 0:
+                run_index += 1
+                record_id = runs.get_unchecked(run_index) if run_index < run_end else -1
+            elif flat_ids is None:
                 record_id = fragments.next_record_id()
             else:
                 flat_index += 1
                 record_id = flat_ids[flat_index] if flat_index < len(flat_ids) else -1
 
+    def _collect_fragment(self, fragment: CompilerInt2) -> None:
+        fragments = self.fragments
+        records = fragments.records
+        start = self.scratch._length
+        depth = self.barrier_depth
+        try:
+            fragments.start_cursor(fragment)
+            record_id = fragments.next_record_id()
+            while record_id >= 0:
+                if record_id >= records._length // 4:
+                    raise BackendUnavailable("emission fragment record ID is invalid")
+                if records.get_unchecked(record_id * 4 + 1) == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
+                    self.barrier_depth = advance_aarch64_memory_pair_barrier(
+                        self.barrier_depth, records.get_unchecked(record_id * 4) == 1,
+                    )
+                self.scratch.append(record_id)
+                record_id = fragments.next_record_id()
+        except Exception:
+            self.scratch.truncate(start)
+            self.barrier_depth = depth
+            raise
+
     def extend(self, lines: list[str]) -> None:
+        if self.collecting_optimized and self._capture_ranges:
+            self._capture_range(lines, 0, len(lines))
+            return
         for raw in lines:
             if "\n" in raw or "\r" in raw:
                 for line in raw.splitlines():
@@ -1284,6 +1385,16 @@ def _emit_prepared_aarch64_darwin_lines(
                         capture_owner_safe = flat_methods_stable()
                     if capture_owner_safe:
                         native_sink._bind_shared_direct_capture()
+                        if sys.implementation.name == "cpython":
+                            native_sink._capture_ranges = getattr(
+                                native_sink.fragments, "_private_module_ids", None,
+                            ) is not None
+                        else:
+                            # The textual encoder uses scratch only on the
+                            # unoptimized route. Here it owns live IDs until
+                            # the complete module is handed to the first pass.
+                            native_sink._defer_module_span = True
+                            native_sink._capture_ranges = True
             return _emit_prepared_aarch64_darwin_lines_active(
                 prepared,
                 optimize,
@@ -4029,6 +4140,8 @@ def _emit_dense_indexed_function_blocks(
         and type(native_sink.builder) is AArch64ModuleBuilder
         and not native_sink.collecting_optimized
     )
+    direct_events = (reload_spans is not None and native_sink.collecting_optimized
+                     and native_sink._capture_ranges)
     direct_targets = _direct_branch_targets_in_range(kernel)
     while block_position < block_count:
         block_id = (
@@ -4037,7 +4150,11 @@ def _emit_dense_indexed_function_blocks(
             else block_position
         )
         block_name = kernel.block_names[block_id]
-        if native_block_labels:
+        if direct_events:
+            if block_position:
+                native_sink.append_empty()
+            native_sink.append_label(_block_label(func.name, block_name))
+        elif native_block_labels:
             native_sink.builder.append_label(_block_label(func.name, block_name))
         elif block_position == 0:
             if native_sink is None:
@@ -4138,14 +4255,20 @@ def _emit_dense_indexed_function_blocks(
                     for record_index in suffix_records:
                         lines.extend(stack_map_plan.packed_record_reload_lines(record_index))
                 else:
-                    native_sink.extend(parts[:split])
-                    for record_index in suffix_records:
-                        fragment: CompilerInt2 = native_sink.fragments.new_fragment()
-                        stack_map_plan.append_packed_label_span(
-                            native_sink.fragments, fragment, record_index,
-                        )
-                        native_sink.publish_fragment(fragment)
-                    native_sink.extend(parts[split:])
+                    if direct_events:
+                        native_sink._capture_range(parts, 0, split)
+                        for record_index in suffix_records:
+                            native_sink.append_label(records.label(record_index))
+                        native_sink._capture_range(parts, split, len(parts))
+                    else:
+                        native_sink.extend(parts[:split])
+                        for record_index in suffix_records:
+                            fragment: CompilerInt2 = native_sink.fragments.new_fragment()
+                            stack_map_plan.append_packed_label_span(
+                                native_sink.fragments, fragment, record_index,
+                            )
+                            native_sink.publish_fragment(fragment)
+                        native_sink.extend(parts[split:])
                     for record_index in suffix_records:
                         if reload_spans is not None and not reload_spans.get_unchecked(record_index * 4 + 3):
                             continue
@@ -4154,7 +4277,10 @@ def _emit_dense_indexed_function_blocks(
                             native_sink.fragments, fragment, record_index,
                         )
                         native_sink.publish_fragment(fragment)
-                suffix_records = []
+                if direct_events:
+                    suffix_records.clear()
+                else:
+                    suffix_records = []
             while error_edge_offset < error_span.second:
                 edge_id = error_span.first + error_edge_offset
                 trigger = kernel.inline_error_edge_trigger(edge_id)
@@ -4277,10 +4403,12 @@ if sys.implementation.name == "cpython":
     install_private_sink_bulk(_NativeAArch64Emission)
     register_flat_methods(_NativeAArch64Emission, (
         "__init__", "finish_optimized_instructions", "publish_fragment", "close",
-        "_capture_direct_host", "_capture_line", "_capture_event", "append",
+        "_capture_direct_host", "_capture_line", "_capture_event", "append", "extend",
+        "_capture_range",
         "_bind_shared_direct_capture", "_publish_shared_direct", "release_captured_function",
         "append_empty", "append_label", "append_code_directive",
     ))
+    register_flat_methods(FunctionStackMapPlan, ("append_packed_label_span",))
     register_flat_methods(sys.modules[__name__], (
         "_emit_prepared_aarch64_darwin_lines_active",
         "_emit_prepared_aarch64_darwin_lines", "emit_aarch64_darwin_indexed_transport",

@@ -149,6 +149,31 @@ def _run_pair(route, seq, enabled):
     return [(ctx.opcode(r), ctx.operands(r), ctx.memory_pair_barrier(r)) for r in out]
 
 
+@pytest.mark.parametrize("count", (4, 16, 64))
+def test_sparse_isolated_transfers_do_not_decode_operands(count):
+    ctx = PairEvents()
+    records = []
+    positions = []
+    for _ in range(count):
+        positions.append(len(records))
+        records.extend([ctx.transfer("ldr", 9, 29, 0), ctx.add("nop")])
+    reads = []
+    original = ctx.operands
+
+    def observe(record):
+        reads.append(record)
+        return original(record)
+
+    ctx.operands = observe
+    assert typed._sparse_pair_records(ctx, records, positions) == records
+    assert not reads
+    positions.extend([len(records), len(records) + 1])
+    records.extend([ctx.transfer("ldr", 9, 29, 0), ctx.transfer("ldr", 10, 29, 8)])
+    paired = typed._sparse_pair_records(ctx, records, positions)
+    assert paired[:-1] == records[:-2] and ctx.opcode(paired[-1]) == "ldp"
+    assert reads == records[-2:]
+
+
 @pytest.mark.parametrize("enabled", (True, False))
 @pytest.mark.parametrize("width", (1, 2, 3, 4))
 def test_sparse_pair_matches_dense_loop(enabled, width):

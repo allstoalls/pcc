@@ -50,6 +50,23 @@ _RET = b"\xc0\x03\x5f\xd6"
 _BL_PLACEHOLDER = b"\x00\x00\x00\x94"
 
 
+@pytest.mark.parametrize("offset,flags", [(1, 0), (0, 1), (0, 3)])
+def test_packed_empty_text_rejects_bad_anchor(offset, flags):
+    payload = encode_native_object_from_sections([Section(
+        "__text", "__TEXT", data=b"", align_log2=0, flags=TEXT_SECTION_FLAGS,
+        symbols=(TextSymbol("ltmp0", 0, external=False),),
+    )])
+    packed = decode_packed_native_object(payload)
+    symbol, = packed.symbols
+    start = payload.index(b"ltmp0") + len(b"ltmp0")
+    row = native_object_module._SYMBOL
+    assert row.unpack_from(payload, start) == (symbol.section_index, 0, 0)
+    invalid = bytearray(payload)
+    row.pack_into(invalid, start, symbol.section_index, offset, flags)
+    with pytest.raises(NativeObjectError, match="outside|empty section"):
+        decode_packed_native_object(bytes(invalid))
+
+
 @pytest.mark.parametrize("names", [[], ["_main"], ["abc", "defg"], ["_a", "_z", "_a"], ["é", "long_name"]])
 def test_string_table_preserves_encoded_offsets_and_padding(names):
     from pcc.backend.macho_obj import _build_string_table

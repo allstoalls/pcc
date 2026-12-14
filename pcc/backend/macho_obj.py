@@ -376,19 +376,24 @@ def _align_up(value: int, align_log2: int) -> int:
 
 
 def _is_default_empty_text(sec: Section, relocation_count: int) -> bool:
+    return not sec.data and _empty_text_shape(
+        sec.segname, sec.sectname, sec.symbols, relocation_count, sec.data_in_code,
+    )
+
+
+def _empty_text_shape(segname, sectname, symbols, relocation_count, data_in_code) -> bool:
     # as(1) always writes its default __TEXT,__text section, even for input
     # with no code.  It is the one content section that may be empty: it
     # references nothing and defines at most local labels (as(1)'s ltmp0).
     return (
-        sec.segname == "__TEXT"
-        and sec.sectname == "__text"
-        and not sec.data
+        segname == "__TEXT"
+        and sectname == "__text"
         and all(
             not symbol.external and not symbol.private_external
-            for symbol in sec.symbols
+            for symbol in symbols
         )
         and relocation_count == 0
-        and not sec.data_in_code
+        and not data_in_code
     )
 
 

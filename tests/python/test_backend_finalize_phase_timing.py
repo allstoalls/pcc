@@ -661,13 +661,24 @@ def test_real_transport_timing_preserves_encoded_sections(monkeypatch, target, o
         assert transport.fallback_instruction_count == 0
         sections, undefined = transport.assemble_sections()
         if empty:
-            # Finalization of a truly empty module is valid, but an encoder
-            # must not fabricate an object from an empty section inventory.
-            assert sections == [] and undefined == []
+            # The default local text anchor is a real section. A missing
+            # section inventory must still be rejected independently.
+            from pcc.backend import macho_obj, macho_spec
+            from pcc.backend.native_object import decode_packed_native_object
+
+            assert sections == [macho_obj.Section(
+                "__text", "__TEXT", data=b"", align_log2=0,
+                flags=macho_spec.S_ATTR_PURE_INSTRUCTIONS,
+                symbols=(macho_obj.TextSymbol("ltmp0", 0, external=False),),
+            )] and undefined == []
             assert transport.structured_instruction_count == 0
-            with pytest.raises(NativeObjectError, match="^at least one section is required$") as caught:
-                encode_native_object_from_sections(sections, undefined=undefined)
-            outcomes.append((sections, undefined, str(caught.value)))
+            encoded = encode_native_object_from_sections(sections, undefined=undefined)
+            packed = decode_packed_native_object(encoded)
+            assert packed.sections[0].data_size == 0
+            assert not packed.symbols[0].external and packed.symbols[0].offset == 0
+            with pytest.raises(NativeObjectError, match="^at least one section is required$"):
+                encode_native_object_from_sections([], undefined=undefined)
+            outcomes.append((sections, undefined, encoded))
         else:
             encoded = encode_native_object_from_sections(sections, undefined=undefined)
             assert sections and encoded

@@ -788,7 +788,6 @@ if sys.implementation.name == "cpython":
         for index in merge(barriers, candidates):
             if index < cursor:
                 continue
-            out.extend(records[cursor:index])
             rid = records[index]
             if flags[index] & 1:
                 barrier = ctx.memory_pair_barrier(rid)
@@ -802,6 +801,8 @@ if sys.implementation.name == "cpython":
                     )
                 else:
                     depth -= 1
+                if cursor < index:
+                    out.extend(records[cursor:index])
                 cursor = index + 1
                 continue
             opcode = cache.opcode_at(index) if codes[index] == 255 else codes[index]
@@ -813,22 +814,26 @@ if sys.implementation.name == "cpython":
                 and not exclusive
                 and index + 1 < count
                 and opcode in _MEM
+                and (codes[index + 1] in _MEM or codes[index + 1] == 255)
             ):
                 if ctx.memory_pair_barrier(records[index + 1]) is None:
                     paired = _pair(ctx, rid, records[index + 1])
                     if paired is not None:
+                        if cursor < index:
+                            out.extend(records[cursor:index])
                         out.append(paired)
                         cursor = index + 2
                         continue
-            out.append(rid)
             if opcode in _END:
                 exclusive = False
-            cursor = index + 1
         if depth != 0:
             raise BackendUnavailable(
                 "self AArch64 memory-pair pass saw an unterminated barrier"
             )
-        out.extend(records[cursor:])
+        if not cursor:
+            return records
+        if cursor < count:
+            out.extend(records[cursor:])
         return out
 
     def sparse_nops(ctx, records, cache):

@@ -1190,6 +1190,20 @@ class CompilerRecordSpanArena:
         node: CompilerInt3 = self.nodes.get3_unchecked(root.first)
         return node.first == -3 and node.third == root.second
 
+    def single_run_bounds(self, span: CompilerInt2) -> CompilerInt2:
+        """Borrow [start, end) during a read-only visit of a single run.
+
+        No interior pointer escapes. A tree, an editable tail or an invalid
+        node goes through the ordinary cursor and its existing diagnostics.
+        """
+        root: CompilerInt2 = self._root(span)
+        if (not self.host_tail_runs and 0 <= root.first < self.nodes._length // 3):
+            node: CompilerInt3 = self.nodes.get3_unchecked(root.first)
+            if (node.first in (-2, -3) and node.third == root.second
+                    and node.third > 0 and 0 <= node.second <= self.runs._length - node.third):
+                return CompilerInt2(node.second, node.second + node.third)
+        return CompilerInt2(-1, -1)
+
     def copy_ids(self, span: CompilerInt2, out: CompilerIntArena) -> None:
         """Append the span's record IDs to ``out``; runs are copied in bulk."""
 
