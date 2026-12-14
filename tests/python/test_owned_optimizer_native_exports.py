@@ -36,6 +36,7 @@ FUSED_PROTOCOL_OWNER = "pcc.frontends.python.fused_protocol_pass"
 FUSED_PROTOCOL_SYMBOL = "user_pcc_frontends_python_fused_protocol_pass_fused_protocol_text"
 PROVIDERS = (
     ("pcc.ir.optimization.mem2reg", "mem2reg_text", "ptr", ("ptr",)),
+    ("pcc.ir.optimization.mem2reg", "mem2reg_with_decisions", "ptr", ("ptr", "ptr")),
     ("pcc.ir.optimization.instsimplify", "simplify_module_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.simplifycfg", "simplify_cfg_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.foldselect", "fold_two_entry_phi_text", "ptr", ("ptr",)),

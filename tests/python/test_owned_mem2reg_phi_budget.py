@@ -74,3 +74,26 @@ def test_budget_is_operands_against_accesses():
     assert owned._PHI_OPERAND_SLACK == 64
     assert owned.mem2reg_text(_funnel(76))[1]
     assert not owned.mem2reg_text(_funnel(77))[1]
+
+
+def test_decisions_record_the_actual_phi_budget_without_changing_ir(monkeypatch):
+    def unexpected_decision(*args):
+        raise AssertionError("disabled tracing allocated a decision")
+
+    for count, outcome, category, reason in (
+        (76, "promoted", "applied", "slot_promoted"),
+        (77, "rejected", "cost", "phi_operand_budget_exceeded"),
+    ):
+        text = _funnel(count)
+        with monkeypatch.context() as silent:
+            silent.setattr(owned, "_decision", unexpected_decision)
+            expected = owned.mem2reg_text(text)
+        decisions = []
+        assert owned.mem2reg_with_decisions(text, decisions) == expected
+        assert decisions == [{
+            "schema": "pcc.optimization_decision.v1",
+            "event": "decision", "pass": "mem2reg", "phase": "cfg",
+            "function": "funnel", "candidate": "flag",
+            "decision": outcome, "category": category, "reason": reason,
+            "accesses": 3, "estimated_phi_operands": count, "budget": 76,
+        }]

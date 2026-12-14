@@ -95,7 +95,7 @@ qualified:
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
 | `scripts/pcc_ir_diff.py` | Structural IR diff — use instead of `diff` when asking "did my change alter codegen?" |
 | `scripts/pcc_ir_metamorph.py` | Seeded meaning-preserving IR mutations (`pcc/diagnostics/ir_metamorph.py`). `mutate` writes a variant to compile and run against the original (an optimizer or backend bug that depends on spelling, order or constant shape changes the result); `recover` lists what an owned pass list does not fold back after a mutation; `idempotence` lists functions a pass list still changes on its own output. Names, phi order and literal spelling are normalized before comparing. |
-| `scripts/pcc_passes_explain.py --telemetry PATH` | Read observed IR-pass JSONL in recorded order, preserving run/cache/skip/error status. Without a receipt reports UNKNOWN. Does not infer native ownership or useful IR changes from configuration or byte counts. |
+| `scripts/pcc_passes_explain.py --telemetry PATH` | Read [observed pass and mem2reg decisions](#query-mem2reg-decisions) as text or JSON. |
 | `scripts/pcc_gc_viewer.py`, `scripts/pcc_trace_viewer.py` | GC state / runtime trace inspection. |
 | `scripts/probe_stage1_closure.py` | Is a module inside the no-libpython stage1 closure. |
 | `scripts/probe_stage1_closure_on_mode.py --module NAME --mode off\|on\|both --emit-ir-dir DIR` | Select exact tightened-closure modules for standalone fallback attribution. Writes source-hashed IR/error receipts with the existing action/plumbing/target classification; this is frontend IR evidence, not contextual or native execution proof. |
@@ -117,6 +117,34 @@ For the documentation migration itself,
 checks the pinned old guide, exact contract moves, section accounting and
 local link paths. Its semantic-review boundary is recorded in
 [`agents-migration-audit.md`](agents-migration-audit.md).
+
+## Query mem2reg decisions
+
+Use a new JSONL path for each run. For example, given a text IR module in
+`input.ll` with a function `@choose` and an entry slot `%slot`, run the
+owned optimizer under the host interpreter and query the observed decisions.
+
+```sh
+out=$(mktemp -d)
+PCC_PYTHON_IR_PASS_TELEMETRY_PATH="$out/passes.jsonl" \
+    uv run python -m pcc.frontends.python.ir_pass_pipeline demo default input.ll > "$out/optimized.ll"
+uv run python scripts/pcc_passes_explain.py --telemetry "$out/passes.jsonl" \
+    --module demo --function choose --candidate slot --format json
+```
+
+Omit filters to discover IR names. The same opt-in path works for serial
+Python frontend passes and direct object workers when they run owned passes.
+The separate file-pair pool has no module names and emits no slot decisions.
+Missing observations yield `UNKNOWN`. A pipeline duration covers the whole
+group. Only individual pass events populate `ran` and `skipped`.
+
+Each `pcc.optimization_decision.v1` row describes the CFG phase of mem2reg.
+It reports the first disqualifying use of a candidate or the estimated PHI
+operands and budget when placement was reached. Function-wide analysis
+failures have a null candidate. A promotion requires the final rewrite check
+to pass. Later textual cleanup and SROA can still change the resulting IR.
+The [budget regression](../tests/python/test_owned_mem2reg_phi_budget.py)
+checks the inclusive limit of 76 operands for three accesses.
 
 ## Profiling checks
 

@@ -731,10 +731,10 @@ def run_codegen_worker(
                     raise _worker_failure(closure_message)
                 ir_text = str(generated_module) if render_ir_text else ""
                 if direct_passes:
-                    from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+                    from pcc.frontends.python.compiled_owned_passes import run_module_passes
 
                     pass_started = time.monotonic()
-                    ir_text = run_owned_passes(ir_text, direct_passes)
+                    ir_text = run_module_passes(ir_text, direct_passes, module_name)
                     publish_worker_resource("passes:" + str(index))
                     if worker_timing:
                         sys.stderr.write(

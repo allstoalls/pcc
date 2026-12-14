@@ -2124,6 +2124,13 @@ def _populate_owned_optimizer_exports(out):
             ),
         }
 
+    owner = "pcc.ir.optimization.mem2reg"
+    out[owner]["mem2reg_with_decisions"] = _native_function_object_export(
+        owner, "mem2reg_with_decisions", changed_text, (text, ("dyn",)),
+        (_export_arg("ir_text", text), _export_arg("decisions")),
+        docstring="Append CFG decisions when requested and return (text, changed).",
+    )
+
     # This provider uses the same (text, changed) result, but its positional
     # argument is named text rather than ir_text. Preserve the real binder.
     owner = "pcc.frontends.python.fused_protocol_pass"

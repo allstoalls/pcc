@@ -246,25 +246,47 @@ _IDOM_WALK_LIMIT = 1 << 20
 def mem2reg_text(ir_text: str) -> tuple[str, bool]:
     """Promote what this module can prove, returning ``(text, changed)``."""
 
+    return mem2reg_with_decisions(ir_text, None)
+
+
+def mem2reg_with_decisions(ir_text: str, decisions) -> tuple[str, bool]:
+    """Append CFG decisions when requested and return (text, changed)."""
+
     text = str(ir_text)
     if " = alloca " not in text:
         return text, False
     module = MutableModule.parse(text)
     changed = False
     for function in module.functions:
-        if _promote_function(function):
+        if _promote_function(function, decisions):
             changed = True
     if not changed:
         return text, False
     return module.serialize(), True
 
 
-def _promote_function(function) -> bool:
+def _decision(function, candidate, decision, category, reason):
+    return {
+        "schema": "pcc.optimization_decision.v1",
+        "event": "decision",
+        "pass": "mem2reg",
+        "phase": "cfg",
+        "function": function.name,
+        "candidate": candidate,
+        "decision": decision,
+        "category": category,
+        "reason": reason,
+    }
+
+
+def _promote_function(function, decisions=None) -> bool:
     blocks = function.blocks
     if len(blocks) == 0:
         return False
     cfg = _build_cfg(function)
     if cfg is None:
+        if decisions is not None:
+            decisions.append(_decision(function, None, "skipped", "legality", "unproved_cfg"))
         return False
     successors, predecessors = cfg
     entry = blocks[0].name
@@ -276,14 +298,19 @@ def _promote_function(function) -> bool:
     reachable = set(order)
     idom = _immediate_dominators(order, predecessors, reachable)
     if idom is None:
+        if decisions is not None:
+            decisions.append(_decision(function, None, "skipped", "legality", "unproved_dominators"))
         return False
     frontiers = _dominance_frontiers(order, predecessors, idom, reachable)
     if frontiers is None:
+        if decisions is not None:
+            decisions.append(_decision(function, None, "skipped", "legality", "unproved_frontiers"))
         return False
-    uses = _collect_uses(function, candidates, reachable)
+    uses = _collect_uses(function, candidates, reachable, decisions)
     if not uses:
         return False
     children = _dominator_children(order, idom, entry)
+    costs = {} if decisions is not None else None
     plan = _rename(
         function,
         uses,
@@ -294,10 +321,26 @@ def _promote_function(function) -> bool:
         children,
         entry,
         reachable,
+        costs,
     )
-    if plan is None:
-        return False
-    return _apply(function, plan)
+    applied = plan is not None and _apply(function, plan)
+    if decisions is not None:
+        # The cost check only admits a slot to renaming. The whole function
+        # must also pass the final removed-reference check before we credit it.
+        for name in costs:
+            accesses, operands, budget, over_budget = costs[name]
+            if over_budget:
+                row = _decision(function, name, "rejected", "cost", "phi_operand_budget_exceeded")
+            elif applied:
+                row = _decision(function, name, "promoted", "applied", "slot_promoted")
+            else:
+                reason = "unproved_rename" if plan is None else "removed_reference_remains"
+                row = _decision(function, name, "rejected", "legality", reason)
+            row["accesses"] = accesses
+            row["estimated_phi_operands"] = operands
+            row["budget"] = budget
+            decisions.append(row)
+    return applied
 
 
 def _single_execution_prologue(entry: str, successors: dict, predecessors: dict) -> set:
@@ -348,7 +391,31 @@ def _entry_block_candidates(function, once: set) -> dict[str, str]:
     return out
 
 
-def _collect_uses(function, candidates: dict[str, str], reachable: set):
+def _rejected_use(function, name, block, instruction):
+    """Explain a conservative use rejection without changing eligibility."""
+    row = _decision(function, name, "rejected", "legality", "unsupported_slot_use")
+    row["opcode"] = instruction.opcode
+    row["block"] = block.name
+    # Raw tokens also occur in comments and strings. Only attribute a direct
+    # call with a complete, unquoted pointer argument to a named callee.
+    text = instruction.text.strip()
+    if instruction.opcode != "call" or '"' in text or ";" in text or not text.endswith(")"):
+        return row
+    at = text.find("@")
+    opening = text.find("(", at)
+    if at < 0 or opening < 0:
+        return row
+    callee = text[at + 1:opening].strip()
+    if _is_simple_name(callee):
+        for argument in _split_top_level(text[opening + 1:-1], ","):
+            if argument.strip() == "ptr %" + name:
+                row["reason"] = "address_passed_to_call"
+                row["callee"] = callee
+                break
+    return row
+
+
+def _collect_uses(function, candidates: dict[str, str], reachable: set, decisions=None):
     """Classify every mention of a candidate, dropping the ones that escape.
 
     Returns ``{alloca: {"type", "loads", "stores"}}`` where ``loads`` and
@@ -390,6 +457,8 @@ def _collect_uses(function, candidates: dict[str, str], reachable: set):
                 # deleting the instruction would leave that block referring to
                 # a value that no longer exists.
                 if not block_reachable:
+                    if decisions is not None:
+                        decisions.append(_decision(function, name, "rejected", "legality", "unreachable_use"))
                     _drop(surviving, loads, stores, name)
                     continue
                 if (
@@ -399,6 +468,10 @@ def _collect_uses(function, candidates: dict[str, str], reachable: set):
                 ):
                     value = store_parsed[1]
                     if not _is_simple_operand(value) or value == "%" + name:
+                        if decisions is not None:
+                            decisions.append(_decision(
+                                function, name, "rejected", "legality", "unsupported_store_value"
+                            ))
                         _drop(surviving, loads, stores, name)
                         continue
                     stores[name].append((block.name, index, value))
@@ -410,10 +483,14 @@ def _collect_uses(function, candidates: dict[str, str], reachable: set):
                 ):
                     loads[name].append((block.name, index, load_parsed[0]))
                     continue
+                if decisions is not None:
+                    decisions.append(_rejected_use(function, name, block, instruction))
                 _drop(surviving, loads, stores, name)
     out: dict[str, dict] = {}
     for name in surviving:
         if not loads[name] and not stores[name]:
+            if decisions is not None:
+                decisions.append(_decision(function, name, "skipped", "eligibility", "no_accesses"))
             continue
         out[name] = {
             "type": surviving[name],
@@ -767,6 +844,7 @@ def _rename(
     children: dict,
     entry: str,
     reachable: set,
+    costs=None,
 ):
     """Place phis, then rename on a dominator-tree walk.
 
@@ -793,7 +871,11 @@ def _rename(
         for block_name in blocks_for_name:
             operands = operands + len(predecessors.get(block_name, []))
         accesses = len(uses[name]["loads"]) + len(uses[name]["stores"])
-        if operands > _PHI_OPERANDS_PER_ACCESS * accesses + _PHI_OPERAND_SLACK:
+        budget = _PHI_OPERANDS_PER_ACCESS * accesses + _PHI_OPERAND_SLACK
+        over_budget = operands > budget
+        if costs is not None:
+            costs[name] = (accesses, operands, budget, over_budget)
+        if over_budget:
             # Left exactly as it was: its alloca, loads and stores stay.
             continue
         names.append(name)
@@ -943,7 +1025,9 @@ def _apply(function, plan: dict) -> bool:
     replacements = plan["replacements"]
     allocas = set(plan["allocas"])
 
-    kept_blocks = []
+    # Stage the new instruction lists. In a mixed module a different function
+    # can force serialization even when this function fails its final check.
+    pending_blocks = []
     for block in function.blocks:
         drop = removals.get(block.name, set())
         instructions = []
@@ -967,39 +1051,32 @@ def _apply(function, plan: dict) -> bool:
                 new_instructions.append(Instruction.from_text(line))
             new_instructions.extend(instructions[at:])
             instructions = new_instructions
-        block.instructions = instructions
-        kept_blocks.append(block)
-    function.blocks = kept_blocks
+        pending_blocks.append(instructions)
 
-    if replacements:
-        spellings: dict[str, str] = {}
-        for name, value in replacements.items():
-            spellings[name] = value
-        for block in function.blocks:
-            for instruction in block.instructions:
-                text = replace_local_names(instruction.text, spellings)
-                if text != instruction.text:
-                    instruction.text = text
-    if _references_removed(function, replacements, allocas):
-        return False
-    return True
-
-
-def _references_removed(function, replacements: dict, allocas: set) -> bool:
-    """Fail-closed check: no deleted definition may still be named."""
-    removed = set(allocas)
+    # Kept instructions still belong to the original blocks. Stage just the
+    # changed spellings until all references, including new phis, are valid.
+    removed = allocas
     for name in replacements:
         removed.add(name)
-    if not removed:
-        return False
-    for block in function.blocks:
-        for instruction in block.instructions:
-            if "%" not in instruction.text:
-                continue
-            for name in _local_names(instruction.text):
-                if name in removed:
-                    return True
-    return False
+    changed_instructions = []
+    changed_texts = []
+    for instructions in pending_blocks:
+        for instruction in instructions:
+            text = instruction.text
+            if replacements:
+                text = replace_local_names(text, replacements)
+            if "%" in text:
+                for name in _local_names(text):
+                    if name in removed:
+                        return False
+            if text != instruction.text:
+                changed_instructions.append(instruction)
+                changed_texts.append(text)
+    for index, instruction in enumerate(changed_instructions):
+        instruction.text = changed_texts[index]
+    for index, block in enumerate(function.blocks):
+        block.instructions = pending_blocks[index]
+    return True
 
 
 def _resolve(replacements: dict) -> dict:

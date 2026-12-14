@@ -278,6 +278,11 @@ def test_an_unreadable_terminator_leaves_the_function_alone() -> None:
     out, changed = owned.mem2reg_text(text)
     assert changed is False
     assert out == text
+    decisions = []
+    assert owned.mem2reg_with_decisions(text, decisions) == (text, False)
+    row, = decisions
+    assert (row["function"], row["candidate"]) == ("ehpad", None)
+    assert (row["decision"], row["reason"]) == ("skipped", "unproved_cfg")
 
 
 def test_a_switch_join_is_promoted() -> None:
