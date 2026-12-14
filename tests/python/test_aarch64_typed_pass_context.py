@@ -262,6 +262,7 @@ def test_typed_pass_record_reads_keep_value_abi(tmp_path):
     root = Path(__file__).resolve().parents[2]
     providers = [
         "pcc.backend.arm64_encode",
+        "pcc.backend.arm64_instruction",
         "pcc.backend.arm64_encode_producer",
         "pcc.backend.self_backend_value_arena",
         "pcc.backend.self_backend_aarch64_fragments",

@@ -490,6 +490,15 @@ class PackedNativeObject:
         self.sections = sections
         self.symbols = symbols
         self.relocation_target_indices: frozenset[int] = frozenset()
+        self._ordered_extern_proof = None
+
+    def has_ordered_extern_rows(self, index: int) -> bool:
+        # Only the decoder can establish this proof. A manually constructed
+        # view, or a view whose backing fields were replaced, must be read.
+        proof = self._ordered_extern_proof
+        return (proof is not None and self.encoded is proof[0]
+                and self.sections is proof[1] and self.symbols is proof[2]
+                and self.relocation_target_indices is proof[3] and index in proof[4])
 
     def section_data(self, section_index: int) -> object:
         # Host execution returns a zero-copy memoryview.  The pcc frontend does
@@ -1598,6 +1607,62 @@ def _packed_final_link_section_rows(item) -> bytes:
         records.close()
 
 
+def _project_ordered_text_rows(data: bytes, start: int, count: int,
+                               bias: int, names: list[str], symbols: dict[str, int]) -> bytes:
+    """Project an already validated contiguous input in descending offset order.
+
+    Only the owned final merge calls this kernel. The original immutable
+    bytes stay rooted across symbol lookups. Never retain an interior pointer
+    into a managed buffer. The output allocation is private until copied.
+    """
+    if start < 0 or count <= 0 or count > (len(data) - start) // 44:
+        raise NativeObjectError("invalid ordered text relocation span")
+    total: int = count * 12
+    native = _NATIVE_PAYLOAD_READS
+    output: int = 0
+    cursor: int = start + (count - 1) * 44
+    if native:
+        cursor += abi_constant("object.bytes.data_offset")
+        output = ptr_to_int(malloc(total))
+        if output == 0:
+            raise MemoryError("ordered text relocation allocation failed")
+    else:
+        buffer = bytearray(total)
+    try:
+        target: int = 0
+        while target < total:
+            if native:
+                offset: int = load_i64(data, cursor) + bias
+                source: int = load_i32(data, cursor + 8) & 0xFFFFFFFF
+                kind: int = load_i32(data, cursor + 12)
+                shape: int = load_i32(data, cursor + 16) & 0xFFFF
+            else:
+                fields = _RELOCATION.unpack_from(data, cursor)
+                offset = int(fields[0]) + bias
+                source = int(fields[1])
+                kind = int(fields[2])
+            symbol: int = symbols[names[source]]
+            if native:
+                store_i32(int_to_ptr(output), target, offset)
+                store_i32(int_to_ptr(output), target + 4, symbol)
+                store_i32(int_to_ptr(output), target + 8, shape | 0x10000 | (kind << 24))
+            else:
+                _FINAL_LINK_RELOCATION.pack_into(
+                    buffer, target, offset, symbol, fields[3], fields[4], 1, kind,
+                )
+            cursor -= 44
+            target += 12
+        if not native:
+            return bytes(buffer)
+        result = _py_bytes_new(int_to_ptr(output), total)
+        if ptr_is_null(result):
+            raise MemoryError("ordered text relocation bytes allocation failed")
+        return result
+    finally:
+        if native:
+            free(int_to_ptr(output))
+
+
 class OwnedMergedSourceView:
     """Final-link view over one validated, privately owned section merge.
 
@@ -1707,6 +1772,32 @@ class OwnedMergedSourceView:
         )
         pack_items = None
         self._source_sections = ()
+
+    def _install_ordered_text_rows(self, spans) -> None:
+        """Finish exclusively packed text chunks after final symbol numbering."""
+        for key, inputs in spans.items():
+            index = self._section_index[key] - 1
+            section = self._sections[index]
+            if section["nreloc"] or self._raw_relocations[index]:
+                raise NativeObjectError("mixed ordered and ordinary text relocations")
+            end = 0
+            count = 0
+            chunks = []
+            for position in range(len(inputs)):
+                data, source, bias, names = inputs[position]
+                if (bias < end or bias % 4 or bias + source.data_size > section["size"]
+                        or bias + source.data_size > 0x80000000):
+                    raise NativeObjectError("invalid ordered text relocation placement")
+                end = bias + source.data_size
+                count += source.relocation_count
+                _validate_final_link_relocation_count(count)
+                chunks.append(_project_ordered_text_rows(
+                    data, source.relocation_offset, source.relocation_count,
+                    bias, names, self._symbol_index,
+                ))
+                inputs[position] = None
+            self._raw_relocations[index] = b"".join(chunks)
+            section["nreloc"] = count
 
     def link_view(self):
         return self
@@ -2221,6 +2312,8 @@ def _packed_section_target_relocations(packed: PackedNativeObject, section_index
     section = packed.sections[section_index]
     data = packed.encoded
     targets = []
+    if type(packed) is PackedNativeObject and packed.has_ordered_extern_rows(section_index):
+        return targets
     count = section.relocation_count
     if count > 0 and (
         section.relocation_offset < 0
@@ -2382,6 +2475,7 @@ def _validate_packed_native_object(
     vm_cursor = 0
     targeted_symbols: set[int] = set()
     validated_sections = []
+    ordered_extern = set()
     for section_index, section in enumerate(sections):
         _validate_name(section.segname, "segment")
         _validate_name(section.sectname, "section")
@@ -2456,7 +2550,7 @@ def _validate_packed_native_object(
                     f"symbol {symbol.name!r} offset {symbol.offset} is not "
                     "instruction-aligned"
                 )
-        order = _validate_packed_relocations(packed, section_index, targeted_symbols)
+        order = _validate_packed_relocations(packed, section_index, targeted_symbols, ordered_extern)
         _validate_packed_special_section(packed, section_index)
         if order != section.relocation_order:
             section = PackedNativeSection(
@@ -2466,7 +2560,12 @@ def _validate_packed_native_object(
             )
         validated_sections.append(section)
     packed.sections = tuple(validated_sections)
-    return frozenset(targeted_symbols)
+    result = frozenset(targeted_symbols)
+    if ordered_extern and type(packed.encoded) is bytes:
+        packed._ordered_extern_proof = (
+            packed.encoded, packed.sections, packed.symbols, result, frozenset(ordered_extern),
+        )
+    return result
 
 
 def _validate_packed_data_in_code(section: PackedNativeSection) -> None:
@@ -2586,6 +2685,7 @@ def _validate_packed_relocations(
     packed: PackedNativeObject,
     section_index: int,
     targeted_symbols: set[int],
+    ordered_extern: set[int],
 ) -> int:
     section = packed.sections[section_index]
     if section.relocation_count == 0:
@@ -2596,6 +2696,7 @@ def _validate_packed_relocations(
     )
     if targets is not None:
         targeted_symbols.update(targets)
+        ordered_extern.add(section_index)
         return 1 if section.relocation_count > 1 else -1
     seen_offsets: set[int] = set()
     offset_bitmap = _relocation_offset_bitmap(section.data_size, section.relocation_count)

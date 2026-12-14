@@ -178,6 +178,38 @@ def test_native_batch_without_worker_stays_in_process(tmp_path, monkeypatch):
     assert Path(result[0][1]).read_text() == "owned assembly\n"
 
 
+def test_budgeted_darwin_batch_keeps_packed_handoff_without_workers(tmp_path, monkeypatch):
+    from pcc.backend.arm64_asm_driver import assemble_file
+    from pcc.backend.macho_exec import link_executable
+    from pcc.backend.native_object import NativeObject, decode_packed_native_object
+
+    target = "arm64-apple-darwin"
+    identity = "self-aarch64-darwin-v0"
+    header = ".section __TEXT,__text,regular,pure_instructions\n.p2align 2\n"
+    assembly = [
+        header + ".globl _main\n_main:\n b _helper\n",
+        header + ".globl _helper\n_helper:\n movz w0, #42\n ret\n",
+    ]
+    expected = []
+    for text in assembly:
+        sections, undefined = assemble_file(text)
+        expected.append(NativeObject.from_sections(sections, undefined=undefined))
+    remaining = iter(assembly)
+    options = _batch_options()
+    options.update(native_worker_executable=lambda: "",
+                   source_workers_worthwhile=lambda inputs: False,
+                   emit_in_process=lambda text: (identity, next(remaining)))
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(1 << 30))
+    inputs = [target, target]
+    result = emit.emit_objects_many_in_process(inputs, str(tmp_path), "", **options)
+    assert inputs == [target, target]
+    assert [name for name, _ in result] == [identity, identity]
+    assert all(path.endswith(".pco") for _, path in result)
+    assert not list(tmp_path.glob("*.s"))
+    actual = [decode_packed_native_object(Path(path).read_bytes()) for _, path in result]
+    assert link_executable(actual) == link_executable(expected)
+
+
 def test_native_batch_rejects_external_assembler_before_workers(tmp_path, monkeypatch):
     monkeypatch.setattr(emit, "sys", SimpleNamespace(implementation=SimpleNamespace(name="pcc")))
     options = _batch_options()

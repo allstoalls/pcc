@@ -6,6 +6,7 @@ import pytest
 from types import SimpleNamespace
 
 from pcc.backend import BackendUnavailable
+from pcc.backend import arm64_encode, arm64_instruction
 from pcc.backend.self_backend_aarch64_darwin import (
     _emit_prepared_aarch64_darwin_lines,
     emit_aarch64_darwin_asm,
@@ -46,6 +47,14 @@ from pcc.backend.self_backend_aarch64_darwin_mem import (
     emitted_movewide_instruction_line,
     end_direct_instruction_capture,
 )
+
+
+def test_text_and_record_selectors_have_distinct_owners_and_one_error_type():
+    assert arm64_encode._encode_one is arm64_instruction._encode_one
+    assert arm64_encode.EncodeError is arm64_instruction.EncodeError
+    assert append_emitted_instruction_record.__module__ != arm64_encode._encode_one.__module__
+    with pytest.raises(arm64_encode.EncodeError, match="nop takes no operands"):
+        assemble_text_lines(["nop x1"])
 
 
 @pytest.mark.parametrize(

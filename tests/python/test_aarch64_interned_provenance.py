@@ -52,6 +52,9 @@ def _capture(shared, packed, verify_each=False):
                 sink.append(mem.emitted_frame_pair_line(False))
                 sink.append(mem.emitted_page_line("x9","_global"))
                 sink.append(mem.emitted_pageoff_memory_line("ldr","x0","x9","_global"))
+                for got in (False, True):
+                    for line in mem.emitted_global_address_lines("x9", "_global", got):
+                        sink.append(line)
                 sink.append(mem.emitted_scalar_register_line("add","x11","x9","x10",explicit_shift=True))
                 sink.append(mem.emitted_scalar_immediate_line("and","x9","x9",0xfffffffffffffff0,radix=16))
                 sink.append(mem.emitted_atomic_instruction_line("ldaxr","x11","x9"))
@@ -175,3 +178,52 @@ def test_cache_admission_failure_keeps_commit():
         sink.release_captured_function()
     finally:
         sink.close();mem.end_direct_instruction_capture()
+
+
+@pytest.mark.parametrize("count", [8, 32, 128])
+def test_address_pair_keeps_each_occurrence_and_rolls_back_the_pending_ids(monkeypatch, count):
+    mem.begin_direct_instruction_capture(capture_semantics=True)
+    sink = arm._NativeAArch64Emission(optimize=True)
+    try:
+        sink._bind_shared_direct_capture()
+        for i in range(count):
+            for line in mem.emitted_global_address_lines("x8", "_data", bool(i % 2)):
+                sink.append(line)
+        assert sink.fragments.records._length == 4 * 4
+        assert sink.direct_records._length == 2 * count
+        assert sink.direct_records._values == [0, 1, 2, 3] * (count // 2)
+        original = CompilerIntArena.append2
+
+        def fail_after_write(arena, first, second):
+            original(arena, first, second)
+            if arena is sink.direct_records:
+                raise MemoryError("pending address pair")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(CompilerIntArena, "append2", fail_after_write)
+            with pytest.raises(MemoryError, match="pending address pair"):
+                mem.emitted_global_address_lines("x8", "_data", False)
+        assert sink.direct_records._length == 2 * count
+        assert sink.direct_records._values == [0, 1, 2, 3] * (count // 2)
+        sink.release_captured_function()
+    finally:
+        sink.close()
+        mem.end_direct_instruction_capture()
+
+
+def test_address_capture_rechecks_composite_operands_and_undoes_partial_records():
+    mem.begin_direct_instruction_capture(capture_semantics=True)
+    sink = arm._NativeAArch64Emission(optimize=True)
+    try:
+        sink._bind_shared_direct_capture()
+        owner = sink.fragments.semantics
+        with pytest.raises(EncodeError, match="address is truncated"):
+            mem._capture_direct_instruction(
+                0, mem.EMITTED_INSTRUCTION_SCALAR, 0, -1, "ldr",
+                [mem.CompilerInt4(sem.TOKEN_ADDRESS, sem.ADDRESS_BASE, 1, 0)],
+            )
+        assert not any(map(len, [sink.direct_records, sink.fragments.records,
+                                 owner.headers, owner.tokens]))
+    finally:
+        sink.close()
+        mem.end_direct_instruction_capture()

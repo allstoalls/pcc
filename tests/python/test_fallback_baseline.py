@@ -269,6 +269,7 @@ def test_self_backend_data_plane_uses_closed_world_probe_policy():
         "pcc.backend.self_backend_stackmap_encoding",
         "pcc.backend.arm64_asm_driver",
         "pcc.backend.arm64_encode",
+        "pcc.backend.arm64_instruction",
         "pcc.backend.native_object",
         "pcc.backend.macho_spec",
     )
@@ -349,6 +350,7 @@ def test_self_backend_native_data_plane_closed_world_fallback_zero(focused_count
 @_focus(
     "pcc.backend.arm64_asm_driver",
     "pcc.backend.arm64_encode",
+    "pcc.backend.arm64_instruction",
     "pcc.backend.coff_x86_64_layout",
     "pcc.backend.native_object",
     "pcc.backend.macho_spec",

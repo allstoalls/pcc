@@ -21,7 +21,7 @@ from .macho_host_payload import _StagedSectionPayloads
 from .macho_host_phase import emit_phase, emit_section_phase
 from .macho_host_stackmap import merge_staged_stack_map_payloads, runtime_spool_supported
 from .macho_host_stackmap_inputs import _StagedStackMapInputs
-from .macho_obj import DataInCodeRegion, Relocation, Section, TextSymbol
+from .macho_obj import DataInCodeRegion, Relocation, Section, TextSymbol, TEXT_SECTION_FLAGS
 from .macho_parallel import ShardedSymbolDefinitions, SymbolDefinition
 from .precise_stackmap import (
     RUNTIME_TABLE_VERSION,
@@ -50,6 +50,7 @@ _STACK_KEY = ("__DATA", "__pcc_stackmaps")
 _ARCHIVE_DESCRIPTOR_FIELDS = (
     "path", "size", "digest", "sections", "symbols", "targeted",
     "section_addrs", "stack_functions", "row_counts", "target_counts", "regions",
+    "ordered_extern",
 )
 _ARCHIVE_COMMAND_FIELDS = ("cmd", "cmdsize", "offset", "raw", "body", "sections")
 _INSTANCE_VALUES_BYTES = 32 + 31 * _WORD
@@ -115,6 +116,7 @@ class _InputDescriptor:
     target_counts: tuple
     regions: tuple
     archive_object: object = None
+    ordered_extern: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,11 +338,13 @@ def _pco_allocation_bounds(raw, ledger):
         largest_scratch = max(largest_scratch, offsets + special)
     if cursor != size:
         raise native.NativeObjectError("trailing bytes after pcc-native object")
-    metadata += ledger.budget._set_bytes(symbol_count) + 5 * ledger.sequence(section_count)
+    metadata += ledger.budget._set_bytes(symbol_count) + 6 * ledger.sequence(section_count)
     metadata += ledger.integers(3 * section_count) + 1024
     scratch = largest_scratch + 3 * ledger.budget._set_bytes(symbol_count)
     scratch += ledger.sequence(symbol_count) + ledger.sequence(section_count)
-    scratch += ledger.budget._set_bytes(section_count) + 8192
+    # The ordered-extern proof and its immutable snapshot briefly coexist
+    # with the section-name inventory before the descriptor takes over.
+    scratch += 3 * ledger.budget._set_bytes(section_count) + 8192
     return metadata, scratch
 
 
@@ -355,9 +359,12 @@ def _read_descriptor(path, ledger):
         stack_functions, row_counts, target_counts = [], [], []
         for index, section in enumerate(packed.sections):
             rows = targets = 0
-            for row in native._packed_relocations_in_storage_order(packed, section):
-                rows += 1 + bool(row[5]) + (row[2] == spec.ARM64_RELOC_SUBTRACTOR)
-                targets += row[6] != native._NONE_INDEX
+            if packed.has_ordered_extern_rows(index):
+                rows = section.relocation_count
+            else:
+                for row in native._packed_relocations_in_storage_order(packed, section):
+                    rows += 1 + bool(row[5]) + (row[2] == spec.ARM64_RELOC_SUBTRACTOR)
+                    targets += row[6] != native._NONE_INDEX
             row_counts.append(rows)
             target_counts.append(targets)
             functions = ()
@@ -375,6 +382,7 @@ def _read_descriptor(path, ledger):
             packed.relocation_target_indices, link._native_section_addrs(packed),
             tuple(stack_functions), metadata, tuple(row_counts), tuple(target_counts),
             tuple(section.data_in_code for section in packed.sections),
+            ordered_extern=tuple(packed.has_ordered_extern_rows(i) for i in range(len(packed.sections))),
         )
         ledger.keep(metadata)
         return result
@@ -672,6 +680,36 @@ def _count_logical_staged_rows(data, section_rows, symbol_rows, symbol_names=Non
         section_rows = symbol_rows = symbol_names = None
 
 
+def _plain_text_rows(data, size, symbol_count):
+    """Prove raw folding and operand bounds without allocating row owners.
+
+    Staging can change the bytes after projection. Inspect the actual replay
+    buffer, even for inputs that were proven at decode. Unknown shapes replay
+    from the start with the canonical error order.
+    """
+    if type(data) is not bytes or not data or len(data) % 12 or size > 0x80000000:
+        return False
+    shapes = native._PROVEN_RELOCATION_SHAPES
+    for offset, symbol, pc, length, external, kind in native._FINAL_LINK_RELOCATION.iter_unpack(data):
+        if (external != 1 or symbol >= symbol_count or pc > 1 or offset & 3
+                or kind in (spec.ARM64_RELOC_ADDEND, spec.ARM64_RELOC_SUBTRACTOR)
+                or kind not in shapes or (pc, length) not in shapes[kind]["forms"]
+                or offset > size - (1 << length)):
+            return False
+    return True
+
+
+def _unique_text_addresses(data, size, count):
+    # Use the same charged scratch and duplicate rule as the reference
+    # validator. A failed proof releases its scratch before canonical replay.
+    bitmap = native._relocation_offset_bitmap(size, count)
+    seen = set()
+    for row in native._FINAL_LINK_RELOCATION.iter_unpack(data):
+        if not native._claim_relocation_offset(row[0], bitmap, seen):
+            return False
+    return True
+
+
 def _staged_row_replay_scratch(raw_count, ledger):
     """Admit raw dictionaries and logical records before a bounded replay."""
     count = min(raw_count, _STAGED_ROW_BATCH + 1)
@@ -883,9 +921,18 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
             with row_storage.window(index, check=lambda: ledger.check(
                     label="Mach-O compact row validation replay")) as raw_rows:
                 try:
-                    count = _count_logical_staged_rows(
-                        raw_rows, section_rows, symbol_rows, symbol_names,
+                    plain_text = (
+                        not targets[index] and metadata.segname == "__TEXT"
+                        and metadata.sectname.startswith("__text")
+                        and metadata.flags == TEXT_SECTION_FLAGS
+                        and _plain_text_rows(raw_rows, sizes[index], len(symbol_names))
                     )
+                    if plain_text:
+                        count = len(raw_rows) // native._FINAL_LINK_RELOCATION.size
+                    else:
+                        count = _count_logical_staged_rows(
+                            raw_rows, section_rows, symbol_rows, symbol_names,
+                        )
                     if targets[index]:
                         def patch(data):
                             _patch_section_targets(data, raw_rows, addresses, order)
@@ -917,6 +964,10 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
                                 compact_budget=adapter,
                             )
                             records.close()
+                            if (plain_text and len(payload) == sizes[index]
+                                    and _unique_text_addresses(raw_rows, len(payload), count)):
+                                records = None
+                                continue
                             first_target_error = [None]
                             records = _semantic_rows_with_deferred_target_check(
                                 raw_rows, section_rows, symbol_rows, payload, sections,
@@ -992,6 +1043,22 @@ def copy_staged_section_data(view, index):
         raise
     finally:
         view = storage = rows = check = None
+
+
+def _archive_symbol_owners(count, ledger):
+    # MachOObject.symbols constructs a single six-field literal per nlist.
+    # Charge the complete dictionary, all keys and five maximum-width
+    # integers per occurrence. Names and the string table are charged below.
+    # Include a second dictionary for construction overlap. Selection uses
+    # sets. Only the current member needs a stack-map name-to-index table,
+    # charged separately before its construction in _archive_descriptor.
+    row = {"n_strx": 0, "n_type": 0, "n_sect": 0, "n_desc": 0, "n_value": 0, "name": ""}
+    fixed = 2 * ledger.rounded(sys.getsizeof(row)) + ledger.integers(5)
+    fixed += sum(ledger.rounded(sys.getsizeof(key)) for key in row)
+    # Mutable and frozen defines/undefined, provided/pending, set operations
+    # and the targeted symbol indices can coexist with the parser tables.
+    sets = 10 * ledger.budget._set_bytes(count)
+    return ledger.sequence(count) + count * fixed + sets
 
 
 def _archive_bounds(raw, ledger):
@@ -1082,7 +1149,7 @@ def _archive_bounds(raw, ledger):
                 if (symoff > payload_size or nsyms > (payload_size - symoff) // spec.NLIST_64.size
                         or stroff > payload_size or strsize > payload_size - stroff):
                     raise link.LinkError("archive symbol table exceeds member")
-                total += ledger.sequence(nsyms) + ledger.mapping(8 * nsyms) + ledger.immutable(strsize)
+                total += _archive_symbol_owners(nsyms, ledger) + ledger.immutable(strsize)
                 ledger.check(total, label="Mach-O archive symbol owners")
                 for index in range(nsyms):
                     string_index, = struct.unpack_from("<I", raw, payload_start + symoff + index * spec.NLIST_64.size)
@@ -1154,11 +1221,11 @@ def _archive_descriptor(raw, index, ledger):
     from .macho_exec import _validate_input_load_commands
 
     obj = link._coerce_link_object(raw, index)
-    link._validate_weak_definition_object(obj)
+    symbols = link._validate_weak_definition_object(obj)
     _validate_input_load_commands([obj])
     if obj.header["filetype"] != spec.MH_OBJECT or obj.header["cputype"] != spec.CPU_TYPE_ARM64 or obj.header["cpusubtype"] != spec.CPU_SUBTYPE_ARM64_ALL:
         raise link.LinkError("archive input is not an arm64-all MH_OBJECT")
-    sections, symbols = tuple(obj.sections()), tuple(obj.symbols())
+    sections, symbols = tuple(obj.sections()), tuple(symbols)
     for symbol in symbols:
         if symbol["n_type"] & spec.N_TYPE == spec.N_UNDF and (
             not symbol["n_type"] & spec.N_EXT or symbol["n_sect"] or symbol["n_value"]
@@ -1173,6 +1240,7 @@ def _archive_descriptor(raw, index, ledger):
         owner = owners[0]
         regions[owner].append((start - sections[owner]["addr"], region["length"], region["kind"]))
     targeted, counts, targets, functions = set(), [], [], []
+    symbol_indices = None
     for section in sections:
         key = link._section_key(section)
         if type(section["align"]) is not int or not 0 <= section["align"] <= 31:
@@ -1194,14 +1262,16 @@ def _archive_descriptor(raw, index, ledger):
             size, start = section["size"], section["offset"]
             ledger.check(_special_scratch(key, section["flags"], size, section["nreloc"], ledger,
                                          function_count=_stack_count(raw, start, size), source_rows=True)
-                         + ledger.immutable(size), label="Mach-O archive stack-map scan")
+                         + ledger.immutable(size) + ledger.mapping(len(symbols)),
+                         label="Mach-O archive stack-map scan")
             payload = raw[start:start + size]
             _count, scanned, _start, _locations = _scan_stack_map_payload(payload)
             by_offset = {r.offset: r for r in link._iter_folded_relocation_rows(_archive_raw_rows(obj, section), sections, symbols, {})}
             if len(by_offset) != len(scanned):
                 raise link.LinkError("input stack-map function addresses and relocations disagree")
             current = []
-            symbol_indices = {symbol["name"]: i for i, symbol in enumerate(symbols)}
+            if symbol_indices is None:
+                symbol_indices = {symbol["name"]: i for i, symbol in enumerate(symbols)}
             for function_id, start, _end in scanned:
                 relocation = by_offset.get(start + 8)
                 if (relocation is None or relocation.type != spec.ARM64_RELOC_UNSIGNED or relocation.pcrel
@@ -1212,7 +1282,9 @@ def _archive_descriptor(raw, index, ledger):
             if any(symbol["n_sect"] == sections.index(section) + 1 for symbol in symbols):
                 raise link.LinkError("stack-map section must not define symbols")
             current = tuple(current)
+            by_offset = payload = scanned = None
         functions.append(current)
+    symbol_indices = None
     result = _InputDescriptor("", len(raw), b"", sections, symbols, frozenset(targeted), (),
                               tuple(functions), 0, tuple(counts), tuple(targets),
                               tuple(tuple(rows) for rows in regions), obj)
@@ -1698,8 +1770,18 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                             yield relocation
 
                 if count - targets:
-                    part = _pack_final_link_rows(ordinary(), count - targets, symbol_indices, section_indices,
-                                                ledger.budget, ledger.retained + sort_scratch)
+                    if (packed is not None and descriptor.ordered_extern[section_index]
+                            and count == section.relocation_count and targets == 0):
+                        # _read_window just checked both size and digest against
+                        # the descriptor that owns the ordered-extern proof.
+                        part = _pack_final_link_rows(
+                            None, count, symbol_indices, section_indices, ledger.budget,
+                            ledger.retained + sort_scratch,
+                            ordered=(packed, section_index, base, local_renames[index]),
+                        )
+                    else:
+                        part = _pack_final_link_rows(ordinary(), count - targets, symbol_indices, section_indices,
+                                                    ledger.budget, ledger.retained + sort_scratch)
                     normal_parts[merged_key].append(part)
                     ledger.keep(ledger.immutable(len(part)))
                     part = None

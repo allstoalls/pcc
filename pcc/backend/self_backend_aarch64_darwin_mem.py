@@ -761,6 +761,27 @@ def emitted_global_address_lines(
 ) -> list[str]:
     records = _DIRECT_INSTRUCTION_RECORDS
     if records is not None:
+        # These two instructions always commit consecutively. Cache only
+        # after the second commit, so a hit cannot publish a half-built pair.
+        # The cache stores the last ID just like single-instruction entries.
+        cache = _DIRECT_MODULE_SELECTED_CACHE
+        if cache is not None:
+            key = (22, register, symbol, got)
+            last = cache.get(key, -1)
+            if last >= 0:
+                module = _DIRECT_MODULE_RECORDS
+                owner = _DIRECT_MODULE_SEMANTICS
+                if (module is None or owner is None or module._closed or owner.closed
+                        or records._closed or last < 1 or last >= module._length // 4
+                        or module._length != owner.headers._length):
+                    raise BackendUnavailable("cached address pair owner is invalid")
+                pending_length = records._length
+                try:
+                    records.append2(last - 1, last)
+                except Exception:
+                    records.truncate(pending_length)
+                    raise
+                return [DIRECT_INSTRUCTION_PLACEHOLDER, DIRECT_INSTRUCTION_PLACEHOLDER]
         symbol_id = _capture_direct_symbol(symbol)
         _capture_direct_instruction(
             encode_emitted_adrp_parts(register),
@@ -778,6 +799,8 @@ def emitted_global_address_lines(
             "ldr" if got else "add",
             ([_semantic_register(register), CompilerInt4(semantics.TOKEN_ADDRESS, semantics.ADDRESS_OFFSET, 2, 0), _semantic_register(register), CompilerInt4(semantics.TOKEN_SYMBOL, symbol_id, semantics.SYMBOL_GOTPAGEOFF, 0)] if got else [_semantic_register(register), _semantic_register(register), CompilerInt4(semantics.TOKEN_SYMBOL, symbol_id, semantics.SYMBOL_PAGEOFF, 0)]),
         )
+        if cache is not None:
+            _remember_selected_instruction(key)
         return [
             DIRECT_INSTRUCTION_PLACEHOLDER,
             DIRECT_INSTRUCTION_PLACEHOLDER,
@@ -904,7 +927,7 @@ def _capture_module_instruction(
     token_length = owner.tokens._length
     pending_length = pending._length
     symbol_count = len(_DIRECT_MODULE_SYMBOL_NAMES)
-    if record_length % 4 or record_length != header_length:
+    if record_length % 4 or record_length != header_length or token_length % 4:
         raise EncodeError("direct module provenance is out of sequence")
     if word < 0 or word > 0xFFFFFFFF or family not in (1, 2, 3, 4):
         raise EncodeError("AArch64 semantic replacement is not an encoded instruction")
@@ -917,16 +940,27 @@ def _capture_module_instruction(
     if fixup == 0 and symbol != -1:
         raise EncodeError("AArch64 semantic replacement has an unexpected symbol")
     try:
+        has_address = False
         for operand in operands:
             if operand.first == semantics.TOKEN_SYMBOL and (
                 operand.second < 0 or operand.second >= symbol_count
             ):
                 raise BackendUnavailable("direct semantic symbol is invalid")
+            if operand.first == semantics.TOKEN_ADDRESS:
+                has_address = True
             owner.append_token(operand.first, operand.second, operand.third, operand.fourth)
-        owner.append_header(
-            semantics.semantic_opcode_id(mnemonic), semantics.FORM_CANONICAL,
-            token_length // 4, len(operands),
-        )
+        opcode = semantics.semantic_opcode_id(mnemonic)
+        # append_token has validated each scalar. Only addresses impose
+        # relationships between tokens. Do not re-read the just-written
+        # sequence into temporary records for a scalar-only instruction.
+        if (not has_address and not owner.verify_each and not owner.closed
+                and type(owner) is semantics.AArch64InstructionSemantics
+                and type(owner.tokens) is CompilerIntArena
+                and owner.tokens._length == token_length + len(operands) * 4
+                and 0 < opcode < len(semantics.OPCODE_NAMES)):
+            owner.headers.append4(opcode, semantics.FORM_CANONICAL, token_length // 4, len(operands))
+        else:
+            owner.append_header(opcode, semantics.FORM_CANONICAL, token_length // 4, len(operands))
         records.append4(word, family, fixup, symbol)
         pending.append(record_length // 4)
     except Exception:

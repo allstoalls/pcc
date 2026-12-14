@@ -34,16 +34,16 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-On local macOS arm64 at `40fe169b4`, cold Stage1 and Stage2 produced identical
-images in 909 s and 1,116 s including execution checks (6 and 10 workers,
-3.94 and 9.05 GiB peak tree RSS). All 783 modules compiled without action
-cache hits. Stage2 captured 25,083,699 records with zero fallbacks. Stage3
-was deferred with 684 s left. Stage2 workers took 801 s and linking took
-173 s. Reduce backend passes and peak memory during the merge. The local
-[packed-link test](../tests/python/test_native_object_fastpath.py) still hits the 1 GiB guard in `arm64_encode`. Check the native
-[traceback provider](../tests/python/test_traceback_current_provider.py)
-and both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
-again on the candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
+With ordered text relocation packing (#200), local macOS arm64 cold Stage1 and
+Stage2 matched byte for byte in 893 s and 1,201 s including execution checks
+(6 and 10 workers, 3.96 and 5.39 GiB peak tree RSS). Both compiled 784 modules
+without action cache hits. Stage2 captured 25,112,973 records with zero fallbacks.
+Since `40fe169b4`, Stage2 worker time rose from 801 to 907 s and link time fell from
+173 to 136 s. Neither stage met 500 s. Stage3 was deferred with 598 s left.
+The local [packed-link test](../tests/python/test_native_object_fastpath.py) still exceeds 90 s after the encoder split.
+All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
+Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
+on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
 at `060017bb2` verified 197 modules and 34 objects locally on macOS arm64.
 Require the live sys module for value uses while preserving the small
 [import corpus](../tests/test_ci_ab_import_scan_corpus.py) and every linked

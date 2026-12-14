@@ -103,6 +103,7 @@ def _assert_transport_matches_oracle(source: str, expected, tmp_path) -> None:
             "pcc/backend/self_backend_aarch64_darwin_slots.py",
             "pcc/backend/self_backend_precise_stackmaps.py",
             "pcc/backend/arm64_encode.py",
+            "pcc/backend/arm64_instruction.py",
             "pcc/backend/arm64_asm_driver.py",
             "pcc/frontends/python/pipeline_exports.py",
         ):

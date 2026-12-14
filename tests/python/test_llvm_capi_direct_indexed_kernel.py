@@ -1268,6 +1268,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         "pcc.backend.self_backend_verify",
         "pcc.backend.arm64_asm_driver",
         "pcc.backend.arm64_encode",
+        "pcc.backend.arm64_instruction",
         "pcc.backend.macho_obj",
         "pcc.backend.macho_spec",
         "pcc.backend.native_object",
@@ -1336,6 +1337,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
     worker_pco_ir = [
         assembler_ir,
         (tmp_path / "pcc_backend_arm64_encode.ll").read_text(encoding="utf-8"),
+        (tmp_path / "pcc_backend_arm64_instruction.ll").read_text(encoding="utf-8"),
         macho_obj_ir,
         (tmp_path / "pcc_backend_macho_spec.ll").read_text(encoding="utf-8"),
         native_object_ir,

@@ -14,6 +14,7 @@ import pytest
 _MODULES = (
     "pcc.backend.arm64_asm_driver",
     "pcc.backend.arm64_encode",
+    "pcc.backend.arm64_instruction",
     "pcc.backend.aarch64_fp_immediates",
     "pcc.backend.macho_obj",
     "pcc.backend.macho_spec",

@@ -1,7 +1,7 @@
 """Encode scalar producer operands without constructing or parsing assembly."""
 from __future__ import annotations
 
-from .arm64_encode import (
+from .arm64_instruction import (
     EncodeError,
     _cond,
     _enc_addsub_reg,

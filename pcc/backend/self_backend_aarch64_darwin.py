@@ -705,9 +705,14 @@ class _NativeAArch64Emission:
         fragments: AArch64EmissionFragments = self.fragments
         records: CompilerIntArena = fragments.records
         flat_ids = None
+        words = None
         if sys.implementation.name == "cpython":
-            from .self_backend_aarch64_host_flat_sequence import flat_publication_ids
+            from .self_backend_aarch64_host_flat_sequence import (
+                flat_publication_ids, flat_publication_words,
+            )
             flat_ids = flat_publication_ids(fragments, fragment)
+            if flat_ids is not None:
+                words = flat_publication_words(records)
         flat_index = 0
         if flat_ids is None:
             fragments.start_cursor(fragment)
@@ -718,28 +723,40 @@ class _NativeAArch64Emission:
         while record_id >= 0:
             if record_id >= record_count:
                 raise BackendUnavailable("emission fragment record ID is invalid")
-            record: CompilerInt4 = records.get4_unchecked(record_id)
-            family = record.second
-            if family == EMISSION_RECORD_EMPTY:
-                if record.first != 0 or record.third != 0 or record.fourth != -1:
-                    raise BackendUnavailable("empty emission event is invalid")
-            elif family == EMISSION_RECORD_DIRECTIVE:
-                self._publish_directive(record)
-            elif family == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
-                if record.first not in (0, 1) or record.third != 0 or record.fourth != -1:
-                    raise BackendUnavailable("emission fragment memory barrier is invalid")
-                self.barrier_depth = advance_aarch64_memory_pair_barrier(
-                    self.barrier_depth, record.first == 1,
-                )
-            elif family == EMISSION_RECORD_LABEL:
-                if record.third != 0 or record.fourth != -1:
-                    raise BackendUnavailable("emission fragment label metadata is invalid")
-                if record.first < 0 or record.first >= len(fragments.symbol_names):
-                    raise BackendUnavailable("emission fragment label ID is invalid")
-                self.builder.append_label(fragments.symbol_names[record.first])
-            else:
+            if words is None:
+                record: CompilerInt4 = records.get4_unchecked(record_id)
+                word = record.first
+                family = record.second
                 kind = record.third
                 symbol_id = record.fourth
+            else:
+                # The private flat owner is sealed through final publication.
+                offset = record_id * 4
+                word = words[offset]
+                family = words[offset + 1]
+                kind = words[offset + 2]
+                symbol_id = words[offset + 3]
+            if family == EMISSION_RECORD_EMPTY:
+                if word != 0 or kind != 0 or symbol_id != -1:
+                    raise BackendUnavailable("empty emission event is invalid")
+            elif family == EMISSION_RECORD_DIRECTIVE:
+                if words is None:
+                    self._publish_directive(record)
+                else:
+                    self._publish_directive(CompilerInt4(word, family, kind, symbol_id))
+            elif family == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
+                if word not in (0, 1) or kind != 0 or symbol_id != -1:
+                    raise BackendUnavailable("emission fragment memory barrier is invalid")
+                self.barrier_depth = advance_aarch64_memory_pair_barrier(
+                    self.barrier_depth, word == 1,
+                )
+            elif family == EMISSION_RECORD_LABEL:
+                if kind != 0 or symbol_id != -1:
+                    raise BackendUnavailable("emission fragment label metadata is invalid")
+                if word < 0 or word >= len(fragments.symbol_names):
+                    raise BackendUnavailable("emission fragment label ID is invalid")
+                self.builder.append_label(fragments.symbol_names[word])
+            else:
                 if family not in (
                     EMITTED_INSTRUCTION_SCALAR,
                     EMITTED_INSTRUCTION_MOVE,
@@ -763,10 +780,10 @@ class _NativeAArch64Emission:
                         raise BackendUnavailable("emission fragment branch family is invalid")
                     if symbol_id < 0 or symbol_id >= len(fragments.symbol_names):
                         raise BackendUnavailable("emission fragment symbol ID is invalid")
-                    if record.first < 0 or record.first > 0xFFFFFFFF:
+                    if word < 0 or word > 0xFFFFFFFF:
                         raise BackendUnavailable("emission fragment word is outside uint32")
                     if kind < 0:
-                        _validate_text_fixup_word(record.first, kind)
+                        _validate_text_fixup_word(word, kind)
                     symbol = fragments.symbol_names[symbol_id]
                     if kind in (
                         STRUCTURED_RELOCATION_PAGE21, STRUCTURED_RELOCATION_PAGEOFF12,
@@ -786,7 +803,7 @@ class _NativeAArch64Emission:
                     )
                 # The builder validates unpatched fixup words and resolves all
                 # branch displacements only after the rewritten final layout.
-                self.builder.append_encoded(record.first, kind, symbol_id)
+                self.builder.append_encoded(word, kind, symbol_id)
                 self.structured_count += 1
                 self.direct_count += 1
                 if family == EMITTED_INSTRUCTION_MOVE:

@@ -78,7 +78,7 @@ DATA_PLANE_CLASS_CONTRACT = {
     "owned_elf_inputs.py:_InputSection": "phase_shell",
     "owned_elf_inputs.py:_InputObject": "phase_shell",
     "owned_elf_inputs.py:ElfInputStore": "phase_shell",
-    "arm64_encode.py:EncodeError": "target_control",
+    "arm64_instruction.py:EncodeError": "target_control",
     "arm64_encode.py:AssembledText": "phase_shell",
     # Packed instruction/relocation columns; names, inline data and the
     # explicitly counted text-oracle adapter remain visible side tables.

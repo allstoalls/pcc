@@ -180,3 +180,55 @@ def test_records_after_the_prefix_are_validated_in_full():
             _one_section([good, unknown]), undefined=["_x"],
             proven_relocations=(1,),
         )
+
+
+@pytest.mark.parametrize("count", [32, 128, 512])
+def test_disjoint_ordered_text_uses_final_symbol_numbers_and_keeps_row_order(count, monkeypatch):
+    from pcc.backend import macho_link
+
+    def unit(name, callee):
+        return _packed(NativeObject.from_sections([Section(
+            sectname="__text", segname="__TEXT", flags=TEXT_SECTION_FLAGS,
+            align_log2=4, data=_BL_PLACEHOLDER * count + _RET,
+            symbols=(TextSymbol(name, 0),),
+            relocations=tuple(Relocation(i * 4, callee, spec.ARM64_RELOC_BRANCH26, True)
+                              for i in range(count)),
+        )], undefined=[callee]))
+
+    inputs = [unit("_main", "_z"), unit("_z", "_main")]
+    expected = link_relocatable_native(inputs, _source_view=True, _final_executable=True)
+
+    def reject_materialization(*args, **kwargs):
+        pytest.fail("ordered extern inputs must not expand to individual Relocations")
+
+    monkeypatch.setattr(macho_link, "_read_placed_section_relocations", reject_materialization)
+    actual = link_relocatable_native(
+        inputs, _consume_inputs=True, _source_view=True, _final_executable=True,
+    )
+    assert inputs == []
+    assert actual.sections() == expected.sections()
+    assert actual.symbols() == expected.symbols()
+    assert actual._payloads == expected._payloads
+    assert actual._raw_relocations == expected._raw_relocations
+    assert len(actual._raw_relocations[0]) == count * 2 * 12
+
+
+def test_ordered_extern_proof_is_bound_to_the_decoded_input(monkeypatch):
+    caller = _packed(_caller())
+    assert caller.has_ordered_extern_rows(0)
+    caller.encoded = bytes(bytearray(caller.encoded))
+    assert not caller.has_ordered_extern_rows(0)
+    rebuilt = native_object_module.PackedNativeObject(
+        caller.encoded, caller.sections, caller.symbols,
+    )
+    assert not rebuilt.has_ordered_extern_rows(0)
+
+    def reject_projection(*args):
+        pytest.fail("an unproven input must retain the ordinary merge")
+
+    monkeypatch.setattr(native_object_module, "_project_ordered_text_rows", reject_projection)
+    for inputs in ([caller, _packed(_helper())], [_packed(_caller()), _helper()]):
+        result = link_relocatable_native(
+            inputs, _consume_inputs=True, _source_view=True, _final_executable=True,
+        )
+        assert result.sections()[0]["nreloc"] == 2

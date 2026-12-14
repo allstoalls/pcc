@@ -146,6 +146,7 @@ def _scratch_bytes(budget):
 
 def _pack_final_link_rows(
     relocations, count, symbol_index, section_index, budget, retained_bytes,
+    *, ordered=None,
 ):
     """Pack a validated logical iterator without six retained scalar owners.
 
@@ -166,9 +167,12 @@ def _pack_final_link_rows(
     )
     writer = _FinalRowWriter(total)
     try:
-        _append_final_link_relocation_fields(
-            writer, relocations, symbol_index, section_index,
-        )
+        if ordered is None:
+            _append_final_link_relocation_fields(
+                writer, relocations, symbol_index, section_index,
+            )
+        else:
+            _write_ordered_extern_rows(writer, symbol_index, *ordered)
         if writer.pending is not None or writer.cursor != total:
             raise NativeObjectError("merged relocation count changed")
         budget.check_peak(
@@ -179,6 +183,22 @@ def _pack_final_link_rows(
         return bytes(writer.buffer)
     finally:
         writer.close()
+
+
+def _write_ordered_extern_rows(writer, symbol_index, packed, index, base, local_rename):
+    """Project proven rows straight into the admitted buffer, without a name table."""
+    pack = _FINAL_LINK_RELOCATION.pack_into
+    symbols = packed.symbols
+    for offset, source, kind, pc, length, _, _, _, _ in packed.relocation_fields(index):
+        symbol = symbols[source]
+        name = symbol.name
+        if symbol.section_index and not symbol.external:
+            name = local_rename.get(name, name)
+        try:
+            pack(writer.buffer, writer.cursor, base + offset, symbol_index[name], pc, length, 1, kind)
+        except (struct.error, OverflowError) as exc:
+            raise NativeObjectError("final-link relocation field is out of range") from exc
+        writer.cursor += _FINAL_LINK_RELOCATION.size
 
 
 def pack_owned_final_link_rows(

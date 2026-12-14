@@ -301,11 +301,22 @@ class AArch64EmissionFragments:
                 result = self.new_fragment()
             count = len(source)
             index = 0
+            run_start = 0
+            # Most occurrences cannot be B. Read only their word, and copy
+            # uninterrupted runs once. The full probe below remains the
+            # authority for fixup kind, event shape and label barriers.
+            records = self.records
+            scalar_words = (type(records) is CompilerIntArena
+                            and self.semantics is not None and not self.semantics.verify_each)
+            record_count = len(records) // 4
             while index < count:
                 pending_id = source.get_unchecked(index)
-                if pending_id >= len(self.records) // 4:
+                if pending_id < 0 or pending_id >= record_count:
                     raise EncodeError("emission fragment record ID is invalid")
-                pending: CompilerInt4 = self.records.get4_unchecked(pending_id)
+                if scalar_words and records.get_unchecked(pending_id * 4) != 0x14000000:
+                    index += 1
+                    continue
+                pending: CompilerInt4 = records.get4_unchecked(pending_id)
                 next_index = index + 1
                 candidate = (
                     pending.first == 0x14000000
@@ -318,7 +329,7 @@ class AArch64EmissionFragments:
                         raise EncodeError("emission fragment branch symbol ID is invalid")
                     while next_index < count:
                         next_id = source.get_unchecked(next_index)
-                        if next_id >= len(self.records) // 4:
+                        if next_id < 0 or next_id >= record_count:
                             raise EncodeError("emission fragment record ID is invalid")
                         following: CompilerInt4 = self.records.get4_unchecked(next_id)
                         if (
@@ -331,7 +342,7 @@ class AArch64EmissionFragments:
                     scanning = self.symbol_names[pending.fourth].startswith("L_")
                     while scanning and probe < count:
                         probe_id = source.get_unchecked(probe)
-                        if probe_id >= len(self.records) // 4:
+                        if probe_id < 0 or probe_id >= record_count:
                             raise EncodeError("emission fragment record ID is invalid")
                         following: CompilerInt4 = self.records.get4_unchecked(probe_id)
                         if (
@@ -355,12 +366,14 @@ class AArch64EmissionFragments:
                                     scanning = False
                         else:
                             scanning = False
-                if not drop:
-                    kept.append(pending_id)
-                # Every skipped empty event is retained in order.
-                if next_index > index + 1:
-                    kept.extend_from(source, index + 1, next_index - index - 1)
+                if drop:
+                    if run_start < index:
+                        kept.extend_from(source, run_start, index - run_start)
+                    # The next run includes all skipped empty events.
+                    run_start = index + 1
                 index = next_index
+            if run_start < count:
+                kept.extend_from(source, run_start, count - run_start)
             if sys.implementation.name == "cpython":
                 if flat_source:
                     from .self_backend_aarch64_host_flat_sequence import flat_fallthrough_finish

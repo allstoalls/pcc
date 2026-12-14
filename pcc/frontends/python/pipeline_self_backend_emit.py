@@ -1383,6 +1383,15 @@ def emit_objects_many_in_process(
             1 if cache_publish_ok else 0,
         )
     else:
+        # A guarded host may have no room to launch an emit worker. Keep
+        # the same packed handoff in that case so the Mach-O linker can
+        # open one object at a time instead of expanding the entire batch.
+        pack_darwin = False
+        if (internal_link and sys.implementation.name == "cpython"
+                and selected_target == "self-aarch64-darwin-v0"):
+            from pcc.frontends.python.pipeline_frontend_workers import worker_tree_budget_bytes
+
+            pack_darwin = worker_tree_budget_bytes(os.environ.get("PCC_WORKER_TREE_BUDGET_BYTES", "")) > 0
         for object_index, ir_text in enumerate(inputs):
             asm_path = str(
                 os.path.join(tmp_dir, f"self_backend_native_{object_index}.s")
@@ -1406,13 +1415,24 @@ def emit_objects_many_in_process(
                 )
 
                 asm_text = relax_far_branches_for_system_assembler(asm_text)
-            with open(asm_path, "w", encoding="utf-8") as f:
-                f.write(asm_text)
-            if not internal_link:
-                if not write_aarch64_linux_reference_object(target_id, asm_text, obj_path):
-                    subprocess.run([cc, "-c", asm_path, "-o", obj_path], check=True)
+            if pack_darwin:
+                from pcc.backend.target_objects import encode_assembly_object
+
+                obj_path = asm_path + ".pco"
+                payload = encode_assembly_object(asm_text, first_triple)
+                with open(obj_path, "wb") as f:
+                    f.write(payload)
+                del payload
             else:
-                obj_path = asm_path
+                with open(asm_path, "w", encoding="utf-8") as f:
+                    f.write(asm_text)
+                if not internal_link:
+                    if not write_aarch64_linux_reference_object(target_id, asm_text, obj_path):
+                        subprocess.run([cc, "-c", asm_path, "-o", obj_path], check=True)
+                else:
+                    obj_path = asm_path
+            del asm_text
+            del native_result
             pairs.append((target_id, obj_path))
             # Source-mode stage1 emits hundreds of shards in this process.
             if object_index % 4 == 3:

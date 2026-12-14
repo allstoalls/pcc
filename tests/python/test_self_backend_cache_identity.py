@@ -1,6 +1,18 @@
 from pcc.backend.self_backend_cache_identity import (
+    MACHO_LINK_SOURCE_PATHS,
     self_backend_emitter_source_identity,
 )
+
+
+def test_instruction_encoder_participates_in_object_and_link_identities(tmp_path):
+    relative = "pcc/backend/arm64_instruction.py"
+    assert relative in MACHO_LINK_SOURCE_PATHS
+    source = tmp_path / relative
+    source.parent.mkdir(parents=True)
+    source.write_text("WORD = 1\n", encoding="utf-8")
+    before = self_backend_emitter_source_identity(tmp_path)
+    source.write_text("WORD = 2\n", encoding="utf-8")
+    assert self_backend_emitter_source_identity(tmp_path) != before
 
 
 def test_emitter_identity_tracks_only_self_backend_implementation(tmp_path):

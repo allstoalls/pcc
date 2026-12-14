@@ -77,6 +77,33 @@ def _fixture(tmp_path, selected=True):
     return [str(pco)], archives, paths
 
 
+@pytest.mark.parametrize("count", [32, 128, 512])
+def test_archive_snapshot_uses_one_decode_and_covers_all_retained_owners(monkeypatch, count):
+    names = tuple("_symbol_" + str(i) for i in range(count))
+    raw = _unit("_root", names).to_macho()
+    archive = write_archive([("unit.o", raw)])
+    ledger = host._Ledger(_budget())
+    original = spec.MachOObject.symbols
+    calls = []
+
+    def symbols(obj):
+        values = original(obj)
+        calls.append(values)
+        return values
+
+    monkeypatch.setattr(spec.MachOObject, "symbols", symbols)
+    bound = host._archive_bounds(archive, ledger)
+    assert not calls
+    descriptor = host._archive_descriptor(raw, 0, ledger)
+    assert len(calls) == 1
+    assert len(descriptor.symbols) == count + 1
+    assert all(left is right for left, right in zip(calls[0], descriptor.symbols, strict=True))
+    assert set(calls[0][0]) == {"n_strx", "n_type", "n_sect", "n_desc", "n_value", "name"}
+    assert bound >= descriptor.metadata_bytes
+    with pytest.raises(maps.PreciseStackMapError, match="byte budget"):
+        host._archive_bounds(archive, host._Ledger(_budget(bound - 1)))
+
+
 def test_reader_owns_independent_exact_member_bytes(tmp_path):
     _paths, archives, _archive_paths = _fixture(tmp_path)
     expected = (_member("_needed", ("_dependency",)), _unit("_unused").to_macho())

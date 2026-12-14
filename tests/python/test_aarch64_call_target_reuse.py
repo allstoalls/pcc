@@ -296,3 +296,26 @@ def test_darwin_call_aligns_varargs_after_compact_fixed_tail(fixed_count, vararg
         assert "  add x14, sp, #" + str(offset) in lines
     if fixed_count >= 10:
         assert "  add x14, sp, #4" in lines
+
+
+@pytest.mark.parametrize("triple, expected", [
+    ("arm64-apple-darwin", False), ("aarch64-apple-darwin", False),
+    ("aarch64-linux-gnu", True), ("aarch64-unknown-linux-gnu", True),
+    ("arm64-linux", True), ("AARCH64-linux-musl", True),
+    ("arm64-apple-linux6.2", True), ("arm64-linux-android", False),
+    ("aarch64-unknown-linux-gnu-extra", False), ("x86_64-linux-gnu", False),
+    ("arm64--linux", False), ("aarch64-linux2.", False),
+])
+def test_aarch64_linux_classification_parses_at_most_one_target(monkeypatch, triple, expected):
+    from pcc.backend import self_backend_target_match as match
+
+    original = match._target_components
+    inputs = []
+
+    def observed(value):
+        inputs.append(value)
+        return original(value)
+
+    monkeypatch.setattr(match, "_target_components", observed)
+    assert match.is_aarch64_linux_triple(triple) is expected
+    assert inputs in ([], [triple])

@@ -637,3 +637,60 @@ def test_staged_source_stackmap_record_visits_are_bounded_through_final_replay(t
     # Final-image validation performs one structural and one semantic pass.
     assert budget.record_visits == 3 * records * count
     _signature_matches(actual, budget)
+
+
+@pytest.mark.parametrize("count", [16, 64, 256])
+def test_staged_text_rechecks_packed_fields_without_expanding_extern_rows(monkeypatch, count):
+    def section():
+        return obj.Section(
+            "__text", "__TEXT", data=b"\x00\x00\x00\x94" * count,
+            align_log2=2, flags=obj.TEXT_SECTION_FLAGS,
+            symbols=(obj.TextSymbol("_main", 0),),
+        )
+
+    def rows():
+        return b"".join(native._FINAL_LINK_RELOCATION.pack(
+            index * 4, 0, 1, 2, 1, spec.ARM64_RELOC_BRANCH26,
+        ) for index in reversed(range(count)))
+
+    def reject_expansion(*args, **kwargs):
+        pytest.fail("plain text validation should not expand extern records")
+
+    budget = _factory_budget()
+    staged = _stage([section], budget, [rows])
+    monkeypatch.setattr(host, "_raw_row_dicts", reject_expansion)
+    source = _source(staged, budget)
+    try:
+        assert source.compact_relocation_rows(source.sections()[0]) == rows()
+    finally:
+        host.close_staged_source_rows(source)
+
+
+@pytest.mark.parametrize("field,value", [
+    (0, 0), (0, 2), (0, 8), (1, 1), (2, 2), (2, 0), (3, 3), (4, 0), (5, 255),
+])
+def test_staged_bad_text_row_retains_reference_error(monkeypatch, field, value):
+    def section():
+        return obj.Section(
+            "__text", "__TEXT", data=b"\x00\x00\x00\x94" * 2,
+            align_log2=2, flags=obj.TEXT_SECTION_FLAGS,
+            symbols=(obj.TextSymbol("_main", 0),),
+        )
+
+    def rows():
+        fields = [4, 0, 1, 2, 1, spec.ARM64_RELOC_BRANCH26]
+        fields[field] = value
+        pack = native._FINAL_LINK_RELOCATION.pack
+        return pack(0, 0, 1, 2, 1, spec.ARM64_RELOC_BRANCH26) + pack(*fields)
+
+    def failure():
+        budget = _factory_budget()
+        with pytest.raises((native.NativeObjectError, host.link.LinkError)) as error:
+            _source(_stage([section], budget, [rows]), budget)
+        assert budget.retained_bytes == 0
+        return type(error.value), str(error.value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(host, "_plain_text_rows", lambda *args: False)
+        reference = failure()
+    assert failure() == reference

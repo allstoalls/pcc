@@ -16,6 +16,7 @@ _MACHO_LINK_IDENTITY_SCHEMA = b"pcc.macho-linker-source.v2\0"
 MACHO_LINK_SOURCE_PATHS = (
     "pcc/backend/arm64_asm_driver.py",
     "pcc/backend/arm64_encode.py",
+    "pcc/backend/arm64_instruction.py",
     "pcc/backend/macho_archive.py",
     "pcc/backend/macho_assemble_worker.py",
     "pcc/backend/macho_codesign.py",
@@ -54,7 +55,8 @@ def self_backend_emitter_source_identity(source_root: str | Path | None = None) 
         key=lambda path: path.name,
     )
     for name in (
-        "arm64_encode.py", "arm64_encode_producer.py", "aarch64_fp_immediates.py",
+        "arm64_encode.py", "arm64_encode_producer.py", "arm64_instruction.py",
+        "aarch64_fp_immediates.py",
         "arm64_asm_driver.py", "arm64_elf_driver.py",
         "x86_64_encode.py", "x86_64_asm_driver.py", "elf_x86_64.py",
         "elf_aarch64_relocations.py", "coff_x86_64.py", "coff_x86_64_layout.py", "pe_x86_64.py",

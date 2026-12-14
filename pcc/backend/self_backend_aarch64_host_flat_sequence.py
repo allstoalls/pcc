@@ -1075,6 +1075,14 @@ if sys.implementation.name == "cpython":
         span.owner.require_publication(span)
         return span.ids
 
+    def flat_publication_words(records):
+        if (type(records) is CompilerIntArena and records._address == 0
+                and not records._closed and is_packed_host_lane(records._values)
+                and records._length == len(records._values)
+                and _packed_projection_stable()):
+            return records._values
+        return None
+
     def flat_fallthrough_source(fragments, span):
         if type(span) is not FlatReference:
             return None

@@ -17,10 +17,13 @@ _MODULES = (
     "pcc.backend.self_backend_aarch64_darwin_slots",
     "pcc.backend.self_backend_aarch64_darwin_mem",
     "pcc.backend.arm64_encode",
+    "pcc.backend.arm64_instruction",
     "pcc.backend.aarch64_fp_immediates",
     "pcc.backend.macho_spec",
     "pcc.backend.macho_obj",
     "pcc.backend.self_backend_ir",
+    "pcc.backend.self_backend_float_bits",
+    "pcc.ir.support._float_bits",
     "pcc.unsafe",
 )
 

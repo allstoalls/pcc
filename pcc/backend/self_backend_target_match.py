@@ -51,6 +51,10 @@ def is_x86_64_linux_triple(triple: str) -> bool:
         return False
     if components[0] != "x86_64" and components[0] != "amd64":
         return False
+    return _linux_components(components)
+
+
+def _linux_components(components: list[str]) -> bool:
     # Keep unambiguous compact arch-OS and arch-OS-ABI aliases. In the
     # canonical arch-vendor-OS[-ABI] form only the OS field selects Linux;
     # GNU is an ABI/environment label also used by Windows and other OSes.
@@ -62,10 +66,17 @@ def is_x86_64_linux_triple(triple: str) -> bool:
 
 
 def is_aarch64_linux_triple(triple: str) -> bool:
+    # The selector asks for the ABI on each call and external symbol. The
+    # canonical targets need neither a split nor a second synthetic triple.
+    if type(triple) is str:
+        if triple == "arm64-apple-darwin" or triple == "aarch64-apple-darwin":
+            return False
+        if triple == "aarch64-unknown-linux-gnu" or triple == "aarch64-linux-gnu":
+            return True
     parts = _target_components(triple)
     if not parts or parts[0] not in ("aarch64", "arm64"):
         return False
-    return is_x86_64_linux_triple("x86_64-" + "-".join(parts[1:]))
+    return _linux_components(parts)
 
 
 def is_x86_64_windows_triple(triple: str) -> bool:

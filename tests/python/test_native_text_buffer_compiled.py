@@ -28,6 +28,7 @@ def test_receipt_pcc1_executes_current_native_text_buffer(tmp_path, monkeypatch)
     source_manifest = json.loads((compiler.parent / "source-manifest.json").read_text())
     for relative in (
         "pcc/backend/arm64_encode.py",
+        "pcc/backend/arm64_instruction.py",
         "pcc/backend/arm64_asm_driver.py",
         "pcc/backend/self_backend_aarch64_darwin.py",
         "pcc/backend/self_backend_precise_stackmaps.py",

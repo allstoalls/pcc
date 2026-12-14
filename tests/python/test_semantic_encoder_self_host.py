@@ -21,6 +21,7 @@ def test_semantic_encoder_lowers_with_typed_provider_closure(tmp_path, monkeypat
         "pcc.backend.self_backend_value_arena",
         "pcc.backend.self_backend_aarch64_semantics",
         "pcc.backend.arm64_encode",
+        "pcc.backend.arm64_instruction",
         "pcc.backend.arm64_encode_producer",
     ]
     paths = [str(root / (name.replace(".", "/") + ".py")) for name in names]

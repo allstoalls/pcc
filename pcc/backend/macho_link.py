@@ -161,6 +161,7 @@ class _MergedSection:
     proven_relocations: int = 0
     proven_prefix_open: bool = True
     proven_includes_data: bool = False
+    ordered_text_only: bool = True
 
 
 @dataclass(frozen=True)
@@ -984,12 +985,13 @@ def _fold_relocation_rows_into(
     return count
 
 
-def _validate_weak_definition_object(obj) -> None:
+def _validate_weak_definition_object(obj):
     """Bound weak ODR support to external code and physical metadata anchors.
 
     Runtime/DWARF metadata belongs to an emitted body, not its coalesced public
     name. Section targets and ordinary local anchors retain that distinction;
     symbolic weak targets must not silently switch to another input's body.
+    Return the inspected symbol table so the merge can use the same snapshot.
     """
     is_native = isinstance(obj, (NativeObject, PackedNativeObject))
     symbols = obj.symbols if is_native else obj.symbols()
@@ -1006,7 +1008,7 @@ def _validate_weak_definition_object(obj) -> None:
             raise LinkError("weak definition requires an external code symbol")
         weak_indices.add(index)
     if not weak_indices:
-        return
+        return symbols
     for section_index, section in enumerate(sections):
         key = _section_key(section)
         if key[0] != "__DWARF" and key not in (
@@ -1029,6 +1031,7 @@ def _validate_weak_definition_object(obj) -> None:
                         and ((info >> spec.RELOC_TYPE_SHIFT) & 15) != spec.ARM64_RELOC_ADDEND
                         and (info & spec.RELOC_SYMBOLNUM_MASK) in weak_indices):
                     raise LinkError("weak definition metadata requires a physical local or section target")
+    return symbols
 
 
 def _inspect_link_input(
@@ -1038,9 +1041,8 @@ def _inspect_link_input(
 
     index, data, definitions = item
     obj = _coerce_link_object(data, index)
-    _validate_weak_definition_object(obj)
+    symbols = _validate_weak_definition_object(obj)
     if isinstance(obj, PackedNativeObject):
-        symbols = obj.symbols
         targeted = obj.relocation_target_indices
         for symbol_index, symbol in enumerate(symbols):
             if symbol.section_index and symbol.external:
@@ -1056,7 +1058,6 @@ def _inspect_link_input(
         )
 
     if isinstance(obj, NativeObject):
-        symbols = obj.symbols
         targeted: set[int] = set()
         for section in obj.sections:
             for entry in section.relocations:
@@ -1089,7 +1090,6 @@ def _inspect_link_input(
             f"cpusubtype={obj.header['cpusubtype']})"
         )
 
-    symbols = obj.symbols()
     for symbol in symbols:
         if (symbol["n_type"] & spec.N_TYPE) != spec.N_UNDF:
             continue
@@ -1347,6 +1347,10 @@ def link_relocatable_native(
     relocation_reads: list = []
     relocation_owners: list = []
     relocation_read_bytes = 0
+    # Keep compact spans only for private final links. The host budgeted
+    # route has a separate lifetime contract for each input buffer.
+    direct_text = _consume_inputs and _source_view and _final_executable and compact_budget is None
+    text_spans = {}
 
     for index, obj in enumerate(parsed_objects):
 
@@ -1580,6 +1584,12 @@ def link_relocatable_native(
                 )
             if not input_is_code:
                 target.proven_includes_data = True
+            if not (direct_text and key == _TEXT_KEY and input_is_code
+                    and (sec_flags & spec.SECTION_TYPE) == spec.S_REGULAR
+                    and relocations_proven and type(obj) is PackedNativeObject
+                    and len(payload) == sec.data_size
+                    and (not sec.relocation_count or obj.has_ordered_extern_rows(sec_index - 1))):
+                target.ordered_text_only = False
             bases[sec_index] = base
             input_section_addr[key] = (sec_addr, base)
             target.data_in_code.extend(
@@ -1606,6 +1616,33 @@ def link_relocatable_native(
             external_definitions, merged, defined, referenced,
             weak_references, strong_references,
         )
+
+    if direct_text:
+        # Each packed source owns a disjoint interval, with strictly
+        # increasing, aligned extern rows proven at decode. All of its
+        # undefined symbols were recorded by _merge_input_symbols, including
+        # weak references. No section target or companion can be present.
+        # Decide for the entire merged chunk before omitting any read.
+        ordinary_reads = []
+        ordinary_owners = []
+        for position in range(len(relocation_reads)):
+            owner = relocation_owners[position]
+            target = owner[0]
+            item = relocation_reads[position]
+            if target.ordered_text_only:
+                obj, sec, symbols, local_rename, base, names, sections = item
+                if sec.relocation_count:
+                    text_key = (target.segname, target.sectname)
+                    if text_key not in text_spans:
+                        text_spans[text_key] = []
+                    text_spans[text_key].append((obj.encoded, sec, base, names))
+            else:
+                ordinary_reads.append(item)
+                ordinary_owners.append(owner)
+        relocation_reads = ordinary_reads
+        relocation_owners = ordinary_owners
+        ordinary_owners = None
+        item = None
 
     # A read error is reported after the placement loop's own errors and,
     # among reads, for the earliest input section, as the pool re-raises it.
@@ -1871,6 +1908,8 @@ def link_relocatable_native(
                     out_sections, undefined=unresolved, weak_undefined=weak_unresolved,
                     proven_relocations=tuple(proven_relocations),
                 )
+            if text_spans:
+                result._install_ordered_text_rows(text_spans)
             # Keep the managed owner live across diagnostic allocation/GC.
             # An exception above deliberately leaves this phase incomplete.
             if merge_timing is not None:

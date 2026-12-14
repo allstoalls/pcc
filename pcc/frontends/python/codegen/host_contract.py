@@ -850,6 +850,7 @@ def per_module_probe_policy(module_name: str) -> str:
     if module_name.startswith("pcc.backend.self_backend_") or module_name in (
         "pcc.backend.arm64_asm_driver",
         "pcc.backend.arm64_encode",
+        "pcc.backend.arm64_instruction",
         "pcc.backend.native_object",
         "pcc.backend.macho_spec",
     ):
