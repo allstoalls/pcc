@@ -374,6 +374,24 @@ def _assert_legacy_failure_state(actual, expected):
     ]
 
 
+def test_final_writer_reuses_each_validated_safepoint_span(monkeypatch):
+    plans, offsets = _fixture()
+    original = maps.PackedPlannedSafepoints.span
+    reads = []
+
+    def tracked(records, index):
+        reads.append((id(records), index))
+        return original(records, index)
+
+    expected = [(id(plan.packed_records), index)
+                for plan in plans for index in range(len(plan.packed_records))]
+    monkeypatch.setattr(maps.PackedPlannedSafepoints, "span", tracked)
+    maps.build_aarch64_stack_map_section(
+        [], plans, function_symbol=_symbol, block_label=_block, target_offsets=offsets,
+    )
+    assert sorted(reads) == sorted(expected)
+
+
 @pytest.mark.parametrize("packed_path", (False, True), ids=("direct-host", "packed-branch-host"))
 @pytest.mark.parametrize("scenario", ("ok", "empty", "no-records"))
 def test_success_matches_exact_legacy_bytes_relocations_and_close_order(monkeypatch, packed_path, scenario):

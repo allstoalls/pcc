@@ -131,6 +131,78 @@ def test_native_text_entries_share_canonical_call_relocations() -> None:
     assert actual == expected
 
 
+@pytest.mark.parametrize("size", [63, 64, 256, 1024, 9000])
+def test_word_stream_matches_full_walk_with_mixed_fixups(monkeypatch, size):
+    def assemble():
+        b = PackedAArch64TextBuilder(["_f", "Lend", "_external", "Lstart"])
+        b.append_label("_f")
+        b.append_label("Lstart")
+        b.append_encoded(0x36000003, arm64_encode.STRUCTURED_FIXUP_BRANCH14, 1)
+        b.append_call(0)
+        for _ in range(size - 5):
+            b.append_encoded(0xD503201F, 0, -1)
+        b.append_call(2)
+        b.append_branch(0xB4000001, 19, 3)
+        b.append_label("Lend")
+        b.append_encoded(0xD65F03C0, 0, -1)
+        return b.finish()
+
+    original = arm64_encode._copy_text_words
+    scans = []
+
+    def observe(entries, output):
+        accepted = original(entries, output)
+        scans.append(accepted)
+        return accepted
+
+    monkeypatch.setattr(arm64_encode, "_copy_text_words", observe)
+    actual = assemble()
+    assert scans == ([True] if size >= 64 else [])
+    monkeypatch.setattr(arm64_encode, "_copy_text_words", lambda *_: False)
+    walk = arm64_encode._branch_scan
+
+    def mixed(entries, relocations, count, nrel, lines, *args):
+        assert not lines
+        return walk(entries, relocations, count, nrel, ["unused"], *args)
+
+    monkeypatch.setattr(arm64_encode, "_branch_scan", mixed)
+    assert actual == assemble()
+    assert actual.undefined == ["_external"]
+    assert len(actual.relocations) == 1
+
+
+@pytest.mark.parametrize("bad", [-1, 1 << 32])
+def test_word_projection_rejects_invalid_tail_without_hiding_earlier_error(bad):
+    b = PackedAArch64TextBuilder(["Lmissing"])
+    b.append_branch(0x14000000, 26, 0)
+    for _ in range(64):
+        b.append_encoded(0xD503201F, 0, -1)
+    b.entries.set_unchecked(len(b.entries) - 1, bad)
+    scratch = CompilerIntArena()
+    try:
+        assert not arm64_encode._copy_text_words(b.entries, scratch)
+        assert len(scratch) == 0
+        with pytest.raises(EncodeError, match="unknown label"):
+            b.finish()
+        assert b.closed
+    finally:
+        scratch.close()
+        b.close()
+
+
+@pytest.mark.parametrize("bad_index,diagnostic", [(8, "not ordered"), (7, "not ordered"),
+                                                   (64, "exceeds text entries")])
+def test_sparse_fixups_reject_duplicate_backwards_and_past_end(bad_index, diagnostic):
+    b = PackedAArch64TextBuilder(["_external"])
+    for _ in range(64):
+        b.append_encoded(0x94000000, 0, -1)
+    b.structured_relocations.append3(8, STRUCTURED_FIXUP_CALL, 0)
+    b.structured_relocations.append3(bad_index, STRUCTURED_FIXUP_CALL, 0)
+    with pytest.raises(EncodeError, match=diagnostic):
+        b.finish()
+    assert b.closed
+
+
 def test_native_text_builder_resolves_forward_fixups_from_final_layout() -> None:
     builder = PackedAArch64TextBuilder(
         ["L_after", "_first", "_second", "_external"],

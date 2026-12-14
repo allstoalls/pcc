@@ -28,7 +28,7 @@ from . import macho_spec as spec
 from .aarch64_fp_immediates import direct_fp_immediate_encoding
 from .macho_obj import DataInCodeRegion, Relocation
 from .self_backend_value_arena import CompilerIntArena
-from pcc.unsafe import int_to_ptr, load_i64
+from pcc.unsafe import int_to_ptr, load_i64, store_i64
 
 # Preserve the assembler and producer API, including the shared error type.
 from .arm64_instruction import (
@@ -2438,6 +2438,36 @@ def _branch_scan(
     branch_offsets: list[int] = []
     target_offsets: list[int] = []
     branch_limits: list[int] = []
+    # The builder and raw adapter both validate entries before relaxation.
+    # Without lines or data there is no variable-width prefix to sum. Walk
+    # only the relocation table and fetch a word only for a short branch.
+    if (not instruction_lines and not data_chunks
+            and type(entries) is CompilerIntArena and type(structured_relocations) is CompilerIntArena
+            and entries._address == 0 and structured_relocations._address == 0):
+        words = entries._values
+        fixups = structured_relocations._values
+        for position in range(0, relocation_count * 3, 3):
+            fixup = fixups[position + 1]
+            if fixup not in (STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH14):
+                continue
+            site = fixups[position]
+            if site < 0 or site >= entry_count:
+                # The encoder reports malformed order in stream order.
+                break
+            word = words[site * 2 + 1]
+            if (word & 0xFF000010) == 0x54000000 and (word & 0xF) >= 14:
+                continue
+            name = structured_symbol_names[fixups[position + 2]]
+            if name and name in labels:
+                destination = labels[name]
+                if destination % 4:
+                    raise EncodeError("misaligned branch target")
+                branch_entries.append(site)
+                branch_offsets.append(site * 4)
+                target_offsets.append(destination)
+                branch_limits.append(_TEST_BRANCH_LIMIT if fixup == STRUCTURED_FIXUP_BRANCH14
+                                     else _CONDITIONAL_BRANCH_LIMIT)
+        return branch_entries, branch_offsets, target_offsets, branch_limits
     offset = 0
     relocation_index = 0
     entry_index = 0
@@ -2683,6 +2713,50 @@ def _relax_conditional_branches(
     return new_entries, new_relocations, new_labels, new_regions
 
 
+def _copy_text_words(entries: CompilerIntArena, words: CompilerIntArena) -> bool:
+    """Project a final, fixed-width instruction stream into the encoder scratch.
+
+    Reject mixed or malformed input without publishing a prefix. The ordinary
+    walk then owns the original diagnostic order, including earlier fixups.
+    """
+    if (type(entries) is not CompilerIntArena or type(words) is not CompilerIntArena
+            or entries is words or entries._closed or words._closed
+            or words._length != 0 or entries._length % 2):
+        return False
+    count: int = entries._length // 2
+    if entries._address == 0:
+        values = entries._values
+        if (words._address != 0 or len(values) != entries._length
+                or words._values or type(values) is not list):
+            return False
+        for offset in range(0, len(values), 2):
+            payload = values[offset + 1]
+            if (type(values[offset]) is not int or values[offset] != 2
+                    or type(payload) is not int or payload < 0 or payload > 0xFFFFFFFF):
+                return False
+        words._values = values[1::2]
+    else:
+        if (words._address == 0 or entries._length > entries._capacity
+                or count < 0 or count > 0x07FFFFFFFFFFFFFF):
+            return False
+        if words._capacity < count:
+            words._grow(count)
+        # The two private owners cannot grow while these addresses are live.
+        source = int_to_ptr(entries._address)
+        output = int_to_ptr(words._address)
+        index: int = 0
+        while index < count:
+            if load_i64(source, index * 16) != 2:
+                return False
+            word: int = load_i64(source, index * 16 + 8)
+            if word < 0 or word > 0xFFFFFFFF:
+                return False
+            store_i64(output, index * 8, word)
+            index += 1
+    words._length = count
+    return True
+
+
 def _encode_text_entries_active(
     entries: CompilerIntArena,
     instruction_lines: list[str],
@@ -2748,10 +2822,28 @@ def _encode_text_entries_active(
     entry_index = 0
     structured_relocation_index = 0
     structured_relocation_count = len(structured_relocations) // 3
-    while entry_index < len(entries) // 2:
-        entry_offset = entry_index * 2
-        kind = entries.get_unchecked(entry_offset)
-        payload_index = entries.get_unchecked(entry_offset + 1)
+    entry_count = len(entries) // 2
+    # With no inline data or assembly, the final PC is exactly 4 * entry.
+    # Skip unchanged runs and apply only the relocations to the proven words.
+    words_only = (not instruction_lines and not data_chunks and entry_count >= 64
+                  and _copy_text_words(entries, word_run))
+    while entry_index < entry_count:
+        if words_only:
+            if structured_relocation_index == structured_relocation_count:
+                break
+            relocation_entry = structured_relocations.get_unchecked(structured_relocation_index * 3)
+            if relocation_entry < entry_index:
+                raise EncodeError("structured relocation records are not ordered")
+            if relocation_entry >= entry_count:
+                break
+            entry_index = relocation_entry
+            code_len = entry_index * 4
+            kind = entry_word
+            payload_index = word_run.get_unchecked(entry_index)
+        else:
+            entry_offset = entry_index * 2
+            kind = entries.get_unchecked(entry_offset)
+            payload_index = entries.get_unchecked(entry_offset + 1)
         if kind == entry_data:
             if payload_index < 0 or payload_index >= len(data_chunks):
                 raise EncodeError("text data index is outside its owner")
@@ -2770,13 +2862,10 @@ def _encode_text_entries_active(
                 raise EncodeError("text word is outside u32 range")
             if structured_relocation_index < structured_relocation_count:
                 relocation_offset = structured_relocation_index * 3
-                relocation_entry = structured_relocations.get_unchecked(
-                    relocation_offset
-                )
-                if relocation_entry < entry_index:
-                    raise EncodeError(
-                        "structured relocation records are not ordered"
-                    )
+                if not words_only:
+                    relocation_entry = structured_relocations.get_unchecked(relocation_offset)
+                    if relocation_entry < entry_index:
+                        raise EncodeError("structured relocation records are not ordered")
                 if relocation_entry == entry_index:
                     relocation_kind = structured_relocations.get_unchecked(
                         relocation_offset + 1
@@ -2809,6 +2898,8 @@ def _encode_text_entries_active(
                         else:
                             relocation_kind = STRUCTURED_RELOCATION_BRANCH26
                     if relocation_kind == STRUCTURED_RELOCATION_NONE:
+                        if words_only:
+                            word_run.set_unchecked(entry_index, payload_index)
                         native_relocation_kind = -1
                         relocation_pcrel = False
                     elif relocation_kind == STRUCTURED_RELOCATION_BRANCH26:
@@ -2844,7 +2935,8 @@ def _encode_text_entries_active(
                             pcrel=relocation_pcrel,
                         ))
                     structured_relocation_index += 1
-            word_run.append(payload_index)
+            if not words_only:
+                word_run.append(payload_index)
             code_len += 4
             entry_index += 1
             continue

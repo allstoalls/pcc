@@ -36,15 +36,15 @@ Across nine modules completed on all four targets, direct emission used
 
 On macOS arm64, [indexed mem2reg and SROA](development-tools.md#choosing-a-compiler-measurement)
 reduced native frontend CPU by 9–39% on three fixed inputs versus the text tier.
-Cold Stage1/Stage2 took 910/1,177 s with promotion and 915/1,086 s without it. Filtering zero-test
-candidates then took 825/1,137 s with promotion. Each pair rebuilt 785 modules with byte-identical
-pcc1/pcc2 and zero direct fallbacks. Both stages exceed 500 s. Defer Stage3 and recheck Linux and Windows.
+Sharing AArch64 condition checks and skipping unchanged words reduced native backend CPU
+by 2.9% on ten fixed inputs. Cold Stage1/Stage2 with promotion took 822/1,154 s versus 825/1,137 s
+at `691a6455d`. Both rebuilt 785 modules with byte-identical pcc1/pcc2 and zero direct fallbacks.
 The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
-timed out. A 227 s diagnostic ran up to two workers. The eight slowest tasks used 111 cumulative seconds.
+timed out. A longer diagnostic took 216 s. Both stages exceed 500 s. Defer Stage3 and recheck Linux and Windows.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
-at `060017bb2` verified 197 modules and 34 objects locally on macOS arm64.
+verified 187 modules and 34 objects locally on macOS arm64, including the unsafe method snapshot assertion.
 Require the live sys module for value uses while preserving the small
 [import corpus](../tests/test_ci_ab_import_scan_corpus.py) and every linked
 object receipt. A local Windows-target IR check cannot qualify Windows execution.

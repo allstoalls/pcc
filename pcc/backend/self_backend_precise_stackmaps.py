@@ -6207,13 +6207,20 @@ def _append_planned_location(
     )
 
 
-def _packed_record_is_rootless(records, record_index: int) -> bool:
-    """``_planned_record_is_rootless`` for a packed AArch64 record."""
-    scalar: CompilerInt4 = records.scalar(record_index)
-    if scalar.second not in _ROOTLESS_PRUNABLE_KINDS or scalar.third != 0:
+def _packed_record_is_rootless(
+    records, record_index: int, kind: int = 0, flags: int = 0, location_count: int = -1,
+) -> bool:
+    """Reuse the writer's validated fields when counting and emitting together."""
+    if location_count < 0:
+        scalar: CompilerInt4 = records.scalar(record_index)
+        kind = scalar.second
+        flags = scalar.third
+    if kind not in _ROOTLESS_PRUNABLE_KINDS or flags != 0:
         return False
     if records.exceptional_block(record_index):
         return False
+    if location_count >= 0:
+        return location_count == 0
     group: CompilerInt2 = records.location_group(record_index)
     return group.second == 0
 
@@ -6762,12 +6769,13 @@ def build_aarch64_stack_map_section(
             local_location_indices: dict[int, int] = {}
             previous_pc = -1
             final_record_index = 0
-            while final_record_index < len(final_records) // 4:
-                final_offset = final_record_index * 4
-                instruction_offset = final_records.get_unchecked(final_offset)
-                record_id = final_records.get_unchecked(final_offset + 1)
-                record_index = final_records.get_unchecked(final_offset + 2)
-                exceptional_offset = final_records.get_unchecked(final_offset + 3)
+            final_record_count = len(final_records) // 4
+            while final_record_index < final_record_count:
+                row: CompilerInt4 = final_records.get4_unchecked(final_record_index)
+                instruction_offset = row.first
+                record_id = row.second
+                record_index = row.third
+                exceptional_offset = row.fourth
                 scalar: CompilerInt4 = packed_records.scalar(record_index)
                 span: CompilerInt4 = packed_records.span(record_index)
                 record_kind = scalar.second
@@ -6798,8 +6806,8 @@ def build_aarch64_stack_map_section(
                         "stack-map suspended flag is reserved for continuations"
                     )
                 location_group_id = span.first
-                location_group: CompilerInt2 = packed_records.location_group(
-                    record_index
+                location_group: CompilerInt2 = packed_records.location_group_spans.get2_unchecked(
+                    location_group_id
                 )
                 if location_group_id in local_location_indices:
                     location_index = local_location_indices[location_group_id]
@@ -6835,7 +6843,9 @@ def build_aarch64_stack_map_section(
                             )
                             location_offset += 1
                     local_location_indices[location_group_id] = location_index
-                if not _packed_record_is_rootless(packed_records, record_index):
+                if not _packed_record_is_rootless(
+                    packed_records, record_index, record_kind, record_flags, location_group.second,
+                ):
                     kept_records += 1
                     if packed_record_path:
                         packed_record_scalars.append4(

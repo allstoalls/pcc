@@ -133,6 +133,56 @@ def _body(assembly: str, name: str) -> str:
                      assembly, re.S | re.M).group(1)
 
 
+@pytest.mark.parametrize("extra", ["none", "phi", "term", "operand"])
+def test_condition_consumers_share_one_read_audit(monkeypatch, extra):
+    from pcc.backend import self_backend_aarch64_darwin_regalloc as alloc
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+
+    source = '''target triple = "arm64-apple-darwin"
+define i64 @both(i64 %x, i64 %y) {
+entry:
+  %less = icmp slt i64 %x, %y
+  %which = select i1 %less, i64 %x, i64 %y
+  %masked = and i64 %which, 8
+  %zero = icmp eq i64 %masked, 0
+  br i1 %zero, label %check, label %end
+check:
+  br label %end
+end:
+  ret i64 %which
+}
+'''
+    if extra == "phi":
+        source = source.replace("end:\n", "end:\n  %copy = phi i64 [%masked, %entry], [0, %check]\n")
+    elif extra == "term":
+        source = source.replace("  br label %end", "  br i1 %zero, label %end, label %exit\nexit:\n  ret i64 0")
+    elif extra == "operand":
+        source = source.replace("  ret i64 %which", "  %again = zext i1 %less to i64\n  ret i64 %again")
+    function = parse_self_backend_module(source).functions[0]
+    kernel = get_indexed_function_kernel(function)
+    reads = []
+    original = type(kernel).instruction_use_count
+
+    def count(self, block, index):
+        reads.append((block, index))
+        return original(self, block, index)
+
+    monkeypatch.setattr(type(kernel), "instruction_use_count", count)
+    function.aarch64_fused_branch_values = {}
+    function.aarch64_fused_select_values = {}
+    function.aarch64_test_sources = {}
+    function.aarch64_test_masks = {}
+    function.aarch64_test_predicates = {}
+    function.aarch64_folded_test_ands = {}
+    alloc._plan_condition_fusions(function, kernel)
+    assert reads == [(bid, index) for bid in range(len(kernel.block_names))
+                     for index in range(kernel.instruction_count(bid))]
+    assert bool(function.aarch64_fused_select_values) == (extra != "operand")
+    assert bool(function.aarch64_fused_branch_values) == (extra != "term")
+    assert bool(function.aarch64_folded_test_ands) == (extra not in ("phi", "term"))
+
+
 def test_single_use_masked_tests_become_tst(monkeypatch):
     monkeypatch.setenv("PCC_SELF_CALLEE_SAVED_REGISTERS", "1")
     assembly = emit_aarch64_darwin_asm(SOURCE, optimize=True)

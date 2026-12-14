@@ -710,6 +710,15 @@ def test_aarch64_regalloc_reuses_function_facts_without_changing_state(
                                   for block_id in range(len(kernels[0].block_names)))
                               if mode != "local" and not funcs[0].is_vararg else 0)
     metadata = type(kernels[0]).instruction_metadata_by_id
+    # The snapshot control reads both adjacent metadata records at every
+    # position. The indexed allocator reads the pair only for a SELECT.
+    skipped_pair_reads = 0
+    if mode == "default" and not funcs[0].is_vararg:
+        for block_id in range(len(kernels[0].block_names)):
+            block = kernels[0].block_fact(block_id)
+            for following in range(block.first + 1, block.first + block.second):
+                if metadata(kernels[0], following).first != aarch64_regalloc.PARSED_INSTRUCTION_KIND_SELECT:
+                    skipped_pair_reads += 2
     counts = [0, 0]
     payload_counts = [0, 0]
     payload = type(kernels[0]).instruction_payload_id_by_id
@@ -744,7 +753,7 @@ def test_aarch64_regalloc_reuses_function_facts_without_changing_state(
         assert graph_counts[1]["edges"] < graph_counts[0]["edges"]
     assert payload_counts[0] == payload_counts[1]
     assert counts[0] - counts[1] == (expected_removed + 2 * projected_instructions
-                                      + payload_counts[0])
+                                      + payload_counts[0] + skipped_pair_reads)
     if shape not in ("empty", "vararg") and mode != "local":
         assert expected_removed > 0
     if shape == "vararg":

@@ -2017,7 +2017,7 @@ def _append_phi_intervals(
         )
 
 
-def _fusable_branch_conditions(kernel) -> dict[int, int]:
+def _branch_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int]:
     """Compares a block's ``br_cond`` can take from the flags.
 
     An integer or pointer icmp that is its block's last instruction, and
@@ -2052,61 +2052,19 @@ def _fusable_branch_conditions(kernel) -> dict[int, int]:
                     and type_header.second in (1, 8, 16, 32, 64)
                 ):
                     candidates[fact.first] = block_id
+                    reads[fact.first] = 0
+                    # A preceding AND can feed a fused test. Include the
+                    # possible local input now, before proving sole use.
+                    if block_fact.second >= 2:
+                        if icmp.third >= 0 and icmp.fourth < 0:
+                            reads[icmp.third] = 0
+                        elif icmp.fourth >= 0 and icmp.third < 0:
+                            reads[icmp.fourth] = 0
         block_id += 1
-    if not candidates:
-        return candidates
-
-    # Every use other than the terminator that owns the compare disqualifies
-    # it: instruction operands, other terminators, phi inputs and the
-    # conditions of inline error edges all read the materialised i1.
-    rejected: dict[int, bool] = {}
-    block_id = 0
-    while block_id < len(kernel.block_names):
-        block_fact = kernel.block_fact(block_id)
-        instruction_index = 0
-        while instruction_index < block_fact.second:
-            use_count = kernel.instruction_use_count(block_id, instruction_index)
-            use_index = 0
-            while use_index < use_count:
-                used = kernel.instruction_use_id(block_id, instruction_index, use_index)
-                if used in candidates:
-                    rejected[used] = True
-                use_index += 1
-            instruction_index += 1
-        if kernel.terminator_use_count(block_id) == 1:
-            used = kernel.terminator_use_id(block_id, 0)
-            if used in candidates and candidates[used] != block_id:
-                rejected[used] = True
-        phi_fact = kernel.block_phi_fact(block_id)
-        phi_index = 0
-        while phi_index < phi_fact.second:
-            phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
-            incoming_index = 0
-            while incoming_index < phi.fourth:
-                incoming = kernel.phi_incoming(phi.third + incoming_index)
-                if incoming.first in candidates:
-                    rejected[incoming.first] = True
-                incoming_index += 1
-            phi_index += 1
-        error_span = kernel.inline_error_edge_span(block_id)
-        error_index = 0
-        while error_index < error_span.second:
-            condition = kernel.inline_error_edge_condition(
-                error_span.first + error_index
-            )
-            if condition in candidates:
-                rejected[condition] = True
-            error_index += 1
-        block_id += 1
-    fused: dict[int, int] = {}
-    for value_id in candidates:
-        if value_id not in rejected:
-            fused[value_id] = candidates[value_id]
-    return fused
+    return candidates
 
 
-
-def _fusable_select_conditions(kernel) -> dict[int, str]:
+def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str]:
     """Compares the select right after them can take from the flags.
 
     An integer or pointer icmp immediately followed, in its block, by a
@@ -2120,9 +2078,20 @@ def _fusable_select_conditions(kernel) -> dict[int, str]:
     block_id = 0
     while block_id < len(kernel.block_names):
         block_fact: CompilerInt4 = kernel.block_fact(block_id)
+        # Only an adjacent SELECT can consume these flags. Prove the
+        # metadata range once per block before reading just its opcode.
+        scalar_kinds = (type(kernel) is IndexedFunctionKernel and block_fact.first >= 0
+                        and _scalar_window_is_complete(
+                            kernel.instruction_metadata,
+                            block_fact.first + block_fact.second - 1, 4, 0,
+                        ))
         index = 0
         while index + 1 < block_fact.second:
             icmp_id = block_fact.first + index
+            if (scalar_kinds and kernel.instruction_metadata.get_unchecked(
+                    (icmp_id + 1) * 4) != PARSED_INSTRUCTION_KIND_SELECT):
+                index += 1
+                continue
             metadata: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id)
             following: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id + 1)
             if (
@@ -2151,61 +2120,68 @@ def _fusable_select_conditions(kernel) -> dict[int, str]:
                     )
                 ):
                     candidates[fact.first] = kernel.call_texts[icmp.first]
+                    reads[fact.first] = 0
             index += 1
         block_id += 1
-    if not candidates:
-        return candidates
+    return candidates
 
-    # The select's condition is the one use allowed: any second instruction
-    # operand, terminator use, phi input or inline error edge condition
-    # reads the materialised i1.
-    uses: dict[int, int] = {}
-    rejected: dict[int, bool] = {}
+
+def _plan_condition_fusions(func: ParsedFunction, kernel) -> None:
+    """Check branch, select and masked-compare readers in one traversal.
+
+    Count instruction operands only for possible fusions. An edge reader
+    other than the candidate's owning branch always disqualifies the value,
+    even when it is the first use encountered in layout order.
+    """
+    reads: dict[int, int] = {}
+    branches = _branch_condition_candidates(kernel, reads)
+    selects = _select_condition_candidates(kernel, reads)
+    if not reads:
+        return
     block_id = 0
     while block_id < len(kernel.block_names):
-        block_fact = kernel.block_fact(block_id)
+        block_fact: CompilerInt4 = kernel.block_fact(block_id)
         instruction_index = 0
         while instruction_index < block_fact.second:
             use_count = kernel.instruction_use_count(block_id, instruction_index)
             use_index = 0
             while use_index < use_count:
                 used = kernel.instruction_use_id(block_id, instruction_index, use_index)
-                if used in candidates:
-                    uses[used] = uses.get(used, 0) + 1
+                if used in reads:
+                    reads[used] += 1
                 use_index += 1
             instruction_index += 1
-        terminator_index = 0
-        while terminator_index < kernel.terminator_use_count(block_id):
-            used = kernel.terminator_use_id(block_id, terminator_index)
-            if used in candidates:
-                rejected[used] = True
-            terminator_index += 1
-        phi_fact = kernel.block_phi_fact(block_id)
+        if kernel.terminator_use_count(block_id) == 1:
+            used = kernel.terminator_use_id(block_id, 0)
+            if used in reads and branches.get(used, -1) != block_id:
+                reads[used] = 2
+        phi_fact: CompilerInt2 = kernel.block_phi_fact(block_id)
         phi_index = 0
         while phi_index < phi_fact.second:
             phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
             incoming_index = 0
             while incoming_index < phi.fourth:
-                incoming = kernel.phi_incoming(phi.third + incoming_index)
-                if incoming.first in candidates:
-                    rejected[incoming.first] = True
+                incoming: CompilerInt2 = kernel.phi_incoming(phi.third + incoming_index)
+                if incoming.first in reads:
+                    reads[incoming.first] = 2
                 incoming_index += 1
             phi_index += 1
-        error_span = kernel.inline_error_edge_span(block_id)
+        error_span: CompilerInt2 = kernel.inline_error_edge_span(block_id)
         error_index = 0
         while error_index < error_span.second:
-            condition = kernel.inline_error_edge_condition(
-                error_span.first + error_index
-            )
-            if condition in candidates:
-                rejected[condition] = True
+            condition = kernel.inline_error_edge_condition(error_span.first + error_index)
+            if condition in reads:
+                reads[condition] = 2
             error_index += 1
         block_id += 1
-    fused: dict[int, str] = {}
-    for value_id in candidates:
-        if value_id not in rejected and uses.get(value_id, 0) == 1:
-            fused[value_id] = candidates[value_id]
-    return fused
+
+    for value_id in branches:
+        if reads[value_id] == 0:
+            func.aarch64_fused_branch_values[value_id] = branches[value_id]
+    for value_id in selects:
+        if reads[value_id] == 1:
+            func.aarch64_fused_select_values[value_id] = selects[value_id]
+    _masked_test_fusions(func, kernel, func.aarch64_fused_branch_values, reads)
 
 
 def _integer_literal(text: str) -> int | None:
@@ -2215,7 +2191,9 @@ def _integer_literal(text: str) -> int | None:
     return int(text)
 
 
-def _masked_test_fusions(func: ParsedFunction, kernel, fused: dict[int, int]) -> None:
+def _masked_test_fusions(
+    func: ParsedFunction, kernel, fused: dict[int, int], reads: dict[int, int],
+) -> None:
     """Fused compares of a masked value that select as one ``tst``.
 
     LLVM's AArch64 selection matches ``(icmp eq/ne (and x, C), 0)`` and
@@ -2231,14 +2209,6 @@ def _masked_test_fusions(func: ParsedFunction, kernel, fused: dict[int, int]) ->
 
     from .arm64_encode import EncodeError, _logical_imm
 
-    func.aarch64_test_sources = {}
-    func.aarch64_test_masks = {}
-    func.aarch64_test_predicates = {}
-    func.aarch64_folded_test_ands = {}
-    pending_icmp: dict[int, int] = {}
-    pending_source: dict[int, int] = {}
-    pending_mask: dict[int, int] = {}
-    pending_predicate: dict[int, str] = {}
     for icmp_id in fused:
         block_id = fused[icmp_id]
         block_fact: CompilerInt4 = kernel.block_fact(block_id)
@@ -2261,6 +2231,8 @@ def _masked_test_fusions(func: ParsedFunction, kernel, fused: dict[int, int]) ->
             and_id = icmp.fourth
             constant_text = kernel.call_texts[-icmp.third - 1]
         else:
+            continue
+        if reads.get(and_id, 0) != 1:
             continue
         previous: CompilerInt4 = kernel.instruction_metadata_by_id(last_id - 1)
         if previous.first != PARSED_INSTRUCTION_KIND_BINOP:
@@ -2297,61 +2269,9 @@ def _masked_test_fusions(func: ParsedFunction, kernel, fused: dict[int, int]) ->
             flags = "ne" if predicate == "eq" else "eq"
         else:
             continue
-        pending_icmp[and_id] = icmp_id
-        pending_source[and_id] = source_id
-        pending_mask[and_id] = mask
-        pending_predicate[and_id] = flags
-    if not pending_icmp:
-        return
-
-    # Exactly one use: the compare. Count every reader of the candidates.
-    uses: dict[int, int] = {}
-    block_id = 0
-    while block_id < len(kernel.block_names):
-        block_fact = kernel.block_fact(block_id)
-        instruction_index = 0
-        while instruction_index < block_fact.second:
-            use_count = kernel.instruction_use_count(block_id, instruction_index)
-            use_index = 0
-            while use_index < use_count:
-                used = kernel.instruction_use_id(block_id, instruction_index, use_index)
-                if used in pending_icmp:
-                    uses[used] = uses.get(used, 0) + 1
-                use_index += 1
-            instruction_index += 1
-        terminator_uses = kernel.terminator_use_count(block_id)
-        terminator_index = 0
-        while terminator_index < terminator_uses:
-            used = kernel.terminator_use_id(block_id, terminator_index)
-            if used in pending_icmp:
-                uses[used] = uses.get(used, 0) + 2
-            terminator_index += 1
-        phi_fact = kernel.block_phi_fact(block_id)
-        phi_index = 0
-        while phi_index < phi_fact.second:
-            phi: CompilerInt4 = kernel.phi_record(phi_fact.first + phi_index)
-            incoming_index = 0
-            while incoming_index < phi.fourth:
-                incoming = kernel.phi_incoming(phi.third + incoming_index)
-                if incoming.first in pending_icmp:
-                    uses[incoming.first] = uses.get(incoming.first, 0) + 2
-                incoming_index += 1
-            phi_index += 1
-        error_span = kernel.inline_error_edge_span(block_id)
-        error_index = 0
-        while error_index < error_span.second:
-            condition = kernel.inline_error_edge_condition(error_span.first + error_index)
-            if condition in pending_icmp:
-                uses[condition] = uses.get(condition, 0) + 2
-            error_index += 1
-        block_id += 1
-    for and_id in pending_icmp:
-        if uses.get(and_id, 0) != 1:
-            continue
-        icmp_id = pending_icmp[and_id]
-        func.aarch64_test_sources[icmp_id] = pending_source[and_id]
-        func.aarch64_test_masks[icmp_id] = pending_mask[and_id]
-        func.aarch64_test_predicates[icmp_id] = pending_predicate[and_id]
+        func.aarch64_test_sources[icmp_id] = source_id
+        func.aarch64_test_masks[icmp_id] = mask
+        func.aarch64_test_predicates[icmp_id] = flags
         func.aarch64_folded_test_ands[and_id] = icmp_id
 
 
@@ -2602,9 +2522,7 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
     if callee_saved:
         function_level = True
         call_results = True
-        func.aarch64_fused_branch_values = _fusable_branch_conditions(kernel)
-        _masked_test_fusions(func, kernel, func.aarch64_fused_branch_values)
-        func.aarch64_fused_select_values = _fusable_select_conditions(kernel)
+        _plan_condition_fusions(func, kernel)
     pool_intervals: list[tuple[int, int, int, bool]] = []
     alias_pairs: list[tuple[int, int]] = []
     call_barriers: list[int] = []

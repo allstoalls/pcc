@@ -942,12 +942,6 @@ class CompilerIntArena:
             raise RuntimeError("compiler int arena is closed")
         if self._length == 0:
             return b""
-        index = 0
-        while index < self._length:
-            value = self.get_unchecked(index)
-            if value < 0 or value > 0xFFFFFFFF:
-                raise ValueError("compiler word arena value is outside uint32")
-            index += 1
         if self._address == 0:
             # Joining one bytes object per word retains both the entire
             # object list and join's per-item scratch beside the input arena.
@@ -957,9 +951,10 @@ class CompilerIntArena:
             host_pack_chunk_words = 1024
             index = 0
             while index < self._length:
-                word_chunks.append(
-                    self._values[index].to_bytes(4, "little")
-                )
+                value = self._values[index]
+                if value < 0 or value > 0xFFFFFFFF:
+                    raise ValueError("compiler word arena value is outside uint32")
+                word_chunks.append(value.to_bytes(4, "little"))
                 index += 1
                 if len(word_chunks) == host_pack_chunk_words:
                     chunks.append(b"".join(word_chunks))
@@ -971,13 +966,16 @@ class CompilerIntArena:
         allocation = malloc(total)
         if ptr_is_null(allocation):
             raise MemoryError("compiler word arena pack allocation failed")
+        # No calls that grow or retire this arena between the borrow and
+        # the last load. Never expose a partially converted byte buffer.
+        source = int_to_ptr(self._address)
         index = 0
         while index < self._length:
-            store_i32(
-                allocation,
-                index * 4,
-                self.get_unchecked(index),
-            )
+            word: int = load_i64(source, index * 8)
+            if word < 0 or word > 0xFFFFFFFF:
+                free(allocation)
+                raise ValueError("compiler word arena value is outside uint32")
+            store_i32(allocation, index * 4, word)
             index += 1
         result = _py_bytes_new(allocation, total)
         free(allocation)
