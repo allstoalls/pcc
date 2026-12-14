@@ -943,7 +943,9 @@ def _apply(function, plan: dict) -> bool:
     replacements = plan["replacements"]
     allocas = set(plan["allocas"])
 
-    kept_blocks = []
+    # Stage the new instruction lists. In a mixed module a different function
+    # can force serialization even when this function fails its final check.
+    pending_blocks = []
     for block in function.blocks:
         drop = removals.get(block.name, set())
         instructions = []
@@ -967,39 +969,32 @@ def _apply(function, plan: dict) -> bool:
                 new_instructions.append(Instruction.from_text(line))
             new_instructions.extend(instructions[at:])
             instructions = new_instructions
-        block.instructions = instructions
-        kept_blocks.append(block)
-    function.blocks = kept_blocks
+        pending_blocks.append(instructions)
 
-    if replacements:
-        spellings: dict[str, str] = {}
-        for name, value in replacements.items():
-            spellings[name] = value
-        for block in function.blocks:
-            for instruction in block.instructions:
-                text = replace_local_names(instruction.text, spellings)
-                if text != instruction.text:
-                    instruction.text = text
-    if _references_removed(function, replacements, allocas):
-        return False
-    return True
-
-
-def _references_removed(function, replacements: dict, allocas: set) -> bool:
-    """Fail-closed check: no deleted definition may still be named."""
-    removed = set(allocas)
+    # Kept instructions still belong to the original blocks. Stage just the
+    # changed spellings until all references, including new phis, are valid.
+    removed = allocas
     for name in replacements:
         removed.add(name)
-    if not removed:
-        return False
-    for block in function.blocks:
-        for instruction in block.instructions:
-            if "%" not in instruction.text:
-                continue
-            for name in _local_names(instruction.text):
-                if name in removed:
-                    return True
-    return False
+    changed_instructions = []
+    changed_texts = []
+    for instructions in pending_blocks:
+        for instruction in instructions:
+            text = instruction.text
+            if replacements:
+                text = replace_local_names(text, replacements)
+            if "%" in text:
+                for name in _local_names(text):
+                    if name in removed:
+                        return False
+            if text != instruction.text:
+                changed_instructions.append(instruction)
+                changed_texts.append(text)
+    for index, instruction in enumerate(changed_instructions):
+        instruction.text = changed_texts[index]
+    for index, block in enumerate(function.blocks):
+        block.instructions = pending_blocks[index]
+    return True
 
 
 def _resolve(replacements: dict) -> dict:

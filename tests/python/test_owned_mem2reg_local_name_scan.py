@@ -100,6 +100,9 @@ entry:
 """
     verify_ir_text(source)
     assert owned.mem2reg_text(source) == (source, False)
+    # The other function forces module serialization. A rejected rewrite must
+    # leave both the original slot and all original operand spellings intact.
+    assert owned.mem2reg_text(DIAMOND + source) == (DIAMOND_OUT + source, True)
     eligible = source.replace(comment, "") if comment else source.replace(extra_operand_name, "%answer")
     out, changed = owned.mem2reg_text(eligible)
     assert changed and "alloca" not in out
