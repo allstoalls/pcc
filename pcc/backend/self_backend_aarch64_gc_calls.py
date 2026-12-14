@@ -18,6 +18,7 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_compare_immediate_line,
 
     emitted_direct_call_line,
+    emitted_fixed_instruction_line,
     emitted_global_address_lines,
 )
 from .self_backend_aarch64_darwin_symbols import asm_symbol_prevalidated
@@ -89,7 +90,8 @@ def gc_walked_frame_call_elided(callee, module_symbols) -> bool:
             and _owned_runtime_import(callee, module_symbols))
 
 
-def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_symbols):
+def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_symbols,
+                        guards=None):
     """Return a guarded ABI expansion with an emission-order label serial.
 
     The caller reserves the serial only when this returns an expansion, not
@@ -112,11 +114,44 @@ def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_
             or len(arg_kinds) != count
             or any(kind != TYPE_KIND_PTR for kind in arg_kinds)):
         return None
+    if guards is not None and (store or load):
+        # Leave the first occurrence inline. Discover repeats while emitting,
+        # without a separate walk of the function or a plan for dead calls.
+        label = guards.get(callee)
+        if label is not None:
+            if not label:
+                label = "L" + asm_symbol_prevalidated(func.name, module_symbols)
+                label += ".gc.shared." + callee
+                guards[callee] = label
+            return [emitted_direct_call_line(label)]
+        guards[callee] = ""
     prefix = "L" + asm_symbol_prevalidated(func.name, module_symbols)
     prefix += ".gc.short." + str(label_serial)
+    return _guard_body(callee, prefix, module_symbols, count, False)
+
+
+def emit_shared_gc_guards(guards, module_symbols):
+    """Place leaf guards in the caller's atom before its end label.
+
+    Each BL still owns its exact stack-map return PC. No frame or nested
+    call intervenes. The slow tail branch gives the runtime the same LR,
+    SP, frame pointer and arguments, and the fast case returns directly.
+    """
+    lines = []
+    for callee, label in guards.items():
+        if label:
+            lines.append(label + ":")
+            lines.extend(_guard_body(callee, label, module_symbols, 2, True))
+    return lines
+
+
+def _guard_body(callee, prefix, module_symbols, count, shared):
+    load = callee in _LOADS
+    frame = callee in _FRAME_ENTERS or callee in _FRAME_LEAVES
+    barrier = callee in _BARRIERS
     slow, done, empty = prefix + ".slow", prefix + ".done", prefix + ".empty"
     lines = []
-    if store:
+    if callee in _STORES:
         # pcc_gc_store_root(slot=x0, value=x1) once the runtime publishes
         # pcc_gc_store_root_plain (debug cache and runtime-log fast state
         # both off): a NULL slot returns, an unchanged value returns, and
@@ -140,11 +175,7 @@ def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_
         lines.append(write + ":")
         lines.append(emitted_memory_instruction_line('str', 'x1', 'x0'))
         lines.append(emitted_branch_line('b', done))
-        lines.append(slow + ":")
-        lines.append(emitted_direct_call_line(asm_symbol_prevalidated(callee, module_symbols)))
-        lines.append(done + ":")
-        return lines
-    if load or frame:
+    elif load or frame:
         # These managed runtime entries poll before their bodies. A pending
         # stop must enter the original function, even on its otherwise empty path.
         # Like the IR poll (SAFEPOINT_POLL_LOAD_ORDERING), this only selects
@@ -159,7 +190,7 @@ def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_
         _flag(lines, "pcc_gc_read_barrier_enabled", module_symbols)
         lines.append(emitted_branch_line('cbnz', slow, 'w17'))
         lines.extend([emitted_move_register_line('x0', 'x15'), emitted_branch_line('b', done), empty + ":", emitted_scalar_immediate_line('mov', 'x0', '', 0), emitted_branch_line('b', done)])
-    else:
+    elif barrier or frame:
         if barrier:
             value = "x2" if count == 3 else "x1"
             lines.extend([emitted_branch_line('cbz', done, value),
@@ -177,6 +208,12 @@ def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_
             lines.append(emitted_branch_line('cbnz', slow, 'w17'))
         lines.append(emitted_branch_line('b', done))
     lines.append(slow + ":")
-    lines.append(emitted_direct_call_line(asm_symbol_prevalidated(callee, module_symbols)))
+    target = asm_symbol_prevalidated(callee, module_symbols)
+    if shared:
+        lines.append(emitted_branch_line("b", target))
+    else:
+        lines.append(emitted_direct_call_line(target))
     lines.append(done + ":")
+    if shared:
+        lines.append(emitted_fixed_instruction_line("ret"))
     return lines

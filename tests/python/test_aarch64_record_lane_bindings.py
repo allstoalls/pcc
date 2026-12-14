@@ -135,7 +135,7 @@ def test_gc_argument_kind_queries_are_ordered_and_admission_is_lazy(
         observed = []
         original = gc_calls.gc_short_call_lines
 
-        def observe(func, callee, call_id, ret_kind, arg_kinds, symbols):
+        def observe(func, callee, call_id, ret_kind, arg_kinds, symbols, guards=None):
             observed.append(arg_kinds)
             assert type(arg_kinds) is tuple
             expected = []
@@ -143,7 +143,7 @@ def test_gc_argument_kind_queries_are_ordered_and_admission_is_lazy(
                 expected.extend((("call_arg", arg_id), ("type_kind_id", type_id)))
             if expected:
                 assert events[-len(expected):] == expected
-            return original(func, callee, call_id, ret_kind, arg_kinds, symbols)
+            return original(func, callee, call_id, ret_kind, arg_kinds, symbols, guards)
 
         monkeypatch.setattr(gc_calls, "gc_short_call_lines", observe)
         lines = calls.emit_call_instruction_indexed(function, kernel, 0, prepared.module_symbols)

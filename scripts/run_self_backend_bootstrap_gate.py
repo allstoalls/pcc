@@ -300,10 +300,13 @@ def _child_env(
 ) -> dict[str, str]:
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    if python_ir_passes is None:
-        env.setdefault("PCC_PYTHON_IR_PASSES", "default")
-    else:
-        env["PCC_PYTHON_IR_PASSES"] = str(python_ir_passes)
+    if python_ir_passes is not None:
+        # bootstrap.py reads its own override first. An inherited setting
+        # must not silently replace an explicit experiment on the CLI.
+        env.pop("PCC_BOOTSTRAP_PYTHON_IR_PASSES", None)
+        env["PCC_PYTHON_IR_PASSES"] = python_ir_passes.strip() or "default"
+    elif not env.get("PCC_PYTHON_IR_PASSES", "").strip():
+        env["PCC_PYTHON_IR_PASSES"] = "default"
     if python_ir_pass_transport is not None:
         env["PCC_PYTHON_IR_PASS_TRANSPORT"] = str(python_ir_pass_transport)
     if python_ir_pass_timeout is not None:
@@ -1663,9 +1666,9 @@ def main(argv: list[str] | None = None) -> int:
         "--python-ir-passes",
         default=None,
         help=(
-            "override PCC_PYTHON_IR_PASSES for the bootstrap subprocess. "
-            "Default is the bounded gate policy: preserve caller env if set, "
-            "otherwise force off."
+            "Override the bootstrap pass selection. Without this option the gate "
+            "honors PCC_BOOTSTRAP_PYTHON_IR_PASSES, then PCC_PYTHON_IR_PASSES, "
+            "then the default tier (mem2reg,sroa). Use off for direct indexed bootstrap."
         ),
     )
     parser.add_argument(
@@ -1700,6 +1703,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print("self backend bootstrap gate", flush=True)
     print(f"host={platform.system()} {platform.machine()}", flush=True)
+    child_env = _child_env(python_ir_passes=args.python_ir_passes)
+    selected = child_env.get("PCC_BOOTSTRAP_PYTHON_IR_PASSES") or child_env["PCC_PYTHON_IR_PASSES"]
+    print(f"bootstrap_python_ir_passes={selected}", flush=True)
     if (
         args.python_ir_passes is not None
         or args.python_ir_pass_transport is not None
@@ -1708,7 +1714,7 @@ def main(argv: list[str] | None = None) -> int:
     ):
         print(
             "python_ir_pass_experiment "
-            f"passes={args.python_ir_passes if args.python_ir_passes is not None else 'env-or-off'} "
+            f"passes={selected} "
             f"transport={args.python_ir_pass_transport if args.python_ir_pass_transport is not None else 'env/default'} "
             f"timeout={args.python_ir_pass_timeout if args.python_ir_pass_timeout is not None else 'env/default'} "
             f"telemetry_path={args.python_ir_pass_telemetry_path if args.python_ir_pass_telemetry_path is not None else 'none'}",
@@ -1727,7 +1733,12 @@ def main(argv: list[str] | None = None) -> int:
             python_ir_pass_telemetry_path=args.python_ir_pass_telemetry_path,
         )
         results.append(result)
-        _print_result(result)
+        if not args.dry_run:
+            _print_result(result)
+
+    if args.dry_run:
+        # A command preview has no stage clocks or runtime measurements.
+        return 0
 
     if not _check_stage_elapsed_threshold(
         results,

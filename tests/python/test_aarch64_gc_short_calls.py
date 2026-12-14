@@ -394,13 +394,33 @@ def _check_return_pcs(data):
     # other emitted GC call with our active keeper must retain its cold PC;
     # unrelated configure/call_count records cannot hide a missing GC record.
     symbols = obj.symbols()
+    local_calls = {}
+    for pc in range(0, text["size"], 4):
+        word = struct.unpack_from("<I", data, text["offset"] + pc)[0]
+        if word >> 26 == 0b100101 and word & 0x03FFFFFF:
+            # Only forward, local guard calls occur in these fixtures.
+            destination = pc + 4 * (word & 0x03FFFFFF)
+            assert pc + 4 in return_pcs
+            local_calls.setdefault(destination, []).append(pc)
+    tails = []
     for relocation in obj.relocations(text):
         if relocation["r_extern"] and relocation["r_type"] == 2:
             target = symbols[relocation["r_symbolnum"]]["name"]
             if target in ("_pcc_gc_load_ptr", "_pcc_gc_load_borrowed_ptr",
                           "_pcc_gc_note_slot_write_barrier", "_pcc_gc_note_write_barrier",
                           "_pcc_gc_store_root"):
-                assert relocation["r_address"] + 4 in return_pcs, target
+                address = relocation["r_address"]
+                word = struct.unpack_from("<I", data, text["offset"] + address)[0]
+                if word >> 26 == 0b000101:
+                    tails.append(address)
+                else:
+                    assert word >> 26 == 0b100101
+                    assert address + 4 in return_pcs, target
+    assert len(local_calls) == len(tails)
+    for entry, tail in zip(sorted(local_calls), sorted(tails)):
+        assert entry < tail
+        assert struct.unpack_from("<I", data, text["offset"] + tail + 4)[0] == 0xD65F03C0
+    return sum(map(len, local_calls.values()))
 
 
 @pytest.mark.parametrize("name", HELPERS)

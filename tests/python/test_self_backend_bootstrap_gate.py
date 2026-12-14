@@ -186,6 +186,33 @@ def test_bootstrap_gate_child_env_pins_bounded_ir_pass_policy(monkeypatch):
     assert env["PCC_PYTHON_IR_PASSES"] == "default"
 
 
+@pytest.mark.parametrize("general,specific,explicit,expected", [
+    ("", "", None, "default"),
+    ("off", "", None, "off"),
+    ("off", "mem2reg", None, "mem2reg"),
+    ("default", "mem2reg", "off", "off"),
+    ("off", "off", "default", "default"),
+])
+def test_bootstrap_gate_reports_actual_stage_pass_selection(
+    monkeypatch, capsys, general, specific, explicit, expected,
+):
+    from scripts.bootstrap import Options
+
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", general)
+    monkeypatch.setenv("PCC_BOOTSTRAP_PYTHON_IR_PASSES", specific)
+    env = _child_env(python_ir_passes=explicit)
+    assert Options(env).python_ir_passes == expected
+    args = ["--dry-run", "--allow-non-supported-host", "--stage", "1"]
+    if explicit is not None:
+        args.extend(["--python-ir-passes", explicit])
+    assert gate.main(args) == 0
+    captured = capsys.readouterr()
+    assert f"bootstrap_python_ir_passes={expected}" in captured.out.splitlines()
+    assert "bootstrap.py" in captured.out
+    assert "result backend=" not in captured.out
+    assert "FAIL" not in captured.err
+
+
 def test_bootstrap_gate_child_env_preserves_explicit_ir_pass_policy(monkeypatch):
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "dce")
 

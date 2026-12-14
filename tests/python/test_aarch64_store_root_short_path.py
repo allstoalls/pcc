@@ -11,7 +11,8 @@ when the slot is not NULL, returns for an unchanged value and writes the
 slot directly when both the old and the new value are NULL or tagged
 (low bit set): what the function itself does for them. Anything else, and
 any state with the word 0, calls the function, whose return PC stays a
-stack-map call record. The programs run against a counting stand-in.
+stack-map call record. Repeated calls share a leaf guard inside the same
+function. The programs run against a counting stand-in.
 """
 import os
 import re
@@ -132,8 +133,13 @@ done:
 def test_marked_store_root_calls_carry_the_plain_store_fast_path():
     marked = emit_aarch64_darwin_asm(_client(True), optimize=True)
     body = marked.split("_main:", 1)[1]
-    assert "_pcc_gc_store_root_plain@GOTPAGEOFF" in body
-    assert body.count("bl _pcc_gc_store_root") == len(CASES)
+    assert body.count("_pcc_gc_store_root_plain@GOTPAGEOFF") == 2
+    assert body.count("bl _pcc_gc_store_root") == 1
+    assert body.count("bl L_main.gc.shared.pcc_gc_store_root\n") == len(CASES) - 1
+    assert body.count("b _pcc_gc_store_root\n") == 1
+    inline = emit_aarch64_darwin_asm(_client(True), optimize=False)
+    assert inline.count("bl _pcc_gc_store_root") == len(CASES)
+    assert ".gc.shared." not in inline
     assert re.search(r"\bstr x1, \[x0\]", body), body
     plain = emit_aarch64_darwin_asm(_client(False), optimize=True)
     assert "_pcc_gc_store_root_plain" not in plain
@@ -146,7 +152,7 @@ def test_store_root_short_path_runs_every_case(tmp_path, marked):
     sys.path.insert(0, str(Path(__file__).parent))
     from test_aarch64_gc_short_calls import _check_return_pcs
     data = emit_owned_object(_client(marked), TARGET)
-    _check_return_pcs(data)
+    assert _check_return_pcs(data) == (len(CASES) - 1 if marked else 0)
     binary = tmp_path / "store_root"
     binary.write_bytes(link_executable([data, emit_owned_object(SUPPORT, TARGET)]))
     binary.chmod(0o755)
@@ -164,3 +170,62 @@ def test_typed_and_text_emission_agree():
     transport = emit_aarch64_darwin_indexed_transport(parse_self_backend_module(source),
                                                     optimize=True, structured_instructions=True)
     assert transport.assemble_sections() == expected
+
+
+def test_shared_guards_stay_in_their_function_and_do_not_survive_reemission():
+    from pcc.backend.self_backend_aarch64_darwin import (
+        _emit_prepared_aarch64_darwin_module,
+        emit_aarch64_darwin_indexed_module,
+    )
+    from pcc.backend.self_backend_aarch64_darwin_abi import (
+        aggregate_returned_indirect,
+        aggregate_returned_indirect_indexed,
+    )
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.backend.self_backend_prepare import prepare_parsed_module_for_target
+
+    helpers = ("pcc_gc_load_ptr", "pcc_gc_load_borrowed_ptr", "pcc_gc_store_root")
+    source = ['target triple = "' + TARGET + '"',
+              "@__pcc_owned_gc_short_paths_v1 = internal constant i8 1"]
+    for helper in helpers:
+        result = "void" if helper == "pcc_gc_store_root" else "ptr"
+        source.append(f"declare {result} @{helper}(ptr, ptr)")
+    for name in ("one", "two"):
+        source.extend([f"define void @{name}(ptr %slot) {{", "entry:"])
+        for index in range(4):
+            source.extend([
+                f"  %a{index} = call ptr @pcc_gc_load_ptr(ptr null, ptr %slot)",
+                f"  %b{index} = call ptr @pcc_gc_load_borrowed_ptr(ptr %a{index}, ptr %slot)",
+                f"  call void @pcc_gc_store_root(ptr %slot, ptr %b{index})",
+            ])
+        source.extend(["  ret void", "}"])
+    module = parse_self_backend_module("\n".join(source) + "\n")
+    def retained(optimize):
+        prepared = prepare_parsed_module_for_target(
+            module, aggregate_returned_indirect=aggregate_returned_indirect,
+            aggregate_returned_indirect_indexed=aggregate_returned_indirect_indexed,
+            materialize_legacy_slots=False, source_debug=True,
+        )
+        return _emit_prepared_aarch64_darwin_module(
+            prepared, optimize=optimize, close_native_tables=False,
+        )
+
+    try:
+        asm = retained(True)
+        assert all(f.aarch64_gc_guards is None for f in module.functions)
+        assert ".gc.shared." not in retained(False)
+        assert emit_aarch64_darwin_indexed_module(module, optimize=True) == asm
+    finally:
+        for function in module.functions:
+            get_indexed_function_kernel(function).close_native_tables()
+    for name in ("one", "two"):
+        body = asm.split("_" + name + ":\n", 1)[1].split("\n_two:", 1)[0]
+        for helper in helpers:
+            label = "L_" + name + ".gc.shared." + helper
+            # The final store is a sibling call after frame restoration.
+            sibling = int(helper == "pcc_gc_store_root")
+            assert body.count("  bl " + label + "\n") == 3 - sibling
+            assert body.count(label + ":\n") == 1
+            assert body.count("  b _" + helper + "\n") == 1 + sibling
+        assert "  ldp x29, x30, [sp], #16\n  b _pcc_gc_store_root\n" in body

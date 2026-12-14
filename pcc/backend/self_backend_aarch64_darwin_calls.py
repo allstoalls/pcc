@@ -2539,7 +2539,7 @@ def emit_call_instruction_indexed(
                 arg_kinds.append(kernel.type_kind_id(arg.first))
             fast_call = gc_short_call_lines(
                 func, callee, func.platform_intrinsic_labels + 1, ret_kind_id,
-                tuple(arg_kinds), module_symbols,
+                tuple(arg_kinds), module_symbols, func.aarch64_gc_guards,
             )
         if fast_call is not None:
             # Call payload IDs follow construction order, which need not match

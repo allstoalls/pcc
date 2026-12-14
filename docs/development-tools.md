@@ -118,6 +118,38 @@ checks the pinned old guide, exact contract moves, section accounting and
 local link paths. Its semantic-review boundary is recorded in
 [`agents-migration-audit.md`](agents-migration-audit.md).
 
+## Choosing a compiler measurement
+
+Record the entry point along with the printed pass policy, target, module
+counts, cache hits and fallback counts. These entry points exercise different
+parts of the compiler.
+
+| Entry point | Python IR policy without overrides | What it measures |
+| --- | --- | --- |
+| Ordinary Python compilation | `default` (`mem2reg,sroa`) | Optimized application compilation |
+| `scripts/run_self_backend_bootstrap_gate.py` | `default` | Self-hosting with the application tier requested. The gate prints `bootstrap_python_ir_passes`. |
+| `scripts/bootstrap.py` | `off` | Direct indexed self-hosting without a whole-module text round trip |
+| `scripts/bootstrap_platform.py` | Fixed `off` in the build identity and stage environment | Controlled cross-platform qualification with frontend and object caches disabled |
+
+The first two bootstrap scripts honor `PCC_BOOTSTRAP_PYTHON_IR_PASSES`
+before `PCC_PYTHON_IR_PASSES`. The gate's explicit `--python-ir-passes`
+takes precedence over both. For a matched direct comparison use
+`--python-ir-passes off` on the gate. The owned runtime build selects its
+own sequence from `PCC_RUNTIME_IR_PASSES` in the runtime Makefile.
+
+On the [direct worker](../pcc/frontends/python/pipeline_frontend_worker_execution.py),
+selecting passes retains textual IR, runs the owned transforms, and parses
+the result into the indexed module. In-memory transport can still carry
+text. Check `pcc direct owned passes` with `PCC_PY_FRONTEND_WORKER_TIMING=1`.
+Debug information and the [module exclusions](../pcc/frontends/python/pipeline_pass_config.py)
+can skip the tier. Missing decision rows alone cannot establish rejection.
+
+The Python pass switch leaves backend optimization independent. For example,
+the default [AArch64 allocator](../pcc/backend/self_backend_aarch64_darwin_regalloc.py)
+on eligible indexed functions uses callee-saved registers, whole-function
+intervals and call results together. The separate interval and call-result
+switches control the alternative allocator when this mode is inactive.
+
 ## Query mem2reg decisions
 
 Use a new JSONL path for each run. For example, given a text IR module in

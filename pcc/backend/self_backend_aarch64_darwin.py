@@ -1581,6 +1581,8 @@ def _emit_prepared_aarch64_darwin_lines_active(
                         _function_symbol(func.name), stack_map_plans[func.name].end_label,
                     )
                     debug_plans.append(debug_plan)
+                if optimize and "__pcc_owned_gc_short_paths_v1" in _MODULE_SYMBOLS.internal_symbols:
+                    func.aarch64_gc_guards = {}
                 if native_sink is None:
                     lines.extend(_emit_function(
                         func, stack_map_plans[func.name], debug_plan=debug_plan, phase_timing=phase_timing,
@@ -1594,6 +1596,7 @@ def _emit_prepared_aarch64_darwin_lines_active(
                     )
                     native_sink.release_captured_function()
             finally:
+                func.aarch64_gc_guards = None
                 frame_layout.restore(func)
             if native_sink is not None and close_native_tables:
                 # Final machine words and stackmap records own their offsets.
@@ -3669,6 +3672,14 @@ def _emit_function(
                 emit_indexed_terminator=_emit_indexed_terminator,
             )
         )
+    if func.aarch64_gc_guards:
+        from .self_backend_aarch64_gc_calls import emit_shared_gc_guards
+
+        guards = emit_shared_gc_guards(func.aarch64_gc_guards, _MODULE_SYMBOLS)
+        if native_sink is None:
+            lines.extend(guards)
+        else:
+            native_sink.extend(guards)
     if native_sink is None:
         lines.append(stack_map_plan.end_label + ":")
     else:
