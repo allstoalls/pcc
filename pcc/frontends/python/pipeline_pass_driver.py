@@ -9,7 +9,11 @@ import tempfile
 from typing import Optional
 
 from pcc.frontends.python.compiled_default_passes import is_compiled_default_tier, run_compiled_default_tier
-from pcc.frontends.python.compiled_owned_passes import owns_passes, run_owned_passes
+from pcc.frontends.python.compiled_owned_passes import (
+    owns_passes,
+    run_module_passes,
+    run_owned_passes,
+)
 from pcc.frontends.python.pipeline_ir_split import split_python_ir_module_for_pass_shards
 from pcc.frontends.python.pipeline_modes import normalize_native_backend_name
 from pcc.frontends.python.pipeline_pass_config import default_python_ir_pass_transport, effective_python_ir_pass_transport_is_memory, python_ir_pass_batch_size_summary, python_ir_pass_jobs, python_ir_pass_names_allow_module_sharding, python_ir_pass_should_skip_module, python_ir_pass_skip_modules_for_batch, python_ir_pass_split_large_modules_enabled, python_ir_pass_split_shard_bytes, python_ir_pass_split_threshold_bytes, python_ir_pass_timeout_seconds, python_ir_pass_transport_is_memory, resolve_python_ir_pass_names, seconds_debug_text, small_int_decimal
@@ -424,13 +428,13 @@ def apply_passes(
                 + "]: owned "
                 + join_strings(pass_names, ", ")
             )
-        return run_owned_passes(str(ir_text), pass_names)
+        return run_module_passes(str(ir_text), pass_names, module_name)
     if str(default_raw or "").strip().lower() == "default":
         if not owns_passes(pass_names):
             raise PassDriverError(
                 "self optimizer does not own requested passes: " + join_strings(pass_names, ", ")
             )
-        return run_owned_passes(str(ir_text), pass_names)
+        return run_module_passes(str(ir_text), pass_names, module_name)
     default_transport = default_python_ir_pass_transport(pass_names, default_raw)
     if verbose and logger is not None:
         logger(
@@ -513,7 +517,7 @@ def apply_passes_many(
                     out.append(
                         (
                             module_name,
-                            run_owned_passes(text, pass_names),
+                            run_module_passes(text, pass_names, module_name),
                         )
                     )
         if verbose and logger is not None:
@@ -539,7 +543,7 @@ def apply_passes_many(
         for module_name, ir_text in module_ir_texts:
             text = str(ir_text)
             if not python_ir_pass_should_skip_module(module_name):
-                text = run_owned_passes(text, pass_names)
+                text = run_module_passes(text, pass_names, module_name)
             owned_results.append((module_name, text))
         return owned_results
     default_transport = default_python_ir_pass_transport(pass_names, default_raw)

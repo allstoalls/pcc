@@ -82,6 +82,26 @@ def test_complete_pass_preserves_prefix_and_escaped_slot():
     verify_ir_text(DIAMOND)
     assert owned.mem2reg_text(DIAMOND) == (DIAMOND_OUT, True)
     verify_ir_text(DIAMOND_OUT)
+    decisions = []
+    assert owned.mem2reg_with_decisions(DIAMOND, decisions) == (DIAMOND_OUT, True)
+    assert len(decisions) == 2
+    rows = {row["candidate"]: row for row in decisions}
+    assert rows["slot"]["decision"] == "promoted"
+    escaped = rows["slot.tail"]
+    assert escaped["category"] == "legality"
+    assert escaped["reason"] == "address_passed_to_call"
+    assert escaped["callee"] == "observe"
+    assert (escaped["block"], escaped["opcode"]) == ("entry", "call")
+    assert "budget" not in escaped
+
+    # The raw scanner rejects a mention in a comment too, but the report
+    # cannot attribute the slot to a call that received a different value.
+    commented = DIAMOND.replace("@observe(ptr %slot.tail)", "@observe(ptr null) ; %slot.tail")
+    decisions = []
+    owned.mem2reg_with_decisions(commented, decisions)
+    row, = [row for row in decisions if row["candidate"] == "slot.tail"]
+    assert row["reason"] == "unsupported_slot_use"
+    assert "callee" not in row
 
 
 @pytest.mark.parametrize(("extra_operand_name", "comment"), (
@@ -103,6 +123,10 @@ entry:
     # The other function forces module serialization. A rejected rewrite must
     # leave both the original slot and all original operand spellings intact.
     assert owned.mem2reg_text(DIAMOND + source) == (DIAMOND_OUT + source, True)
+    decisions = []
+    assert owned.mem2reg_with_decisions(DIAMOND + source, decisions) == (DIAMOND_OUT + source, True)
+    guard, = [row for row in decisions if row["function"] == "guard"]
+    assert (guard["decision"], guard["reason"]) == ("rejected", "removed_reference_remains")
     eligible = source.replace(comment, "") if comment else source.replace(extra_operand_name, "%answer")
     out, changed = owned.mem2reg_text(eligible)
     assert changed and "alloca" not in out

@@ -68,7 +68,48 @@ def _single_scalar_pass(text: str, name: str) -> str:
     return "".join(out)
 
 
-def run_owned_passes(text: str, names: list[str]) -> str:
+def run_module_passes(current: str, names: list[str], module_name: str) -> str:
+    """Share one observed route between the IR driver and direct workers.
+
+    Keep diagnostics outside the pass loop. Only publish slot decisions once
+    the requested group has finished. A group has one inclusive duration.
+    """
+    telemetry = os.environ.get("PCC_PYTHON_IR_PASS_TELEMETRY_PATH", "").strip()
+    if not telemetry:
+        return run_owned_passes(current, names)
+    import json
+    import time
+
+    started = time.perf_counter()
+    decisions = []
+    records = [{"event": "start", "module": module_name, "passes": names,
+                "owner": "pcc", "ir_bytes": len(current.encode("utf-8"))}]
+    try:
+        result = run_owned_passes(current, names, decisions)
+    except Exception as error:
+        records.append({"event": "error", "module": module_name,
+                        "owner": "pcc", "error": str(error)})
+        with open(telemetry, "a", encoding="utf-8") as stream:
+            stream.write("".join(json.dumps(record) + "\n" for record in records))
+        raise
+    record = {"event": "pass" if len(names) == 1 else "pipeline", "module": module_name,
+              "passes": names, "owner": "pcc",
+              "status": "skipped" if _has_py_cpy_call(current) else "run",
+              "changed": result != current, "seconds": time.perf_counter() - started}
+    if len(names) == 1:
+        record["pass"] = names[0]
+    records.append(record)
+    for decision in decisions:
+        decision["module"] = module_name
+        records.append(decision)
+    records.append({"event": "end", "module": module_name, "owner": "pcc",
+                    "ir_bytes": len(result.encode("utf-8"))})
+    with open(telemetry, "a", encoding="utf-8") as stream:
+        stream.write("".join(json.dumps(record) + "\n" for record in records))
+    return result
+
+
+def run_owned_passes(text: str, names: list[str], decisions=None) -> str:
     if not owns_passes(names):
         raise ValueError("unsupported owned optimizer pass list")
     if _has_py_cpy_call(text):
@@ -83,15 +124,20 @@ def run_owned_passes(text: str, names: list[str]) -> str:
     while index < len(names):
         name = names[index]
         try:
-            if name == "mem2reg" and index + 1 < len(names) and names[index + 1] == "sroa":
-                current, _changed = mem2reg_text(current)
-                current = run_compiled_default_tier(
-                    current, ["mem2reg", "sroa"]
-                )
-                index += 1
-            elif name == "mem2reg":
-                current, _changed = mem2reg_text(current)
-                current = _single_scalar_pass(current, name)
+            if name == "mem2reg":
+                if decisions is None:
+                    current, _changed = mem2reg_text(current)
+                else:
+                    from pcc.ir.optimization.mem2reg import mem2reg_with_decisions
+
+                    current, _changed = mem2reg_with_decisions(current, decisions)
+                if index + 1 < len(names) and names[index + 1] == "sroa":
+                    current = run_compiled_default_tier(
+                        current, ["mem2reg", "sroa"]
+                    )
+                    index += 1
+                else:
+                    current = _single_scalar_pass(current, name)
             elif name == "sroa":
                 current = _single_scalar_pass(current, name)
             elif name == "instsimplify":

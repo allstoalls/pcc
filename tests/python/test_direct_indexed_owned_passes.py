@@ -1,6 +1,7 @@
 """Direct object workers must apply the requested owned IR transformations."""
 
 import builtins
+import json
 from pathlib import Path
 import subprocess
 
@@ -76,9 +77,13 @@ print(choose(True), choose(False))
         return original(module, **kwargs)
 
     monkeypatch.setattr(emitter, emit_name, capture)
-    for mode in ("off", "default"):
+    telemetry = tmp_path / "passes.jsonl"
+    monkeypatch.delenv("PCC_PYTHON_IR_PASS_TELEMETRY_PATH", raising=False)
+    for mode in ("off", "default", "observed"):
         captures.clear()
-        monkeypatch.setenv("PCC_PYTHON_IR_PASSES", mode)
+        monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off" if mode == "off" else "default")
+        if mode == "observed":
+            monkeypatch.setenv("PCC_PYTHON_IR_PASS_TELEMETRY_PATH", str(telemetry))
         output = tmp_path / mode
         output.mkdir()
         manifest = output / "worker.manifest"
@@ -93,6 +98,12 @@ print(choose(True), choose(False))
         if mode == "off":
             assert (output / "module_0.ll").read_text() == ""
         pco = output / "module_0.direct.pco"
+        if mode == "observed":
+            assert pco.read_bytes() == (tmp_path / "default" / pco.name).read_bytes()
+            rows = [json.loads(line) for line in telemetry.read_text().splitlines()]
+            assert any(row["event"] == "decision" and row["module"] == "probe"
+                       and row["pass"] == "mem2reg" and row["decision"] == "promoted"
+                       for row in rows)
         binary = output / ("program.exe" if "windows" in target else "program")
         if "linux" in target:
             from pcc.backend.owned_elf_link import link_inputs
@@ -111,7 +122,8 @@ print(choose(True), choose(False))
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
         assert (ran.returncode, ran.stdout) == (0, "41 42\n"), (
             mode, ran.stdout, ran.stderr)
-    before, after = observed
+    before, after, traced = observed
+    assert traced == after
     assert after["alloca"] < before["alloca"], observed
     assert after["load"] < before["load"], observed
     assert after["store"] < before["store"], observed
