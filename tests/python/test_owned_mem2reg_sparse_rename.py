@@ -121,3 +121,39 @@ def test_repeated_writes_do_not_leak_across_siblings_or_loop_exits():
 
 def test_an_escaping_slot_still_preserves_every_byte():
     assert owned.mem2reg_text(ESCAPING) == (ESCAPING, False)
+
+
+def test_phi_name_probe_count_is_linear_with_existing_suffixes():
+    class Occupied(set):
+        probes = 0
+
+        def __contains__(self, name):
+            self.probes += 1
+            return super().__contains__(name)
+
+    for size in (64, 256, 1024):
+        taken = Occupied(("v.phi.1", "v.phi.7"))
+        stores = [("entry", 0, 1)]
+        loads = []
+        successors, predecessors, frontiers, children = {}, {}, {}, {}
+        parent = "entry"
+        for index in range(size):
+            arm, join = "write" + str(index), "join" + str(index)
+            successors[parent] = [arm, join]
+            successors[arm] = [join]
+            predecessors[arm] = [parent]
+            predecessors[join] = [parent, arm]
+            children[parent] = [arm, join]
+            frontiers[arm] = [join]
+            stores.append((arm, 0, 2))
+            loads.append((join, 0, index + 3))
+            parent = join
+        plan = owned.plan_slot_values(
+            {"v": {"stores": stores, "loads": loads}}, successors, predecessors,
+            frontiers, children, "entry", set(predecessors) | {"entry"}, None, taken, size + 4,
+        )
+        names = [item[2] for item in plan["phi_sequence"]]
+        assert names == ["v.phi"] + [
+            "v.phi." + str(i) for i in range(1, size + 2) if i not in (1, 7)
+        ]
+        assert taken.probes <= size + 2

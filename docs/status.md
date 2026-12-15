@@ -34,13 +34,13 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-On macOS arm64, [indexed mem2reg and SROA](development-tools.md#choosing-a-compiler-measurement)
-reduced native frontend CPU by 9–39% on three fixed inputs versus the text tier.
-Cold Stage1/Stage2 took 719/916 s versus 699/898 s at `02b13076c`. Both rebuilt 785 modules
-and produced identical compilers with zero direct fallbacks. Stage2 peaked at 5.71 GiB.
-The worker span grew by 29 s. [Native linking](../tests/python/test_owned_link_proven_relocations.py)
-fell from 116 to 94 s and from 4.92 to 4.72 GiB. The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
-timed out. A separate run took 198 s. Defer Stage3 until both stages beat 500 s. Recheck all four targets.
+On macOS arm64, reusing [indexed mem2reg and SROA](development-tools.md#choosing-a-compiler-measurement)
+analysis cut native frontend time by 3.2% and allocations by 8.7% on three fixed inputs.
+Cold Stage1/Stage2 took 800/1,005 s versus 719/916 s at `7a6d8fd16`. Both rebuilt 785 modules
+and produced identical compilers with zero direct fallbacks. Stage2 peaked at 5.38 GiB.
+The worker span grew by 92 s at 9.49 average active workers. [Native linking](../tests/python/test_owned_link_proven_relocations.py)
+took 94 s and peaked at 4.81 GiB. The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
+timed out with IR passes disabled. Defer Stage3 until both stages beat 500 s. Recheck all four targets.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)

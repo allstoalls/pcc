@@ -1419,6 +1419,7 @@ def _publish_fused_instruction_uses(
     first_use_blocks: list[int],
     last_use_positions: list[int],
     use_crosses_blocks: list[bool],
+    replacements,
 ) -> None:
     use_span_index = record._direct_record_id * 2
     use_start = builder.record_use_spans.get_unchecked(use_span_index)
@@ -1428,6 +1429,19 @@ def _publish_fused_instruction_uses(
     use_index = 0
     while use_index < use_count:
         value_id = builder.record_use_ids.get_unchecked(use_start + use_index)
+        if replacements and value_id in replacements:
+            # Earlier operands were unchanged. Repair the payload and the
+            # remaining span together before publishing any replaced use.
+            # Constants disappear from the span and may exhaust it.
+            from .optimization.indexed_slots import _patch_operands
+
+            _patch_operands(builder, record._direct_record_id,
+                            _record_metadata(builder, record), False, replacements)
+            replacements = None
+            use_count = builder.record_use_spans.get_unchecked(use_span_index + 1)
+            if use_index >= use_count:
+                break
+            value_id = builder.record_use_ids.get_unchecked(use_start + use_index)
         indexed_use_id = _record_fused_use(
             seed,
             value_id,
@@ -1552,19 +1566,19 @@ def _finalize_structured_seed(
     for block_id, block_name in enumerate(block_names):
         name_to_old[block_name] = block_id
     reachable = [False] * len(block_names)
+    edges = [None] * len(block_names) if function.module._direct_indexed_passes else None
     pending = [0]
     while pending:
         block_id = pending.pop()
         if reachable[block_id]:
             continue
         reachable[block_id] = True
-        for successor in _direct_successors(
-            builder,
-            function,
-            block_id,
-            name_to_old,
-            terminator_indexes[block_id],
-        ):
+        targets = _direct_successors(
+            builder, function, block_id, name_to_old, terminator_indexes[block_id],
+        )
+        if edges is not None:
+            edges[block_id] = targets
+        for successor in targets:
             if not reachable[successor]:
                 pending.append(successor)
         source_target_id = builder.target_name_ids.get(block_names[block_id])
@@ -1608,20 +1622,25 @@ def _finalize_structured_seed(
         old_to_new[old_id] = new_id
 
     rewritten = None
+    replacements = None
     if function.module._direct_indexed_passes:
         from .optimization.indexed_slots import promote_indexed_slots
 
         started = time.monotonic()
-        rewritten = promote_indexed_slots(
-            function, builder, reachable_old_ids, terminator_indexes, name_to_old,
+        changes = promote_indexed_slots(
+            function, builder, reachable_old_ids, terminator_indexes, name_to_old, edges,
         )
+        edges = None
+        if changes is not None:
+            rewritten, replacements = changes
         function.module._direct_indexed_pass_seconds += time.monotonic() - started
 
     block_phi_counts = [0] * len(block_names)
     block_instruction_counts = [0] * len(block_names)
     for old_block_id in reachable_old_ids:
-        records = (function.blocks[old_block_id]._instrs if rewritten is None
-                   else rewritten[old_block_id])
+        records = function.blocks[old_block_id]._instrs
+        if rewritten is not None:
+            records = rewritten.get(old_block_id, records)
         terminator_index = terminator_indexes[old_block_id]
         phi_count = 0
         while (
@@ -1652,8 +1671,9 @@ def _finalize_structured_seed(
                 + str(function.blocks[old_block_id].name)
                 + "\n"
             )
-        records = (function.blocks[old_block_id]._instrs if rewritten is None
-                   else rewritten[old_block_id])
+        records = function.blocks[old_block_id]._instrs
+        if rewritten is not None:
+            records = rewritten.get(old_block_id, records)
         terminator_index = terminator_indexes[old_block_id]
         instruction_start = len(seed.instruction_metadata) // 4
         instruction_count = 0
@@ -1756,6 +1776,7 @@ def _finalize_structured_seed(
                     first_use_blocks,
                     last_use_positions,
                     use_crosses_blocks,
+                    replacements,
                 )
             instruction_count += 1
             record_index += 1
@@ -1782,6 +1803,12 @@ def _finalize_structured_seed(
         raw_term: CompilerInt4 = builder.terminator_scalars.get4_unchecked(
             term_metadata.second * 2
         )
+        if replacements and raw_term.third in replacements:
+            from .optimization.indexed_slots import _patch_operands
+
+            _patch_operands(builder, records[terminator_index]._direct_record_id,
+                            term_metadata, True, replacements)
+            raw_term = builder.terminator_scalars.get4_unchecked(term_metadata.second * 2)
         raw_span: CompilerInt4 = builder.terminator_scalars.get4_unchecked(
             term_metadata.second * 2 + 1
         )
@@ -1850,6 +1877,7 @@ def _finalize_structured_seed(
         # walk both hold.
         ordered_edge_ids: list[int] = []
         ordered_triggers: list[int] = []
+        needs_sort = False
         while edge_id >= 0:
             base = edge_id * INLINE_ERROR_EDGE_WIDTH
             if builder.error_edge_scalars.get_unchecked(base) != source_target_id:
@@ -1873,15 +1901,17 @@ def _finalize_structured_seed(
                     + " is not defined by an instruction in source block "
                     + repr(source_name)
                 )
-            insert_at = len(ordered_triggers)
-            while (
-                insert_at > 0
-                and ordered_triggers[insert_at - 1] > trigger_instruction
-            ):
-                insert_at -= 1
-            ordered_edge_ids.insert(insert_at, edge_id)
-            ordered_triggers.insert(insert_at, trigger_instruction)
+            if ordered_triggers and trigger_instruction < ordered_triggers[-1]:
+                needs_sort = True
+            ordered_edge_ids.append(edge_id)
+            ordered_triggers.append(trigger_instruction)
             edge_id = builder.error_edge_next.get_unchecked(edge_id)
+        if needs_sort:
+            # Order by final position, retaining construction order on ties.
+            # A reverse sequence used to shift every earlier edge twice.
+            pairs = sorted(zip(ordered_triggers, ordered_edge_ids))
+            ordered_triggers = [pair[0] for pair in pairs]
+            ordered_edge_ids = [pair[1] for pair in pairs]
         ordered_index = 0
         while ordered_index < len(ordered_edge_ids):
             edge_id = ordered_edge_ids[ordered_index]

@@ -111,7 +111,7 @@ def _collect(function, builder, live, ends, once, unsafe, aliases, aggregates):
                 if meta.third in aliases:
                     if name not in once or name in unsafe or meta.third in definitions:
                         rejected.add(meta.third)
-                    definitions[meta.third] = rid
+                    definitions[meta.third] = (bid, pos)
                 continue
             span: CompilerInt2 = builder.record_use_spans.get2_unchecked(rid)
             if not span.second:
@@ -135,7 +135,7 @@ def _collect(function, builder, live, ends, once, unsafe, aliases, aggregates):
                 if (kind == PARSED_INSTRUCTION_KIND_GEP and operand == root
                         and root in aggregates and meta.third in aliases
                         and aliases[meta.third][0] == root):
-                    definitions[meta.third] = rid
+                    definitions[meta.third] = (bid, pos)
                     continue
                 if (slot and not meta.fourth and name not in unsafe
                         and kind in (PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE)):
@@ -251,7 +251,7 @@ def _resolve_ids(mapping):
     return result
 
 
-def _commit(function, builder, live, ends, plan, replacements, predecessors,
+def _commit(function, builder, name_to_old, ends, plan, replacements, predecessors,
             uses, aliases, owners, definitions):
     from pcc.ir.ir import InstructionRecord
 
@@ -259,10 +259,14 @@ def _commit(function, builder, live, ends, plan, replacements, predecessors,
     roots = set()
     for slot in plan["allocas"]:
         roots.add(owners[slot])
-    deleted = set()
-    for value, rid in definitions.items():
+    removals = plan["removals"]
+    for value, location in definitions.items():
         if aliases[value][0] in roots:
-            deleted.add(rid)
+            bid, pos = location
+            name = function.blocks[bid].name
+            if name not in removals:
+                removals[name] = set()
+            removals[name].add(pos)
             seed.alloca_type_ids[value] = -1
     for offset in range(0, len(builder.phi_incoming_scalars), 2):
         _patch_word(builder.phi_incoming_scalars, offset, replacements)
@@ -282,34 +286,32 @@ def _commit(function, builder, live, ends, plan, replacements, predecessors,
         if block not in inserted:
             inserted[block] = []
         inserted[block].append(rid)
+    # Rebuild only blocks whose sequence changes. Operand replacements
+    # are consumed when publishing the mandatory use facts, including in
+    # otherwise untouched blocks and in blocks before a defining load.
     blocks = {}
-    for bid in live:
+    changed = set(removals)
+    changed.update(inserted)
+    for name in changed:
+        bid = name_to_old[name]
         source = function.blocks[bid]
         records = []
-        for rid in inserted.get(source.name, ()):
+        for rid in inserted.get(name, ()):
             record = InstructionRecord("", "phi", source)
             record._direct_record_id = rid
             records.append(record)
-        removals = plan["removals"].get(source.name, ())
+        removed = removals.get(name, ())
         for position in range(ends[bid] + 1):
-            record = source._instrs[position]
-            rid = record._direct_record_id
-            if rid in deleted or position in removals:
-                continue
-            if replacements:
-                meta: CompilerInt4 = builder.record_metadata.get4_unchecked(rid)
-                _patch_operands(builder, rid, meta, position == ends[bid], replacements)
-            records.append(record)
+            if position not in removed:
+                records.append(source._instrs[position])
         ends[bid] = len(records) - 1
         blocks[bid] = records
     function.module._direct_indexed_promotions += len(plan["allocas"])
-    return blocks
+    return blocks, replacements
 
 
-def promote_indexed_slots(function, builder, live, ends, name_to_old):
+def promote_indexed_slots(function, builder, live, ends, name_to_old, edges):
     """Plan scalar promotion and bounded SROA on the live, pre-layout records."""
-    from pcc.ir.direct_indexed_kernel import _direct_successors
-
     seed = builder.seed
     passes = function.module._direct_indexed_passes
     decisions = function.module._direct_indexed_decisions
@@ -341,11 +343,20 @@ def promote_indexed_slots(function, builder, live, ends, name_to_old):
         successors[name] = []
     for bid in live:
         name = function.blocks[bid].name
-        for target in _direct_successors(builder, function, bid, name_to_old, ends[bid]):
+        targets = edges[bid]
+        # A switch can have thousands of repeated targets. Keep first-edge
+        # order and one predecessor per indexed source block.
+        seen = set() if len(targets) > 2 else None
+        for target in targets:
+            if seen is not None:
+                if target in seen:
+                    continue
+                seen.add(target)
             child = function.blocks[target].name
-            if child not in successors[name]:
-                successors[name].append(child)
-                predecessors[child].append(name)
+            if seen is None and successors[name] and successors[name][0] == child:
+                continue
+            successors[name].append(child)
+            predecessors[child].append(name)
     # An inline exceptional exit can leave halfway through its source block.
     # It cannot supply the end-of-block SSA value to a handler or its successors.
     unsafe = set()
@@ -411,5 +422,5 @@ def promote_indexed_slots(function, builder, live, ends, name_to_old):
             decisions.append(row)
     if plan is None:
         return None
-    return _commit(function, builder, live, ends, plan, mapping, predecessors,
+    return _commit(function, builder, name_to_old, ends, plan, mapping, predecessors,
                    eligible, aliases, owners, definitions)

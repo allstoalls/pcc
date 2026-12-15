@@ -896,6 +896,10 @@ def plan_slot_values(uses, successors, predecessors, frontiers, children,
     if not names:
         return None
     for name in names:
+        # The occupied set only grows. A slot's next PHI cannot use a
+        # suffix already tested for an earlier placement of that slot.
+        base = name + ".phi"
+        suffix = 0
         for block_name in placements[name]:
             slot = phi_for.get(block_name)
             if slot is None:
@@ -903,7 +907,7 @@ def plan_slot_values(uses, successors, predecessors, frontiers, children,
                 phi_for[block_name] = slot
             if name in slot:
                 continue
-            phi_name = _fresh_name(name + ".phi", taken)
+            phi_name, suffix = _next_name(base, taken, suffix)
             slot[name] = first_phi_id + len(phi_sequence) if indexed else phi_name
             phi_sequence.append((block_name, name, phi_name))
 
@@ -1163,10 +1167,13 @@ def _is_simple_operand(value: str) -> bool:
 
 
 def _fresh_name(base: str, taken: set) -> str:
-    name = base
-    suffix = 0
+    return _next_name(base, taken, 0)[0]
+
+
+def _next_name(base: str, taken: set, suffix: int) -> tuple:
+    name = base if suffix == 0 else base + "." + str(suffix)
     while name in taken:
-        suffix = suffix + 1
+        suffix += 1
         name = base + "." + str(suffix)
     taken.add(name)
-    return name
+    return name, suffix + 1

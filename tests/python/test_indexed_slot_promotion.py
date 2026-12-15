@@ -210,3 +210,55 @@ def test_indexed_field_and_branch_results_match_text_oracle(monkeypatch, tmp_pat
         exe.write_bytes(link_executable([decode_packed_native_object(obj)]))
         exe.chmod(0o755)
         assert subprocess.run([str(exe)], timeout=10).returncode == expected
+
+
+@pytest.mark.parametrize("width", [4, 16, 64])
+def test_promotion_repairs_only_changed_users_during_publication(monkeypatch, tmp_path, width):
+    from pcc.ir import direct_indexed_kernel as direct
+    from pcc.ir.optimization import indexed_slots as slots
+
+    successors = []
+    patched = []
+    original_successors = direct._direct_successors
+    original_patch = slots._patch_operands
+
+    def observe_edges(builder, function, bid, names, end):
+        successors.append(bid)
+        return original_successors(builder, function, bid, names, end)
+
+    def observe_patch(builder, rid, meta, terminator, replacements):
+        patched.append((PARSED_INSTRUCTION_KINDS[meta.first], terminator))
+        return original_patch(builder, rid, meta, terminator, replacements)
+
+    monkeypatch.setattr(direct, "_direct_successors", observe_edges)
+    monkeypatch.setattr(slots, "_patch_operands", observe_patch)
+    mod = _source(monkeypatch, ("mem2reg",), "arm64-apple-darwin")
+    ty = ir.IntType(32)
+    sink = ir.Function(mod, ir.FunctionType(ty, [ty] * 6), name="sink")
+    f = ir.Function(mod, ir.FunctionType(ty, [ty, ty]), name="caller")
+    # Layout order differs from dominance order. The use block has no
+    # inserted or deleted records and still needs both payload repairs.
+    entry, use, define = [f.append_basic_block(n) for n in ("entry", "use", "define")]
+    b = ir.IRBuilder(entry)
+    a, c = b.alloca(ty, name="a"), b.alloca(ty, name="c")
+    b.store(f.args[0], a)
+    b.store(ir.Constant(ty, 7), c)
+    b.branch(define)
+    b.position_at_end(define)
+    value, constant = b.load(a), b.load(c)
+    b.branch(use)
+    b.position_at_end(use)
+    for _ in range(width):
+        b.add(f.args[0], f.args[1])
+    b.call(sink, [f.args[1], constant, value, constant, value, f.args[1]])
+    b.ret(constant)
+    result = _finish(mod, tmp_path)
+    assert sorted(successors) == [0, 1, 2]
+    assert patched == [("call", False), ("ret", True)]
+    kernel = get_indexed_function_kernel(result.functions[0])
+    block = kernel.block_id("use")
+    assert kernel.terminator_use_count(block) == 0
+    assert kernel.instruction_use_count(block, width) == 4
+    uses = [kernel.instruction_use_id(block, width, i) for i in range(4)]
+    assert uses == [1, 0, 0, 1]
+    assert emit_indexed_assembly(result, optimize=True)

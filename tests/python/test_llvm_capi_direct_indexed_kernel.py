@@ -1495,3 +1495,31 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         r"define [^\n]*_direct_(?:publish|append)_.*_exact\(",
         callee_ir,
     )
+
+
+@pytest.mark.parametrize("count", [8, 32, 128])
+def test_reversed_inline_edges_keep_final_trigger_order(monkeypatch, count):
+    for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
+                 "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"):
+        monkeypatch.setenv(name, "1")
+    module = ir.Module(name="reverse_edges")
+    module.triple = "arm64-apple-darwin"
+    ty = ir.IntType(64)
+    function = ir.Function(module, ir.FunctionType(ty, [ty]), name="reverse")
+    entry, error = function.append_basic_block("entry"), function.append_basic_block("error")
+    builder = ir.IRBuilder(entry)
+    for index in range(count):
+        builder.position_at_start(entry)
+        cond = builder.icmp_signed("!=", function.args[0], ir.Constant(ty, index),
+                                   name="cond" + str(index))
+        assert ir.IRBuilder_try_inline_error_edge(builder, cond, error, index + 1, 0)
+    builder.position_at_end(entry)
+    builder.ret(function.args[0])
+    builder.position_at_end(error)
+    builder.ret(ir.Constant(ty, 0))
+    fn = module.direct_indexed_module().functions[0]
+    verify_parsed_function(fn)
+    kernel = get_indexed_function_kernel(fn)
+    edges = kernel.error_edge_scalars.diagnostic_values()
+    assert edges[1::8] == list(range(count))
+    assert edges[4::8] == list(range(count, 0, -1))
