@@ -1061,6 +1061,7 @@ def _runtime_signatures_part_25():
     "py_virtual_thread_state": (_I64, [_PYOBJ], False),
     "py_virtual_thread_complete": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_virtual_thread_fail": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_virtual_thread_join_ready": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_virtual_thread_join": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_virtual_thread_join_result": (_PYOBJ, [_PYOBJ], False),
     "py_virtual_thread_channel_mpsc": (_PYOBJ, [_I64], False),

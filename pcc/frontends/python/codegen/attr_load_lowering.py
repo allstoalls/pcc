@@ -19,6 +19,7 @@ from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, By
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.native_modules import _VIRTUAL_THREAD_CONSTANTS
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.py_ast import RawPointerType
@@ -82,6 +83,10 @@ class AttrLoadLoweringMixin:
             override = self._native_module_attr_global_if_exists(module, expr.name)
             if override is not None:
                 return ("source", override)
+            # Slot operands (including comparisons inside comprehensions)
+            # need the same intrinsic constants as ordinary attribute loads.
+            if module == "pcc.virtual_thread" and expr.name in _VIRTUAL_THREAD_CONSTANTS:
+                return ("int", _VIRTUAL_THREAD_CONSTANTS[expr.name])
             if module == "sys":
                 # A provider supplies the module as a value. Its globals
                 # must not displace intrinsic values such as version_info.

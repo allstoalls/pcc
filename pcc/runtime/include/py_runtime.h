@@ -1887,6 +1887,7 @@ int64_t   py_virtual_thread_carrier_pool_stop(void);
 int64_t   py_virtual_thread_state(PyObject *vthread);
 int64_t   py_virtual_thread_complete(PyObject *vthread, PyObject *result);
 int64_t   py_virtual_thread_fail(PyObject *vthread, PyObject *exception);
+int64_t   py_virtual_thread_join_ready(PyObject *vthread, PyObject *target);
 int64_t   py_virtual_thread_join(PyObject *vthread, PyObject *target);
 PyObject *py_virtual_thread_join_result(PyObject *vthread);
 PyObject *py_virtual_thread_result(PyObject *vthread);

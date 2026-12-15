@@ -97,6 +97,17 @@ def test_multioperand_vthread_calls_trace_reload_and_lifo_release_early_objects(
         later_operand = branch.index(
             "self._emit_expr_with_cpy_operand_cleanup(", rooted
         )
+        if operation == "join":
+            probe = branch.index('self.runtime["py_virtual_thread_join_ready"]')
+            reload_probe = branch.index("self._load_virtual_thread_operand_root(", later_operand)
+            result = branch.index('self.runtime["py_virtual_thread_result"]')
+            publish = branch.index("self._vthread_publish_owned_result(")
+            drop = branch.index("self._release_virtual_thread_argument(")
+            unroot = branch.index("self._release_rooted_pcc_lifetimes(", drop)
+            wait = branch.index("self.builder.position_at_end(wait_bb)")
+            assert later_operand < probe < reload_probe < result < publish < drop < unroot < wait
+            assert wait < branch.index(f'self.runtime["{runtime_name}"]')
+            later_operand = wait
         runtime_call = branch.index(f'self.runtime["{runtime_name}"]')
         reloaded = branch.index(
             "self._load_virtual_thread_operand_root(", later_operand

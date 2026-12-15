@@ -2709,6 +2709,32 @@ class NativeVirtualThreadLoweringMixin:
                 as_object=True,
                 rooted_pcc_lifetimes=(current_root,),
             )
+            # A successful terminal outcome is immutable. Keep the target
+            # alive until its result has a separate owner, and never install
+            # a waiter edge that would immediately need to be taken down.
+            ready = self.builder.call(
+                self.runtime["py_virtual_thread_join_ready"],
+                [self._load_virtual_thread_operand_root(current_root), target_obj],
+                name=self._fresh("vthread.join.ready"),
+            )
+            fast_bb = self.current_function.append_basic_block(self._fresh("vthread.join.returned"))
+            wait_bb = self.current_function.append_basic_block(self._fresh("vthread.join.wait"))
+            done_bb = self.current_function.append_basic_block(self._fresh("vthread.join.done"))
+            self.builder.cbranch(
+                self.builder.icmp_signed("==", ready, ir.Constant(_I64, 1)),
+                fast_bb, wait_bb,
+            )
+            self.builder.position_at_end(fast_bb)
+            direct = self.builder.call(
+                self.runtime["py_virtual_thread_result"], [target_obj],
+                name=self._fresh("vthread.join.value"),
+            )
+            self._vthread_publish_owned_result(call_expr, direct, "returned virtual thread result")
+            self._release_virtual_thread_argument(target_obj, args[0])
+            self._release_rooted_pcc_lifetimes((current_root,))
+            direct_block = self.builder._block
+            self.builder.branch(done_bb)
+            self.builder.position_at_end(wait_bb)
             rc = self.builder.call(
                 self.runtime["py_virtual_thread_join"],
                 [
@@ -2754,6 +2780,14 @@ class NativeVirtualThreadLoweringMixin:
             sink = self._vthread_publish_owned_result(
                 call_expr, result, "virtual thread join result")
             self._gc_release(resumed)
+            resumed_block = self.builder._block
+            self.builder.branch(done_bb)
+            self.builder.position_at_end(done_bb)
+            if sink is None:
+                merged = self.builder.phi(result.type, name=self._fresh("vthread.join.merged"))
+                merged.add_incoming(direct, direct_block)
+                merged.add_incoming(result, resumed_block)
+                result = merged
             self._emit_post_call_err_check(args[0].span)
             return self._vthread_owned_result_value(sink, result, "vthread.join.result.current")
         if kind == "pcc.virtual_thread.cancel":

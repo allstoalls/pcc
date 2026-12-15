@@ -2869,6 +2869,20 @@ def py_virtual_thread_sleep(vthread, delay_ms: int) -> int:
     vthread = _checked(vthread)
     if ptr_is_null(vthread) or atomic_load_i64(vthread, 32, "acquire") == 4:
         return -1
+    # The carrier owns the running claim until _step_finished. A plain
+    # yield only changes RUNNING to READY. Leave queue publication to
+    # that same step boundary, including when cancellation races the CAS.
+    # A registered wait or another task's sleep needs the scheduler lock.
+    if (delay_ms <= 0 and ptr_eq(global_load_ptr("pcc_current_virtual_thread_py"), vthread)
+            and atomic_load_i64(vthread, 40, "acquire") == 2
+            and atomic_load_i64(vthread, 32, "acquire") == 2
+            and load_i64(vthread, 120) == 0
+            and ptr_is_null(load_ptr(vthread, 56))
+            and ptr_is_null(load_ptr(vthread, 64))
+            and ptr_is_null(load_ptr(vthread, 104))
+            and atomic_cas_i64(vthread, 32, 2, 1, "acq_rel", "acquire") == 2):
+        _effect(6, 0, 0, 1)
+        return 0
     if _scheduler_lock() != 0:
         return -1
     if atomic_load_i64(vthread, 32, "acquire") == 4:
@@ -4290,6 +4304,30 @@ def _resume_generator_owned(vthread, generator) -> int:
         return result
     py_decref(generator)
     return -1
+
+
+@c_abi_export("py_virtual_thread_join_ready")
+def py_virtual_thread_join_ready(waiter, target) -> int:
+    """Can this running task consume a returned value without a wait edge?
+
+    Only the carrier running the waiter can initiate a join. Its previous
+    wait must already be detached. FINISHED publishes an immutable outcome
+    and payload, so a successful probe stays valid while the caller owns
+    the target. A miss leaves validation, cancellation and errors to join.
+    """
+    if ptr_is_null(target) or is_tagged_int(target) or load_i32(target, 8) != PY_TYPE_VIRTUAL_THREAD:
+        return 0
+    if atomic_load_i64(target, 32, "acquire") != 4 or load_i64(target, 80) != 1:
+        return 0
+    if ptr_is_null(waiter) or ptr_eq(global_load_ptr("pcc_current_virtual_thread_py"), waiter) == 0:
+        return 0
+    if (atomic_load_i64(waiter, 32, "acquire") != 2
+            or atomic_load_i64(waiter, 40, "acquire") != 2
+            or load_i64(waiter, 120) != 0
+            or ptr_is_null(load_ptr(waiter, 104)) == 0
+            or ptr_is_null(pcc_gc_load_ptr(waiter, ptr_add(waiter, 112))) == 0):
+        return 0
+    return 1
 
 
 @c_abi_export("py_virtual_thread_join")

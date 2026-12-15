@@ -67,7 +67,14 @@ def timer_model(existing_deadline=None, interrupt_status=0, previous_timer=False
         events.append("cancel-io")
         task[64] = None
         return 1
+    def acquire(task, offset, order):
+        assert order == "acquire"
+        return task[offset]
+    def publish(task, offset, value, order):
+        assert order == "release"
+        task[offset] = value
     namespace = {
+        "atomic_load_i64": acquire, "atomic_store_i64": publish,
         "_timer_alloc": lambda: None if allocation_failure else node,
         "_timer_release": release,
         "pcc_gc_scheduler_root_register_handle": lambda node: None if root_failure else "root",

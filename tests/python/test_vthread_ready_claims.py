@@ -279,6 +279,55 @@ def test_step_exit_publishes_the_wakeup_left_on_its_running_thread():
     assert thread.fields[STATE] == 2
 
 
+def _sleep(model, current):
+    ns = model.namespace
+    ns.update(_checked=lambda task: task, global_load_ptr=lambda name: current,
+              _io_cancel=lambda task: model.events.append(("io",)),
+              _timer_cancel=lambda task: model.events.append(("timer",)))
+    nodes = [n for n in ast.parse(SOURCE.read_text()).body if isinstance(n, ast.FunctionDef)
+             and n.name in ("py_virtual_thread_sleep", "_make_ready")]
+    for node in nodes:
+        node.decorator_list = []
+    exec(compile(ast.Module(nodes, type_ignores=[]), str(SOURCE), "exec"), ns)
+    return ns["py_virtual_thread_sleep"]
+
+
+@pytest.mark.parametrize("delay", [0, -1])
+def test_current_yield_keeps_running_claim_until_step_exit(delay):
+    model = Model()
+    thread = model.thread(state=2, mark=2)
+    thread.fields.update({120: 0, 128: 1})
+    assert _sleep(model, thread)(thread, delay) == 0
+    assert model.events == [(6, 0, 0, 1)]
+    assert (thread.fields[STATE], thread.fields[RUN_MARK], thread.fields[128]) == (1, 2, 1)
+    assert model.pop() is None
+    assert model.finish(thread) == 0
+    assert model.pop() is thread
+    assert model.pop() is None
+
+
+@pytest.mark.parametrize("field", ["foreign", 56, 64, 104, 120, "lost"])
+def test_current_yield_keeps_coordinated_wait_and_race_handling(field):
+    model = Model()
+    thread = model.thread(state=2, mark=2)
+    thread.fields[120] = 0
+    if field in (56, 64, 104, 120):
+        thread.fields[field] = 4 if field == 120 else object()
+    sleep = _sleep(model, None if field == "foreign" else thread)
+    if field == "lost":
+        def race(task, offset, *args):
+            assert offset == STATE
+            task.fields[STATE] = 4
+            return 4
+        model.namespace["atomic_cas_i64"] = race
+    assert sleep(thread, 0) == (-1 if field in (104, 120, "lost") else 0)
+    assert model.events[0] == ("lock",)
+    assert model.events[-1] == ("unlock",)
+    assert model.pop() is None
+    if field in (56, 64):
+        assert ("io",) in model.events and ("timer",) in model.events
+
+
 def test_step_exit_does_not_clear_an_already_published_node():
     model = Model()
     thread = model.thread()
