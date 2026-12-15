@@ -91,6 +91,7 @@ qualified:
 | `scripts/pcc_scaffold_decisions.py` | `signatures --output NEW.json` checks real provider definitions against scaffold call adapters. `worker --manifest FILE --stage-receipt PROCESS.json --output-dir NEW_DIR` observes retained host codegen replays under the shared lock/watchdog; repeat `--manifest` for a closure census. Records actual calls, caller/callee ABI types, class-object loads and unproved receiver facts. `--baseline AUDIT.json` fails on unexplained differences or unknown proofs. Run from frozen sources; this is host observation, not native performance evidence. The initial observer deliberately does not treat old type/name hints as validated contracts. |
 | `scripts/run_pcc_deferred_link.py` | Consume a frontend/codegen plan after the native coordinator exits. `--codegen-plan PLAN --native-linker BINARY PLAN` selects a separately qualified native owned linker and records its hash; the default linker runs under host Python. The script remains host orchestration, so its success alone does not qualify a host-free public compiler command. |
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
+| `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
 | `scripts/pcc_ir_diff.py` | Structural IR diff — use instead of `diff` when asking "did my change alter codegen?" |
@@ -117,6 +118,49 @@ For the documentation migration itself,
 checks the pinned old guide, exact contract moves, section accounting and
 local link paths. Its semantic-review boundary is recorded in
 [`agents-migration-audit.md`](agents-migration-audit.md).
+
+## Rank bootstrap costs offline
+
+Run the reader on two completed [bootstrap](../scripts/bootstrap.py) stages.
+It reads the existing evidence in place. No compiler, process sampler or
+performance lock is needed.
+
+```sh
+uv run python scripts/pcc_optimization_opportunities.py \
+    --stage1 "$RUN/stage1" --stage2 "$RUN/stage2" \
+    --target-seconds 500 --top 5 --format json
+```
+
+Each stage directory contains `profile/stageN.result.json` and normally
+`profile/stageN.json`. Passing the profile directory itself also works.
+Keep the following optional files beside the profile directory.
+
+- `stdout` for one stage supplies the effective IR policy and job settings.
+  Its result must match the stage number, output and elapsed time.
+- `stderr` with `PCC_PY_FRONTEND_WORKER_TIMING=1` supplies per-module data,
+  the coordinator clock and admission events. The reader joins indexed rows
+  by module. A deferred window extends from the first start to the last
+  terminal event and includes waits. Only a window anchored after the
+  coordinator profile can account for additional compile wall time.
+- `samples.tsv` from the process-tree sampler can identify some deferred
+  emit tasks by PID, coordinator, output stem and matching PIDX/PCO module
+  index. `longest_in_tail` ranks only the overlap after the last frontend
+  retirement. `tail_with_sampled_emit_task_ms` counts concurrent intervals
+  once. The largest-RSS sampling policy can miss short and small tasks.
+- A qualification `$RUN/manifest.json` supplies `source`, `compiler_commit`,
+  `host`, `backend`, `runtime_sha256` and `stages` with `stage`, `image`,
+  `seconds` and `sha256`. Missing identity suppresses paired deltas.
+  Different job settings, routes or output hashes suppress module deltas.
+  Use independent source and artifact checks before drawing conclusions.
+
+Read `ranked_windows` first. The export remainder excludes the summary
+and preload timers. The outer parallel timer already includes exports.
+Each ceiling assumes that one entire window disappears and everything
+else stays fixed. The half-duration scenario keeps execution checks
+and all unassigned time. A large `unranked_compile_ms` calls for more
+timing evidence. Never treat concurrent worker seconds, samples or the
+unprofiled remainder as additive speedups. Confirm any candidate with
+same-input paired measurements and an unchanged control.
 
 ## Choosing a compiler measurement
 

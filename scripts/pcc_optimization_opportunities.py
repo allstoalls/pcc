@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""Rank observed bootstrap costs offline. Never run a compiler or infer a speedup."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import sys
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.research.compare_stage1_modules import PREFIXES, parse_log
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def duration(row, key):
+    value = row.get(key)
+    require(type(value) is int and value >= 0, f"expected nonnegative integer {key}")
+    return value
+
+
+def read_file(path, hashes, key):
+    raw = path.read_bytes()
+    hashes[key] = hashlib.sha256(raw).hexdigest()
+    return raw
+
+
+def read_json(path, hashes, key, schema=None):
+    data = json.loads(read_file(path, hashes, key))
+    require(isinstance(data, dict), f"invalid {key}")
+    if schema:
+        require(data.get("schema") == schema, f"unexpected {key} schema")
+    return data
+
+
+def stage_metadata(folder, number, result, hashes):
+    """Only use the runtime line from the same successful, single-stage log."""
+    identity = {"backend": result["backend"]}
+    if (folder / "stdout").is_file():
+        output = read_file(folder / "stdout", hashes, "stdout").decode()
+        results = [line for line in output.splitlines() if line.startswith("PCC_BOOTSTRAP_STAGE_RESULT ")]
+        expected = (f"stage={number} elapsed_ms={result['wall_ms']} "
+                    f"output={result['output']} rc=0")
+        require(results == ["PCC_BOOTSTRAP_STAGE_RESULT " + expected], "mixed or stale stdout")
+        runtime = [line for line in output.splitlines() if line.startswith("runtime: ")]
+        require(len(runtime) <= 1, "ambiguous pass policy")
+        if runtime:
+            fields = re.findall(r"(PCC_\w+)=([^\s]+)", runtime[0])
+            env = dict(fields)
+            require(len(env) == len(fields), "duplicate runtime field")
+            identity["python_ir_passes"] = env.get("PCC_PYTHON_IR_PASSES")
+            identity["backend_jobs"] = env.get("PCC_SELF_BACKEND_JOBS")
+            identity["link_jobs"] = env.get("PCC_MACHO_LINK_JOBS")
+
+    # Qualification directories contain a shared, locally recorded manifest.
+    # Never follow artifact paths stored in receipts.
+    manifest_path = folder.parent / "manifest.json"
+    if folder.name == f"stage{number}" and manifest_path.is_file():
+        manifest = read_json(manifest_path, hashes, "manifest")
+        matches = [s for s in manifest["stages"] if s["stage"] == number]
+        require(len(matches) == 1 and manifest["backend"] == result["backend"],
+                "manifest stage or backend mismatch")
+        row = matches[0]
+        require(row["image"] == Path(result["output"]).name and
+                type(row["seconds"]) in (int, float) and
+                round(row["seconds"] * 1000) == result["wall_ms"], "stale manifest")
+        for key, length in (("source", 40), ("compiler_commit", 40), ("runtime_sha256", 64)):
+            require(re.fullmatch(f"[0-9a-f]{{{length}}}", manifest[key]), f"invalid {key}")
+            identity[key] = manifest[key]
+        require(re.fullmatch("[0-9a-f]{64}", row["sha256"]), "invalid image digest")
+        require(isinstance(manifest["host"], str) and manifest["host"], "missing target")
+        identity.update(target=manifest["host"], image_sha256=row["sha256"])
+        if "peak_tree_rss_bytes" in row:
+            identity["peak_tree_rss_bytes"] = duration(row, "peak_tree_rss_bytes")
+    return identity
+
+
+def module_metrics(lines, identity, count):
+    """Join the pass-independent indexed rows, including older sidecar traces."""
+    prefixes = tuple(PREFIXES[key] for key in ("worker", "kernel", "capture", "phase"))
+    if not any(line.startswith(prefixes) for line in lines):
+        return {}
+    modules = parse_log(lines, indexed_only=True)
+    require(count is None or len(modules) == count, "partial worker module set")
+    targets = {m["phase"]["target"] for m in modules.values()}
+    require(len(targets) == 1, "mixed worker targets")
+    if "target" in identity:
+        require(identity["target"] in targets, "worker target mismatch")
+    require(len({m["worker"]["index"] for m in modules.values()}) == len(modules),
+            "ambiguous worker module index")
+    identity["target"] = targets.pop()
+    result = {}
+    for name, module in modules.items():
+        phase = module["phase"]
+        result[name] = {
+            "module": name, "index": module["worker"]["index"], "route": phase["route"],
+            "codegen_ms": module["worker"]["codegen_ms"],
+            "infer_ms": module["worker"]["infer_ms"],
+            "instructions": module["kernel"]["instructions"],
+            "fallback_records": module["capture"]["fallback_records"],
+            "frontend_generate_ms": phase["frontend_generate_ns"] / 1e6,
+            "backend_inclusive_ms": phase["backend_call_inclusive_ns"] / 1e6,
+            "stackmap_plan_ms": phase["stackmap_plan_ns"] / 1e6,
+            "function_emit_inclusive_ms": phase["function_emit_inclusive_ns"] / 1e6,
+        }
+    return result
+
+
+# Task numbers are reused by different pools. A retire must match the same
+# phase, task and process. Additional mapping pages repeat the same event.
+_ADMISSION = re.compile(
+    r"pcc frontend admission event=(\S+) task=(\d+) pid=(\d+) phase='([^']+)' "
+    r".* mapping_offset=(\d+) .* monotonic_s=(\S+)"
+)
+_GROUPS = {"codegen", "indexed-frontend", "indexed-backend", "unknown"}
+
+
+def worker_window(lines, profile_ms, deferred, expected):
+    """Sweep concurrent intervals, retaining unlabelled time as unknown."""
+    starts = {}
+    completed = []
+    events = defaultdict(Counter)
+    attempts = Counter()
+    anchors = []
+    for line in lines:
+        if line.startswith("pcc pipeline phase ") and " name=compile_python_total " in line:
+            fields = dict(re.findall(r"(\w+)=(\d+)", line))
+            anchors.append((int(fields["start_ms"]), int(fields["end_ms"]), fields["pid"]))
+        if not line.startswith("pcc frontend admission "):
+            continue
+        match = _ADMISSION.match(line)
+        require(match, "malformed admission event")
+        action, task, pid, phase, offset, raw = match.groups()
+        if offset != "0" or phase not in _GROUPS:
+            continue
+        stamp = float(raw)
+        require(math.isfinite(stamp) and stamp >= 0, "invalid worker clock")
+        key = phase, task, pid
+        if action in ("start", "calibrate"):
+            require(key not in starts, "duplicate worker start")
+            starts[key] = stamp
+        else:
+            require(action in ("retire", "cancel") and key in starts, "unmatched worker end")
+            start = starts.pop(key)
+            require(stamp >= start, "worker clock reversed")
+            attempts[action] += 1
+            if action == "retire":
+                completed.append((phase, pid, start, stamp))
+            events[start][phase] += 1
+            events[stamp][phase] -= 1
+    require(not starts, "unfinished worker attempts")
+    require(len(anchors) <= 1, "multiple coordinator attempts")
+    if not events:
+        return {}, []
+    first, last = min(events), max(events)
+    previous = first
+    active = Counter()
+    occupancy = Counter()
+    alone = Counter()
+    for stamp in sorted(events):
+        delta = stamp - previous
+        occupancy[sum(active.values())] += delta
+        if len(active) == 1:
+            alone[next(iter(active))] += delta
+        active.update(events[stamp])
+        active = +active
+        previous = stamp
+
+    span = round((last - first) * 1000)
+    # Deferred commands run after the coordinator returns. Without a clock
+    # anchor we cannot subtract a worker span from unprofiled compile time.
+    anchored = False
+    if deferred and anchors:
+        start, stop, _ = anchors[0]
+        require(stop - start == profile_ms, "profile and coordinator clocks disagree")
+        require(first * 1000 >= stop, "worker interval overlaps coordinator profile")
+        require(last * 1000 - stop <= expected + 1 and span <= expected, "workers outside compile window")
+        anchored = True
+    window = {
+        "span_ms": span, "anchored_after_profile": anchored,
+        "wall_ms_by_active_workers": {str(k): round(v * 1000) for k, v in sorted(occupancy.items())},
+        "wall_ms_with_only_one_phase_active": {k: round(v * 1000) for k, v in sorted(alone.items())},
+        "worker_elapsed_sum_ms": round(sum(k * v for k, v in occupancy.items()) * 1000),
+        "attempts": dict(attempts),
+    }
+    if anchored:
+        window["coordinator_pid"] = anchors[0][2]
+        window["delay_before_first_worker_ms"] = round(first * 1000 - stop)
+    return window, completed
+
+
+def sampled_emission(folder, result, hashes, window, tasks, modules, top):
+    """Attribute only observed deferred PIDX -> PCO commands, never all unknown tasks."""
+    samples = folder / "samples.tsv"
+    if not (window.get("anchored_after_profile") and modules and samples.is_file()):
+        return {}
+    by_index = {m["index"]: m["module"] for m in modules.values()}
+    # PID alone can be reused. Require the exact output stem, coordinator
+    # PID and matching input/output indices inside this single worker trace.
+    directory = re.escape(result["output"] + ".pcc-pco." + window["coordinator_pid"])
+    pattern = re.compile(
+        rf" --pcc-self-backend-indexed-emit-worker {directory}/module_(\d+)\.direct\.pidx "
+        rf"{directory}/module_\1\.direct\.pco PCO$"
+    )
+    rows = read_file(samples, hashes, "samples").decode().splitlines()
+    require(rows and rows[0].split("\t")[3::2] == ["largest_pid", "largest_command"],
+            "unexpected process sample header")
+    guard_path = folder / "result.json"
+    if guard_path.is_file():
+        guard = read_json(guard_path, hashes, "process_guard", "pcc.process_tree_sample.v1")
+        require(guard.get("status") == "COMPLETE" and duration(guard, "returncode") == 0 and
+                duration(guard, "sample_count") == len(rows) - 1 and
+                guard["elapsed_s"] * 1000 >= result["wall_ms"], "incomplete process samples")
+    seen = {}
+    for row in rows[1:]:
+        fields = row.split("\t", 5)
+        require(len(fields) == 6, "incomplete process sample")
+        match = pattern.search(fields[5])
+        if match:
+            index = int(match[1])
+            pid = fields[3]
+            require(index in by_index and seen.get(pid, index) == index, "ambiguous sampled module")
+            seen[pid] = index
+    if not seen:
+        return {}
+    require(len(set(seen.values())) == len(seen), "repeated sampled module")
+    occurrences = Counter(pid for _, pid, _, _ in tasks)
+    require(all(occurrences[pid] == 1 for pid in seen), "ambiguous sampled worker PID")
+    frontend = [end for phase, _, _, end in tasks if phase in ("codegen", "indexed-frontend")]
+    require(frontend, "no frontend completion before sampled emission")
+    cutoff = max(frontend)
+    spans = []
+    candidates = []
+    for phase, pid, start, end in tasks:
+        if pid not in seen:
+            continue
+        require(phase in ("indexed-backend", "unknown"), "inconsistent sampled worker phase")
+        name = by_index[seen.pop(pid)]
+        candidates.append({"module": name, "task_ms": round((end - start) * 1000),
+                           "after_frontend_ms": round(max(0, end - max(start, cutoff)) * 1000)})
+        if end > cutoff:
+            spans.append((max(start, cutoff), end))
+    require(not seen, "sampled emission has no matching worker")
+    covered, previous = 0, cutoff
+    for start, end in sorted(spans):
+        covered += max(0, end - max(previous, start))
+        previous = max(previous, end)
+    return {
+        "sampled_tasks": len(candidates),
+        "worker_tail_after_frontend_ms": round((max(t[3] for t in tasks) - cutoff) * 1000),
+        "tail_with_sampled_emit_task_ms": round(covered * 1000),
+        "longest_sampled_tasks": sorted(candidates, key=lambda c: (-c["task_ms"], c["module"]))[:top],
+        "longest_in_tail": sorted((c for c in candidates if c["after_frontend_ms"]),
+                                  key=lambda c: (-c["after_frontend_ms"], c["module"]))[:top],
+        "scope": "Largest-RSS samples identify a biased subset. Task lifetimes include waits and overlap.",
+    }
+
+
+# These timers are sequential siblings in pipeline_frontend_parallel.py.
+# Export includes both summary and preload. The codegen_parallel timer
+# includes export AND worker_commands. Never sum all phase_totals_ms.
+EXPORT = "multi_frontend_export_parallel"
+SUMMARY = "multi_frontend_summary_workers"
+PRELOAD = "multi_frontend_unique_class_preload"
+WORKERS = "multi_frontend_codegen_worker_commands"
+LINKS = ("link_self_direct_native_object_driver", "link_self_direct_mixed_artifact_driver")
+NEXT_CHECK = {
+    "worker_window": "Replay the largest matched modules and separate worker CPU, admission gaps and the last worker tail.",
+    "exports_other": "Split export worker time from coordinator merging and wire I/O.",
+    "summary_workers": "Compare effect-summary worker spans on unchanged AST input.",
+    "class_preload": "Measure preload analysis and publication separately on the same export graph.",
+    "link_driver": "Replay the frozen object list and inspect relocation, layout and signing timings.",
+}
+
+
+def rank_windows(phases, profile_ms, compile_ms, window, gap):
+    costs = {}
+    if EXPORT in phases:
+        summary = phases.get(SUMMARY, 0)
+        preload = phases.get(PRELOAD, 0)
+        costs["exports_other"] = phases[EXPORT] - summary - preload
+        costs["summary_workers"] = summary
+        costs["class_preload"] = preload
+    costs["link_driver"] = sum(phases.get(key, 0) for key in LINKS)
+    costs["worker_window"] = phases.get(WORKERS, 0)
+    require(min(costs.values()) >= 0 and sum(costs.values()) <= profile_ms,
+            "inconsistent coordinator phase bounds")
+    if window.get("anchored_after_profile"):
+        require(WORKERS not in phases, "ambiguous direct and deferred workers")
+        costs["worker_window"] = window["span_ms"]
+    require(sum(costs.values()) <= compile_ms, "timed windows exceed compilation")
+    ranked = []
+    for name, ms in sorted(costs.items(), key=lambda item: (-item[1], item[0])):
+        if ms:
+            ranked.append({
+                "window": name, "wall_ceiling_ms": ms, "saving_if_window_halved_ms": ms / 2,
+                "remaining_gap_if_halved_ms": max(0, gap - ms / 2),
+                "remaining_gap_if_eliminated_ms": max(0, gap - ms),
+                "next_check": NEXT_CHECK[name],
+            })
+    return ranked
+
+
+def load_stage(path, number, target_ms, top):
+    hashes = {}
+    prefix = f"stage{number}"
+    folder = path.parent if path.is_file() else path
+    profile = folder / "profile" if (folder / "profile").is_dir() else folder
+    folder = profile.parent if profile.name == "profile" else profile
+    result_path = profile / f"{prefix}.result.json"
+    require(path in (folder, profile, result_path), f"expected {prefix} directory or result file")
+    result = read_json(result_path, hashes, "result", "pcc.bootstrap_stage_result.v1")
+    require(duration(result, "stage") == number and result.get("backend") == "self",
+            f"wrong stage or backend for {prefix}")
+    require(isinstance(result.get("output"), str) and result["output"], "missing output")
+    require(duration(result, "returncode") == duration(result, "publish_barrier_returncode") == 0,
+            f"{prefix} failed compilation or execution checks")
+    wall = duration(result, "wall_ms")
+    compile_ms = duration(result, "compile_wall_ms")
+    barrier = duration(result, "publish_barrier_ms")
+    require(wall == compile_ms + barrier and compile_ms > 0, "inconsistent stage wall time")
+    gap = max(0, wall - target_ms)
+    identity = stage_metadata(folder, number, result, hashes)
+    notes = []
+    profile_file = profile / f"{prefix}.json"
+    phases, counters, total = {}, {}, None
+    if profile_file.exists():
+        data = read_json(profile_file, hashes, "profile", "pcc.profile.v1")
+        meta = data["metadata"]
+        require(isinstance(meta, dict) and meta.get("output_path") == result["output"]
+                and meta.get("backend") == result["backend"],
+                "profile output or backend mismatch")
+        total = duration(data, "total_ms")
+        require(total <= compile_ms, "profile exceeds compile wall time")
+        raw = data["phase_totals_ms"]
+        counters = data["counters"]
+        require(isinstance(raw, dict) and isinstance(counters, dict), "invalid phases or counters")
+        phases = {key: duration(raw, key) for key in raw}
+    else:
+        notes.append("Missing coordinator profile. Retain stageN.json with the result.")
+    for key in ("multi_files", "multi_frontend_jobs", "multi_frontend_action_cache_hits"):
+        if key in counters:
+            identity[key] = duration(counters, key)
+    if not identity.get("python_ir_passes"):
+        notes.append("Missing actual Python IR pass policy. Retain single-stage stdout.")
+    deferred = None
+    if "multi_frontend_codegen_deferred" in counters:
+        deferred = duration(counters, "multi_frontend_codegen_deferred") > 0
+    lines = []
+    if (folder / "stderr").is_file():
+        lines = read_file(folder / "stderr", hashes, "stderr").decode().splitlines()
+    modules = module_metrics(lines, identity, identity.get("multi_files"))
+    window, tasks = worker_window(lines, total, deferred and total is not None, compile_ms - (total or 0))
+    emission = sampled_emission(folder, result, hashes, window, tasks, modules, top)
+    if not modules:
+        notes.append("Missing indexed module timings. Capture PCC_PY_FRONTEND_WORKER_TIMING=1.")
+    elif any(m["route"] == "indexed-sidecar" for m in modules.values()):
+        notes.append("Sidecar codegen excludes the later native emitter. Retain its worker timings separately.")
+    if deferred and not window.get("anchored_after_profile"):
+        notes.append("Deferred workers lack a matched coordinator clock and admission trace.")
+    if "unknown" in window.get("wall_ms_with_only_one_phase_active", {}):
+        notes.append("Unlabelled tasks require a worker identity trace before backend attribution.")
+    ranked = rank_windows(phases, total or 0, compile_ms, window, gap)
+    outside = None if total is None else compile_ms - total
+    if outside is not None and window.get("anchored_after_profile"):
+        outside -= window["span_ms"]
+    if outside is not None and outside > 1000:
+        notes.append("Retain deferred and final link timers. Unprofiled time has no proven owner.")
+    cpu = None
+    if result.get("compile_user_ms") is not None and result.get("compile_sys_ms") is not None:
+        cpu = duration(result, "compile_user_ms") + duration(result, "compile_sys_ms")
+    hot = sorted(modules.values(), key=lambda m: (-m["codegen_ms"], m["module"]))
+    return {
+        "stage": number, "identity": identity, "evidence_sha256": hashes,
+        "wall_ms": wall, "gap_ms": gap, "compile_wall_ms": compile_ms,
+        "compile_cpu_ms": cpu, "publish_and_check_ms": barrier,
+        "coordinator_profile_ms": total, "deferred": deferred,
+        "profile_routes": dict(Counter(m["route"] for m in modules.values())),
+        "outside_profile_and_worker_window_ms": outside,
+        "unranked_compile_ms": compile_ms - sum(r["wall_ceiling_ms"] for r in ranked),
+        "worker_window": window, "sampled_emission": emission, "ranked_windows": ranked,
+        "module_count_observed": len(modules), "hot_modules": hot[:top],
+        "codegen_worker_sum_ms": sum(m["codegen_ms"] for m in hot) if hot else None,
+        "fallback_records": sum(m["fallback_records"] for m in hot) if hot else None,
+        "missing_evidence": notes,
+    }, modules
+
+
+def compare(first, second, left, right, top):
+    """Keep a workload observation separate from an isolated causal A/B."""
+    a, b = first["identity"], second["identity"]
+    missing = []
+    for key in ("source", "compiler_commit", "target", "runtime_sha256",
+                "python_ir_passes", "multi_files", "multi_frontend_action_cache_hits"):
+        if a.get(key) is None or b.get(key) is None:
+            missing.append(key)
+        else:
+            require(a[key] == b[key], f"stage identity mismatch: {key}")
+    if left and right:
+        require(left.keys() == right.keys(), "stage module sets differ")
+    differences = []
+    for key in ("multi_frontend_jobs", "backend_jobs", "link_jobs"):
+        if a.get(key) is None or b.get(key) is None:
+            missing.append(key)
+        elif a[key] != b[key]:
+            differences.append(key)
+    if left and right and any(left[k]["route"] != right[k]["route"] for k in left):
+        differences.append("worker_route")
+    comparison = {"missing_identity": missing, "different_settings": differences,
+                  "status": "insufficient_identity" if missing else "observation_only"}
+    if missing:
+        return comparison
+    comparison["stage2_minus_stage1_wall_ms"] = second["wall_ms"] - first["wall_ms"]
+    comparison["images_match"] = a["image_sha256"] == b["image_sha256"]
+    if left and right and not differences and comparison["images_match"]:
+        deltas = [{"module": name, "stage1_ms": left[name]["codegen_ms"],
+                   "stage2_ms": right[name]["codegen_ms"],
+                   "delta_ms": right[name]["codegen_ms"] - left[name]["codegen_ms"]}
+                  for name in left]
+        comparison["largest_codegen_deltas"] = sorted(
+            deltas, key=lambda r: (-r["delta_ms"], r["module"])
+        )[:top]
+    return comparison
+
+
+def analyze(stage1, stage2, target_seconds=500, top=5):
+    require(math.isfinite(target_seconds) and target_seconds > 0 and top > 0,
+            "target seconds and top must be positive")
+    target_ms = round(target_seconds * 1000)
+    require(target_ms > 0, "target below one millisecond")
+    first, left = load_stage(Path(stage1), 1, target_ms, top)
+    second, right = load_stage(Path(stage2), 2, target_ms, top)
+    return {
+        "schema": "pcc.optimization_opportunities.v1", "target_ms": target_ms,
+        "stages": [first, second], "comparison": compare(first, second, left, right, top),
+        "limits": [
+            "Each ceiling assumes removing that entire window with all other time fixed. No measured speedup.",
+            "Worker overlap and module sums do not establish CPU time or a causal critical path.",
+            "The publish and execution checks stay mandatory. Unknown time is never assigned to linking.",
+            "Digests bind the supplied files. Manifest identities are recorded claims, not a rebuild or a paired A/B.",
+        ],
+    }
+
+
+def format_report(report):
+    lines = [f"Target {report['target_ms'] / 1000:g} s per stage"]
+    for stage in report["stages"]:
+        identity = stage["identity"]
+        lines.append(f"Stage{stage['stage']}  wall {stage['wall_ms']/1000:.3f} s  "
+                     f"gap {stage['gap_ms']/1000:.3f} s  "
+                     f"unranked compile {stage['unranked_compile_ms']/1000:.3f} s")
+        lines.append(f"  source {identity.get('source', 'unknown')}  "
+                     f"target {identity.get('target', 'unknown')}  "
+                     f"IR passes {identity.get('python_ir_passes') or 'unknown'}  "
+                     f"frontend jobs {identity.get('multi_frontend_jobs', 'unknown')}")
+        for row in stage["ranked_windows"]:
+            lines.append(f"  {row['window']:<20} ceiling {row['wall_ceiling_ms']/1000:9.3f} s  "
+                         f"if halved {row['saving_if_window_halved_ms']/1000:9.3f} s")
+        for row in stage["hot_modules"]:
+            lines.append(f"  {row['codegen_ms']/1000:.3f} worker s  {row['module']}  {row['route']}")
+        emission = stage["sampled_emission"]
+        if emission:
+            lines.append(f"  Last frontend to last worker {emission['worker_tail_after_frontend_ms']/1000:.3f} s"
+                         f"  sampled emission overlap {emission['tail_with_sampled_emit_task_ms']/1000:.3f} s")
+            for row in emission["longest_sampled_tasks"]:
+                lines.append(f"  {row['task_ms']/1000:.3f} sampled emit worker s  {row['module']}")
+            for row in emission["longest_in_tail"]:
+                lines.append(f"  {row['after_frontend_ms']/1000:.3f} tail worker s  {row['module']}")
+            lines.append("  " + emission["scope"])
+        lines.extend("  " + note for note in stage["missing_evidence"])
+    lines.append("Comparison " + json.dumps(report["comparison"], sort_keys=True))
+    return "\n".join(lines + report["limits"])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for stage in (1, 2):
+        parser.add_argument(f"--stage{stage}", type=Path, required=True,
+                            help="stage directory containing profile/ or a bootstrap profile directory")
+    parser.add_argument("--target-seconds", type=float, default=500)
+    parser.add_argument("--top", type=int, default=5, help="number of module rows")
+    parser.add_argument("--format", choices=("json", "text"), default="text")
+    args = parser.parse_args(argv)
+    try:
+        report = analyze(args.stage1, args.stage2, args.target_seconds, args.top)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+        parser.error(str(error))
+    print(json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else format_report(report))
+
+
+if __name__ == "__main__":
+    main()

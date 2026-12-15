@@ -51,10 +51,14 @@ MEASURES = {
 }
 
 
-def parse_log(lines):
-    sections = {kind: {} for kind in PREFIXES}
+def parse_log(lines, *, indexed_only=False):
+    # Sidecar workers finish before the backend and have no structured
+    # instruction rows. Keep the full comparison's requirements unchanged.
+    kinds = ("worker", "kernel", "capture", "phase") if indexed_only else PREFIXES
+    sections = {kind: {} for kind in kinds}
     for number, line in enumerate(lines, 1):
-        for kind, prefix in PREFIXES.items():
+        for kind in sections:
+            prefix = PREFIXES[kind]
             if not line.startswith(prefix):
                 continue
             fields = {}
