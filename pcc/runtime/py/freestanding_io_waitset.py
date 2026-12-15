@@ -646,10 +646,11 @@ def pcc_io_waitset_wait_block(ws, batch) -> i64:
         current_now: i64 = load_i64(batch, 24)
         effective_deadline: i64 = load_i64(batch, 32)
         remaining: i64 = _remaining_ms(current_now, effective_deadline)
-        # The kernel wait may last forever, so it runs exited, as condition
-        # waits and joins do: a stop-the-world does not wait for this
-        # carrier, which touches only the waitset and its event buffer here.
-        entered: i64 = pcc_thread_blocking_enter(frame_address())
+        # A zero timeout only samples readiness. Positive and infinite
+        # waits must still run exited so collection can stop the world.
+        entered: i64 = 0
+        if remaining != 0:
+            entered = pcc_thread_blocking_enter(frame_address())
         if backend == 1:
             timeout_pointer = null()
             if remaining >= 0:
@@ -670,7 +671,8 @@ def pcc_io_waitset_wait_block(ws, batch) -> i64:
                 load_i64(batch, 8),
                 remaining,
             )
-        pcc_thread_blocking_leave(entered)
+        if remaining != 0:
+            pcc_thread_blocking_leave(entered)
         if event_count == -4:
             observed: i64 = _monotonic_ms()
             if observed >= 0:

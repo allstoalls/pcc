@@ -229,3 +229,14 @@ def test_native_new_fd_wait_interrupts_a_preselected_compute_batch(
     assert (result.returncode, result.stdout, result.stderr) == (
         0, "IO_OBSERVED_AFTER_CPU_STEPS=1\n", "",
     )
+
+    # With the same wait already registered, the first task signals the pipe
+    # without changing the epoch. The clock tick may shorten this batch.
+    existing = subprocess.run(
+        [str(binary), "existing"],
+        env=dict(os.environ),
+        capture_output=True, text=True, timeout=15,
+    )
+    assert existing.returncode == 0 and not existing.stderr, existing
+    assert existing.stdout.startswith("IO_OBSERVED_AFTER_CPU_STEPS=")
+    assert 1 <= int(existing.stdout.split("=")[1]) <= 8

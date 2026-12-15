@@ -1,5 +1,5 @@
-/* External C ABI reference: a running task introduces an I/O wait while a
- * persistent carrier still has a preselected compute batch to drain. */
+/* External C ABI reference: a running task makes a pipe readable during a
+ * preselected ready batch. Exercise both new and existing registrations. */
 #include "py_runtime.h"
 #include <poll.h>
 #include <stdint.h>
@@ -11,6 +11,7 @@ enum { JOBS = 96 };
 extern int64_t py_virtual_thread_carrier_failure_count(void);
 static PyObject *io_owner;
 static int pipe_fds[2];
+static int already_waiting;
 static int started;
 static int completed;
 static int observed = -1;
@@ -25,7 +26,8 @@ static int64_t io_resume(PyObject *thread, PyObject *continuation) {
 static int64_t cpu_resume(PyObject *thread, PyObject *continuation) {
     (void)continuation;
     if (__atomic_fetch_add(&started, 1, __ATOMIC_ACQ_REL) == 0) {
-        if (py_virtual_thread_block_on_fd(io_owner, pipe_fds[0], POLLIN, 1000) != 0
+        if ((!already_waiting &&
+                py_virtual_thread_block_on_fd(io_owner, pipe_fds[0], POLLIN, 1000) != 0)
                 || write(pipe_fds[1], "x", 1) != 1) {
             __atomic_store_n(&failures, 1, __ATOMIC_RELEASE);
             return -1;
@@ -45,7 +47,9 @@ static PyObject *task(void *resume) {
     return thread;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    (void)argv;
+    already_waiting = argc > 1;
     if (pipe(pipe_fds)) return 3;
     void *root = pcc_gc_scheduler_root_register_handle(&io_owner);
     if (!root) return 4;
@@ -55,6 +59,8 @@ int main(void) {
     py_decref(created);
     int64_t lease = pcc_gc_foreign_lease_acquire(&io_owner);
     if (lease < 0) return 6;
+    if (already_waiting &&
+            py_virtual_thread_block_on_fd(io_owner, pipe_fds[0], POLLIN, -1) != 0) return 16;
     for (int i = 0; i < JOBS; ++i) {
         PyObject *thread = task((void *)&cpu_resume);
         if (!thread || py_virtual_thread_start(thread) != 0) return 7;
@@ -80,5 +86,5 @@ int main(void) {
     int64_t cached = cached_pool_roots();
     if (cached < 0 || pcc_gc_scheduler_root_count() != cached) return 14;
     printf("IO_OBSERVED_AFTER_CPU_STEPS=%d\n", seen);
-    return seen == 1 ? 0 : 15;
+    return seen >= 1 && seen <= (already_waiting ? 8 : 1) ? 0 : 15;
 }

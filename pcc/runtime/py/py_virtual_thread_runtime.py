@@ -85,6 +85,7 @@ define_global_i64("pcc_vthread_io_resource_generation_py", 0)
 define_global_i64("pcc_vthread_ready_count_py", 0)
 define_global_i64("pcc_vthread_injection_pending_py", 0)
 define_global_i64("pcc_vthread_io_count_py", 0)
+define_global_i64("pcc_vthread_io_registration_epoch_py", 0)
 define_global_i64("pcc_vthread_ready_alloc_py", 0)
 define_global_i64("pcc_vthread_ready_reuse_py", 0)
 define_global_i64("pcc_vthread_ready_cached_py", 0)
@@ -2731,6 +2732,9 @@ def _io_add(vthread, fd: int, events: int, deadline: int) -> int:
     if _io_refresh(fd) != 0:
         _io_cancel(vthread)
         return -1
+    # Publish successful registrations, including a replacement that leaves
+    # the number of waiting descriptors unchanged.
+    atomic_rmw_i64("add", global_addr("pcc_vthread_io_registration_epoch_py"), 0, 1, "release")
     _effect(1, 3, 1, -1)
     _effect(10, 3, 0, atomic_load_i64(vthread, 32, "acquire"))
     return 0
@@ -3768,23 +3772,27 @@ def _persistent_carrier_worker(arg):
     # also bounds how long newly ready IO/timers wait under a full ready queue.
     ready_batch_limit: int = 64
     ready_steps_remaining: int = 0
+    registration_epoch: int = 0
+    io_batch_ms: int = -1
     while (
         _counter(global_addr("pcc_vthread_persistent_pool_stop_py")) == 0
     ):
-        # A resumed task can introduce an fd wait after this batch was chosen.
-        # Observe live waits before the next ready step instead of retaining a
-        # stale compute/I/O batch allowance. This is one scalar load; a purely
-        # compute-ready cohort still amortizes polling over its original batch.
-        if (
-            ready_steps_remaining > 0
-            and atomic_load_i64(
-                global_addr("pcc_vthread_io_count_py"), 0, "acquire"
-            ) > 0
-        ):
-            ready_steps_remaining = 0
+        # A new wait interrupts even a compute batch. An unchanged listener
+        # must not force a kernel poll between a child and its joining parent.
+        # Bound existing waits by both the I/O step budget and the clock tick.
+        epoch = _counter(global_addr("pcc_vthread_io_registration_epoch_py"))
+        if ready_steps_remaining > 0:
+            if epoch != registration_epoch or (io_batch_ms >= 0 and _now_ms() != io_batch_ms):
+                ready_steps_remaining = 0
         if ready_steps_remaining <= 0:
+            # Keep the pre-poll epoch. A registration during a split wait
+            # might not be in its result and must trigger the next poll.
+            registration_epoch = epoch
+            io_batch_ms = -1
+            if _counter(global_addr("pcc_vthread_io_count_py")) > 0:
+                io_batch_ms = _now_ms()
             py_virtual_thread_poll_timers()
-            py_virtual_thread_poll_io(0)
+            polled = py_virtual_thread_poll_io(0)
             ready_steps_remaining = py_virtual_thread_ready_count()
             batch_limit = ready_batch_limit
             # Readiness needs both prompt polling and prompt dispatch. Keep
@@ -3795,6 +3803,8 @@ def _persistent_carrier_worker(arg):
                 or atomic_load_i64(global_addr("pcc_vthread_io_ready_pending_py"), 0, "acquire") != 0
             ):
                 batch_limit = 8
+            if polled < 0:
+                batch_limit = 1
             if ready_steps_remaining > batch_limit:
                 ready_steps_remaining = batch_limit
         step = _run_ready_step()
