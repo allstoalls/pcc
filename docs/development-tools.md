@@ -94,6 +94,7 @@ qualified:
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
 | `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) on a trusted Darwin arm64 test program. |
+| `scripts/pcc_optimization_trials.py` | [Compare and replay performance trials](#compare-and-replay-performance-trials) for sealed handlers, HTTP servers and indexed emission. Check the full cold pair separately. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
 | `scripts/pcc_ir_diff.py` | Structural IR diff — use instead of `diff` when asking "did my change alter codegen?" |
@@ -279,6 +280,95 @@ including legality, execution, decision and image comparisons. A mismatch
 prevents publication to the fresh output directory. The result measures
 text size for that program. It provides no proof for untested inputs,
 runtime speed, bootstrap throughput or an indexed production policy change.
+
+## Compare and replay performance trials
+
+Use trusted binaries. Each trial tests one named change against a base
+and a separate unchanged control. The driver writes the plan before it
+runs any arm. Programs, inputs and compiler paths come from the live
+command. Saved JSON supplies no commands. Use a fresh output directory.
+
+For a runtime experiment, build all three arms with the same gateway
+package following the [handler setup](../README.md#reproduce-the-asyncio-comparison).
+This example assumes HEAD contains the base, the working tree contains
+the change and `PCC_PERF_HOME` points to a new directory. Replace the path
+and factor with the change being tested. Check the recorded changed files.
+
+```sh
+uv run python scripts/pcc_perf.py arm base
+uv run python scripts/pcc_perf.py arm control
+uv run python scripts/pcc_perf.py arm trial --with pcc/runtime/py/py_dict.py
+
+run_guarded_trial() {
+    out=$1
+    shift
+    mkdir "$out" || return 1
+    uv run python scripts/run_process_tree_sample.py --no-performance-lock \
+        --cwd "$PWD" --timeout 2400 --auto-tree-rss-ceiling-bytes 17179869184 \
+        --stdout "$out/stdout" --stderr "$out/stderr" --result "$out/guard.json" \
+        --samples "$out/samples.tsv" -- "$PWD/.venv/bin/python" \
+        scripts/pcc_optimization_trials.py "$@" --output "$out/study"
+}
+run_guarded_trial "$PCC_PERF_HOME/shared" handler --workers 4 --rounds 1500 \
+    --base base --trial trial --control control --factor "Reuse dictionary entries"
+```
+
+The outer watchdog bounds time and tree RSS. The trial driver acquires the
+checkout performance lock around each complete group. It waits outside
+the lock for three consecutive one-second windows below 15% background
+CPU. Missing or greater than 20% background CPU during an arm discards the
+whole group. A retry repeats the same order. Any correctness failure stops
+the experiment, even in a busy group. An expired admission deadline leaves
+the plan and attempted samples without a selection.
+
+Run `handler --workers 1` and `processes --workers 4` separately. The latter
+uses four independent native processes. All three modes check 100 requests
+per round and include the matching CPython asyncio process count. The
+gateway adapter uses the same protocol for live HTTP. Each route and
+process count has its own report.
+
+For a Stage2 experiment, supply an indexed input manifest from the
+[emit cost check](#check-an-emit-cost-estimate). Every item needs its
+expected PCO digest. The two baseline compiler files must be byte-identical.
+
+```sh
+run_guarded_trial "$OUT/backend" emit --inputs "$INPUTS" --workers 6 \
+    --base "$OLD/pcc1" --control "$OLD/pcc2" --trial "$NEW/pcc1" \
+    --factor "Reuse instruction classifications within each fragment"
+```
+
+The first clean emit group warms caches. The remaining accepted manifests
+appear in `study/runs` in calibration order. Each run starts from post-pass
+PIDX and checks every PCO. Elapsed seconds cover one batch. CPU and instruction
+counts sum over workers. RSS is the maximum for a single worker.
+
+After at least five alternating groups, selection requires the primary
+metric (higher QPS or lower batch time) to beat the larger of the median
+control shift and the largest individual control deviation. At least 80%
+of pairs must agree. A confirmed regression on another listed metric vetoes
+the change. The independent reference ratio is reported separately.
+
+```sh
+uv run python scripts/pcc_optimization_trials.py audit "$FIRST/report.json"
+uv run python scripts/pcc_optimization_trials.py choose "$FIRST/report.json" "$SECOND/report.json"
+uv run python scripts/pcc_optimization_trials.py cold "$OUT/costs.json" \
+    "$OUT/stage1-host.json" "$OUT/chain-host.json"
+```
+
+`audit` recalculates the choice from the recorded attempts. The digest
+detects accidental changes. To measure again, repeat the original live
+command with a fresh directory and `--replay "$FIRST/report.json"`. Replay
+checks input and policy identity first and reports whether the new choice
+agrees. `choose` ranks comparable alternatives by improvement beyond control
+noise. Ties keep the baseline. A local win never changes production defaults.
+
+`cold` checks a complete M2 report with both handoff sets and two
+`perf_host_load.HostLoad.report()` files. For each stage record `before`
+and the entire guarded invocation (`stage1` or `chain`). Add the three
+`preflight` CPU percentages and `process_guard_sha256` of that stage's
+guard result. Unbound or busy measurements cannot meet the time target.
+Both images and all module inputs and outputs must match. The goal requires
+Stage2 ≤ Stage1 ≤ 500 seconds. A PIDX replay alone cannot establish this.
 
 ## Choosing a compiler measurement
 

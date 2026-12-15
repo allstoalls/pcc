@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""Run and recheck a predeclared experiment on trusted, prebuilt alternatives.
+
+Only the caller supplies executable inputs. A saved report contains data,
+never commands or paths to execute. Use the tree guard around live trials.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+from statistics import median
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from scripts import pcc_perf as perf, perf_host_load as host
+from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
+from scripts.pcc_optimization_opportunities import require
+
+SCHEMA = "pcc.optimization_trials.v1"
+ARMS = ("base", "trial", "control")
+# Primary metric first. Secondary metrics can veto a choice. Only QPS
+# increases are favourable. A reference never replaces the duplicate base.
+METRICS = {
+    "emit": ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes"),
+    "handler": ("qps", "cpu_us", "peak_rss_bytes", "latency_p99_ms"),
+    "processes": ("qps",),
+    "http": ("qps", "cpu_us", "p99_us_max", "rss_kb_at_end"),
+}
+
+
+def sha(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def _positive(value):
+    require(type(value) in (float, int) and math.isfinite(value) and value > 0, "invalid measurement")
+    return value
+
+
+def order(case, index):
+    names = ["base", "trial"] if index % 2 == 0 else ["trial", "base"]
+    names.insert(index % 3, "control")
+    if case != "emit":
+        names.insert((index + 2) % 4, "reference")
+    return names
+
+
+def _score(rows, metric):
+    base, trial, control = [[r[arm][metric] for r in rows] for arm in ARMS]
+    b, t, c = map(median, (base, trial, control))
+    delta = 100 * (t / b - 1)
+    # Match pcc_perf.apply_control, including the worst individual pair.
+    noise = max(abs(100 * (c / b - 1)), *(abs(100 * (z / x - 1)) for x, z in zip(base, control)))
+    sign = 1 if metric == "qps" else -1
+    wins = sum(sign * (y - x) > 0 for x, y in zip(base, trial))
+    losses = sum(sign * (y - x) < 0 for x, y in zip(base, trial))
+    verdict = "inconclusive"
+    if sign * delta > noise and wins >= .8 * len(rows):
+        verdict = "gain"
+    elif sign * delta < -noise and losses >= .8 * len(rows):
+        verdict = "loss"
+    return dict(base=b, trial=t, control=c, change_pct=delta, control_noise_pct=noise,
+                wins=wins, losses=losses, verdict=verdict)
+
+
+def _check_work(plan, arm, row):
+    case = plan["case"]
+    for key in (("qps",) if arm == "reference" else METRICS[case]):
+        _positive(row[key])
+    if case in ("handler", "processes"):
+        require(row["requests"] == plan["rounds"] * 100, "handler work differs")
+    elif case == "http":
+        # One receipt per load generator. Check counts even on a busy run.
+        clients = row["clients"]
+        require(len(clients) == 4 and sum(c[0] for c in clients) == row["requests"]
+                and all(n == checked and n > 0 and errors == 0
+                        and plan["rounds"] * .95 < us / 1e6 < plan["rounds"] + 1
+                        for n, us, checked, errors, p50, p99 in clients)
+                and math.isclose(row["qps"], row["requests"] / _positive(row["wall_s"])),
+                "HTTP work or response differs")
+    else:
+        require(row["objects"] == plan["objects"], "emitted object set differs")
+
+
+def evaluate(plan, attempts):
+    """Derive eligibility and selection again. No stored verdict is trusted."""
+    case = plan["case"]
+    pairs = plan["pairs"]
+    require(case in METRICS and type(pairs) is int and pairs >= 5, "need at least five pairs")
+    require(plan["metrics"] == list(METRICS[case]), "objective changed")
+    require(type(plan["rounds"]) is int and plan["rounds"] > 0, "invalid work size")
+    accepted = []
+    for item in attempts:
+        index = len(accepted)
+        expected = order(case, index)
+        require(index < pairs and item["pair"] == index, "unexpected pair")
+        rows = item["rows"]
+        require(item["order"] == expected[:len(rows)] and set(item["order"]) == set(rows),
+                "missing, duplicate or out-of-order arm")
+        for arm, row in rows.items():
+            _check_work(plan, arm, row)
+        pre = item["preflight"]
+        require(len(pre) == 3 and all(type(v) in (int, float) and 0 <= v < 15 for v in pre),
+                "missing quiet preflight")
+        samples = item["load"]
+        require(len(samples) == len(rows) and samples, "missing CPU observation")
+        busy = False
+        for arm, sample in zip(item["order"], samples):
+            require(not busy and sample["case"] == arm, "invalid CPU window order")
+            cpu = sample["background_percent"]
+            if cpu is not None:
+                require(type(cpu) in (int, float) and 0 <= cpu <= 100, "invalid background CPU")
+            busy = cpu is None or cpu > 20
+        if not busy:
+            require(item["order"] == expected, "incomplete pair")
+            accepted.append(rows)
+    require(len(accepted) == pairs, "insufficient clean pairs")
+    metrics = {key: _score(accepted, key) for key in METRICS[case]}
+    losses = [key for key, value in metrics.items() if value["verdict"] == "loss"]
+    winner = metrics[METRICS[case][0]]["verdict"] == "gain" and not losses
+    result = dict(selected="trial" if winner else "base", regressions=losses, metrics=metrics,
+                  pairs=pairs, excluded=len(attempts) - pairs)
+    if case != "emit":
+        ratios = [row["trial"]["qps"] / row["reference"]["qps"] for row in accepted]
+        result["reference"] = dict(qps=median(row["reference"]["qps"] for row in accepted),
+                                   median_ratio=median(ratios), wins=sum(r > 1 for r in ratios))
+    return result
+
+
+def audit(report):
+    require(report["schema"] == SCHEMA, "unknown trial schema")
+    plan, attempts = report["plan"], report["attempts"]
+    require(report["evidence_sha256"] == digest([plan, attempts]), "trial evidence changed")
+    checked = evaluate(plan, attempts)
+    require(canonical(report["result"]) == canonical(checked), "selection differs")
+    return checked
+
+
+def choose(reports):
+    """Rank alternatives to one frozen base. Ties keep the base."""
+    require(len(reports) >= 2, "need at least two alternatives")
+    reference = None
+    choices = {}
+    seen = set()
+    for report in reports:
+        result = audit(report)
+        plan = report["plan"]
+        factor = plan["factor"]
+        trial = digest(plan["arms"]["trial"])
+        require(factor not in choices and trial not in seen, "duplicate alternative")
+        seen.add(trial)
+        # Only trial identity, hypothesis and changed source paths can vary.
+        shared = {k: v for k, v in plan.items() if k not in ("factor", "arms", "changed_files")}
+        shared["arms"] = {k: v for k, v in plan["arms"].items() if k != "trial"}
+        if reference is None:
+            reference = canonical(shared)
+        require(reference == canonical(shared), "incompatible workload, policy or baseline")
+        primary = plan["metrics"][0]
+        stats = result["metrics"][primary]
+        change = stats["change_pct"] * (1 if primary == "qps" else -1)
+        margin = change - stats["control_noise_pct"] if result["selected"] == "trial" else None
+        choices[factor] = dict(margin_pct=margin, evidence=report["evidence_sha256"], trial=trial)
+    eligible = sorted((v["margin_pct"], k) for k, v in choices.items() if v["margin_pct"] is not None)
+    unique = eligible and (len(eligible) == 1 or eligible[-1][0] > eligible[-2][0])
+    return dict(selected_factor=eligible[-1][1] if unique else None, alternatives=choices)
+
+
+def _quiet(deadline):
+    streak = []
+    while len(streak) < 3:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("no quiet window before deadline")
+        before = host.sample()
+        time.sleep(1)
+        v = host.window(before, host.sample(), os.cpu_count())["background_percent"]
+        require(v is not None, "background CPU unavailable")
+        streak = streak + [v] if v < 15 else []
+    return streak
+
+
+def _save(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n")
+    tmp.replace(path)
+
+
+def run(args, identity, measure, *, on_accepted=None):
+    """Execute one factor with an immutable schedule and a separately supplied runner."""
+    require(args.pairs >= 5 and args.rounds > 0 and args.timeout > 0 and args.factor.strip(),
+            "need a named factor, positive work and time, and at least five pairs")
+    inputs = identity()
+    plan = dict(case=args.case, factor=args.factor, pairs=args.pairs, rounds=args.rounds,
+                workers=args.workers, metrics=list(METRICS[args.case]), python=sys.version,
+                platform=platform.platform(), cpus=os.cpu_count(),
+                driver=[sha(__file__), sha(perf.__file__), sha(host.__file__)], **inputs)
+    prior = None
+    if args.replay:
+        previous = json.loads(args.replay.read_bytes())
+        prior = audit(previous)
+        require(canonical(plan) == canonical(previous["plan"]), "replay input or policy differs")
+    out = args.output
+    out.mkdir(parents=True, exist_ok=False)
+    _save(out / "plan.json", plan)
+    deadline = time.monotonic() + args.timeout
+    attempts = []
+    # The first complete emit round primes file-system caches. Handlers and
+    # servers do their own protocol-specific warmup inside each invocation.
+    index = -1 if args.case == "emit" else 0
+    number = 0
+    while index < args.pairs:
+        pre = _quiet(deadline)
+        with try_exclusive_file_lock(performance_lock_path(ROOT)) as held:
+            if not held:
+                continue
+            warmup = index < 0
+            path = out / f"attempt-{number:04d}"
+            number += 1
+            path.mkdir()
+            item = dict(pair=index, order=[], preflight=pre, rows={}, load=[])
+            for arm in order(args.case, index):
+                row, sample = measure(arm, path / arm)
+                _check_work(plan, arm, row)
+                item["order"].append(arm)
+                item["rows"][arm] = row
+                item["load"].append(dict(sample, case=arm))
+                value = sample["background_percent"]
+                if value is None or value > 20:
+                    break
+            else:
+                if not warmup and on_accepted is not None:
+                    on_accepted(path, item)
+                index += 1
+        if not warmup:
+            attempts.append(item)
+        _save(path / "sample.json", item)
+    require(identity() == inputs, "inputs changed during experiment")
+    result = evaluate(plan, attempts)
+    report = dict(schema=SCHEMA, plan=plan, attempts=attempts, result=result,
+                  evidence_sha256=digest([plan, attempts]))
+    if prior is not None:
+        report["replay"] = dict(previous_sha256=previous["evidence_sha256"],
+                                same_selection=result["selected"] == prior["selected"])
+    _save(out / "report.json", report)
+    return report
+
+
+def common(parser):
+    for arm in ARMS:
+        parser.add_argument("--" + arm, required=True)
+    parser.add_argument("--factor", required=True, help="one hypothesis to test")
+    parser.add_argument("--pairs", type=int, default=5)
+    parser.add_argument("--timeout", type=int, default=1800, help="admission deadline in seconds")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--replay", type=Path, help="repeat a verified report with fresh observations")
+
+
+def _paths(args):
+    return {arm: Path(getattr(args, arm)).resolve(strict=True) for arm in ARMS}
+
+
+def _handler(args):
+    names = [getattr(args, arm) for arm in ARMS]
+    require(all(name and name not in (".", "..") and Path(name).name == name for name in names),
+            "expected sealed arm names")
+    binaries = {arm: perf.binary_of(name) for arm, name in zip(ARMS, names)}
+    require(len({(p.stat().st_dev, p.stat().st_ino) for p in binaries.values()}) == 3,
+            "need three separate arms")
+
+    def identity():
+        programs = {}
+        code = {}
+        builds = {}
+        for arm, binary in binaries.items():
+            root = binary.parent
+            source = json.loads((root / "source.json").read_bytes())
+            build = json.loads((root / "build.json").read_bytes())
+            smoke = [(r["program"], r["argv"]) for r in build["runs"]]
+            expected = [(program, argv[1:]) for program in perf.PROGRAMS
+                        for argv, _ in perf.smoke_cases(program, binary, ROOT / "benchmarks/handler")]
+            require(build["complete"] is True and smoke == expected and not source.get("reference_runtime")
+                    and not build.get("reference_runtime") and build["revision"] == source["revision"]
+                    and build["runs"] and all(r["gc"] == 0 and r["code"] == 0 for r in build["runs"])
+                    and sha(binary) == build["programs"]["native_stats"]["sha256"],
+                    "incomplete, reference or modified arm")
+            code[arm] = {k: v for k, v in source["files"].items() if k.startswith("pcc/")}
+            programs[arm] = {str(p.relative_to(root / "programs")): sha(p)
+                             for p in (root / "programs").rglob("*.py")}
+            builds[arm] = dict(source=sha(root / "source.json"), build=sha(root / "build.json"),
+                               revision=source["revision"], runtime=build["runtime_sha256"],
+                               binary=sha(binary))
+        require(programs["base"] == programs["trial"] == programs["control"]
+                and programs["base"]["asyncio_stats.py"] == sha(perf.ASYNCIO_PROGRAM),
+                "handler or reference inputs differ")
+        require(code["base"] == code["control"] != code["trial"], "expected unchanged control and changed trial")
+        changes = sorted(k for k in code["base"].keys() | code["trial"].keys()
+                         if code["base"].get(k) != code["trial"].get(k))
+        return dict(arms=builds, changed_files=changes, workload=digest(programs["base"]),
+                    reference=sha(sys.executable), concurrency=100, gc=0)
+
+    def measure(arm, path):
+        before = host.sample()
+        if arm == "reference":
+            row = perf.asyncio_run(args.workers, args.rounds)
+        elif args.case == "handler":
+            row = perf.run_once(binaries[arm], 0, args.workers, args.rounds, latency_receipts=True)
+        else:
+            row = perf.native_process_run(binaries[arm], args.workers, args.rounds)
+        return row, host.window(before, host.sample(), os.cpu_count())
+
+    return run(args, identity, measure)
+
+
+def _emit(args):
+    compilers = _paths(args)
+    rank = ROOT / "scripts/pcc_emit_rank.py"
+    require(len({(p.stat().st_dev, p.stat().st_ino) for p in compilers.values()}) == 3,
+            "need independently supplied compilers")
+
+    def identity():
+        arms = {arm: sha(path) for arm, path in compilers.items()}
+        require(arms["base"] == arms["control"] != arms["trial"], "compiler control differs")
+        source = json.loads(args.inputs.read_bytes())
+        require(source["schema"] == "pcc.stage2-object-inputs.v1", "wrong PIDX manifest")
+        objects = {}
+        targets = set()
+        for item in source["items"]:
+            key = str(item["index"])
+            path = args.inputs.parent / item["path"]
+            target = item["target"]
+            require(key not in objects and target and sha(path) == item["sha256"]
+                    and path.stat().st_size == item["size_bytes"], "invalid PIDX input")
+            objects[key] = item["expected_artifact_sha256"]
+            require(len(objects[key]) == 64 and len(bytes.fromhex(objects[key])) == 32, "need expected PCO")
+            targets.add(target)
+        require(len(targets) == 1, "need a single target")
+        return dict(arms=arms, inputs=sha(args.inputs), rank=sha(rank), target=targets.pop(), objects=objects)
+
+    def measure(arm, path):
+        before = host.sample()
+        subprocess.run([sys.executable, str(rank), "--compiler", str(compilers[arm]),
+                        "--input-manifest", str(args.inputs), "--output-dir", str(path),
+                        "--input-format", "indexed-pco", "--lane", "all", "--jobs", str(args.workers),
+                        "--timeout", "90", "--no-performance-lock"],
+                       check=True, timeout=300, env=dict(os.environ, PCC_SOURCE_ROOT=str(ROOT),
+                       PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(path.parent / (arm + "-cache"))))
+        sample = host.window(before, host.sample(), os.cpu_count())
+        row = json.loads((path / "manifest.json").read_bytes())
+        items = row["items"]
+        objects = {str(it["index"]): it["artifact_sha256"] for it in items}
+        require(row["status"] == "COMPLETE" and row["compiler_sha256"] == sha(compilers[arm])
+                and row["input_manifest_sha256"] == sha(args.inputs) and row["gc_backend"] == 0
+                and len(objects) == len(items) == row["completed_count"] == row["selected_count"]
+                and all(it["artifact_kind"] == "PCO" for it in items), "invalid emit receipt")
+        metrics = {key: (max if key == "max_rss_bytes" else sum)(
+            _positive(item["metrics"][key]) for item in items) for key in METRICS["emit"][1:]}
+        return dict(objects=objects, receipt=sha(path / "manifest.json"),
+                    elapsed_s=row["elapsed_s"], **metrics), sample
+
+    def keep_manifests(path, item):
+        # Expose just the clean triples to pcc_optimization_calibration.
+        # Keep the complete worker outputs in their attempt directories.
+        for ordinal, arm in enumerate(item["order"], start=3 * item["pair"]):
+            folder = args.output / "runs" / f"{ordinal:03d}-{arm}"
+            folder.mkdir(parents=True)
+            dest = folder / "manifest.json"
+            dest.write_bytes((path / arm / "manifest.json").read_bytes())
+            require(sha(dest) == item["rows"][arm]["receipt"], "worker receipt changed")
+
+    return run(args, identity, measure, on_accepted=keep_manifests)
+
+
+def cold_gate(report, loads):
+    """Evaluate the full stage target independently of any fixed-input trial."""
+    require(report["schema"] == "pcc.optimization_opportunities.v1", "need M2 stage costs")
+    first, second = report["stages"]
+    a, b = first["identity"], second["identity"]
+    comparison = report["comparison"]
+    require([first["stage"], second["stage"]] == [1, 2] and a["backend"] == "self"
+            and all(a[k] and a[k] == b[k] for k in ("target", "backend", "python_ir_passes",
+                    "runtime_sha256", "image_sha256", "source", "multi_files"))
+            and comparison["images_match"] is True and not comparison["missing_identity"]
+            and a["multi_frontend_action_cache_hits"] == b["multi_frontend_action_cache_hits"] == 0
+            and first["fallback_records"] in (None, 0) and second["fallback_records"] == 0
+            and comparison["matching_artifacts"] == {"pidx_sha256": a["multi_files"],
+                                                     "pco_sha256": a["multi_files"]},
+            "incomplete, warm or inconsistent cold pair")
+    eligible = True
+    for label, stage, load in zip(("stage1", "chain"), (first, second), loads, strict=True):
+        before, timed = load["windows"]
+        require(before["case"] == "before" and timed["case"] == label, "wrong stage load")
+        preflight = load.get("preflight", [])
+        guard = stage["evidence_sha256"].get("process_guard")
+        eligible &= (isinstance(guard, str) and len(guard) == 64 and guard == load.get("process_guard_sha256")
+                     and len(preflight) == 3 and all(type(v) in (float, int) and 0 <= v < 15 for v in preflight)
+                     and timed["seconds"] * 1000 >= stage["wall_ms"]
+                     and load["status"] == "ok" and before["background_percent"] is not None
+                     and 0 <= before["background_percent"] < 15 and timed["background_percent"] is not None
+                     and 0 <= timed["background_percent"] <= 20)
+    one, two = [_positive(row["wall_ms"]) for row in (first, second)]
+    return dict(stage1_ms=one, stage2_ms=two, stage2_minus_stage1_ms=two - one,
+                source=a["source"], image=a["image_sha256"], modules=a["multi_files"],
+                different_settings=comparison["different_settings"], eligible=eligible,
+                target_met=eligible and two <= one <= 500000, evidence_sha256=digest([report, loads]))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="case", required=True)
+    for case in ("handler", "processes"):
+        child = sub.add_parser(case, help="sealed pcc_perf arms against CPython asyncio")
+        common(child)
+        child.add_argument("--workers", type=int, choices=(1, 4) if case == "handler" else (4,), required=True)
+        child.add_argument("--rounds", type=int, default=1500)
+    emit = sub.add_parser("emit", help="compare compilers on fixed PIDX inputs")
+    common(emit)
+    emit.add_argument("--inputs", required=True, type=Path)
+    emit.add_argument("--workers", type=int, default=6)
+    emit.set_defaults(rounds=1)
+    cold = sub.add_parser("cold", help="check the whole-stage goal separately")
+    cold.add_argument("costs", type=Path)
+    cold.add_argument("load", nargs=2, type=Path, help="Stage1 and Stage2 CPU records")
+    sub.add_parser("audit", help="offline replay of selection only").add_argument("report", type=Path)
+    sub.add_parser("choose", help="rank comparable alternatives").add_argument("reports", nargs="+", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.case == "audit":
+            result = audit(json.loads(args.report.read_bytes()))
+        elif args.case == "choose":
+            result = choose([json.loads(p.read_bytes()) for p in args.reports])
+        elif args.case == "cold":
+            result = cold_gate(json.loads(args.costs.read_bytes()), [json.loads(p.read_bytes()) for p in args.load])
+        else:
+            require(args.workers > 0, "need positive worker count")
+            report = _emit(args) if args.case == "emit" else _handler(args)
+            result = {k: report[k] for k in ("result", "replay") if k in report}
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (ValueError, KeyError, TypeError, OSError, OverflowError, subprocess.SubprocessError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

@@ -320,6 +320,11 @@ entire series. Keep the files and rerun when the machine is quieter.
 Compare the paired ratios and wins in `comparisons` across both runs.
 Absolute requests per second depend on the machine.
 
+For a source change, use the [controlled trials](docs/development-tools.md#compare-and-replay-performance-trials)
+to compare a candidate, two independently built copies of the baseline
+and asyncio. The driver waits for low background CPU, checks every arm
+and saves enough data to repeat the experiment or audit the choice offline.
+
 ## Packages
 
 pcc installs packages into its own environment. Check which one is selected:

@@ -1,0 +1,241 @@
+"""Decision replay must never turn incomplete or different work into a win."""
+import argparse
+import contextlib
+from copy import deepcopy
+import json
+
+import pytest
+
+from scripts import pcc_optimization_trials as trials
+
+
+def make_run(tmp_path, monkeypatch, *, mode="handler", busy=False, name="first", replay=None):
+    args = argparse.Namespace(case=mode, workers=4, pairs=5, rounds=10, factor="reuse slots",
+                              output=tmp_path / name, replay=replay, timeout=30)
+    monkeypatch.setattr(trials, "_quiet", lambda deadline: [9.0, 10.0, 14.9])
+    monkeypatch.setattr(trials, "try_exclusive_file_lock", lambda path: contextlib.nullcontext(True))
+    calls = []
+
+    def measure(arm, path):
+        calls.append(arm)
+        rate = {"trial": 120, "base": 100, "control": 101, "reference": 114}[arm]
+        if mode == "http":
+            row = dict(qps=rate * 2, wall_s=10, requests=rate * 20,
+                       clients=[[rate * 5, 10**7, rate * 5, 0, 2, 4] for _ in range(4)],
+                       cpu_us=20, p99_us_max=4, rss_kb_at_end=100)
+        elif mode == "emit":
+            row = dict(objects={"0": "a" * 64}, elapsed_s=100 / rate, cpu_s=2,
+                       instructions=1200, max_rss_bytes=1000)
+        else:
+            row = dict(qps=rate, requests=1000, cpu_us=5, peak_rss_bytes=100, latency_p99_ms=1)
+        return row, {"background_percent": 21 if busy and len(calls) == (5 if mode == "emit" else 2) else 5}
+
+    inputs = dict(arms=dict(base="old", trial="new", control="duplicate"))
+    if mode == "emit":
+        inputs["objects"] = {"0": "a" * 64}
+    return trials.run(args, lambda: inputs, measure), calls
+
+
+@pytest.mark.parametrize("case", ["handler", "processes", "http", "emit"])
+def test_live_replay_remeasures_and_offline_audit_recomputes_selection(tmp_path, monkeypatch, case):
+    original, calls = make_run(tmp_path, monkeypatch, mode=case, busy=True)
+    path = tmp_path / "first/report.json"
+    result = trials.audit(json.loads(path.read_bytes()))
+    skip = 3 if case == "emit" else 0
+    assert calls[skip:skip + 2] == calls[skip + 2:skip + 4]
+    assert result["selected"] == "trial" and result["excluded"] == 1 and result["pairs"] == 5
+    if case != "emit":
+        assert result["reference"]["wins"] == 5
+    repeated, second = make_run(tmp_path, monkeypatch, mode=case, name="repeat", replay=path)
+    assert second[skip:] == calls[skip + 2:] and repeated["replay"]["same_selection"]
+    assert original["evidence_sha256"] != repeated["evidence_sha256"]
+    original["result"]["selected"] = "base"
+    with pytest.raises(ValueError, match="selection"):
+        trials.audit(original)
+
+
+@pytest.mark.parametrize("error", ["work", "order", "preflight", "sample", "nan", "too_few", "policy"])
+def test_reject_invalid_series_even_with_new_digest(tmp_path, monkeypatch, error):
+    data, _ = make_run(tmp_path, monkeypatch)
+    item = data["attempts"][0]
+    if error == "work":
+        item["rows"]["trial"]["requests"] -= 1
+    if error == "order":
+        item["order"].reverse()
+    if error == "preflight":
+        item["preflight"][0] = 15
+    if error == "sample":
+        item["load"].pop()
+    if error == "nan":
+        item["rows"]["control"]["qps"] = float("nan")
+    if error == "too_few":
+        data["attempts"].pop()
+    if error == "policy":
+        data["plan"]["metrics"].reverse()
+    with pytest.raises(ValueError):
+        trials.evaluate(data["plan"], data["attempts"])
+
+
+def test_unknown_load_excludes_whole_pair_and_stops_at_missing_sample(tmp_path, monkeypatch):
+    data, _ = make_run(tmp_path, monkeypatch, busy=True)
+    initial = data["attempts"][0]
+    initial["load"][-1]["background_percent"] = None
+    initial["rows"]["base"]["qps"] = 1e9
+    assert trials.evaluate(data["plan"], data["attempts"]) == data["result"]
+    with pytest.raises(ValueError, match="evidence"):
+        trials.audit(data)
+
+
+def test_noise_pair_direction_and_regression_veto(tmp_path, monkeypatch):
+    report, _ = make_run(tmp_path, monkeypatch)
+    plan, attempts = report["plan"], report["attempts"]
+    attempts[-1]["rows"]["control"]["qps"] = 130
+    assert trials.evaluate(plan, attempts)["selected"] == "base"
+    attempts[-1]["rows"]["control"]["qps"] = 100
+    for item in attempts[:2]:
+        item["rows"]["trial"]["qps"] = 90
+    assert trials.evaluate(plan, attempts)["selected"] == "base"
+    for item in attempts:
+        item["rows"]["trial"].update(qps=150, peak_rss_bytes=160)
+    result = trials.evaluate(plan, attempts)
+    assert result["selected"] == "base" and result["regressions"] == ["peak_rss_bytes"]
+
+
+@pytest.mark.parametrize("case", ["http", "emit"])
+def test_bad_output_stops_even_when_load_high(tmp_path, monkeypatch, case):
+    report, _ = make_run(tmp_path, monkeypatch, mode=case, busy=True)
+    row = report["attempts"][0]["rows"]["base"]
+    if case == "emit":
+        row["objects"]["0"] = "b" * 64
+    else:
+        row["clients"][0][3] = 1
+    with pytest.raises(ValueError, match="differs"):
+        trials.evaluate(report["plan"], report["attempts"])
+
+
+def test_plan_cannot_choose_executable_or_change_work_on_replay(tmp_path, monkeypatch):
+    make_run(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="input or policy"):
+        make_run(tmp_path, monkeypatch, mode="processes", name="other", replay=tmp_path / "first/report.json")
+    assert not (tmp_path / "other").exists()
+
+
+def test_choose_respects_workload_boundaries_ties_and_unchanged_control(tmp_path, monkeypatch):
+    data, _ = make_run(tmp_path, monkeypatch)
+    other = deepcopy(data)
+    with pytest.raises(ValueError, match="duplicate"):
+        trials.choose([data, other])
+
+    def decide():
+        other["result"] = trials.evaluate(other["plan"], other["attempts"])
+        other["evidence_sha256"] = trials.digest([other["plan"], other["attempts"]])
+        return trials.choose([data, other])["selected_factor"]
+
+    other["plan"]["arms"]["trial"] = "second"
+    other["plan"]["factor"] = "alternate"
+    assert decide() is None
+    for item in other["attempts"]:
+        item["rows"]["trial"]["qps"] += 5
+    assert decide() == "alternate"
+    other["plan"]["workers"] = 1
+    with pytest.raises(ValueError, match="incompatible"):
+        decide()
+    other["plan"]["workers"] = 4
+    other["plan"]["arms"]["control"] = "third"
+    with pytest.raises(ValueError, match="incompatible"):
+        decide()
+
+
+def test_cold_gate_requires_correctness_load_and_both_budgets():
+    identity = dict(backend="self", target="arm64-apple-darwin", python_ir_passes="default",
+                    runtime_sha256="a" * 64, image_sha256="b" * 64, source="c" * 40,
+                    multi_files=2, multi_frontend_action_cache_hits=0)
+    costs = dict(schema="pcc.optimization_opportunities.v1",
+                 stages=[dict(stage=i, identity=dict(identity), fallback_records=0, wall_ms=500000,
+                              evidence_sha256=dict(process_guard=str(i) * 64))
+                         for i in [1, 2]],
+                 comparison=dict(images_match=True, missing_identity=[], different_settings=[],
+                                 matching_artifacts=dict(pidx_sha256=2, pco_sha256=2)))
+    loads = [dict(status="ok", preflight=[9, 10, 11], process_guard_sha256=str(i) * 64,
+                  windows=[dict(case="before", background_percent=10),
+                           dict(case=k, seconds=501, background_percent=20)])
+             for i, k in enumerate(("stage1", "chain"), start=1)]
+    assert trials.cold_gate(costs, loads)["target_met"]
+    costs["stages"][0]["wall_ms"] = 490000
+    assert not trials.cold_gate(costs, loads)["target_met"]
+    costs["stages"][0]["wall_ms"] = 501000
+    assert not trials.cold_gate(costs, loads)["target_met"]
+    costs["stages"][0]["wall_ms"] = 500000
+    loads[1]["windows"][1]["background_percent"] = 21
+    assert not trials.cold_gate(costs, loads)["eligible"]
+    loads[1]["windows"][1]["background_percent"] = 10
+    loads[1]["process_guard_sha256"] = loads[0]["process_guard_sha256"]
+    assert not trials.cold_gate(costs, loads)["eligible"]
+    costs["comparison"]["matching_artifacts"]["pco_sha256"] = 1
+    with pytest.raises(ValueError, match="inconsistent"):
+        trials.cold_gate(costs, loads)
+
+
+def test_emit_preflights_inputs_and_exports_only_clean_triples(tmp_path, monkeypatch):
+    source = tmp_path / "unit.pidx"
+    source.write_bytes(b"PCCIDXMOD1\n")
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text(json.dumps(dict(
+        schema="pcc.stage2-object-inputs.v1", items=[dict(index=0, path=source.name, module_name="unit",
+        target="arm64-apple-darwin", size_bytes=source.stat().st_size, sha256=trials.sha(source),
+        expected_artifact_sha256="a" * 64)])))
+    binaries = {arm: tmp_path / arm for arm in trials.ARMS}
+    for arm, path in binaries.items():
+        path.write_text("compiler" if arm != "trial" else "changed")
+    args = argparse.Namespace(case="emit", workers=1, pairs=5, rounds=1, factor="emit",
+                              output=tmp_path / "emit", inputs=inputs, replay=None, timeout=30, **binaries)
+    monkeypatch.setattr(trials, "_quiet", lambda deadline: [11, 11, 11])
+    monkeypatch.setattr(trials, "try_exclusive_file_lock", lambda path: contextlib.nullcontext(True))
+    windows = iter([10, 10, 10, 21] + [10] * 15)
+    monkeypatch.setattr(trials.host, "window", lambda *args: dict(background_percent=next(windows)))
+
+    def emit(cmd, **kwargs):
+        assert "--no-performance-lock" in cmd
+        path = type(tmp_path)(cmd[cmd.index("--output-dir") + 1])
+        path.mkdir()
+        item = dict(index=0, artifact_sha256="a" * 64, artifact_kind="PCO",
+                    metrics=dict(cpu_s=1, instructions=1, max_rss_bytes=1))
+        receipt = dict(status="COMPLETE", items=[item], gc_backend=0, completed_count=1, selected_count=1,
+                       elapsed_s=1, compiler_sha256=trials.sha(binaries[path.name]),
+                       input_manifest_sha256=trials.sha(inputs), attempt=path.parent.name)
+        (path / "manifest.json").write_text(json.dumps(receipt))
+
+    monkeypatch.setattr(trials.subprocess, "run", emit)
+    monkeypatch.setattr(trials.platform, "platform", lambda: "test")
+    report = trials._emit(args)
+    assert trials.audit(report)["excluded"] == 1
+    runs = sorted((args.output / "runs").glob("*/manifest.json"))
+    assert len(runs) == 15 and json.loads(runs[0].read_bytes())["attempt"] == "attempt-0002"
+    source.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="invalid PIDX"):
+        trials._emit(args)
+
+
+def test_handler_rejects_modified_control_before_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(trials.perf, "HOME", tmp_path)
+    monkeypatch.setattr(trials.perf, "smoke_cases", lambda program, binary, work: [([str(binary)], {})])
+    for arm in trials.ARMS:
+        root = trials.perf.arm_dir(arm)
+        programs = root / "programs"
+        programs.mkdir(parents=True)
+        (programs / "asyncio_stats.py").write_bytes(trials.perf.ASYNCIO_PROGRAM.read_bytes())
+        binary = root / "native_stats"
+        binary.write_text(arm)
+        source = dict(revision="base", files={"pcc/file.py": arm})
+        build = dict(complete=True, revision="base", runtime_sha256="a" * 64,
+                     runs=[dict(gc=0, code=0, program=p, argv=[]) for p in trials.perf.PROGRAMS],
+                     programs={"native_stats": {"sha256": trials.sha(binary)}})
+        (root / "source.json").write_text(json.dumps(source))
+        (root / "build.json").write_text(json.dumps(build))
+    args = argparse.Namespace(base="base", trial="trial", control="control", pairs=5,
+                              timeout=5, rounds=1, factor="test")
+    with pytest.raises(ValueError, match="unchanged control"):
+        trials._handler(args)
+    binary.write_text("substitution")
+    with pytest.raises(ValueError, match="modified arm"):
+        trials._handler(args)
