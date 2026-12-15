@@ -1,0 +1,171 @@
+"""Join retained one-module chained worker receipts to native PIDX and PCO artifacts."""
+
+import hashlib
+from pathlib import Path
+import re
+
+
+def _check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def _object_sizes(data):
+    """Read section spans only. This does not validate relocation semantics."""
+    from pcc.backend import native_object as wire
+
+    reader = wire._SpanReader(data)
+    try:
+        magic, sections, symbols = reader.unpack(wire._HEADER)
+        _check(magic == wire.MAGIC, "bad PCO framing")
+        for _ in range(symbols):
+            reader.name("symbol")
+            reader.skip(wire._SYMBOL.size)
+        text = relocations = stackmaps = 0
+        for _ in range(sections):
+            key = reader.name("segment"), reader.name("section")
+            _, _, _, size, rows, regions = reader.unpack(wire._SECTION)
+            reader.skip(size + rows * wire._RELOCATION.size + regions * wire._DATA_IN_CODE.size)
+            if key == ("__TEXT", "__text"):
+                text += size
+            if key == ("__DATA", "__pcc_stackmaps"):
+                stackmaps += size
+            relocations += rows
+        _check(reader.at_end, "trailing PCO bytes")
+    except wire.NativeObjectError as exc:
+        raise ValueError(str(exc)) from exc
+    return dict(text_bytes=text, stackmap_bytes=stackmaps, relocations=relocations)
+
+
+def _file(root, name):
+    path = root / name
+    _check(path.resolve().is_relative_to(root) and path.is_file(), f"missing or external artifact {name}")
+    return path
+
+
+def _digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _events(lines, admission, count):
+    # run_frontend_pco_commands concatenates N frontends and their N
+    # dependents in exactly the same order. Require its own trace too.
+    pending = {}
+    finished = {}
+    events = []
+    for line in lines:
+        match = admission.match(line)
+        if not match or match[4] == "export" or match[5] != "0":
+            continue
+        action, task, pid, phase, _, stamp = match.groups()
+        if phase not in ("codegen", "indexed-frontend", "indexed-backend", "unknown"):
+            continue
+        events.append((action, task, pid))
+        task = int(task)
+        if task < count:
+            mapping = re.search(r" indices=\[(\d+)\] modules=\['([^']+)'\] module_count=1 ", line)
+            _check(phase in ("codegen", "indexed-frontend") and mapping, "expected one frontend module")
+        else:
+            mapping = re.search(r" input_count=1 inputs=\[(\d+)\] ", line)
+            _check(phase in ("indexed-backend", "unknown") and mapping, "missing backend input length")
+        key = (pid, phase, mapping.groups())
+        if action in ("start", "calibrate"):
+            _check(task not in pending and task not in finished, "reused chained task")
+            pending[task] = key, float(stamp)
+        else:
+            _check(action == "retire" and task in pending, "incomplete chained task")
+            start_key, start = pending.pop(task)
+            _check(key == start_key, "changed chained worker identity")
+            finished[task] = (mapping.groups(), start, float(stamp))
+    _check(not pending and finished.keys() == set(range(2 * count)), "incomplete chained inventory")
+    return events, finished
+
+
+def join_chain(root, output, coordinator, lines, admission, modules, hashes):
+    """Read only files beneath the explicitly supplied compiler output directory."""
+    root = Path(root).resolve()
+    _check(coordinator and modules and all("backend_route" in m for m in modules.values()),
+           "expected anchored deferred backend timings")
+    stem = Path(output).name
+    state = f"{stem}.pcc-codegen-plan.state.{coordinator}"
+    folder = f"{stem}.pcc-pco.{coordinator}"
+    count = len(modules)
+    plan = _file(root, f"{stem}.pcc-codegen-plan").read_bytes()
+    hashes["codegen_plan"] = hashlib.sha256(plan).hexdigest()
+    header = plan.decode().splitlines()
+    _check(len(header) >= 8 and header[:3] == [
+        "pcc.frontend-codegen-plan.v2", str(Path(output).with_name("pcc1")), output,
+    ] and header[5:8] == [
+        output + ".pcc-codegen-plan.internal-inputs", f"{output}.pcc-pco.{coordinator}", str(count),
+    ], "codegen plan and stage disagree")
+    hashes["worker_compiler"] = _digest(_file(root, "pcc1"))
+    hashes["compiled_image"] = _digest(_file(root, stem))
+    events, tasks = _events(lines, admission, count)
+    manifest = _file(root, f"{stem}.pcc-codegen-plan.internal-inputs").read_bytes()
+    hashes["link_input_manifest"] = hashlib.sha256(manifest).hexdigest()
+    ordered = [f"PCO\t{output}.pcc-pco.{coordinator}/module_{i}.direct.pco" for i in range(count)]
+    _check(manifest.decode().splitlines() == ["pcc.macho-internal-inputs.v1", str(count), *ordered],
+           "link input order or object set mismatch")
+    trace = _file(root, f"{state}/manifests/worker_0.manifest.chained-admission.tsv").read_bytes()
+    hashes["chained_admission"] = hashlib.sha256(trace).hexdigest()
+    # A budget backoff describes the pool. It has no corresponding child.
+    recorded = [tuple(row.split("\t")[:3]) for row in trace.decode().splitlines()]
+    _check([event for event in recorded if event != ("backoff", "-1", "0")] == events,
+           "chained trace and stderr disagree")
+    cutoff = max(tasks[i][2] for i in range(count))
+    first = min(row[1] for row in tasks.values())
+    seen = set()
+    receipts = hashlib.sha256()
+    for i in range(count):
+        (index, name), start, end = tasks[i]
+        (size,), be_start, be_end = tasks[i + count]
+        _check(name in modules and name not in seen and str(modules[name]["index"]) == index
+               and int(index) < count,
+               "ambiguous chained module")
+        seen.add(name)
+        _check(be_start >= end, "emission started before frontend retired")
+        raw = _file(root, f"{state}/results/worker_{i}.tsv").read_bytes()
+        receipts.update(hashlib.sha256(raw).digest())
+        fields = raw.decode().rstrip("\n").split("\t")
+        item = f"module_{index}.direct"
+        _check(len(fields) == 12 and fields[:3] == ["OK", index, name]
+               and fields[10:] == ["PIDX", f"{output}.pcc-pco.{coordinator}/{item}.pidx"],
+               "worker result mismatch")
+        pidx = _file(root, f"{folder}/{item}.pidx")
+        _check(pidx.stat().st_size == int(size) > 0, "PIDX length mismatch")
+        digest = _digest(pidx)
+        data = _file(root, f"{folder}/{item}.pco").read_bytes()
+        row = modules[name]
+        row.update(frontend_task=i, backend_task=i + count,
+                   frontend_task_ms=round((end - start) * 1000),
+                   backend_task_ms=round((be_end - be_start) * 1000),
+                   backend_start_ms=round((be_start - first) * 1000),
+                   after_frontend_ms=round(max(0, be_end - max(be_start, cutoff)) * 1000),
+                   pidx_sha256=digest, pidx_bytes=int(size), pco_bytes=len(data),
+                   pco_sha256=hashlib.sha256(data).hexdigest(), **_object_sizes(data))
+    hashes["worker_result_digests"] = receipts.hexdigest()
+    return round((max(t[2] for t in tasks.values()) - cutoff) * 1000)
+
+
+def deferred_link(lines):
+    """native_deferred._codegen links once after all chained workers retire."""
+    link = []
+    for line in lines:
+        if line.startswith("pcc coarse phase scope=coordinator phase=artifact_link "):
+            link.append(dict(re.findall(r"(\w+)=(\S+)", line)))
+        elif link and line.startswith("pcc frontend admission "):
+            raise ValueError("deferred link overlaps admission")
+    if not link:
+        return None
+    _check([r["event"] for r in link] == ["begin", "complete"]
+           and all(r["clock_ok"] == "1" and r["parent"] == "none" for r in link),
+           "incomplete or mixed deferred link")
+    end = link[1]
+    _check(end["duration_ns"].isdecimal(), "invalid link duration")
+    result = {"wall_ms": round(int(end["duration_ns"]) / 1e6), "allocations": None}
+    if (end.get("gc_scope") == "process" and end.get("gc_available") == "1"
+            and end.get("gc_wide_delta_ok") == end.get("gc_event_delta_ok") == "1"):
+        _check(end["gc_allocations_delta"].isdecimal(), "invalid link allocation count")
+        result["allocations"] = int(end["gc_allocations_delta"])
+    return result

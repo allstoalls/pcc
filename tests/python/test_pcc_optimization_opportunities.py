@@ -235,3 +235,104 @@ def test_cli_json_with_external_cwd(pair, tmp_path):
     result = subprocess.run(cmd, check=True, cwd=tmp_path, text=True, capture_output=True, timeout=10)
     assert json.loads(result.stdout) == tool.analyze(*pair, target_seconds=7.5)
     assert str(tmp_path) not in result.stdout
+
+
+def chain_files(root, folder):
+    import struct
+
+    (root / "pcc2.pcc-codegen-plan").write_text(
+        "pcc.frontend-codegen-plan.v2\n/frozen/pcc1\n/frozen/pcc2\nrt\nprofile\n"
+        "/frozen/pcc2.pcc-codegen-plan.internal-inputs\n/frozen/pcc2.pcc-pco.99\n1\n")
+    manifest = json.loads((root / "manifest.json").read_text())
+    for row in manifest["stages"]:
+        (root / row["image"]).write_bytes(b"compiler")
+        row["sha256"] = hashlib.sha256(b"compiler").hexdigest()
+    write(root / "manifest.json", manifest)
+    path = folder / "profile/stage2.json"
+    change(path, total_ms=2000, phase_totals_ms={tool.EXPORT: 1000},
+           counters=dict(json.loads(path.read_text())["counters"], multi_frontend_codegen_deferred=1))
+    records_fe = "".join(records()).replace("index=7", "index=0").replace(
+        "indexed-native-sections", "indexed-sidecar")
+    be = records("module_0.direct.pidx")[-1].strip().replace(
+        "indexed-native-sections", "indexed-deferred-sidecar")
+    lines = [
+        "pcc pipeline phase pid=99 name=compile_python_total start_ms=8000 end_ms=10000\n",
+        records_fe, be + " backend_finalize_ns=25000000\n",
+        "pcc indexed deferred decode artifact=module_0.direct.pidx "
+        "target=aarch64-unknown-linux-gnu clock_ok=1 duration_ns=12300000\n",
+    ]
+    trace = ["backoff\t-1\t0\t1\t0\t0\t9.8\n"]
+    for action, task, pid, phase, stamp in [
+        ("start", 0, 8, "codegen", 10), ("retire", 0, 8, "codegen", 11),
+        ("start", 1, 9, "unknown", 12), ("retire", 1, 9, "unknown", 15),
+    ]:
+        trace.append(f"{action}\t{task}\t{pid}\t0\t0\t0\t{stamp}\n")
+        row = event(action, pid, phase, stamp).replace("task=1", f"task={task}")
+        if task == 0:
+            row = row.replace("indices=[] modules=[]", "indices=[0] modules=['example'] module_count=1")
+        lines.append(row.rstrip() + " inputs=[3] \n")
+    link = "pcc coarse phase scope=coordinator phase=artifact_link parent=none event="
+    lines += [link + "begin clock_ok=1\n", link + "complete clock_ok=1 duration_ns=2000000000 "
+              "gc_scope=process gc_available=1 gc_wide_delta_ok=1 gc_event_delta_ok=1 gc_allocations_delta=17\n"]
+    (folder / "stderr").write_text("".join(lines))
+    state = root / "pcc2.pcc-codegen-plan.state.99"
+    (state / "manifests").mkdir(parents=True)
+    (state / "results").mkdir()
+    (state / "manifests/worker_0.manifest.chained-admission.tsv").write_text("".join(trace))
+    stem = "pcc2.pcc-pco.99/module_0.direct"
+    (state / "results/worker_0.tsv").write_text(
+        "OK\t0\texample\t0\t0\t0\tmodule_0.ll\t0\t3\t100\tPIDX\t/frozen/" + stem + ".pidx\n")
+    (root / "pcc2.pcc-codegen-plan.internal-inputs").write_text(
+        "pcc.macho-internal-inputs.v1\n1\nPCO\t/frozen/" + stem + ".pco\n")
+    (root / stem).parent.mkdir()
+    (root / (stem + ".pidx")).write_bytes(b"abc")
+    (root / (stem + ".pco")).write_bytes(
+        struct.pack("<8sII", b"PCCNOBJ\x01", 1, 0) + struct.pack("<I6sI6s", 6, b"__TEXT", 6, b"__text")
+        + struct.pack("<IIQQII", 0, 2, 0, 4, 0, 0) + b"abcd")
+
+
+def test_complete_chain_binds_artifacts_without_sampling(pair, tmp_path):
+    chain_files(tmp_path, pair[1])
+    stage2 = tool.analyze(*pair, stage2_compiler_dir=tmp_path)["stages"][1]
+    module, = stage2["chained_emission"]["modules"]
+    assert module["frontend_task_ms"] == 1000 and module["backend_task_ms"] == 3000
+    assert module["after_frontend_ms"] == 3000 and module["decode_ms"] == 12.3
+    assert module["backend_finalize_ms"] == 25 and module["observed_passes"] is None
+    assert module["pidx_sha256"] == hashlib.sha256(b"abc").hexdigest()
+    assert module["text_bytes"] == 4 and module["relocations"] == 0
+    assert stage2["deferred_link"] == {"wall_ms": 2000, "allocations": 17}
+    assert stage2["unranked_compile_ms"] == 2000
+    assert stage2["sampled_emission"] == {}
+
+
+@pytest.mark.parametrize("before,after", [
+    ("module_0.direct.pidx", "module_1.direct.pidx"), ("inputs=[3]", "inputs=[6]"),
+    ("backend_finalize_ns=25000000", "backend_finalize_ns=-1"),
+    ("duration_ns=2000000000", "duration_ns=8000000000"),
+    ("codegen_complete=1", "codegen_complete=0"), ("task=0", "task=1"),
+    ("pid=9", "pid=10"), ("module_count=1", "module_count=2"),
+    ("event=begin", "event=complete"), ("indices=[0]", "indices=[1]"),
+])
+def test_chain_rejects_stale_or_incomplete_records(pair, tmp_path, before, after):
+    chain_files(tmp_path, pair[1])
+    trace = pair[1] / "stderr"
+    assert before in trace.read_text()
+    trace.write_text(trace.read_text().replace(before, after))
+    with pytest.raises(ValueError):
+        tool.analyze(*pair, stage2_compiler_dir=tmp_path)
+
+
+def test_chain_rejects_different_link_object_set(pair, tmp_path):
+    chain_files(tmp_path, pair[1])
+    manifest = tmp_path / "pcc2.pcc-codegen-plan.internal-inputs"
+    manifest.write_text(manifest.read_text().replace("module_0", "module_1"))
+    with pytest.raises(ValueError, match="object set"):
+        tool.analyze(*pair, stage2_compiler_dir=tmp_path)
+
+
+@pytest.mark.parametrize("image", ["pcc1", "pcc2"])
+def test_chain_verifies_binaries_against_manifest(pair, tmp_path, image):
+    chain_files(tmp_path, pair[1])
+    (tmp_path / image).write_bytes(b"stale")
+    with pytest.raises(ValueError, match="binary"):
+        tool.analyze(*pair, stage2_compiler_dir=tmp_path)

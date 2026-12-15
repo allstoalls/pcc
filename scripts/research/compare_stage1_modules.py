@@ -51,7 +51,7 @@ MEASURES = {
 }
 
 
-def parse_log(lines, *, indexed_only=False):
+def parse_log(lines, *, indexed_only=False, deferred_phases=None):
     # Sidecar workers finish before the backend and have no structured
     # instruction rows. Keep the full comparison's requirements unchanged.
     kinds = ("worker", "kernel", "capture", "phase") if indexed_only else PREFIXES
@@ -74,9 +74,13 @@ def parse_log(lines, *, indexed_only=False):
             module = fields.pop("module", None)
             if not module or any(key not in fields for key in REQUIRED[kind]):
                 raise ValueError(f"line {number}: incomplete {kind} record")
-            if module in sections[kind]:
+            destination = sections[kind]
+            if (deferred_phases is not None and kind == "phase"
+                    and fields["route"] == "indexed-deferred-sidecar"):
+                destination = deferred_phases
+            if module in destination:
                 raise ValueError(f"line {number}: duplicate {kind} for {module}; split attempts first")
-            sections[kind][module] = fields
+            destination[module] = fields
             break
     modules = set(sections["worker"])
     if not modules:

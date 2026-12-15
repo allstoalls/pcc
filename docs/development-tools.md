@@ -153,6 +153,20 @@ Keep the following optional files beside the profile directory.
   Different job settings, routes or output hashes suppress module deltas.
   Use independent source and artifact checks before drawing conclusions.
 
+For a single chained Stage2 pool with retained artifacts, pass
+`--stage2-compiler-dir "$RUN/compiler"` and `--format json`. The directory
+must contain pcc1, pcc2, the v2 plan, its worker state and link manifest,
+and the PIDX and PCO files. The reader checks the admissions against the
+chain trace, results, dependency order and PIDX lengths. It reads only
+the supplied tree, even when the plan records a different absolute path.
+The `chained_emission.modules` rows include task lifetimes, separate
+backend timers, artifact hashes, section sizes and relocation counts.
+An unobserved pass has no recorded execution. A missing pass row alone
+cannot establish that a pass was disabled. The PCO reader checks framing
+only. A complete top-level `artifact_link` timer after all retirements
+supplies the link window and any process-wide allocation count. Never
+charge those allocations to an individual module.
+
 Read `ranked_windows` first. The export remainder excludes the summary
 and preload timers. The outer parallel timer already includes exports.
 Each ceiling assumes that one entire window disappears and everything
