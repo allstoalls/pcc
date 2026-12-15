@@ -93,6 +93,7 @@ qualified:
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
+| `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) on a trusted Darwin arm64 test program. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
 | `scripts/pcc_ir_diff.py` | Structural IR diff — use instead of `diff` when asking "did my change alter codegen?" |
@@ -246,6 +247,38 @@ modules' share of the worker window at unchanged occupancy. It requires
 lower worker time in both groups, the combined set and lower batch elapsed
 time. Each phase's CPU, instruction and per-process RSS results remain
 separate. Compare full cold stages independently.
+
+## Search and replay a mem2reg size plan
+
+This bounded experiment executes the supplied IR as a native program.
+Only use trusted, deterministic Darwin arm64 input with a self-checking
+`main` that returns zero, no undefined symbols and no external side effects.
+Run under the shared guard for large workloads. The following small case
+checks every exit of a 76-way funnel and the successful path.
+
+```sh
+uv run python -c 'from tests.python.test_pcc_optimization_plan import funnel; print(funnel())' > "$OUT/check.ll"
+uv run python scripts/pcc_optimization_plan.py "$OUT/check.ll" --output "$OUT/search"
+uv run python scripts/pcc_optimization_plan.py "$OUT/check.ll" \
+    --replay "$OUT/search/plan.json" --output "$OUT/verified"
+cmp "$OUT/search/program" "$OUT/verified/program"
+```
+
+The planner loads the owned text pass in a private namespace. It changes
+only the fixed PHI operand allowance. Use `--slack 0`, `64` or `128` to
+test a single alternative against the default. Automatic search tries
+all three. The regular dominance, escape, placement and rewrite checks
+still apply. A rejected function or slot retains the pass's own reason.
+
+PCC verifies each module and produces the executable through its own
+assembler and linker. The original and default must pass before comparing
+alternatives. Every candidate must exit successfully and match the original
+stdout and stderr. Only a smaller `__TEXT,__text` can replace the default.
+Replay checks the compiler and input digests and repeats the entire search,
+including legality, execution, decision and image comparisons. A mismatch
+prevents publication to the fresh output directory. The result measures
+text size for that program. It provides no proof for untested inputs,
+runtime speed, bootstrap throughput or an indexed production policy change.
 
 ## Choosing a compiler measurement
 
