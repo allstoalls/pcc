@@ -2095,6 +2095,22 @@ def _register_argument_source(
     return int(name[1:])
 
 
+def _single_scalar_argument(
+    func: ParsedFunction, kernel: IndexedFunctionKernel, register_index: int,
+    value: str, type_id: int, value_id: int, module_symbols: PreparedModuleSymbols,
+) -> list[str]:
+    source = _register_argument_source(func, kernel, value, type_id, value_id)
+    if source < 0:
+        return materialize_scalar_value_indexed(
+            func, kernel, value, type_id, register_index, module_symbols, value_id=value_id,
+        )
+    destination_register = reg_name_indexed(kernel, type_id, register_index)
+    source_register = reg_name_indexed(kernel, type_id, source)
+    if destination_register == source_register:
+        return []
+    return [emitted_move_register_line(destination_register, source_register)]
+
+
 def emit_scalar_register_arguments(
     func: ParsedFunction,
     kernel: IndexedFunctionKernel,
@@ -2117,28 +2133,27 @@ def emit_scalar_register_arguments(
         return []
     if len(entries) == 1:
         register_index, value, type_id, value_id = entries[0]
-        source = _register_argument_source(func, kernel, value, type_id, value_id)
-        if source < 0:
-            return materialize_scalar_value_indexed(
-                func, kernel, value, type_id, register_index, module_symbols,
-                value_id=value_id,
-            )
-        destination_register = reg_name_indexed(kernel, type_id, register_index)
-        source_register = reg_name_indexed(kernel, type_id, source)
-        if destination_register == source_register:
-            return []
-        return [emitted_move_register_line(destination_register, source_register)]
+        return _single_scalar_argument(
+            func, kernel, register_index, value, type_id, value_id, module_symbols,
+        )
 
     lines: list[str] = []
-    moves: list[list[int]] = []
-    loads: list[tuple[int, str, int, int]] = []
+    # Keep the original load sequence until the first register copy.
+    # In the common all-load case there is no second list or move queue.
+    moves: list[list[int]] | None = None
+    loads = entries
+    position = 0
     for entry in entries:
         register_index, value, type_id, value_id = entry
         source = _register_argument_source(func, kernel, value, type_id, value_id)
         if source >= 0:
+            if moves is None:
+                moves = []
+                loads = entries[:position]
             moves.append([register_index, source, type_id])
-        else:
+        elif moves is not None:
             loads.append(entry)
+        position += 1
     while moves:
         ready = -1
         index = 0
@@ -2187,6 +2202,13 @@ def emit_call_instruction_indexed(
     module_symbols: PreparedModuleSymbols,
 ) -> list[str]:
     header: CompilerInt4 = kernel.call_header(call_id)
+    return emit_indexed_call_from_header(func, kernel, call_id, module_symbols, header)
+
+
+def emit_indexed_call_from_header(
+    func: ParsedFunction, kernel: IndexedFunctionKernel, call_id: int,
+    module_symbols: PreparedModuleSymbols, header: CompilerInt4,
+) -> list[str]:
     span: CompilerInt4 = kernel.call_span(call_id)
     ret_type_id = header.first
     ret_kind_id = kernel.type_kind_id(ret_type_id)
@@ -2230,7 +2252,7 @@ def emit_call_instruction_indexed(
     indirect_stack_ptr_entries: list[tuple[int, int]] | None = None
     pending_indirect_stack_literals: list[tuple[int, int]] | None = None
     pending_indirect_reg_literals: list[tuple[int, str]] | None = None
-    scalar_register_args: list[tuple[int, str, int, int]] = []
+    scalar_register_args: list[tuple[int, str, int, int]] | None = None
     lines: list[str] = []
     stack_offset = 0
     gpr_index = 0
@@ -2350,16 +2372,27 @@ def emit_call_instruction_indexed(
                     value_id=raw.second,
                 )
             )
+        elif fixed_count == 1:
+            # No earlier fixed argument can own output or need a parallel
+            # copy. Variadic stack arguments are still emitted afterwards.
+            lines = _single_scalar_argument(
+                func, kernel, first_register_index, value, arg_type_id, raw.second, module_symbols,
+            )
         else:
-            # Written below as one parallel move, after every other operand.
+            if scalar_register_args is None:
+                scalar_register_args = []
             scalar_register_args.append(
                 (first_register_index, value, arg_type_id, raw.second)
             )
         arg_index += 1
-    scalar_lines = emit_scalar_register_arguments(
-        func, kernel, scalar_register_args, module_symbols,
-    )
-    lines.extend(scalar_lines)
+    if scalar_register_args is not None:
+        scalar_lines = emit_scalar_register_arguments(
+            func, kernel, scalar_register_args, module_symbols,
+        )
+        if lines:
+            lines.extend(scalar_lines)
+        else:
+            lines = scalar_lines
 
     while arg_index < arg_count:
         raw: CompilerInt4 = kernel.call_arg(header.fourth + arg_index)

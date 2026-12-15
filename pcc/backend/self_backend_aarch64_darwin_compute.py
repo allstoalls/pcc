@@ -15,6 +15,7 @@ from .self_backend_aarch64_darwin_addr import (
 from .self_backend_aarch64_darwin_calls import (
     emit_call_instruction,
     emit_call_instruction_indexed,
+    emit_indexed_call_from_header,
     emit_va_arg,
 )
 from .self_backend_aarch64_darwin_materialize import (
@@ -1301,6 +1302,10 @@ def emit_compute_instruction_by_id(
             if (call_header.third & 1) or not indexed_callee.startswith(
                 "llvm."
             ):
+                if type(indexed_kernel) is IndexedFunctionKernel:
+                    return emit_indexed_call_from_header(
+                        func, indexed_kernel, data, module_symbols, call_header,
+                    )
                 return emit_call_instruction_indexed(
                     func,
                     indexed_kernel,

@@ -69,7 +69,7 @@ _DIRECT_MODULE_SYMBOL_IDS: dict[str, int] = {}
 # its exact word, family, fixup and operand provenance. Many event occurrences
 # can name that identity; event order and label PCs still belong to the span.
 # Only the source-owned optimized route borrows this bounded cache.
-_DIRECT_MODULE_SELECTED_CACHE: dict[tuple, int] | None = None
+_DIRECT_MODULE_SELECTED_CACHE: dict[object, int] | None = None
 _DIRECT_MODULE_SELECTED_CACHE_LIMIT = 32768
 
 
@@ -172,7 +172,7 @@ def direct_instruction_capture_active() -> bool:
     return _DIRECT_INSTRUCTION_RECORDS is not None
 
 
-def _reuse_selected_instruction(key: tuple) -> bool:
+def _reuse_selected_instruction(key: object) -> bool:
     cache = _DIRECT_MODULE_SELECTED_CACHE
     if cache is None:
         return False
@@ -198,7 +198,7 @@ def _reuse_selected_instruction(key: tuple) -> bool:
     return True
 
 
-def _remember_selected_instruction(key: tuple) -> None:
+def _remember_selected_instruction(key: object) -> None:
     cache = _DIRECT_MODULE_SELECTED_CACHE
     if cache is None or len(cache) >= _DIRECT_MODULE_SELECTED_CACHE_LIMIT:
         return
@@ -538,7 +538,9 @@ def emitted_direct_call_line(target: str) -> str:
     if records is not None:
         cache_key = None
         if _DIRECT_MODULE_SELECTED_CACHE is not None:
-            cache_key = (10, target,)
+            # Only direct calls use bare symbol keys. All other instruction
+            # families use tagged tuples, even when they refer to this symbol.
+            cache_key = target if type(target) is str else (10, target)
             if _reuse_selected_instruction(cache_key):
                 return DIRECT_CALL_INSTRUCTION_PLACEHOLDER
         symbol_id = _capture_direct_symbol(target)

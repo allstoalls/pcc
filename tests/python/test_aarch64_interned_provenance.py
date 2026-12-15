@@ -115,6 +115,23 @@ def test_repeated_ids_pass_debug_semantic_verification_on_actual_interned_sequen
     assert candidate[3] < baseline[3]
 
 
+def test_direct_calls_reuse_the_symbol_without_aliasing_page_references():
+    mem.begin_direct_instruction_capture(capture_semantics=True)
+    sink = arm._NativeAArch64Emission(optimize=True)
+    try:
+        sink._bind_shared_direct_capture()
+        for name in ("_callee", "_second", "_callee"):
+            sink.append(mem.emitted_direct_call_line(name))
+            sink.append(mem.emitted_page_line("x9", name))
+        assert "_callee" in mem._DIRECT_MODULE_SELECTED_CACHE
+        assert len(sink.fragments.records) // 4 == 4
+        assert sink.direct_records._length == 6
+        sink.release_captured_function()
+    finally:
+        sink.close()
+        mem.end_direct_instruction_capture()
+
+
 def test_cache_bound_and_owner_scope(monkeypatch):
     monkeypatch.setattr(mem,"_DIRECT_MODULE_SELECTED_CACHE_LIMIT",1)
     for cycle in range(2):

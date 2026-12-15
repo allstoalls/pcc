@@ -25,6 +25,9 @@ _PHI_FLOW = "pcc/backend/self_backend_aarch64_darwin_flow.py"
 _PHI_SITE = next(site for site in SITES if site["path"] == _PHI_FLOW
                  and site["owner"] == "_emit_phi_assignments_indexed")
 _PHI_HELPER = "_phi_type_is_fp"
+_CALLS = "pcc/backend/self_backend_aarch64_darwin_calls.py"
+_CALL_OWNER = "emit_call_instruction_indexed"
+_CALL_HELPER = "emit_indexed_call_from_header"
 
 
 def _assert_phi_projection(function):
@@ -112,6 +115,20 @@ def _function(path, name, *, original=False):
         entry = _reference_functions(REFERENCE.read_text())[path + ":" + name]
         return ast.parse(entry["source"]).body[0]
     return copy.deepcopy(_function_index(_tree(path))[name])
+
+
+def _projection_owner(path, name, *, original=False):
+    # The frozen call emitter now delegates its entire body after reading
+    # the header. Verify that route before following the moved slot read.
+    if not original and (path, name) == (_CALLS, _CALL_OWNER):
+        wrapper = _function(path, name)
+        expected = ast.parse("""
+header: CompilerInt4 = kernel.call_header(call_id)
+return emit_indexed_call_from_header(func, kernel, call_id, module_symbols, header)
+""")
+        assert [ast.dump(node) for node in wrapper.body] == [ast.dump(node) for node in expected.body]
+        return _function(path, _CALL_HELPER)
+    return _function(path, name, original=original)
 
 
 def _execute_nodes(nodes, namespace):
@@ -204,7 +221,7 @@ def _probe(site, namespace, *, original=False):
     This deliberately excludes its enclosing compiler/allocator operation.
     The fallback field expression remains the production conditional expression.
     """
-    function = _function(site["path"], site["owner"], original=original)
+    function = _projection_owner(site["path"], site["owner"], original=original)
     accessor = site["original_accessor"]
     related = [entry for entry in SITES if entry["path"] == site["path"]
                and entry["owner"] == site["owner"] and entry["original_accessor"] == accessor]
@@ -348,7 +365,7 @@ def test_frozen_source_oracle_and_complete_site_inventory():
         assert site["window_offset"] <= site["cell_offset"] <= site["window_offset"] + 3
     owners = {(site["path"], site["owner"]) for site in SITES}
     assert len(owners) == 35
-    functions = {key: _function(*key) for key in owners | {(_PHI_FLOW, _PHI_HELPER)}}
+    functions = {key: _projection_owner(*key) for key in owners | {(_PHI_FLOW, _PHI_HELPER)}}
     _assert_scalar_snapshot_inventory(functions)
     _assert_phi_projection_route(functions[(_PHI_FLOW, "_emit_phi_assignments_indexed")],
                                  _function(_PHI_FLOW, "_phi_copy_schedule"))

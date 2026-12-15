@@ -100,6 +100,34 @@ def _emit(source, *, indexed, capture=False, fault=None):
         kernel.close_native_tables()
 
 
+@pytest.mark.parametrize("count", [0, 1, 2, 8, 9])
+def test_regular_call_dispatch_reads_one_header(monkeypatch, count):
+    from pcc.backend import self_backend_aarch64_darwin_compute as compute
+    from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KIND_CALL
+
+    source = _source(_TARGETS[2], "fixed", count)
+    expected = _emit(source, indexed=False)
+    prepared = prepare_module_for_target(source, aggregate_returned_indirect=aggregate_returned_indirect)
+    func, = prepared.functions
+    kernel = get_indexed_function_kernel(func)
+    reads = []
+    original = type(kernel).call_header
+
+    def tracked(owner, call_id):
+        reads.append(call_id)
+        return original(owner, call_id)
+
+    try:
+        monkeypatch.setattr(type(kernel), "call_header", tracked)
+        actual = compute.emit_compute_instruction_by_id(
+            func, PARSED_INSTRUCTION_KIND_CALL, 0, prepared.module_symbols, indexed_kernel=kernel,
+        )
+        assert actual == expected
+        assert reads == [0]
+    finally:
+        kernel.close_native_tables()
+
+
 @pytest.mark.parametrize("target", _TARGETS)
 @pytest.mark.parametrize("shape,count", _CASES)
 @pytest.mark.parametrize("capture", (False, True), ids=("assembly", "records"))

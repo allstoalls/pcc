@@ -3747,7 +3747,21 @@ def _emit_indexed_instruction_core(
         register_address: CompilerInt4 = adjacent_gep_register_address(indexed_kernel, block_id, instruction_index)
         if register_address.third >= 0:
             return []
-    elif kind_id in (PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE) and not is_volatile:
+    elif (
+        kind_id in (PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE)
+        and not is_volatile
+        and (
+            type(indexed_kernel) is not IndexedFunctionKernel
+            or (
+                # Both address matchers require a GEP in this block. Read
+                # its kind once before projecting either pair of records.
+                instruction_index > 0
+                and indexed_kernel.instruction_metadata.get_unchecked(
+                    (instruction_id - 1) * 4
+                ) == PARSED_INSTRUCTION_KIND_GEP
+            )
+        )
+    ):
         address: CompilerInt4 = adjacent_gep_memory_address(indexed_kernel, block_id, instruction_index - 1)
         if address.first >= 0:
             pointer_override_ref = address.second
