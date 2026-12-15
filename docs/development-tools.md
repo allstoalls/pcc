@@ -92,6 +92,7 @@ qualified:
 | `scripts/run_pcc_deferred_link.py` | Consume a frontend/codegen plan after the native coordinator exits. `--codegen-plan PLAN --native-linker BINARY PLAN` selects a separately qualified native owned linker and records its hash; the default linker runs under host Python. The script remains host orchestration, so its success alone does not qualify a host-free public compiler command. |
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
+| `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
 | `scripts/pcc_ir_diff.py` | Structural IR diff — use instead of `diff` when asking "did my change alter codegen?" |
@@ -175,6 +176,42 @@ and all unassigned time. A large `unranked_compile_ms` calls for more
 timing evidence. Never treat concurrent worker seconds, samples or the
 unprofiled remainder as additive speedups. Confirm any candidate with
 same-input paired measurements and an unchanged control.
+
+## Check an emit cost estimate
+
+Start with a cold, zero-fallback Stage2 fixed point and the JSON report
+above including the chained module rows. Choose training and held-out
+module indices before recording a replay. Run `scripts/pcc_emit_rank.py`
+with `--input-format indexed-pco` and the same PIDX manifest and job count
+for each arm. Include `target`, `module_name`, `index`, `size_bytes`,
+`path`, `sha256` and `expected_artifact_sha256` in each manifest item.
+Use the Stage2 worker compiler as base, an independently built unchanged
+copy with the same digest as control, and a different candidate as trial.
+Keep warmups outside the series. Follow the shared performance lock,
+process guard and frozen-input rules for measurement.
+
+Number the output directories in execution order. For example, use
+`000-base`, `001-control`, `002-trial`, `003-trial`, `004-base`,
+`005-control` and continue for at least five triples. Alternate the
+base and trial order in each triple. Keep only these directories in
+`$RUNS`. The offline reader leaves them unchanged.
+
+```sh
+uv run python scripts/pcc_optimization_calibration.py \
+    --opportunities "$RUN/costs.json" --runs "$RUNS" \
+    --holdout-index 4 --holdout-index 7
+```
+
+The model multiplies the held-out baseline median by the trial to base
+ratio on the training modules. Inspect the signed prediction error and
+the actual held-out result. Control noise is the larger of the absolute
+median shift and the median absolute paired shift. A direction needs a
+change outside that noise and at least 80% of pairs in agreement.
+The optional estimate applies the training reduction only to the sampled
+modules' share of the worker window at unchanged occupancy. It requires
+lower worker time in both groups, the combined set and lower batch elapsed
+time. Each phase's CPU, instruction and per-process RSS results remain
+separate. Compare full cold stages independently.
 
 ## Choosing a compiler measurement
 
