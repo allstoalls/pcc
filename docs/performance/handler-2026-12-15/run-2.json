@@ -1,0 +1,535 @@
+{
+  "schema": "pcc.handler_topology.v1",
+  "revision": "d4a71c45dfb5127e43c03c85980ee7411e38d743",
+  "overlaid": [],
+  "dirty_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "host_load": {
+    "status": "ok",
+    "logical_cpus": 12,
+    "max_background_percent": 19.75706012124279,
+    "limit_percent": 20.0,
+    "windows": [
+      {
+        "seconds": 1.006293499842286,
+        "busy_cores": 1.26578073089701,
+        "benchmark_cores": 0.00014608064150571707,
+        "background_percent": 10.54695541879587,
+        "case": "before"
+      },
+      {
+        "seconds": 1.7014213330112398,
+        "busy_cores": 2.1828908554572273,
+        "benchmark_cores": 0.9319267187003852,
+        "background_percent": 10.42470113964035,
+        "case": "0/w1/asyncio"
+      },
+      {
+        "seconds": 1.674759458284825,
+        "busy_cores": 2.1867199201198204,
+        "benchmark_cores": 0.9966505886818099,
+        "background_percent": 9.917244428650088,
+        "case": "0/w1/carriers"
+      },
+      {
+        "seconds": 0.5665917913429439,
+        "busy_cores": 4.25,
+        "benchmark_cores": 3.093599354564368,
+        "background_percent": 9.636672045296935,
+        "case": "0/w4/asyncio"
+      },
+      {
+        "seconds": 0.6222736248746514,
+        "busy_cores": 4.576819407008086,
+        "benchmark_cores": 3.5328220771735808,
+        "background_percent": 8.69997774862088,
+        "case": "0/w4/carriers"
+      },
+      {
+        "seconds": 0.46268620900809765,
+        "busy_cores": 4.899280575539569,
+        "benchmark_cores": 3.896426919369123,
+        "background_percent": 8.357113801420383,
+        "case": "0/w4/processes"
+      },
+      {
+        "seconds": 0.4547900422476232,
+        "busy_cores": 4.51948051948052,
+        "benchmark_cores": 3.935367606455886,
+        "background_percent": 4.8676076085386155,
+        "case": "1/w4/processes"
+      },
+      {
+        "seconds": 0.6261254590936005,
+        "busy_cores": 4.75531914893617,
+        "benchmark_cores": 3.5388498707712857,
+        "background_percent": 10.13724398470737,
+        "case": "1/w4/carriers"
+      },
+      {
+        "seconds": 0.5537342908792198,
+        "busy_cores": 4.280487804878049,
+        "benchmark_cores": 3.0782182502975726,
+        "background_percent": 10.0189129548373,
+        "case": "1/w4/asyncio"
+      },
+      {
+        "seconds": 1.7318945406004786,
+        "busy_cores": 3.365570599613153,
+        "benchmark_cores": 0.9947233850640179,
+        "background_percent": 19.75706012124279,
+        "case": "1/w1/carriers"
+      },
+      {
+        "seconds": 1.6963335000909865,
+        "busy_cores": 2.337278106508876,
+        "benchmark_cores": 0.9313428048878724,
+        "background_percent": 11.716127513508363,
+        "case": "1/w1/asyncio"
+      },
+      {
+        "seconds": 1.6775931669399142,
+        "busy_cores": 1.8245264207377865,
+        "benchmark_cores": 0.9286393332429456,
+        "background_percent": 7.465725729123675,
+        "case": "2/w1/asyncio"
+      },
+      {
+        "seconds": 1.6822056248784065,
+        "busy_cores": 1.9454635597421914,
+        "benchmark_cores": 0.997085597143475,
+        "background_percent": 7.903149688322636,
+        "case": "2/w1/carriers"
+      },
+      {
+        "seconds": 0.5533854588866234,
+        "busy_cores": 3.902290076335878,
+        "benchmark_cores": 3.080664612022767,
+        "background_percent": 6.846878869275923,
+        "case": "2/w4/asyncio"
+      },
+      {
+        "seconds": 0.6188513329252601,
+        "busy_cores": 4.871447902571042,
+        "benchmark_cores": 3.544777046258599,
+        "background_percent": 11.055590469270356,
+        "case": "2/w4/carriers"
+      },
+      {
+        "seconds": 0.4541995842009783,
+        "busy_cores": 4.583025830258302,
+        "benchmark_cores": 3.9453096443326543,
+        "background_percent": 5.314301549380399,
+        "case": "2/w4/processes"
+      },
+      {
+        "seconds": 0.4549745419062674,
+        "busy_cores": 4.93601462522852,
+        "benchmark_cores": 3.9406490580507363,
+        "background_percent": 8.294713059814862,
+        "case": "3/w4/processes"
+      },
+      {
+        "seconds": 0.6270492500625551,
+        "busy_cores": 4.433734939759036,
+        "benchmark_cores": 3.573223315037022,
+        "background_percent": 7.170930206016787,
+        "case": "3/w4/carriers"
+      },
+      {
+        "seconds": 0.579534166958183,
+        "busy_cores": 4.600583090379009,
+        "benchmark_cores": 3.0234006895514582,
+        "background_percent": 13.143186673562921,
+        "case": "3/w4/asyncio"
+      },
+      {
+        "seconds": 1.6981140826828778,
+        "busy_cores": 2.2806499261447564,
+        "benchmark_cores": 0.994311876462611,
+        "background_percent": 10.71948374735121,
+        "case": "3/w1/carriers"
+      },
+      {
+        "seconds": 1.7225289167836308,
+        "busy_cores": 2.472479298587433,
+        "benchmark_cores": 0.931699308129294,
+        "background_percent": 12.839833253817822,
+        "case": "3/w1/asyncio"
+      },
+      {
+        "seconds": 1.6832275842316449,
+        "busy_cores": 2.095238095238095,
+        "benchmark_cores": 0.9283919861100218,
+        "background_percent": 9.723717576067274,
+        "case": "4/w1/asyncio"
+      },
+      {
+        "seconds": 1.680037457961589,
+        "busy_cores": 2.0357142857142856,
+        "benchmark_cores": 0.9976360896343336,
+        "background_percent": 8.6506516339996,
+        "case": "4/w1/carriers"
+      },
+      {
+        "seconds": 0.5567819578573108,
+        "busy_cores": 3.8899082568807337,
+        "benchmark_cores": 3.073479619536354,
+        "background_percent": 6.80357197786983,
+        "case": "4/w4/asyncio"
+      },
+      {
+        "seconds": 0.6290136249735951,
+        "busy_cores": 5.117880794701986,
+        "benchmark_cores": 3.5296612217154966,
+        "background_percent": 13.235163108220748,
+        "case": "4/w4/carriers"
+      },
+      {
+        "seconds": 0.45546187506988645,
+        "busy_cores": 4.698529411764706,
+        "benchmark_cores": 3.9317648699470626,
+        "background_percent": 6.389704515147025,
+        "case": "4/w4/processes"
+      }
+    ]
+  },
+  "diagnostic_only": false,
+  "comparisons": [
+    {
+      "workers": 1,
+      "case": "carriers",
+      "median_ratio_to_asyncio": 0.9916845666235632,
+      "wins": 2,
+      "ratios": [
+        1.0002956942107692,
+        0.9687019979170872,
+        0.9867348426442359,
+        1.0032264471441235,
+        0.9916845666235632
+      ]
+    },
+    {
+      "workers": 4,
+      "case": "carriers",
+      "median_ratio_to_asyncio": 0.8538918015354166,
+      "wins": 0,
+      "ratios": [
+        0.8728517095691776,
+        0.8518880537879739,
+        0.8538918015354166,
+        0.8878677242769113,
+        0.8503946015697585
+      ]
+    },
+    {
+      "workers": 4,
+      "case": "processes",
+      "median_ratio_to_asyncio": 1.1476348521374902,
+      "wins": 5,
+      "ratios": [
+        1.1538136239854422,
+        1.1448249238632304,
+        1.1464575534172643,
+        1.2066257887197491,
+        1.1476348521374902
+      ]
+    }
+  ],
+  "runtime_sha256": "6cda8e503716600b07b16741c83f6eb499ad995d679b1bf2b194fb2c3e28a6b8",
+  "binary_sha256": "2c7ff539b5f41978a5a96a8ea1aa32a8f97283a4b0a22ad5c1787772c22968b9",
+  "asyncio_sha256": "59cc1f160c96e810a4e2754dd6948c02bf8873b80c5ab9fd92fa69a3b6f2e005",
+  "python": "3.15.0 (main, Oct 14 2026, 00:56:12) [Clang 23.1.3 ]",
+  "pairs": 5,
+  "rounds": 1500,
+  "concurrency": 100,
+  "runs": [
+    {
+      "qps": 91393.24427524587,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 1,
+      "pair": 0
+    },
+    {
+      "qps": 91420.26872848147,
+      "requests": 150000,
+      "cpu_us": 11.086464713715047,
+      "stw_ms": 0.576,
+      "max_stw_us": 576,
+      "peak_rss_bytes": 28508160,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136442,
+      "case": "carriers",
+      "workers": 1,
+      "pair": 0
+    },
+    {
+      "qps": 292897.36072640814,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 4,
+      "pair": 0
+    },
+    {
+      "qps": 255655.96203834543,
+      "requests": 150000,
+      "cpu_us": 14.607270306258322,
+      "stw_ms": 0.607,
+      "max_stw_us": 607,
+      "peak_rss_bytes": 33800192,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136443,
+      "case": "carriers",
+      "workers": 4,
+      "pair": 0
+    },
+    {
+      "qps": 337948.9652355083,
+      "requests": 150000,
+      "elapsed_s": 0.443853999953717,
+      "common_fraction": 0.9699293013354763,
+      "case": "processes",
+      "workers": 4,
+      "pair": 0
+    },
+    {
+      "qps": 343938.87995188497,
+      "requests": 150000,
+      "elapsed_s": 0.43612399976700544,
+      "common_fraction": 0.9842567717780858,
+      "case": "processes",
+      "workers": 4,
+      "pair": 1
+    },
+    {
+      "qps": 255932.07918246774,
+      "requests": 150000,
+      "cpu_us": 14.724067909454059,
+      "stw_ms": 0.589,
+      "max_stw_us": 589,
+      "peak_rss_bytes": 33898496,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136444,
+      "case": "carriers",
+      "workers": 4,
+      "pair": 1
+    },
+    {
+      "qps": 300429.2383775657,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 4,
+      "pair": 1
+    },
+    {
+      "qps": 88414.93245882269,
+      "requests": 150000,
+      "cpu_us": 11.440892143808256,
+      "stw_ms": 0.639,
+      "max_stw_us": 639,
+      "peak_rss_bytes": 28491776,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136442,
+      "case": "carriers",
+      "workers": 1,
+      "pair": 1
+    },
+    {
+      "qps": 91271.54960858279,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 1,
+      "pair": 1
+    },
+    {
+      "qps": 92202.52941207233,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 1,
+      "pair": 2
+    },
+    {
+      "qps": 90979.44835082172,
+      "requests": 150000,
+      "cpu_us": 11.139627163781624,
+      "stw_ms": 0.59,
+      "max_stw_us": 590,
+      "peak_rss_bytes": 28491776,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136442,
+      "case": "carriers",
+      "workers": 1,
+      "pair": 2
+    },
+    {
+      "qps": 299942.261198835,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 4,
+      "pair": 2
+    },
+    {
+      "qps": 256118.23777167968,
+      "requests": 150000,
+      "cpu_us": 14.57776964047936,
+      "stw_ms": 0.602,
+      "max_stw_us": 602,
+      "peak_rss_bytes": 33832960,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136444,
+      "case": "carriers",
+      "workers": 4,
+      "pair": 2
+    },
+    {
+      "qps": 343871.0709404584,
+      "requests": 150000,
+      "elapsed_s": 0.4362100004218519,
+      "common_fraction": 0.9846954436246705,
+      "case": "processes",
+      "workers": 4,
+      "pair": 2
+    },
+    {
+      "qps": 343800.9255630049,
+      "requests": 150000,
+      "elapsed_s": 0.43629899993538857,
+      "common_fraction": 0.987013492344195,
+      "case": "processes",
+      "workers": 4,
+      "pair": 3
+    },
+    {
+      "qps": 252977.97232379412,
+      "requests": 150000,
+      "cpu_us": 14.888601864181092,
+      "stw_ms": 0.581,
+      "max_stw_us": 581,
+      "peak_rss_bytes": 33882112,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136444,
+      "case": "carriers",
+      "workers": 4,
+      "pair": 3
+    },
+    {
+      "qps": 284927.5465327023,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 4,
+      "pair": 3
+    },
+    {
+      "qps": 90187.21060520102,
+      "requests": 150000,
+      "cpu_us": 11.212916111850866,
+      "stw_ms": 0.602,
+      "max_stw_us": 602,
+      "peak_rss_bytes": 28508160,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136442,
+      "case": "carriers",
+      "workers": 1,
+      "pair": 3
+    },
+    {
+      "qps": 89897.16216307516,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 1,
+      "pair": 3
+    },
+    {
+      "qps": 91856.09240969659,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 1,
+      "pair": 4
+    },
+    {
+      "qps": 91092.26919304393,
+      "requests": 150000,
+      "cpu_us": 11.131391478029295,
+      "stw_ms": 0.595,
+      "max_stw_us": 595,
+      "peak_rss_bytes": 28491776,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136442,
+      "case": "carriers",
+      "workers": 1,
+      "pair": 4
+    },
+    {
+      "qps": 298876.7714836004,
+      "requests": 150000,
+      "case": "asyncio",
+      "workers": 4,
+      "pair": 4
+    },
+    {
+      "qps": 254163.1930042521,
+      "requests": 150000,
+      "cpu_us": 14.754154460719041,
+      "stw_ms": 0.595,
+      "max_stw_us": 595,
+      "peak_rss_bytes": 33898496,
+      "latency_p99_ms": null,
+      "sweep_ms": 0.0,
+      "lock_waits": 0,
+      "lock_wait_ms": 0.0,
+      "allocations": 5136444,
+      "case": "carriers",
+      "workers": 4,
+      "pair": 4
+    },
+    {
+      "qps": 343001.3994489121,
+      "requests": 150000,
+      "elapsed_s": 0.4373159999959171,
+      "common_fraction": 0.9817203113209503,
+      "case": "processes",
+      "workers": 4,
+      "pair": 4
+    }
+  ],
+  "median_qps": {
+    "1": {
+      "asyncio": 91393.24427524587,
+      "carriers": 90979.44835082172
+    },
+    "4": {
+      "asyncio": 298876.7714836004,
+      "carriers": 255655.96203834543,
+      "processes": 343800.9255630049
+    }
+  },
+  "scope": "Independent processes split 100 requests. Carrier threads share one runtime."
+}
