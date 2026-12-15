@@ -200,6 +200,7 @@ def _run_item(
     timeout_seconds: float,
     input_format: str = "llvm-ir",
     gc_backend: int = 0,
+    verify_only: bool = False,
 ) -> dict:
     if gc_backend != 0:
         raise EmitRankError("only the reference-counting collector (0) is supported")
@@ -222,13 +223,9 @@ def _run_item(
             "--pcc-self-backend-indexed-emit-worker", str(item["absolute_path"]),
             str(assembly_path), "PCO",
         ]
-    command = [
-        "/usr/bin/time",
-        "-lp",
-        "-o",
-        str(time_path),
-        str(compiler),
-    ] + worker_arguments
+    command = [str(compiler), *worker_arguments]
+    if not verify_only:
+        command = ["/usr/bin/time", "-lp", "-o", str(time_path), *command]
     environment = os.environ.copy()
     environment.pop("PCC_GC_BACKEND", None)
     environment.update(
@@ -290,6 +287,12 @@ def _run_item(
         raise EmitRankError(f"item {item_index} output hash differs from the reference")
     if _sha256(Path(item["absolute_path"])) != item["sha256"]:
         raise EmitRankError(f"item {item_index} input changed during emission")
+    if verify_only:
+        return {
+            "index": item_index, "module_name": item["module_name"], "sha256": item["sha256"],
+            "artifact_kind": "PCO", "artifact_path": assembly_path.name,
+            "artifact_sha256": artifact_sha256,
+        }
     metrics = _parse_darwin_time(time_path)
     return {
         **{key: value for key, value in item.items() if key != "absolute_path"},
@@ -321,10 +324,23 @@ def run(args: argparse.Namespace) -> dict:
         args.max_items,
         set(args.item_index) if args.item_index else None,
     )
+    verify_only = getattr(args, "verify_only", False)
+    if verify_only:
+        if args.input_format != "indexed-pco" or args.lane != "all" or args.max_items or args.item_index:
+            raise EmitRankError("verification requires the full indexed-pco manifest and --lane all")
+        seen = set()
+        for item in items:
+            index = item.get("index")
+            expected = item.get("expected_artifact_sha256")
+            if (type(index) is not int or index < 0 or index in seen or not item.get("module_name")
+                    or not isinstance(expected, str) or len(expected) != 64
+                    or any(c not in "0123456789abcdef" for c in expected)):
+                raise EmitRankError("verification needs unique module indices and an expected PCO digest per item")
+            seen.add(index)
     output_dir.mkdir(parents=True)
     manifest_path = output_dir / "manifest.json"
     manifest = {
-        "schema": OUTPUT_SCHEMA,
+        "schema": "pcc.indexed-pco-verification.v1" if verify_only else OUTPUT_SCHEMA,
         "status": "RUNNING",
         "compiler": str(compiler),
         "compiler_sha256": _sha256(compiler),
@@ -357,6 +373,7 @@ def run(args: argparse.Namespace) -> dict:
                         args.timeout,
                         args.input_format,
                         args.gc_backend,
+                        verify_only,
                     ): item
                     for item in items
                 }
@@ -365,25 +382,33 @@ def run(args: argparse.Namespace) -> dict:
                     manifest["items"].append(result)
                     manifest["completed_count"] = len(manifest["items"])
                     _persist(manifest_path, manifest)
+                    if verify_only:
+                        print(f"verified item={result['index']} module={result['module_name']}", flush=True)
+                        continue
                     print(
                         f"item={result['index']} module={result['module_name']} "
                         f"bytes={result['size_bytes']} "
                         f"wall={result['metrics']['wall_s']:.2f}s",
                         flush=True,
                     )
+        if _sha256(compiler) != manifest["compiler_sha256"] or _sha256(input_manifest) != manifest["input_manifest_sha256"]:
+            raise EmitRankError("compiler or input manifest changed during execution")
     except BaseException as exc:
         manifest["status"] = "ERROR"
         manifest["error"] = str(exc)
-        manifest["elapsed_s"] = time.monotonic() - started
+        if not verify_only:
+            manifest["elapsed_s"] = time.monotonic() - started
         _persist(manifest_path, manifest)
         raise
+    manifest["items"] = sorted(manifest["items"], key=lambda item: item["index"])
+    if verify_only:
+        manifest["status"] = "COMPLETE"
+        _persist(manifest_path, manifest)
+        return manifest
     ranked = sorted(
         manifest["items"],
         key=lambda item: (-float(item["metrics"]["wall_s"]), int(item["index"])),
     )
-    if _sha256(compiler) != manifest["compiler_sha256"] or _sha256(input_manifest) != manifest["input_manifest_sha256"]:
-        raise EmitRankError("compiler or input manifest changed during measurement")
-    manifest["items"] = sorted(manifest["items"], key=lambda item: item["index"])
     manifest["ranking"] = [
         {
             "rank": rank,
@@ -410,6 +435,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-manifest", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--input-format", choices=("llvm-ir", "indexed-pco"), default="llvm-ir")
+    parser.add_argument("--verify-only", action="store_true",
+                        help="check every expected PCO without timing or ranking workers")
     parser.add_argument("--gc-backend", type=int, choices=(0,), default=0)
     parser.add_argument("--performance-lock", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
@@ -438,6 +465,9 @@ def main(argv: list[str] | None = None) -> int:
     except (EmitRankError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"pcc emit rank error: {exc}", file=sys.stderr)
         return 1
+    if manifest["schema"] != OUTPUT_SCHEMA:
+        print(json.dumps({k: manifest[k] for k in ("schema", "status", "completed_count")}))
+        return 0
     print(
         json.dumps(
             {

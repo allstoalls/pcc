@@ -137,7 +137,8 @@ pathlib.Path(result_path).write_text(
 
 
 @pytest.mark.parametrize("wrong_hash", [False, True])
-def test_indexed_pco_rank_records_peak_rss_and_checks_output(tmp_path, wrong_hash):
+@pytest.mark.parametrize("verify_only", [False, True])
+def test_indexed_pco_rank_records_peak_rss_and_checks_output(tmp_path, wrong_hash, verify_only):
     compiler = tmp_path / "fake-native-worker"
     compiler.write_text("#!" + sys.executable + '''
 import pathlib, sys, os
@@ -157,14 +158,14 @@ pathlib.Path(output).write_bytes(b"PCCNOBJ\\x01" + pathlib.Path(source).read_byt
     manifest.write_text(json.dumps({"schema": "pcc.stage2-object-inputs.v1", "items": [{
         "index": 0, "module_name": "fixture", "path": source.name,
         "size_bytes": source.stat().st_size, "sha256": _sha256(source),
-        "expected_artifact_sha256": "bad" if wrong_hash else expected,
+        "expected_artifact_sha256": "f" * 64 if wrong_hash else expected,
     }]}))
     output = tmp_path / "rank"
     result = subprocess.run(
         [sys.executable, "scripts/pcc_emit_rank.py", "--no-performance-lock", "--compiler", str(compiler),
          "--input-manifest", str(manifest), "--output-dir", str(output),
          "--input-format", "indexed-pco", "--gc-backend", "0", "--lane", "all",
-         "--jobs", "1", "--timeout", "5"],
+         "--jobs", "1", "--timeout", "5", *(["--verify-only"] if verify_only else [])],
         capture_output=True, text=True, timeout=20,
         cwd=Path(__file__).resolve().parents[2],
     )
@@ -179,5 +180,34 @@ pathlib.Path(output).write_bytes(b"PCCNOBJ\\x01" + pathlib.Path(source).read_byt
         item = receipt["items"][0]
         assert item["artifact_kind"] == "PCO"
         assert item["artifact_sha256"] == expected
-        assert item["metrics"]["max_rss_bytes"] > 0
-        assert item["metrics"]["peak_footprint_bytes"] > 0
+        if verify_only:
+            assert "metrics" not in item
+        else:
+            assert item["metrics"]["max_rss_bytes"] > 0
+            assert item["metrics"]["peak_footprint_bytes"] > 0
+    if verify_only:
+        assert receipt["schema"] == "pcc.indexed-pco-verification.v1"
+        assert "elapsed_s" not in receipt and "ranking" not in receipt
+        assert not list(output.glob("*.time"))
+
+
+@pytest.mark.parametrize("problem", ["missing", "duplicate", "subset"])
+def test_untimed_verification_needs_full_expected_receipts(tmp_path, problem):
+    source = tmp_path / "input.pidx"
+    source.write_bytes(b"PCCIDXMOD1\nbytes")
+    item = dict(index=1, module_name="unit", path=source.name, size_bytes=source.stat().st_size,
+                sha256=_sha256(source), expected_artifact_sha256="a" * 64)
+    if problem == "missing":
+        del item["expected_artifact_sha256"]
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text(json.dumps({"schema": "pcc.stage2-object-inputs.v1",
+                                  "items": [item, item] if problem == "duplicate" else [item]}))
+    out = tmp_path / "output"
+    result = subprocess.run(
+        [sys.executable, "scripts/pcc_emit_rank.py", "--verify-only", "--compiler", sys.executable,
+         "--input-manifest", str(inputs), "--input-format", "indexed-pco", "--lane", "all",
+         "--output-dir", str(out), *(["--max-items", "1"] if problem == "subset" else [])],
+        capture_output=True, text=True, timeout=10, cwd=Path(__file__).resolve().parents[2],
+    )
+    assert result.returncode == 1 and "verification" in result.stderr
+    assert not out.exists()

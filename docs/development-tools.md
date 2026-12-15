@@ -341,6 +341,22 @@ byte-identical.
 uv run python scripts/pcc_optimization_trials.py freeze --costs "$OUT/costs.json" \
     --objects "$OBJECTS" --top 6 --output "$OUT/inputs"
 INPUTS="$OUT/inputs/inputs.json"
+uv run python scripts/run_process_tree_sample.py --performance-lock --cwd "$PWD" \
+    --timeout 1200 --auto-tree-rss-ceiling-bytes 17179869184 \
+    --stdout "$OUT/verify.stdout" --stderr "$OUT/verify.stderr" \
+    --result "$OUT/verify.json" --samples "$OUT/verify.tsv" -- \
+    "$PWD/.venv/bin/python" scripts/pcc_emit_rank.py --verify-only --no-performance-lock \
+    --compiler "$NEW/pcc1" --input-manifest "$INPUTS" --output-dir "$OUT/check" \
+    --input-format indexed-pco --lane all --jobs 2
+```
+
+The byte comparison can run before a quiet timing window is available.
+It uses the normal indexed worker without a timer and requires an expected
+digest for every object in the frozen set. Its separate verification schema
+cannot enter calibration. The outer watchdog owns the lock for this check.
+Stop on any mismatch. Timed trials check the same hashes again.
+
+```sh
 run_guarded_trial "$OUT/backend" emit --inputs "$INPUTS" --workers 6 \
     --base "$OLD/pcc1" --control "$OLD/pcc2" --trial "$NEW/pcc1" \
     --factor "Reuse instruction classifications within each fragment"
