@@ -1674,7 +1674,7 @@ def _scan_stack_map_payload(payload: bytes, *, compact_budget=None):
 
 
 def merge_stack_map_payloads(
-    payloads: tuple[bytes, ...],
+    payloads: tuple[bytes, ...] | list[bytes],
     *,
     compact_budget=None,
     _consume_payloads=False,
@@ -1692,8 +1692,8 @@ def merge_stack_map_payloads(
     CPU in dataclass construction).  The merged table is still fully decoded
     and validated by the final link before publication.
 
-    The private CPython-only consuming mode transfers an exact list of
-    detached bytes from its exclusive owner. The caller must charge any
+    The private consuming mode transfers an exact list of detached bytes
+    from a budgeted host or native final link. The caller must charge any
     separately retained aliases. Completed entries become None even if a
     later input fails; the caller must clear the remaining list on failure.
     Ordinary tuple callers keep their inputs and the original behavior.
@@ -1714,10 +1714,11 @@ def merge_stack_map_payloads(
     if _consume_payloads:
         import sys as execution_runtime
 
-        if (execution_runtime.implementation.name != "cpython"
-                or compact_budget is None or type(payloads) is not list
+        host_owner = execution_runtime.implementation.name == "cpython" and compact_budget is not None
+        native_owner = execution_runtime.implementation.name == "pcc" and compact_budget is None
+        if (not (host_owner or native_owner) or type(payloads) is not list
                 or any(type(payload) is not bytes for payload in payloads)):
-            raise PreciseStackMapError("consuming stack-map merge requires owned host bytes")
+            raise PreciseStackMapError("consuming stack-map merge requires owned host bytes or native snapshots")
         # During construction, functions/table own one detached copy of each
         # accumulated chunk. The joined output does not exist yet. Consuming
         # inputs retire before the separate two-copy merge-join admission, so
@@ -1906,20 +1907,17 @@ def merge_stack_map_payloads(
             if compact_budget is not None:
                 del blob
         if _consume_payloads:
-            # This private CPython path transfers an owned list. All surviving
-            # function chunks and root keys are detached bytes; the scan and
-            # source-index cache hold only integers. Retire the actual slot
-            # and loop reference before reducing the remaining raw-input term.
-            # Keep input headers, list storage and caller retention charged.
-            if execution_runtime.implementation.name == "cpython":
-                retired_size = len(payload)
-                scanned = None
-                source_index_cache = None
-                scan_entries = 0
-                payloads[consumed_index] = None
-                payload = None
-                input_bytes -= retired_size
-                consumed_index += 1
+            # All function chunks and root keys are detached. Preserve the
+            # slot count while releasing the input before the final join.
+            if compact_budget is not None:
+                input_bytes -= len(payload)
+            scanned = None
+            source_index_cache = None
+            source_table = None
+            scan_entries = 0
+            payloads[consumed_index] = None
+            payload = None
+            consumed_index += 1
         elif _share_suffixes:
             # The next scanner/planner must not overlap this input's range
             # cache or descriptor list. Output chunks remain independently

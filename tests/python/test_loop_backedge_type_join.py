@@ -247,3 +247,40 @@ def test_the_while_condition_reads_the_joined_type():
         "    return 0\n"
     )
     assert _call_arg_types(fn, "x", "check") == ["DynType"]
+
+
+@pytest.mark.parametrize("depth", [3, 6, 12])
+def test_nested_loop_retry_reuses_only_identical_child_inputs(monkeypatch, depth):
+    from pcc.frontends.python import type_infer
+
+    visits = 0
+    original = type_infer._infer_while_pass
+
+    def counted(ctx, scope, stmt):
+        nonlocal visits
+        visits += 1
+        return original(ctx, scope, stmt)
+
+    monkeypatch.setattr(type_infer, "_infer_while_pass", counted)
+    lines = ["def f(flag):"]
+    for i in range(depth):
+        indent = "    " * (i + 1)
+        lines.extend([f"{indent}x{i} = 1", f"{indent}while flag:", f"{indent}    x{i} = 'a'"])
+    lines.append("    return x0")
+    fn = _function("\n".join(lines))
+    assert visits <= 4 * depth
+    assert _assignment_types(fn, f"x{depth - 1}")[-1] == "DynType"
+
+
+def test_nested_loop_retry_sees_new_parent_binding():
+    fn = _function("""\
+def f(flag):
+    x = 1
+    while flag:
+        y = 1
+        while flag:
+            print(x)
+            y = 'a'
+        x = 'b'
+""")
+    assert _call_arg_types(fn, "x", "print") == ["DynType"]

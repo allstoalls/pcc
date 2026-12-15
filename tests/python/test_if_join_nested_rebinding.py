@@ -211,3 +211,49 @@ read_fields(True, True)
     native = subprocess.run([str(binary)], capture_output=True, timeout=30)
     assert native.returncode == 0, native.stderr
     assert native.stdout == reference.stdout
+
+
+@pytest.mark.parametrize("size", [16, 64, 256])
+def test_if_undo_tracks_writes_only(monkeypatch, size):
+    from pcc.frontends.python import type_infer
+
+    writes = []
+    original = type_infer._restore_then_arm
+
+    def inspect(scope, before):
+        writes.append(tuple(before))
+        return original(scope, before)
+
+    monkeypatch.setattr(type_infer, "_restore_then_arm", inspect)
+    prelude = "".join(f"    x{i} = 1\n" for i in range(size))
+    arms = "".join(
+        f"    if flag:\n        x{i} = 0\n        x{i} = 1\n    else:\n        x{i} = 2\n"
+        for i in range(size)
+    )
+    _assignment_types("def f(flag):\n" + prelude + arms + "    return x0\n", "x0")
+    assert writes == [(f"x{i}",) for i in range(size)]
+
+
+def test_nested_arm_restores_class_identity_and_keeps_else_changes():
+    from pcc.frontends.python import type_infer as infer
+
+    scope = infer._Scope()
+    first, second, third = object(), object(), object()
+    scope.define("C", first)
+    scope.class_objects.add("C")
+    parent = {}
+    child = {}
+    scope.arm_writes = child
+    scope.define("C", second)
+    scope.define("y", second)
+    scope.arm_writes = parent
+    inner = infer._restore_then_arm(scope, child)
+    assert scope.is_class_object("C") and scope.lookup("C") is first
+    infer._merge_then_arm(scope, inner)
+    scope.arm_writes = None
+    outer = infer._restore_then_arm(scope, parent)
+    assert scope.is_class_object("C") and scope.lookup("y") is None
+    scope.define("C", third)
+    infer._merge_then_arm(scope, outer)
+    assert scope.lookup("C") is third and not scope.is_class_object("C")
+    assert scope.lookup("y") is second

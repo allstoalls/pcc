@@ -729,8 +729,9 @@ def _emitted_symbol_id(
     symbol_ids: dict[str, int],
     symbol_names: list[str],
 ) -> int:
-    if symbol in symbol_ids:
-        return symbol_ids[symbol]
+    existing = symbol_ids.get(symbol)
+    if existing is not None:
+        return existing
     symbol_id = len(symbol_names)
     symbol_ids[symbol] = symbol_id
     symbol_names.append(symbol)

@@ -1523,23 +1523,25 @@ def _final_section_rows(
 def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs) -> list[dict]:
     """Canonical locals/externals/undefined numbering shared by preparation."""
     result = []
-    for external in (False, True):
-        for index, section in enumerate(source_sections, start=1):
-            for symbol in _source_symbols_in_offset_order(section):
-                if symbol.external != external:
-                    continue
-                n_type = spec.N_SECT
-                if symbol.external:
-                    n_type |= spec.N_EXT
-                if symbol.private_external:
-                    n_type |= spec.N_PEXT
-                result.append({
-                    "name": symbol.name,
-                    "n_type": n_type,
-                    "n_sect": index,
-                    "n_desc": spec.N_WEAK_DEF if symbol.weak_definition else 0,
-                    "n_value": addrs[index - 1] + symbol.offset,
-                })
+    externals = []
+    for index, section in enumerate(source_sections, start=1):
+        for symbol in _source_symbols_in_offset_order(section):
+            n_type = spec.N_SECT
+            target = result
+            if symbol.external:
+                n_type |= spec.N_EXT
+                target = externals
+            if symbol.private_external:
+                n_type |= spec.N_PEXT
+            target.append({
+                "name": symbol.name,
+                "n_type": n_type,
+                "n_sect": index,
+                "n_desc": spec.N_WEAK_DEF if symbol.weak_definition else 0,
+                "n_value": addrs[index - 1] + symbol.offset,
+            })
+    result.extend(externals)
+    externals.clear()
     for name in sorted(undefined_names):
         result.append({
             "name": name,
@@ -1679,6 +1681,7 @@ class OwnedMergedSourceView:
         proven_relocations=None, compact_budget=None, _compact_rows=None, _row_storage=None,
         _payload_storage=None,
     ) -> None:
+        self._text_runs = {}
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
             if _compact_rows is not None or _row_storage is not None or _payload_storage is not None:
@@ -1784,12 +1787,14 @@ class OwnedMergedSourceView:
             end = 0
             count = 0
             chunks = []
+            runs = []
             for position in range(len(inputs)):
                 data, source, bias, names = inputs[position]
                 if (bias < end or bias % 4 or bias + source.data_size > section["size"]
                         or bias + source.data_size > 0x80000000):
                     raise NativeObjectError("invalid ordered text relocation placement")
                 end = bias + source.data_size
+                runs.append((count, source.relocation_count))
                 count += source.relocation_count
                 _validate_final_link_relocation_count(count)
                 chunks.append(_project_ordered_text_rows(
@@ -1799,6 +1804,30 @@ class OwnedMergedSourceView:
                 inputs[position] = None
             self._raw_relocations[index] = b"".join(chunks)
             section["nreloc"] = count
+            # Each chunk is descending. The intervals checked above are
+            # disjoint and increasing, so reverse only the chunk order.
+            self._text_runs[index] = (self._raw_relocations[index], tuple(runs))
+
+    def _ordered_text_runs(self, section, rows):
+        proof = self._text_runs.get(section["_pcc_source_index"])
+        if proof is not None and proof[0] is rows:
+            return proof[1]
+        return None
+
+    def _text_run_indices(self, runs) -> list[int]:
+        # Keep the inner traversal on integer lanes. Escaping a range into
+        # the generic iterator protocol boxes every index under pcc1.
+        indices = []
+        position: int = len(runs)
+        while position > 0:
+            position -= 1
+            run = runs[position]
+            index: int = int(run[0])
+            stop: int = index + int(run[1])
+            while index < stop:
+                indices.append(index)
+                index += 1
+        return indices
 
     def link_view(self):
         return self

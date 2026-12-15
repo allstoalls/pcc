@@ -1695,6 +1695,8 @@ def link_relocatable_native(
         # Drop this local too: data_parts must own every remaining view so
         # the joins below really release the inputs before their budget credit.
         payload = None
+        external_definitions = None
+        local_renames = None
 
     # Keep each input payload once while calculating offsets. Growing the
     # merged bytearray for every object copies an ever-larger prefix in the
@@ -1721,7 +1723,13 @@ def link_relocatable_native(
 
     if stack_map_payloads:
         try:
-            if compact_budget is None:
+            if direct_text and _NATIVE_PAYLOAD_READS:
+                # Each snapshot is a detached byte string. Release it once
+                # its validated records have been copied into the merge.
+                stack_payload, stack_address_offsets = merge_stack_map_payloads(
+                    stack_map_payloads, _consume_payloads=True,
+                )
+            elif compact_budget is None:
                 stack_payload, stack_address_offsets = merge_stack_map_payloads(
                     tuple(stack_map_payloads)
                 )
@@ -1744,6 +1752,8 @@ def link_relocatable_native(
                     )
                 finally:
                     compact_budget.retained_bytes = previous_retained_bytes
+            # The merged table owns its bytes, including during transcoding.
+            stack_map_payloads = None
             if _final_executable and precise_stackmap_runtime_format() == RUNTIME_TABLE_VERSION:
                 if compact_budget is not None:
                     compact_budget.check_peak(
@@ -1758,9 +1768,6 @@ def link_relocatable_native(
                 )
         except PreciseStackMapError as exc:
             raise LinkError(f"merged stack-map table is invalid: {exc}") from exc
-        # The merged payload owns its bytes. Input table snapshots can be
-        # large in a self-host link and are no longer needed after this phase.
-        stack_map_payloads = None
         stack_key = ("__DATA", "__pcc_stackmaps")
         stack_section = _MergedSection(
             stack_key[0], stack_key[1], spec.S_REGULAR,
@@ -1810,10 +1817,11 @@ def link_relocatable_native(
     import struct as _struct
     # Where each defined symbol landed, so a rebased address can be named.
     symbol_at: dict[tuple[tuple[str, str], int], str] = {}
-    for key, section in merged.items():
-        for sym in section.symbols:
-            if not sym.weak_definition:
-                symbol_at.setdefault((key, sym.offset), sym.name)
+    if rebases:
+        for key, section in merged.items():
+            for sym in section.symbols:
+                if not sym.weak_definition:
+                    symbol_at.setdefault((key, sym.offset), sym.name)
 
     for target, entry, input_addrs, input_keys in rebases:
         offset = entry.offset

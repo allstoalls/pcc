@@ -630,7 +630,8 @@ def prepare_executable_object(objects, *, archives, semantic_manifest, _consume_
     assert coordinator_timing is None
     return Graph()
 def _prepare_executable_image(merged, *, entry, minos, identifier, link_receipt=None,
-                              export_symbols=(), host_import_symbols=()):
+                              _consume_source=False, export_symbols=(), host_import_symbols=()):
+    assert not _consume_source
     return (b"prepared", identifier)
 def _finish_executable_image(plan, identifier, phase_callback):
     gc.collect()

@@ -211,6 +211,11 @@ def test_disjoint_ordered_text_uses_final_symbol_numbers_and_keeps_row_order(cou
     assert actual._payloads == expected._payloads
     assert actual._raw_relocations == expected._raw_relocations
     assert len(actual._raw_relocations[0]) == count * 2 * 12
+    runs = actual._ordered_text_runs(actual.sections()[0], actual._raw_relocations[0])
+    assert runs == ((0, count), (count, count))
+    assert actual._text_run_indices(runs) == expected.compact_relocation_index_list(
+        expected.sections()[0], ordered=True,
+    )
 
 
 def test_ordered_extern_proof_is_bound_to_the_decoded_input(monkeypatch):
@@ -232,3 +237,51 @@ def test_ordered_extern_proof_is_bound_to_the_decoded_input(monkeypatch):
             inputs, _consume_inputs=True, _source_view=True, _final_executable=True,
         )
         assert result.sections()[0]["nreloc"] == 2
+
+
+def test_final_link_skips_sort_only_for_original_disjoint_text_rows(monkeypatch):
+    from pcc.backend.macho_exec import link_prepared_executable
+
+    def inputs():
+        return [_packed(_caller()), _packed(_helper())]
+
+    expected = link_executable(inputs())
+    view = link_relocatable_native(
+        inputs(), _source_view=True, _consume_inputs=True, _final_executable=True,
+    )
+    rows = view._raw_relocations[0]
+    sec = view.sections()[0]
+    assert view._ordered_text_runs(sec, rows) == ((0, 2),)
+    copy = bytes(bytearray(rows))
+    assert view._ordered_text_runs(sec, copy) is None
+    original = OwnedMergedSourceView._section_relocation_index_list
+
+    def check(self, buffer, ordered):
+        assert buffer is not rows
+        return original(self, buffer, ordered)
+
+    monkeypatch.setattr(OwnedMergedSourceView, "_section_relocation_index_list", check)
+    assert link_prepared_executable(view) == expected
+    assert view.compact_relocation_rows(sec) is rows
+
+
+def test_consuming_executable_releases_private_row_tables(monkeypatch):
+    from pcc.backend import macho_exec
+
+    expected = link_executable([_caller(), _helper()])
+    prepare = macho_exec.prepare_executable_object
+    captured = []
+
+    def observe(*args, **kwargs):
+        view = prepare(*args, **kwargs)
+        assert view._raw_relocations and view._text_runs and view._symbol_index
+        captured.append(view)
+        return view
+
+    monkeypatch.setattr(macho_exec, "prepare_executable_object", observe)
+    actual = link_executable(
+        [_packed(_caller()), _packed(_helper())], _consume_inputs=True, _direct_source_view=True,
+    )
+    assert actual == expected
+    view, = captured
+    assert not view._raw_relocations and not view._text_runs and not view._symbol_index

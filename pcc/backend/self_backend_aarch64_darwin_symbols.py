@@ -30,7 +30,9 @@ def asm_symbol_prevalidated(
 
 
 def sanitize_label(value: str) -> str:
-    text = value.replace(".", "dot")
+    text = value.replace(".", "dot") if "." in value else value
+    if text.isascii() and (text.isidentifier() or text.isalnum()):
+        return text
     return re.sub(r"[^A-Za-z0-9_]", "_", text)
 
 

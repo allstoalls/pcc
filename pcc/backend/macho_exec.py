@@ -63,6 +63,7 @@ from .native_object import (
     OwnedMergedSourceView,
     PackedNativeObject,
     PackedNativeSymbol,
+    _validate_final_link_relocation_count,
 )
 from .precise_stackmap import (
     ARCH_AARCH64,
@@ -881,6 +882,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
         image_started = coordinator_timing.begin("macho_link_image")
     plan = _prepare_executable_image(
         merged,
+        _consume_source=consume_inputs and direct_source_view,
         entry=entry,
         minos=minos,
         identifier=identifier,
@@ -937,6 +939,27 @@ def link_prepared_executable(
     )
 
 
+def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches) -> None:
+    """Scan complete compact rows directly without constructing row indices."""
+    branch: int = spec.ARM64_RELOC_BRANCH26
+    got_page: int = spec.ARM64_RELOC_GOT_LOAD_PAGE21
+    got_offset: int = spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12
+    cursor: int = abi_constant("object.bytes.data_offset")
+    end: int = cursor + len(rows)
+    while cursor < end:
+        if load_i8(rows, cursor + 10):
+            index: int = load_i32(rows, cursor + 4) & 0xFFFFFFFF
+            kind: int = load_i8(rows, cursor + 11) & 0xFF
+            name = names[index]
+            if name in imports:
+                relocated.add(name)
+                if kind == branch or kind == got_page or kind == got_offset:
+                    code.add(name)
+            if kind == branch:
+                branches.add(name)
+        cursor += 12
+
+
 def _prepare_executable_image(
     merged: NativeObject,
     *,
@@ -945,6 +968,7 @@ def _prepare_executable_image(
     identifier: bytes = b"pcc-linked",
     link_receipt=None,
     compact_budget=None,
+    _consume_source=False,
     _owned_output=None,
     export_symbols=(),
     host_import_symbols=(),
@@ -1061,6 +1085,10 @@ def _prepare_executable_image(
     branch_targets_set: set[str] = set()
     names_all = [s["name"] for s in symbols]
     imports_set = set(imports)
+    patch_data_offset = abi_constant("object.bytes.data_offset") if _NATIVE_PATCH_WORDS else 0
+    branch_kind = spec.ARM64_RELOC_BRANCH26
+    got_page = spec.ARM64_RELOC_GOT_LOAD_PAGE21
+    got_offset = spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12
     for sec in sections:
         # Reference classification is set-based and does not depend on address order.
         rows = relocations = row_window = row_error = None
@@ -1081,16 +1109,22 @@ def _prepare_executable_image(
                             )
                 if relocations is None:
                     rows = OwnedMergedSourceView.compact_relocation_rows(obj, sec)
-                    relocations = OwnedMergedSourceView.compact_relocation_index_list(
-                        obj, sec, ordered=False,
-                    )
+                    count = len(rows) // 12
+                    _validate_final_link_relocation_count(count)
+                    if _NATIVE_PATCH_WORDS and type(rows) is bytes:
+                        _classify_native_rows(
+                            rows, names_all, imports_set, relocated_imports,
+                            code_imports_set, branch_targets_set,
+                        )
+                        continue
+                    relocations = range(count)
             else:
                 relocations = obj.iter_relocations(sec, ordered=False)
             for r in relocations:
                 if source_view:
                     start = r * 12  # _COMPACT_RELOCATION: <IIBBBB
                     if _NATIVE_PATCH_WORDS:
-                        cursor = abi_constant("object.bytes.data_offset") + start
+                        cursor = patch_data_offset + start
                         reloc_symbolnum = load_i32(rows, cursor + 4) & 0xFFFFFFFF
                         reloc_extern = load_i8(rows, cursor + 10) & 0xFF
                         reloc_type = load_i8(rows, cursor + 11) & 0xFF
@@ -1108,16 +1142,14 @@ def _prepare_executable_image(
                 nm = names_all[reloc_symbolnum]
                 if nm in imports_set:
                     relocated_imports.add(nm)
-                if reloc_type == spec.ARM64_RELOC_BRANCH26:
+                    if reloc_type == branch_kind or reloc_type == got_page or reloc_type == got_offset:
+                        code_imports_set.add(nm)
+                if reloc_type == branch_kind:
                     # Every call target is a candidate for a range-extension
                     # thunk; which ones need one is only known once addresses
                     # exist, and sizing the island from the candidates avoids a
                     # second layout pass (an unused slot is 12 zero bytes).
                     branch_targets_set.add(nm)
-                if reloc_type in (spec.ARM64_RELOC_BRANCH26,
-                                  spec.ARM64_RELOC_GOT_LOAD_PAGE21,
-                                  spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12):
-                    code_imports_set.add(nm)
         except BaseException:
             import sys as execution_runtime
             if execution_runtime.implementation.name == "cpython":
@@ -1159,18 +1191,20 @@ def _prepare_executable_image(
     # section's alignment. A symbol defined in those sections gets its offset
     # within that block, which is what a TLV descriptor's third field holds.
     thread_block_offset: dict[str, int] = {}
+    thread_bases = {}
     _tblk = 0
-    for sec in sections:
+    for index, sec in enumerate(sections, start=1):
         stype = sec["flags"] & spec.SECTION_TYPE
         if stype in (_S_THREAD_LOCAL_REGULAR, _S_THREAD_LOCAL_ZEROFILL):
             _tblk = _align(_tblk, 1 << sec["align"])
-            base = _tblk
-            for sym in symbols:
-                if (sym["n_type"] & spec.N_TYPE) == spec.N_SECT and \
-                        sections[sym["n_sect"] - 1] is sec:
-                    thread_block_offset[sym["name"]] = base + (
-                        sym["n_value"] - sec["addr"])
-            _tblk = base + sec["size"]
+            thread_bases[index] = _tblk - sec["addr"]
+            _tblk += sec["size"]
+    if thread_bases:
+        for sym in symbols:
+            if (sym["n_type"] & spec.N_TYPE) == spec.N_SECT:
+                bias = thread_bases.get(sym["n_sect"])
+                if bias is not None:
+                    thread_block_offset[sym["name"]] = bias + sym["n_value"]
 
     # --- section layout ----------------------------------------------------
     text_out: list[_Out] = []
@@ -1496,10 +1530,13 @@ def _prepare_executable_image(
 
     # --- symbol addresses --------------------------------------------------
     section_addr = {}
+    output_by_key = {
+        (out.segname, out.sectname): out for out in text_out + data_out + debug_out
+    }
     for index, sec in enumerate(sections, start=1):
-        for out in text_out + data_out + debug_out:
-            if (out.segname, out.sectname) == (sec["segname_str"], sec["sectname_str"]):
-                section_addr[index] = (out, sec["addr"])
+        out = output_by_key.get((sec["segname_str"], sec["sectname_str"]))
+        if out is not None:
+            section_addr[index] = (out, sec["addr"])
     sym_addr: dict[str, int] = {}
     dropped_symbols: set[str] = set()
     for name, sym in defined.items():
@@ -1569,7 +1606,6 @@ def _prepare_executable_image(
     reloc_pageoff12 = spec.ARM64_RELOC_PAGEOFF12
     reloc_got_pageoff12 = spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12
     reloc_unsigned = spec.ARM64_RELOC_UNSIGNED
-    patch_data_offset = abi_constant("object.bytes.data_offset") if _NATIVE_PATCH_WORDS else 0
     for sec_index, sec in enumerate(sections, start=1):
         mapping = section_addr.get(sec_index)
         if mapping is None:
@@ -1580,6 +1616,7 @@ def _prepare_executable_image(
             if _owned_output is not None:
                 _owned_output.begin_section(obj, sec, out)
         pending_addend = 0
+        text_runs = None
         rows = relocations = row_window = row_error = None
         try:
             if source_view:
@@ -1598,9 +1635,14 @@ def _prepare_executable_image(
                             )
                 if relocations is None:
                     rows = OwnedMergedSourceView.compact_relocation_rows(obj, sec)
-                    relocations = OwnedMergedSourceView.compact_relocation_index_list(
-                        obj, sec, ordered=True,
-                    )
+                    if type(obj) is OwnedMergedSourceView and _owned_output is None:
+                        text_runs = obj._ordered_text_runs(sec, rows)
+                    if text_runs is None:
+                        relocations = OwnedMergedSourceView._section_relocation_index_list(
+                            obj, rows, ordered=True,
+                        )
+                    else:
+                        relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
             else:
                 relocations = obj.iter_relocations(sec, ordered=True)
             import sys as execution_runtime
@@ -1879,6 +1921,13 @@ def _prepare_executable_image(
     # the release after this function returns.
     if not source_view:
         del obj
+    elif _consume_source and type(obj) is OwnedMergedSourceView:
+        # Only the direct executable owner transfers these tables. A
+        # prepared view provided by a caller retains its row inventory.
+        rows = relocations = text_runs = None
+        obj._text_runs.clear()
+        obj._raw_relocations.clear()
+        obj._symbol_index.clear()
     import sys as execution_runtime
     if execution_runtime.implementation.name == "cpython":
         if _owned_output is not None:

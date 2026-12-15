@@ -220,6 +220,41 @@ def _host_static_metadata(metadata_labels) -> bool:
     return True
 
 
+def resolve_trampolines(targets):
+    """Resolve each forwarding edge once, preserving the first repeated label.
+
+    A cycle has no common exit. Each member resolves to itself, while a
+    prefix feeding the cycle resolves to the member it actually enters.
+    Distance and fallthrough proofs remain specific to each branch site.
+    """
+    resolved = {}
+    path = []
+    for source, target in targets.items():
+        if source in resolved:
+            continue
+        if target not in targets:
+            resolved[source] = target
+            continue
+        current = source
+        while current in targets and current not in resolved:
+            resolved[current] = None
+            path.append(current)
+            current = targets[current]
+        if current in resolved:
+            destination = resolved[current]
+            if destination is None:
+                while path:
+                    member = path.pop()
+                    resolved[member] = member
+                    if member == current:
+                        break
+            else:
+                current = destination
+        while path:
+            resolved[path.pop()] = current
+    return resolved
+
+
 def thread_trampoline_branches_records(ctx, records, metadata_labels=()):
     trampolines = {}
     label_index = {}
@@ -245,6 +280,7 @@ def thread_trampoline_branches_records(ctx, records, metadata_labels=()):
                 trampolines[label] = branch[1]
     if not trampolines:
         return records
+    destinations = resolve_trampolines(trampolines)
     rewritten = []
     for index, record_id in enumerate(records):
         branch = _branch(ctx, record_id)
@@ -252,11 +288,7 @@ def thread_trampoline_branches_records(ctx, records, metadata_labels=()):
             rewritten.append(record_id)
             continue
         opcode, target = branch
-        resolved = target
-        seen = set()
-        while resolved in trampolines and resolved not in seen:
-            seen.add(resolved)
-            resolved = trampolines[resolved]
+        resolved = destinations.get(target, target)
         limit = 6000 if opcode in ("cbz", "cbnz", "tbz", "tbnz") else (200000 if opcode.startswith("b.") else 0)
         if (resolved == target or (limit and
                 (resolved not in label_index or abs(label_index[resolved] - index) > limit))):
@@ -327,6 +359,7 @@ def _thread_trampoline_branches_host(ctx, records, metadata_labels, candidates):
     # while using its last position for distance proofs.
     if repeated_label:
         return thread_trampoline_branches_records(ctx, records, metadata_labels)
+    destinations = resolve_trampolines(trampolines)
     rewritten = list(records)
     referenced = set(metadata_labels)
     for index in branch_positions:
@@ -335,15 +368,10 @@ def _thread_trampoline_branches_host(ctx, records, metadata_labels, candidates):
         if branch is None:
             continue
         opcode, target = branch
-        resolved = trampolines.get(target)
+        resolved = destinations.get(target)
         if resolved is None:
             referenced.add(target)
             continue
-        if resolved in trampolines:
-            seen = {target}
-            while resolved in trampolines and resolved not in seen:
-                seen.add(resolved)
-                resolved = trampolines[resolved]
         limit = 6000 if opcode in ("cbz", "cbnz", "tbz", "tbnz") else (200000 if opcode.startswith("b.") else 0)
         if not (resolved == target or (limit and
                 (resolved not in label_index or abs(label_index[resolved] - index) > limit))):

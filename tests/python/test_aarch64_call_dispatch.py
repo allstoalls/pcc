@@ -208,3 +208,32 @@ def test_non_call_darwin_syscall_rejection_still_precedes_slot_lookup():
             indexed_kernel=kernel, indexed_dest_id=7,
         )
     assert kernel.events == []
+
+
+@pytest.mark.parametrize("slot_error", [False, True])
+def test_exact_indexed_call_checks_slot_once_before_header(monkeypatch, slot_error):
+    from pcc.backend import self_backend_aarch64_darwin as darwin
+
+    kernel = object.__new__(darwin.IndexedFunctionKernel)
+    events = []
+
+    def slot(self, value):
+        events.append(("slot", value))
+        if slot_error:
+            raise IndexError("invalid destination slot")
+        return 2
+
+    def header(self, index):
+        events.append(("header", index))
+        raise ValueError("stop at header")
+
+    monkeypatch.setattr(darwin.IndexedFunctionKernel, "instruction_fact_by_id",
+                        lambda self, index: CompilerInt4(7, 0, 0, 0))
+    monkeypatch.setattr(darwin.IndexedFunctionKernel, "value_slot_id", slot)
+    monkeypatch.setattr(darwin.IndexedFunctionKernel, "call_header", header)
+    with pytest.raises(IndexError if slot_error else ValueError,
+                       match="invalid destination slot" if slot_error else "stop at header"):
+        darwin._emit_indexed_instruction_core(
+            object(), "entry", kernel, 2, 4, 6, PARSED_INSTRUCTION_KIND_CALL, 3, False,
+        )
+    assert events == ([("slot", 7)] if slot_error else [("slot", 7), ("header", 3)])

@@ -36,11 +36,11 @@ Across nine modules completed on all four targets, direct emission used
 
 On macOS arm64, [indexed mem2reg and SROA](development-tools.md#choosing-a-compiler-measurement)
 reduced native frontend CPU by 9–39% on three fixed inputs versus the text tier.
-After [shared-base traversal and export fixes](../tests/python/test_dataclass_inheritance_exports.py),
-cold Stage1/Stage2 took 699/898 s versus 822/1,154 s at `57e77b67b`. Each rebuilt 785 modules
-with zero direct fallbacks. The two compilers matched byte for byte. Stage2 peaked at 5.67 GiB,
-including a 4.92 GiB link peak. The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
-timed out. A longer diagnostic took 198 s. Defer Stage3 until both stages beat 500 s. Recheck all four targets.
+Cold Stage1/Stage2 took 719/916 s versus 699/898 s at `02b13076c`. Both rebuilt 785 modules
+and produced identical compilers with zero direct fallbacks. Stage2 peaked at 5.71 GiB.
+The worker span grew by 29 s. [Native linking](../tests/python/test_owned_link_proven_relocations.py)
+fell from 116 to 94 s and from 4.92 to 4.72 GiB. The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
+timed out. A separate run took 198 s. Defer Stage3 until both stages beat 500 s. Recheck all four targets.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)

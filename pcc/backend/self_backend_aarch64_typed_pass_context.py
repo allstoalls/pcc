@@ -161,6 +161,13 @@ class TypedPassContext:
         return self.fragments.symbol_names[symbol_id]
 
     def label(self, record_id):
+        if 0 <= record_id < self.decoded_limit and (self.native_headers or self.host_headers is not None):
+            records = self.fragments.records
+            if records.get_unchecked(record_id * 4 + 1) != EMISSION_RECORD_LABEL:
+                return None
+            symbol_id = records.get_unchecked(record_id * 4)
+            self.symbol(symbol_id)
+            return symbol_id
         record: CompilerInt4 = self.record(record_id)
         if record.second == EMISSION_RECORD_LABEL:
             self.symbol(record.first)

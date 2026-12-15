@@ -339,3 +339,18 @@ def test_host_clears_partial_transfer_and_restores_budget_on_failure(tmp_path, m
     assert scans == 2 and len(transferred) == 1
     assert transferred[0].rows == [] and transferred[0].stream is None
     assert budget.retained_bytes == 1024
+
+
+def test_private_native_snapshots_retire_without_a_host_budget(monkeypatch):
+    payloads = [_payload((3,)), _payload((1,)), _payload((2,))]
+    expected = maps.merge_stack_map_payloads(tuple(payloads))
+    runtime = SimpleNamespace(**vars(sys.implementation))
+    runtime.name = "pcc"
+    monkeypatch.setattr(sys, "implementation", runtime)
+    owned = list(payloads)
+    assert maps.merge_stack_map_payloads(owned, _consume_payloads=True) == expected
+    assert owned == [None, None, None]
+    owned = [payloads[0], payloads[1][:-1], payloads[2]]
+    with pytest.raises(maps.PreciseStackMapError):
+        maps.merge_stack_map_payloads(owned, _consume_payloads=True)
+    assert owned == [None, payloads[1][:-1], payloads[2]]

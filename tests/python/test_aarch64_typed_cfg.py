@@ -607,3 +607,38 @@ def test_native_prepass_opcode_settles_instructions_without_caches(monkeypatch):
         assert set(ctx.branches) == branches and len(branches) == 2
     finally:
         owner.close()
+
+
+@pytest.mark.parametrize("size", [64, 256, 1024])
+@pytest.mark.parametrize("as_text", [False, True])
+def test_trampoline_resolution_visits_each_edge_once(size, as_text):
+    class Edges(dict):
+        reads = 0
+
+        def __getitem__(self, key):
+            self.reads += 1
+            return super().__getitem__(key)
+
+    def label(i):
+        return f"L{i}" if as_text else i
+
+    for cycle in (False, True):
+        edges = Edges((label(i), label(i + 1)) for i in range(size))
+        if cycle:
+            edges[label(size)] = label(size // 2)
+            edges[label(-1)] = label(size - 1)
+        resolved = typed.resolve_trampolines(edges)
+        assert edges.reads <= len(edges)
+        for i in range(size):
+            assert resolved[label(i)] == label(max(i, size // 2) if cycle else size)
+        if cycle:
+            assert resolved[label(size)] == label(size)
+            assert resolved[label(-1)] == label(size - 1)
+
+
+@pytest.mark.parametrize("name", ["", "L_1", "0", "4_a", "α.0", "x.y/z", "a$\n#", ".dot"])
+def test_block_label_keeps_ascii_grammar(name):
+    import re
+    from pcc.backend.self_backend_aarch64_darwin_symbols import sanitize_label
+
+    assert sanitize_label(name) == re.sub(r"[^A-Za-z0-9_]", "_", name.replace(".", "dot"))

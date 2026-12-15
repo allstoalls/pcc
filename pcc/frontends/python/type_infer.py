@@ -897,11 +897,12 @@ class _Scope:
     globals → builtins (builtins live as a fallback in ``_lookup``).
     """
 
-    __slots__ = ("bindings", "parent", "class_objects", "kind")
+    __slots__ = ("bindings", "parent", "class_objects", "kind", "arm_writes")
 
     def __init__(self, parent: Optional["_Scope"] = None, kind: str = "") -> None:
         self.bindings: dict[str, Type] = {}
         self.class_objects: set[str] = set()
+        self.arm_writes: Optional[dict] = None
         # "class", "function" or "comprehension" for the scope that owns
         # its names; "" for the module and a narrowing child.
         self.kind = kind
@@ -916,6 +917,9 @@ class _Scope:
         return -1
 
     def define(self, name: str, ty: Type) -> None:
+        before = self.arm_writes
+        if before is not None and name not in before:
+            before[name] = (self.bindings.get(name), name in self.class_objects)
         self.bindings[name] = ty
         self.class_objects.discard(name)
 
@@ -3546,39 +3550,55 @@ def _scope_restore(scope: _Scope, bindings: dict, class_objects: set) -> None:
     scope.class_objects.update(class_objects)
 
 
-def _scope_merge_arm_changes(
-    scope: _Scope,
-    pre_bindings: dict,
-    pre_class_objects: set,
-    then_bindings: dict,
-    then_class_objects: set,
-) -> None:
-    """Apply the then arm's binding changes under the else arm's.
-
-    ``scope`` holds the pre-``if`` bindings plus the else arm's changes. The
-    result is what inferring both arms one after the other in one scope gave:
-    every name the then arm changed takes its then-arm binding unless the
-    else arm changed the same name, in which case the else arm's stays.
-    """
-    for name in then_bindings:
-        then_ty = then_bindings[name]
-        if name in pre_bindings and pre_bindings[name] is then_ty:
+def _restore_then_arm(scope: _Scope, before: dict) -> dict:
+    """Save the then arm's writes and restore the entry state for the else."""
+    changes = {}
+    parent = scope.arm_writes
+    for name, state in before.items():
+        if parent is not None and name not in parent:
+            parent[name] = state
+        original, was_class = state
+        current = scope.bindings.get(name)
+        is_class = name in scope.class_objects
+        if original is current and was_class == is_class:
             continue
-        else_changed = (
-            name not in pre_bindings and name in scope.bindings
-        ) or (
-            name in pre_bindings and scope.bindings.get(name) is not pre_bindings[name]
-        )
-        if not else_changed:
-            scope.bindings[name] = then_ty
-    else_added = scope.class_objects - pre_class_objects
-    else_removed = pre_class_objects - scope.class_objects
-    merged = (pre_class_objects - (pre_class_objects - then_class_objects)) | (
-        then_class_objects - pre_class_objects
-    )
-    merged = (merged - else_removed) | else_added
-    scope.class_objects.clear()
-    scope.class_objects.update(merged)
+        changes[name] = (original, was_class, current, is_class)
+        if original is None:
+            scope.bindings.pop(name, None)
+        else:
+            scope.bindings[name] = original
+        if was_class:
+            scope.class_objects.add(name)
+        else:
+            scope.class_objects.discard(name)
+    return changes
+
+
+def _merge_then_arm(scope: _Scope, changes: dict) -> None:
+    """Keep else-arm changes, joining type and class identity independently."""
+    for name, change in changes.items():
+        original, was_class, current, is_class = change
+        if scope.bindings.get(name) is original and current is not original:
+            scope.bindings[name] = current
+        if was_class != is_class and (name in scope.class_objects) == was_class:
+            if is_class:
+                scope.class_objects.add(name)
+            else:
+                scope.class_objects.discard(name)
+
+
+def _same_loop_inputs(scope: _Scope, elem_ty, saved) -> bool:
+    # Hold the original objects for the duration of the enclosing loop.
+    # Equal spellings alone cannot establish identical imported classes.
+    if scope is not saved[0] or elem_ty is not saved[1] or scope.arm_writes is not saved[2]:
+        return False
+    previous = saved[3]
+    if len(previous) != len(scope.bindings) or saved[4] != scope.class_objects:
+        return False
+    for name, ty in previous.items():
+        if scope.bindings.get(name) is not ty:
+            return False
+    return True
 
 
 def _infer_while_pass(ctx: _InferCtx, scope: _Scope, stmt: While) -> tuple:
@@ -3654,6 +3674,17 @@ def _infer_loop_to_fixed_point(
     ``for`` target), the inferred body, the locals given an object slot and
     every local read as ``dyn`` at the loop top.
     """
+    # A parent loop may retry after widening one of its own variables.
+    # Replay a completed child only under identical entry bindings. The
+    # cache belongs to that single parent solve and never crosses functions.
+    parent_frame = None
+    if ctx.loop_exit_frames:
+        parent_frame = ctx.loop_exit_frames[-1]
+        if parent_frame[2] is not None:
+            saved = parent_frame[2].get(id(stmt))
+            if saved is not None and _same_loop_inputs(scope, elem_ty, saved):
+                _scope_restore(scope, saved[5], saved[6])
+                return saved[7]
     bindings: dict = {}
     annotated: dict = {}
     _typeconf_collect_loop_bindings(stmt.body, bindings, annotated)
@@ -3667,8 +3698,8 @@ def _infer_loop_to_fixed_point(
         pre_types[name] = scope.lookup(name)
     widen: dict = {}
     read_dyn: dict = {}
+    frame = [names, [], {}]
     while True:
-        frame = (names, [])
         ctx.loop_exit_frames.append(frame)
         try:
             if isinstance(stmt, While):
@@ -3702,12 +3733,19 @@ def _infer_loop_to_fixed_point(
                 grew = True
         if not grew:
             break
+        frame[1].clear()
         _scope_restore(scope, pre_bindings, pre_class_objects)
         for name in read_dyn:
             scope.update(name, TYPE_DYN)
     for name in read_dyn:
         scope.update(name, TYPE_DYN)
-    return (header, body, widen, read_dyn)
+    result = (header, body, widen, read_dyn)
+    if parent_frame is not None and parent_frame[2] is not None and read_dyn:
+        parent_frame[2][id(stmt)] = (
+            scope, elem_ty, scope.arm_writes, pre_bindings, pre_class_objects,
+            dict(scope.bindings), set(scope.class_objects), result,
+        )
+    return result
 
 
 def _finish_loop_join(
@@ -3731,6 +3769,11 @@ def _finish_loop_join(
 
 
 def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
+    if ctx.loop_exit_frames and isinstance(stmt, (FuncDef, ClassDef, Import, ImportFrom)):
+        # Declarations can change module-level resolution outside the
+        # captured scope. Re-run them and their enclosing loops in order.
+        for frame in ctx.loop_exit_frames:
+            frame[2] = None
     if isinstance(stmt, FuncDef):
         return _infer_funcdef(ctx, scope, stmt)
 
@@ -3791,16 +3834,20 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         # takes the then arm's type (``int(r)`` after ``r = 0`` in the then
         # arm folded to a no-op on the original str). The bindings after the
         # ``if`` are unchanged: the then arm's changes, then the else arm's.
-        pre_bindings = dict(scope.bindings)
-        pre_class_objects = set(scope.class_objects)
-        body = tuple(_infer_stmt(ctx, body_scope, s) for s in stmt.body)
-        then_bindings = dict(scope.bindings)
-        then_class_objects = set(scope.class_objects)
-        _scope_restore(scope, pre_bindings, pre_class_objects)
-        else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
-        _scope_merge_arm_changes(
-            scope, pre_bindings, pre_class_objects, then_bindings, then_class_objects,
-        )
+        if not stmt.else_body:
+            body = tuple(_infer_stmt(ctx, body_scope, s) for s in stmt.body)
+            else_body = ()
+        else:
+            before = {}
+            parent = scope.arm_writes
+            scope.arm_writes = before
+            try:
+                body = tuple(_infer_stmt(ctx, body_scope, s) for s in stmt.body)
+            finally:
+                scope.arm_writes = parent
+            changes = _restore_then_arm(scope, before)
+            else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+            _merge_then_arm(scope, changes)
         # Forced-object widening (SEC-P1-TYPECONF): if the two arms leave a
         # shared local in incompatible storage slots, rebind it to a boxed
         # object slot so the control-flow join reads a real value, not a

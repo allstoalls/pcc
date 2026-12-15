@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import sys
 
+from pcc.unsafe import int_to_ptr, load_i64
+
 """Asm-first self backend bootstrap for AArch64 Darwin.
 
 This backend consumes current LLVM IR text as a bootstrap input and lowers a
@@ -796,7 +798,15 @@ class _NativeAArch64Emission:
         while record_id >= 0:
             if record_id >= record_count:
                 raise BackendUnavailable("emission fragment record ID is invalid")
-            if words is None:
+            if run_index >= 0:
+                # The native span and record ID have both been checked.
+                # Read the lanes before any callback may move the arena.
+                byte_offset = record_id * 32
+                word = load_i64(int_to_ptr(records._address), byte_offset)
+                family = load_i64(int_to_ptr(records._address), byte_offset + 8)
+                kind = load_i64(int_to_ptr(records._address), byte_offset + 16)
+                symbol_id = load_i64(int_to_ptr(records._address), byte_offset + 24)
+            elif words is None:
                 record: CompilerInt4 = records.get4_unchecked(record_id)
                 word = record.first
                 family = record.second
@@ -813,7 +823,7 @@ class _NativeAArch64Emission:
                 if word != 0 or kind != 0 or symbol_id != -1:
                     raise BackendUnavailable("empty emission event is invalid")
             elif family == EMISSION_RECORD_DIRECTIVE:
-                if words is None:
+                if words is None and run_index < 0:
                     self._publish_directive(record)
                 else:
                     self._publish_directive(CompilerInt4(word, family, kind, symbol_id))
@@ -919,7 +929,9 @@ class _NativeAArch64Emission:
 
     def extend(self, lines: list[str]) -> None:
         if self.collecting_optimized and self._capture_ranges:
-            self._capture_range(lines, 0, len(lines))
+            stop = len(lines)
+            if stop:
+                self._capture_range(lines, 0, stop)
             return
         for raw in lines:
             if "\n" in raw or "\r" in raw:
@@ -3254,18 +3266,6 @@ def _trampoline_targets(lines: list[str]) -> dict[str, str]:
     return targets
 
 
-def _resolve_trampoline_target(
-    target: str,
-    trampolines: dict[str, str],
-) -> str:
-    seen: set[str] = set()
-    current = target
-    while current in trampolines and current not in seen:
-        seen.add(current)
-        current = trampolines[current]
-    return current
-
-
 def _falls_into_next_line(lines: list[str]) -> bool:
     """Whether control can run off the end of ``lines`` into what follows.
 
@@ -3287,6 +3287,8 @@ def _thread_trampoline_branches(
     trampolines = _trampoline_targets(lines)
     if not trampolines:
         return lines
+    from .self_backend_aarch64_typed_cfg import resolve_trampolines
+    destinations = resolve_trampolines(trampolines)
 
     label_index: dict[str, int] = {}
     for index, line in enumerate(lines):
@@ -3300,7 +3302,7 @@ def _thread_trampoline_branches(
         if target is None:
             rewritten.append(line)
             continue
-        resolved = _resolve_trampoline_target(target, trampolines)
+        resolved = destinations.get(target, target)
         if resolved == target:
             rewritten.append(line)
             continue
@@ -3760,21 +3762,25 @@ def _emit_indexed_instruction_core(
                 pointer_override_type = register_address.second
                 memory_index_ref = register_address.third
                 memory_index_shift = register_address.fourth
-    lines = _memory_emit_instruction(
-        func,
-        kind_id,
-        data,
-        _MODULE_SYMBOLS,
-        indexed_kernel=indexed_kernel,
-        block_id=block_id,
-        instruction_index=instruction_index,
-        indexed_dest_id=instruction_fact.first,
-        pointer_override_ref=pointer_override_ref,
-        pointer_override_type=pointer_override_type,
-        memory_offset=memory_offset,
-        memory_index_ref=memory_index_ref,
-        memory_index_shift=memory_index_shift,
-    )
+    # Compute lowering validates the destination slot before reading the
+    # call header. Avoid a second slot lookup in memory lowering.
+    lines = None
+    if kind_id != PARSED_INSTRUCTION_KIND_CALL or type(indexed_kernel) is not IndexedFunctionKernel:
+        lines = _memory_emit_instruction(
+            func,
+            kind_id,
+            data,
+            _MODULE_SYMBOLS,
+            indexed_kernel=indexed_kernel,
+            block_id=block_id,
+            instruction_index=instruction_index,
+            indexed_dest_id=instruction_fact.first,
+            pointer_override_ref=pointer_override_ref,
+            pointer_override_type=pointer_override_type,
+            memory_offset=memory_offset,
+            memory_index_ref=memory_index_ref,
+            memory_index_shift=memory_index_shift,
+        )
     if lines is None:
         lines = _compute_emit_instruction(
             func,
@@ -4195,6 +4201,8 @@ def _emit_dense_indexed_function_blocks(
         block: CompilerInt4 = kernel.block_fact(block_id)
         error_span = kernel.inline_error_edge_span(block_id)
         error_edge_offset = 0
+        next_trigger = -1
+        route_instruction = -1
         suffix_route_index = 0
         suffix_route_end = 0
         span_offset = block_id * 2
@@ -4238,9 +4246,10 @@ def _emit_dense_indexed_function_blocks(
             )
             while suffix_route_index < suffix_route_end:
                 route_scalar = suffix_route_index * 3
-                route_instruction = records.suffix_routes.get_unchecked(
-                    route_scalar + 1
-                )
+                if route_instruction < 0:
+                    route_instruction = records.suffix_routes.get_unchecked(
+                        route_scalar + 1
+                    )
                 if route_instruction > instruction_index:
                     break
                 if route_instruction == instruction_index:
@@ -4248,6 +4257,7 @@ def _emit_dense_indexed_function_blocks(
                         records.suffix_routes.get_unchecked(route_scalar + 2)
                     )
                 suffix_route_index += 1
+                route_instruction = -1
             # A call safepoint is recorded at the return address (a stack walk
             # finds it there), so its label precedes the call's result moves;
             # its reloads still follow them.
@@ -4294,10 +4304,11 @@ def _emit_dense_indexed_function_blocks(
                     suffix_records = []
             while error_edge_offset < error_span.second:
                 edge_id = error_span.first + error_edge_offset
-                trigger = kernel.inline_error_edge_trigger(edge_id)
-                if trigger > instruction_index:
+                if next_trigger < 0:
+                    next_trigger = kernel.inline_error_edge_trigger(edge_id)
+                if next_trigger > instruction_index:
                     break
-                if trigger < instruction_index:
+                if next_trigger < instruction_index:
                     raise BackendUnavailable(
                         "inline error edges are not trigger-ordered"
                     )
@@ -4322,6 +4333,7 @@ def _emit_dense_indexed_function_blocks(
                         )
                     )
                 error_edge_offset += 1
+                next_trigger = -1
             instruction_index += 1
 
         if error_edge_offset != error_span.second:
