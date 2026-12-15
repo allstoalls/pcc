@@ -15,7 +15,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.research.compare_stage1_modules import PREFIXES, parse_log
-from scripts.research.deferred_module_costs import deferred_link, join_chain
+from scripts.research.deferred_module_costs import deferred_link, host_handoffs, join_chain
 
 
 def require(condition, message):
@@ -354,7 +354,7 @@ def rank_windows(phases, profile_ms, compile_ms, window, gap, link=None):
     return ranked
 
 
-def load_stage(path, number, target_ms, top, compiler_dir=None):
+def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
     hashes = {}
     prefix = f"stage{number}"
     folder = path.parent if path.is_file() else path
@@ -407,6 +407,11 @@ def load_stage(path, number, target_ms, top, compiler_dir=None):
     emission = sampled_emission(folder, result, hashes, window, tasks, modules, top)
     detail = {}
     link = None
+    if handoffs is not None:
+        host = host_handoffs(handoffs, result["output"], identity["multi_files"], phases[WORKERS], hashes)
+        require(host["target"] == identity.get("target", host["target"]), "host target mismatch")
+        identity["target"] = host["target"]
+        detail["host_handoffs"] = host
     if compiler_dir is not None:
         tail = join_chain(compiler_dir, result["output"], window.get("coordinator_pid"),
                           lines, _ADMISSION, modules, hashes)
@@ -497,20 +502,28 @@ def compare(first, second, left, right, top):
     return comparison
 
 
-def analyze(stage1, stage2, target_seconds=500, top=5, stage2_compiler_dir=None):
+def analyze(stage1, stage2, target_seconds=500, top=5, stage2_compiler_dir=None, stage1_handoffs=None):
     require(math.isfinite(target_seconds) and target_seconds > 0 and top > 0,
             "target seconds and top must be positive")
     target_ms = round(target_seconds * 1000)
     require(target_ms > 0, "target below one millisecond")
-    first, left = load_stage(Path(stage1), 1, target_ms, top)
+    first, left = load_stage(Path(stage1), 1, target_ms, top, handoffs=stage1_handoffs)
     second, right = load_stage(Path(stage2), 2, target_ms, top, stage2_compiler_dir)
     if stage2_compiler_dir is not None:
         worker = second["evidence_sha256"]["worker_compiler"]
         require(first["identity"].get("image_sha256", worker) == worker,
                 "Stage1 binary and worker disagree")
+    comparison = compare(first, second, left, right, top)
+    if stage1_handoffs is not None and stage2_compiler_dir is not None:
+        host = {row["module"]: row for row in first["host_handoffs"]["modules"]}
+        require(host.keys() == right.keys(), "host and deferred module sets differ")
+        comparison["matching_artifacts"] = {
+            key: sum(host[name][key] == right[name][key] for name in host)
+            for key in ("pidx_sha256", "pco_sha256")
+        }
     return {
         "schema": "pcc.optimization_opportunities.v1", "target_ms": target_ms,
-        "stages": [first, second], "comparison": compare(first, second, left, right, top),
+        "stages": [first, second], "comparison": comparison,
         "limits": [
             "Each ceiling assumes removing that entire window with all other time fixed. No measured speedup.",
             "Worker overlap and module sums do not establish CPU time or a causal critical path.",
@@ -536,6 +549,12 @@ def format_report(report):
                          f"if halved {row['saving_if_window_halved_ms']/1000:9.3f} s")
         for row in stage["hot_modules"]:
             lines.append(f"  {row['codegen_ms']/1000:.3f} worker s  {row['module']}  {row['route']}")
+        if "host_handoffs" in stage:
+            host = stage["host_handoffs"]
+            lines.append(f"  {len(host['modules'])} host pairs  {host['backoff_events']} admission backoffs")
+            row = host["modules"][0]
+            lines.append(f"  Largest backend reservation {row['reserved_at_start_bytes']} bytes"
+                         f"  peak {row['peak_bytes']} bytes  {row['module']}")
         if "chained_emission" in stage:
             chain = stage["chained_emission"]
             lines.append(f"  {len(chain['modules'])} matched frontend and backend tasks"
@@ -564,12 +583,14 @@ def main(argv=None):
     parser.add_argument("--target-seconds", type=float, default=500)
     parser.add_argument("--stage2-compiler-dir", type=Path,
                         help="verify the retained chained worker results, PIDX and PCO files")
+    parser.add_argument("--stage1-handoffs", type=Path,
+                        help="directory of indexed-stages.tsv, requests, receipts and RSS reports")
     parser.add_argument("--top", type=int, default=5, help="number of module rows")
     parser.add_argument("--format", choices=("json", "text"), default="text")
     args = parser.parse_args(argv)
     try:
         report = analyze(args.stage1, args.stage2, args.target_seconds, args.top,
-                         args.stage2_compiler_dir)
+                         args.stage2_compiler_dir, args.stage1_handoffs)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else format_report(report))

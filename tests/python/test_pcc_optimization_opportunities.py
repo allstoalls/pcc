@@ -336,3 +336,52 @@ def test_chain_verifies_binaries_against_manifest(pair, tmp_path, image):
     (tmp_path / image).write_bytes(b"stale")
     with pytest.raises(ValueError, match="binary"):
         tool.analyze(*pair, stage2_compiler_dir=tmp_path)
+
+
+def host_files(directory):
+    stem = directory / "module_0.direct"
+    request = Path(str(stem) + ".pidx.request.json")
+    write(request, {
+        "schema": "pcc.indexed-handoff.request.v1", "module": "example",
+        "index": 0, "target": "aarch64-unknown-linux-gnu", "passes": [],
+        "output_path": "/frozen/pcc1.pcc-pco.88/module_0.direct.pco",
+    })
+    write(Path(str(stem) + ".pco.receipt.json"), {
+        "schema": "pcc.indexed-handoff.receipt.v1",
+        "request_sha256": hashlib.sha256(request.read_bytes()).hexdigest(),
+        "backend_token": "a" * 64, "pidx_sha256": hashlib.sha256(b"abc").hexdigest(),
+        "output_sha256": "e" * 64,
+    })
+    Path(str(stem) + ".pco.rss").write_text("pcc.worker-resource.v2\n21\ncomplete\n10\n14\n" + "a"*64 + "\n")
+    (directory / "worker_0.manifest.indexed-stages.tsv").write_text(
+        "start\t0\t20\t100\t900\t0\t10\nretire\t0\t20\t100\t0\t12\t12\n"
+        "backoff\t-1\t0\t0\t900\t0\t12.5\n"
+        "calibrate\t1\t21\t800\t900\t0\t13\nretire\t1\t21\t800\t0\t14\t15\n")
+
+
+def test_host_and_deferred_artifact_identity_is_separate_from_timing(pair, tmp_path):
+    host_files(tmp_path)
+    chain_files(tmp_path, pair[1])
+    report = tool.analyze(*pair, stage1_handoffs=tmp_path, stage2_compiler_dir=tmp_path)
+    host = report["stages"][0]["host_handoffs"]
+    assert host["backoff_events"] == 1
+    assert host["wall_ms_by_active_workers"] == {"0": 1000, "1": 4000}
+    assert host["modules"][0]["reserved_at_start_bytes"] == 800
+    assert host["modules"][0]["peak_bytes"] == 14
+    assert report["comparison"]["matching_artifacts"] == {"pidx_sha256": 1, "pco_sha256": 0}
+
+
+@pytest.mark.parametrize("file,before,after", [
+    ("module_0.direct.pidx.request.json", "example", "changed"),
+    ("module_0.direct.pco.rss", "a"*64, "b"*64),
+    ("module_0.direct.pco.rss", "21\n", "22\n"),
+    ("module_0.direct.pco.rss", "14\n", "15\n"),
+    ("worker_0.manifest.indexed-stages.tsv", "calibrate", "cancel"),
+    ("worker_0.manifest.indexed-stages.tsv", "14\t15", "14\t18"),
+])
+def test_host_unmatched_tasks_are_refused(pair, tmp_path, file, before, after):
+    host_files(tmp_path)
+    damaged = tmp_path / file
+    damaged.write_text(damaged.read_text().replace(before, after))
+    with pytest.raises(ValueError):
+        tool.analyze(*pair, stage1_handoffs=tmp_path)

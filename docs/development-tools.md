@@ -154,6 +154,18 @@ Keep the following optional files beside the profile directory.
   Different job settings, routes or output hashes suppress module deltas.
   Use independent source and artifact checks before drawing conclusions.
 
+For a split host Stage1, preserve `worker_0.manifest.indexed-stages.tsv`
+from the worker manifest directory and the `module_*.direct.pidx.request.json`,
+`module_*.direct.pco.receipt.json` and `module_*.direct.pco.rss` records
+from the object folder in a single directory before temporary file cleanup.
+Supply it with `--stage1-handoffs`. The reader checks request hashes, worker
+tokens, process identities, task dependencies and time bounds. The
+`host_handoffs` rows compare each backend's initial memory reservation
+with the recorded peak. They include artifact digests from the receipts.
+With both stages present, `matching_artifacts` counts matching input and
+output hashes by module. This does not require retaining retired host PIDX
+bytes. A partial pool, cancelled task or reused backend PID prevents a join.
+
 For a single chained Stage2 pool with retained artifacts, pass
 `--stage2-compiler-dir "$RUN/compiler"` and `--format json`. The directory
 must contain pcc1, pcc2, the v2 plan, its worker state and link manifest,

@@ -169,3 +169,93 @@ def deferred_link(lines):
         _check(end["gc_allocations_delta"].isdecimal(), "invalid link allocation count")
         result["allocations"] = int(end["gc_allocations_delta"])
     return result
+
+
+def host_handoffs(directory, output, count, worker_ms, hashes):
+    """Read the split host pool's interleaved FE/BE tasks and terminal RSS receipts."""
+    import json
+    import math
+
+    root = Path(directory).resolve()
+    trace = _file(root, "worker_0.manifest.indexed-stages.tsv").read_bytes()
+    hashes["indexed_admission"] = hashlib.sha256(trace).hexdigest()
+    starts, completed, pids = {}, {}, {}
+    occupancy = {}
+    first = previous = None
+    backoffs = 0
+    for line in trace.decode().splitlines():
+        action, task, pid, reserved, _, peak, stamp = line.split("\t")
+        stamp = float(stamp)
+        if first is None:
+            first = previous = stamp
+        _check(math.isfinite(stamp) and stamp >= previous >= 0, "bad indexed clock")
+        width = len(starts)
+        occupancy[width] = occupancy.get(width, 0) + stamp - previous
+        previous = stamp
+        if (action, task, pid) == ("backoff", "-1", "0"):
+            backoffs += 1
+            continue
+        task = int(task)
+        _check(0 <= task < 2 * count and pid.isdecimal() and int(pid) > 0, "bad indexed task")
+        if action in ("start", "calibrate"):
+            _check(task not in starts and task not in completed and int(reserved) >= 0,
+                   "duplicate indexed task")
+            _check(task % 2 == 0 or task - 1 in completed, "backend before frontend")
+            starts[task] = pid, stamp, int(reserved)
+        else:
+            _check(action == "retire" and task in starts, "expected completed indexed task")
+            owner, start, demand = starts.pop(task)
+            _check(owner == pid and int(peak) > 0, "invalid task retirement")
+            completed[task] = (round((stamp - start) * 1000), demand, int(peak))
+            if task % 2:
+                _check(pid not in pids, "ambiguous indexed backend PID")
+                pids[pid] = task
+    _check(not starts and first is not None and len(completed) == 2 * count
+           and round((previous - first) * 1000) <= worker_ms + 1, "incomplete host task inventory")
+
+    evidence = hashlib.sha256()
+    rows = {}
+    targets = set()
+    folders = set()
+    for index in range(count):
+        stem = f"module_{index}.direct"
+        raw = [_file(root, stem + suffix).read_bytes()
+               for suffix in (".pidx.request.json", ".pco.receipt.json", ".pco.rss")]
+        for data in raw:
+            evidence.update(hashlib.sha256(data).digest())
+        request, receipt = json.loads(raw[0]), json.loads(raw[1])
+        profile = raw[2].decode().splitlines()
+        _check(request["schema"] == "pcc.indexed-handoff.request.v1"
+               and receipt["schema"] == "pcc.indexed-handoff.receipt.v1"
+               and type(request["index"]) is int and request["index"] == index
+               and request["module"] and request["module"] not in rows and request["target"]
+               and all(re.fullmatch("[0-9a-f]{64}", receipt[key])
+                       for key in ("pidx_sha256", "output_sha256", "backend_token"))
+               and receipt["request_sha256"] == hashlib.sha256(raw[0]).hexdigest(),
+               "invalid host handoff binding")
+        path = request["output_path"]
+        _check(re.fullmatch(re.escape(output) + r"\.pcc-pco\.\d+/" + re.escape(stem) + r"\.pco", path),
+               "wrong host object path")
+        folders.add(Path(path).parent)
+        targets.add(request["target"])
+        _check(len(profile) == 6 and profile[0] == "pcc.worker-resource.v2" and profile[2] == "complete"
+               and profile[5] == receipt["backend_token"] and profile[1] in pids
+               and 0 < int(profile[3]) <= int(profile[4]), "invalid host resource receipt")
+        task = pids.pop(profile[1])
+        elapsed, demand, peak = completed[task]
+        _check(peak >= int(profile[4]), "worker peak exceeds admission peak")
+        rows[request["module"]] = {
+            "module": request["module"], "index": index, "requested_passes": request["passes"],
+            "frontend_task": task - 1, "backend_task": task,
+            "frontend_task_ms": completed[task - 1][0], "backend_task_ms": elapsed,
+            "reserved_at_start_bytes": demand, "peak_bytes": peak,
+            "pidx_sha256": receipt["pidx_sha256"], "pco_sha256": receipt["output_sha256"],
+        }
+    _check(len(folders) == len(targets) == 1 and not pids, "mixed host artifacts")
+    hashes["host_handoff_digests"] = evidence.hexdigest()
+    return {
+        "target": targets.pop(), "backoff_events": backoffs,
+        "span_ms": round((previous - first) * 1000),
+        "wall_ms_by_active_workers": {str(k): round(v * 1000) for k, v in occupancy.items()},
+        "modules": sorted(rows.values(), key=lambda m: -m["reserved_at_start_bytes"]),
+    }
