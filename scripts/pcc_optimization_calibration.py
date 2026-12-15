@@ -114,7 +114,7 @@ def _group(runs, indices):
     return result
 
 
-def calibrate(opportunities, directory, holdout):
+def calibrate(opportunities, directory, holdout, hypothesis=None):
     hashes = {}
     report = read_json(opportunities, hashes, "opportunities", "pcc.optimization_opportunities.v1")
     stages = [s for s in report["stages"] if s["stage"] == 2]
@@ -145,6 +145,15 @@ def calibrate(opportunities, directory, holdout):
         prediction = test["base"] * fit["trial"] / fit["base"]
         checks[metric] = {"predicted": prediction, "observed": test["trial"],
                           "error_pct": 100 * (prediction / test["trial"] - 1)}
+    # Each estimate uses only the corresponding training pair's cost ratio.
+    # Report observed residuals, not a confidence interval for future runs.
+    residuals = []
+    for (base, _), (trial, _) in zip(runs["base"], runs["trial"], strict=True):
+        def seconds(items, validation_group):
+            return sum(items[i]["wall_s"] for i in indices if (i in holdout) == validation_group)
+        factor = seconds(trial, False) / seconds(base, False)
+        residuals.append(100 * (factor * seconds(base, True) / seconds(trial, True) - 1))
+    checks["wall_s"]["paired_error_range_pct"] = [min(residuals), max(residuals)]
     window = stage["worker_window"]
     require(window["anchored_after_profile"] is True, "missing worker window")
     matched = sum(duration(modules[i], "backend_task_ms") for i in indices)
@@ -157,6 +166,12 @@ def calibrate(opportunities, directory, holdout):
         scenario = duration(window, "span_ms") * weight * (-training["wall_s"]["change_pct"] / 100)
     return {
         "schema": "pcc.optimization_calibration.v1", "evidence_sha256": {**hashes, **evidence},
+        "hypothesis": hypothesis,
+        "correctness": "All replayed PIDX and PCO hashes match the fixed-point baseline.",
+        "inconclusive_or_higher": [name for name, cost in (
+            ("training_worker_wall", training["wall_s"]), ("holdout_worker_wall", validation["wall_s"]),
+            ("combined_worker_wall", measured["wall_s"]), ("batch_elapsed", elapsed))
+            if cost["verdict"] != "lower"],
         "compiler_sha256": binaries, "input_manifest_sha256": manifest,
         "baseline": identity, "replay_jobs": jobs, "pairs": len(runs["base"]),
         "modules": [modules[i]["module"] for i in indices], "holdout_indices": sorted(holdout),
@@ -174,14 +189,50 @@ def calibrate(opportunities, directory, holdout):
     }
 
 
+def query_history(paths, module=None, target=None):
+    """Return independent experiments without averaging incompatible baselines."""
+    entries = []
+    seen = set()
+    for path in paths:
+        hashes = {}
+        record = read_json(path, hashes, "record", "pcc.optimization_calibration.v1")
+        if module is not None and module not in record["modules"]:
+            continue
+        if target is not None and target != record["baseline"]["target"]:
+            continue
+        key = tuple(sorted(record["evidence_sha256"].items())), tuple(record["holdout_indices"])
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append({
+            "record_sha256": hashes["record"],
+            **{k: record[k] for k in (
+                "hypothesis", "correctness", "inconclusive_or_higher", "baseline", "modules",
+                "holdout_indices", "compiler_sha256", "input_manifest_sha256", "replay_jobs",
+                "pairs", "prediction_check", "replay_elapsed_s", "matched_only_saving_ms_at_fixed_occupancy")},
+        })
+    return {"schema": "pcc.optimization_history.v1", "experiments": entries}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--opportunities", type=Path, required=True)
-    parser.add_argument("--runs", type=Path, required=True)
-    parser.add_argument("--holdout-index", type=int, action="append", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--opportunities", type=Path)
+    mode.add_argument("--history", type=Path, nargs="+", help="query saved calibration JSON files")
+    parser.add_argument("--module", help="filter history by exact module")
+    parser.add_argument("--target", help="filter history by exact target")
+    parser.add_argument("--hypothesis", help="what this experiment tests")
+    parser.add_argument("--runs", type=Path)
+    parser.add_argument("--holdout-index", type=int, action="append")
     args = parser.parse_args(argv)
     try:
-        result = calibrate(args.opportunities, args.runs, args.holdout_index)
+        if args.history:
+            require(not (args.runs or args.holdout_index or args.hypothesis), "unexpected measurement options")
+            result = query_history(args.history, args.module, args.target)
+        else:
+            require(args.runs and args.holdout_index, "need --runs and --holdout-index")
+            require(not (args.module or args.target), "filters require --history")
+            result = calibrate(args.opportunities, args.runs, args.holdout_index, args.hypothesis)
     except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, sort_keys=True))

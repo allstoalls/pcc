@@ -369,6 +369,11 @@ def test_host_and_deferred_artifact_identity_is_separate_from_timing(pair, tmp_p
     assert host["modules"][0]["reserved_at_start_bytes"] == 800
     assert host["modules"][0]["peak_bytes"] == 14
     assert report["comparison"]["matching_artifacts"] == {"pidx_sha256": 1, "pco_sha256": 0}
+    assert report["comparison"]["matched_backend_tasks"]["count"] == 0
+    change(tmp_path / "module_0.direct.pco.receipt.json",
+           output_sha256=hashlib.sha256((tmp_path / "pcc2.pcc-pco.99/module_0.direct.pco").read_bytes()).hexdigest())
+    matched = tool.analyze(*pair, stage1_handoffs=tmp_path, stage2_compiler_dir=tmp_path)
+    assert matched["comparison"]["matched_backend_tasks"]["largest_deltas"][0]["delta_ms"] == 1000
 
 
 @pytest.mark.parametrize("file,before,after", [

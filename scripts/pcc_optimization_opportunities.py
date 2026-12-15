@@ -546,6 +546,23 @@ def analyze(stage1, stage2, target_seconds=500, top=5, stage2_compiler_dir=None,
             key: sum(host[name][key] == right[name][key] for name in host)
             for key in ("pidx_sha256", "pco_sha256")
         }
+        pairs = []
+        for name, before in host.items():
+            after = right[name]
+            if (before["pidx_sha256"], before["pco_sha256"]) != (after["pidx_sha256"], after["pco_sha256"]):
+                continue
+            pairs.append({
+                "module": name, "stage1_backend_task_ms": before["backend_task_ms"],
+                "stage2_backend_task_ms": after["backend_task_ms"],
+                "delta_ms": after["backend_task_ms"] - before["backend_task_ms"],
+            })
+        comparison["matched_backend_tasks"] = {
+            "count": len(pairs),
+            "stage1_sum_ms": sum(p["stage1_backend_task_ms"] for p in pairs),
+            "stage2_sum_ms": sum(p["stage2_backend_task_ms"] for p in pairs),
+            "largest_deltas": sorted(pairs, key=lambda p: (-p["delta_ms"], p["module"]))[:top],
+            "scope": "Matching PIDX and PCO. Task durations include waits under each stage's own load.",
+        }
         if replay_prior:
             pid = second["worker_window"]["coordinator_pid"]
             first["prior_replay"] = replay_host_prior(

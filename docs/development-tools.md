@@ -169,6 +169,8 @@ with the recorded peak. They include artifact digests from the receipts.
 With both stages present, `matching_artifacts` counts matching input and
 output hashes by module. This does not require retaining retired host PIDX
 bytes. A partial pool, cancelled task or reused backend PID prevents a join.
+`matched_backend_tasks` ranks differences only where both artifacts match.
+The sums describe worker lifetimes at each stage's actual concurrency.
 
 For a single chained Stage2 pool with retained artifacts, pass
 `--stage2-compiler-dir "$RUN/compiler"` and `--format json`. The directory
@@ -224,7 +226,10 @@ base and trial order in each triple. Keep only these directories in
 ```sh
 uv run python scripts/pcc_optimization_calibration.py \
     --opportunities "$RUN/costs.json" --runs "$RUNS" \
-    --holdout-index 4 --holdout-index 7
+    --holdout-index 4 --holdout-index 7 \
+    --hypothesis "Reusing operand records reduces emit time" > "$RUN/experiment.json"
+uv run python scripts/pcc_optimization_calibration.py \
+    --history "$RUN/experiment.json" --target arm64-apple-darwin
 ```
 
 The model multiplies the held-out baseline median by the trial to base
@@ -232,6 +237,10 @@ ratio on the training modules. Inspect the signed prediction error and
 the actual held-out result. Control noise is the larger of the absolute
 median shift and the median absolute paired shift. A direction needs a
 change outside that noise and at least 80% of pairs in agreement.
+The paired error range describes the recorded samples only. Query one or
+more saved JSON records by target or `--module` to review earlier trials,
+including inconclusive results. Repeated copies of the same evidence and
+holdout appear once. Results from different machines or inputs stay separate.
 The optional estimate applies the training reduction only to the sampled
 modules' share of the worker window at unchanged occupancy. It requires
 lower worker time in both groups, the combined set and lower batch elapsed

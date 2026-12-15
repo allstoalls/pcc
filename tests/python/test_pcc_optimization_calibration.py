@@ -55,7 +55,8 @@ def test_calibrates_only_the_measured_share_and_checks_holdout(series):
     assert result["combined"]["wall_s"]["pair_wins"] == 5
     assert result["combined"]["wall_s"]["control_noise_pct"] == pytest.approx(1)
     assert result["combined"]["max_rss_bytes"]["base"] == 4096
-    assert result["prediction_check"]["wall_s"] == {"predicted": 8, "observed": 8, "error_pct": 0}
+    assert result["prediction_check"]["wall_s"] == {
+        "predicted": 8, "observed": 8, "error_pct": 0, "paired_error_range_pct": [0, 0]}
     assert result["matched_only_saving_ms_at_fixed_occupancy"] == pytest.approx(200)
 
 
@@ -74,6 +75,21 @@ def test_control_jitter_is_not_a_speedup():
     result = model.summarize([10] * 5, [9.5] * 5, [8, 12, 10, 8, 12])
     assert result["control_noise_pct"] == pytest.approx(20)
     assert result["verdict"] == "inconclusive"
+
+
+def test_query_history_keeps_inconclusive_results_and_deduplicates_copies(series, tmp_path):
+    file = tmp_path / "record.json"
+    for item in series[1].glob("*-trial/manifest.json"):
+        row = json.loads(item.read_text())
+        row["elapsed_s"] = 11
+        write(item, row)
+    write(file, model.calibrate(*series, [1], "Fewer argument records reduce emit time"))
+    record, = model.query_history([file, file], module="m0")["experiments"]
+    assert record["hypothesis"].startswith("Fewer")
+    assert record["inconclusive_or_higher"] == ["batch_elapsed"]
+    assert record["matched_only_saving_ms_at_fixed_occupancy"] is None
+    assert not model.query_history([file], module="other")["experiments"]
+    assert not model.query_history([file], target="other")["experiments"]
 
 
 @pytest.mark.parametrize("field,value", [
