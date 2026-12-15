@@ -5,6 +5,84 @@ import pytest
 
 from pcc.frontends.python import deferred_frontend_schedule as scheduler
 from pcc.frontends.python import pipeline_frontend_workers as worker_policy
+from pcc.frontends.python import worker_resource_plan as plan
+
+
+def _chained_pco_jobs():
+    paths = ["/work/module_" + str(i) + ".direct.pidx" for i in range(4)]
+    tasks = [{"class": "frontend"} for _ in paths] + scheduler._pco_resource_tasks(paths, 4)
+    specs = [([], []) for _ in paths] + [
+        (["/pcc1", "--pcc-self-backend-indexed-emit-worker", path, path[:-5] + ".pco", "PCO"], [])
+        for path in paths
+    ]
+    return tasks, specs
+
+
+def test_pco_cover_requires_two_completed_larger_inputs_and_preserves_floors():
+    tasks, specs = _chained_pco_jobs()
+    cover = plan.CompletedDeferredPriorCover.create(tasks, specs, [], "/pcc1")
+    assert cover is not None
+    mib = 1024 ** 2
+    for index, size in enumerate((30, 20, 18, 21), 4):
+        tasks[index].update(inputs=[size * 1000000], input_ready=True, source_identity=str(index) * 64)
+    before = plan.estimated_task_bytes(tasks[6], [])
+    cover.record(4, tasks[4], 300 * mib)
+    assert cover.overrides([6, 7], tasks) == {}
+    cover.record(5, tasks[5], 220 * mib)
+    reduced = cover.overrides([6, 7], tasks)
+    assert set(reduced) == {6}
+    assert plan.peak_reservation(220 * mib) <= reduced[6] < before
+    fit = ([6], tasks, [], [400 * mib], 2, 950 * mib)
+    assert plan.choose_task(*fit, guarded_calibration=True)[0] == -1
+    assert plan.choose_task(*fit, _indexed_cover=cover)[0] == -1
+    assert plan.choose_task(*fit, guarded_calibration=True, _indexed_cover=cover) == (6, reduced[6], False)
+    for field, value in (("estimate_bytes", 600 * mib), ("incomplete_peak_bytes", 400 * mib)):
+        tasks[6][field] = value
+        assert plan.choose_task(*fit, guarded_calibration=True, _indexed_cover=cover)[0] == -1
+        tasks[6][field] = 0
+    cover.record(7, tasks[7], 600 * mib)
+    assert cover.overrides([6], tasks) == {}
+    assert plan.estimated_task_bytes(tasks[6], []) == before
+
+
+def test_pco_cover_rejects_foreign_or_repeated_evidence():
+    tasks, specs = _chained_pco_jobs()
+    create = plan.CompletedDeferredPriorCover.create
+    assert create(tasks, specs, [], "/other-pcc1") is None
+    assert create(tasks, specs, [(tasks[4]["class"], [123], 123)], "/pcc1") is None
+    cover = create(tasks, specs, [], "/pcc1")
+    for i in (4, 5, 6):
+        tasks[i].update(inputs=[2000000], input_ready=True, source_identity="a" * 64)
+    cover.record(4, tasks[4], 100000000)
+    cover.record(4, tasks[4], 100000000)
+    assert cover.overrides([6], tasks) == {}
+    tasks, specs = _chained_pco_jobs()
+    specs[6][0][-1] = "foreign"
+    assert create(tasks, specs, [], "/pcc1") is None
+
+
+@pytest.mark.parametrize("same_exports", [True, False])
+def test_deferred_frontends_share_only_completed_source_and_ast_coverage(same_exports):
+    tasks, specs = _chained_pco_jobs()
+    for index, (source, ast) in enumerate(((3000, 9000), (2000, 8000), (1800, 7000), (100, 8100))):
+        manifest = "/work/worker_" + str(index)
+        specs[index] = (["/pcc1", "--pcc-python-multi-codegen-worker", manifest], [])
+        export = "b" if same_exports or index != 2 else "c"
+        tasks[index].update(
+            inputs=[source, source, ast, ast, 32000, 1],
+            source_identity="|".join([str(index) * 64] * 3 + [export * 64]),
+            report_path=manifest + ".rss", diagnostic_phase="codegen",
+            startup_prior_model="host-codegen-module-v1", restartable=True, estimate_bytes=0,
+        )
+    cover = plan.CompletedDeferredPriorCover.create(tasks, specs, [], "/pcc1")
+    assert cover is not None
+    cover.record(0, tasks[0], 170000000)
+    assert cover.overrides([1, 2, 3], tasks) == {}
+    cover.record(1, tasks[1], 160000000)
+    expected = {2: plan.peak_reservation(170000000)} if same_exports else {}
+    assert cover.overrides([2, 3], tasks) == expected
+    cover.record(3, tasks[3], 180000000)
+    assert cover.overrides([2], tasks) == {}
 
 
 def test_call_node_score_matches_wire_marker_count():

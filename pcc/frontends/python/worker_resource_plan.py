@@ -695,6 +695,141 @@ def _indexed_cover_digest(value):
     return type(value) is str and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
+class CompletedDeferredPriorCover:
+    """Narrow native forecasts only after two covering retirements per phase.
+
+    Native sidecars have one size coordinate. The second largest verified
+    input therefore answers every coverage query without a scan of history.
+    Keep the original observations and costs for retries and other pools.
+    """
+
+    def __init__(self, tasks, first):
+        self.tasks = tasks
+        self.first = first
+        self.largest = 0
+        self.second = 0
+        self.completed = set()
+        self.valid = True
+        self.frontend_inputs = []
+        self.frontend_witnesses = []
+        self.frontend_peak = 0
+
+    def _bind_frontends(self, specs, observations, executable):
+        # Bound this projection to small singleton jobs sharing one verified
+        # export view. Larger graphs can still calibrate the separate PCO lane.
+        if self.first > 64:
+            return
+        owner = self.tasks[0].get("class", "")
+        if not owner or any(row[0] == owner for row in observations):
+            return
+        shapes = []
+        manifests = set()
+        export_hash = ""
+        for index in range(self.first):
+            task = self.tasks[index]
+            argv = specs[index][0]
+            shape = task.get("inputs", [])
+            hashes = task.get("source_identity", "").split("|")
+            if (task.get("class") != owner or task.get("startup_prior_model") != "host-codegen-module-v1"
+                    or task.get("diagnostic_phase") != "codegen" or task.get("restartable") is not True
+                    or len(argv) != 3 or argv[0] != executable or argv[1] != "--pcc-python-multi-codegen-worker"
+                    or argv[2] in manifests or task.get("report_path") != argv[2] + ".rss"
+                    or len(hashes) != 4 or not all(_indexed_cover_digest(h) for h in hashes)
+                    or (index and hashes[3] != export_hash) or len(shape) != 6
+                    or not 0 < shape[0] == shape[1] <= 65536 or not 0 < shape[2] == shape[3] <= 524288
+                    or not 0 < shape[4] <= 1048576 or shape[5] != 1):
+                return
+            export_hash = hashes[3]
+            manifests.add(argv[2])
+            shapes.append(list(shape))
+        self.frontend_inputs = shapes
+
+    @classmethod
+    def create(cls, tasks, specs, observations, executable):
+        if (not executable or len(tasks) < 6 or len(tasks) % 2
+                or len(specs) != len(tasks)):
+            return None
+        first = len(tasks) // 2
+        owner = tasks[first].get("class", "")
+        if not owner.endswith("|native-pco|0") or any(row[0] == owner for row in observations):
+            return None
+        paths = set()
+        for index in range(first, len(tasks)):
+            task = tasks[index]
+            path = task.get("input_path", "")
+            if (task.get("class") != owner or task.get("startup_prior_model") != "input-cost-v1"
+                    or task.get("depends_on") != index - first or task.get("input_ready") is not False
+                    or task.get("restartable") is not True or task.get("retry_calibration", False)
+                    or task.get("incomplete_peak_bytes", 0) or task.get("estimate_bytes", 0)
+                    or not path.endswith(".direct.pidx") or path in paths
+                    or owner != os.path.dirname(path) + "|native-pco|0"
+                    or task.get("report_path") != path + ".pco-rss"
+                    or specs[index][0] != [executable, "--pcc-self-backend-indexed-emit-worker",
+                                           path, path[:-5] + ".pco", "PCO"]):
+                return None
+            paths.add(path)
+        cover = cls(tasks, first)
+        cover._bind_frontends(specs, observations, executable)
+        return cover
+
+    def _forecast(self, size):
+        # Three 785-module Darwin inventories: after padding each observed
+        # peak by 25% + 128 MiB, the largest residual at 12 MiB/MB was
+        # 249 MiB. Round up both terms. Older compilers exceed this line,
+        # so any excess revokes the adjustment for the entire invocation.
+        return 256 * 1048576 + size * (13 * 1048576) // 1000000
+
+    def record(self, index, task, peak):
+        if not self.valid or (index < self.first and not self.frontend_inputs):
+            return
+        if (index in self.completed or task is not self.tasks[index]
+                or task.get("incomplete_peak_bytes", 0) or task.get("retry_calibration", False)):
+            self.valid = False
+            return
+        self.completed.add(index)
+        if index < self.first:
+            if task["inputs"] != self.frontend_inputs[index]:
+                self.valid = False
+                return
+            # The first two completions define a rectangle of covered
+            # source/AST sizes. Keep the larger padded high-water mark.
+            if len(self.frontend_witnesses) < 2:
+                self.frontend_witnesses.append(self.frontend_inputs[index])
+                self.frontend_peak = max(self.frontend_peak, peak_reservation(peak))
+            elif peak_reservation(peak) > self.frontend_peak:
+                self.frontend_inputs = []
+            return
+        size = task["inputs"][0]
+        if (not task.get("input_ready") or not _indexed_cover_digest(task.get("source_identity"))
+                or not 0 < size <= 100000000 or peak_reservation(peak) > self._forecast(size)):
+            self.valid = False
+            return
+        self.second = max(self.second, min(self.largest, size))
+        self.largest = max(self.largest, size)
+
+    def overrides(self, pending, tasks):
+        result = {}
+        if not self.valid or tasks is not self.tasks:
+            return result
+        if self.frontend_inputs and len(self.frontend_witnesses) == 2:
+            for index in pending:
+                if index < self.first and index not in self.completed:
+                    shape = self.frontend_inputs[index]
+                    if (shape == tasks[index]["inputs"] and not tasks[index].get("incomplete_peak_bytes", 0)
+                            and all(input_envelope_covers(peer, shape) for peer in self.frontend_witnesses)):
+                        result[index] = self.frontend_peak
+        if self.second:
+            for index in pending:
+                if index >= self.first and index not in self.completed:
+                    task = tasks[index]
+                    size = task["inputs"][0]
+                    if (0 < size <= self.second and task.get("input_ready")
+                            and task.get("source_identity") and not task.get("incomplete_peak_bytes", 0)
+                            and not task.get("retry_calibration", False)):
+                        result[index] = self._forecast(size)
+        return result
+
+
 class CompletedIndexedPriorCover:
     """One invocation-local ledger of actual verified completed handoffs.
 
@@ -858,7 +993,7 @@ class CompletedIndexedPriorCover:
 
 def choose_task(pending, tasks, observations, active_reservations,
                 width: int, available: int, guarded_calibration: bool = False,
-                _indexed_cover: CompletedIndexedPriorCover | None = None):
+                _indexed_cover: CompletedIndexedPriorCover | CompletedDeferredPriorCover | None = None):
     """Pick a fitting task or reserve idle capacity for a calibration.
 
     Modeled host tasks use empirical byte priors, refreshed for each ready
@@ -876,7 +1011,8 @@ def choose_task(pending, tasks, observations, active_reservations,
                 return -1, 0, False
             return index, max(available, estimated_task_bytes(tasks[index], observations)), True
     covered_demands = None
-    if guarded_calibration and type(_indexed_cover) is CompletedIndexedPriorCover:
+    if guarded_calibration and (type(_indexed_cover) is CompletedIndexedPriorCover
+                                or type(_indexed_cover) is CompletedDeferredPriorCover):
         overrides = _indexed_cover.overrides(pending, tasks)
         if overrides:
             # One common decision path: lower only the proven soft forecast;

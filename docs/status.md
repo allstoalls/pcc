@@ -34,13 +34,13 @@ the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-On macOS arm64, reusing [indexed mem2reg and SROA](development-tools.md#choosing-a-compiler-measurement)
-analysis cut native frontend time by 3.2% and allocations by 8.7% on three fixed inputs.
-Cold Stage1/Stage2 took 800/1,005 s versus 719/916 s at `7a6d8fd16`. Both rebuilt 785 modules
-and produced identical compilers with zero direct fallbacks. Stage2 peaked at 5.38 GiB.
-The worker span grew by 92 s at 9.49 average active workers. [Native linking](../tests/python/test_owned_link_proven_relocations.py)
-took 94 s and peaked at 4.81 GiB. The 90 s, 1 GiB [packed-link test](../tests/python/test_native_object_fastpath.py)
-timed out with IR passes disabled. Defer Stage3 until both stages beat 500 s. Recheck all four targets.
+On macOS arm64, cold Stage1/Stage2 took 701/862 s versus 768/1,000 s on an unchanged
+`c58261ee0` rerun. Both stages rebuilt 785 modules with zero direct fallbacks and produced
+identical compilers. Worker CPU availability varied. In five paired runs on three fixed inputs,
+[stack-map changes](../tests/python/test_aarch64_stackmap_scratch_cleanup.py) cut native backend wall time by 1.15%.
+Stage2 peaked at 5.73 GiB. Linking took 88 s and peaked at 4.72 GiB. At 1 GiB, a 21-module
+[native build](../tests/python/test_deferred_frontend_schedule.py) took 66 s but the host [packed-link test](../tests/python/test_native_object_fastpath.py) timed out at 90 s.
+Defer Stage3 until both stages beat 500 s. Recheck all four targets.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)
@@ -97,10 +97,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    interface gate passes. The [managed-storage issue](https://github.com/ikshengmin/pcc/issues/13)
    and the [maintainer's original acceptance criteria](status-archive/2026-12.md#work-order)
    retain the contract. The original instruction is also linked [at its exact lines](https://github.com/ikshengmin/pcc/blob/c1832fe30fabb8ba754fcf34acf6cfdc3adb5fa1/docs/status.md#L2103-L2126).
-3. **Gateway throughput.** Reach twice asyncio throughput on the handler and
-   beat unchanged aiohttp on the real server at one and four workers. Profile
-   the request path and measure changes with an unchanged control. Four
-   workers must scale beyond one.
+3. **Gateway throughput.** Reach twice asyncio throughput on the handler and beat unchanged aiohttp
+   on the real server at one and four workers. Four workers must scale beyond one. On macOS arm64,
+   [terminal joins](../tests/python/test_vthread_join_ready.py) and zero-delay yields improved
+   ten-worker handler throughput by 30.5%. One and four workers stayed within control noise.
 4. **Source frontends, in parallel with item 2.** Compile and run unchanged
    TinyXML2, Commons Numbers Primes, Go math/bits and fallible-streaming-iterator
    with their own tests. Fix the first blocker in the selected project and

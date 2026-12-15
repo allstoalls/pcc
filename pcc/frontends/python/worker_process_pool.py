@@ -315,7 +315,7 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
         acquire_shared_pool_slot, available_worker_bytes, choose_task, completed_task_observation,
         estimated_task_bytes, minimum_task_bytes, peak_reservation, read_tree_state,
         read_worker_resource, ready_resource_cohort, require_task_fits,
-        resource_task_order, validate_handoff_slots, CompletedIndexedPriorCover,
+        resource_task_order, validate_handoff_slots, CompletedIndexedPriorCover, CompletedDeferredPriorCover,
     )
 
     if stage2_checkpoint is not None and sys.implementation.name != "pcc":
@@ -364,6 +364,9 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
     indexed_cover = None
     if tree_path and diagnostics is None and any(task.get("adaptive_indexed_prior") is True for task in tasks):
         indexed_cover = CompletedIndexedPriorCover.create(tasks, observations)
+    elif (tree_path and diagnostics is None and 1 < width and tree_budget <= 8 * 1024 ** 3
+          and execution_runtime.implementation.name == "pcc" and execution_runtime.platform == "darwin"):
+        indexed_cover = CompletedDeferredPriorCover.create(tasks, specs, observations, execution_runtime.executable)
     # Host recovery and native admission retain their separate ownership.
     # Snapshot freshness and the observation schema are shared and unchanged.
     import sys as execution_runtime
