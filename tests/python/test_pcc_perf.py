@@ -1551,6 +1551,32 @@ def test_native_process_split_requires_equal_shares():
         PERF.native_process_run(Path("unlaunched"), 3, 2)
 
 
+def test_background_load_prices_only_cpu_outside_reaped_workers():
+    monitor = PERF.perf_host_load
+    # Of eight cores, six are busy and the benchmark used five.
+    row = monitor.window((0, 0, 0, 1), (2, 1200, 1600, 11), 8)
+    assert row["background_percent"] == pytest.approx(12.5)
+    assert monitor.window(None, None, 8)["background_percent"] is None
+    assert monitor.window((0, 9, 10, 1), (1, 4, 5, 2), 8)["background_percent"] is None
+    assert monitor.window((0, 0, 0, 1), (1, 90, 100, 9), 8)["background_percent"] == 0
+    with pytest.raises(ValueError):
+        monitor.HostLoad(float("nan"))
+
+
+@pytest.mark.parametrize("peak,status", [(10, "ok"), (25, "busy"), (None, "unknown")])
+def test_host_load_accounts_for_every_window_and_guards_verdict(monkeypatch, peak, status):
+    monitor = PERF.perf_host_load
+    load = monitor.HostLoad(20)
+    load.windows = [{"background_percent": value} for value in (5, peak, 3)]
+    report = load.report()
+    assert report["status"] == status
+    assert len(report["windows"]) == 3
+    row = _controlled_row([100] * 5, [120] * 5, [100] * 5)
+    row["host_load"] = report
+    PERF.apply_control([row])
+    assert row["verdict"] == ("gain" if status == "ok" else f"diagnostic (host load {status})")
+
+
 def test_topology_separates_four_processes_from_carrier_pool(tmp_path, monkeypatch):
     import hashlib
 
@@ -1565,6 +1591,12 @@ def test_topology_separates_four_processes_from_carrier_pool(tmp_path, monkeypat
     monkeypatch.setattr(PERF, "run_once", lambda b, c, w, r: {"qps": 2*w, "requests": r*100})
     monkeypatch.setattr(PERF, "native_process_run", lambda b, w, r: {"qps": 3*w, "requests": r*100})
     result = PERF.measure_topology("test", 2, 2)
+    assert result["diagnostic_only"]
+    assert len(result["host_load"]["windows"]) == 1 + len(result["runs"])
+    assert result["host_load"]["windows"][0]["case"] == "before"
+    assert [(r["workers"], r["case"], r["median_ratio_to_asyncio"], r["wins"])
+            for r in result["comparisons"]] == [
+                (1, "carriers", 2, 2), (4, "carriers", 2, 2), (4, "processes", 3, 2)]
     assert result["median_qps"][4] == {"asyncio": 4, "carriers": 8, "processes": 12}
     assert [row["case"] for row in result["runs"] if row["workers"] == 4] == [
         "asyncio", "carriers", "processes", "processes", "carriers", "asyncio"]

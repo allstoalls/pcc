@@ -90,12 +90,10 @@ A result is a claim only with at least five pairs and an unchanged control:
 control's largest deviation from 1.0 is the noise floor; ``ab``
 calls each row a gain or a loss only beyond it, and a change inside a floor
 of 5% or more inconclusive. Every comparison goes to the ledger.
-Rates are wall-clock and need idle cores: ``ab`` and ``table`` print the
-machine's load, and beside each rate the processor time one request cost,
-which other work on the machine barely moves (it does not see time spent
-waiting for a lock, so it is the cost of the work, not the scaling).
-On a loaded machine ``instr`` is the result: the instructions a request
-executes do not depend on other work, and its cycles barely do.
+Rates need idle cores. ``ab`` and ``topology`` measure background CPU before
+launch and across each run, including worker startup and shutdown. A busy
+or unmeasurable window makes the series diagnostic. Use ``instr`` to check
+how much work each request does and repeat timings on a quiet host.
 """
 
 from __future__ import annotations
@@ -107,6 +105,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import statistics
@@ -116,12 +115,17 @@ import tempfile
 import time
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    import perf_host_load
+else:
+    from scripts import perf_host_load
+
 
 REPO_ROOT = Path(__file__).absolute().parents[1]
 HOME = Path(os.environ.get("PCC_PERF_HOME", "~/.cache/pcc/perf")).expanduser().resolve()
 SEALED = (
     "pcc", "tests", "scripts", "utils", "benchmarks", "conftest.py", "run.py",
-    "pyproject.toml", "uv.lock", "hatch_build.py", ".python-version",
+    "pyproject.toml", "uv.lock", "hatch_build.py", ".python-version", "AGENTS.md",
 )
 PROGRAMS = ("sync_payload", "native_stats")
 # `compile --program stage1` profiles the arm's own `bootstrap.py --stage 1`.
@@ -1333,11 +1337,14 @@ def apply_control(rows: list[dict], threshold: float = FREEZE_PERCENT) -> list[d
             noise = floor(row["control_ratios"], row["control_change_percent"])
         row["noise_percent"] = noise
         row["verdict"] = verdict(row["change_percent"], noise, row["pairs"], threshold)
+        if "host_load" in row and row["host_load"]["status"] != "ok":
+            row["verdict"] = "diagnostic (host load " + row["host_load"]["status"] + ")"
     return rows
 
 
 def compare(a: str, b: str, pairs: int, collectors, workers, rounds: int,
-            control_arm: str | None = None, *, latency_receipts: bool = False) -> list[dict]:
+            control_arm: str | None = None, *, latency_receipts: bool = False,
+            max_background_percent: float = 20.0) -> list[dict]:
     if tuple(collectors) != COLLECTORS:
         raise SystemExit("new measurements support only the fused collector")
     arms = [(a, binary_of(a)), (b, binary_of(b))]
@@ -1349,6 +1356,8 @@ def compare(a: str, b: str, pairs: int, collectors, workers, rounds: int,
     }
     runs: dict[tuple, list[dict]] = {}
     receipt_flags = {"latency_receipts": True} if latency_receipts else {}
+    load = perf_host_load.HostLoad(max_background_percent)
+    load.start()
     for index in range(pairs):
         for collector in collectors:
             for count in workers:
@@ -1356,8 +1365,11 @@ def compare(a: str, b: str, pairs: int, collectors, workers, rounds: int,
                 # a warm machine; with two arms this alternates.
                 shift = index % len(arms)
                 for name, binary in arms[shift:] + arms[:shift]:
+                    before = perf_host_load.sample()
                     runs.setdefault((collector, count, name), []).append(
                         run_once(binary, collector, count, rounds, **receipt_flags))
+                    load.record(before, f"{index}/gc{collector}/w{count}/{name}")
+    host_load = load.report()
     results = []
     for collector in collectors:
         for count in workers:
@@ -1366,7 +1378,9 @@ def compare(a: str, b: str, pairs: int, collectors, workers, rounds: int,
                 runs.get((collector, count, control_arm)))
             row.update({"gc": collector, "workers": count, "a": a, "b": b,
                         "requests": rounds * 100, "time": time.time(),
-                        "load": os.getloadavg()[0]})
+                        "host_load": host_load})
+            if hasattr(os, "getloadavg"):
+                row["load"] = os.getloadavg()[0]
             if latency_receipts:
                 row["latency_receipts"] = True
                 row["rss_scope"] = "process"
@@ -2390,7 +2404,12 @@ def load_note(load: float) -> str:
 
 
 def print_comparison(rows: list[dict]) -> None:
-    if rows and "load" in rows[0]:
+    if rows and "host_load" in rows[0]:
+        host = rows[0]["host_load"]
+        peak = host["max_background_percent"]
+        value = "unknown" if peak is None else f"{peak:.1f}%"
+        print(f"background CPU {host['status']}, peak {value}, limit {host['limit_percent']:g}%")
+    elif rows and "load" in rows[0]:
         print(load_note(max(row["load"] for row in rows)))
     for row in rows:
         print(
@@ -2529,7 +2548,7 @@ def native_process_run(binary: Path, workers: int, rounds: int, concurrency: int
     return _process_window(rows, workers, rounds, concurrency)
 
 
-def measure_topology(name, rounds, pairs):
+def measure_topology(name, rounds, pairs, *, max_background_percent=20.0):
     """Separate deployment topology from a change to the carrier scheduler."""
     if pairs < 1 or rounds < 1:
         raise ValueError("expected positive pairs and rounds")
@@ -2539,6 +2558,8 @@ def measure_topology(name, rounds, pairs):
     if not build["complete"] or hashlib.sha256(binary.read_bytes()).hexdigest() != seal:
         raise SystemExit("handler does not match completed arm")
     observations = []
+    load = perf_host_load.HostLoad(max_background_percent)
+    load.start()
     for pair in range(pairs):
         for workers in (WORKERS if pair % 2 == 0 else reversed(WORKERS)):
             cases = ["asyncio", "carriers"]
@@ -2547,23 +2568,38 @@ def measure_topology(name, rounds, pairs):
             if pair % 2:
                 cases.reverse()
             for case in cases:
+                before = perf_host_load.sample()
                 if case == "asyncio":
                     run = asyncio_run(workers, rounds)
                 elif case == "carriers":
                     run = run_once(binary, 0, workers, rounds)
                 else:
                     run = native_process_run(binary, workers, rounds)
+                load.record(before, f"{pair}/w{workers}/{case}")
                 if run["requests"] != 100 * rounds:
                     raise ValueError("handler work differs")
                 observations.append(dict(run, case=case, workers=workers, pair=pair))
     if hashlib.sha256(binary.read_bytes()).hexdigest() != seal:
         raise SystemExit("handler changed during measurement")
     summary = {}
+    comparisons = []
     for workers in WORKERS:
         rows = [r for r in observations if r["workers"] == workers]
         summary[workers] = {case: statistics.median(r["qps"] for r in rows if r["case"] == case)
                             for case in sorted({r["case"] for r in rows})}
+        baseline = {r["pair"]: r["qps"] for r in rows if r["case"] == "asyncio"}
+        for case in sorted(set(summary[workers]) - {"asyncio"}):
+            ratios = [r["qps"] / baseline[r["pair"]] for r in rows if r["case"] == case]
+            comparisons.append({"workers": workers, "case": case,
+                                "median_ratio_to_asyncio": statistics.median(ratios),
+                                "wins": sum(value > 1 for value in ratios), "ratios": ratios})
+    host_load = load.report()
+    source = _read_arm_json(binary.parent / "source.json")
     return {"schema": "pcc.handler_topology.v1", "revision": build["revision"],
+            "overlaid": source.get("overlaid"), "dirty_diff_sha256": source.get("dirty_diff_sha256"),
+            "platform": platform.platform(), "host_load": host_load,
+            "diagnostic_only": pairs < 5 or host_load["status"] != "ok",
+            "comparisons": comparisons,
             "runtime_sha256": build["runtime_sha256"], "binary_sha256": seal,
             "asyncio_sha256": hashlib.sha256(ASYNCIO_PROGRAM.read_bytes()).hexdigest(),
             "python": sys.version, "pairs": pairs, "rounds": rounds, "concurrency": 100,
@@ -3185,6 +3221,10 @@ def main(argv: list[str] | None = None) -> int:
     topology.add_argument("name")
     topology.add_argument("--rounds", type=int, default=1000)
     topology.add_argument("--pairs", type=int, default=5)
+    for command in (ab, topology):
+        command.add_argument("--max-background-percent", type=float, default=20.0,
+                             help="mark the series diagnostic if any window exceeds this "
+                                  "percentage of total host CPU outside the benchmark")
 
     prim = commands.add_parser("prim")
     prim.add_argument("name")
@@ -3286,7 +3326,8 @@ def main(argv: list[str] | None = None) -> int:
         with performance_lock():
             flags = {"latency_receipts": True} if args.latency_receipts else {}
             rows = compare(args.a, args.b, args.pairs, COLLECTORS, args.workers, args.rounds,
-                           control_arm=args.control_arm, **flags)
+                           control_arm=args.control_arm,
+                           max_background_percent=args.max_background_percent, **flags)
         apply_control(rows)
         print_comparison(rows)
         append_ledger(rows)
@@ -3320,7 +3361,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "topology":
         with performance_lock():
-            print(json.dumps(measure_topology(args.name, args.rounds, args.pairs), indent=2))
+            result = measure_topology(args.name, args.rounds, args.pairs,
+                                      max_background_percent=args.max_background_percent)
+            print(json.dumps(result, indent=2))
         return 0
     if args.command == "asyncio":
         for count, rate in measure_asyncio(args.rounds, args.repeats).items():
