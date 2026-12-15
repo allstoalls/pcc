@@ -336,24 +336,23 @@ def _native_next_peephole_candidate(ids: CompilerIntArena, headers: CompilerIntA
     header_base = int_to_ptr(headers._address)
     width: int = 4 if mode == 12 else (3 if mode == 2 else 2)
     stop: int = n - width + 1
+    # A scan has one fixed mode. Resolve its leading opcode once, before
+    # visiting the live IDs. Only the two stack modes admit a second lead.
+    lead: int = _NATIVE_MOV
+    stack: bool = mode == 1 or mode == 2
+    if stack:
+        lead = _NATIVE_STUR
+    elif mode == 3 or mode == 5 or mode == 11:
+        lead = _NATIVE_MOVZ
+    elif mode == 12:
+        lead = _NATIVE_CSET
     index: int = start
     while index < stop:
         a: int = load_i64(id_base, index * 8)
         if a < 0 or a >= count:
             return -1
         first: int = load_i64(header_base, a * 32)
-        possible: bool = False
-        if mode == 1 or mode == 2:
-            possible = first == _NATIVE_STUR or first == _NATIVE_STURB
-        elif mode == 3 or mode == 5 or mode == 11:
-            # A promoted constant can expose a zero test in an otherwise
-            # large module. Leave the immediate and register checks to _run.
-            possible = first == _NATIVE_MOVZ
-        elif mode == 4 or mode == 6 or mode == 7 or mode == 8 or mode == 10:
-            possible = first == _NATIVE_MOV
-        else:
-            possible = first == _NATIVE_CSET
-        if possible:
+        if first == lead or (stack and first == _NATIVE_STURB):
             b: int = load_i64(id_base, (index + 1) * 8)
             if b < 0 or b >= count:
                 return -1

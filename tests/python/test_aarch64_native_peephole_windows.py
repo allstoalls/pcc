@@ -100,6 +100,32 @@ def test_native_necessary_predicate_exhaustive_live_order(monkeypatch, mode, alp
             assert actual == expected, (mode, seq, start)
 
 
+@pytest.mark.parametrize("mode,tail", [
+    (1, ("sturb", "ldurb")),
+    (2, ("sturb", "ldur", "ldurb")),
+    (3, ("movz", "str")),
+    (4, ("mov", "strb")),
+    (5, ("movz", "cmp")),
+    (6, ("mov", "cmp")),
+    (7, ("mov", "cbnz")),
+    (8, ("mov", "sub")),
+    (10, ("mov", "mov")),
+    (11, ("movz", "cbz")),
+    (12, ("cset", "sturb", "and", "cbnz")),
+])
+def test_native_fixed_mode_finds_last_window_after_sparse_prefix(monkeypatch, mode, tail):
+    # The skipped invalid ID must never be read. Every noncandidate event
+    # requires just its ID and leading opcode, even on a long scan.
+    prefix = 2048
+    ids = [-1] + [0] * prefix + list(range(1, len(tail) + 1))
+    model = _RawModel(ids, _headers(("event",) + tail))
+    model.bind(monkeypatch)
+    scan = typed._native_next_peephole_candidate
+    assert scan(model.ids, model.headers, 1, mode) == prefix + 1
+    assert len(model.loads) == 2 * (prefix + len(tail))
+    assert scan(model.ids, model.headers, prefix + 2, mode) == len(ids)
+
+
 @pytest.mark.parametrize("mode,ids,names", [
     (1, [-1, 0], ("ldur",)),
     (1, [0, 2], ("stur", "ldur")),
