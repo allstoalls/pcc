@@ -60,6 +60,7 @@ class Model:
             "pcc_gc_scheduler_root_register_handle": self.register,
             "pcc_gc_store_root": lambda slot, value: self.store(slot, 0, value),
             "pcc_gc_load_ptr": lambda owner, slot: self.load(slot, 0),
+            "pcc_gc_take_slot": self.take_slot,
             "_ready_release": self.release,
             "_join_release": self.release,
             "free": self.freed.append,
@@ -74,7 +75,7 @@ class Model:
             "_effect": lambda *event: self.events.append(event),
             "PY_TYPE_VIRTUAL_THREAD": VTHREAD_TYPE,
         }
-        names = {"_enqueue", "_publish_ready_node", "_ready_commit", "_dequeue_from", "_step_finished",
+        names = {"_enqueue", "_publish_ready_node", "_ready_commit", "_ready_reserve", "_dequeue_from", "_step_finished",
                  "_ready_node_take", "_join_wake_all", "_pooled_node_root", "_pooled_node_dispose"}
         nodes = [node for node in ast.parse(SOURCE.read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -126,6 +127,15 @@ class Model:
 
     def register(self, node):
         return None if self.registration_fails else node
+
+    def take_slot(self, node):
+        # This model counts references after transfer out of a scheduler
+        # root. A registered slot itself is not part of that count.
+        value = self.load(node, 0)
+        self.store(node, 0, None)
+        if value is not None:
+            self.retain(value, 1)
+        return value
 
     def release(self, node):
         assert node not in self.released, "scheduler root retired twice"
@@ -273,10 +283,49 @@ def test_step_exit_publishes_the_wakeup_left_on_its_running_thread():
     model = Model()
     thread = model.thread(state=1, mark=2)
     assert model.finish(thread) == 0
+    assert model.events.index((1, 0, 1, -1)) < model.events.index(("lock",))
+    assert model.events.index(("lock",)) < model.events.index((3, 0, 0, 1))
     assert thread.fields[RUN_MARK] == 1
     assert model.count.fields[0] == 1
     assert model.pop() is thread
     assert thread.fields[STATE] == 2
+
+
+@pytest.mark.parametrize("failure", ["allocation_fails", "registration_fails"])
+def test_yield_reservation_failure_does_not_publish(failure):
+    model = Model()
+    thread = model.thread(state=1, mark=2)
+    setattr(model, failure, True)
+    assert model.finish(thread) == -1
+    assert thread.fields[RUN_MARK] == model.count.fields[0] == 0
+    assert model.pop() is None
+    assert len(model.released) == (failure == "registration_fails")
+
+
+@pytest.mark.parametrize("race", ["finished", "lock_failure", "parked"])
+def test_yield_retires_unpublished_reservation_once(race):
+    model = Model()
+    thread = model.thread(state=1, mark=2)
+    if race == "lock_failure":
+        model.namespace["_scheduler_lock"] = lambda: -1
+    elif race == "finished":
+        model.on_lock = lambda: thread.fields.update({STATE: 4, RUN_MARK: 0})
+    else:
+        model.on_lock = lambda: thread.fields.update({STATE: 3})
+    assert model.finish(thread) == (-1 if race == "lock_failure" else 0)
+    assert len(model.released) == 1
+    assert model.count.fields[0] == 0
+    assert model.pop() is None
+
+
+def test_parked_step_woken_during_lock_acquisition_queues_once():
+    model = Model()
+    thread = model.thread(state=3, mark=2)
+    model.on_lock = lambda: thread.fields.update({STATE: 1})
+    assert model.finish(thread) == 0
+    assert model.events.index(("lock",)) < model.events.index((1, 0, 1, -1))
+    assert model.pop() is thread
+    assert model.pop() is None
 
 
 def _sleep(model, current):
@@ -371,6 +420,26 @@ def test_successful_local_claim_does_not_take_the_scheduler_mutex():
     model.count.fields[0] = 1
     assert model.namespace["_ready_node_take"](model.node(thread), 0) is thread
     assert ("lock",) not in model.events
+
+
+@pytest.mark.parametrize("state", [1, 4])
+def test_detached_ready_root_transfers_once_before_node_reuse(state):
+    model = Model()
+    thread = model.thread(state=state, mark=1)
+    node = model.node(thread)
+    model.count.fields[0] = 1
+    model.namespace["py_incref"] = lambda value: pytest.fail("redundant retain")
+
+    def release(empty):
+        assert empty is node and empty.fields[0] is None
+        assert thread.references == 1
+        model.release(empty)
+
+    model.namespace["_ready_release"] = release
+    actual = model.namespace["_ready_node_take"](node, 0)
+    assert actual is (thread if state == 1 else None)
+    assert thread.references == (1 if state == 1 else 0)
+    assert model.released == [node]
 
 
 def test_join_waker_does_not_read_a_task_after_transferring_its_last_root():

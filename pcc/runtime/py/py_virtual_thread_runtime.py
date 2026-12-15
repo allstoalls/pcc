@@ -170,6 +170,7 @@ pcc_gc_free_object_memory = extern(
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
 )
@@ -949,16 +950,34 @@ def _step_finished(vthread) -> int:
     # complete/fail on this carrier, after publishing FINISHED. A finished
     # thread is never woken or queued again, so the locked check below
     # (which acts only on a mark of 2) has nothing to do.
-    if (atomic_load_i64(vthread, 32, "acquire") == 4
-            and atomic_load_i64(vthread, 40, "acquire") == 0):
+    state = atomic_load_i64(vthread, 32, "acquire")
+    if state == 4 and atomic_load_i64(vthread, 40, "acquire") == 0:
         return 0
+    # A yield keeps the running claim. Prepare its private, rooted node
+    # before taking the scheduler mutex so pool contention and registration
+    # cannot serialize other carriers. A wakeup can still arrive while a
+    # parked task enters the mutex. Recheck both the claim and state there.
+    prepared = state == 1 and atomic_load_i64(vthread, 40, "acquire") == 2
+    node = null()
+    if prepared:
+        node = _ready_reserve(vthread)
     if _scheduler_lock() != 0:
+        if ptr_is_null(node) == 0:
+            _ready_release(node)
         return -1
     result: int = 0
     if atomic_cas_i64(vthread, 40, 2, 0, "acq_rel", "acquire") == 2:
         if atomic_load_i64(vthread, 32, "acquire") == 1:
-            result = _enqueue(vthread)
+            if not prepared:
+                result = _enqueue(vthread)
+            elif ptr_is_null(node):
+                result = -1
+            else:
+                _publish_ready_node(vthread, node)
+                node = null()
     _scheduler_unlock()
+    if ptr_is_null(node) == 0:
+        _ready_release(node)
     return result
 
 
@@ -2116,9 +2135,10 @@ def _ready_node_take(node, scheduler_locked: int):
     or published by a later waker, never left READY without a queue entry.
     """
     _counter_add(global_addr("pcc_vthread_ready_count_py"), -1)
-    thread = pcc_gc_load_ptr(null(), node)
-    if ptr_is_null(thread) == 0:
-        py_incref(thread)
+    # The detached node owns one strong reference. Move that reference
+    # into the claim while still in the caller's no-park region. Recycling
+    # sees an empty registered slot, even on a failed or stale claim.
+    thread = pcc_gc_take_slot(node)
     _ready_release(node)
     if (
         ptr_is_null(thread) == 0
