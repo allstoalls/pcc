@@ -36,6 +36,8 @@
     asyncio             measure the CPython asyncio counterpart with one and
                         four workers (one event loop per process, the same
                         requests split over them) and record it
+    topology NAME       compare carriers and independent one-carrier processes
+                        on the same binary against matched asyncio processes
     prim NAME           what each primitive operation costs: CPython, every
                         collector with one worker, and four-worker scaling;
                         with --against OTHER, the change between two arms
@@ -2482,6 +2484,93 @@ def asyncio_run(workers: int, rounds: int, concurrency: int = 100) -> dict:
     return {"qps": requests / (finished - started), "requests": requests}
 
 
+def _process_window(rows, workers, rounds, concurrency):
+    """Use one system-wide monotonic interval, including any start skew."""
+    if len(rows) != workers or not rows:
+        raise ValueError("missing worker result")
+    share = concurrency // workers
+    for row in rows:
+        if (row["requests"] != share * rounds or row["warmup_requests"] != share * 2
+                or row["concurrency"] != share or row["delay_ms"] != 0 or row["rounds"] != rounds):
+            raise ValueError("worker request count or settings differ")
+        if not all(math.isfinite(row[k]) for k in ("started_at", "finished_at")):
+            raise ValueError("invalid handler clock")
+    start = min(row["started_at"] for row in rows)
+    end = max(row["finished_at"] for row in rows)
+    overlap = min(row["finished_at"] for row in rows) - max(row["started_at"] for row in rows)
+    if overlap <= 0:
+        raise ValueError("worker intervals do not overlap")
+    requests = concurrency * rounds
+    return {"qps": requests / (end - start), "requests": requests,
+            "elapsed_s": end - start, "common_fraction": overlap / (end - start)}
+
+
+def native_process_run(binary: Path, workers: int, rounds: int, concurrency: int = 100):
+    if workers < 1 or rounds < 1 or concurrency < 1 or concurrency % workers:
+        raise ValueError("expected positive rounds and an even request split")
+    children = []
+    rows = []
+    env = _sealed_runtime_env(binary, 0)
+    try:
+        for _ in range(workers):
+            children.append(MeasuredPopen(
+                [str(binary), str(concurrency // workers), "0", str(rounds), "--summary", "1"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env))
+        for child in children:
+            stdout, stderr = child.communicate(timeout=120)
+            if child.returncode:
+                raise SystemExit(f"handler process failed: {stderr[-400:]}")
+            rows.append(json.loads(stdout))
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+    return _process_window(rows, workers, rounds, concurrency)
+
+
+def measure_topology(name, rounds, pairs):
+    """Separate deployment topology from a change to the carrier scheduler."""
+    if pairs < 1 or rounds < 1:
+        raise ValueError("expected positive pairs and rounds")
+    binary = binary_of(name)
+    build = _read_arm_json(binary.parent / "build.json")
+    seal = build["programs"]["native_stats"]["sha256"]
+    if not build["complete"] or hashlib.sha256(binary.read_bytes()).hexdigest() != seal:
+        raise SystemExit("handler does not match completed arm")
+    observations = []
+    for pair in range(pairs):
+        for workers in (WORKERS if pair % 2 == 0 else reversed(WORKERS)):
+            cases = ["asyncio", "carriers"]
+            if workers > 1:
+                cases.append("processes")
+            if pair % 2:
+                cases.reverse()
+            for case in cases:
+                if case == "asyncio":
+                    run = asyncio_run(workers, rounds)
+                elif case == "carriers":
+                    run = run_once(binary, 0, workers, rounds)
+                else:
+                    run = native_process_run(binary, workers, rounds)
+                if run["requests"] != 100 * rounds:
+                    raise ValueError("handler work differs")
+                observations.append(dict(run, case=case, workers=workers, pair=pair))
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != seal:
+        raise SystemExit("handler changed during measurement")
+    summary = {}
+    for workers in WORKERS:
+        rows = [r for r in observations if r["workers"] == workers]
+        summary[workers] = {case: statistics.median(r["qps"] for r in rows if r["case"] == case)
+                            for case in sorted({r["case"] for r in rows})}
+    return {"schema": "pcc.handler_topology.v1", "revision": build["revision"],
+            "runtime_sha256": build["runtime_sha256"], "binary_sha256": seal,
+            "asyncio_sha256": hashlib.sha256(ASYNCIO_PROGRAM.read_bytes()).hexdigest(),
+            "python": sys.version, "pairs": pairs, "rounds": rounds, "concurrency": 100,
+            "runs": observations, "median_qps": summary,
+            "scope": "Independent processes split 100 requests. Carrier threads share one runtime."}
+
+
 def measure_asyncio(rounds: int, repeats: int) -> dict[int, float]:
     """Record CPython asyncio's rate at every worker count ``table`` uses."""
     runs: dict[int, list[float]] = {count: [] for count in WORKERS}
@@ -3092,6 +3181,11 @@ def main(argv: list[str] | None = None) -> int:
     oracle.add_argument("--rounds", type=int, default=100)
     oracle.add_argument("--repeats", type=int, default=5)
 
+    topology = commands.add_parser("topology")
+    topology.add_argument("name")
+    topology.add_argument("--rounds", type=int, default=1000)
+    topology.add_argument("--pairs", type=int, default=5)
+
     prim = commands.add_parser("prim")
     prim.add_argument("name")
     prim.add_argument("--against", help="a second arm: print the change, not the costs")
@@ -3223,6 +3317,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "table":
         with performance_lock():
             print_table(args.name, args.rounds, args.repeats)
+        return 0
+    if args.command == "topology":
+        with performance_lock():
+            print(json.dumps(measure_topology(args.name, args.rounds, args.pairs), indent=2))
         return 0
     if args.command == "asyncio":
         for count, rate in measure_asyncio(args.rounds, args.repeats).items():

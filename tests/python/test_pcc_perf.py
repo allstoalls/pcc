@@ -1530,3 +1530,44 @@ def test_steps_refuse_hosts_without_lldb(monkeypatch):
     monkeypatch.setattr(PERF.sys, "platform", "linux")
     with pytest.raises(SystemExit, match="Darwin"):
         PERF.main(["steps", "base"])
+
+
+def test_native_process_rate_includes_start_skew():
+    rows = [dict(requests=500, warmup_requests=100, concurrency=50, delay_ms=0,
+                 rounds=10, started_at=start, finished_at=start + 2) for start in (1, 2)]
+    rate = PERF._process_window(rows, 2, 10, 100)
+    assert rate["qps"] == pytest.approx(1000 / 3)
+    assert rate["common_fraction"] == pytest.approx(1 / 3)
+    for changes in ({"requests": 499}, {"warmup_requests": 0}, {"delay_ms": 1},
+                    {"started_at": 3}, {"finished_at": float("nan")}):
+        with pytest.raises(ValueError):
+            PERF._process_window([rows[0], dict(rows[1], **changes)], 2, 10, 100)
+    with pytest.raises(ValueError):
+        PERF._process_window(rows[:1], 2, 10, 100)
+
+
+def test_native_process_split_requires_equal_shares():
+    with pytest.raises(ValueError, match="even request split"):
+        PERF.native_process_run(Path("unlaunched"), 3, 2)
+
+
+def test_topology_separates_four_processes_from_carrier_pool(tmp_path, monkeypatch):
+    import hashlib
+
+    binary = tmp_path / "native_stats"
+    binary.write_bytes(b"handler")
+    (tmp_path / "build.json").write_text(json.dumps({
+        "complete": True, "revision": "abc", "runtime_sha256": "a" * 64,
+        "programs": {"native_stats": {"sha256": hashlib.sha256(b"handler").hexdigest()}},
+    }))
+    monkeypatch.setattr(PERF, "binary_of", lambda name: binary)
+    monkeypatch.setattr(PERF, "asyncio_run", lambda w, r: {"qps": w, "requests": r*100})
+    monkeypatch.setattr(PERF, "run_once", lambda b, c, w, r: {"qps": 2*w, "requests": r*100})
+    monkeypatch.setattr(PERF, "native_process_run", lambda b, w, r: {"qps": 3*w, "requests": r*100})
+    result = PERF.measure_topology("test", 2, 2)
+    assert result["median_qps"][4] == {"asyncio": 4, "carriers": 8, "processes": 12}
+    assert [row["case"] for row in result["runs"] if row["workers"] == 4] == [
+        "asyncio", "carriers", "processes", "processes", "carriers", "asyncio"]
+    binary.write_bytes(b"changed")
+    with pytest.raises(SystemExit, match="does not match"):
+        PERF.measure_topology("test", 2, 2)
