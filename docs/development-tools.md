@@ -327,11 +327,20 @@ per round and include the matching CPython asyncio process count. The
 gateway adapter uses the same protocol for live HTTP. Each route and
 process count has its own report.
 
-For a Stage2 experiment, supply an indexed input manifest from the
-[emit cost check](#check-an-emit-cost-estimate). Every item needs its
-expected PCO digest. The two baseline compiler files must be byte-identical.
+For a Stage2 experiment, freeze the input set before measuring the
+candidate. Use a verified cold pair with both sets of handoffs. Set
+`OBJECTS` to its retained `pcc2.pcc-pco.PID` directory. The default six
+modules have the longest individual backend tasks. Use `--indices`
+instead of `--top` to repeat a prespecified module set. The tool checks
+the original PIDX and PCO hashes against M2. It copies PIDX bytes intact,
+including paths embedded in tracebacks. It also binds the manifest to
+the baseline compiler digest. The two baseline compiler files must be
+byte-identical.
 
 ```sh
+uv run python scripts/pcc_optimization_trials.py freeze --costs "$OUT/costs.json" \
+    --objects "$OBJECTS" --top 6 --output "$OUT/inputs"
+INPUTS="$OUT/inputs/inputs.json"
 run_guarded_trial "$OUT/backend" emit --inputs "$INPUTS" --workers 6 \
     --base "$OLD/pcc1" --control "$OLD/pcc2" --trial "$NEW/pcc1" \
     --factor "Reuse instruction classifications within each fragment"

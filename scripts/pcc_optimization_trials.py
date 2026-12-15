@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import shutil
 from statistics import median
 import subprocess
 import sys
@@ -24,7 +25,7 @@ if __package__ in (None, ""):
 
 from scripts import pcc_perf as perf, perf_host_load as host
 from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
-from scripts.pcc_optimization_opportunities import require
+from scripts.pcc_optimization_opportunities import duration, require
 
 SCHEMA = "pcc.optimization_trials.v1"
 ARMS = ("base", "trial", "control")
@@ -329,6 +330,53 @@ def _handler(args):
     return run(args, identity, measure)
 
 
+def freeze_inputs(costs, objects, output, *, indices=None, top=6):
+    """Copy exact PIDX bytes, including traceback paths, from a verified cold pair."""
+    data = costs.read_bytes()
+    report = json.loads(data)
+    require(report["schema"] == "pcc.optimization_opportunities.v1", "need M2 stage costs")
+    first, second = report["stages"]
+    fixed_pair(first, second, report["comparison"])
+    actual = second["identity"]
+    compiler = second["evidence_sha256"]["worker_compiler"]
+    require(compiler == second["evidence_sha256"]["compiled_image"] == actual["image_sha256"],
+            "worker identity differs from fixed point")
+    rows = second["chained_emission"]["modules"]
+    by_index = {duration(row, "index"): row for row in rows}
+    require(len(by_index) == len(rows) == duration(actual, "multi_files")
+            and set(by_index) == set(range(len(rows))) and len({r["module"] for r in rows}) == len(rows),
+            "incomplete module inventory")
+    if indices is None:
+        require(0 < top <= len(rows), "invalid module count")
+        indices = sorted(by_index, key=lambda i: (-duration(by_index[i], "backend_task_ms"), i))[:top]
+    require(indices and len(set(indices)) == len(indices) and all(i in by_index for i in indices),
+            "duplicate or unknown module")
+    output.mkdir(parents=True, exist_ok=False)
+    items = []
+    for index in indices:
+        row = by_index[index]
+        stem = f"module_{index}.direct."
+        src, obj = objects / (stem + "pidx"), objects / (stem + "pco")
+        require(not src.is_symlink() and not obj.is_symlink()
+                and src.is_file() and obj.is_file()
+                and src.stat().st_size == duration(row, "pidx_bytes")
+                and obj.stat().st_size == duration(row, "pco_bytes")
+                and sha(obj) == row["pco_sha256"], "missing or different native object")
+        copy = output / src.name
+        shutil.copyfile(src, copy)
+        with copy.open("rb") as stream:
+            require(stream.readline(32) == b"PCCIDXMOD1\n" and sha(copy) == row["pidx_sha256"],
+                    "missing or different indexed input")
+        items.append(dict(index=index, module_name=row["module"], target=actual["target"],
+                          path=copy.name, size_bytes=copy.stat().st_size, sha256=row["pidx_sha256"],
+                          expected_artifact_sha256=row["pco_sha256"]))
+    manifest = dict(schema="pcc.stage2-object-inputs.v1", items=items,
+                    opportunities_sha256=hashlib.sha256(data).hexdigest(), baseline_compiler_sha256=compiler,
+                    python_ir_passes=actual["python_ir_passes"])
+    _save(output / "inputs.json", manifest)
+    return manifest
+
+
 def _emit(args):
     compilers = _paths(args)
     rank = ROOT / "scripts/pcc_emit_rank.py"
@@ -340,6 +388,8 @@ def _emit(args):
         require(arms["base"] == arms["control"] != arms["trial"], "compiler control differs")
         source = json.loads(args.inputs.read_bytes())
         require(source["schema"] == "pcc.stage2-object-inputs.v1", "wrong PIDX manifest")
+        require(source.get("baseline_compiler_sha256", arms["base"]) == arms["base"],
+                "frozen inputs belong to a different baseline compiler")
         objects = {}
         targets = set()
         for item in source["items"]:
@@ -388,12 +438,8 @@ def _emit(args):
     return run(args, identity, measure, on_accepted=keep_manifests)
 
 
-def cold_gate(report, loads):
-    """Evaluate the full stage target independently of any fixed-input trial."""
-    require(report["schema"] == "pcc.optimization_opportunities.v1", "need M2 stage costs")
-    first, second = report["stages"]
+def fixed_pair(first, second, comparison):
     a, b = first["identity"], second["identity"]
-    comparison = report["comparison"]
     require([first["stage"], second["stage"]] == [1, 2] and a["backend"] == "self"
             and all(a[k] and a[k] == b[k] for k in ("target", "backend", "python_ir_passes",
                     "runtime_sha256", "image_sha256", "source", "multi_files"))
@@ -403,6 +449,15 @@ def cold_gate(report, loads):
             and comparison["matching_artifacts"] == {"pidx_sha256": a["multi_files"],
                                                      "pco_sha256": a["multi_files"]},
             "incomplete, warm or inconsistent cold pair")
+
+
+def cold_gate(report, loads):
+    """Evaluate the full stage target independently of any fixed-input trial."""
+    require(report["schema"] == "pcc.optimization_opportunities.v1", "need M2 stage costs")
+    first, second = report["stages"]
+    a = first["identity"]
+    comparison = report["comparison"]
+    fixed_pair(first, second, comparison)
     eligible = True
     for label, stage, load in zip(("stage1", "chain"), (first, second), loads, strict=True):
         before, timed = load["windows"]
@@ -435,6 +490,13 @@ def main(argv=None):
     emit.add_argument("--inputs", required=True, type=Path)
     emit.add_argument("--workers", type=int, default=6)
     emit.set_defaults(rounds=1)
+    freeze = sub.add_parser("freeze", help="prepare exact post-pass PIDX inputs from M2")
+    freeze.add_argument("--costs", type=Path, required=True)
+    freeze.add_argument("--objects", type=Path, required=True, help="one Stage2 pcc2.pcc-pco.PID directory")
+    freeze.add_argument("--output", type=Path, required=True)
+    mode = freeze.add_mutually_exclusive_group()
+    mode.add_argument("--top", type=int, default=6, help="largest backend task durations")
+    mode.add_argument("--indices", type=int, nargs="+", help="predeclared module indices in order")
     cold = sub.add_parser("cold", help="check the whole-stage goal separately")
     cold.add_argument("costs", type=Path)
     cold.add_argument("load", nargs=2, type=Path, help="Stage1 and Stage2 CPU records")
@@ -446,6 +508,8 @@ def main(argv=None):
             result = audit(json.loads(args.report.read_bytes()))
         elif args.case == "choose":
             result = choose([json.loads(p.read_bytes()) for p in args.reports])
+        elif args.case == "freeze":
+            result = freeze_inputs(args.costs, args.objects, args.output, indices=args.indices, top=args.top)
         elif args.case == "cold":
             result = cold_gate(json.loads(args.costs.read_bytes()), [json.loads(p.read_bytes()) for p in args.load])
         else:

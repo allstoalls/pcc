@@ -239,3 +239,44 @@ def test_handler_rejects_modified_control_before_start(tmp_path, monkeypatch):
     binary.write_text("substitution")
     with pytest.raises(ValueError, match="modified arm"):
         trials._handler(args)
+
+
+def test_freeze_selects_expensive_inputs_and_binds_exact_objects(tmp_path):
+    rows = []
+    for i, cost in enumerate([1, 5, 5]):
+        src = tmp_path / f"module_{i}.direct.pidx"
+        out = tmp_path / f"module_{i}.direct.pco"
+        src.write_bytes(b"PCCIDXMOD1\n" + str(i).encode())
+        out.write_bytes(str(i).encode())
+        rows.append(dict(index=i, module=str(i), backend_task_ms=cost,
+                         pidx_bytes=src.stat().st_size, pidx_sha256=trials.sha(src),
+                         pco_bytes=out.stat().st_size, pco_sha256=trials.sha(out)))
+    identity = dict(backend="self", target="arm64-apple-darwin", python_ir_passes="default",
+                    runtime_sha256="a" * 64, image_sha256="b" * 64, source="c" * 40,
+                    multi_files=3, multi_frontend_action_cache_hits=0)
+    stages = [dict(stage=i, identity=identity, fallback_records=0) for i in (1, 2)]
+    stages[1].update(evidence_sha256=dict(worker_compiler="b" * 64, compiled_image="b" * 64),
+                     chained_emission=dict(modules=rows))
+    costs = tmp_path / "costs.json"
+    costs.write_text(json.dumps(dict(schema="pcc.optimization_opportunities.v1", stages=stages,
+        comparison=dict(images_match=True, missing_identity=[], matching_artifacts={"pidx_sha256": 3,
+                                                                                   "pco_sha256": 3}))))
+    result = trials.freeze_inputs(costs, tmp_path, tmp_path / "top", top=2)
+    assert [r["index"] for r in result["items"]] == [1, 2]
+    assert result["baseline_compiler_sha256"] == identity["image_sha256"]
+    assert result["opportunities_sha256"] == trials.sha(costs)
+    assert (tmp_path / "top" / src.name).read_bytes() == src.read_bytes()
+    assert result["items"][1]["expected_artifact_sha256"] == trials.sha(out)
+    chosen = trials.freeze_inputs(costs, tmp_path, tmp_path / "chosen", indices=[2, 0])
+    assert [r["index"] for r in chosen["items"]] == [2, 0]
+    with pytest.raises(ValueError, match="duplicate"):
+        trials.freeze_inputs(costs, tmp_path, tmp_path / "bad", indices=[2, 2])
+    out.write_bytes(b"x")
+    with pytest.raises(ValueError, match="different native object"):
+        trials.freeze_inputs(costs, tmp_path, tmp_path / "drift", top=2)
+    assert not (tmp_path / "drift/inputs.json").exists()
+    out.write_bytes(b"2")
+    src.write_bytes(b"PCCIDXMOD1\nx")
+    with pytest.raises(ValueError, match="different indexed input"):
+        trials.freeze_inputs(costs, tmp_path, tmp_path / "different", top=2)
+    assert not (tmp_path / "different/inputs.json").exists()
