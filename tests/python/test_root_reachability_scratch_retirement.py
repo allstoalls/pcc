@@ -193,6 +193,23 @@ def _run(namespace, blocks):
     return namespace["_native_root_states"](SimpleNamespace(name="root_audit"), {}, None, kernel), kernel
 
 
+@pytest.mark.parametrize("count", [16, 64, 256])
+def test_root_scan_reuses_protocol_positions_and_propagates_after_calls(count):
+    ns = _namespace()
+    kernel = Kernel(ns, [dict(instructions=count, errors=[(0, 1), (count - 1, 2)]), {}, {}])
+    projections, states = [], []
+    kernel.metadata[-1] = ns["CompilerInt4"](1, 0, 0, 0)
+    kernel.instruction_metadata_by_id = lambda i: projections.append(i) or kernel.metadata[i]
+    kernel.call_header = lambda i: ns["CompilerInt4"](0, 0, 8, 0)
+    kernel.publish_call_root_state_id = lambda call, state: states.append((call, state))
+    ns["_native_protocol_transition"] = lambda *args: 1
+    roots = ns["_native_root_states"](SimpleNamespace(name="sparse"), {}, None, kernel)
+    assert roots.entry_state_ids.diagnostic_values() == [0, 0, 1]
+    assert states == [(0, -1), (0, 1)]
+    assert kernel.audit_visits == [0, 1, 2]
+    assert projections == list(range(count))
+
+
 def _scratch(namespace):
     return [arena for arena in namespace["TrackingArena"].instances
             if arena.label in ("reachable", "pending")]

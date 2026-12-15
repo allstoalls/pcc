@@ -4297,12 +4297,14 @@ def _native_root_states(
     aliases: PackedPointerAliases,
     kernel: IndexedFunctionKernel,
 ) -> PackedRootStatePlane:
+    # The CFG walk changes only the auxiliary call state. Record the sparse
+    # frame transitions while counting them, before visiting blocks in CFG
+    # order. Store positions and call IDs, never borrowed arena addresses.
+    protocols: dict[int, list[int]] = {}
     protocol_hint = 0
     block_id = 0
     while block_id < len(kernel.block_names):
         block: CompilerInt4 = kernel.block_fact(block_id)
-        edge_span: CompilerInt2 = kernel.inline_error_edge_span(block_id)
-        edge_offset = 0
         instruction_index = 0
         while instruction_index < block.second:
             metadata: CompilerInt4 = kernel.instruction_metadata_by_id(
@@ -4312,6 +4314,11 @@ def _native_root_states(
                 header: CompilerInt4 = kernel.call_header(metadata.second)
                 if header.third & CALL_FLAG_FRAME_PROTOCOL:
                     kernel.publish_call_root_state_id(metadata.second, -1)
+                    if block_id not in protocols:
+                        protocols[block_id] = []
+                    events = protocols[block_id]
+                    events.append(instruction_index)
+                    events.append(metadata.second)
                     protocol_hint += 1
             instruction_index += 1
         block_id += 1
@@ -4334,37 +4341,33 @@ def _native_root_states(
         # Per block: the edges published from this block, consumed in
         # trigger order.  Reusing the previous block's span here once left
         # every edge-only successor without an entry state.
-        edge_span = kernel.inline_error_edge_span(block_id)
+        edge_span: CompilerInt2 = kernel.inline_error_edge_span(block_id)
         edge_offset = 0
+        events = protocols.get(block_id)
+        event_count = len(events) if events is not None else 0
+        event_index = 0
         instruction_index = 0
-        while instruction_index < block.second:
-            metadata: CompilerInt4 = kernel.instruction_metadata_by_id(
-                block.first + instruction_index
-            )
-            if metadata.first == PARSED_INSTRUCTION_KIND_CALL:
-                header: CompilerInt4 = kernel.call_header(metadata.second)
-                if header.third & CALL_FLAG_FRAME_PROTOCOL:
-                    state_id = _native_protocol_transition(
-                        func,
-                        globals_by_name,
-                        aliases,
-                        roots,
-                        kernel,
-                        state_id,
-                        metadata.second,
-                        kernel.block_names[block_id],
-                    )
-                    kernel.publish_call_root_state_id(
-                        metadata.second,
-                        state_id,
-                    )
-            while edge_offset < edge_span.second:
+        # Error edges observe the state *after* a same-position transition.
+        # Skip ordinary instructions between successive events.
+        while event_index < event_count or edge_offset < edge_span.second:
+            next_call = events[event_index] if event_index < event_count else block.second
+            edge_trigger = block.second
+            if edge_offset < edge_span.second:
                 edge_id = edge_span.first + edge_offset
                 edge_trigger = kernel.inline_error_edge_trigger(edge_id)
-                if edge_trigger > instruction_index:
-                    break
+            if next_call < block.second and next_call <= edge_trigger:
+                call_id = events[event_index + 1]
+                state_id = _native_protocol_transition(
+                    func, globals_by_name, aliases, roots, kernel, state_id,
+                    call_id, kernel.block_names[block_id],
+                )
+                kernel.publish_call_root_state_id(call_id, state_id)
+                instruction_index = next_call
+                event_index += 2
+            elif edge_trigger < block.second:
                 if edge_trigger < instruction_index:
                     _fail(func, "inline error edges are not trigger-ordered")
+                instruction_index = edge_trigger
                 successor = kernel.inline_error_edge_target(edge_id)
                 previous = roots.entry_state_ids.get_unchecked(successor)
                 if previous < 0:
@@ -4377,7 +4380,8 @@ def _native_root_states(
                         + repr(kernel.block_names[successor]),
                     )
                 edge_offset += 1
-            instruction_index += 1
+            else:
+                break
         if edge_offset != edge_span.second:
             _fail(func, "inline error edge trigger exceeds source block")
         successor_position = 0
