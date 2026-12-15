@@ -138,6 +138,10 @@ Keep the following optional files beside the profile directory.
 
 - `stdout` for one stage supplies the effective IR policy and job settings.
   Its result must match the stage number, output and elapsed time.
+- A matching Stage1 sampler `result.json` records whether the launcher
+  disables Python bytecode writes or directs them to another cache.
+  Match these settings across host runs and check existing bytecode
+  separately. The guard cannot establish which modules hit that cache.
 - `stderr` with `PCC_PY_FRONTEND_WORKER_TIMING=1` supplies per-module data,
   the coordinator clock and admission events. The reader joins indexed rows
   by module. A deferred window extends from the first start to the last

@@ -48,6 +48,24 @@ def read_json(path, hashes, key, schema=None):
 def stage_metadata(folder, number, result, hashes):
     """Only use the runtime line from the same successful, single-stage log."""
     identity = {"backend": result["backend"]}
+    guard_path = folder / "result.json"
+    if number == 1 and guard_path.is_file():
+        guard = read_json(guard_path, hashes, "process_guard", "pcc.process_tree_sample.v1")
+        require(guard.get("status") == "COMPLETE" and duration(guard, "returncode") == 0
+                and guard["elapsed_s"] * 1000 >= result["wall_ms"], "incomplete Stage1 guard")
+        command = guard.get("command", [])
+        env = guard.get("environment")
+        # The guard describes the launch environment, not the contents of
+        # an existing cache or child overrides. Never print cache paths.
+        if (isinstance(env, dict) and isinstance(command, list)
+                and any(Path(arg).name == "bootstrap.py" for arg in command)
+                and command.count("--out-dir") == command.count("--stage") == 1):
+            output = command[command.index("--out-dir") + 1:][:1]
+            stage = command[command.index("--stage") + 1:][:1]
+            require(stage == ["1"] and output == [str(Path(result["output"]).parent)],
+                    "stale Stage1 guard")
+            identity["guard_disables_bytecode_writes"] = bool(env.get("PYTHONDONTWRITEBYTECODE"))
+            identity["guard_sets_pycache_prefix"] = bool(env.get("PYTHONPYCACHEPREFIX"))
     if (folder / "stdout").is_file():
         output = read_file(folder / "stdout", hashes, "stdout").decode()
         results = [line for line in output.splitlines() if line.startswith("PCC_BOOTSTRAP_STAGE_RESULT ")]
@@ -398,6 +416,8 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
             identity[key] = duration(counters, key)
     if not identity.get("python_ir_passes"):
         notes.append("Missing actual Python IR pass policy. Retain single-stage stdout.")
+    if identity.get("guard_disables_bytecode_writes"):
+        notes.append("Guard sets PYTHONDONTWRITEBYTECODE. Match bytecode settings and cache state across host runs.")
     deferred = None
     if "multi_frontend_codegen_deferred" in counters:
         deferred = duration(counters, "multi_frontend_codegen_deferred") > 0
@@ -553,6 +573,9 @@ def format_report(report):
                      f"target {identity.get('target', 'unknown')}  "
                      f"IR passes {identity.get('python_ir_passes') or 'unknown'}  "
                      f"frontend jobs {identity.get('multi_frontend_jobs', 'unknown')}")
+        if "guard_disables_bytecode_writes" in identity:
+            lines.append(f"  Guard disables bytecode writes {identity['guard_disables_bytecode_writes']}"
+                         f"  sets cache prefix {identity['guard_sets_pycache_prefix']}")
         for row in stage["ranked_windows"]:
             lines.append(f"  {row['window']:<20} ceiling {row['wall_ceiling_ms']/1000:9.3f} s  "
                          f"if halved {row['saving_if_window_halved_ms']/1000:9.3f} s")

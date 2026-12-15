@@ -421,3 +421,23 @@ def test_host_prior_reconstructs_before_screening_an_alternative(tmp_path):
     native["m2"]["pidx_sha256"] = "a"*64
     with pytest.raises(ValueError, match="PIDX differ"):
         tool.replay_host_prior(host, native, tmp_path)
+
+
+@pytest.mark.parametrize("env,disabled", [({}, False), ({"PYTHONDONTWRITEBYTECODE": "1"}, True)])
+def test_host_guard_identifies_cache_settings_without_exposing_paths(pair, env, disabled):
+    path = pair[0] / "result.json"
+    write(path, {
+        "schema": "pcc.process_tree_sample.v1", "status": "COMPLETE",
+        "returncode": 0, "elapsed_s": 12.5,
+        "command": ["python", "scripts/bootstrap.py", "--stage", "1", "--out-dir", "/frozen"],
+        "environment": dict(env, PYTHONPYCACHEPREFIX="/private/cache"),
+    })
+    report = tool.analyze(*pair)
+    first = report["stages"][0]
+    assert first["identity"]["guard_disables_bytecode_writes"] is disabled
+    assert first["identity"]["guard_sets_pycache_prefix"] is True
+    assert "/private/cache" not in json.dumps(report)
+    assert ("PYTHONDONTWRITEBYTECODE" in tool.format_report(report)) is disabled
+    change(path, command=["python", "bootstrap.py", "--stage", "1", "--out-dir", "/other"])
+    with pytest.raises(ValueError, match="stale Stage1"):
+        tool.analyze(*pair)
