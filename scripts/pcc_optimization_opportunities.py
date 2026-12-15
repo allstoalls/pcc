@@ -15,7 +15,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.research.compare_stage1_modules import PREFIXES, parse_log
-from scripts.research.deferred_module_costs import deferred_link, host_handoffs, join_chain
+from scripts.research.deferred_module_costs import (
+    deferred_link, host_handoffs, join_chain, replay_host_prior,
+)
 
 
 def require(condition, message):
@@ -502,11 +504,14 @@ def compare(first, second, left, right, top):
     return comparison
 
 
-def analyze(stage1, stage2, target_seconds=500, top=5, stage2_compiler_dir=None, stage1_handoffs=None):
+def analyze(stage1, stage2, target_seconds=500, top=5, stage2_compiler_dir=None,
+            stage1_handoffs=None, replay_prior=False):
     require(math.isfinite(target_seconds) and target_seconds > 0 and top > 0,
             "target seconds and top must be positive")
     target_ms = round(target_seconds * 1000)
     require(target_ms > 0, "target below one millisecond")
+    require(not replay_prior or (stage1_handoffs and stage2_compiler_dir),
+            "host prior replay requires both artifact directories")
     first, left = load_stage(Path(stage1), 1, target_ms, top, handoffs=stage1_handoffs)
     second, right = load_stage(Path(stage2), 2, target_ms, top, stage2_compiler_dir)
     if stage2_compiler_dir is not None:
@@ -521,6 +526,10 @@ def analyze(stage1, stage2, target_seconds=500, top=5, stage2_compiler_dir=None,
             key: sum(host[name][key] == right[name][key] for name in host)
             for key in ("pidx_sha256", "pco_sha256")
         }
+        if replay_prior:
+            pid = second["worker_window"]["coordinator_pid"]
+            first["prior_replay"] = replay_host_prior(
+                first["host_handoffs"], right, Path(stage2_compiler_dir) / f"pcc2.pcc-pco.{pid}")
     return {
         "schema": "pcc.optimization_opportunities.v1", "target_ms": target_ms,
         "stages": [first, second], "comparison": comparison,
@@ -555,6 +564,10 @@ def format_report(report):
             row = host["modules"][0]
             lines.append(f"  Largest backend reservation {row['reserved_at_start_bytes']} bytes"
                          f"  peak {row['peak_bytes']} bytes  {row['module']}")
+        if "prior_replay" in stage:
+            replay = stage["prior_replay"]
+            lines.append(f"  Reservations below padded peak {replay['below_padded_peak']}")
+            lines.append("  " + replay["scope"])
         if "chained_emission" in stage:
             chain = stage["chained_emission"]
             lines.append(f"  {len(chain['modules'])} matched frontend and backend tasks"
@@ -585,12 +598,14 @@ def main(argv=None):
                         help="verify the retained chained worker results, PIDX and PCO files")
     parser.add_argument("--stage1-handoffs", type=Path,
                         help="directory of indexed-stages.tsv, requests, receipts and RSS reports")
+    parser.add_argument("--replay-host-prior", action="store_true",
+                        help="require exact v3 reservation reproduction before estimating v4")
     parser.add_argument("--top", type=int, default=5, help="number of module rows")
     parser.add_argument("--format", choices=("json", "text"), default="text")
     args = parser.parse_args(argv)
     try:
         report = analyze(args.stage1, args.stage2, args.target_seconds, args.top,
-                         args.stage2_compiler_dir, args.stage1_handoffs)
+                         args.stage2_compiler_dir, args.stage1_handoffs, args.replay_host_prior)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else format_report(report))

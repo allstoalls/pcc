@@ -183,7 +183,7 @@ def host_handoffs(directory, output, count, worker_ms, hashes):
     occupancy = {}
     first = previous = None
     backoffs = 0
-    for line in trace.decode().splitlines():
+    for ordinal, line in enumerate(trace.decode().splitlines()):
         action, task, pid, reserved, _, peak, stamp = line.split("\t")
         stamp = float(stamp)
         if first is None:
@@ -201,12 +201,12 @@ def host_handoffs(directory, output, count, worker_ms, hashes):
             _check(task not in starts and task not in completed and int(reserved) >= 0,
                    "duplicate indexed task")
             _check(task % 2 == 0 or task - 1 in completed, "backend before frontend")
-            starts[task] = pid, stamp, int(reserved)
+            starts[task] = pid, stamp, int(reserved), ordinal
         else:
             _check(action == "retire" and task in starts, "expected completed indexed task")
-            owner, start, demand = starts.pop(task)
+            owner, start, demand, begin = starts.pop(task)
             _check(owner == pid and int(peak) > 0, "invalid task retirement")
-            completed[task] = (round((stamp - start) * 1000), demand, int(peak))
+            completed[task] = (round((stamp - start) * 1000), demand, int(peak), begin, ordinal)
             if task % 2:
                 _check(pid not in pids, "ambiguous indexed backend PID")
                 pids[pid] = task
@@ -242,11 +242,12 @@ def host_handoffs(directory, output, count, worker_ms, hashes):
                and profile[5] == receipt["backend_token"] and profile[1] in pids
                and 0 < int(profile[3]) <= int(profile[4]), "invalid host resource receipt")
         task = pids.pop(profile[1])
-        elapsed, demand, peak = completed[task]
+        elapsed, demand, peak, begin, end = completed[task]
         _check(peak >= int(profile[4]), "worker peak exceeds admission peak")
         rows[request["module"]] = {
             "module": request["module"], "index": index, "requested_passes": request["passes"],
             "frontend_task": task - 1, "backend_task": task,
+            "admission_order": begin, "retirement_order": end,
             "frontend_task_ms": completed[task - 1][0], "backend_task_ms": elapsed,
             "reserved_at_start_bytes": demand, "peak_bytes": peak,
             "pidx_sha256": receipt["pidx_sha256"], "pco_sha256": receipt["output_sha256"],
@@ -258,4 +259,73 @@ def host_handoffs(directory, output, count, worker_ms, hashes):
         "span_ms": round((previous - first) * 1000),
         "wall_ms_by_active_workers": {str(k): round(v * 1000) for k, v in occupancy.items()},
         "modules": sorted(rows.values(), key=lambda m: -m["reserved_at_start_bytes"]),
+    }
+
+
+def _indexed_shape(path, expected, target):
+    """Read only the v1 PIDX header and bind it to both stages' matching digest."""
+    import json
+    from pcc.backend.self_backend_indexed_codec import _ARENA_FIELDS
+
+    with path.open("rb") as stream:
+        _check(stream.readline(32) == b"PCCIDXMOD1\n", "invalid PIDX magic")
+        size = int(stream.readline(32))
+        _check(0 < size <= 512 * 1024 * 1024, "invalid PIDX header length")
+        header = json.loads(stream.read(size))
+        prefix = stream.tell()
+        stream.seek(0)
+        _check(hashlib.file_digest(stream, "sha256").hexdigest() == expected, "changed PIDX")
+    _check(header["schema"] == "pcc.self-backend.indexed-module.v1"
+           and header["scalar_width"] == 8 and header["triple"] == target, "unexpected PIDX format")
+    names = [name for name, _, _ in _ARENA_FIELDS]
+    shape = [size, len(header["functions"]), len(header["globals"])] + [0] * (2 * len(names))
+    for function in header["functions"]:
+        pairs = function["arenas"]
+        _check([name for name, _ in pairs] == names, "PIDX arena order differs")
+        for i, (_, count) in enumerate(pairs):
+            _check(type(count) is int and count >= 0, "invalid PIDX arena size")
+            shape[3 + 2*i] += count
+            shape[4 + 2*i] = max(shape[4 + 2*i], count)
+    _check(sum(shape[3::2]) == header["total_scalars"]
+           and prefix + 8 * header["total_scalars"] == path.stat().st_size, "PIDX payload size differs")
+    return shape
+
+
+def replay_host_prior(host, backend, directory):
+    """Check the v3 forecast exactly before screening v4 at the recorded task order."""
+    from pcc.frontends.python import worker_resource_plan as policy
+
+    root = Path(directory).resolve()
+    _check(host["target"] == "arm64-apple-darwin", "host prior replay requires Darwin arm64")
+    events = {}
+    for row in host["modules"]:
+        be = backend[row["module"]]
+        _check(row["pidx_sha256"] == be["pidx_sha256"], "host and native PIDX differ")
+        path = _file(root, f"module_{be['index']}.direct.pidx")
+        shape = _indexed_shape(path, row["pidx_sha256"], host["target"])
+        events[row["admission_order"]] = (True, row, shape, be["pidx_bytes"])
+        events[row["retirement_order"]] = (False, row, shape, be["pidx_bytes"])
+    history = {3: [], 4: []}
+    result = {}
+    for order in sorted(events):
+        start, row, shape, size = events[order]
+        name = row["module"]
+        if start:
+            result[name] = {"module": name, "padded_peak": policy.peak_reservation(row["peak_bytes"])}
+        for version, observations in history.items():
+            task = {"class": repr(row["requested_passes"]), "inputs": shape, "input_ready": True,
+                    "prior_input_bytes": size, "estimate_bytes": 0,
+                    "startup_prior_model": f"host-indexed-backend-v{version}"}
+            if start:
+                forecast = policy.estimated_task_bytes(task, observations)
+                if version == 3:
+                    _check(forecast == row["reserved_at_start_bytes"], f"v3 forecast differs for {name}")
+                result[name][f"v{version}"] = forecast
+            else:
+                observations.append(policy.completed_task_observation(task, row["peak_bytes"]))
+    return {
+        "modules": sorted(result.values(), key=lambda row: -row["v3"]),
+        "below_padded_peak": {v: sum(r[v] < r["padded_peak"] for r in result.values())
+                              for v in ("v3", "v4")},
+        "scope": "Recorded admission order and peaks. No change to scheduling or measured wall time.",
     }

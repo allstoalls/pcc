@@ -385,3 +385,39 @@ def test_host_unmatched_tasks_are_refused(pair, tmp_path, file, before, after):
     damaged.write_text(damaged.read_text().replace(before, after))
     with pytest.raises(ValueError):
         tool.analyze(*pair, stage1_handoffs=tmp_path)
+
+
+def test_host_prior_reconstructs_before_screening_an_alternative(tmp_path):
+    from pcc.backend.self_backend_indexed_codec import _ARENA_FIELDS
+    from pcc.frontends.python import worker_resource_plan as policy
+
+    arenas = [[name, 0] for name, _, _ in _ARENA_FIELDS]
+    arenas[0][1] = 1
+    target = "arm64-apple-darwin"
+    header = json.dumps({
+        "schema": "pcc.self-backend.indexed-module.v1", "triple": target, "scalar_width": 8,
+        "functions": [{"arenas": arenas}], "globals": [], "total_scalars": 1,
+    }).encode()
+    raw = b"PCCIDXMOD1\n%d\n" % len(header) + header + bytes(8)
+    digest = hashlib.sha256(raw).hexdigest()
+    modules = []
+    native = {}
+    for index in range(3):
+        name = f"m{index}"
+        (tmp_path / f"module_{index}.direct.pidx").write_bytes(raw)
+        modules.append({"module": name, "admission_order": 2*index, "retirement_order": 2*index+1,
+                        "requested_passes": ["mem2reg"] if index < 2 else [],
+                        "peak_bytes": 100_000_000, "pidx_sha256": digest,
+                        "reserved_at_start_bytes": (policy.peak_reservation(100_000_000)
+                                                    if index == 1 else policy.peak_reservation(64*2**20 + 6*88))})
+        native[name] = {"index": index, "pidx_sha256": digest, "pidx_bytes": len(raw)}
+    host = {"target": target, "modules": list(reversed(modules))}
+    result = tool.replay_host_prior(host, native, tmp_path)
+    assert result["modules"][0]["module"] == "m1"
+    assert result["below_padded_peak"] == {"v3": 2, "v4": 2}
+    modules[1]["reserved_at_start_bytes"] += 1
+    with pytest.raises(ValueError, match="v3 forecast differs"):
+        tool.replay_host_prior(host, native, tmp_path)
+    native["m2"]["pidx_sha256"] = "a"*64
+    with pytest.raises(ValueError, match="PIDX differ"):
+        tool.replay_host_prior(host, native, tmp_path)

@@ -180,6 +180,15 @@ only. A complete top-level `artifact_link` timer after all retirements
 supplies the link window and any process-wide allocation count. Never
 charge those allocations to an individual module.
 
+With both directories, add `--replay-host-prior` for Darwin arm64 split
+builds using the v3 backend prior. Each host PIDX digest must match the
+corresponding native file. The reader reconstructs the kernel dimensions
+from the v1 header and updates each pass group's history at retirement.
+It requires the v3 estimate to reproduce every initial backend reservation
+before showing the v4 estimate on that same event order. A reservation
+below the padded peak misses the requested margin. It need not imply an
+RSS limit breach. The replay cannot predict a new task order or wall time.
+
 Read `ranked_windows` first. The export remainder excludes the summary
 and preload timers. The outer parallel timer already includes exports.
 Each ceiling assumes that one entire window disappears and everything
