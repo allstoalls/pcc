@@ -25,6 +25,73 @@ import pytest
 from pcc.backend.arm64_asm_driver import assemble_file
 from pcc.backend.macho_exec import link_executable
 from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
+from pcc.backend.self_backend_aarch64_darwin_regalloc import (
+    _PreciseCallCrossing, _call_crossing_needs_callee_saved,
+)
+
+
+def test_sparse_call_crossings_match_linear_liveness_rule():
+    import random
+
+    rng = random.Random(17)
+    for _ in range(2500):
+        blocks = sorted({0, *(rng.randrange(1, 32) for _ in range(5))})
+        crossing = _PreciseCallCrossing(None, blocks)
+        crossing.ready = True
+        crossing.predecessors = [
+            [b for b in range(len(blocks)) if rng.randrange(5) == 0] for _ in blocks
+        ]
+        crossing.def_block[0] = rng.randrange(len(blocks))
+        start, end = sorted([rng.randrange(32), rng.randrange(32)])
+        calls = sorted(rng.sample(range(32), rng.randrange(21)))
+        simple = {call for call in calls if rng.randrange(2)} if rng.randrange(2) else None
+        uses = [rng.randrange(32) for _ in range(rng.randrange(9))]
+        for use in uses:
+            crossing._note(0, crossing._block_of(use), use)
+        live = crossing._live_out_blocks(0)
+        expected = False
+        for call in calls:
+            if not start <= call <= end:
+                continue
+            hard = simple is None or call not in simple
+            if call == end:
+                expected |= hard
+            else:
+                block = crossing._block_of(call)
+                expected |= (call == start or block in live or (hard and call in uses)
+                             or any(pos > call and crossing._block_of(pos) == block for pos in uses))
+        assert _call_crossing_needs_callee_saved(crossing, 0, start, end, calls, simple) == expected
+
+
+@pytest.mark.parametrize("count", [24, 96, 384])
+def test_dead_call_block_does_not_rescan_each_use_per_call(count):
+    class CountUses(list):
+        scans = 0
+        reads = 0
+
+        def __getitem__(self, index):
+            self.reads += 1
+            return super().__getitem__(index)
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+        def __contains__(self, value):
+            self.scans += 1
+            return super().__contains__(value)
+
+    # Block 0 reaches the use block directly. Calls in block 1 are dead
+    # for this value, even though its layout interval covers every call.
+    crossing = _PreciseCallCrossing(None, [0, 1, count + 1])
+    crossing.ready = True
+    crossing.predecessors = [[], [], [0]]
+    positions = CountUses(range(count + 1, 2 * count + 1))
+    crossing.use_positions[0] = positions
+    crossing.use_blocks[0] = [2] * count
+    assert not crossing.crosses(0, 0, count * 2, list(range(1, count + 1)), set())
+    assert positions.scans <= 2
+    assert positions.reads <= count
 
 
 SOURCE = '''target triple = "arm64-apple-darwin"

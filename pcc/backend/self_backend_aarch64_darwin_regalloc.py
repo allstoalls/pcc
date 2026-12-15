@@ -604,6 +604,7 @@ class _PreciseCallCrossing:
 
     def _build(self) -> None:
         kernel = self.kernel
+        indexed = type(kernel) is IndexedFunctionKernel
         block_count = len(kernel.block_names)
         block_id = 0
         while block_id < block_count:
@@ -625,12 +626,28 @@ class _PreciseCallCrossing:
                 fact: CompilerInt4 = kernel.instruction_fact_by_id(block_fact.first + instruction_index)
                 if fact.first >= 0:
                     self.def_block[fact.first] = block_id
-                use_count = kernel.instruction_use_count(block_id, instruction_index)
-                use_index = 0
-                while use_index < use_count:
-                    self._note(kernel.instruction_use_id(block_id, instruction_index, use_index),
-                               block_id, position + instruction_index)
-                    use_index += 1
+                # The definition and its first two use lanes were loaded
+                # together. Only a longer use list needs another arena.
+                if indexed:
+                    at = position + instruction_index
+                    if fact.second > 0:
+                        self._note(fact.third, block_id, at)
+                    if fact.second == 2:
+                        self._note(fact.fourth, block_id, at)
+                    elif fact.second > 2:
+                        overflow = kernel.instruction_overflow_use_ids
+                        index = -fact.fourth - 2
+                        stop = index + fact.second - 1
+                        while index < stop:
+                            self._note(overflow.get_unchecked(index), block_id, at)
+                            index += 1
+                else:
+                    use_count = kernel.instruction_use_count(block_id, instruction_index)
+                    use_index = 0
+                    while use_index < use_count:
+                        self._note(kernel.instruction_use_id(block_id, instruction_index, use_index),
+                                   block_id, position + instruction_index)
+                        use_index += 1
                 instruction_index += 1
             end = position + block_fact.second
             terminator_uses = kernel.terminator_use_count(block_id)
@@ -693,8 +710,6 @@ class _PreciseCallCrossing:
     def crosses(self, value_id: int, start: int, end: int, calls: list[int],
                 simple_calls: set[int] | None) -> bool:
         """The linear rule, except that an interior call needs the value live after it."""
-        if not self.ready:
-            self._build()
         low = 0
         high = len(calls)
         while low < high:
@@ -703,33 +718,51 @@ class _PreciseCallCrossing:
                 low = middle + 1
             else:
                 high = middle
-        live_out: set[int] | None = None
-        while low < len(calls) and calls[low] <= end:
-            call = calls[low]
-            low += 1
-            if call == end:
-                if simple_calls is not None and end in simple_calls:
-                    continue
+        if low >= len(calls) or calls[low] > end:
+            return False
+        first = calls[low]
+        if first == end:
+            return simple_calls is None or end not in simple_calls
+        if first == start:
+            return True
+        if not self.ready:
+            self._build()
+        live_out = self._live_out_blocks(value_id)
+        first_block = self._block_of(first)
+        if first_block in live_out:
+            return True
+        # The first interior call in a block decides for every later one.
+        # A later use keeps the value live across that first call. An
+        # operand at the call itself also needs protection if argument
+        # setup uses scratch registers before writing stack arguments.
+        bases = self.block_base
+        limit = first
+        if low + 1 < len(calls) and calls[low + 1] <= end:
+            if (simple_calls is None or end not in simple_calls) and _interval_touches_call(end, end, calls):
                 return True
-            if call == start:
-                return True
-            # An operand of an interior call that is not simple is read by
-            # that call's argument setup, which writes x0-x8 and uses
-            # scratch registers before it stores stack arguments: like an
-            # operand at the interval's end, it keeps x19-x28 even when it
-            # is dead after the call (the tenth argument of
-            # _format_float_short read the x7 the register moves had just
-            # written).
-            if (simple_calls is None or call not in simple_calls) and call in self.use_positions.get(value_id, ()):
-                return True
-            if live_out is None:
-                live_out = self._live_out_blocks(value_id)
-            block_id = self._block_of(call)
-            if block_id in live_out:
-                return True
-            for position in self.use_positions.get(value_id, []):
-                if position > call and self._block_of(position) == block_id:
+            # Intersect each remaining live block or local use prefix with
+            # sorted calls. Scanning every use at each call was quadratic on
+            # large cold paths laid out between a definition and its uses.
+            limit = min(end - 1, calls[-1])
+            for block in live_out:
+                if block > first_block and bases[block] <= limit:
+                    last = min(limit, bases[block + 1] - 1) if block + 1 < len(bases) else limit
+                    if _interval_touches_call(bases[block], last, calls):
+                        return True
+        positions = self.use_positions.get(value_id, ())
+        blocks = self.use_blocks.get(value_id, ())
+        for index in range(len(positions)):
+            block = blocks[index]
+            if block < first_block or bases[block] > limit:
+                continue
+            last = positions[index]
+            if simple_calls is not None and last in simple_calls:
+                last -= 1
+            if block == first_block:
+                if last >= first:
                     return True
+            elif last >= bases[block] and _interval_touches_call(bases[block], min(last, limit), calls):
+                return True
         return False
 
 
@@ -741,10 +774,8 @@ def _call_crossing_needs_callee_saved(
     call_positions: list[int],
     simple_calls: set[int] | None,
 ) -> bool:
-    if not _needs_callee_saved(start, end, call_positions, simple_calls):
-        return False
     if precise is None:
-        return True
+        return _needs_callee_saved(start, end, call_positions, simple_calls)
     return precise.crosses(value_id, start, end, call_positions, simple_calls)
 
 
