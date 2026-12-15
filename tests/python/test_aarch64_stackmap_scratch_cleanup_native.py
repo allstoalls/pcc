@@ -41,6 +41,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _PACKED_METHODS = (
     "__init__", "__len__", "append", "scalar", "span", "label",
     "exceptional_block", "location_scalar", "location_group", "location_group_key",
+    "publish_location_group",
     "add_entry_route", "add_suffix_route", "add_terminator_route",
     "finish_build", "_build_route_spans", "close",
 )

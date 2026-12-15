@@ -408,16 +408,9 @@ class PackedPlannedSafepoints:
             state_id
         )
         reload_start = len(self.reload_scalars) // 3
-        reload_index = 0
         reload_count = len(reloads.records) // 3
-        while reload_index < reload_count:
-            reload: CompilerInt3 = reloads.records.get3_unchecked(reload_index)
-            self.reload_scalars.append3(
-                reload.first,
-                reload.second,
-                reload.third,
-            )
-            reload_index += 1
+        if reload_count:
+            self.reload_scalars.extend_from(reloads.records, 0, reload_count * 3)
         self.spans.append4(
             state_id,
             locations.second,
@@ -503,25 +496,54 @@ class PackedPlannedSafepoints:
         span: CompilerInt4 = self.span(record_index)
         return self.location_group_spans.get2_unchecked(span.first)
 
-    def location_group_key(self, group_id: int) -> str:
-        while len(self.location_group_keys) <= group_id:
-            self.location_group_keys.append("")
-        existing = self.location_group_keys[group_id]
-        if existing:
-            return existing
+    def location_group_key(self, group_id: int, frame_size: int | None = None) -> str:
+        """Validate a writer's offsets even if a diagnostic already built the key."""
+        existing = ""
+        if group_id < len(self.location_group_keys):
+            existing = self.location_group_keys[group_id]
+            if existing and frame_size is None:
+                return existing
         group: CompilerInt2 = self.location_group_spans.get2_unchecked(group_id)
         parts: list[str] = []
         index = 0
         while index < group.second:
-            location: CompilerInt2 = self.location_scalars.get2_unchecked(
-                group.first + index
-            )
-            parts.append(str(location.first))
-            parts.append("1" if location.second else "0")
+            location: CompilerInt2 = self.location_scalar(group.first + index)
+            if frame_size is not None:
+                _validate_planned_location_offset(location.first, frame_size=frame_size)
+            if not existing:
+                parts.append(str(location.first))
+                parts.append("1" if location.second else "0")
             index += 1
+        if existing:
+            return existing
         result = ",".join(parts)
+        # A failed validation must leave the caller's lazy cache untouched.
+        while len(self.location_group_keys) <= group_id:
+            self.location_group_keys.append("")
         self.location_group_keys[group_id] = result
         return result
+
+    def publish_location_group(
+        self, group_id: int, first: int, count: int, frame_size: int,
+        locations: CompilerIntArena, content_index: dict[str, int],
+    ) -> int:
+        """Intern one local group in first-use order across all functions."""
+        key = self.location_group_key(group_id, frame_size)
+        if key in content_index:
+            return content_index[key]
+        start = len(locations) // 2
+        if (type(self) is PackedPlannedSafepoints and type(locations) is CompilerIntArena
+                and type(self.location_scalars) is CompilerIntArena):
+            locations.extend_from(self.location_scalars, first * 2, count * 2)
+        else:
+            # Custom arena writers retain their individual append operations.
+            index = 0
+            while index < count:
+                location: CompilerInt2 = self.location_scalar(first + index)
+                locations.append2(location.first, location.second)
+                index += 1
+        content_index[key] = start
+        return start
 
     def add_entry_route(self, block_id: int, record_index: int) -> None:
         self.entry_routes.append2(block_id, record_index)
@@ -6286,7 +6308,7 @@ def render_aarch64_stack_map_section(
         records: list[tuple[int, int, int, int]] = []
         record_index = 0
         while record_index < len(packed_records):
-            scalar: CompilerInt4 = packed_records.scalar(record_index)
+            stable_id = packed_records.scalars.get_unchecked(record_index * 4)
             label = packed_records.label(record_index)
             pc = offsets.get(label)
             if pc is None:
@@ -6309,7 +6331,7 @@ def render_aarch64_stack_map_section(
                 exceptional_offset = exceptional_pc - start
             records.append((
                 pc - start,
-                scalar.first,
+                stable_id,
                 record_index,
                 exceptional_offset,
             ))
@@ -6317,9 +6339,7 @@ def render_aarch64_stack_map_section(
         records.sort(key=lambda item: (item[0], item[1]))
         # Every record is validated below; rootless ones are not written.
         kept_records = 0
-        for kept_item in records:
-            if not _packed_record_is_rootless(packed_records, kept_item[2]):
-                kept_records += 1
+        kept_record_line = len(section) + 4
         section.extend((
             f"  .quad {plan.function_id}",
             f"  .quad {symbol}",
@@ -6358,46 +6378,21 @@ def render_aarch64_stack_map_section(
                     "stack-map suspended flag is reserved for continuations"
                 )
             location_group_id = span.first
-            location_group: CompilerInt2 = packed_records.location_group(
-                record_index
+            location_group: CompilerInt2 = packed_records.location_group_spans.get2_unchecked(
+                location_group_id
             )
             if location_group_id in local_location_indices:
                 location_index = local_location_indices[location_group_id]
             else:
-                # A group is immutable and shared by every record that names
-                # it. Validate its offsets once when the local group is first
-                # published, not once per safepoint (item311 otherwise reread
-                # 3.5M location pairs for 128k distinct pairs).
-                location_offset = 0
-                while location_offset < location_group.second:
-                    location: CompilerInt2 = packed_records.location_scalar(
-                        location_group.first + location_offset
-                    )
-                    _validate_planned_location_offset(
-                        location.first,
-                        frame_size=plan.frame_size,
-                    )
-                    location_offset += 1
-                content_key = packed_records.location_group_key(
-                    location_group_id
+                location_index = packed_records.publish_location_group(
+                    location_group_id, location_group.first, location_group.second,
+                    plan.frame_size, global_locations, global_location_content_index,
                 )
-                if content_key in global_location_content_index:
-                    location_index = global_location_content_index[content_key]
-                else:
-                    location_index = len(global_locations) // 2
-                    global_location_content_index[content_key] = location_index
-                    location_offset = 0
-                    while location_offset < location_group.second:
-                        global_location: CompilerInt2 = packed_records.location_scalar(
-                            location_group.first + location_offset
-                        )
-                        global_locations.append2(
-                            global_location.first,
-                            global_location.second,
-                        )
-                        location_offset += 1
                 local_location_indices[location_group_id] = location_index
-            if not _packed_record_is_rootless(packed_records, record_index):
+            if not _packed_record_is_rootless(
+                packed_records, record_index, record_kind, record_flags, location_group.second,
+            ):
+                kept_records += 1
                 section.extend((
                     f"  .quad {record_id}",
                     f"  .long {instruction_offset}",
@@ -6410,6 +6405,7 @@ def render_aarch64_stack_map_section(
                     "  .short 0",
                     f"  .long {location_index}",
                 ))
+        section[kept_record_line] = f"  .long {kept_records}"
     location_count = len(global_locations) // 2
     section[location_count_line] = f"  .long {location_count}"
     if location_count:
@@ -6724,7 +6720,7 @@ def build_aarch64_stack_map_section(
             final_records = CompilerIntArena(max(1, len(packed_records) * 4))
             record_index = 0
             while record_index < len(packed_records):
-                scalar: CompilerInt4 = packed_records.scalar(record_index)
+                stable_id = packed_records.scalars.get_unchecked(record_index * 4)
                 label = packed_records.label(record_index)
                 pc = offsets.get(label)
                 if pc is None:
@@ -6745,7 +6741,7 @@ def build_aarch64_stack_map_section(
                     exceptional_offset = exceptional_pc - start
                 final_records.append4(
                     pc - start,
-                    scalar.first,
+                    stable_id,
                     record_index,
                     exceptional_offset,
                 )
@@ -6812,36 +6808,10 @@ def build_aarch64_stack_map_section(
                 if location_group_id in local_location_indices:
                     location_index = local_location_indices[location_group_id]
                 else:
-                    location_offset = 0
-                    while location_offset < location_group.second:
-                        location: CompilerInt2 = packed_records.location_scalar(
-                            location_group.first + location_offset
-                        )
-                        _validate_planned_location_offset(
-                            location.first,
-                            frame_size=plan.frame_size,
-                        )
-                        location_offset += 1
-                    content_key = packed_records.location_group_key(
-                        location_group_id
+                    location_index = packed_records.publish_location_group(
+                        location_group_id, location_group.first, location_group.second,
+                        plan.frame_size, global_locations, global_location_content_index,
                     )
-                    if content_key in global_location_content_index:
-                        location_index = global_location_content_index[content_key]
-                    else:
-                        location_index = len(global_locations) // 2
-                        global_location_content_index[content_key] = location_index
-                        location_offset = 0
-                        while location_offset < location_group.second:
-                            global_location: CompilerInt2 = (
-                                packed_records.location_scalar(
-                                    location_group.first + location_offset
-                                )
-                            )
-                            global_locations.append2(
-                                global_location.first,
-                                global_location.second,
-                            )
-                            location_offset += 1
                     local_location_indices[location_group_id] = location_index
                 if not _packed_record_is_rootless(
                     packed_records, record_index, record_kind, record_flags, location_group.second,

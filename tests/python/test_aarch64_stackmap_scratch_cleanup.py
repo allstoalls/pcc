@@ -374,6 +374,45 @@ def _assert_legacy_failure_state(actual, expected):
     ]
 
 
+@pytest.mark.parametrize("text", [False, True])
+def test_final_writer_reads_each_uncached_location_once_per_plan(monkeypatch, text):
+    plans, offsets = _fixture()
+    inputs = []
+    for plan in plans:
+        packed = plan.packed_records
+        packed.location_group_keys.clear()
+        inputs.append(packed.location_scalars)
+    original = CompilerIntArena.get2_unchecked
+    reads = []
+
+    def tracked(arena, index):
+        if arena in inputs:
+            reads.append((id(arena), index))
+        return original(arena, index)
+
+    monkeypatch.setattr(CompilerIntArena, "get2_unchecked", tracked)
+    writer = maps.render_aarch64_stack_map_section if text else maps.build_aarch64_stack_map_section
+    writer([], plans, function_symbol=_symbol, block_label=_block, target_offsets=offsets)
+    assert sorted(reads) == sorted((id(arena), i) for arena in inputs for i in (0, 1))
+
+
+def test_location_key_is_not_published_if_a_later_offset_is_invalid():
+    plans, offsets = _fixture()
+    packed = plans[1].packed_records
+    packed.location_group_keys.clear()
+    packed.location_scalars.set_unchecked(2, -19)
+    try:
+        with pytest.raises(BackendUnavailable, match="not aligned"):
+            maps.build_aarch64_stack_map_section(
+                [], plans, function_symbol=_symbol, block_label=_block, target_offsets=offsets,
+            )
+        assert packed.location_group_keys == []
+        assert packed.location_count() == 2
+    finally:
+        for plan in plans:
+            plan.packed_records.close()
+
+
 def test_final_writer_reuses_each_validated_safepoint_span(monkeypatch):
     plans, offsets = _fixture()
     original = maps.PackedPlannedSafepoints.span
