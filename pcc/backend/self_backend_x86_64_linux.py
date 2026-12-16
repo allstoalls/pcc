@@ -3399,7 +3399,8 @@ def _emit_cond_branch_terminator(
     false_target: str,
 ) -> list[str]:
     true_edge = _edge_label(func.name, source_block, true_target)
-    lines = _load_slot_to_reg(func.value_slots[cond_name].offset, "al", TypeDesc("int", 1))
+    # Indexed slot promotion can replace the condition with a literal i1.
+    lines = _materialize_value(func, cond_name, TypeDesc("int", 1), "al")
     lines.extend(
         [
             "  test al, al",
