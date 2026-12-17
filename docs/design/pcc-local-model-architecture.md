@@ -422,10 +422,13 @@ engine_limits(engine) -> context window, output budget, slots
 engine_tokenize(engine, text) -> tokens
 engine_detokenize(engine, prev, token) -> bytes
 engine_prefill(engine, tokens, max_tokens) -> status
-engine_decode(engine, sampling) -> token | end | status
+engine_decode(engine, sampling, allowed) -> token | end | status
 engine_cancel(engine)          engine_close(engine)
 engine_counters(engine) -> sequences, prompt tokens, reused tokens,
                            generated tokens, positions, refusals
+engine_identity(engine) -> model digest, tokenizer digest, engine revision
+engine_run(engine, tokens, max_tokens, schema) -> trace | status
+engine_replay(engine, trace) -> trace | identity mismatch | status
 ```
 
 - `engine_owner=external-process`: the engine is another program reached over
@@ -895,14 +898,46 @@ The steps:
      - a surrogate accepted in a string.
    - Not covered: tokenizers other than llama2.c's. The grammar needs only
      each token's bytes, so B6 supplies those for its tokenizer.
-3. **B3: model identity.** Owner: pcc-llm. Open.
+3. **B3: model identity.** Owner: pcc-llm. Done 2026-12-17 in pcc-llm
+   commit a882756 (branch `engine-identity`), host pcc0, PCC 0dba50e0f,
+   Apple M1 Pro.
    - `engine_identity(engine)` reports the SHA-256 of the checkpoint and
-     the tokenizer, and the engine revision.
-   - With greedy decoding, a trace is reproducible. A trace holds the
-     identity, the prompt tokens, the schema and the returned tokens, and a
-     replay gives the same tokens.
-   - Gate: a replayed `stories15M` trace equals the original, and a changed
-     checkpoint byte changes the identity.
+     of the tokenizer file, computed at open, and the engine revision
+     `pcc-llm-engine-1`. The revision covers the arithmetic, the decoding
+     rules and the grammar. A change that can change a returned token takes
+     the next revision.
+   - `engine_run(engine, tokens, max_tokens, schema)` records one greedy
+     call as a trace: the identity, the prompt, the budget, the schema and
+     the returned tokens.
+   - `pcc_llm/trace.py` writes a trace as one canonical line of JSON and
+     reads back only that line. The trace id is the SHA-256 of the line, so
+     B5 can refer to a call by its id.
+   - `engine_replay` refuses a trace of another identity with
+     `IdentityMismatch`, which names the field, before anything runs. On the
+     same identity, the replay returns the same trace whatever the cache
+     holds.
+   - The pcc-compiled `hashlib` and `json` give the same digests and text as
+     CPython. No compiler gap was found.
+   - Gates:
+     - Host tests check digests against `hashlib`, the trace text against a
+       line written by hand, the id against every field, and the refusal of
+       non-canonical text.
+     - The synthetic Metal gate checks a trace and its replay. It refuses a
+       checkpoint that differs in one classifier row and a trace with
+       another revision.
+     - On `stories15M`, the identity equals the pinned file digests. A new
+       engine replays the parsed constrained-value trace from an empty
+       cache with the same id. An engine without the tokenizer refuses it.
+     - The value tokens are pinned for `pcc-llm-engine-1`, so a change of
+       tokens without a new revision fails.
+   - Each of seven mutants fails a gate:
+     - an identity without the tokenizer;
+     - a replay without the identity check;
+     - a replay without the schema;
+     - a digest of the first chunk only;
+     - an unchecked revision;
+     - reordered trace keys;
+     - accepted non-canonical text.
 4. **B4: the engine process.** This is step H above. Owner: pcc-llm, with
    pcc-gateway for HTTP and harness for the route. The refusal check of H
    reads `engine_counters`. In addition, a request with OpenAI's
