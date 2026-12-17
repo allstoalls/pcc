@@ -837,14 +837,13 @@ fail it. Work is tracked in
 Out of scope for E1–E6: the Harness half (H) and loopback serving (M3), pcc1
 evidence (M2), quantized weights and performance targets.
 
-### Engine plan: bounded model calls
+### Engine plan
 
-A small local model has a small window and follows instructions poorly. M6
-asks for a window that holds the Harness's fixed prompt. This plan adds a
-second way to use a small window. The agent keeps long context in its own
-process and asks the model many bounded questions. Each question has an
-explicit context, a result schema and a budget. The engine makes these calls
-cheap, typed, exactly counted and reproducible.
+The plan serves the offline agent: the Harness reaches a pcc engine through
+its route and, on a model that writes code, works without a cloud request.
+The main line is B4, which connects the engine to the Harness, and B5, a
+model that writes code. B6 is an experiment for a model whose window cannot
+hold the Harness's fixed prompt. It is decided after B4 and B5.
 
 The steps are separate work units. Each names its owner, its state and its
 gate. A step is done only with its gate. Record each result in its step, with
@@ -897,7 +896,7 @@ The steps:
      - a leading space kept after BOS;
      - a surrogate accepted in a string.
    - Not covered: tokenizers other than llama2.c's. The grammar needs only
-     each token's bytes, so B6 supplies those for its tokenizer.
+     each token's bytes, so B5 supplies those for its tokenizer.
 3. **B3: model identity.** Owner: pcc-llm. Done 2026-12-17 in pcc-llm
    commit a882756 (branch `engine-identity`), host pcc0, PCC 0dba50e0f,
    Apple M1 Pro.
@@ -911,7 +910,7 @@ The steps:
      the returned tokens.
    - `pcc_llm/trace.py` writes a trace as one canonical line of JSON and
      reads back only that line. The trace id is the SHA-256 of the line, so
-     B5 can refer to a call by its id.
+     a result can name the call and the engine it came from.
    - `engine_replay` refuses a trace of another identity with
      `IdentityMismatch`, which names the field, before anything runs. On the
      same identity, the replay returns the same trace whatever the cache
@@ -938,37 +937,23 @@ The steps:
      - an unchecked revision;
      - reordered trace keys;
      - accepted non-canonical text.
-4. **B4: the engine process.** This is step H above. Owner: pcc-llm, with
-   pcc-gateway for HTTP and harness for the route. The refusal check of H
-   reads `engine_counters`. In addition, a request with OpenAI's
-   `response_format` of type `json_schema` decodes with B2. A schema outside
-   the subset is a typed error, never unconstrained output.
-5. **B5: bounded calls in the agent.** Owner: harness, in the handwritten
-   agent, never `harness._translated`. Open. It needs B4 and a model that
-   follows instructions (B6 or M6).
-   - `infer(task, views, schema, budget)` runs in a private conversation and
-     cannot see the caller's.
-   - It reads its views as content-addressed text with their digests.
-   - It returns a value of the schema, decoded with B2 on a local route.
-   - It shares one budget of calls, tokens and depth with the calls it
-     makes. The engine's counters settle the budget.
-   - Its trace (B3) is referenced by id from the caller's conversation.
-   - A call over a long input keeps the input outside the model. The root
-     model writes Python that a separate worker process runs without network
-     access. The Python reads slices of the input, searches it and makes
-     bounded calls. The first value it finishes with is the result.
-   - Gate: with a deterministic test provider, labeled as one, an input far
-     larger than the window is answered exactly, and no request exceeds the
-     window. The gate is then repeated with a local model.
-6. **B6: a DeepSeek-Coder model.** Owner: pcc-llm, and pcc for bf16. Open.
+4. **B4: the engine process.** Main line, next. This is step H above.
+   Owner: pcc-llm, with pcc-gateway for HTTP and harness for the route. The
+   refusal check of H reads `engine_counters`. In addition, a request with
+   OpenAI's `response_format` of type `json_schema` decodes with B2. A
+   schema outside the subset is a typed error, never unconstrained output.
+   Each response names the engine identity (B3).
+5. **B5: a DeepSeek-Coder model.** Main line. Owner: pcc-llm, and pcc for bf16.
+   Open.
    - The first target is `deepseek-coder-1.3b-instruct`
      (`LlamaForCausalLM`): 24 layers, width 2048, 16 heads with no grouped
      keys, a vocabulary of 32256 and a window of 16384. Its RoPE theta is
      100000 with linear scaling by 4. Its weights are bf16 with an untied
      classifier.
    - `@gpu.kernel` reads only `f32`, `i32` and `u32`, and bf16 belongs to
-     pcc. A prepared f32 copy of about 5.4 GB is a recorded workaround (B8)
-     until pcc reads bf16.
+     pcc. Until pcc reads bf16, a prepared f32 copy of about 5.4 GB works
+     around it. The pcc-llm README records the workaround with the pcc
+     change that removes it.
    - pcc-llm adds a safetensors reader with no-copy mapping. It computes the
      RoPE tables at open, rounded as the oracle rounds them, and it handles
      the untied classifier.
@@ -986,35 +971,36 @@ The steps:
    - Gate: a prompt is tokenized, prefilled and decoded into a constrained
      tool call, and the speed is recorded.
    - Its window cannot hold the upstream Harness's fixed prompt of about 29K
-     tokens. B5 is how this model serves agent work.
+     tokens. Agent turns on it need M6's window or the experiment of B6.
    - DeepSeek's mixture-of-experts models (V2, V3, R1) are out of scope; see
      S5.
-7. **B7: distilled procedures.** Owner: harness, with pcc. Open. It needs
-   B5 traces.
-   - At compaction the agent records experience traces: the goal, attempts,
-     corrections and outcomes.
-   - A background review turns traces into Python procedures. pcc compiles
-     each procedure in a disposable process and runs its declared checks.
-   - An accepted procedure is published to the workspace atomically and is
-     listed in later requests.
-   - Gate: a procedure distilled from traces and compiled by pcc1 is used in
-     a later turn, and the counters show fewer engine calls.
-8. **B8: a workaround ledger.** Owner: each repository. Open. Code that works
-   around a missing compiler feature gets an entry with five parts:
-   - the problem;
-   - the behavior of the workaround;
-   - where the code is;
-   - how it was verified;
-   - the PCC change that removes it.
-   An entry is removed with its workaround. The first candidate is the
-   engine's tokenizer calls through module functions (E6). The compiler fix
-   has landed, so the entry records that the functions remain by choice.
+6. **B6: bounded calls in the agent.** Experiment. Owner: harness, in the
+   handwritten agent, never `harness._translated`. Not started. Start it
+   only after B4 and B5, and only if B5's model completes small coding tasks
+   within its window.
+   - The idea: the agent keeps long context in its own process and asks the
+     model many bounded questions, each with its own context, result schema
+     and budget.
+   - `infer(task, views, schema, budget)` runs in a private conversation and
+     cannot see the caller's.
+   - It reads its views as content-addressed text with their digests.
+   - It returns a value of the schema, decoded with B2 on a local route.
+   - It shares one budget of calls, tokens and depth with the calls it
+     makes. The engine's counters settle the budget.
+   - Its trace (B3) is referenced by id from the caller's conversation.
+   - A call over a long input keeps the input outside the model. The root
+     model writes Python that a separate worker process runs without network
+     access. The Python reads slices of the input, searches it and makes
+     bounded calls. The first value it finishes with is the result.
+   - Gate: with a deterministic test provider, labeled as one, an input far
+     larger than the window is answered exactly, and no request exceeds the
+     window. The gate is then repeated with a local model.
 
 ## 6. Open points
 
-- Not decided: whether M6 can be met with bounded calls (B5) on a model whose
-  window cannot hold the Harness's fixed prompt, or only with a window that
-  holds it.
+- Not decided: whether bounded calls (B6) let a model whose window cannot
+  hold the Harness's fixed prompt do agent work, or whether agent turns need
+  M6's window. B6 is decided after B4 and B5.
 
 - Decided by the maintainer on 2026-11-23 (approving Claude's recommendation):
   the operating system's Metal framework, called in-process through the
