@@ -424,6 +424,8 @@ engine_detokenize(engine, prev, token) -> bytes
 engine_prefill(engine, tokens, max_tokens) -> status
 engine_decode(engine, sampling) -> token | end | status
 engine_cancel(engine)          engine_close(engine)
+engine_counters(engine) -> sequences, prompt tokens, reused tokens,
+                           generated tokens, positions, refusals
 ```
 
 - `engine_owner=external-process`: the engine is another program reached over
@@ -452,7 +454,17 @@ prompt whose tokens, with the requested output budget, exceed its context
 window. It returns a typed status before it generates, and it never truncates
 the prompt. An engine process reports `engine_limits` in its model list and
 returns the refusal as an error with the code `context_length_exceeded`, as
-OpenAI's API does.
+OpenAI's API does. A refusal leaves the engine as it was.
+
+The engine keeps the key and value of every position it ran. A prompt runs
+from its first position that the cache does not hold, and its last token
+always runs. The key and value of a position depend only on the tokens up to
+it, so the logits equal those of a run from position 0. A conversation turn
+that resends the earlier turns runs only its new tokens. `engine_counters`
+reports what the engine has done since it was opened. Its counts are the
+evidence that a refusal ran nothing and that a continuation ran only its new
+positions. The `pcc-inprocess` engine has kept this cache since pcc-llm
+commit e3fe09d.
 
 ### L4 inference interface
 
@@ -806,9 +818,10 @@ fail it. Work is tracked in
    client and route, unchanged. The gate needs all four:
    - The route reports the engine's context window and output budget, and a
      route profile that declares larger values is refused.
-   - An agent turn is refused with `context-exceeded`, and the engine's
-     counters show no prefill and no generated token. The 256-token window of
-     `stories15M` cannot hold the Harness's fixed prompt.
+   - An agent turn is refused with `context-exceeded`. The engine's
+     `engine_counters` show one refusal, no sequence and no position run. The
+     refusal comes from the engine, not from an estimate in the route. The
+     256-token window of `stories15M` cannot hold the Harness's fixed prompt.
    - A provider request with greedy sampling and a short user message, without
      the agent prompt, streams text whose tokens equal the oracle's for the
      same prompt. A model without a chat template, like `stories15M`, gets the
