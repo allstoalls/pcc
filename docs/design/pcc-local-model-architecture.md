@@ -950,7 +950,53 @@ The steps:
    refusal check of H reads `engine_counters`. In addition, a request with
    OpenAI's `response_format` of type `json_schema` decodes with B2. A
    schema outside the subset is a typed error, never unconstrained output.
-   Each response names the engine identity (B3).
+   Each response names the engine identity (B3). B4 has three units:
+   - **U1, the protocol.** Done 2026-12-17 in pcc-llm commit b1bd899
+     (branch `chat-protocol`), host pcc0, PCC 0dba50e0f, Apple M1 Pro.
+     - `pcc_llm/chat.py` holds the subset of OpenAI's chat completions that
+       the engine serves, without the HTTP server.
+     - `GET /v1/models` reports the window, the output budget and the
+       identity.
+     - `POST /v1/chat/completions` streams server-sent events. Every chunk
+       carries the identity fingerprint as `system_fingerprint`. The finish
+       reason is `stop` or `length`, and usage is reported on request.
+     - A field or value that the engine cannot honor is refused as
+       `unsupported` and never ignored. Sampling is greedy only.
+     - A prompt and budget that do not fit the window are
+       `context_length_exceeded`. The engine decides this, counts it as a
+       refusal and runs no position.
+     - A llama2.c model has no chat template. Its prompt is the request's
+       text joined by blank lines, so one user message is its text alone.
+     - `pcc_llm/chat_engine.py` refuses before anything is sent, streams
+       token by token, and cancels the sequence when the caller stops.
+     - Gate: on `stories15M`, six requests are answered in a pcc-compiled
+       program, and every byte equals the answer written for the oracle's
+       tokens. The requests are a stream, a cancelled stream, an agent
+       request that does not fit, a temperature of 0.7, and a full window
+       without a budget. Each request's counters are checked.
+     - The Harness's own SSE decoder, in CPython at harness 13625a3, reads
+       the events split at random points. It gets the text, the finish
+       reason and the usage.
+     - Each of nine mutants fails a gate.
+     - Not yet served: `response_format`, which U1 refuses as
+       `unsupported`. Its unit is still to come.
+   - **U2, the engine process.** Owner: pcc-llm, with pcc-gateway. Open.
+     - A pcc-compiled program serves U1 on `127.0.0.1` with pcc-gateway's
+       `GatewayServer`.
+     - The engine runs on a thread that is not a virtual-thread carrier,
+       and its device waits use L0's blocking hooks.
+     - A client that disconnects cancels its stream.
+     - Gate: a client over loopback gets U1's bytes, and a second request
+       during a stream is refused, since the engine has one slot.
+   - **U3, the Harness route.** Owner: harness, in the handwritten
+     `model_runtime`. Open.
+     - The handwritten Harness has the OpenAI-compatible SSE decoder, but
+       no HTTP transport and no local route. U3 adds both.
+     - The route reads `/v1/models` for the window and budget. It maps
+       `context_length_exceeded` to `context-exceeded` and a refused
+       connection to `model-unavailable`, and it never resolves to a cloud
+       route.
+     - Gate: the four checks of step H against U2.
 5. **B5: a DeepSeek-Coder model.** Main line. Owner: pcc-llm, and pcc for bf16.
    Open.
    - The first target is `deepseek-coder-1.3b-instruct`
