@@ -989,8 +989,9 @@ The steps:
      - Gate: a client over loopback gets U1's bytes, and a second request
        during a stream is refused, since the engine has one slot.
    - **U3, the Harness route.** Owner: harness, in the handwritten
-     `model_runtime`. The route is done in harness commit 6dbb847 (branch
-     `local-route`). Two blockers remain.
+     `model_runtime`. The route is in harness commit 6dbb847 and its
+     transport in dc55c36 (branch `local-route`). Both depend on the two
+     commits below, which are not yet on `main`.
      - `LocalEngineProvider` accepts only `http` on a loopback host. It
        reads `/v1/models` for the window, the budget and the identity, and
        it refuses a response from another engine.
@@ -1007,18 +1008,34 @@ The steps:
        and the agent request give U1's gate prompts and budgets.
      - Each of eight mutants fails the host gate. Among them are a cloud
        fallback, an unmapped refusal and a stream left open on cancel.
-     - Blocker 1, the transport. The provider takes an injected transport,
-       and HTTP belongs to pcc-gateway, which has no client. Its HTTP/1
-       upstream codec is driven only by the reverse proxy, and pcc's
-       runtime HTTP client only downloads to a file. The host tests use
-       CPython's `http.client`, which is labeled as test-only.
-     - Blocker 2, a compiler fault. Host pcc0 compiles the route, the
-       binary links only libSystem, and every result equals CPython's
-       except the engine's refusal code. In pcc 8a0fdfcc a local can be
-       assigned a `dict` on one path and `None` on another. For such a
-       local, `isinstance(x, dict)` is False; with `0` in place of `None`
-       it is True. The Harness's `pcc_gate` test marks this as a strict
-       expected failure.
+     - The transport is pcc-gateway's `Http1Client` (commit dd6d4c4,
+       branch `http1-client`). It sends one request per connection to a
+       numeric address on the platform sockets and streams the body
+       through the reverse proxy's HTTP/1 codec. A refused, lost or cut
+       connection raises `HttpClientUnavailable`, and cancellation is
+       checked between 50 ms waits. Its native gate compiles it with host
+       pcc0 and checks a stream, a 400 body, a refused port, a cut stream
+       and cancellation. The Harness's `GatewayEngineTransport` maps these
+       to the provider's transport errors.
+     - The compiler fault is fixed in pcc b019c3c9 (branch
+       `isinstance-optional-container`). A local assigned a `dict` on one
+       path and `None` on another shares one object slot. The read after
+       the join kept the last arm's type, and `isinstance` folded to a
+       constant from it. Reads after if, try and loop joins whose arms
+       differ in builtin class are now dynamic. The CPython alignment
+       suite passes natively.
+     - Native gate (host pcc0 at b019c3c9, Darwin arm64, 2026-12-17): the
+       route and the gateway client compile together and run against a
+       loopback replay server. A story gives the recorded text, usage and
+       identity. An agent request that does not fit gives
+       `context-exceeded` with the engine's message, and a temperature of
+       0.7 gives `engine-refused`. A cut stream and a stopped engine give
+       `model-unavailable`. A cancelled stream raises the cancellation
+       after the text read before it. The host tests check the same
+       mappings on CPython. Each of eight client and transport mutants
+       fails a host test.
+     - The Harness does not yet declare pcc-gateway as a dependency. It
+       waits for a gateway release that carries the client.
      - Not yet run: pcc1.
      - Gate still to come: the four checks of step H against U2.
 5. **B5: a DeepSeek-Coder model.** Main line. Owner: pcc-llm, and pcc for bf16.
