@@ -834,7 +834,152 @@ fail it. Work is tracked in
 Out of scope for E1–E6: the Harness half (H) and loopback serving (M3), pcc1
 evidence (M2), quantized weights and performance targets.
 
+### Engine plan: bounded model calls
+
+A small local model has a small window and follows instructions poorly. M6
+asks for a window that holds the Harness's fixed prompt. This plan adds a
+second way to use a small window. The agent keeps long context in its own
+process and asks the model many bounded questions. Each question has an
+explicit context, a result schema and a budget. The engine makes these calls
+cheap, typed, exactly counted and reproducible.
+
+The steps are separate work units. Each names its owner, its state and its
+gate. A step is done only with its gate. Record each result in its step, with
+the repository, branch, commit, host and compiler. To take a step:
+
+- Read this section, the pcc-llm README and the module docstrings of
+  `pcc_llm/engine.py` and `pcc_llm/grammar.py`.
+- Work in a linked worktree on a named branch.
+- Compile with the PCC revision that the pcc-llm README pins.
+- Hold the performance lock for every Metal or model run. On a 16 GB Apple
+  M1 Pro, a cold engine compile takes about 180 s and a warm one about
+  40 s. The peak resident memory is about 3.1 GB.
+
+The steps:
+
+1. **B1: prefix reuse and counters.** Owner: pcc-llm. Done 2026-12-17 in
+   pcc-llm commit e3fe09d (branch `engine-counters`), host pcc0, PCC
+   0dba50e0f, Apple M1 Pro. L3 describes the cache and `engine_counters`.
+   The synthetic gate covers a continuation, a divergence after two
+   tokens, the last prompt token, a refusal and a cancel. Every logit row
+   equals the oracle's run from position 0, and each step's counters are
+   checked. Each of six mutants fails the gate: no reuse, no last-token
+   rule, a refusal or a cancel that clears the cache, a stale cache tail and
+   an uncounted refusal.
+2. **B2: constrained decoding.** Owner: pcc-llm. Done 2026-12-17 in pcc-llm
+   commit 8b59fed (branch `constrained-decoding`), same host and
+   compiler.
+   - `engine_decode(engine, sampling, allowed)` takes the first largest
+     logit among the allowed tokens. An empty set or an unknown token is
+     refused before anything runs.
+   - `pcc_llm/grammar.py` compiles a JSON-schema subset into a byte
+     automaton. The subset is objects with every property required in
+     order, arrays, strings with `maxLength`, integers with an optional
+     range, booleans and string enums. A token is allowed when its decoded
+     bytes keep the automaton live.
+   - `engine_grammar` and `engine_decode_value` run one value and end the
+     sequence when it is complete.
+   - Gates: host tests check accepted and refused texts against `json.loads`
+     and an independent schema check, plus random token walks. The synthetic
+     Metal gate covers allowed sets, ties, BOS and refusals. On `stories15M`,
+     a value continued from the story equals the oracle's masked choices and
+     rows, and parses as a value of the schema. Each of eight mutants fails
+     a gate:
+     - a set that is ignored;
+     - a tie that goes to the last token;
+     - a set that is checked after the pending token runs;
+     - a complete value that does not end the sequence;
+     - a token accepted without checking its last byte;
+     - a value that is never complete;
+     - a leading space kept after BOS;
+     - a surrogate accepted in a string.
+   - Not covered: tokenizers other than llama2.c's. The grammar needs only
+     each token's bytes, so B6 supplies those for its tokenizer.
+3. **B3: model identity.** Owner: pcc-llm. Open.
+   - `engine_identity(engine)` reports the SHA-256 of the checkpoint and
+     the tokenizer, and the engine revision.
+   - With greedy decoding, a trace is reproducible. A trace holds the
+     identity, the prompt tokens, the schema and the returned tokens, and a
+     replay gives the same tokens.
+   - Gate: a replayed `stories15M` trace equals the original, and a changed
+     checkpoint byte changes the identity.
+4. **B4: the engine process.** This is step H above. Owner: pcc-llm, with
+   pcc-gateway for HTTP and harness for the route. The refusal check of H
+   reads `engine_counters`. In addition, a request with OpenAI's
+   `response_format` of type `json_schema` decodes with B2. A schema outside
+   the subset is a typed error, never unconstrained output.
+5. **B5: bounded calls in the agent.** Owner: harness, in the handwritten
+   agent, never `harness._translated`. Open. It needs B4 and a model that
+   follows instructions (B6 or M6).
+   - `infer(task, views, schema, budget)` runs in a private conversation and
+     cannot see the caller's.
+   - It reads its views as content-addressed text with their digests.
+   - It returns a value of the schema, decoded with B2 on a local route.
+   - It shares one budget of calls, tokens and depth with the calls it
+     makes. The engine's counters settle the budget.
+   - Its trace (B3) is referenced by id from the caller's conversation.
+   - A call over a long input keeps the input outside the model. The root
+     model writes Python that a separate worker process runs without network
+     access. The Python reads slices of the input, searches it and makes
+     bounded calls. The first value it finishes with is the result.
+   - Gate: with a deterministic test provider, labeled as one, an input far
+     larger than the window is answered exactly, and no request exceeds the
+     window. The gate is then repeated with a local model.
+6. **B6: a DeepSeek-Coder model.** Owner: pcc-llm, and pcc for bf16. Open.
+   - The first target is `deepseek-coder-1.3b-instruct`
+     (`LlamaForCausalLM`): 24 layers, width 2048, 16 heads with no grouped
+     keys, a vocabulary of 32256 and a window of 16384. Its RoPE theta is
+     100000 with linear scaling by 4. Its weights are bf16 with an untied
+     classifier.
+   - `@gpu.kernel` reads only `f32`, `i32` and `u32`, and bf16 belongs to
+     pcc. A prepared f32 copy of about 5.4 GB is a recorded workaround (B8)
+     until pcc reads bf16.
+   - pcc-llm adds a safetensors reader with no-copy mapping. It computes the
+     RoPE tables at open, rounded as the oracle rounds them, and it handles
+     the untied classifier.
+   - The tokenizer is the byte-level BPE of `tokenizer.json`, with the
+     instruct chat template. Its ids are checked against the reference
+     tokenizer, labeled as an external reference.
+   - The CPython oracle takes minutes per position at this size. Checkpoints
+     of the same architecture with fewer layers and smaller widths stay bit
+     exact with the `LANES` oracle. On the full model, the top-1 tokens and
+     a logit tolerance are checked against a labeled float32 external
+     reference.
+   - On a 16 GB machine, f32 weights take 5.4 GB and the f32 KV cache takes
+     393 KB per position. The window is limited to 4096 positions until bf16
+     is supported.
+   - Gate: a prompt is tokenized, prefilled and decoded into a constrained
+     tool call, and the speed is recorded.
+   - Its window cannot hold the upstream Harness's fixed prompt of about 29K
+     tokens. B5 is how this model serves agent work.
+   - DeepSeek's mixture-of-experts models (V2, V3, R1) are out of scope; see
+     S5.
+7. **B7: distilled procedures.** Owner: harness, with pcc. Open. It needs
+   B5 traces.
+   - At compaction the agent records experience traces: the goal, attempts,
+     corrections and outcomes.
+   - A background review turns traces into Python procedures. pcc compiles
+     each procedure in a disposable process and runs its declared checks.
+   - An accepted procedure is published to the workspace atomically and is
+     listed in later requests.
+   - Gate: a procedure distilled from traces and compiled by pcc1 is used in
+     a later turn, and the counters show fewer engine calls.
+8. **B8: a workaround ledger.** Owner: each repository. Open. Code that works
+   around a missing compiler feature gets an entry with five parts:
+   - the problem;
+   - the behavior of the workaround;
+   - where the code is;
+   - how it was verified;
+   - the PCC change that removes it.
+   An entry is removed with its workaround. The first candidate is the
+   engine's tokenizer calls through module functions (E6). The compiler fix
+   has landed, so the entry records that the functions remain by choice.
+
 ## 6. Open points
+
+- Not decided: whether M6 can be met with bounded calls (B5) on a model whose
+  window cannot hold the Harness's fixed prompt, or only with a window that
+  holds it.
 
 - Decided by the maintainer on 2026-11-23 (approving Claude's recommendation):
   the operating system's Metal framework, called in-process through the
