@@ -989,14 +989,38 @@ The steps:
      - Gate: a client over loopback gets U1's bytes, and a second request
        during a stream is refused, since the engine has one slot.
    - **U3, the Harness route.** Owner: harness, in the handwritten
-     `model_runtime`. Open.
-     - The handwritten Harness has the OpenAI-compatible SSE decoder, but
-       no HTTP transport and no local route. U3 adds both.
-     - The route reads `/v1/models` for the window and budget. It maps
-       `context_length_exceeded` to `context-exceeded` and a refused
-       connection to `model-unavailable`, and it never resolves to a cloud
-       route.
-     - Gate: the four checks of step H against U2.
+     `model_runtime`. The route is done in harness commit 6dbb847 (branch
+     `local-route`). Two blockers remain.
+     - `LocalEngineProvider` accepts only `http` on a loopback host. It
+       reads `/v1/models` for the window, the budget and the identity, and
+       it refuses a response from another engine.
+     - The engine's `context_length_exceeded` becomes `context-exceeded`.
+       A refused or lost connection becomes `model-unavailable`, and so
+       does a model that the engine does not serve.
+     - Failures never resolve to another route. Cancellation closes the
+       stream, which ends the engine's sequence.
+     - Host gate, CPython 3.15: a loopback test server is labeled as one.
+       It replays the bytes that U1's gate recorded for the same requests,
+       and every answer is checked.
+     - Consumer check: U1's `parse_chat` accepts the Harness's requests.
+       This includes an agent turn with a tool round. The story request
+       and the agent request give U1's gate prompts and budgets.
+     - Each of eight mutants fails the host gate. Among them are a cloud
+       fallback, an unmapped refusal and a stream left open on cancel.
+     - Blocker 1, the transport. The provider takes an injected transport,
+       and HTTP belongs to pcc-gateway, which has no client. Its HTTP/1
+       upstream codec is driven only by the reverse proxy, and pcc's
+       runtime HTTP client only downloads to a file. The host tests use
+       CPython's `http.client`, which is labeled as test-only.
+     - Blocker 2, a compiler fault. Host pcc0 compiles the route, the
+       binary links only libSystem, and every result equals CPython's
+       except the engine's refusal code. In pcc 8a0fdfcc a local can be
+       assigned a `dict` on one path and `None` on another. For such a
+       local, `isinstance(x, dict)` is False; with `0` in place of `None`
+       it is True. The Harness's `pcc_gate` test marks this as a strict
+       expected failure.
+     - Not yet run: pcc1.
+     - Gate still to come: the four checks of step H against U2.
 5. **B5: a DeepSeek-Coder model.** Main line. Owner: pcc-llm, and pcc for bf16.
    Open.
    - The first target is `deepseek-coder-1.3b-instruct`
