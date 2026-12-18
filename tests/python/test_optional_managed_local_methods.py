@@ -93,13 +93,19 @@ def _assert_lookup_before_argument(module, method, argument):
         if instruction.kind == "call" and not instruction.data[3]
     ]
 
+    def call_sites(symbol):
+        return [(block, index) for block, index, call in calls if call[2] == symbol]
+
     def call_site(symbol):
-        site, = [(block, index) for block, index, call in calls if call[2] == symbol]
+        site, = call_sites(symbol)
         return site
 
     lookup_block, lookup_index = call_site("py_obj_load_method")
-    argument_block, argument_index = call_site("user_optional_local_" + argument)
     invoke_block, invoke_index = call_site("py_obj_call_loaded_method")
+    # A read after the join is dynamic, so an exact builtin receiver may take
+    # its own path; each path evaluates the argument once, never on a miss.
+    arguments = call_sites("user_optional_local_" + argument)
+    assert arguments, argument
     error_guard, = [
         (block_id, index, instruction.data)
         for block_id, block in enumerate(blocks)
@@ -115,8 +121,11 @@ def _assert_lookup_before_argument(module, method, argument):
     assert cond == comparison[1]
     missed = _reachable(core, core.block_names.index(miss))
     ready = _reachable(core, core.block_names.index(found))
-    assert argument_block in ready and invoke_block in ready
-    assert argument_block not in missed and invoke_block not in missed
+    assert invoke_block in ready and invoke_block not in missed
+    assert all(block not in missed for block, _index in arguments)
+    generic = [site for site in arguments if site[0] in ready]
+    assert len(generic) == 1, arguments
+    argument_block, argument_index = generic[0]
     attribute_error = str(BUILTIN_EXC_TAG["AttributeError"])
     assert any(
         block in missed and call[2] == "py_exc_new" and call[4][0][1] == attribute_error

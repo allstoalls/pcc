@@ -1393,6 +1393,85 @@ SUPPORTED_CASES: tuple[FeatureCase, ...] = (
         """,
     ),
     FeatureCase(
+        # A local holding a builtin of one class on one path and None or
+        # another class on another: isinstance reads the value, not the type
+        # of the arm inferred last (test_join_builtin_identity.py).
+        "join_keeps_builtin_identity",
+        """
+        import json
+
+        def try_none(text):
+            try:
+                record = json.loads(text)
+            except json.JSONDecodeError:
+                record = None
+            return isinstance(record, dict), isinstance(record, list), record is None
+
+        def if_none(flag):
+            if flag:
+                record = {"error": 1}
+            else:
+                record = None
+            return isinstance(record, dict), record is None
+
+        def fall_through(flag):
+            record = None
+            if flag:
+                record = {"error": 1}
+            return isinstance(record, dict), record is None
+
+        def try_dict(text):
+            try:
+                record = json.loads(text)
+            except json.JSONDecodeError:
+                record = {}
+            return isinstance(record, dict), isinstance(record, list)
+
+        def kinds(flag):
+            if flag:
+                value = {1}
+            else:
+                value = frozenset((1,))
+            return isinstance(value, set), isinstance(value, frozenset)
+
+        def loop(n):
+            found = None
+            for i in range(n):
+                found = [i]
+            return isinstance(found, list)
+
+        def control(text):
+            try:
+                record = json.loads(text)
+            except json.JSONDecodeError:
+                record = 0
+            return isinstance(record, dict)
+
+        def key(trace):
+            trace.append("argument")
+            return "hit"
+
+        def method(stop, trace):
+            # The joined read is dynamic: the lookup still precedes the argument.
+            receiver = {"hit": 7}
+            if stop:
+                receiver = None
+            try:
+                return receiver.get(key(trace)), trace
+            except AttributeError:
+                return "AttributeError", trace
+
+        def main() -> None:
+            print(try_none('{"error": {"code": "c"}}'), try_none("[1]"), try_none("not json"))
+            print(if_none(True), if_none(False), fall_through(True), fall_through(False))
+            print(try_dict("[2]"), try_dict("bad"), kinds(True), kinds(False))
+            print(loop(0), loop(2), control('{"a": 1}'), control("bad"))
+            print(method(False, []), method(True, []))
+        if __name__ == "__main__":
+            main()
+        """,
+    ),
+    FeatureCase(
         # Language reference 8.2/8.3: a local the loop rebinds with another
         # type is read at the loop top after the back edge or a continue, and
         # after the loop when it ran zero times or left by break
