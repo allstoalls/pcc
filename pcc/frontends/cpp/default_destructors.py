@@ -82,7 +82,7 @@ def _member_deletion(definition):
 def require_usable(symbol, coord):
     if getattr(symbol, 'destructor_deleted', False):
         raise CppDiagnostic('cpp.invalid-destructor',
-                            'selected defaulted destructor is deleted', coord)
+                            'selected destructor is deleted', coord)
 
 
 def require_implicit_usable(definition, coord):

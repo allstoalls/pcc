@@ -167,7 +167,8 @@ class ErrorMemory(DecodeMemory):
         bodies(ROOT / 'pcc/runtime/py/py_format_runtime.py', f,
                names={'_os_error_format_body', 'py_os_error_format', 'py_exc_repr'})
         stubs = n.copy()
-        stubs.update(py_os_error_format=f['py_os_error_format'])
+        stubs.update(py_os_error_format=f['py_os_error_format'],
+                     py_exc_builtin_class_if_made=lambda tag: self.class_cache.fields.get(tag * 8))
         bodies(ROOT / 'pcc/runtime/py/py_obj_stubs.py', stubs, names={'py_obj_str'})
         self.stubs = stubs
 

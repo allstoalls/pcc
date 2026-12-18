@@ -261,7 +261,6 @@ def test_public_class_semantic_diagnostics(source, code):
 CLASS_UNIMPLEMENTED_CASES = (
     "class P{int value;};int f(){const P p{};return 0;}",
     "namespace {struct S{};}int f(S *);",
-    "struct S;int f(S *p){*p;return 0;}",
     # Original member-alias source moved verbatim to test_cpp_class_enums.
     # Original union declaration is now positive in test_cpp_unions.
     # Original S(); declaration is now positive in test_cpp_constructors.
@@ -275,10 +274,8 @@ CLASS_UNIMPLEMENTED_CASES = (
     "struct S{int value:3;};",
     # Original nested class declaration is retained verbatim and executed in
     # test_cpp_nested_classes, including independent inner/outer layout.
-    "namespace n{using T=int;}struct S{using n::T;};",
     "namespace n{struct S;}using n::S;struct S{int value;};",
-    "int f(){struct Local{};return 0;}",
-    "struct S{};int f(S s);",
+    "struct S{~S(){}};int f(S s);",
     "struct S{};S f();",
     "struct S{};int f(){S a;S b;a=b;return 0;}",
     "struct S{};int f(){S a;S b;a+b;return 0;}",

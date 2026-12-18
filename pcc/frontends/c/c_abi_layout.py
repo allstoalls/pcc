@@ -87,6 +87,14 @@ def c_target_predefines(target_triple=None) -> dict[str, str]:
     unsigned_wchar = builtin_integer_is_unsigned(["wchar_t"], triple)
     result["__WCHAR_TYPE__"] = "unsigned short" if wchar_size == 2 else "unsigned int" if unsigned_wchar else "int"
     result["__WCHAR_MAX__"] = "65535" if wchar_size == 2 else "4294967295U" if unsigned_wchar else "2147483647"
+    wint_type, wint_max = "int", "2147483647"
+    if is_x86_64_windows_triple(triple):
+        wint_type, wint_max = "unsigned short", "65535"
+    elif not is_aarch64_darwin_triple(triple):
+        wint_type, wint_max = "unsigned int", "4294967295U"
+    result["__WINT_TYPE__"] = wint_type
+    result["__WINT_MAX__"] = wint_max
+    result["__SIZEOF_WINT_T__"] = "2" if wint_type == "unsigned short" else "4"
     if width == 80:
         result.update({
             "__LDBL_MANT_DIG__": "64", "__LDBL_DIG__": "18", "__LDBL_DECIMAL_DIG__": "21",

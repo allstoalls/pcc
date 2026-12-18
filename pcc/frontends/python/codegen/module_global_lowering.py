@@ -327,7 +327,6 @@ class ModuleGlobalLoweringMixin:
                         "shlex",
                         "math",
                         "json",
-                        "re",
                         "codecs",
                         "gc",
                         "weakref",

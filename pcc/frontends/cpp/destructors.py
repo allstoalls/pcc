@@ -177,21 +177,20 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
         owner = definition.dtype
     parameter_scope, exception_specification = parse_parameters(parser, definition, name)
     specifiers = () if outside else parse_virt_specifiers(parser)
-    defaulted = parser._peek().value == "="
+    from pcc.frontends.cpp.deleted_functions import ahead, finish
+    deleted = ahead(parser)
+    defaulted = not deleted and parser._peek().value == "="
     if defaulted:
         if outside:
             raise CppDiagnostic("cpp.unsupported.inline-member-functions",
                                 "later destructor defaulting requires user-provided special-member semantics", name.coord)
         parser._expect("=")
-        if parser._peek().value != "default":
-            raise CppDiagnostic("cpp.unsupported.inline-member-functions",
-                                "deleted destructor declarations require special-member rules", parser._peek().coord)
         parser._expect("default")
         parser._expect(";")
     inline_definition = not outside and parser._peek().value == "{"
-    if not outside and not defaulted and not inline_definition and parser._peek().value != ";":
+    if not outside and not defaulted and not deleted and not inline_definition and parser._peek().value != ";":
         raise CppDiagnostic("cpp.unsupported.inline-member-functions", "defaulted/deleted destructors require special-member rules", name.coord)
-    if outside and parser._peek().value != "{":
+    if outside and not deleted and parser._peek().value != "{":
         raise CppDiagnostic("cpp.member-definition-required", "out-of-class destructor requires a body", name.coord)
     previous = definition.destructor
     if outside:
@@ -210,6 +209,13 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
         symbol.defined = True
     else:
         symbol = declare_destructor(definition, name, exception_specification=exception_specification)
+    if deleted:
+        if virtual_token is not None or specifiers or definition.base is not None:
+            raise CppDiagnostic("cpp.unsupported.inline-member-functions",
+                                "a deleted destructor of this class is not implemented", name.coord)
+        finish(parser, symbol, name.coord, redeclaration=outside)
+        symbol.destructor_user_provided, symbol.destructor_deleted = False, True
+        return None
     parser.function_projection_names.add(symbol.c_name)
     function_declaration, this = declaration(parser, symbol)
     if not outside:

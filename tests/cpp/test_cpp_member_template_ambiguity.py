@@ -9,15 +9,15 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 def candidate(parameters, template=True):
     value = Symbol('f', 'function', None, dtype='int', parameters=parameters)
     if template:
-        value.template_origin = Symbol('f', 'function', None)
+        value.template_origin = Symbol('f', 'function', None, parameters=())
     return value
 
 
-def choose(candidates, arguments=('int', 'int'), lvalues=None, scope=True):
+def choose(candidates, arguments=('int', 'int'), lvalues=None):
     group = Symbol('f', 'function', None)
     group.overloads = list(candidates)
     return resolve_overload(group, list(arguments), ArithmeticTypes('x86_64-unknown-linux-gnu'), None,
-                            lvalues=lvalues, distinguish_template_ambiguity=scope)
+                            lvalues=lvalues)
 
 
 @pytest.mark.parametrize('extra', [(), (('long','long'),), (('int','long'),)])
@@ -53,9 +53,3 @@ def test_unique_conversion_winner_and_nontemplate_preference_survive():
     ordinary = candidate(('int','int'), False)
     for order in itertools.permutations([ordinary, candidate(('int','int')), candidate(('int','int'))]):
         assert choose(order) is ordinary
-
-
-def test_default_ordinary_resolver_diagnostic_is_unchanged():
-    with pytest.raises(CppDiagnostic) as err:
-        choose([candidate(('int','long')), candidate(('long','int'))], scope=False)
-    assert err.value.code == 'cpp.unsupported.template-ordering'

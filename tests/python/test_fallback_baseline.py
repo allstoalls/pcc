@@ -825,7 +825,7 @@ def test_layer1_constants_cross_module_static_imports_stay_native():
         gep("class_key", class_keys),
         load("class_receiver", "class_slot"),
         load("class_value", "value_slot"),
-        r"@py_class_setattr_raw\(ptr " + ref("class_receiver") + ", ptr " + ref("class_key")
+        r"@py_class_bind_body_attr\(ptr " + ref("class_receiver") + ", ptr " + ref("class_key")
         + ", ptr " + ref("class_value") + r"\)",
     ))
     published = re.search(class_pattern, consumer_main[imported.end():], re.S)

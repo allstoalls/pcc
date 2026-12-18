@@ -480,25 +480,14 @@ class DictLoweringMixin:
                 [recv],
                 name=self._fresh("dict.items"),
             )
-        if name == "popitem":
+        receiver = () if recv_borrowed else ((recv, attr.obj),)
+        if name in ("popitem", "clear"):
             if expr.args:
                 return None
-            result = self.builder.call(
-                self.runtime["py_dict_popitem"],
-                [recv],
-                name=self._fresh("dict.popitem"),
+            result = self._call_releasing_operands(
+                "py_dict_" + name, [recv], receiver, expr.span, "dict." + name,
             )
-            self._emit_post_call_err_check(expr.span)
-            return result
-        if name == "clear":
-            if expr.args:
-                return None
-            self.builder.call(
-                self.runtime["py_dict_clear"],
-                [recv],
-                name=self._fresh("dict.clear"),
-            )
-            return self._emit_none_literal()
+            return result if name == "popitem" else self._emit_none_literal()
         if name == "update":
             if len(expr.args) > 1:
                 return None
@@ -507,30 +496,24 @@ class DictLoweringMixin:
             for kname, _kv in (expr.kwargs or ()):
                 if not kname or kname.startswith("*"):
                     return None
-            if expr.args:
-                source_expr = expr.args[0]
-                source = _dict_method_box(self, source_expr)
+            # Every operand is evaluated before the first one is stored.
+            source = _dict_method_box(self, expr.args[0]) if expr.args else None
+            items = [
+                (kname, _dict_method_box(self, kv), kv) for kname, kv in (expr.kwargs or ())
+            ]
+            operands = receiver + tuple([(item, kv) for _kname, item, kv in items])
+            if source is not None:
+                operands += ((source, expr.args[0]),)
+            owned = self._owned_operands(operands)
+            if source is not None:
+                self.builder.call(self.runtime["py_dict_update"], [recv, source])
+                self._emit_post_call_err_check(expr.span, release_on_error=owned)
+            for kname, item, _kv in items:
                 self.builder.call(
-                    self.runtime["py_dict_update"],
-                    [recv, source],
-                    name=self._fresh("dict.update"),
+                    self.runtime["py_dict_set"], [recv, self._emit_str_literal(kname), item],
                 )
-                # py_dict_update borrows its source.  Consume a fresh mapping
-                # before branching through the error check so both success and
-                # failure paths balance the temporary owner.
-                self._gc_release_if_owned(source, source_expr)
-                self._emit_post_call_err_check(expr.span)
-            for kname, kv in (expr.kwargs or ()):
-                self.builder.call(
-                    self.runtime["py_dict_set"],
-                    [
-                        recv,
-                        self._emit_str_literal(kname),
-                        _dict_method_box(self, kv),
-                    ],
-                    name=self._fresh("dict.update.kw"),
-                )
-                self._emit_post_call_err_check(expr.span)
+                self._emit_post_call_err_check(expr.span, release_on_error=owned)
+            self._release_operands(owned)
             return self._emit_none_literal()
         if name == "setdefault" and len(expr.args) in (1, 2):
             # ``d.setdefault(k, default)`` — if ``k`` exists, return
@@ -600,13 +583,11 @@ class DictLoweringMixin:
             phi.add_incoming(existing, cur_bb)
             return phi
         if name == "pop" and len(expr.args) == 1:
-            result = self.builder.call(
-                self.runtime["py_dict_pop"],
-                [recv, _dict_method_box(self, expr.args[0])],
-                name=self._fresh("dict.pop"),
+            key = _dict_method_box(self, expr.args[0])
+            return self._call_releasing_operands(
+                "py_dict_pop", [recv, key], receiver + ((key, expr.args[0]),),
+                expr.span, "dict.pop",
             )
-            self._emit_post_call_err_check(expr.span)
-            return result
         if name == "pop" and len(expr.args) == 2:
             k_obj = _dict_method_box(self, expr.args[0])
             default_obj = _dict_method_box(self, expr.args[1])

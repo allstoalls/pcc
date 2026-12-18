@@ -200,9 +200,7 @@ NEGATIVE_CASES = (
     ("pointer-parameter", "template<int *P> int f(){return 1;}", "cpp.unsupported.non-type-template-parameters"),
     ("reference-parameter", "template<int &P> int f(){return 1;}", "cpp.unsupported.non-type-template-parameters"),
     ("float-parameter", "template<double V> int f(){return 1;}", "cpp.unsupported.non-type-template-parameters"),
-    ("enum-parameter", "enum E{one=1}; template<E N> int f(){return 1;}", "cpp.unsupported.enum-templates"),
-    ("value-default", "template<int N=1> int f(){return N;}", "cpp.unsupported.template-default-arguments"),
-    ("dependent-default", "template<int N,int M=N+1> int f(){return M;}", "cpp.unsupported.template-default-arguments"),
+    ("dependent-default", "template<int N,int M=N+1> int f(){return M;}", "cpp.unsupported.template-constant-expression"),
     ("shadow-function-parameter", "template<int N> int f(int N){return N;}", "cpp.template-parameter-shadowing"),
     ("shadow-local", "template<int N> int f(){{int N=1;}return N;}", "cpp.template-parameter-shadowing"),
     ("shadow-type-parameter", "template<class T,int T> int f(){return 1;}", "cpp.template-parameter-shadowing"),
@@ -216,7 +214,7 @@ NEGATIVE_CASES = (
     ("array-type-argument", "template<class T> int f(){return 1;} int run(){return f<int[3]>();}", "cpp.unsupported.template-type-arguments"),
     ("cv-type-argument", "template<class T> int f(){return 1;} int run(){return f<const int>();}", "cpp.unsupported.template-type-arguments"),
     ("pointer-type-argument", "template<class T> int f(){return 1;} int run(){return f<int*>();}", "cpp.unsupported.template-type-arguments"),
-    ("template-id-object", "template<int N> int f(){return N;} int run(){return f<1>;}", "cpp.unsupported.template-id-values"),
+    ("template-id-object", "template<int N> int f(){return N;} int run(){return f<1>;}", "cpp.invalid-conversion"),
 )
 
 

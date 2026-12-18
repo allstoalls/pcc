@@ -780,6 +780,7 @@ def test_c_api_tuple_list_and_bytes_are_owned_by_pcc_python(
         "PyList_Check",
         "PyList_CheckExact",
         "PyBytes_FromStringAndSize",
+        "PyBytes_Resize",
         "PyBytes_FromString",
         "PyBytes_AsString",
         "PyBytes_AsStringAndSize",
@@ -2988,6 +2989,7 @@ def test_c_api_object_runtime_is_owned_by_pcc_python(
         "PyObject_ClearWeakRefs",
         "PyObject_GC_Track",
         "PyObject_GC_UnTrack",
+        "Py_SetImmortal",
         "PyObject_GC_Del",
         "PyObject_AsFileDescriptor",
         "PyObject_LengthHint",
@@ -3430,6 +3432,9 @@ def test_c_api_misc_surface_is_owned_by_pcc_python(
         "PyException_SetTraceback",
         "PyInterpreterState_Main",
         "PyThreadState_Get",
+        "PyThreadState_GetFrame",
+        "PyFrame_GetBack",
+        "PyFrame_GetCode",
         "PyDictProxy_New",
         "PyBuffer_Release",
     ):
@@ -3642,6 +3647,18 @@ def test_c_api_unicode_search_is_owned_by_pcc_python(
         "PyUnicode_ReadChar",
     ):
         assert owners[symbol] == expected_owner, symbol
+
+
+def test_c_api_unicode_character_properties_are_owned_by_pcc_python(
+    pcc_runtime_archive: Path,
+) -> None:
+    """The functions behind Py_UNICODE_IS* must be owned by
+    py_capi_unicode_ctype_runtime.o."""
+    owners = _defined_symbol_owners(pcc_runtime_archive)
+    expected_owner = {"py_capi_unicode_ctype_runtime.o"}
+    for name in ("Alpha", "DecimalDigit", "Digit", "Numeric", "Lowercase",
+                 "Uppercase", "Titlecase", "Whitespace"):
+        assert owners["PyUnicode_Is" + name] == expected_owner, name
 
 
 def test_c_api_unicode_new_kind_is_owned_by_pcc_python(

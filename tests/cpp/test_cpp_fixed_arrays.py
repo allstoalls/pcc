@@ -86,13 +86,9 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'int f(){int a[2][2]={1,2,3,4};return 0;}',
     'struct S{~S();};int f(){S a[2];return 0;}',
-    'int a[2]={1,2};',
-    'int f(){char a[2]="x";return 0;}',
     'template<class T>int f(T x){int a[2]{};return 0;}',
     'template<class T>T id(T x){return x;}int f(){int a[2]{};id(a);return 0;}',
-    'int f(int*a[]);',
 )
 
 

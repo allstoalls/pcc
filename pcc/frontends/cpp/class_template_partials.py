@@ -12,17 +12,23 @@ def unsupported(coord, message):
     raise CppDiagnostic('cpp.unsupported.class-templates', message, coord)
 
 
-def parse_partial(parser, previous, parameters, parent, keyword, name):
+def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None):
+    """The pattern of the template-id ahead. `pack` is the declaration of its own pack."""
     from pcc.frontends.cpp.class_templates import ClassTemplatePattern, bind_arguments
     if previous is None or previous.kind != 'class-template' or previous.owner is not parent:
         unsupported(name.coord, 'partial class template requires its primary declaration in this namespace')
     primary = previous.dtype
     if any(getattr(param, 'default_type', None) is not None for param in parameters):
         unsupported(name.coord, 'partial class template defaults are not implemented')
-    if any(key[0] is previous for key in parser.instance_registry.entries):
-        unsupported(name.coord, 'partial class template after any use requires instantiation-point tracking')
     args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True)
-    if len(args) != len(primary.parameters):
+    expansion = bool(args) and args[-1] is pack and pack is not None
+    if pack is not None and not expansion:
+        # [temp.class.spec]/8.3 and [temp.deduct.type]/5: nothing would deduce it.
+        raise CppDiagnostic('cpp.invalid-pack', 'the pack of a partial specialization must end its argument list',
+                            name.coord)
+    if expansion:
+        args = args[:-1]
+    if len(args) != len(primary.parameters) and not primary.variadic:
         unsupported(name.coord, 'partial class template requires complete direct argument list')
     seen = set()
     for arg in args:
@@ -34,35 +40,52 @@ def parse_partial(parser, previous, parameters, parent, keyword, name):
             unsupported(name.coord, 'nested dependent partial class patterns require recursive deduction')
     if seen != set(range(len(parameters))):
         unsupported(name.coord, 'all partial template parameters must be directly deducible')
-    if len(seen) == len(args):
+    if len(seen) == len(args) and expansion == primary.variadic and len(args) == len(primary.parameters):
         unsupported(name.coord, 'partial template must constrain at least one primary argument')
-    key = tuple(type_key(arg) for arg in args)
-    if any(tuple(type_key(arg) for arg in old.partial_arguments) == key for old in primary.partial_patterns):
+    key = tuple(type_key(arg) for arg in args) + (expansion,)
+    if any(tuple(type_key(arg) for arg in old.partial_arguments) + (old.argument_expansion,) == key
+           for old in primary.partial_patterns):
         raise CppDiagnostic('cpp.redeclaration', 'duplicate class template partial specialization', name.coord)
     result = ClassTemplatePattern(name.value, parameters, parent, keyword.value, name.coord)
-    result.partial_arguments = args
+    result.partial_arguments, result.argument_expansion = args, expansion
+    if expansion:
+        result.variadic, result.pack_name, result.pack_type = True, pack.name, pack.dtype
     result.full_specialization = not parameters
+    if any(key[0] is previous and match(result, key[1]) is not None
+           for key in parser.instance_registry.entries):
+        unsupported(name.coord, 'a specialization of a class template after a use that it matches '
+                                'requires instantiation-point tracking')
     return result
+
+
+def match(partial, arguments):
+    """The bindings with which `partial` names these arguments, or None."""
+    count = len(partial.partial_arguments)
+    if len(arguments) < count or len(arguments) > count and not partial.argument_expansion:
+        return None
+    bindings = [None] * len(partial.parameters)
+    for pattern, actual in zip(partial.partial_arguments, arguments):
+        if isinstance(pattern, (TypeParameter, ValueParameter)):
+            if isinstance(pattern, ValueParameter) != isinstance(actual, IntegralArgument):
+                return None
+            prior = bindings[pattern.index]
+            if prior is not None and not same_type(prior, actual):
+                return None
+            bindings[pattern.index] = actual
+        elif not same_type(pattern, actual):
+            return None
+    return tuple(bindings) + tuple(arguments[count:])
 
 
 def select(primary, arguments, coord):
     matches = []
     for partial in primary.partial_patterns:
-        bindings = [None] * len(partial.parameters)
-        for pattern, actual in zip(partial.partial_arguments, arguments):
-            if isinstance(pattern, (TypeParameter, ValueParameter)):
-                if isinstance(pattern, ValueParameter) != isinstance(actual, IntegralArgument):
-                    break
-                prior = bindings[pattern.index]
-                if prior is not None and not same_type(prior, actual):
-                    break
-                bindings[pattern.index] = actual
-            elif not same_type(pattern, actual):
-                break
-        else:
-            if any(binding is None for binding in bindings):
-                unsupported(coord, 'partial class template deduction remained incomplete')
-            matches.append((partial, tuple(bindings)))
+        bindings = match(partial, arguments)
+        if bindings is None:
+            continue
+        if any(binding is None for binding in bindings):
+            unsupported(coord, 'partial class template deduction remained incomplete')
+        matches.append((partial, bindings))
     full = [match for match in matches if getattr(match[0], 'full_specialization', False)]
     if len(full) == 1:
         return full[0]

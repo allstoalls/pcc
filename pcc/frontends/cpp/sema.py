@@ -12,13 +12,23 @@ from pcc.frontends.cpp.types import (
     ConstType, ReferenceType, array_type, is_enum_type, mangle_function, mangle_object, pointer_type, unqualified,
 )
 from pcc.frontends.cpp.templates import (
-    TypeParameter, deduce, mangle_instance, same_type, signature_key, substitute,
+    TypeParameter, deduce, mangle_instance, names_member_types, same_type, signature_key, substitute,
 )
+
+
+_serials = [0]
+
+
+def declaration_serial():
+    """The serial of the latest declaration, in source order."""
+    return _serials[0]
 
 
 class Symbol:
     def __init__(self, name, kind, coord, c_name=None, arity=None,
                  dtype="int", parameters=None):
+        _serials[0] += 1
+        self.serial = _serials[0]
         self.name = name
         self.kind = kind
         self.coord = coord
@@ -38,7 +48,14 @@ class Symbol:
         self.template_origin = None
         self.template_arguments = ()
         self.pattern = None
+        # The tokens of a template body that each instantiation binds.
+        self.retained_body = None
+        # Substitutes template arguments into the signature. Only function
+        # templates of that kind have it, defined or not.
+        self.bind_signature_type = None
         self.parameter_symbols = []
+        # Objects of the body for named parameters that the C function lacks.
+        self.parameter_objects = ()
         # Canonical template declarations bind the shared registry's value
         # view. Speculative signatures have no independent writable cache.
         self.instances = MappingProxyType({})
@@ -56,6 +73,10 @@ class Symbol:
         # to its spelling or C AST. Publish only after successful initialization.
         self.constant_fact = None
         self.initialization_complete = False
+        # An inline constant: its address constant, used by value only, or the
+        # initializer of an object that its first use defines.
+        self.constant_node = None
+        self.inline_object = None
 
 
 class Scope:
@@ -77,7 +98,14 @@ class Scope:
         self.inline = inline
         self.anonymous = anonymous
         self.unnamed_namespace = None
+        self.using_serials = {}
+        self.directive_serials = {}
+        # Functions of this namespace that only blocks have declared.
+        self.block_functions = []
         if parent is None:
+            # While a retained template body is bound: the last declaration
+            # that ordinary lookup in a namespace can find.
+            self.definition_horizon = None
             self.c_linkage_functions = {}
             self.c_linkage_objects = {}
         self.internal_linkage = anonymous or (parent is not None and parent.internal_linkage)
@@ -99,6 +127,31 @@ class Scope:
         if scope.parent is None:
             return ()
         return scope.parent.namespace_path() + (scope.name,)
+
+    def _declared(self, name, horizon):
+        """The declaration of `name` here, as ordinary lookup finds it."""
+        symbol = self.names.get(name)
+        if horizon is None or symbol is None or self.kind != "namespace":
+            return symbol
+        if self.using_serials.get(name, 0) > horizon:
+            raise CppDiagnostic("cpp.unsupported.dependent-lookup",
+                                "a using-declaration after a template definition hides its names", symbol.coord)
+        if symbol.kind != "function":
+            return symbol if symbol.serial <= horizon else None
+        visible = [candidate for candidate in symbol.overloads if candidate.serial <= horizon]
+        if len(visible) == len(symbol.overloads):
+            return symbol
+        if not visible:
+            return None
+        group = Symbol(name, "function", visible[0].coord)
+        group.overloads = visible
+        return group
+
+    def _nominated(self, horizon):
+        if horizon is None or not self.directive_serials:
+            return self.using_directives
+        return [namespace for namespace in self.using_directives
+                if self.directive_serials.get(namespace, 0) <= horizon]
 
     @staticmethod
     def _accepted(symbol, kinds):
@@ -141,8 +194,9 @@ class Scope:
             return []
         visited.add(self)
         scopes = self._inline_set()
-        direct = [scope.names[name] for scope in scopes
-                  if self._accepted(scope.names.get(name), kinds)]
+        horizon = self.global_scope().definition_horizon
+        direct = [symbol for symbol in [scope._declared(name, horizon) for scope in scopes]
+                  if self._accepted(symbol, kinds)]
         if direct:
             return direct
         if self.kind == "class":
@@ -156,7 +210,7 @@ class Scope:
                     return [inherited]
         found = []
         for scope in scopes:
-            for nominated in scope.using_directives:
+            for nominated in scope._nominated(horizon):
                 found.extend(nominated._qualified_symbols(name, kinds, visited))
         return found
 
@@ -176,10 +230,11 @@ class Scope:
     def lookup(self, name, coord=None, kinds=None, stop_at=None):
         scope = self
         injected = {}
+        horizon = self.global_scope().definition_horizon
         while scope is not None:
             # Transitive directives act as if written at the original active
             # directive, not as ordinary parent lookup in the nominated scope.
-            pending = list(scope.using_directives)
+            pending = list(scope._nominated(horizon))
             visited = set()
             while pending:
                 nominated = pending.pop()
@@ -187,12 +242,12 @@ class Scope:
                     continue
                 visited.add(nominated)
                 common = self._common_namespace(scope.namespace(), nominated)
-                symbol = nominated.names.get(name)
+                symbol = nominated._declared(name, horizon)
                 if self._accepted(symbol, kinds):
                     injected.setdefault(common, []).append(symbol)
-                pending.extend(nominated.using_directives)
+                pending.extend(nominated._nominated(horizon))
             found = list(injected.get(scope, ()))
-            direct = scope.names.get(name)
+            direct = scope._declared(name, horizon)
             if direct is None and scope.kind == "class":
                 # [class.member.lookup]: names of a base are members of the
                 # derived class scope unless hidden there.
@@ -358,6 +413,8 @@ class Scope:
     def add_using_directive(self, namespace):
         if namespace not in self.using_directives:
             self.using_directives.append(namespace)
+            if self.kind == "namespace":
+                self.directive_serials[namespace] = declaration_serial()
 
     def add_using_declaration(self, symbol, coord):
         if symbol.name in self.forbidden_redeclarations:
@@ -389,6 +446,7 @@ class Scope:
             snapshot = Symbol(symbol.name, "function", coord)
             snapshot.overloads = list(merged.overloads)
             merged = snapshot
+        self.using_serials[symbol.name] = declaration_serial()
         self.names[symbol.name] = merged
 
     def lookup_lexical(self, name):
@@ -469,7 +527,10 @@ class Scope:
             return previous
         symbol.namespace_object = True
         symbol.defined = definition
-        local_name = storage == "static" or isinstance(symbol.dtype, ConstType) and storage != "extern"
+        element = symbol.dtype
+        while array_type(element):
+            element = element.element  # an array of const elements is const-qualified
+        local_name = storage == "static" or isinstance(element, ConstType) and storage != "extern"
         symbol.internal_linkage = local_name or self.internal_linkage
         # [dcl.link] specifies the language of external variable *names*.
         # In particular a block-form static/const object does not join the
@@ -516,6 +577,9 @@ class Scope:
             raise CppDiagnostic("cpp.invalid-noreturn", "the first declaration of a noreturn function must carry the attribute", symbol.coord)
 
     def declare_function(self, symbol, definition):
+        if self.block_functions:
+            from pcc.frontends.cpp.block_functions import redeclare
+            redeclare(self, symbol)
         previous = self.names.get(symbol.name)
         if previous is not None:
             if previous.kind != "function":
@@ -538,6 +602,10 @@ class Scope:
                                         "declaration conflicts with an imported function", symbol.coord)
                 if (symbol.requested_language_linkage is not None
                         and symbol.requested_language_linkage != candidate.language_linkage):
+                    if getattr(candidate, "internal_linkage", False):
+                        raise CppDiagnostic("cpp.unsupported.c-linkage-internal",
+                                            "redeclaring a static function with C linkage is not implemented",
+                                            symbol.coord)
                     raise CppDiagnostic("cpp.conflicting-language-linkage",
                                         "function redeclared with different language linkage", symbol.coord)
                 self._check_function_contract(candidate, symbol)
@@ -610,9 +678,9 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
     Bases, friends, member templates and template-template arguments remain
     rejected by their declaration/type owners.
     """
-    if ordinary is not None and ordinary.kind != "function":
+    if ordinary is not None and (ordinary.kind != "function" or getattr(ordinary, "block_declared", False)):
         return ordinary
-    from pcc.frontends.cpp.templates import IntegralArgument
+    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
     from pcc.frontends.cpp.types import FunctionType
     namespaces = []
     pending = list(arguments)
@@ -639,7 +707,7 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
                                     "nominal type has no recorded declaring namespace for ADL", coord)
             namespaces.append(namespace.namespace())
             pending.extend(argument for argument in getattr(dtype, "template_arguments", ())
-                           if not isinstance(argument, IntegralArgument))
+                           if not isinstance(argument, VALUE_ARGUMENTS))
             enclosing = getattr(dtype, "enclosing_class", None)
             if enclosing is not None:
                 pending.append(enclosing)
@@ -660,8 +728,32 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
     return Scope._merge(candidates, name, coord)
 
 
+def function_specialization(origin, bindings, explicit_arguments=None):
+    """The declaration of `origin` for these template arguments."""
+    specialization = origin.instances.get(bindings)
+    if specialization is not None:
+        return specialization
+    bind = origin.bind_signature_type or substitute
+    specialization = Symbol(origin.name, "function", origin.coord,
+                            c_name=mangle_instance(origin, bindings),
+                            arity=len(origin.parameters), dtype=bind(origin.dtype, bindings),
+                            parameters=tuple(bind(p, bindings) for p in origin.parameters))
+    specialization.template_origin = origin
+    specialization.template_arguments = bindings
+    specialization.explicit_template_arguments = explicit_arguments
+    specialization.constexpr = origin.constexpr
+    specialization.nonthrowing = origin.nonthrowing
+    # A specialization belongs to its declaration's namespace, not the scope
+    # importing or calling the template. In particular, unnamed-namespace
+    # instances remain TU-local.
+    specialization.owner = origin.owner
+    from pcc.frontends.cpp.function_arguments import internal
+    specialization.internal_linkage = origin.internal_linkage or internal(bindings)
+    return specialization
+
+
 def resolve_overload(group, arguments, types, coord, null_constants=None, lvalues=None,
-                     explicit_arguments=None, *, distinguish_template_ambiguity=False):
+                     explicit_arguments=None):
     """Select a unique best viable candidate, using a per-argument partial order.
 
     Summing conversion costs is wrong: better on one argument and worse on
@@ -680,7 +772,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
         null_constants = [False] * len(arguments)
     if (any(pointer_type(t) or t == "nullptr" for t in arguments)
             and any(candidate.template_parameters and len(candidate.parameters) == len(arguments)
-                    for candidate in group.overloads)):
+                    and candidate.bind_signature_type is None for candidate in group.overloads)):
         # Admit a single by-value function template with a direct type
         # parameter for each pointer argument. There is no template
         # partial ordering, reference binding, or explicit pointer
@@ -719,7 +811,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
         if candidate.template_parameters:
             try:
                 scalar_reference = getattr(candidate, "scalar_reference_template", False)
-                bindings = deduce(candidate, source_arguments if scalar_reference else arguments,
+                cv_sources = scalar_reference or candidate.bind_signature_type is not None
+                bindings = deduce(candidate, source_arguments if cv_sources else arguments,
                                   explicit_arguments, types)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
@@ -732,25 +825,9 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             except CppDiagnostic as error:
                 binding_errors.append(error)
                 continue
-            if bindings is None:
+            if bindings is None or not names_member_types(candidate, bindings):
                 continue
-            origin = candidate
-            candidate = origin.instances.get(bindings)
-            if candidate is None:
-                candidate = Symbol(origin.name, "function", origin.coord,
-                                   c_name=mangle_instance(origin, bindings),
-                                   arity=len(arguments), dtype=substitute(origin.dtype, bindings),
-                                   parameters=tuple(substitute(p, bindings) for p in origin.parameters))
-                candidate.template_origin = origin
-                candidate.template_arguments = bindings
-                candidate.explicit_template_arguments = explicit_arguments
-                candidate.constexpr = origin.constexpr
-                candidate.nonthrowing = origin.nonthrowing
-                # A specialization belongs to its declaration's namespace,
-                # not the scope importing or calling the template. In
-                # particular, unnamed-namespace instances remain TU-local.
-                candidate.owner = origin.owner
-                candidate.internal_linkage = origin.internal_linkage
+            candidate = function_specialization(candidate, bindings, explicit_arguments)
         ranks = []
         for index, (source, destination, null) in enumerate(zip(arguments, candidate.parameters, null_constants)):
             if index == 0 and getattr(candidate, "neutral_object", False):
@@ -762,7 +839,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 from pcc.frontends.cpp.references import conversion_rank
                 rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null)
             else:
-                rank = types.conversion_rank(source, destination, null)
+                from pcc.frontends.cpp.references import value_conversion_rank
+                rank = value_conversion_rank(source, destination, types, null)
             if rank is None:
                 break
             ranks.append(rank)
@@ -796,7 +874,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                     comparisons.append(0)
                 else:
                     first, second = candidate.parameters[index], other.parameters[index]
-                    if isinstance(first, ReferenceType) or isinstance(second, ReferenceType):
+                    if (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
+                            or getattr(source, "cpp_class_type", False)):
                         from pcc.frontends.cpp.references import compare
                         comparisons.append(compare(source_arguments[index], first, second, types, null))
                     else:
@@ -807,14 +886,15 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                                       and other.template_origin is not None)
             if no_worse and (better or non_template_preferred):
                 continue
-            if (distinguish_template_ambiguity and no_worse and not better
+            if (no_worse and not better
                     and candidate.template_origin is not None
                     and other.template_origin is not None):
                 # Call-context partial ordering compares the declaration
                 # patterns, not the coincidentally equal instantiated types.
-                from pcc.frontends.cpp.member_template_ordering import compare_member_template_order
-                order = compare_member_template_order(
-                    candidate.template_origin, other.template_origin, len(arguments) - 1)
+                from pcc.frontends.cpp.template_ordering import compare_template_order
+                origin = candidate.template_origin
+                implicit_objects = len(candidate.parameters) - len(origin.parameters)
+                order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects)
                 if order == -1:
                     continue
                 if order is None:
@@ -829,20 +909,27 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             break
         if beats_all:
             best.append(candidate)
-        elif distinguish_template_ambiguity and could_beat_all:
+        elif could_beat_all:
             potential_template_winners.append(candidate)
     if len(best) != 1:
-        needs_ordering = (bool(potential_template_winners) if distinguish_template_ambiguity else
-                          sum(candidate.template_origin is not None for candidate, ranks in viable) > 1)
-        if needs_ordering:
+        if potential_template_winners:
             raise CppDiagnostic("cpp.unsupported.template-ordering",
-                                "function-template partial ordering is not implemented", coord)
+                                "partial ordering of these function templates is not implemented", coord)
         raise CppDiagnostic("cpp.ambiguous-overload",
                             f"ambiguous overload for '{group.name}'", coord)
     selected = best[0]
+    for error in binding_errors:
+        if error.code.startswith("cpp.unsupported."):
+            # This candidate was not examined, so it could be the better one.
+            # Nothing is better than a function that takes the arguments as they are.
+            if selected.template_origin is not None or any(
+                    ranks != [0] * len(ranks) for candidate, ranks in viable if candidate is selected):
+                raise error
     if selected.template_origin is not None and selected.template_origin.deleted_template:
         # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
         # only *after* normal overload resolution has selected the function.
         raise CppDiagnostic("cpp.use-of-deleted-function",
                             f"use of deleted function '{selected.name}'", coord)
+    from pcc.frontends.cpp.deleted_functions import require_usable
+    require_usable(selected, coord)
     return selected

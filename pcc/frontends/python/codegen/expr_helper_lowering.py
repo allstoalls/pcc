@@ -169,9 +169,12 @@ class ExprHelperLoweringMixin:
         boxed_valueclass = self._emit_valueclass_payload_to_object(v, expr.ty)
         if boxed_valueclass is not None:
             return boxed_valueclass
-        return marshal.marshal_to_object(
+        boxed = marshal.marshal_to_object(
             self.builder, self.module, self.runtime, v, expr.ty
         )
+        if isinstance(expr.ty, (IntType, FloatType)):
+            self._note_scalar_box(v, boxed)
+        return boxed
 
 
     # -- BinOp ---------------------------------------------------------

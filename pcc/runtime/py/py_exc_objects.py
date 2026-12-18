@@ -58,6 +58,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_INT,
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_STR,
+    PY_TYPE_LIST,
     PY_TYPE_TUPLE,
 )
 from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void
@@ -634,6 +635,8 @@ py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
@@ -651,12 +654,12 @@ define_global_i32("pcc_unicode_owned_map", 8)
 
 @c_abi_export("py_exc_member_family")
 def py_exc_member_family(exc) -> int:
-    """The builtin exception family with keyword members that ``exc`` (an
+    """The builtin exception family with members of its own that ``exc`` (an
     exception object, a user exception instance or an exception class)
     belongs to: 20 for ImportError (ModuleNotFoundError included), 6 for
-    AttributeError, 10 for NameError (UnboundLocalError included); 0 for
-    any other. A class that was never made has no instances, so the probe
-    never builds one."""
+    AttributeError, 10 for NameError (UnboundLocalError included), 49 for
+    SyntaxError (IndentationError and TabError included); 0 for any other. A
+    class that was never made has no instances, so the probe never builds one."""
     family: int = 20  # PY_EXC_IMPORTERROR
     while family != 0:
         cls = py_exc_builtin_class_if_made(family)
@@ -666,9 +669,64 @@ def py_exc_member_family(exc) -> int:
             family = 6  # PY_EXC_ATTRIBUTEERROR
         elif family == 6:
             family = 10  # PY_EXC_NAMEERROR
+        elif family == 10:
+            family = 49  # PY_EXC_SYNTAXERROR
         else:
             family = 0
     return 0
+
+
+def _syntax_error_member(name) -> int:
+    """Where SyntaxError's member ``name`` comes from: 0 for msg, 1 to 6 for
+    the items of the details tuple, 7 for print_file_and_line; -1 when
+    SyntaxError has no such member."""
+    if strcmp(name, cstr("msg")) == 0:
+        return 0
+    if strcmp(name, cstr("filename")) == 0:
+        return 1
+    if strcmp(name, cstr("lineno")) == 0:
+        return 2
+    if strcmp(name, cstr("offset")) == 0:
+        return 3
+    if strcmp(name, cstr("text")) == 0:
+        return 4
+    if strcmp(name, cstr("end_lineno")) == 0:
+        return 5
+    if strcmp(name, cstr("end_offset")) == 0:
+        return 6
+    if strcmp(name, cstr("print_file_and_line")) == 0:
+        return 7
+    return -1
+
+
+@c_abi_export("py_syntax_error_argument")
+def py_syntax_error_argument(state, name):
+    """Member ``name`` of a SyntaxError as its arguments give it, a NEW
+    reference: msg is the first one, and the second of exactly two, a tuple
+    or list, holds filename, lineno, offset, text, end_lineno and end_offset.
+    None for what they do not give. ``state`` is the native exception object
+    (py_exc_state)."""
+    member: int = _syntax_error_member(name)
+    result = null()
+    args = py_exc_get_args(state)
+    if ptr_is_null(args) != 0:
+        return null()
+    count: int = py_tuple_len(args)
+    if member == 0 and count > 0:
+        result = py_tuple_get(args, 0)
+    elif member > 0 and member < 7 and count == 2:
+        details = py_tuple_get(args, 1)
+        tag: int = _type_of(details)
+        if tag == PY_TYPE_TUPLE and member <= py_tuple_len(details):
+            result = py_tuple_get(details, member - 1)
+        elif tag == PY_TYPE_LIST and member <= py_list_len(details):
+            result = py_list_get(details, member - 1)
+        py_decref(details)
+    py_decref(args)
+    if ptr_is_null(result) != 0:
+        result = global_load_ptr("py_None")
+        py_incref(result)
+    return result
 
 
 @c_abi_export("py_exc_has_member")
@@ -676,14 +734,20 @@ def py_exc_has_member(exc, name) -> int:
     """1 when ``name`` (a C string) is a member of the builtin exception
     family of ``exc`` (as py_exc_member_family takes it): ImportError's
     name, path, name_from and msg, AttributeError's name and obj,
-    NameError's name. CPython keeps them outside the instance dict."""
+    NameError's name, SyntaxError's msg, filename, lineno, offset, text,
+    end_lineno, end_offset and print_file_and_line. CPython keeps them
+    outside the instance dict."""
     first: int = load_i8(name, 0)
-    # n(ame, name_from), p(ath), o(bj), m(sg)
-    if first != 110 and first != 112 and first != 111 and first != 109:
+    # n(ame, name_from), p(ath, print_file_and_line), o(bj, offset), m(sg),
+    # e(nd_lineno, end_offset), f(ilename), l(ineno), t(ext)
+    if (first != 110 and first != 112 and first != 111 and first != 109
+            and first != 101 and first != 102 and first != 108 and first != 116):
         return 0
     family: int = py_exc_member_family(exc)
     if family == 0:
         return 0
+    if family == 49:
+        return 1 if _syntax_error_member(name) >= 0 else 0
     if strcmp(name, cstr("name")) == 0:
         return 1
     if family == 20:

@@ -9,13 +9,16 @@ ODR-use. Complete-object D1s share the ordinary lifetime owner. Typed array
 bounds retain definition-point Patterns and substitute before layout.
 A single nondependent base is bound at the definition and shared by every
 specialization (layout, construction, destruction and conversions use
-inheritance.py). Virtual members and overriders are declared per
+inheritance.py). A dependent template-id base, such as
+`integral_constant<bool, __is_base_of(B, D)>`, is named by each specialization;
+its class template has no member declarations, whose lookup would have to ignore
+that base ([temp.dep]/3). Virtual members and overriders are declared per
 specialization, which then owns its table (virtual_functions.py); a
 nondependent signature's override rules are checked at the definition.
 Member classes ([temp.mem.class]) holding data members only are
 NestedClassPatterns: each specialization builds its own nested class (Itanium
 nested name under that specialization) before laying out its own members.
-Naming base members inside member bodies, dependent and template-id bases,
+Naming base members inside member bodies, other dependent and template-id bases,
 class-element array lifetimes, member functions of member classes and
 specializations remain explicit capability boundaries, never unparsed,
 supposedly validated bodies.
@@ -68,6 +71,12 @@ class ClassTemplatePattern:
         self.partial_patterns = []
         self.aliases = []
         self.static_constants = []
+        # A trailing parameter pack: of types, or of constants of `pack_type`.
+        self.variadic, self.pack_name, self.pack_type = False, None, None
+        self.constant_redeclarations = []
+        self.full_specialization = False
+        # The tokens of a class body that each specialization binds.
+        self.retained_body, self.definition_serial = None, 0
 
 
 class NestedClassPattern:
@@ -172,20 +181,24 @@ def parse_nested_class_pattern(parser, owner, access):
     owner.nested_classes.append(nested)
 
 
-def member_declaration_type(parser):
-    """A member declaration's type, where a template-id may be dependent."""
-    previous = getattr(parser, 'class_template_member_declaration', False)
-    parser.class_template_member_declaration = True
+def member_declaration_type(parser, member_types=False):
+    """A member declaration's type, where a template-id may be dependent.
+
+    `member_types` admits `typename T::name` too.
+    """
+    previous = getattr(parser, 'class_template_member_declaration', False), parser.dependent_member_types
+    parser.class_template_member_declaration, parser.dependent_member_types = True, member_types
     try:
         return parser._type(check_lowering=False)
     finally:
-        parser.class_template_member_declaration = previous
+        parser.class_template_member_declaration, parser.dependent_member_types = previous
 
 
 def contains_template_id_pattern(dtype):
+    """Whether a member's type names a class or a member type that depends on the arguments."""
     while True:
         dtype = unqualified(dtype)
-        if getattr(dtype, 'cpp_template_id_pattern', False):
+        if getattr(dtype, 'cpp_template_id_pattern', False) or getattr(dtype, 'cpp_template_member_type_pattern', False):
             return True
         if isinstance(dtype, PointerType):
             dtype = dtype.pointee
@@ -253,6 +266,8 @@ def validate_type_default(dtype, index, coord):
     elif getattr(dtype, 'cpp_template_id_pattern', False):
         for argument in dtype.arguments:
             validate_type_default(argument, index, coord)
+    elif getattr(dtype, 'cpp_template_member_type_pattern', False):
+        validate_type_default(dtype.owner, index, coord)
     elif dependent(dtype):
         unsupported(coord, 'unsupported dependent class template type default')
 
@@ -328,12 +343,19 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                for parameter in parameters):
             raise CppDiagnostic('cpp.unsupported.template-default-arguments',
                                 'class template default redeclarations require a merge owner', name.coord)
+    if pattern.variadic:
+        raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
     if parser._accept(';'):
         if partial:
             unsupported(name.coord, 'partial class template declarations require a definition')
         return
     if pattern.members is not None:
         raise CppDiagnostic('cpp.class-redefinition', 'class template is already defined', name.coord)
+    pattern.class_key = keyword.value
+    from pcc.frontends.cpp.retained_class_templates import belongs, retain
+    if belongs(parser, pattern, partial):
+        retain(parser, pattern, previous)
+        return
     base = None
     if parser._peek().value == ':':
         # [temp.dep]/3: a nondependent base is bound at the definition.
@@ -406,7 +428,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                 continue
             static = parser._accept('static') is not None
             mutable = parser._accept('mutable') is not None
-            base = member_declaration_type(parser)
+            base = member_declaration_type(parser, member_types=True)
             method = False
             prior_data = False
             while True:
@@ -513,7 +535,7 @@ def parse_alias_pattern(parser, owner, access):
     previous = getattr(parser, 'class_template_member_alias', False)
     parser.class_template_member_alias = owner
     try:
-        dtype = parser._abstract_pointer_type(member_declaration_type(parser))
+        dtype = parser._abstract_pointer_type(member_declaration_type(parser, member_types=True))
     finally:
         parser.class_template_member_alias = previous
     if getattr(dtype, 'cpp_template_id_pattern', False):
@@ -560,12 +582,23 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
         explicit = parser._explicit_template_arguments(allow_class_types=True)
     finally:
         parser.template_function = previous_function
-    if (len(explicit) > len(pattern.parameters)
+    if pattern.variadic:
+        from pcc.frontends.cpp.variadic_templates import bind_arguments as bind_pack
+        return bind_pack(pattern, explicit, lambda parameters, given: _bind_explicit(
+            parser, pattern, parameters, given, alias_owner, allow_dependent, allow_function_patterns,
+            allow_default_patterns))
+    return _bind_explicit(parser, pattern, pattern.parameters, explicit, alias_owner, allow_dependent,
+                          allow_function_patterns, allow_default_patterns)
+
+
+def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dependent, allow_function_patterns,
+                   allow_default_patterns):
+    if (len(explicit) > len(parameters)
             or any(not isinstance(parameter, TypeParameter) or parameter.default_type is None
-                   for parameter in pattern.parameters[len(explicit):])):
+                   for parameter in parameters[len(explicit):])):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
     bindings = []
-    for parameter, argument in zip(pattern.parameters, explicit):
+    for parameter, argument in zip(parameters, explicit):
         if isinstance(parameter, TypeParameter):
             if argument.kind != 'type':
                 raise CppDiagnostic('cpp.template-argument-kind', 'class template parameter requires a type argument', argument.coord)
@@ -587,7 +620,7 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
                         and isinstance(node.value, ValueParameter)):
                     destination = substitute(parameter.dtype, bindings)
                     if (alias_owner and isinstance(node, Pattern)
-                            and node.kind in ('sizeof', 'dependent-qualified-value')
+                            and node.kind in ('sizeof', 'dependent-qualified-value', 'base-of-query')
                             and not dependent(destination) and parser.types.integral(destination)):
                         bindings.append(DependentIntegralArgumentPattern(argument.value, destination, argument.coord))
                         continue
@@ -602,7 +635,7 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
                 unsupported(argument.coord, 'value-dependent class template arguments are not implemented')
             dtype = substitute(parameter.dtype, bindings)
             bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
-    for parameter in pattern.parameters[len(explicit):]:
+    for parameter in parameters[len(explicit):]:
         if not isinstance(parameter, TypeParameter) or parameter.default_type is None:
             raise CppDiagnostic('cpp.template-argument-count',
                                 'class template argument count differs from its parameter list', pattern.coord)
@@ -729,9 +762,17 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
     dtype.layout_state = 'in-progress'
     previous_specialization = getattr(parser, 'template_specialization', None)
     try:
+        if pattern.retained_body is not None:
+            from pcc.frontends.cpp.retained_class_templates import instantiate
+            instantiate(parser, dtype, pattern, arguments, coord)
+            dtype.layout_state = 'complete'
+            return
         definition = ClassDefinition(dtype, pattern.scope, pattern.class_key)
-        # The nondependent base specifier is shared by every specialization.
+        # A nondependent base specifier is shared by every specialization.
         definition.base = pattern.base
+        if pattern.base is not None and dependent(pattern.base.dtype):
+            from pcc.frontends.cpp.inheritance import instantiate_base
+            definition.base = instantiate_base(parser, pattern.base, arguments, dtype)
         definition.layout_types = parser.types
         # Member-enumerator Patterns (in enumerators and array bounds) name
         # this specialization's enumerators.
@@ -749,7 +790,8 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
             symbol.class_owner, symbol.access = dtype, alias.access
             definition.scope.declare(symbol)
         for name, member_type, at, access, mutable in pattern.members:
-            template_id_member = contains_template_id_pattern(member_type)
+            template_id_member = getattr(unqualified(member_type), 'cpp_template_id_pattern', False) or array_type(
+                unqualified(member_type)) and contains_template_id_pattern(member_type)
             member_type = substitute_member(member_type, arguments, dtype, at, parser)
             plain = unqualified(member_type)
             if isinstance(plain, ReferenceType) or contains_function(member_type):

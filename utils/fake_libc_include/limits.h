@@ -86,4 +86,9 @@
 #define ULLONG_MAX 18446744073709551615ULL
 #endif
 
+/* POSIX: the maximum of ssize_t, which is a ptrdiff_t here. */
+#ifndef SSIZE_MAX
+#define SSIZE_MAX __PTRDIFF_MAX__
+#endif
+
 #endif

@@ -1,0 +1,203 @@
+"""``eval`` and ``exec`` of source strings against CPython's.
+
+Python Library Reference, ``eval`` and ``exec``: source run with a globals
+dict, and optionally a separate locals mapping, gives the value, the names and
+the exceptions that CPython gives. A pcc program carries
+``pcc/stdlib/_pcc_eval.py``, which interprets the syntax tree that pcc's own
+parser builds, so no CPython is needed when it runs.
+
+The first tests run the interpreter under the host CPython beside the real
+builtins; the last one compiles the same cases with pcc's self backend and
+compares the program's output with CPython's.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+import warnings
+from pathlib import Path
+
+import pytest
+
+from tests.python import eval_exec_cases as cases
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_interpreter():
+    path = _ROOT / "pcc" / "stdlib" / "_pcc_eval.py"
+    spec = importlib.util.spec_from_file_location("_pcc_eval", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_INTERPRETER = _load_interpreter()
+
+# pcc's parser rejects these sources too, with a less specific message or at
+# another line than CPython's.
+_WORDING = {
+    "1 if 2",
+    "{1: 2, 3}",
+    "for 1 in x: pass",
+    "if 1:\nx = 1",
+    "try:\n  pass\nexcept:\n  pass\nexcept ValueError:\n  pass",
+    "def f(:\n pass",
+    "def f()\n  pass",
+    "import",
+}
+# Not supported, and refused with a NotImplementedError.
+_REFUSED = {
+    "(lambda: (yield))",
+    "class A:\n  def hi(self): return 'A'\nclass B(A):\n  def hi(self): return 'B' + super().hi()\n"
+    "r = B().hi(), isinstance(B(), A)",
+    "class A:\n  def __init__(self, n): self.n = n\nclass B(A):\n  def __init__(self): super().__init__(9)\n"
+    "r = B().n",
+}
+# A native program has no Unicode name database, its ``open`` is named
+# ``_open`` and its ``os.path`` is an object of the os module.
+_NATIVE = {
+    "'\\u00e9\\N{BULLET}'",
+    "r = open",
+    "import os.path as p\nr = p.basename('a/b')",
+}
+
+_PROGRAM_TAIL = '''
+
+import functools
+import math
+import operator
+import os.path
+
+for kind, call, sources in (("eval", eval, EVAL), ("exec", exec, EXEC)):
+    for index in range(len(sources)):
+        for separate in (False, True):
+            line = outcome(call, sources[index], locals_for(separate))
+            print(kind, index, separate, line.replace("\\n", " "), flush=True)
+'''
+
+
+def _check_difference(source, ours, real):
+    if source in _REFUSED:
+        assert ours.startswith("NotImplementedError: "), (source, ours)
+    elif source in _WORDING:
+        assert ours.split(":")[0] == real.split(":")[0], (source, ours, real)
+        assert ours != real, source
+    else:
+        assert ours == real, source
+
+
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("kind", ["eval", "exec"])
+def test_interpreter_on_the_host_gives_cpython_results(kind, separate):
+    real = eval if kind == "eval" else exec
+    ours = _INTERPRETER._eval if kind == "eval" else _INTERPRETER._exec
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for source in cases.EVAL if kind == "eval" else cases.EXEC:
+            if source == "r = open":
+                continue
+            _check_difference(
+                source,
+                cases.outcome(ours, source, cases.locals_for(separate)),
+                cases.outcome(real, source, cases.locals_for(separate)),
+            )
+
+
+def _compile_and_run(tmp_path, name, program):
+    """The output lines of ``program`` under CPython and compiled by pcc."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / (name + ".py")
+    binary = tmp_path / (name + ".out")
+    source.write_text(program, encoding="utf-8")
+    expected = subprocess.run(
+        [sys.executable, "-I", "-W", "ignore", str(source)], capture_output=True, text=True,
+        timeout=60, stdin=subprocess.DEVNULL,
+    )
+    assert expected.returncode == 0, expected.stderr[-2000:]
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on")
+    native = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+        env={**os.environ, "PATH": "/nonexistent"},
+    )
+    assert native.returncode == 0, (native.stdout[-2000:], native.stderr[-2000:])
+    return expected.stdout.splitlines(), native.stdout.splitlines()
+
+
+def _without_implementation(line):
+    """``line`` without what depends on where a library function is written:
+    the file of its module, and whether it is a builtin or a Python function."""
+    line = re.sub(r"(from '[\w.]+') \([^)]*\)", r"\1", line)
+    return line.replace("<builtin_function_or_method ", "<function ")
+
+
+def test_native_program_gives_cpython_results(tmp_path):
+    text = (_ROOT / "tests" / "python" / "eval_exec_cases.py").read_text(encoding="utf-8")
+    expected, native = _compile_and_run(tmp_path, "eval_exec", text + _PROGRAM_TAIL)
+    # Two of the sources print.
+    assert [line for line in native if line == "1-2-3"] == ["1-2-3"] * 2
+    expected = [line for line in expected if line != "1-2-3"]
+    native = [line for line in native if line != "1-2-3"]
+    sources = [source for source in cases.EVAL + cases.EXEC for _separate in range(2)]
+    assert len(expected) == len(native) == len(sources)
+    for source, real, ours in zip(sources, expected, native):
+        kind, index, separate, real = real.split(" ", 3)
+        assert ours.startswith(" ".join((kind, index, separate)) + " "), ours
+        if source not in _NATIVE:
+            _check_difference(
+                source, _without_implementation(ours.split(" ", 3)[3]), _without_implementation(real))
+
+
+def test_native_wrappers_take_cpython_arguments(tmp_path):
+    expected, native = _compile_and_run(
+        tmp_path,
+        "eval_arguments",
+        '''
+def show(call):
+    try:
+        print(call())
+    except Exception as error:
+        print(type(error).__name__, error)
+
+
+class Names:
+    """A mapping that is no dict: only locals may be one."""
+
+    def __init__(self):
+        self.data = {"k": 4}
+
+    def __getitem__(self, name):
+        return self.data[name]
+
+    def __setitem__(self, name, value):
+        self.data[name] = value
+
+    def keys(self):
+        return self.data.keys()
+
+
+show(lambda: eval("k + 1", {}, Names()))
+show(lambda: eval(b"1 + 1", {}))
+show(lambda: eval(5, {}))
+show(lambda: eval("1", 5))
+show(lambda: eval("1", {}, 5))
+show(lambda: eval())
+show(lambda: exec())
+show(lambda: exec("1", {}, Names()))
+show(lambda: exec(None, {}))
+run = exec
+space = {}
+run("def f(n):\\n    return n * 2\\nvalue = f(4)", space)
+print(space["value"], space["f"](5), sorted(space)[1:], "__builtins__" in space)
+places = Names()
+exec("k = k + 1\\nm = k", {}, places)
+print(places.data)
+evaluate = eval
+print([evaluate(text, {"q": 3}) for text in ("q", "q * q", "-q")])
+''',
+    )
+    assert native == expected

@@ -8,6 +8,15 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, contains_node_type, get_int_value, is_side_effect_free
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
+from pcc.frontends.c.passes.loop_facts import (
+    UnitFacts,
+    addressed_names,
+    can_duplicate,
+    cannot_trap,
+    has_entry_point,
+    induction_type,
+    written_names,
+)
 
 
 def _coord(node) -> str:
@@ -24,12 +33,6 @@ def _loop_body_items(loop_node) -> list[c_ast.Node]:
     return [body]
 
 
-def _assign_target_name(node) -> str | None:
-    if isinstance(node, c_ast.ID):
-        return node.name
-    return None
-
-
 def _make_compound(items, coord=None):
     return c_ast.Compound(block_items=list(items), coord=coord)
 
@@ -38,36 +41,13 @@ def _make_empty_compound(coord=None):
     return c_ast.Compound(block_items=[], coord=coord)
 
 
-def _is_local_decl_init(init):
-    if not isinstance(init, c_ast.DeclList):
-        return False
-    decls = list(init.decls or ())
-    if len(decls) != 1:
-        return False
-    decl = decls[0]
-    return isinstance(decl, c_ast.Decl) and bool(decl.name) and decl.init is not None
-
-
-def _parse_local_iv_init(init):
-    if not _is_local_decl_init(init):
+def _local_iv_declaration(init):
+    """The only declaration of a loop init clause, with its constant start value."""
+    decls = list(init.decls or ()) if isinstance(init, c_ast.DeclList) else []
+    if len(decls) != 1 or not isinstance(decls[0], c_ast.Decl) or not decls[0].name:
         return None
-    decl = list(init.decls or ())[0]
-    start = get_int_value(decl.init)
-    if start is None:
-        return None
-    return decl.name, start
-
-
-def _collect_declared_names(node) -> set[str]:
-    names = set()
-    if node is None:
-        return names
-    if isinstance(node, c_ast.Decl) and node.name:
-        names.add(node.name)
-    for _, child in node.children():
-        if isinstance(child, c_ast.Node):
-            names.update(_collect_declared_names(child))
-    return names
+    start = get_int_value(decls[0].init)
+    return None if start is None else (decls[0], start)
 
 
 def _parse_step(next_expr, var_name) -> int | None:
@@ -87,11 +67,20 @@ def _parse_step(next_expr, var_name) -> int | None:
     return None
 
 
-def _compute_trip_count(for_node) -> tuple[str, int, int] | None:
-    parsed = _parse_local_iv_init(for_node.init)
+def _compute_trip_count(for_node) -> tuple[str, int, int, int] | None:
+    """The name, start, step and exact number of iterations of a counted loop.
+
+    The result is None unless the header alone decides the count: every value
+    the counter takes has to fit its type, and no other code may write it.
+    """
+    parsed = _local_iv_declaration(for_node.init)
     if parsed is None:
         return None
-    var_name, start = parsed
+    declaration, start = parsed
+    var_name = declaration.name
+    type_names = induction_type(declaration)
+    if type_names is None:
+        return None
     cond = getattr(for_node, "cond", None)
     if not isinstance(cond, c_ast.BinaryOp):
         return None
@@ -115,7 +104,29 @@ def _compute_trip_count(for_node) -> tuple[str, int, int] | None:
         trip_count = max(0, (start - bound - step) // (-step))
     if trip_count is None:
         return None
+    final = start + trip_count * step
+    largest = 0x7FFFFFFF if type_names == ["int"] else 127
+    if max(start, bound, final) > largest:
+        return None
+    if final < 0 and (type_names != ["int"] or not _is_plain_int(cond.right)):
+        return None  # an unsigned comparison never sees a negative counter
+    body = getattr(for_node, "stmt", None)
+    if var_name in written_names(body) or var_name in addressed_names(body):
+        return None
     return var_name, start, step, trip_count
+
+
+def _is_plain_int(constant) -> bool:
+    return constant.value.isdigit() and int(constant.value) <= 0x7FFFFFFF
+
+
+def _typed_constant(value: int, type_names, coord=None):
+    """`value` with the declared type of the counter it replaces."""
+    constant = c_ast.Constant("int", str(value), coord=coord)
+    if type_names == ["int"]:
+        return constant
+    dtype = c_ast.TypeDecl(None, [], c_ast.IdentifierType(list(type_names), coord), coord)
+    return c_ast.Cast(c_ast.Typename(None, [], dtype, coord), constant, coord)
 
 
 def _has_disallowed_loop_control(node) -> bool:
@@ -132,17 +143,23 @@ def _has_disallowed_loop_control(node) -> bool:
         c_ast.While,
         c_ast.DoWhile,
     )
-    return contains_node_type(node, risky)
+    return contains_node_type(node, risky) or not can_duplicate(node)
 
 
 class _IVConstantReplacer(ASTTransformer):
-    def __init__(self, iv_name: str, value: int):
+    def __init__(self, iv_name: str, value: int, type_names):
         self.iv_name = iv_name
         self.value = value
+        self.type_names = type_names
 
     def visit_ID(self, node):
         if node.name == self.iv_name:
-            return c_ast.Constant("int", str(self.value), coord=node.coord)
+            return _typed_constant(self.value, self.type_names, node.coord)
+        return node
+
+    def visit_StructRef(self, node):
+        # A member name is not a use of the counter.
+        node.name = self.visit(node.name)
         return node
 
 
@@ -152,6 +169,18 @@ class _LoopCompoundTransformer(ASTTransformer):
     def __init__(self, ctx: PassContext):
         self.ctx = ctx
         self.changed = False
+        self.facts = UnitFacts()
+
+    def visit_FileAST(self, node):
+        self.facts.enter_unit(node)
+        self._visit_children(node)
+        return node
+
+    def visit_FuncDef(self, node):
+        self.facts.enter_function(node)
+        self._visit_children(node)
+        self.facts.enter_function(None)
+        return node
 
     def _mark(self, action, node, detail=""):
         self.changed = True
@@ -225,9 +254,10 @@ class _LoopFullUnrollTransformer(_LoopCompoundTransformer):
             return None
 
         emitted = []
+        type_names = induction_type(_local_iv_declaration(item.init)[0])
         for iteration in range(trip_count):
             value = start + iteration * step
-            replacer = _IVConstantReplacer(var_name, value)
+            replacer = _IVConstantReplacer(var_name, value, type_names)
             for body_item in body_items:
                 emitted.append(replacer.visit(copy.deepcopy(body_item)))
 
@@ -259,22 +289,14 @@ class _SimpleLoopUnswitchTransformer(_LoopCompoundTransformer):
         if if_node is None:
             return None
 
-        if not is_side_effect_free(if_node.cond):
+        # The condition moves ahead of the init clause, and it is evaluated even
+        # when the loop runs no iteration.
+        if not is_side_effect_free(if_node.cond) or not cannot_trap(if_node.cond):
             return None
-
-        modified = set()
-        if item.cond is not None:
-            # The loop condition is reevaluated every iteration. Treat names
-            # written there as loop-varying so we do not unswitch on a branch
-            # that depends on a value updated by the condition itself, such as
-            # `for (...; (c = z[i]) != 0; ...) if (c == delim)`.
-            modified.update(self._collect_modified_names(item.cond))
-        if item.stmt is not None:
-            modified.update(self._collect_modified_names(item.stmt))
-        if item.next is not None:
-            modified.update(self._collect_modified_names(item.next))
-
-        if collect_ids(if_node.cond).intersection(modified):
+        if not can_duplicate(item):
+            return None
+        reads = collect_ids(if_node.cond)
+        if not self.facts.is_stable(reads) or reads & written_names(item):
             return None
 
         then_loop = copy.deepcopy(item)
@@ -297,25 +319,6 @@ class _SimpleLoopUnswitchTransformer(_LoopCompoundTransformer):
             )
         ]
 
-    @staticmethod
-    def _collect_modified_names(node) -> set[str]:
-        names = set()
-        if node is None:
-            return names
-        if isinstance(node, c_ast.Assignment):
-            name = _assign_target_name(node.lvalue)
-            if name:
-                names.add(name)
-        if isinstance(node, c_ast.UnaryOp) and node.op in ("++", "--", "p++", "p--"):
-            if isinstance(node.expr, c_ast.ID):
-                names.add(node.expr.name)
-        if isinstance(node, c_ast.Decl) and node.name:
-            names.add(node.name)
-        for _, child in node.children():
-            if isinstance(child, c_ast.Node):
-                names.update(_SimpleLoopUnswitchTransformer._collect_modified_names(child))
-        return names
-
 
 class _LICMTransformer(_LoopCompoundTransformer):
     pass_name = "licm"
@@ -327,102 +330,48 @@ class _LICMTransformer(_LoopCompoundTransformer):
         if not isinstance(body, c_ast.Compound) or not body.block_items:
             return None
 
-        declared = _collect_declared_names(body)
-        if item.init is not None:
-            declared.update(_collect_declared_names(item.init))
-
-        hoisted = []
-        remaining = []
-        changed = False
-        hoist_prefix = True
-        trailing_modified = set()
-        if item.next is not None:
-            trailing_modified.update(self._collect_modified_names(item.next))
-        sibling_modified = [
-            self._collect_modified_names(stmt) for stmt in body.block_items
-        ]
-        sibling_has_call = [
-            self._contains_func_call(stmt) for stmt in body.block_items
-        ]
-        next_has_call = (
-            item.next is not None and self._contains_func_call(item.next)
-        )
-        for idx, stmt in enumerate(body.block_items):
-            modified_elsewhere = set(trailing_modified)
-            for other_idx, other_modified in enumerate(sibling_modified):
-                if other_idx == idx:
-                    continue
-                modified_elsewhere.update(other_modified)
-            siblings_contain_call = next_has_call or any(
-                flag for other_idx, flag in enumerate(sibling_has_call)
-                if other_idx != idx
-            )
-            if hoist_prefix and self._is_hoistable_invariant_assignment(
-                stmt,
-                modified_elsewhere,
-                declared,
-                siblings_contain_call,
-            ):
-                hoisted.append(copy.deepcopy(stmt))
-                changed = True
-                self._record("hoist_assignment", stmt)
-                continue
-            hoist_prefix = False
-            remaining.append(stmt)
-
-        if not changed:
+        # A hoisted assignment runs before the loop starts, so the first
+        # iteration has to be certain. Only leading statements move, so nothing
+        # in that iteration can observe the earlier write.
+        trip_info = _compute_trip_count(item)
+        if trip_info is None or trip_info[3] == 0 or has_entry_point(item):
             return None
+
+        written = [written_names(stmt) for stmt in body.block_items]
+        hoisted = []
+        for idx, stmt in enumerate(body.block_items):
+            modified_elsewhere = written_names(item.init) | written_names(item.next)
+            for other_idx, other_written in enumerate(written):
+                if other_idx != idx:
+                    modified_elsewhere |= other_written
+            if not self._is_hoistable_invariant_assignment(stmt, modified_elsewhere):
+                break
+            hoisted.append(copy.deepcopy(stmt))
+            self._record("hoist_assignment", stmt)
+        if not hoisted:
+            return None
+        remaining = body.block_items[len(hoisted):]
 
         new_loop = copy.deepcopy(item)
         new_loop.stmt = _make_compound(remaining, coord=getattr(body, "coord", None))
         self._mark("licm", item, f"hoisted={len(hoisted)}")
         return hoisted + [new_loop]
 
-    @staticmethod
-    def _collect_modified_names(node) -> set[str]:
-        return _SimpleLoopUnswitchTransformer._collect_modified_names(node)
-
-    @staticmethod
-    def _is_hoistable_invariant_assignment(
-        stmt,
-        modified_elsewhere: set[str],
-        declared: set[str],
-        siblings_contain_call: bool,
-    ) -> bool:
+    def _is_hoistable_invariant_assignment(self, stmt, modified_elsewhere: set[str]) -> bool:
         if not isinstance(stmt, c_ast.Assignment) or stmt.op != "=":
             return False
         if not isinstance(stmt.lvalue, c_ast.ID):
             return False
-        target = stmt.lvalue.name
-        if target in declared:
+        target, reads = stmt.lvalue.name, collect_ids(stmt.rvalue)
+        if target in reads or (reads | {target}) & modified_elsewhere:
             return False
-        if target in modified_elsewhere:
+        # A call or a store through a pointer in another statement may read or
+        # write any object that is not private to this function. Without this
+        # guard `for(...){g=0; bump();}` turns into `g=0; for(...){bump();}`
+        # and the per-iteration reset is lost (hanoi bench regression).
+        if not self.facts.is_stable(reads | {target}):
             return False
-        if target in collect_ids(stmt.rvalue):
-            return False
-        if not is_side_effect_free(stmt.rvalue):
-            return False
-        if collect_ids(stmt.rvalue).intersection(modified_elsewhere):
-            return False
-        # Function calls in other statements may read OR write any
-        # non-local name; we don't do alias analysis, so refuse to
-        # hoist stores whose effect a call could observe. Without
-        # this guard `for(...){g=0; bump();}` turns into
-        # `g=0; for(...){bump();}` and the per-iteration reset is
-        # lost (hanoi bench regression).
-        if siblings_contain_call:
-            return False
-        return True
-
-    @staticmethod
-    def _contains_func_call(node) -> bool:
-        if isinstance(node, c_ast.FuncCall):
-            return True
-        for _, child in (node.children() if hasattr(node, "children") else ()):
-            if isinstance(child, c_ast.Node):
-                if _LICMTransformer._contains_func_call(child):
-                    return True
-        return False
+        return is_side_effect_free(stmt.rvalue) and cannot_trap(stmt.rvalue)
 
 
 class LoopDeletionPass(ASTPass):
@@ -477,7 +426,7 @@ class _LoopRotateTransformer(_LoopCompoundTransformer):
         if not isinstance(item, c_ast.While):
             return None
         body = getattr(item, "stmt", None)
-        if contains_node_type(body, (c_ast.Goto, c_ast.Label)):
+        if contains_node_type(body, (c_ast.Goto, c_ast.Label)) or not can_duplicate(item.cond):
             return None
         rotated = c_ast.If(
             cond=copy.deepcopy(item.cond),

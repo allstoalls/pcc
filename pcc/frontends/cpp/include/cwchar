@@ -1,0 +1,175 @@
+// PCC-owned C++17 declarations; N4659 [cwchar.syn].
+// Every function with C linkage is the target C library's routine and needs
+// its definition. wint_t and mbstate_t follow that library's ABI, because
+// callers allocate them: glibc (x86-64 and AArch64 Linux) and Darwin. Any
+// other target gets an incomplete mbstate_t, never another layout.
+// The va_list functions (vwprintf and its relatives) are not declared.
+#ifndef _PCC_CXX_CWCHAR
+#define _PCC_CXX_CWCHAR
+#include "__pcc_stdio_file.h"
+using size_t = __SIZE_TYPE__;
+using wint_t = __WINT_TYPE__;
+#include "__pcc_null.h"
+#define WEOF ((wint_t)-1)
+#define WCHAR_MAX __WCHAR_MAX__
+#if __WCHAR_MAX__ == __UINT16_MAX__ || __WCHAR_MAX__ == __UINT32_MAX__
+#define WCHAR_MIN (WCHAR_MAX - WCHAR_MAX)
+#else
+#define WCHAR_MIN (-WCHAR_MAX - 1)
+#endif
+#if defined(__PCC_LINUX_GNU__)
+struct __mbstate_t {
+    int __count;
+    union {
+        unsigned int __wch;
+        char __wchb[4];
+    } __value;
+};
+#elif defined(__APPLE__)
+union __mbstate_t {
+    char __mbstate8[128];
+    long long _mbstateL;
+};
+#else
+struct __mbstate_t;
+#endif
+using mbstate_t = __mbstate_t;
+struct tm;
+extern "C" {
+wint_t btowc(int);
+int wctob(wint_t);
+int mbsinit(const mbstate_t*);
+size_t mbrlen(const char*, size_t, mbstate_t*);
+size_t mbrtowc(wchar_t*, const char*, size_t, mbstate_t*);
+size_t wcrtomb(char*, wchar_t, mbstate_t*);
+size_t mbsrtowcs(wchar_t*, const char**, size_t, mbstate_t*);
+size_t wcsrtombs(char*, const wchar_t**, size_t, mbstate_t*);
+int fwprintf(FILE*, const wchar_t*, ...);
+int fwscanf(FILE*, const wchar_t*, ...);
+int swprintf(wchar_t*, size_t, const wchar_t*, ...);
+int swscanf(const wchar_t*, const wchar_t*, ...);
+int wprintf(const wchar_t*, ...);
+int wscanf(const wchar_t*, ...);
+wint_t fgetwc(FILE*);
+wchar_t* fgetws(wchar_t*, int, FILE*);
+wint_t fputwc(wchar_t, FILE*);
+int fputws(const wchar_t*, FILE*);
+int fwide(FILE*, int);
+wint_t getwc(FILE*);
+wint_t getwchar();
+wint_t putwc(wchar_t, FILE*);
+wint_t putwchar(wchar_t);
+wint_t ungetwc(wint_t, FILE*);
+double wcstod(const wchar_t*, wchar_t**);
+float wcstof(const wchar_t*, wchar_t**);
+long double wcstold(const wchar_t*, wchar_t**);
+long wcstol(const wchar_t*, wchar_t**, int);
+long long wcstoll(const wchar_t*, wchar_t**, int);
+unsigned long wcstoul(const wchar_t*, wchar_t**, int);
+unsigned long long wcstoull(const wchar_t*, wchar_t**, int);
+wchar_t* wcscpy(wchar_t*, const wchar_t*);
+wchar_t* wcsncpy(wchar_t*, const wchar_t*, size_t);
+wchar_t* wcscat(wchar_t*, const wchar_t*);
+wchar_t* wcsncat(wchar_t*, const wchar_t*, size_t);
+int wcscmp(const wchar_t*, const wchar_t*);
+int wcscoll(const wchar_t*, const wchar_t*);
+int wcsncmp(const wchar_t*, const wchar_t*, size_t);
+size_t wcsxfrm(wchar_t*, const wchar_t*, size_t);
+const wchar_t* wcschr(const wchar_t*, wchar_t);
+size_t wcscspn(const wchar_t*, const wchar_t*);
+const wchar_t* wcspbrk(const wchar_t*, const wchar_t*);
+const wchar_t* wcsrchr(const wchar_t*, wchar_t);
+size_t wcsspn(const wchar_t*, const wchar_t*);
+const wchar_t* wcsstr(const wchar_t*, const wchar_t*);
+wchar_t* wcstok(wchar_t*, const wchar_t*, wchar_t**);
+size_t wcslen(const wchar_t*);
+size_t wcsftime(wchar_t*, size_t, const wchar_t*, const tm*);
+const wchar_t* wmemchr(const wchar_t*, wchar_t, size_t);
+int wmemcmp(const wchar_t*, const wchar_t*, size_t);
+wchar_t* wmemcpy(wchar_t*, const wchar_t*, size_t);
+wchar_t* wmemmove(wchar_t*, const wchar_t*, size_t);
+wchar_t* wmemset(wchar_t*, wchar_t, size_t);
+}
+namespace std {
+// [cwchar.syn]: a search through a mutable string returns a mutable pointer.
+// The C library has one function for both, so the mutable overload calls it.
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_WIDE_SEARCH(name, type) wchar_t* name(wchar_t*, type);
+wchar_t* wmemchr(wchar_t*, wchar_t, size_t);
+#else
+#define __PCC_WIDE_SEARCH(name, type) \
+    inline wchar_t* name(wchar_t* s, type x) { const wchar_t* from = s; return const_cast<wchar_t*>(::name(from, x)); }
+inline wchar_t* wmemchr(wchar_t* s, wchar_t c, size_t n) {
+    const wchar_t* from = s;
+    return const_cast<wchar_t*>(::wmemchr(from, c, n));
+}
+#endif
+__PCC_WIDE_SEARCH(wcschr, wchar_t)
+__PCC_WIDE_SEARCH(wcspbrk, const wchar_t*)
+__PCC_WIDE_SEARCH(wcsrchr, wchar_t)
+__PCC_WIDE_SEARCH(wcsstr, const wchar_t*)
+#undef __PCC_WIDE_SEARCH
+using ::mbstate_t;
+using ::size_t;
+using ::wint_t;
+using ::tm;
+using ::btowc;
+using ::wctob;
+using ::mbsinit;
+using ::mbrlen;
+using ::mbrtowc;
+using ::wcrtomb;
+using ::mbsrtowcs;
+using ::wcsrtombs;
+using ::fwprintf;
+using ::fwscanf;
+using ::swprintf;
+using ::swscanf;
+using ::wprintf;
+using ::wscanf;
+using ::fgetwc;
+using ::fgetws;
+using ::fputwc;
+using ::fputws;
+using ::fwide;
+using ::getwc;
+using ::getwchar;
+using ::putwc;
+using ::putwchar;
+using ::ungetwc;
+using ::wcstod;
+using ::wcstof;
+using ::wcstold;
+using ::wcstol;
+using ::wcstoll;
+using ::wcstoul;
+using ::wcstoull;
+using ::wcscpy;
+using ::wcsncpy;
+using ::wcscat;
+using ::wcsncat;
+using ::wcscmp;
+using ::wcscoll;
+using ::wcsncmp;
+using ::wcsxfrm;
+using ::wcschr;
+using ::wcscspn;
+using ::wcspbrk;
+using ::wcsrchr;
+using ::wcsspn;
+using ::wcsstr;
+using ::wcstok;
+using ::wcslen;
+using ::wcsftime;
+using ::wmemchr;
+using ::wmemcmp;
+using ::wmemcpy;
+using ::wmemmove;
+using ::wmemset;
+}
+using std::wcschr;
+using std::wcspbrk;
+using std::wcsrchr;
+using std::wcsstr;
+using std::wmemchr;
+#endif

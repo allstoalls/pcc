@@ -85,6 +85,23 @@ def _sequence_fact(parser, first, second, dtype, coord):
     return converted_fact(second, dtype, parser.types, coord)
 
 
+def _class_value(parser, condition, consequent, alternative, coord):
+    """[expr.cond]/6: operands of one class type, not both lvalues, give a prvalue.
+
+    The selected operand initializes the result object, so only classes that
+    are copied as C aggregates have such a value here. Operands whose types
+    differ, also in const alone, need the conversions of paragraph 4.
+    """
+    from pcc.frontends.cpp.class_values import same_class_value, value
+    if consequent.dtype != alternative.dtype or consequent.assignment_result or alternative.assignment_result:
+        return None
+    first = same_class_value(parser, consequent, consequent.dtype)
+    second = same_class_value(parser, alternative, consequent.dtype)
+    if first is None or second is None:
+        return None
+    return value(c_ast.TernaryOp(condition, first, second, coord), consequent.dtype, coord)
+
+
 def conditional_expression(parser, condition, consequent, alternative, coord):
     reject_pending('conditional expression', coord, condition, consequent, alternative)
     from pcc.frontends.cpp.parser import Expression
@@ -111,6 +128,9 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
         dtype = lvalue_dtype
     else:
         if is_class_type(first) or is_class_type(second):
+            value = _class_value(parser, condition_node, consequent, alternative, coord)
+            if value is not None:
+                return value
             raise CppDiagnostic('cpp.unsupported.class-conversions',
                                 'conditional class conversions/materialization are not implemented', coord)
         consequent, alternative = parser._decay_array(consequent), parser._decay_array(alternative)
@@ -132,6 +152,16 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
     if parser.template_function is not None:
         return Expression(Pattern('conditional', coord, children=operands), dtype,
                           lvalue_dtype is not None, constant_fact=fact)
+
+    if lvalue_dtype is not None and (consequent.by_value or alternative.by_value):
+        # An inline constant without an object has only a value. A use of the
+        # result's address is found like that of the constant itself.
+        from pcc.frontends.cpp.static_data_members import used_by_value
+        node = _cast(parser, c_ast.TernaryOp(condition_node, consequent.node, alternative.node, coord), dtype, coord)
+        return used_by_value(parser, Expression(
+            node, dtype, True, constant_fact=fact, discarded_known=True,
+            discarded_node=_cast(parser, condition_node, 'void', coord),
+            discarded_fact=parser._constant_fact(condition)))
 
     if lvalue_dtype is not None:
         pointer = PointerType(dtype)

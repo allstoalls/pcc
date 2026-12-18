@@ -88,24 +88,22 @@ def test_selected_integral_conversions_use_target_values(source, value, destinat
     assert fact.coord is COORD
 
 
-@pytest.mark.parametrize("source,value,destination", (
-    ("int", 128, "signed char"),
-    ("unsigned int", UINT_MAX, "int"),
-    ("long", 1 << 31, "int"),
+@pytest.mark.parametrize("source,value,destination,expected", (
+    ("int", 128, "signed char", -128), ("int", 300, "signed char", 44),
+    ("unsigned int", UINT_MAX, "int", -1),
+    ("long", 1 << 31, "int", INT_MIN), ("long", -(1 << 31) - 1, "int", INT_MAX),
 ))
-def test_signed_out_of_range_conversion_is_unknown_not_signed_arithmetic_ub(source, value, destination):
-    fact = converted_fact(known(source, value), destination, LINUX)
-    assert fact.status == UNMODELED
-    assert "target policy" in fact.reason
+def test_signed_out_of_range_conversion_wraps_and_is_not_signed_arithmetic_ub(source, value, destination, expected):
+    assert_known(converted_fact(known(source, value), destination, LINUX), destination, expected)
 
 
 def test_target_long_and_plain_char_ranges_are_not_host_guesses():
     value = known("unsigned int", UINT_MAX)
     assert_known(converted_fact(value, "long", LINUX), "long", UINT_MAX)
-    assert converted_fact(value, "long", WINDOWS).status == UNMODELED
+    assert_known(converted_fact(value, "long", WINDOWS), "long", -1)
     character = known("unsigned char", 255)
     assert_known(converted_fact(character, "char", ARM), "char", 255)
-    assert converted_fact(character, "char", LINUX).status == UNMODELED
+    assert_known(converted_fact(character, "char", LINUX), "char", -1)
     # A source fact valid under LP64 cannot be reused as if valid under LLP64.
     assert_known(converted_fact(known("long", 1 << 31), "long long", LINUX),
                  "long long", 1 << 31)
@@ -163,8 +161,8 @@ def test_unary_signed_min_overflow_is_an_inert_nonconstant_fact():
 
 
 @pytest.mark.parametrize("value", (0, 1, -1, INT_MIN))
-def test_signed_complement_does_not_assume_twos_complement_host(value):
-    assert unary_fact("~", known("int", value), "int", "int", LINUX).status == UNMODELED
+def test_signed_complement_is_twos_complement(value):
+    assert_known(unary_fact("~", known("int", value), "int", "int", LINUX), "int", -value - 1)
 
 
 @pytest.mark.parametrize("operator,left,right,expected", (
@@ -242,18 +240,21 @@ def test_undefined_shifts_are_nonconstant_without_performing_unbounded_host_shif
     assert huge.status == NOT_CONSTANT
 
 
-def test_signed_shift_to_sign_bit_is_not_misclassified_as_overflow():
-    fact = binary("<<", 1, 31)
-    assert fact.status == UNMODELED
-    assert "conversion" in fact.reason
+def test_signed_shift_to_sign_bit_is_converted_from_the_unsigned_type():
+    # [expr.shift]/2 and [conv.integral]/3; one bit more is undefined.
+    assert_known(binary("<<", 1, 31), "int", INT_MIN)
+    assert_known(binary("<<", 3, 30), "int", -(1 << 30))
     promoted = binary_fact("<<", known("short", 1), known("int", 15),
                            "int", "int", "int", LINUX)
     assert_known(promoted, "int", 32768)
 
 
-@pytest.mark.parametrize("operator", (">>", "&", "|", "^"))
-def test_negative_signed_representation_dependent_operations_stay_unmodeled(operator):
-    assert binary(operator, -1, 1).status == UNMODELED
+@pytest.mark.parametrize("operator,left,right,expected", (
+    (">>", -1, 1, -1), (">>", -84, 1, -42), (">>", -5, 1, -3), ("&", -1, 1, 1), ("&", -8, -4, -8),
+    ("|", -4, 1, -3), ("^", -1, 5, -6), (">>", INT_MIN, 31, -1),
+))
+def test_operations_on_negative_values_use_twos_complement(operator, left, right, expected):
+    assert_known(binary(operator, left, right), "int", expected)
 
 
 def test_unsigned_bitwise_after_selected_conversion_does_not_inherit_signed_unknown():

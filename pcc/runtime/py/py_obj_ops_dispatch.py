@@ -18,6 +18,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_N_MRO_OFFSET,
     PYFLOATOBJECT_VALUE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
+    PYINSTANCEOBJECT_FIELDS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -337,6 +338,7 @@ py_user_delitem_dispatch = extern(
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_super_type_init = extern("py_super_type_init", (c_ptr,), c_void)
 py_func_get_code_metadata = extern("py_func_get_code_metadata", (c_ptr,), c_ptr)
 py_func_get_defaults_metadata = extern(
     "py_func_get_defaults_metadata", (c_ptr,), c_ptr
@@ -412,6 +414,7 @@ py_exc_replace_dict = extern("py_exc_replace_dict", (c_ptr, c_ptr), c_void)
 py_exc_members = extern("py_exc_members", (c_ptr, c_int64), c_ptr)
 py_exc_has_member = extern("py_exc_has_member", (c_ptr, c_ptr), c_int64)
 py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
+py_syntax_error_argument = extern("py_syntax_error_argument", (c_ptr, c_ptr), c_ptr)
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
 py_exc_is_traceback = extern("py_exc_is_traceback", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
@@ -471,6 +474,8 @@ py_builtin_method_for_call = extern("py_builtin_method_for_call", (c_ptr, c_ptr)
 py_complex_real = extern("py_complex_real", (c_ptr,), c_ptr)
 py_complex_imag = extern("py_complex_imag", (c_ptr,), c_ptr)
 py_coroutine_class = extern("py_coroutine_class", (), c_ptr)
+py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_coroutine_bound_method = extern("py_coroutine_bound_method", (c_ptr, c_int64), c_ptr)
 py_continuation_class = extern("py_continuation_class", (), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
@@ -2550,7 +2555,13 @@ def py_obj_del_slice(o, lo, hi, step) -> int:
         return py_list_del_slice(o, lo, hi, step)
     if tag == PY_TYPE_BYTEARRAY:
         return py_bytearray_del_slice(o, lo, hi, step)
-    return -1
+    # As py_obj_set_slice: a slice is one more key to every other type.
+    key = py_slice_new(lo, hi, step)
+    if ptr_is_null(key) != 0:
+        return -1
+    status: int = py_obj_delete_subscript(o, key)
+    py_decref(key)
+    return status
 
 
 @c_abi_export("py_obj_setitem")
@@ -2673,15 +2684,15 @@ def py_obj_delitem(o, k) -> int:
     return -1
 
 
-def _has_sequence_item(o) -> int:
-    """Whether ``o``'s type has CPython's sq_item: deleting an index from
-    one that cannot delete says ``doesn't``, as PySequence_DelItem does."""
+def _has_sequence_slots(o) -> int:
+    """Whether ``o``'s type has CPython's tp_as_sequence: deleting an index
+    from one that cannot delete says ``doesn't``, as PySequence_DelItem does."""
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return 0
     tag: int = _type_of(o)
-    if tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES:
+    if tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES or tag == PY_TYPE_SET:
         return 1
-    return 0
+    return _is_instance_tag(tag)
 
 
 @c_abi_export("py_obj_assign_subscript")
@@ -2698,7 +2709,7 @@ def py_obj_delete_subscript(o, key) -> int:
     if status < 0 and py_err_occurred() == 0:
         if _type_of(o) == PY_TYPE_DICT:
             py_raise_owned(py_exc_new_with_value(4, key))
-        elif _has_sequence_item(o) != 0 and (is_tagged_int(key) != 0 or _type_of(key) == PY_TYPE_INT
+        elif _has_sequence_slots(o) != 0 and (is_tagged_int(key) != 0 or _type_of(key) == PY_TYPE_INT
                                              or _type_of(key) == PY_TYPE_BOOL):
             py_raise_type_named_error(cstr("'"), o, cstr("' object doesn't support item deletion"))
         else:
@@ -3036,6 +3047,7 @@ def _builtin_type_class_for_tag(tag: int):
         if ptr_is_null(cls) != 0:
             cls = py_class_new_builtin(cstr("super"), null(), 0, null(), 0)
             if ptr_is_null(cls) == 0:
+                py_super_type_init(cls)
                 global_store_ptr("pcc_type_cls_super", cls)
         return _return_builtin_type(cls)
     if tag == PY_TYPE_ELLIPSIS:
@@ -3461,6 +3473,47 @@ def _cstr_append(buf, at: int, text) -> int:
         index = index + 1
 
 
+def _raise_module_attribute_error(module, attr):
+    """module_getattro's wording: "module 'm' has no attribute 'x'", or
+    "module has no attribute 'x'" when ``__name__`` is not a str."""
+    # The namespace itself: a lookup through getattr could fail again and
+    # come back here.
+    name = null()
+    namespace = pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_FIELDS_OFFSET))
+    key = py_str_new(cstr("__name__"), 8)
+    if ptr_is_null(namespace) == 0 and ptr_is_null(key) == 0:
+        name = py_dict_get(namespace, key)
+    if ptr_is_null(key) == 0:
+        py_decref(key)
+    if ptr_is_null(name):
+        py_clear_exception()
+    elif is_tagged_int(name) != 0 or load_i32(name, 8) != PY_TYPE_STR:
+        py_decref(name)
+        name = null()
+    shown = cstr("")
+    if ptr_is_null(name) == 0:
+        shown = py_str_utf8(name)
+    buf = malloc(strlen(shown) + strlen(attr) + 40)
+    if ptr_is_null(buf) != 0:
+        if ptr_is_null(name) == 0:
+            py_decref(name)
+        py_raise_owned(py_exc_new(6, attr))
+        return null()
+    pos: int = _cstr_append(buf, 0, cstr("module "))
+    if ptr_is_null(name) == 0:
+        pos = _cstr_append(buf, pos, cstr("'"))
+        pos = _cstr_append(buf, pos, shown)
+        pos = _cstr_append(buf, pos, cstr("' "))
+        py_decref(name)
+    pos = _cstr_append(buf, pos, cstr("has no attribute '"))
+    pos = _cstr_append(buf, pos, attr)
+    pos = _cstr_append(buf, pos, cstr("'"))
+    store_i8(buf, pos, 0)
+    py_raise_owned(py_exc_new(6, buf))  # PY_EXC_ATTRIBUTEERROR
+    free(buf)
+    return null()
+
+
 def _raise_attribute_error(o, name):
     """Raise CPython's ``'<type>' object has no attribute '<name>'``.
 
@@ -3496,6 +3549,11 @@ def _raise_attribute_error(o, name):
                 py_raise_owned(py_exc_new(6, class_buf))  # PY_EXC_ATTRIBUTEERROR
                 free(class_buf)
                 return null()
+    if (ptr_is_null(o) == 0 and is_tagged_int(o) == 0
+            and _is_instance_tag(load_i32(o, 8)) != 0
+            and ptr_eq(pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)),
+                       global_load_ptr("pcc_runtime_module_class_cache"))):
+        return _raise_module_attribute_error(o, attr)
     type_name = cstr("object")
     if ptr_is_null(o) == 0:
         if is_tagged_int(o) != 0:
@@ -4540,6 +4598,11 @@ def _bound_method_operation(tag: int, name) -> int:
             return 56
         if strcmp(name, cstr("symmetric_difference_update")) == 0:
             return 57
+    elif tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
+        if strcmp(name, cstr("__next__")) == 0:
+            return 33
+        if strcmp(name, cstr("__iter__")) == 0:
+            return 34
     return 0
 
 
@@ -4580,6 +4643,10 @@ def _bound_method_name(operation: int):
         return cstr("find")
     if operation == 32:
         return cstr("pop")
+    if operation == 33:
+        return cstr("__next__")
+    if operation == 34:
+        return cstr("__iter__")
     if operation == 41:
         return cstr("add")
     if operation == 42:
@@ -4620,7 +4687,8 @@ def _bound_method_name(operation: int):
 def _bound_method_arity(operation: int) -> int:
     # kind * 100 + minimum * 10 + maximum. Kinds select CPython's texts:
     # 0 "takes no arguments", 1 "takes exactly one argument",
-    # 2 "expected at least/at most", 3 "expected N arguments".
+    # 2 "expected at least/at most", 3 "expected N arguments", 4 the same
+    # without the method's name, as CPython's slot wrappers say it.
     if operation == 1 or operation == 5:
         return 212
     if operation == 7 or operation == 32:
@@ -4629,6 +4697,8 @@ def _bound_method_arity(operation: int) -> int:
         return 111
     if operation == 22:
         return 322
+    if operation == 33 or operation == 34:
+        return 400
     if operation == 24 or operation == 31:
         return 213
     if operation == 41 or operation == 42 or operation == 43 or (
@@ -4687,14 +4757,16 @@ def _bound_method_arity_error(operation: int, kind: int, minimum: int,
         at = _bound_method_decimal(message, at, given)
         at = _cstr_append(message, at, cstr(" given)"))
     else:
-        at = _cstr_append(message, at, _bound_method_name(operation))
+        if kind != 4:
+            at = _cstr_append(message, at, _bound_method_name(operation))
+            at = _cstr_append(message, at, cstr(" "))
         bound: int = minimum
-        if kind == 3:
-            at = _cstr_append(message, at, cstr(" expected "))
+        if kind == 3 or kind == 4:
+            at = _cstr_append(message, at, cstr("expected "))
         elif given < minimum:
-            at = _cstr_append(message, at, cstr(" expected at least "))
+            at = _cstr_append(message, at, cstr("expected at least "))
         else:
-            at = _cstr_append(message, at, cstr(" expected at most "))
+            at = _cstr_append(message, at, cstr("expected at most "))
             bound = maximum
         at = _bound_method_decimal(message, at, bound)
         if bound == 1:
@@ -4838,6 +4910,10 @@ def _bound_method_body(slots, tokens) -> int:
     elif operation == 28:
         py_list_clear(receiver)
         returns_none = 1
+    elif operation == 33:
+        result = py_obj_next(receiver)
+    elif operation == 34:
+        result = py_obj_iter(receiver)
     elif operation == 32:
         # Only omission means "last". An explicit argument must implement
         # __index__ and fit Py_ssize_t before the existing shrink kernel runs.
@@ -5471,7 +5547,8 @@ def _py_obj_getattr_impl(o, name, fallback):
         if tag == PY_TYPE_SET:  # PY_TYPE_SET
             return _py_set_pop_bound(o)
     if (tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
-            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
+            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY
+            or tag == PY_TYPE_ITER or tag == PY_TYPE_GEN):
         bound_operation: int = _bound_method_operation(tag, name)
         if bound_operation != 0:
             return _py_bound_method(o, bound_operation)
@@ -5692,9 +5769,10 @@ def _py_obj_getattr_impl(o, name, fallback):
         elif _exc_member_name(o, name) != 0:
             # ImportError's name, path, name_from and msg (numpy's `_core`
             # re-init recovery reads msg), AttributeError's name and obj,
-            # NameError's name: members, ahead of the instance dict. Any
-            # other exception's ``name`` or ``msg`` is a dict attribute.
-            return _exc_member_get(o, name)
+            # NameError's name, SyntaxError's msg, lineno and the like:
+            # members, ahead of the instance dict. Any other exception's
+            # ``name`` or ``msg`` is a dict attribute.
+            return _exc_member_get(o, name, py_exc_member_family(o))
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result
@@ -5744,10 +5822,11 @@ def py_exc_state_attr(exc, name):
     if member == 0:
         if py_exc_has_member(exc, name) == 0:
             return null()
-        # ImportError's, AttributeError's and NameError's members.
+        # ImportError's, AttributeError's, NameError's and SyntaxError's
+        # members.
         state = py_exc_state(exc)
         if ptr_is_null(state) == 0:
-            return _exc_member_get(state, name)
+            return _exc_member_get(state, name, py_exc_member_family(exc))
         result = global_load_ptr("py_None")
         py_incref(result)
         return result
@@ -5777,8 +5856,8 @@ def py_exc_state_setattr(exc, name, v) -> int:
     if member == 0:
         if py_exc_has_member(exc, name) == 0:
             return -2
-        # ImportError's, AttributeError's and NameError's members take any
-        # value; deleting one unsets it.
+        # ImportError's, AttributeError's, NameError's and SyntaxError's
+        # members take any value; deleting one unsets it.
         member = 6
     if ptr_is_null(v) != 0 and member != 6:
         if member == 3:
@@ -5836,7 +5915,7 @@ def py_exc_state_setattr(exc, name, v) -> int:
             else:
                 atomic_rmw_i32("and", state, 12, ~PY_FLAG_EXC_SUPPRESS_CONTEXT, "relaxed")
         elif member == 6:
-            rc = _exc_member_store(state, name, v)
+            rc = _exc_member_store(state, name, v, py_exc_member_family(exc))
         elif ptr_is_null(value) != 0:
             py_exc_clear_traceback(state)
         else:
@@ -6088,8 +6167,8 @@ def _exc_dict_delattr(o, name) -> int:
 def _exc_keyword_member(family: int, name) -> int:
     """1 when builtin exception family ``family`` (py_exc_member_family)
     takes ``name`` by keyword: ImportError's name, path and name_from,
-    AttributeError's name and obj, NameError's name."""
-    if family == 0:
+    AttributeError's name and obj, NameError's name. SyntaxError takes none."""
+    if family == 0 or family == 49:
         return 0
     if strcmp(name, cstr("name")) == 0:
         return 1
@@ -6106,9 +6185,11 @@ def _exc_member_name(o, name) -> int:
     return py_exc_has_member(o, name)
 
 
-def _exc_member_get(o, name):
-    """Member ``name`` of builtin exception ``o``, a NEW reference: the value
-    set, else None. ImportError's msg, until set, is its one argument."""
+def _exc_member_get(o, name, family: int):
+    """Member ``name`` of builtin exception ``o`` of ``family``
+    (py_exc_member_family), a NEW reference: the value set, else None.
+    ImportError's msg, until set, is its one argument; SyntaxError's members
+    come from its arguments."""
     members = py_exc_members(o, 0)
     if ptr_is_null(members) == 0:
         key = py_str_new(name, strlen(name))
@@ -6119,6 +6200,8 @@ def _exc_member_get(o, name):
         py_decref(members)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
+    if family == 49:
+        return py_syntax_error_argument(o, name)
     result = global_load_ptr("py_None")
     if _cstr_is_msg(name) != 0:
         message = pcc_gc_load_ptr(o, ptr_add(o, 24))
@@ -6128,10 +6211,11 @@ def _exc_member_get(o, name):
     return result
 
 
-def _exc_member_store(o, name, v) -> int:
-    """Set member ``name`` of builtin exception ``o`` to ``v``; NULL ``v``
-    unsets it, as deleting a CPython member does (it reads as None again;
-    a deleted msg stays None)."""
+def _exc_member_store(o, name, v, family: int) -> int:
+    """Set member ``name`` of builtin exception ``o`` of ``family``
+    (py_exc_member_family) to ``v``; NULL ``v`` unsets it, as deleting a
+    CPython member does (it reads as None again; one that comes from the
+    arguments, a msg or a SyntaxError's, stays None)."""
     members = py_exc_members(o, 1)
     if ptr_is_null(members) != 0:
         return -1
@@ -6141,7 +6225,7 @@ def _exc_member_store(o, name, v) -> int:
         return -1
     if ptr_is_null(v) == 0:
         py_dict_set(members, key, v)
-    elif _cstr_is_msg(name) != 0:
+    elif family == 49 or _cstr_is_msg(name) != 0:
         py_dict_set(members, key, global_load_ptr("py_None"))
     else:
         # A member that is not set is no error to unset.
@@ -6420,7 +6504,7 @@ def _exc_check_keywords(cls, type_name, kwargs) -> int:
         key = py_list_get(keys, index)
         message = stack_alloc(192)
         end: int = 0
-        if family == 0:
+        if family == 0 or family == 49:
             if strlen(type_name) < 128:
                 end = _cstr_append(message, 0, type_name)
             end = _cstr_append(message, end, cstr("() takes no keyword arguments"))

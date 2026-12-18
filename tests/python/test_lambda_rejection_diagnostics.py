@@ -18,11 +18,11 @@ SPAN = SourceSpan("pkg/callbacks.py", 17, 9, 17, 30)
 DYN = DynType(name="dyn")
 
 
-def lambda_expr(names=(), *, span=SPAN):
+def lambda_expr(names=(), *, span=SPAN, body="value"):
     return Lambda(
         span=span, ty=DYN,
         params=tuple(Arg(name, None, None, "pos") for name in names),
-        body=Name(span=SPAN, ty=DYN, ident="value"),
+        body=Name(span=SPAN, ty=DYN, ident=body),
     )
 
 
@@ -118,7 +118,7 @@ def test_nested_and_repeated_attempts_do_not_share_receipts():
                 assert "source=inner.py:2:3" in str(inner.value)
                 _record_native_lambda_rejection(rejection, "legacy-body")
             else:
-                _record_native_lambda_rejection(rejection, "arity")
+                _record_native_lambda_rejection(rejection, "free-variable")
             return None
 
     host = NestedHost(True)
@@ -128,9 +128,9 @@ def test_nested_and_repeated_attempts_do_not_share_receipts():
     assert "source=pkg/callbacks.py:17:9" in str(outer.value)
     with pytest.raises(NotImplementedError) as repeated:
         host._emit_expr_impl(lambda_expr())
-    assert "native-reason=arity" in str(repeated.value)
+    assert "native-reason=free-variable" in str(repeated.value)
     assert len({id(receipt) for receipt in host.receipts}) == 3
-    assert host.receipts == [["legacy-body"], ["arity"], ["arity"]]
+    assert host.receipts == [["legacy-body"], ["free-variable"], ["free-variable"]]
 
 
 def test_bounded_source_coordinates_and_unknown_codes():
@@ -245,6 +245,7 @@ class NativeHost(LambdaHelperLoweringMixin, dispatch.ExprDispatchLoweringMixin):
         self._lambda_adapter_root_scope = (self.current_function, ())
         # No class body is being emitted (class_body_scope.py).
         self._class_body_scope = None
+        self._lambda_enclosing_qualname = "outer"
         for field in _PER_FUNCTION_OWNERSHIP_DICTS:
             setattr(self, field, {"outer": object()})
         for field in _PER_FUNCTION_OWNERSHIP_SETS:
@@ -311,8 +312,8 @@ class NativeHost(LambdaHelperLoweringMixin, dispatch.ExprDispatchLoweringMixin):
 
 
 @pytest.mark.parametrize("names,free,code", [
-    (("a", "b", "c", "d"), (), "arity"),
-    (("",), (), "parameter-name"),
+    (("a", "b", "c", "d"), ("missing",), "free-variable"),
+    (("", "a"), ("missing",), "free-variable"),
     ((), ("missing",), "free-variable"),
 ])
 def test_actual_native_preflight_rejects_without_mutating_host(names, free, code):
@@ -407,9 +408,9 @@ def test_optional_or_broken_receipt_does_not_change_native_rejection():
         host = NativeHost()
         assert host._maybe_emit_native_lambda_func(lambda_expr(), receipt) is None
     receipt = []
-    _record_native_lambda_rejection(receipt, "arity")
+    _record_native_lambda_rejection(receipt, "free-variable")
     _record_native_lambda_rejection(receipt, "legacy-body")
-    assert receipt == ["arity"]
+    assert receipt == ["free-variable"]
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -448,11 +449,11 @@ def test_real_codegen_exhaustion_keeps_native_preflight_receipt(prefer_native):
     codegen = L1CodeGen(Module(name="lambda_rejected", body=()), ir_scaffold_mode="on")
     codegen._prefer_native_callable_values = prefer_native
     with pytest.raises(NotImplementedError) as caught:
-        codegen._emit_expr_impl(lambda_expr(("a", "b", "c", "d")))
+        codegen._emit_expr_impl(lambda_expr(("a", "b", "c", "d"), body="missing"))
     message = str(caught.value)
     assert type(caught.value) is NotImplementedError
     assert "source=pkg/callbacks.py:17:9" in message
-    assert "native-stage=preflight native-reason=arity" in message
+    assert "native-stage=preflight native-reason=free-variable" in message
     assert "native-exception=none native-ir=none" in message
     assert "fallbacks=exhausted" in message
 

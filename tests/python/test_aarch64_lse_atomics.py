@@ -67,7 +67,7 @@ def test_lse_operands_fail_closed(instruction):
 
 
 _SUFFIX = {"monotonic": "", "acquire": "a", "release": "l", "acq_rel": "al", "seq_cst": "al"}
-_RMW = {"add": "ldadd", "sub": "ldadd", "and": "ldclr", "or": "ldset", "xchg": "swp"}
+_RMW = {"add": "ldadd", "sub": "ldadd", "and": "ldclr", "or": "ldset", "xor": "ldeor", "xchg": "swp"}
 
 
 def _body(text, name):
@@ -137,7 +137,7 @@ entry:
     body = asm.split("probe:", 1)[1]
     assert re.search(r"^  ldaxr x11, \[x\w+\]$", body, re.M), body
     assert re.search(r"^  stlxr w13, x12, \[x\w+\]$", body, re.M), body
-    assert not re.search(r"^  (?:ldadd|ldclr|ldset|swp|cas)", body, re.M), body
+    assert not re.search(r"^  (?:ldadd|ldclr|ldset|ldeor|swp|cas)", body, re.M), body
 
 
 def _single_thread_program() -> str:
@@ -155,7 +155,7 @@ def _single_thread_program() -> str:
     for width, name in ((64, "w64"), (32, "w32"), (16, "w16"), (8, "w8")):
         mask = (1 << width) - 1
         value = 100
-        steps = [("add", 7), ("sub", 9), ("and", 0x5A), ("or", 0x81), ("xchg", 33), ("sub", 40)]
+        steps = [("add", 7), ("sub", 9), ("and", 0x5A), ("or", 0x81), ("xor", 0x33), ("xchg", 33), ("sub", 40)]
         for index, (op, operand) in enumerate(steps):
             prior = value
             if op == "add":
@@ -166,6 +166,8 @@ def _single_thread_program() -> str:
                 value = value & operand
             elif op == "or":
                 value = value | operand
+            elif op == "xor":
+                value = value ^ operand
             else:
                 value = operand
             tag = f"{name}_{index}"

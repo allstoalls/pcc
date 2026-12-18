@@ -47,6 +47,7 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
+    target_sys_platform,
 )
 
 fclose = extern("fclose", (c_ptr,), c_int32)
@@ -55,6 +56,7 @@ fflush = extern("fflush", (c_ptr,), c_int32)
 fgetc = extern("fgetc", (c_ptr,), c_int32)
 fopen = extern("fopen", (c_ptr, c_ptr), c_ptr)
 pcc_stdio_fdopen = extern("pcc_stdio_fdopen", (c_int64, c_ptr, c_int64, c_int64), c_ptr)
+pcc_stdio_set_buffering = extern("pcc_stdio_set_buffering", (c_ptr, c_int64), c_int64)
 fread = extern("fread", (c_ptr, c_size_t, c_size_t, c_ptr), c_size_t)
 # LP64 targets (aarch64-darwin / x86_64-linux): C ``long`` is 64-bit, so
 # fseek/ftell take/return c_int64 here.
@@ -207,8 +209,9 @@ def _file_bytes_like_base(value):
 
 
 # File body: header + FILE* + closed/binary + access/codec/error bits + native
-# decoder-state pointer (48 bytes). The decoder owns only malloc storage;
-# managed owners stay in the explicit frame below. The GC has no extra edges.
+# decoder-state pointer + opening-argument texts (56 bytes). The decoder and the
+# texts own only malloc storage; managed owners stay in the explicit frame
+# below. The GC has no extra edges.
 _FILE_FIRST = 0
 _FILE_SECOND = 1
 _FILE_ENCODING = 2
@@ -219,11 +222,26 @@ _FILE_RESULT = 6
 _FILE_ERROR = 7
 _FILE_COUNT = 8
 _FILE_BYTES = 8
-_FILE_SIZE = 48
+_FILE_SIZE = 56
 _FILE_STATE_SIZE = 96
 # Offset 32 keeps the original descriptor name after the FILE has closed.
 _FILE_DESCRIPTOR_NAME = 1073741824
 _FILE_DESCRIPTOR_SHIFT = 32
+# Offset 48: what ``open`` was given, for the attributes that repeat it. Each
+# text has its length here, -1 when it was not given, and the bytes of all of
+# them follow in the same block.
+_FILE_OPENED = 48
+_FILE_OPENED_NAME = 0
+_FILE_OPENED_MODE = 8
+_FILE_OPENED_ENCODING = 16
+_FILE_OPENED_ERRORS = 24
+_FILE_OPENED_NAME_IS_BYTES = 32
+_FILE_OPENED_TEXT = 40
+# A text file opened with buffering=1: a write that ends a line flushes.
+_FILE_LINE_BUFFERED = 536870912
+# A utf-8-sig text file: UTF-8 with the signature EF BB BF at offset 0, which
+# reading skips and writing puts there.
+_FILE_SIGNATURE = 268435456
 _FILE_FDOPEN_OWNED = 6
 _FILE_FDOPEN_BORROWED = 7
 _FILE_ERRNO_EXCEPTION = 0
@@ -475,6 +493,18 @@ def _file_fspath_type_error(value, result) -> int:
     return _file_error(3, message)
 
 
+def _file_mode_type_error(value) -> int:
+    message = stack_alloc(400)
+    prefix = cstr("open() argument 'mode' must be str, not ")
+    length: int = _file_message_append(message, 0, prefix, strlen(prefix))
+    if _file_is_none(value) != 0:
+        length = _file_message_append(message, length, cstr("None"), 4)
+    else:
+        length = _file_message_type(message, length, value)
+    store_i8(message, length, 0)
+    return _file_error(3, message)
+
+
 def _file_fspath_body(slots) -> int:
     value = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
     if not ptr_is_null(value) and not is_tagged_int(value):
@@ -501,8 +531,169 @@ def _file_fspath_body(slots) -> int:
     return 0
 
 
+def _file_is_descriptor(path) -> int:
+    """Whether the first operand of ``open`` is an integer."""
+    if is_tagged_int(path):
+        return 1
+    if ptr_is_null(path):
+        return 0
+    tag: int = _type_of(path)
+    return 1 if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL else 0
+
+
+def _file_text_length(value) -> int:
+    """The UTF-8 length of an opening argument's text, or -1 without one."""
+    if _file_is_none(value) != 0 or is_tagged_int(value):
+        return -1
+    if _type_of(value) == PY_TYPE_STR:
+        return py_str_byte_len(value)
+    if _type_of(value) == PY_TYPE_BYTES:
+        return load_i64(value, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    return -1
+
+
+def _file_text_copy(opened, at: int, field: int, value, length: int) -> int:
+    store_i64(opened, field, length)
+    if length <= 0:
+        return at
+    if _type_of(value) == PY_TYPE_STR:
+        memcpy(ptr_add(opened, at), py_str_utf8(value), length)
+    else:
+        memcpy(ptr_add(opened, at), ptr_add(value, PYBYTESOBJECT_DATA_OFFSET), length)
+    return at + length
+
+
+def _file_opened_texts(slots, path, mode):
+    """Keep what the file's attributes repeat; NULL with MemoryError."""
+    encoding = load_ptr(slots, _FILE_ENCODING * _FILE_BYTES)
+    errors = load_ptr(slots, _FILE_ERRORS * _FILE_BYTES)
+    name_length: int = _file_text_length(path)
+    mode_length: int = _file_text_length(mode)
+    encoding_length: int = _file_text_length(encoding)
+    errors_length: int = _file_text_length(errors)
+    total: int = _FILE_OPENED_TEXT + mode_length
+    if name_length > 0:
+        total = total + name_length
+    if encoding_length > 0:
+        total = total + encoding_length
+    if errors_length > 0:
+        total = total + errors_length
+    opened = malloc(total)
+    if ptr_is_null(opened):
+        _file_error(19, cstr("cannot allocate file object"))
+        return null()
+    name_is_bytes: int = 0
+    if name_length >= 0 and _type_of(path) == PY_TYPE_BYTES:
+        name_is_bytes = 1
+    store_i64(opened, _FILE_OPENED_NAME_IS_BYTES, name_is_bytes)
+    at: int = _file_text_copy(opened, _FILE_OPENED_TEXT, _FILE_OPENED_NAME, path, name_length)
+    at = _file_text_copy(opened, at, _FILE_OPENED_MODE, mode, mode_length)
+    at = _file_text_copy(opened, at, _FILE_OPENED_ENCODING, encoding, encoding_length)
+    _file_text_copy(opened, at, _FILE_OPENED_ERRORS, errors, errors_length)
+    return opened
+
+
+def _file_opened_text(file, field: int):
+    """The text ``open`` was given for ``field``, a new str or bytes; NULL
+    without an exception when there was none."""
+    opened = load_ptr(file, _FILE_OPENED)
+    if ptr_is_null(opened):
+        return null()
+    length: int = load_i64(opened, field)
+    if length < 0:
+        return null()
+    at: int = _FILE_OPENED_TEXT
+    before: int = 0
+    while before < field:
+        if load_i64(opened, before) > 0:
+            at = at + load_i64(opened, before)
+        before = before + 8
+    if field == _FILE_OPENED_NAME and load_i64(opened, _FILE_OPENED_NAME_IS_BYTES) != 0:
+        return py_bytes_new(ptr_add(opened, at), length)
+    return py_str_new(ptr_add(opened, at), length)
+
+
+def _file_mode_has(opened, letter: int) -> int:
+    """Whether the mode ``open`` was given has this letter."""
+    at: int = _FILE_OPENED_TEXT
+    if load_i64(opened, _FILE_OPENED_NAME) > 0:
+        at = at + load_i64(opened, _FILE_OPENED_NAME)
+    end: int = at + load_i64(opened, _FILE_OPENED_MODE)
+    while at < end:
+        if (load_i8(opened, at) & 255) == letter:
+            return 1
+        at = at + 1
+    return 0
+
+
+def _file_mode_attribute(file):
+    """``mode``: as given for a text file, and the raw file's own spelling
+    for a binary one."""
+    if _file_std_fd_plus1(file) != 0:
+        return py_str_new(cstr("r") if _file_std_fd_plus1(file) == 1 else cstr("w"), 1)
+    if _file_binary(file) == 0:
+        return _file_opened_text(file, _FILE_OPENED_MODE)
+    opened = load_ptr(file, _FILE_OPENED)
+    if ptr_is_null(opened):
+        return null()
+    text = stack_alloc(4)
+    letter: int = 114
+    if _file_mode_has(opened, 120) != 0:
+        letter = 120
+    elif _file_mode_has(opened, 97) != 0:
+        letter = 97
+    elif _file_mode_has(opened, 119) != 0:
+        letter = 119
+    store_i8(text, 0, letter)
+    store_i8(text, 1, 98)
+    size: int = 2
+    if _file_mode_has(opened, 43) != 0:
+        store_i8(text, 2, 43)
+        size = 3
+    return py_str_new(text, size)
+
+
+def _file_attribute(file, name):
+    """The attributes of an open file that repeat how it was opened, as NEW
+    objects; NULL without an exception for any other name."""
+    metadata: int = load_i64(file, 32)
+    standard: int = _file_std_fd_plus1(file)
+    if strcmp(name, cstr("name")) == 0:
+        if (metadata & _FILE_DESCRIPTOR_NAME) != 0:
+            return py_int_from_i64(metadata >> _FILE_DESCRIPTOR_SHIFT)
+        if standard == 1:
+            return py_str_new(cstr("<stdin>"), 7)
+        if standard != 0:
+            return py_str_new(cstr("<stdout>") if standard == 2 else cstr("<stderr>"), 8)
+        return _file_opened_text(file, _FILE_OPENED_NAME)
+    if strcmp(name, cstr("mode")) == 0:
+        return _file_mode_attribute(file)
+    if _file_binary(file) != 0:
+        return null()
+    if strcmp(name, cstr("encoding")) == 0:
+        value = _file_opened_text(file, _FILE_OPENED_ENCODING)
+        if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+            return value
+        return py_str_new(cstr("utf-8"), 5)
+    if strcmp(name, cstr("errors")) == 0:
+        value = _file_opened_text(file, _FILE_OPENED_ERRORS)
+        if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+            return value
+        if standard == 3:
+            return py_str_new(cstr("backslashreplace"), 16)
+        return py_str_new(cstr("strict"), 6)
+    if strcmp(name, cstr("line_buffering")) == 0:
+        return py_bool_from_bit(1 if (metadata & _FILE_LINE_BUFFERED) != 0 else 0)
+    return null()
+
+
 def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int:
     path = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
+    if descriptor_mode == 0 and _file_is_descriptor(path) != 0:
+        # open(3) adopts descriptor 3 and closes it with the file.
+        if load_i8(target_sys_platform(), 0) == 119:
+            return _file_error(11, cstr("native open of a descriptor requires an owned Windows provider"))
+        descriptor_mode = _FILE_FDOPEN_OWNED
     # io.open resolves any other path object through os.fspath and reports
     # the converted str/bytes as OSError.filename; RESULT owns it until the
     # native open has used its bytes.
@@ -549,15 +740,15 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         if _file_adopt(slots, _FILE_TEMP) != 0:
             return -1
         mode = load_ptr(slots, _FILE_TEMP * _FILE_BYTES)
-    if _file_validate_cstr(mode, cstr("open mode must be str")) != 0:
+    if is_tagged_int(mode) or _type_of(mode) != PY_TYPE_STR:
+        return _file_mode_type_error(mode)
+    if _file_validate_cstr(mode, cstr("open() argument 'mode' must be str")) != 0:
         return -1
     if _file_validate_mode(mode) != 0:
         return -1
     binary: int = _mode_is_binary(mode)
-    if descriptor_mode != 0 and buffering == 0 and binary == 0:
-        return _file_error(2, cstr("cannot have unbuffered text I/O"))
-    if descriptor_mode != 0 and buffering == 1:
-        return _file_error(11, cstr("native fdopen line buffering is not implemented"))
+    if buffering == 0 and binary == 0:
+        return _file_error(2, cstr("can't have unbuffered text I/O"))
     encoding = load_ptr(slots, _FILE_ENCODING * _FILE_BYTES)
     errors = load_ptr(slots, _FILE_ERRORS * _FILE_BYTES)
     newline = load_ptr(slots, _FILE_NEWLINE * _FILE_BYTES)
@@ -570,10 +761,14 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
             return _file_error(2, cstr("binary mode doesn't take a newline argument"))
     codec: int = 0
     policy: int = 0
+    signature: int = 0
     if _file_is_none(encoding) == 0:
         codec = py_text_codec_id(encoding)
         if py_err_occurred() != 0:
             return -1
+        if codec == 5:
+            codec = 0
+            signature = _FILE_SIGNATURE
     if _file_is_none(errors) == 0:
         policy = py_text_error_id(errors)
         if py_err_occurred() != 0:
@@ -585,17 +780,27 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     access: int = _mode_access_bits(mode)
     mode_data = stack_alloc(4)
     _file_native_mode(mode, mode_data)
+    opened = _file_opened_texts(slots, path, mode)
+    if ptr_is_null(opened):
+        return -1
     fp = null()
     out = null()
     if descriptor_mode == 0:
         fp = fopen(path_data, mode_data)
+        if ptr_is_null(fp) == 0 and pcc_stdio_set_buffering(fp, buffering) != 0:
+            fclose(fp)
+            free(opened)
+            return _file_error(19, cstr("cannot allocate file buffer"))
     else:
         # An unsuccessful fdopen never consumes the caller's descriptor.
         # Finish managed allocation/rooting before native FILE adoption.
         out = pcc_gc_alloc(_FILE_SIZE, PY_TYPE_FILE, 0)
         if ptr_is_null(out):
+            free(opened)
             return _file_error(19, cstr("cannot allocate file object"))
         memset(ptr_add(out, 16), 0, _FILE_SIZE - 16)
+        # From here the file object owns the texts.
+        store_ptr(out, _FILE_OPENED, opened)
         store_ptr(slots, _FILE_RESULT * _FILE_BYTES, out)
         if _file_adopt(slots, _FILE_RESULT) != 0:
             return -1
@@ -606,6 +811,7 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         code: int = pcc_errno_get()
         if descriptor_mode != 0:
             return _file_raise_errno(code, null())
+        free(opened)
         return _file_raise_errno(code, ptr_add(slots, path_slot * _FILE_BYTES))
     if descriptor_mode == 0:
         if path_slot == _FILE_RESULT:
@@ -613,13 +819,17 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         out = pcc_gc_alloc(_FILE_SIZE, PY_TYPE_FILE, 0)
         if ptr_is_null(out):
             fclose(fp)
+            free(opened)
             return _file_error(19, cstr("cannot allocate file object"))
         memset(ptr_add(out, 16), 0, _FILE_SIZE - 16)
+        store_ptr(out, _FILE_OPENED, opened)
     else:
         out = load_ptr(slots, _FILE_RESULT * _FILE_BYTES)
     store_ptr(out, 16, fp)
     store_i32(out, 28, binary)
-    metadata: int = access | (codec << 10) | (policy << 12)
+    metadata: int = access | (codec << 10) | (policy << 12) | signature
+    if buffering == 1 and binary == 0:
+        metadata = metadata | _FILE_LINE_BUFFERED
     if descriptor_mode != 0:
         metadata = metadata | _FILE_DESCRIPTOR_NAME | (descriptor << _FILE_DESCRIPTOR_SHIFT)
     store_i64(out, 32, metadata)
@@ -636,6 +846,45 @@ def _file_clear_decoder(file) -> None:
         free(load_ptr(state, _FILE_DECODED))
         free(load_ptr(state, _FILE_MAP))
         free(state)
+
+
+def _file_skip_signature(fp, state) -> None:
+    """Read past the signature; other first bytes stay for the decoder."""
+    head = stack_alloc(4)
+    count: int = fread(head, 1, 3, fp)
+    store_i64(state, _FILE_RAW_OFFSET, count)
+    if (count == 3 and (load_i8(head, 0) & 255) == 239
+            and (load_i8(head, 1) & 255) == 187 and (load_i8(head, 2) & 255) == 191):
+        store_i64(state, _FILE_LOGICAL_OFFSET, 3)
+        return
+    if count < 3 and count > 0 and (load_i8(head, 0) & 255) == 239:
+        if count == 1 or (load_i8(head, 1) & 255) == 187:
+            # The whole file is the start of a signature: CPython's decoder
+            # waits for the rest and reports no text.
+            return
+    index: int = 0
+    while index < count:
+        store_i8(state, _FILE_TAIL + index, load_i8(head, index))
+        index = index + 1
+    store_i64(state, _FILE_TAIL_LENGTH, count)
+
+
+def _file_write_signature(file) -> int:
+    """Start an empty stream with the signature; -1 with the error set."""
+    fp = load_ptr(file, 16)
+    position: int = ftell(fp)
+    if position == 0 and _file_mode_has(load_ptr(file, _FILE_OPENED), 97) != 0:
+        # An appending file starts writing at its end.
+        position = seek_file(fileno(fp), 0, 2)
+    if position != 0:
+        return 0
+    head = stack_alloc(4)
+    store_i8(head, 0, 239)
+    store_i8(head, 1, 187)
+    store_i8(head, 2, 191)
+    if fwrite(head, 1, 3, fp) != 3:
+        return _file_error(14, cstr("file write failed"))
+    return 0
 
 
 def _file_decoder(file):
@@ -660,6 +909,8 @@ def _file_decoder(file):
         store_i64(state, _FILE_RAW_OFFSET, position)
         store_i64(state, _FILE_LOGICAL_OFFSET, position)
         store_ptr(file, 40, state)
+        if position == 0 and (load_i64(file, 32) & _FILE_SIGNATURE) != 0:
+            _file_skip_signature(fp, state)
     return state
 
 
@@ -1008,6 +1259,17 @@ def _file_read_body(file, limit: int, line: int):
     return output
 
 
+def _file_ends_line(encoded, count: int) -> int:
+    """Whether ``count`` encoded bytes hold a line feed or carriage return."""
+    index: int = 0
+    while index < count:
+        byte: int = load_i8(encoded, PYBYTESOBJECT_DATA_OFFSET + index)
+        if byte == 10 or byte == 13:
+            return 1
+        index = index + 1
+    return 0
+
+
 def _file_write_body(slots) -> int:
     file = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
     text = load_ptr(slots, _FILE_SECOND * _FILE_BYTES)
@@ -1021,6 +1283,8 @@ def _file_write_body(slots) -> int:
             return _file_error(3, cstr("write() argument must be str"))
         characters = py_str_len(text)
         store_ptr(slots, _FILE_TEMP * _FILE_BYTES, py_text_encode_ids(text, _file_encoding(file), _file_errors(file)))
+        if (load_i64(file, 32) & _FILE_SIGNATURE) != 0 and _file_write_signature(file) != 0:
+            return -1
     else:
         if ptr_is_null(_file_bytes_like_base(text)):
             return _file_error(3, cstr("a bytes-like object is required for binary write"))
@@ -1035,6 +1299,9 @@ def _file_write_body(slots) -> int:
         if wrote <= 0:
             return _file_error(14, cstr("file write failed"))
         position = position + wrote
+    if (load_i64(file, 32) & _FILE_LINE_BUFFERED) != 0 and _file_ends_line(encoded, count) != 0:
+        if fflush(load_ptr(file, 16)) != 0:
+            return _file_error(14, cstr("file write failed"))
     _file_clear_decoder(file)
     if _file_binary(file) != 0:
         characters = position
@@ -1126,7 +1393,7 @@ def _file_guarded(first, second, encoding, errors, newline, operation: int, limi
         index = index + 1
     if status == 0:
         if operation == 0:
-            status = _file_open_body(slots)
+            status = _file_open_body(slots, 0, limit)
         elif operation == _FILE_FDOPEN_OWNED or operation == _FILE_FDOPEN_BORROWED:
             status = _file_open_body(slots, operation, limit)
         elif operation == _FILE_DYNAMIC_METHOD:
@@ -1163,7 +1430,12 @@ def _file_guarded(first, second, encoding, errors, newline, operation: int, limi
 
 @c_abi_export("py_file_open_options")
 def py_file_open_options(path, mode, encoding, errors, newline):
-    return _file_guarded(path, mode, encoding, errors, newline, 0, 0)
+    return _file_guarded(path, mode, encoding, errors, newline, 0, -1)
+
+
+@c_abi_export("py_file_open_buffered")
+def py_file_open_buffered(path, mode, encoding, errors, newline, buffering: int):
+    return _file_guarded(path, mode, encoding, errors, newline, 0, buffering)
 
 
 @c_abi_export("py_file_fdopen_options")
@@ -1740,7 +2012,7 @@ def py_file_type_kind(file) -> int:
 
 @c_abi_export("py_file_getattr")
 def py_file_getattr(file, name):
-    """Attribute load on a file object: ``closed`` and bound methods.
+    """Attribute load on a file object: its data attributes and bound methods.
 
     NULL without an exception when ``name`` is not a file attribute.
     """
@@ -1748,8 +2020,9 @@ def py_file_getattr(file, name):
         return null()
     if strcmp(name, cstr("closed")) == 0:
         return py_bool_from_bit(load_i32(file, 24))
-    if strcmp(name, cstr("name")) == 0 and (load_i64(file, 32) & _FILE_DESCRIPTOR_NAME) != 0:
-        return py_int_from_i64(load_i64(file, 32) >> _FILE_DESCRIPTOR_SHIFT)
+    value = _file_attribute(file, name)
+    if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+        return value
     code: int = _file_method_code(name)
     if code == 0:
         return null()

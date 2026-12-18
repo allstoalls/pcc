@@ -1,10 +1,21 @@
-"""Operator names, member subscripts and explicit assignment-function calls.
+"""Operator functions: their names, declarations and calls ([over.oper]).
 
-Ordinary operator= bodies/calls use the member and reference owners. Infix
-class assignment, implicit special members and template bodies remain gated.
+An operator expression with a class operand calls an operator function. Its
+candidates are the members of the left operand's class, and the functions that
+unqualified lookup and argument-dependent lookup find outside classes
+([over.match.oper]/3). No class here converts implicitly to another type, so
+built-in operators give no candidate. Shifts, `&&`, `||`, `,`, `->`, unary `&`
+and operators with only enumeration parameters remain gated, and so are
+template Patterns of every form but member comparisons.
 """
 
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.types import OPERATOR_CODES
+
+
+COMPARISONS = ('==', '!=', '<', '>', '<=', '>=')
+ALLOCATION_FUNCTIONS = ('operator new', 'operator new[]', 'operator delete', 'operator delete[]')
+COMPOUND_ASSIGNMENTS = ('+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=')
 
 
 def declaration_name(parser):
@@ -13,11 +24,11 @@ def declaration_name(parser):
     from pcc.frontends.cpp.parser import CppToken
     token = parser.cursor.take()
     operation = parser.cursor.take()
-    if operation.value == '=':
-        return CppToken('OPERATOR_FUNCTION_ID', 'operator=', token.coord)
-    if operation.value == '[':
-        parser._expect(']')
-        return CppToken('OPERATOR_FUNCTION_ID', 'operator[]', token.coord)
+    if operation.value in ('[', '('):
+        symbol = operation.value + parser._expect(']' if operation.value == '[' else ')').value
+        return CppToken('OPERATOR_FUNCTION_ID', 'operator' + symbol, token.coord)
+    if 'operator' + operation.value in OPERATOR_CODES:
+        return CppToken('OPERATOR_FUNCTION_ID', 'operator' + operation.value, token.coord)
     if operation.value not in ('new', 'delete'):
         parser._unsupported(operation, 'operator-function semantics are not implemented')
     name = 'operator ' + operation.value
@@ -27,18 +38,215 @@ def declaration_name(parser):
     return CppToken('OPERATOR_FUNCTION_ID', name, token.coord)
 
 
-def validate_subscript(name, parameters, *, member, static=False, variadic=False, defaults=()):
-    if name.value != 'operator[]':
+def global_function_ahead(parser, token):
+    """Whether `token`, which was just taken, starts `::operator`."""
+    if token.value not in (':', '::'):
+        return False
+    return parser.cursor.tokens[parser.cursor.position + (token.value == ':')].value == 'operator'
+
+
+def named_function(parser, keyword):
+    """`operator@(arguments)` ([over.oper]/4): the name, as the name of any function.
+
+    Returns its token, its path and what lookup finds: unqualified, or in the
+    global namespace for `::operator@`.
+    """
+    from pcc.frontends.cpp.declarators import QualifiedName
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if not ordinary_class_result_context(parser):
+        parser._unsupported(keyword)
+    qualified = keyword.value != 'operator'
+    if keyword.value == ':':
+        parser.cursor.take()
+    elif not qualified:
+        parser.cursor.position -= 1
+    token = declaration_name(parser)
+    name = QualifiedName([token], qualified, keyword.coord)
+    symbol = parser.scope.resolve_name(name)
+    if token.value in ALLOCATION_FUNCTIONS and symbol is None:
+        raise CppDiagnostic('cpp.unsupported.allocation',
+                            'a call of ' + token.value + ' by name needs its declaration in <new>', token.coord)
+    if token.value.startswith('operator ') and token.value not in ALLOCATION_FUNCTIONS or (
+            parser._peek().value != '(' or symbol is None and token.value == 'operator='):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'this use of ' + token.value + ' by name is not implemented', token.coord)
+    return token, name, symbol
+
+
+def callable_object(dtype):
+    """A function, a pointer to one or a class object: `x(...)` is no call of a function named x."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.function_pointers import callable_value
+    from pcc.frontends.cpp.types import ReferenceType
+    referent = dtype.referent if isinstance(dtype, ReferenceType) else dtype
+    return callable_value(dtype) or is_class_type(referent)
+
+
+def name_end(tokens, index):
+    """The token after the operator-function-id whose `operator` is at `index`."""
+    return index + (3 if tokens[index + 1].value in ('(', '[') else 2)
+
+
+def invalid_declaration(name, coord):
+    code = {'operator=': 'cpp.invalid-assignment-operator', 'operator[]': 'cpp.invalid-subscript-operator'}.get(
+        name, 'cpp.invalid-comparison-operator' if name[len('operator'):] in COMPARISONS
+        else 'cpp.invalid-operator-function')
+    raise CppDiagnostic(code, name + ' must declare a function', coord)
+
+
+def validate(name, parameters, *, member, static=False, variadic=False, defaults=()):
+    """[over.oper]/6-8, [over.unary], [over.binary], [over.inc]."""
+    if name.kind != 'OPERATOR_FUNCTION_ID' or name.value not in OPERATOR_CODES:
         return
-    if not member or static or variadic or len(parameters) != 1 or any(defaults):
+    operator, count = name.value[len('operator'):], len(parameters)
+    if operator == '[]' and (not member or static or variadic or count != 1 or any(defaults)):
         raise CppDiagnostic('cpp.invalid-subscript-operator',
                             'C++17 operator[] requires a non-static member with one parameter and no defaults', name.coord)
-
-
-def validate_assignment(name, parameters, *, member, static=False, variadic=False):
-    if name.value == 'operator=' and (not member or static or variadic or len(parameters) != 1):
+    if operator == '=' and (not member or static or variadic or count != 1):
         raise CppDiagnostic('cpp.invalid-assignment-operator',
                             'assignment operator requires a non-static member with one parameter', name.coord)
+    if operator in COMPARISONS and (static or variadic or count != (1 if member else 2) or any(defaults)):
+        raise CppDiagnostic('cpp.invalid-comparison-operator',
+                            'a comparison operator is a non-static member with one parameter, or has two, '
+                            'and no default', name.coord)
+    if operator in ('[]', '='):
+        return
+    if static or operator == '()' and not member:
+        raise CppDiagnostic('cpp.invalid-operator-function', name.value + ' requires a non-static member', name.coord)
+    if operator == '()':
+        return
+    unary, binary = OPERATOR_CODES[name.value]
+    operands = count + member
+    if variadic or any(defaults) or not 1 <= operands <= 2 or (unary, binary)[operands - 1] is None and (
+            operator != '&'):
+        raise CppDiagnostic('cpp.invalid-operator-function',
+                            name.value + ' has an invalid number of parameters', name.coord)
+    if operator == '&' and operands == 1:
+        raise CppDiagnostic('cpp.unsupported.class-operators', 'an overloaded unary & is not implemented', name.coord)
+    if operator in ('++', '--') and operands == 2 and parameters[-1] != 'int':
+        raise CppDiagnostic('cpp.invalid-operator-function',
+                            'the parameter of a postfix ' + name.value + ' is int', name.coord)
+    if not member:
+        _require_class_parameter(name, parameters)
+
+
+def _require_class_parameter(name, parameters):
+    """[over.oper]/6. An operator for enumerations would be a candidate where
+    _candidates() does not look, so it stays diagnosed."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.class_templates import TemplateIdPattern
+    from pcc.frontends.cpp.templates import dependent
+    from pcc.frontends.cpp.types import ReferenceType, is_enum_type, unqualified
+    plain = [unqualified(dtype.referent) if isinstance(dtype, ReferenceType) else unqualified(dtype)
+             for dtype in parameters]
+    if any(is_class_type(dtype) or isinstance(dtype, TemplateIdPattern) for dtype in plain):
+        return
+    if any(is_enum_type(dtype) or dependent(dtype) for dtype in plain):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'an operator function outside a class needs a parameter of class type here', name.coord)
+    raise CppDiagnostic('cpp.invalid-operator-function',
+                        name.value + ' needs a parameter of class or enumeration type', name.coord)
+
+
+def _members(owner, name, coord):
+    """The operator functions that qualified lookup finds in the class."""
+    definition, derived = owner.definition, False
+    while definition is not None:
+        group = definition.scope.names.get(name)
+        if group is not None:
+            if derived:
+                raise CppDiagnostic('cpp.unsupported.class-operators',
+                                    'an inherited operator function is not implemented', coord)
+            return group
+        base = definition.base
+        definition, derived = None if base is None else base.definition, True
+    return None
+
+
+def _functions(parser, name, operands, coord):
+    """[over.match.oper]/3: unqualified lookup that ignores member functions."""
+    from pcc.frontends.cpp.sema import argument_dependent_lookup
+    scope = parser.scope
+    while scope.kind != 'namespace':
+        if scope.using_directives or scope.kind == 'block' and name in scope.names:
+            found = scope.lookup(name)
+            if found is not None and getattr(found, 'class_owner', None) is None:
+                raise CppDiagnostic('cpp.unsupported.class-operators',
+                                    'an operator function that a block names is not implemented', coord)
+        scope = scope.parent
+    ordinary = scope.lookup(name)
+    return argument_dependent_lookup(name, [operand.dtype for operand in operands], ordinary, coord)
+
+
+def _viable(resolve):
+    """Whether overload resolution alone selects a candidate."""
+    try:
+        resolve()
+    except CppDiagnostic as error:
+        if error.code == 'cpp.no-viable-overload':
+            return False
+        raise
+    return True
+
+
+def _observable(node):
+    """Whether evaluating this address can have an effect or see one."""
+    from pcc.frontends.c.ast import c_ast
+    while isinstance(node, (c_ast.UnaryOp, c_ast.StructRef)):
+        if isinstance(node, c_ast.StructRef):
+            if node.type == '->':
+                return True
+            node = node.name
+        elif node.op in ('*', '&') and isinstance(node.expr, (c_ast.ID, c_ast.UnaryOp, c_ast.StructRef)):
+            node = node.expr
+        else:
+            return True
+    return not isinstance(node, c_ast.ID)
+
+
+def call(parser, operator, operands, coord):
+    """The operator function that this expression calls, or None for a built-in one."""
+    from pcc.frontends.cpp.class_values import available, through_temporary
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.members import call_member, select_member_overload
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.sema import resolve_overload
+    from pcc.frontends.cpp.types import unqualified
+    name = 'operator' + operator
+    if name not in OPERATOR_CODES or not ordinary_class_result_context(parser):
+        return None
+    for operand in operands:
+        owner = unqualified(operand.dtype)
+        if is_class_type(owner) and owner.definition is None and getattr(owner, 'complete_layout', None) is not None:
+            owner.complete_layout(coord)
+    receiver, arguments = operands[0], operands[1:]
+    owner = unqualified(receiver.dtype)
+    group = _members(owner, name, coord) if is_class_type(owner) and owner.definition is not None else None
+    functions = _functions(parser, name, operands, coord)
+    if group is None and functions is None:
+        return None
+    if group is not None and not receiver.lvalue:
+        if not available(parser, owner) and not empty_value(owner):
+            return None
+        return through_temporary(parser, receiver, coord,
+                                 lambda held: call(parser, operator, (held, *arguments), coord))
+    if operator in COMPOUND_ASSIGNMENTS and _observable(receiver.node):
+        # [expr.ass]/1: the right operand is sequenced before the left one.
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'the right operand of this assignment must be evaluated before the left one', coord)
+    if group is not None:
+        address = parser._unary_expression('&', receiver, coord)
+        decayed = [parser._decay_array(argument) for argument in arguments]
+        if functions is None or _viable(lambda: select_member_overload(parser, group, address, decayed, coord)):
+            if functions is not None and _viable(lambda: resolve_overload(
+                    functions, [operand.dtype for operand in operands], parser.types, coord,
+                    [operand.null_pointer for operand in operands],
+                    [operand.lvalue or operand.assignment_result for operand in operands])):
+                raise CppDiagnostic('cpp.unsupported.class-operators',
+                                    'ranking member and non-member operator functions is not implemented', coord)
+            return call_member(parser, group, address, list(arguments), coord)
+    return parser._call_expression(functions, list(operands), coord)
 
 
 def require_explicit_assignment_candidates(owner, group, arguments, coord):

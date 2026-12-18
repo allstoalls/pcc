@@ -122,7 +122,7 @@ def test_pointer_difference_uses_target_ptrdiff_overload(target, expected):
     ('long f(){return nullptr-nullptr;}', 'cpp.invalid-operands'),
     ('long f(int*p,int*q){return p+q;}', 'cpp.invalid-operands'),
     ('long f(int*p,int*q){(p-q)=0;return 0;}', 'cpp.not-lvalue'),
-    ('int a[2];long n=&a[1]-&a[0];', 'cpp.unsupported.namespace-array-objects'),
+    ('int a[2];long n=&a[1]-&a[0];', 'cpp.unsupported.dynamic-initialization'),
     ('int value;long n=(&value+1)-&value;', 'cpp.unsupported.dynamic-initialization'),
     ('template<class T>long distance(T first,T last){return last-first;}'
      'int cpp_test_entry(){int a[4]{};if(distance(a,a+4)!=4)return 1;'

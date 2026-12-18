@@ -5,11 +5,8 @@
  * numbers). The frame object is opaque here; impls come from the pcc runtime. */
 #include <Python.h>
 
-typedef struct _frame PyFrameObject;
-
+/* Python.h declares PyFrameObject, PyFrame_GetCode and PyFrame_GetBack. */
 int PyFrame_GetLineNumber(PyFrameObject *frame);
-PyObject *PyFrame_GetCode(PyFrameObject *frame);
-PyObject *PyFrame_GetBack(PyFrameObject *frame);
 int PyFrame_FastToLocalsWithError(PyFrameObject *frame);
 void PyFrame_FastToLocals(PyFrameObject *frame);
 

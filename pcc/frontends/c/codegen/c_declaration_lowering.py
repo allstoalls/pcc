@@ -3,6 +3,7 @@
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError, is_thread_local_storage
+from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
 from pcc.frontends.c.codegen.c_types import get_ir_type, int8_t, int32_t, int64_t
 from pcc.frontends.c.ast import c_ast as c_ast
@@ -66,9 +67,9 @@ class CDeclarationLoweringMixin:
             if (not self.in_global or not node.name or node.storage or node.funcspec or
                     node.align or node.attributes or node.init is None or
                     not isinstance(node.type, c_ast.TypeDecl) or
-                    not isinstance(node.type.type, c_ast.IdentifierType) or
+                    not isinstance(node.type.type, (c_ast.IdentifierType, c_ast.Struct)) or
                     node.type.quals != ["const"]):
-                raise CodegenError("external_odr data requires public initialized const scalar")
+                raise CodegenError("external_odr data requires a public initialized const scalar or structure")
         requested = self._declared_alignment(node)
         is_local = (not self.in_global and node.name is not None
                     and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))
@@ -77,9 +78,12 @@ class CDeclarationLoweringMixin:
             if pending is None:
                 pending = self._pending_local_alignment = {}
             pending[node.name] = requested
+        if self._volatile_function and is_local and self._unaliased_type(node.type)[1]:
+            self._pending_volatile_local = node.name
         try:
             result = self._codegen_Decl_impl(node)
         finally:
+            self._pending_volatile_local = None
             if requested is not None and is_local:
                 self._pending_local_alignment.pop(node.name, None)
         if node.name is None or isinstance(node.type, c_ast.FuncDecl) or (node.storage and "typedef" in node.storage):
@@ -88,11 +92,12 @@ class CDeclarationLoweringMixin:
         storage = binding[1] if isinstance(binding, tuple) and len(binding) > 1 else None
         ir_type = binding[0] if isinstance(binding, tuple) else None
         if odr_data:
-            if (not isinstance(storage, ir.GlobalVariable) or not isinstance(ir_type, ir.IntType) or
-                    ir_type.width not in (1, 8, 16, 32, 64) or
-                    not isinstance(storage.initializer, ir.Constant) or
-                    not isinstance(storage.initializer.value, int)):
-                raise CodegenError("external_odr data requires concrete integer storage")
+            record = isinstance(node.type.type, c_ast.Struct)
+            if (not isinstance(storage, ir.GlobalVariable) or not isinstance(storage.initializer, ir.Constant) or
+                    not record and (not isinstance(ir_type, ir.IntType) or
+                                    ir_type.width not in (1, 8, 16, 32, 64) or
+                                    not isinstance(storage.initializer.value, int))):
+                raise CodegenError("external_odr data requires concrete integer storage or a constant structure")
             storage.linkage = "weak_odr"
             storage.global_constant = True
         if section is not None:
@@ -185,7 +190,7 @@ class CDeclarationLoweringMixin:
         if is_static and not self.in_global and not isinstance(node.type, c_ast.FuncDecl):
             ir_type = self._static_local_ir_type(node.type, init_node=node.init)
             # Create unique global name
-            global_name = self._static_local_symbol_name(node.name)
+            global_name = self._static_local_symbol_name(node)
             gv = self._create_bound_global(node.name, ir_type, symbol_name=global_name, storage=node.storage)
             gv.linkage = "internal"
             if node.init:
@@ -297,6 +302,11 @@ class CDeclarationLoweringMixin:
                 ):
                     name = node.type.declname
                     ir_type = resolved
+                    if isinstance(ir_type, ir.ArrayType) and ir_type.count == 0 and node.init is not None:
+                        # `typedef int A[]; A a = {1, 2};` completes the type of `a`.
+                        count = self._infer_array_count_from_initializer(node.init, ir_type.element)
+                        ir_type = self._checked_array_ir_type(ir_type.element, count or 0)
+                        ir_type.dim_array = [count or 0] + list(getattr(resolved, "dim_array", [0]))[1:]
                     if not self.in_global:
                         ret = self._alloca_in_entry(ir_type, name)
                         self.define(name, (ir_type, ret))
@@ -309,6 +319,8 @@ class CDeclarationLoweringMixin:
                         )
                         if ret is None:
                             return None, None
+                    if self._has_unsigned_scalar_pointee(node.type):
+                        self._mark_unsigned_pointee(ret)
                     if node.init is not None:
                         if self.in_global:
                             if write_initializer:
@@ -316,7 +328,7 @@ class CDeclarationLoweringMixin:
                                     ret, node.init, ir_type
                                 )
                         else:
-                            if getattr(ir_type, "is_union", False):
+                            if getattr(ir_type, "is_union", False) or isinstance(ir_type, ir.ArrayType):
                                 self._safe_store(self._zero_initializer(ir_type), ret)
                                 self._init_runtime_value(ret, ir_type, node.init)
                             elif isinstance(node.init, c_ast.InitList) and _is_struct_ir_type(
@@ -454,10 +466,7 @@ class CDeclarationLoweringMixin:
                     type_str = "int"
                     is_unsigned = False
                     ir_type = self._resolve_ast_type(node.type)
-                volatile_local = (bool(self._admitted_volatile_declarations)
-                                  and self._admitted_volatile_declarations.get(id(node)) is node)
-                if volatile_local and not (isinstance(ir_type, ir.IntType) or self._is_floating_ir_type(ir_type)):
-                    raise CodegenError("volatile automatic object requires a supported direct scalar")
+                volatile_local = self._pending_volatile_local == node.name
                 if self._is_floating_ir_type(ir_type):
                     init = 0.0
                 else:
@@ -476,9 +485,10 @@ class CDeclarationLoweringMixin:
                             )
                             if is_unsigned:
                                 self._mark_unsigned(var_addr)
-                            if volatile_local:
-                                self._volatile_local_slots[id(var_addr)] = var_addr
-                        init_val, _ = self.codegen(node.init)
+                        if is_complex_ir_type(ir_type):
+                            init_val = self._codegen_complex_initializer(node.init, ir_type)
+                        else:
+                            init_val, _ = self.codegen(node.init)
                 else:
                     init_val = self._zero_initializer(ir_type)
                     _ssa_promote = False
@@ -515,7 +525,6 @@ class CDeclarationLoweringMixin:
                             if is_unsigned:
                                 self._mark_unsigned(var_addr)
                             if volatile_local:
-                                self._volatile_local_slots[id(var_addr)] = var_addr
                                 # An uninitialized automatic object has no C
                                 # initialization side effect.
                                 return None, var_addr
@@ -669,9 +678,6 @@ class CDeclarationLoweringMixin:
             if self._has_unsigned_scalar_pointee(node.type):
                 self._mark_unsigned_pointee(var_addr)
 
-            if self._has_unsigned_scalar_pointee(node.type):
-                self._mark_unsigned_pointee(var_addr)
-
             # Handle array initialization: int a[3] = {1, 2, 3}; or
             # char s[] = "hi"; or const char *names[] = {"a", helper};
             if node.init is not None:
@@ -740,6 +746,12 @@ class CDeclarationLoweringMixin:
                     resolved_pointee_type = self._build_array_ir_type(sub_next_type)
                     type_str = "array"
                     break
+                elif isinstance(sub_next_type, c_ast.FuncDecl) and point_level > 1:
+                    # A pointer to a function pointer: int (**fp)(int, int)
+                    resolved_pointee_type = self._build_func_ptr_type(sub_next_type)
+                    type_str = "function pointer"
+                    point_level -= 1
+                    break
                 elif isinstance(sub_next_type, c_ast.FuncDecl):
                     # Function pointer: int (*fp)(int, int)
                     func_ir_type = self._build_func_ptr_type(sub_next_type)
@@ -758,7 +770,11 @@ class CDeclarationLoweringMixin:
                     if self._func_decl_returns_unsigned(sub_next_type):
                         self._mark_unsigned_return(var_addr)
                     if node.init is not None:
-                        init_val, _ = self.codegen(node.init)
+                        if self.in_global and isinstance(node.init, c_ast.Cast):
+                            # There is no builder to emit the conversion.
+                            init_val = self._build_const_init(node.init, func_ir_type)
+                        else:
+                            init_val, _ = self.codegen(node.init)
                         # For global scope, set as initializer directly
                         if self.in_global and isinstance(var_addr, ir.GlobalVariable):
                             # NULL (i64 0) → null pointer of correct type

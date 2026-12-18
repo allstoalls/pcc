@@ -20,11 +20,9 @@ OPERATOR_CODES = ALLOCATION_OPERATOR_CODES
 
 def validate_declaration(parser, name, result, parameters, nonthrowing,
                          defining, member, storage, template_parameters, variadic):
-    from pcc.frontends.cpp.operators import validate_assignment, validate_subscript
-    validate_subscript(name, parameters, member=member is not None,
-                       static=storage is not None, variadic=variadic)
-    validate_assignment(name, parameters, member=member is not None,
-                        static=storage is not None, variadic=variadic)
+    from pcc.frontends.cpp.operators import validate
+    validate(name, parameters, member=member is not None,
+             static=member is not None and storage is not None, variadic=variadic)
     if name.value == 'operator=':
         from pcc.frontends.cpp.references import ordinary_class_result_context
         if template_parameters or (defining and not ordinary_class_result_context(parser)):
@@ -124,11 +122,11 @@ def parse_delete(parser):
     return lower_delete(parser, operand, global_only, array, token.coord)
 
 
-def parse_allocating_new(parser, global_only, coord):
-    """`new type-id [count] new-initializer(opt)` without a placement list."""
+def parse_allocating_new(parser, global_only, coord, nothrow=None):
+    """`new type-id [count] new-initializer(opt)`, without a placement list or after `(std::nothrow)`."""
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.templates import Pattern, dependent, value_dependent
-    in_class_template = getattr(parser, 'class_template_method', None) is not None
+    in_class_template = getattr(parser, 'class_template_method', None) is not None and nothrow is None
     if (parser.template_function is not None or parser.parsing_template) and not in_class_template:
         raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
     if parser._peek().value == '(':
@@ -174,7 +172,13 @@ def parse_allocating_new(parser, global_only, coord):
     if dependent(dtype) or (count is not None and value_dependent(count)):
         raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
     from pcc.frontends.cpp.heap_allocation import lower_new
-    return lower_new(parser, dtype, count, kind, arguments, global_only, coord)
+    return lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow)
+
+
+def _nothrow(expression):
+    """Whether the placement argument is a `std::nothrow_t` object ([new.delete.single]/5)."""
+    dtype = unqualified(expression.dtype)
+    return is_class_type(dtype) and dtype.qualified_name == ('std', 'nothrow_t') and expression.lvalue
 
 
 def instantiate_new(parser, pattern, bindings, environment):
@@ -209,6 +213,9 @@ def parse_new(parser):
     placement = []
     while True:
         expression = parser._expression()
+        if not placement and not patterned and parser._peek().value == ')' and _nothrow(expression):
+            parser._expect(')')
+            return parse_allocating_new(parser, global_only, coord, expression)
         parser._require_value(expression)
         placement.append(parser._decay_array(expression))
         if parser._accept(')'):

@@ -120,10 +120,9 @@ INVALID = (
 DEFERRED = (
     ("class-copy-expression", "struct S{S(int);};int f(){S a=42;S b=a;return 0;}", "cpp.unsupported.class-initialization"),
     ("class-copy-list-element", "struct S{S(int);};int f(){S a=42;S b={a};return 0;}", "cpp.unsupported.class-initialization"),
-    ("copy-reference-temporary", "struct S{S(const int&);};int f(){S s=42;return 0;}", "cpp.unsupported.reference-temporaries"),
+    ("copy-list-reference-temporary", "struct S{S(const int&);};int f(){S s={42};return 0;}", "cpp.unsupported.reference-temporaries"),
     ("class-reference-copy-candidates", "struct Values{};struct S{S(int);S(const Values&);};"
      "int f(){S s=42;return 0;}", "cpp.unsupported.constructor-list-initialization"),
-    ("explicit-conversion-function", "struct S{explicit operator bool()const{return true;}};", "cpp.unsupported.classes"),
     ("combined-explicit-constexpr", "struct S{explicit constexpr S(int n):value(n){}int value;};", "cpp.unsupported.classes"),
 )
 

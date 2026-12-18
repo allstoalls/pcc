@@ -280,6 +280,30 @@ def fopen(path, mode) -> c_ptr:
     return stream
 
 
+@c_abi_typed_export("pcc_stdio_set_buffering", "i64", ("ptr", "i64"))
+def pcc_stdio_set_buffering(stream, buffering: i64) -> i64:
+    """Size the buffer of a stream that has transferred nothing yet.
+
+    ``0`` removes it, more than one is the size of a writer's buffer, and any
+    other value keeps the default. Returns -1 when the buffer cannot be had;
+    the stream is unchanged then.
+    """
+    if buffering == 0:
+        _stream_release_buffer(stream)
+        store_i64(stream, abi_constant("stdio.file.buffer_capacity_offset"), 0)
+        return 0
+    flags: i64 = load_i64(stream, abi_constant("stdio.file.flags_offset"))
+    if buffering < 2 or (flags & abi_constant("stdio.flag.writable")) == 0:
+        return 0
+    buffer = malloc(buffering)
+    if ptr_is_null(buffer):
+        return -1
+    _stream_release_buffer(stream)
+    store_ptr(stream, abi_constant("stdio.file.buffer_offset"), buffer)
+    store_i64(stream, abi_constant("stdio.file.buffer_capacity_offset"), buffering)
+    return 0
+
+
 @c_abi_export("pcc_stdio_fdopen")
 def pcc_stdio_fdopen(fd: i64, mode, closefd: i64, buffering: i64):
     """Adopt an existing descriptor without opening or truncating its path."""
@@ -321,20 +345,12 @@ def pcc_stdio_fdopen(fd: i64, mode, closefd: i64, buffering: i64):
     if ptr_is_null(stream):
         pcc_errno_set(12)
         return null()  # Ownership has not transferred on failure.
-    if buffering == 0:
+    if pcc_stdio_set_buffering(stream, buffering) != 0:
+        _stream_unregister(stream)
         _stream_release_buffer(stream)
-        store_i64(stream, abi_constant("stdio.file.buffer_capacity_offset"), 0)
-    elif buffering > 1 and (flags & abi_constant("stdio.flag.writable")) != 0:
-        buffer = malloc(buffering)
-        if ptr_is_null(buffer):
-            _stream_unregister(stream)
-            _stream_release_buffer(stream)
-            free(stream)
-            pcc_errno_set(12)
-            return null()
-        _stream_release_buffer(stream)
-        store_ptr(stream, abi_constant("stdio.file.buffer_offset"), buffer)
-        store_i64(stream, abi_constant("stdio.file.buffer_capacity_offset"), buffering)
+        free(stream)
+        pcc_errno_set(12)
+        return null()
     # Descriptor flags/position change only after every allocation succeeds.
     # A failed adoption leaves both descriptor ownership and state untouched.
     if first == 97:

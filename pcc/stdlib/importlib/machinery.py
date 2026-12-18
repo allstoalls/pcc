@@ -1,15 +1,32 @@
 """Finite :mod:`importlib.machinery` metadata for pcc-native programs.
 
-The executable's linked-module registry, not a runtime Python-code evaluator,
-owns importing.  Constants therefore advertise only the canonical pcc-native
-source and extension suffixes; in particular, no second entry is presented as
-CPython's limited-ABI suffix.  Loader objects expose useful source inspection
-but fail closed for source, bytecode, frozen-module, and extension execution.
+The executable's linked-module registry owns importing.  Constants therefore
+advertise only the canonical pcc-native source and extension suffixes; in
+particular, no second entry is presented as CPython's limited-ABI suffix.
+``SourceFileLoader.exec_module`` runs a source file with the interpreter behind
+``exec``; loaders fail closed for bytecode, frozen-module, and extension
+execution.
 """
 from __future__ import annotations
 
+import importlib
 import os
 import sys
+
+# The module that runs source text. A program links it when one of its
+# modules calls ``exec_module`` (pipeline_import_scan); this name is no
+# literal import, so the loader alone links no interpreter.
+_SOURCE_RUNNER = "_pcc_eval"
+
+
+def _source_runner():
+    try:
+        return importlib.import_module(_SOURCE_RUNNER)
+    except ModuleNotFoundError:
+        raise NotImplementedError(
+            "running a source file needs the source interpreter, which this "
+            "program does not link"
+        ) from None
 
 
 SOURCE_SUFFIXES = [".py"]
@@ -110,9 +127,10 @@ class SourceFileLoader:
         return None
 
     def exec_module(self, module):
-        raise NotImplementedError(
-            "SourceFileLoader execution requires runtime Python source compilation; "
-            "pcc imports only ahead-of-time linked modules"
+        """Run the source file in the module's namespace. Its imports find
+        only the modules linked into the program."""
+        _source_runner().run_source_file(
+            self.get_data(self.path), self.path, module.__dict__,
         )
 
     def get_code(self, fullname):

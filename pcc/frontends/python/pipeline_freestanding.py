@@ -201,6 +201,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "socket_setsockopt": ("setsockopt", "__error"),
         "socket_getsockopt": ("getsockopt", "__error"),
         "fd_control": ("fcntl", "__error"),
+        "terminal_window_size": ("ioctl", "__error"),
         "file_flock": ("flock", "__error"),
         "socket_send": ("send", "__error"),
         "socket_recv": ("recv", "__error"),
@@ -376,6 +377,14 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "sigaction": ("(c_int,c_ptr,c_ptr)", "c_int"),
         "sigemptyset": ("(c_ptr,)", "c_int"),
     }
+    # The character properties and case mappings of
+    # py_capi_unicode_ctype_runtime: lookups in constant tables, one code
+    # point in and one number out.
+    for name in (
+        "IsAlpha", "IsDecimalDigit", "IsDigit", "IsNumeric", "IsWhitespace",
+        "ToLowercase", "ToUppercase",
+    ):
+        freestanding_machine_abis["_PyUnicode_" + name] = ("(c_int32,)", "c_int32")
     from pcc.frontends.python.codegen.platform_machine_abis import PLATFORM_MACHINE_ABIS
     freestanding_machine_abis.update(PLATFORM_MACHINE_ABIS)
     for symbol, compact_params, return_name in (

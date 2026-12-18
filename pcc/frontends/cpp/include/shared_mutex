@@ -1,0 +1,56 @@
+/* PCC-owned C++17 shared_mutex ([thread.sharedmutex.class]).
+ *
+ * A lock that fails, which the standard reports as a system_error exception,
+ * ends the program. shared_timed_mutex and shared_lock are not provided.
+ */
+#ifndef PCC_OWNED_CPP_SHARED_MUTEX
+#define PCC_OWNED_CPP_SHARED_MUTEX
+
+#pragma GCC system_header
+
+#include <__pcc_pthread.h>
+#include <cerrno>
+#include <cstdlib>
+
+namespace std {
+
+class shared_mutex {
+ public:
+  typedef pthread_rwlock_t *native_handle_type;
+
+  shared_mutex() {
+    __lock.__sig = _PCC_RWLOCK_SIGNATURE;
+    for (unsigned __i = 0; __i < sizeof(__lock.__opaque); ++__i)
+      __lock.__opaque[__i] = 0;
+  }
+  ~shared_mutex() { ::pthread_rwlock_destroy(&__lock); }
+  shared_mutex(const shared_mutex &) = delete;
+  shared_mutex &operator=(const shared_mutex &) = delete;
+
+  void lock() {
+    if (::pthread_rwlock_wrlock(&__lock))
+      ::abort();
+  }
+  bool try_lock() { return ::pthread_rwlock_trywrlock(&__lock) == 0; }
+  void unlock() { ::pthread_rwlock_unlock(&__lock); }
+
+  void lock_shared() {
+    int __error;
+    /* EAGAIN: the number of readers is at its maximum. */
+    do {
+      __error = ::pthread_rwlock_rdlock(&__lock);
+    } while (__error == EAGAIN);
+    if (__error)
+      ::abort();
+  }
+  bool try_lock_shared() { return ::pthread_rwlock_tryrdlock(&__lock) == 0; }
+  void unlock_shared() { ::pthread_rwlock_unlock(&__lock); }
+  native_handle_type native_handle() { return &__lock; }
+
+ private:
+  pthread_rwlock_t __lock;
+};
+
+}
+
+#endif

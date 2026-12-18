@@ -886,7 +886,7 @@ def _compile_preprocessed_translation_unit_artifact(
 
     selected_target = c_target_triple(target_triple or (pass_ctx.target_triple if pass_ctx is not None else None))
     from pcc.frontends.cpp.driver import is_cpp_path
-    admitted_volatile = ()
+    volatile = None
     if is_cpp_path(unit_name):
         from pcc.frontends.cpp import CppParser
         ast = CppParser(target_triple=selected_target).parse(codestr, unit_name)
@@ -895,31 +895,22 @@ def _compile_preprocessed_translation_unit_artifact(
         ast = make_c_parser().parse(codestr)
         # Decide every GNU attribute before AST passes may drop unused nodes.
         from pcc.frontends.c.codegen.c_gnu_attributes import check_translation_unit
-        admitted_complex = check_translation_unit(ast, selected_target)
-        if admitted_complex:
-            if evaluation_entry in admitted_complex:
+        complex_functions = check_translation_unit(ast, selected_target)
+        if complex_functions is not None:
+            if evaluation_entry in complex_functions:
                 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
-                raise CodegenError("direct complex ABI evaluation requires an owned C caller")
+                raise CodegenError("evaluating a function with a complex signature requires a C caller")
             if pass_pipeline is not None:
                 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
-                raise CodegenError("direct complex ABI requires the analysis-only AST pipeline")
-            # The bounded type/value proof is for the original AST. Existing
-            # scalar SSA rewrites do not model complex pairs as source values.
+                raise CodegenError("C complex values require the analysis-only AST pipeline")
+            # The scalar SSA rewrites do not model complex source values.
             pass_pipeline = PassPipeline.minimal()
         # Empty-template asm becomes the C it means before any AST pass.
         from pcc.frontends.c.codegen.c_asm import rewrite_empty_templates
         rewrite_empty_templates(ast)
-        # Scan qualified source only; ordinary TUs keep the exact old pass
-        # path. Do not silently override an explicitly supplied pipeline.
-        if "volatile" in codestr and pass_pipeline is None:
-            from pcc.frontends.c.codegen.c_direct_volatile import admit_direct_volatile_unit
-            admitted_volatile = admit_direct_volatile_unit(ast)
-            if admitted_volatile:
-                # The existing AST SSA/constant and DCE passes do not model
-                # observable volatile access. Keep the exact safe analysis
-                # passes and semantic/codegen path, then ordinary owned IR
-                # optimization with real volatile effects.
-                pass_pipeline = PassPipeline.minimal()
+        if "volatile" in codestr:
+            from pcc.frontends.c.codegen.c_volatile import volatile_functions
+            volatile = volatile_functions(ast)
 
     # The parsed unit, and later its IR module, live until this unit is
     # done; CPython's cycle collector re-traversed them in every collection
@@ -932,7 +923,7 @@ def _compile_preprocessed_translation_unit_artifact(
     try:
         return _compile_parsed_translation_unit(
             unit_name, ast, selected_target, emit_debug, pass_pipeline, pass_ctx,
-            frontend_opt_level, fsanitize, evaluation_entry, owns_frozen_heap, admitted_volatile,
+            frontend_opt_level, fsanitize, evaluation_entry, owns_frozen_heap, volatile,
         )
     finally:
         if owns_frozen_heap:
@@ -941,7 +932,7 @@ def _compile_preprocessed_translation_unit_artifact(
 
 def _compile_parsed_translation_unit(
     unit_name, ast, selected_target, emit_debug, pass_pipeline, pass_ctx,
-    frontend_opt_level, fsanitize, evaluation_entry, owns_frozen_heap, admitted_volatile=(),
+    frontend_opt_level, fsanitize, evaluation_entry, owns_frozen_heap, volatile=None,
 ):
     from pcc.frontends.c.passes import PassContext, PassPipeline
 
@@ -960,6 +951,8 @@ def _compile_parsed_translation_unit(
     if evaluation_entry:
         pass_ctx.entry_roots.add(evaluation_entry)
 
+    pass_ctx.volatile_functions = volatile[0] if volatile is not None else set()
+
     # HighTier: AST analysis passes (populate PassContext)
     ast = pass_pipeline.run_high_tier(ast, pass_ctx)
 
@@ -969,9 +962,8 @@ def _compile_parsed_translation_unit(
         pass_ctx=pass_ctx,
     )
     codegen.set_target_text(selected_target, "")
-    if admitted_volatile:
-        codegen._admitted_volatile_declarations = {id(decl): decl for decl in admitted_volatile}
-        codegen._volatile_local_slots = {}
+    if volatile is not None:
+        codegen.volatile_functions, codegen.record_members = volatile
     # SEC-P1-UBSAN: opt-in `-fsanitize=undefined`-style trapping. OFF unless a
     # non-empty check set is threaded down from evaluate()/build().
     if fsanitize:
@@ -1125,6 +1117,9 @@ __attribute__((weak)) void *_Znwm(unsigned long size) {
     return p;
 }
 __attribute__((weak)) void *_Znam(unsigned long size) { return _Znwm(size); }
+char _ZSt7nothrow;
+__attribute__((weak)) void *_ZnwmRKSt9nothrow_t(unsigned long size, void *tag) { (void)tag; return malloc(size ? size : 1); }
+__attribute__((weak)) void *_ZnamRKSt9nothrow_t(unsigned long size, void *tag) { return _ZnwmRKSt9nothrow_t(size, tag); }
 __attribute__((weak)) void _ZdlPv(void *p) { free(p); }
 __attribute__((weak)) void _ZdlPvm(void *p, unsigned long size) { (void)size; _ZdlPv(p); }
 __attribute__((weak)) void _ZdaPv(void *p) { _ZdlPv(p); }

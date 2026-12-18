@@ -129,16 +129,6 @@ _BYTES_METHOD_NATIVE = frozenset(
         "replace",
     }
 )
-_RE_MATCH_OBJECT_METHOD_NATIVE = frozenset(
-    {
-        "group",
-        "groups",
-        "groupdict",
-        "start",
-        "end",
-        "span",
-    }
-)
 
 
 def _same_type_kind(a: Type, b: Type) -> bool:
@@ -946,6 +936,7 @@ class MethodCallExpressionLoweringMixin:
                 name=self._fresh("object.new"),
             )
             self._emit_post_call_err_check(self._expr_span_or_none(expr))
+            self._note_owned_object_value(result)
             return result
         if (
             attr.name == "__new__"
@@ -1231,9 +1222,6 @@ class MethodCallExpressionLoweringMixin:
         native_json_call = self._emit_native_json_call(expr)
         if native_json_call is not None:
             return native_json_call
-        native_re_call = self._emit_native_re_call(expr)
-        if native_re_call is not None:
-            return native_re_call
         native_gc_callbacks_method = self._emit_native_gc_callbacks_method(expr)
         if native_gc_callbacks_method is not None:
             return native_gc_callbacks_method
@@ -1340,6 +1328,8 @@ class MethodCallExpressionLoweringMixin:
                     result = self._maybe_emit_int_builtin(expr)
                     if result is not None:
                         return result
+                if builtin_module == "builtins" and self._builtin_function_wrapper(attr.name) is not None:
+                    return self._emit_slot_call_object(expr, "builtins." + attr.name + ".call")
                 return self._emit_cpy_method_call_src(
                     self._emit_cpython_module_value(builtin_module),
                     attr.name,
@@ -1404,25 +1394,9 @@ class MethodCallExpressionLoweringMixin:
                 native = self._maybe_emit_str_method_via_dyn(expr)
                 if native is not None:
                     return native
-        native_re_match_receiver = False
-        if isinstance(attr.obj, Call) and attr.name in _RE_MATCH_OBJECT_METHOD_NATIVE:
-            cfunc = attr.obj.func
-            if isinstance(cfunc, Attr) and isinstance(cfunc.obj, Name):
-                root_name = cfunc.obj.ident
-                if (
-                    cfunc.name in ("match", "search", "fullmatch")
-                    and self._native_builtin_module_for_name(root_name) == "re"
-                ):
-                    native_re_match_receiver = True
-                elif (
-                    cfunc.name in ("match", "search")
-                    and self._native_re_compile_alias_for_name(root_name) is not None
-                ):
-                    native_re_match_receiver = True
         if (
             isinstance(attr.obj, (BinOp, Subscript, Call))
             and self._expr_looks_cpython(attr.obj)
-            and not native_re_match_receiver
         ):
             # A method call on a BINARY-OP, SUBSCRIPT, or (deep-chain) CALL result
             # that is itself a CPython value (e.g. ``(a + b).sum()``,
@@ -1619,6 +1593,7 @@ class MethodCallExpressionLoweringMixin:
                         name=self._fresh("super.object.new"),
                     )
                     self._emit_post_call_err_check(self._expr_span_or_none(expr))
+                    self._note_owned_object_value(result)
                     return result
             if from_class is not None and attr.name == "__init__":
                 declared_bases = self.class_lowering._class_declared_base_names(from_class)
@@ -2542,7 +2517,8 @@ class MethodCallExpressionLoweringMixin:
         User classes, ``object``, ``str``, ``tuple``, ``list``, ``set`` and
         the builtin exceptions are MRO entries (list and set answer from their
         native namespaces); another builtin base is not, so a super() lookup
-        would skip its namespace.
+        would skip its namespace. A base that only the class statement's
+        execution knows is an entry too: the statement built the MRO from it.
         """
         if info is None:
             return False
@@ -2554,7 +2530,12 @@ class MethodCallExpressionLoweringMixin:
                 continue
             seen.add(current.name)
             names = self.class_lowering._class_declared_base_names(current)
-            if not names and getattr(current, "bases_ast", ()):
+            if current.dynamic_layout:
+                names = []
+                for index, base in enumerate(current.bases_ast):
+                    if not current.runtime_bases[index]:
+                        names.append(getattr(base, "ident", ""))
+            elif not names and getattr(current, "bases_ast", ()):
                 return False
             for name in names:
                 name = self._resolve_class_alias(name)
@@ -2653,6 +2634,19 @@ class MethodCallExpressionLoweringMixin:
             return not (isinstance(receiver, Name) and receiver.ident == receiver_name)
         return False
 
+    def _emit_super_object(self, expr):
+        """``super(...)`` kept as a value, such as ``parent = super(T, self)``."""
+        sources = expr.args
+        if not sources:
+            receiver_param = self._super_receiver_param(self.current_class)
+            if receiver_param is None or self.current_class is None:
+                message = "super(): no arguments" if receiver_param is None else "super(): __class__ cell not found"
+                self._emit_builtin_exception_and_branch("RuntimeError", message, expr.span)
+                return self._emit_none_literal()
+            sources = (self.class_lowering.defining_class_expr(expr.span),
+                       Name(span=expr.span, ty=DynType(name="dyn"), ident=receiver_param.name))
+        return self._emit_owned_operand_runtime_call(expr, "py_super_new", 2, operand_exprs=sources)
+
     def _emit_super_bound_attribute(self, super_args, attr_name, from_class, span):
         """``super(...).name``: CPython's super lookup and binding, a NEW ref.
 
@@ -2660,11 +2654,10 @@ class MethodCallExpressionLoweringMixin:
         for a zero-argument ``super()`` without a positional parameter. The
         name is mangled in the lexical class, as CPython compiles it.
         """
-        owned_from = False
         if len(super_args) == 2:
-            from_val = self._emit_expr(super_args[0])
-            owned_from = self._owned_release_needed(from_val, super_args[0])
-            recv_val = self._emit_expr(super_args[1])
+            from_val = self._emit_as_object(super_args[0])
+            recv_val = self._emit_as_object(super_args[1])
+            operands = ((from_val, super_args[0]), (recv_val, super_args[1]))
         else:
             receiver_param = self._super_receiver_param(from_class)
             if receiver_param is None:
@@ -2677,18 +2670,17 @@ class MethodCallExpressionLoweringMixin:
                 )
             recv_val = self._emit_name(Name(span=span, ty=DynType(name="dyn"), ident=receiver_param.name))
             from_val, owned_from = self.class_lowering.emit_defining_class(from_class, span)
+            if owned_from:
+                self._note_owned_object_value(from_val)
+            operands = ((from_val, None),)
         runtime_name = attr_name
         if self.current_class is not None:
             runtime_name = self.class_lowering.mangle_private_attr_name(self.current_class, attr_name)
-        bound = self.builder.call(
-            self.runtime["py_super_getattr"],
-            [ir.Constant(_CSTR, None), from_val, recv_val, self._attr_name_ptr(runtime_name)],
-            name=self._fresh("super.attr." + attr_name),
+        return self._call_releasing_operands(
+            "py_super_getattr",
+            (ir.Constant(_CSTR, None), from_val, recv_val, self._attr_name_ptr(runtime_name)),
+            operands, span, name="super.attr." + attr_name,
         )
-        if owned_from:
-            self._gc_release(from_val, self._release_context_label("super.from"))
-        self._emit_post_call_err_check(span)
-        return bound
 
     def _emit_super_attribute_value(self, expr):
         """``super(...).name`` read as a value: the bound attribute."""
@@ -2833,7 +2825,10 @@ class MethodCallExpressionLoweringMixin:
 
     def _class_has_runtime_new_base(self, info):
         """Whether ``info`` derives from builtin tuple, int or float, whose
-        type objects carry a native ``__new__`` the run-time MRO finds."""
+        type objects carry a native ``__new__`` the run-time MRO finds, or
+        from bases that only its class statement's execution knows."""
+        if info.dynamic_layout:
+            return True
         from pcc.frontends.python.pipeline_exports import _codegen_annotation_module_bindings
 
         # Method bodies can be emitted before runtime import statements have

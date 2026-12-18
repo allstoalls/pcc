@@ -13,6 +13,10 @@ def pending_node(node):
 
 def reject_pending(context, coord, *expressions):
     for expression in expressions:
+        if getattr(expression, 'bound_member', None) is not None:
+            # [expr.mptr.oper]/6: `object.*pointer` can only be called.
+            raise CppDiagnostic('cpp.member-function-use', 'a bound member function can only be called',
+                                coord if coord is not None else getattr(expression.node, 'coord', None))
         if expression is not None and pending_node(expression.node):
             raise CppDiagnostic('cpp.unsupported.class-result-context',
                                 'unmaterialized class result has no owner for ' + context,

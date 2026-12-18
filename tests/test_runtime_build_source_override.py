@@ -73,6 +73,27 @@ def test_runtime_override_hashes_selected_tuple_and_current_compiler(runtime_sou
     assert cache._pcc_runtime_source_key(sources.pcc_bin, runtime_source=sources.external) != tuple_changed
 
 
+def test_source_keys_follow_the_sources_of_a_checkout_in_a_dot_directory(runtime_sources, tmp_path, monkeypatch):
+    repo = tmp_path / ".claude" / "worktrees" / "task"
+    shutil.copytree(runtime_sources.repo, repo)
+    monkeypatch.setattr(cache, "_REPO_ROOT", repo)
+    monkeypatch.setattr(cache, "_RUNTIME_DIR", repo / "pcc" / "runtime")
+    keys = (
+        lambda: cache._pcc_runtime_source_key(runtime_sources.pcc_bin),
+        cache.self_host_source_key.__wrapped__,
+    )
+    original = [key() for key in keys]
+    assert original[0] == cache._pcc_runtime_source_key(
+        runtime_sources.pcc_bin, runtime_source=runtime_sources.external)
+    (repo / "pcc" / "runtime" / "py" / "py_tuple.py").write_text("changed\n")
+    changed = [key() for key in keys]
+    assert changed[0] != original[0] and changed[1] != original[1]
+    hidden = repo / "pcc" / "runtime" / ".scratch" / "note.py"
+    hidden.parent.mkdir()
+    hidden.write_text("not a source\n")
+    assert [key() for key in keys] == changed
+
+
 @pytest.mark.parametrize("threaded", (False, True))
 def test_runtime_override_copies_readonly_source_into_writable_verified_staging(
     runtime_sources, monkeypatch, threaded,

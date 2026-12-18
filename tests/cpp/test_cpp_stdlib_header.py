@@ -67,10 +67,7 @@ def test_stdlib_selects_full_width_overload_without_narrowing_to_c_int(monkeypat
 
 
 @pytest.mark.parametrize('tail,code', [
-    ('int main(){::abort();return 0;}', 'cpp.unsupported.exceptions'),
-    ('int main(){::div(17L,2L);return 0;}', 'cpp.unsupported.class-value-abi'),
     ('int main(){::strtold(nullptr,nullptr);return 0;}', 'cpp.unsupported.extended-float'),
-    ('void cleanup(){} int main(){::atexit(cleanup);return 0;}', 'cpp.unsupported.syntax'),
     ('int main(){return RAND_MAX;}', 'cpp.incomplete-class'),
     ('int main(){return MB_CUR_MAX;}', 'cpp.incomplete-class'),
 ])

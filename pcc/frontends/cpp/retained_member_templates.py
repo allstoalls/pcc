@@ -1,0 +1,90 @@
+"""Member function templates whose bodies are bound for each specialization.
+
+N4659 [temp.mem], [temp.inst]/2, [temp.param]. member_templates.py binds a
+member template's body once, to typed Patterns. This lane keeps the tokens of
+an in-class definition, as retained_templates.py does for a free function. It
+owns the member templates with a parameter of enumeration type and those of a
+class template specialization, whose own parameters are already declared as
+its arguments. Declarations, overloads and calls stay with the other modules.
+
+The body is bound in the scope of the complete class, with the template
+parameters declared between the class and the function parameters. One that no
+call instantiates is not checked ([temp.res]/8). Definitions outside the class
+are not implemented here.
+"""
+from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
+
+
+def owns(definition, parameters):
+    """Whether an in-class definition of this member template is of this lane."""
+    from pcc.frontends.cpp.retained_templates import enumeration_parameter
+    return (getattr(definition.dtype, "instantiation", None) is not None
+            or any(map(enumeration_parameter, parameters)))
+
+
+def retain(parser, definition, symbol, parameter_symbols):
+    from pcc.frontends.cpp.inline_constructors import collect_body
+    if symbol.defined:
+        raise CppDiagnostic("cpp.redefinition", "member template already defined", symbol.coord)
+    symbol.defined = True
+    instantiation = getattr(definition.dtype, "instantiation", None)
+    symbol.definition_serial = (declaration_serial() if instantiation is None
+                                else instantiation.pattern.definition_serial)
+    symbol.parameter_symbols, symbol.class_definition = parameter_symbols, definition
+    symbol.retained_body = collect_body(parser)
+
+
+def instantiate_body(parser, instance, request_coord):
+    from pcc.frontends.cpp.class_template_members import has_tu_local_type
+    from pcc.frontends.cpp.member_template_instances import concrete_type
+    from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    origin, arguments = instance.template_origin, instance.template_arguments
+    if not instance.internal_linkage and has_tu_local_type(
+            arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
+            + (instance.dtype,) + instance.parameters):
+        raise CppDiagnostic("cpp.unsupported.class-linkage",
+                            "template arguments with internal or no linkage are not implemented", request_coord)
+    scope = parameter_scope(origin.class_definition.scope, origin.template_parameters, arguments)
+    body_scope = Scope(scope)
+    body_scope.forbidden_redeclarations = frozenset(scope.names)
+    saved = enter(parser, origin.retained_body, body_scope, scope, origin.definition_serial)
+    try:
+        parameters, declarations, this = [], [], None
+        if not instance.method_static:
+            this = Symbol("this", "value", origin.coord, c_name=parser._local_projection_name("this"),
+                          dtype=object_pointer_type(instance))
+            declarations.append(parser._decl(this.c_name, this.dtype, this.coord))
+        for index, (source, dtype) in enumerate(zip(origin.parameter_symbols, instance.parameters)):
+            coord = origin.coord if source is None else source.coord
+            if source is not None:  # A top-level const is not in the signature.
+                dtype = concrete_type(parser, source.dtype, arguments)
+            if dtype == "void":
+                raise CppDiagnostic("cpp.invalid-parameter", "substitution formed a void parameter", coord)
+            if source is None:
+                parameters.append(None)
+                declarations.append(parser._decl("__pcc_cpp_unnamed_" + str(index), dtype, coord))
+                continue
+            symbol = body_scope.declare(Symbol(source.name, "value", coord, dtype=dtype,
+                                               c_name=parser._local_projection_name(source.name)))
+            parameters.append(symbol)
+            declarations.append(parser._decl(symbol.c_name, dtype, coord))
+        declaration = parser._decl(instance.c_name, instance.dtype, origin.coord)
+        declaration.type = c_ast.FuncDecl(c_ast.ParamList(declarations, origin.coord), declaration.type, origin.coord)
+        instance.explicit_inline = True
+        if instance.internal_linkage:
+            declaration.storage = ["static"]
+        else:
+            instance.definition_linkage = declaration.definition_linkage = "external_odr"
+        function = parser._bind_function_body(instance, instance.dtype, body_scope, parameters, declaration,
+                                              this, origin.class_definition, origin.coord)
+        if parser._peek().kind != "EOF":
+            raise CppDiagnostic("cpp.unsupported.syntax", "unexpected member template body tail", parser._peek().coord)
+        return function
+    except CppDiagnostic as error:
+        raise CppDiagnostic(error.code, error.message + " (while instantiating " + instance.c_name
+                            + " requested at " + str(request_coord) + ")", error.coord)
+    finally:
+        leave(parser, saved)

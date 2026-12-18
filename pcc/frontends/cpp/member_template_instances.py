@@ -7,25 +7,29 @@ only the final C projection prepends the real this pointer.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.types import ReferenceType, _mangle_type
+from pcc.frontends.cpp.types import ReferenceType, _mangle_type, _substitution
 
 
-def mangle_member_instance(origin, arguments):
+def mangle_member_instance(origin, arguments, substitutions=None):
     """Itanium nested-name: cv owner + template-id + original return/parameters."""
     from pcc.frontends.cpp.template_abi import mangle_function_arguments, mangle_template_type
     owner = origin.class_owner
     if not origin.name.isidentifier():
         raise CppDiagnostic('cpp.unsupported.member-templates',
                             'operator member templates require their own ABI names', origin.coord)
-    if getattr(owner, 'template_origin', None) is not None:
+    if getattr(owner, 'template_origin', None) is not None and getattr(owner, 'instantiation', None) is None:
         raise CppDiagnostic('cpp.unsupported.member-templates',
                             'member templates of class templates require two template levels', origin.coord)
-    substitutions = []
-    prefix = _mangle_type(owner, substitutions)
-    if prefix.startswith('N') and prefix.endswith('E'):
-        prefix = prefix[1:-1]
-    name = str(len(origin.name)) + origin.name
-    substitutions.append(('member-function-template-prefix', origin))
+    substitutions = [] if substitutions is None else substitutions
+    key = ('member-function-template-prefix', origin)
+    if key in substitutions:
+        prefix, name = _substitution(substitutions.index(key)), ''
+    else:
+        prefix = _mangle_type(owner, substitutions)
+        if prefix.startswith('N') and prefix.endswith('E'):
+            prefix = prefix[1:-1]
+        name = str(len(origin.name)) + origin.name
+        substitutions.append(key)
     args = mangle_function_arguments(origin.template_parameters, arguments, substitutions)
     result = '_ZN' + ('K' if origin.method_const else '') + prefix + name + 'I' + args + 'EE'
     result += mangle_template_type(origin.dtype, substitutions)
@@ -84,6 +88,9 @@ def instantiate_body(parser, instance, request_coord):
     from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
     from pcc.frontends.cpp.members import object_pointer_type
     origin = instance.template_origin
+    if origin.retained_body is not None:
+        from pcc.frontends.cpp.retained_member_templates import instantiate_body as instantiate_retained
+        return instantiate_retained(parser, instance, request_coord)
     if origin.pattern is None:
         raise CppDiagnostic('cpp.template-definition', 'selected member template has no available definition', request_coord)
     fields = ('return_type', 'instantiating_template', 'template_function', 'member_function',

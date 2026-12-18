@@ -111,7 +111,7 @@ def test_module_name_and_root_are_derived_from_package_files(tmp_path):
     ]
 
 
-def test_module_source_resolution_prefers_module_then_package(tmp_path):
+def test_module_source_resolution_finds_modules_and_packages(tmp_path):
     module = tmp_path / "plain.py"
     module.write_text("", encoding="utf-8")
     package = tmp_path / "nested"
@@ -122,6 +122,32 @@ def test_module_source_resolution_prefers_module_then_package(tmp_path):
     assert pipeline_paths.resolve_module_src(str(tmp_path), "plain") == str(module)
     assert pipeline_paths.resolve_module_src(str(tmp_path), "nested") == str(init)
     assert pipeline_paths.resolve_module_src(str(tmp_path), "missing") is None
+
+
+def test_package_directory_wins_over_a_module_of_the_same_name(tmp_path):
+    """CPython's path finder looks for the package before ``name.py``."""
+    (tmp_path / "both.py").write_text("", encoding="utf-8")
+    package = tmp_path / "both"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+
+    assert pipeline_paths.resolve_module_src(str(tmp_path), "both") == str(
+        package / "__init__.py"
+    )
+
+
+def test_entry_script_beside_a_package_of_its_name_is_main(tmp_path):
+    """``import t`` inside ``t.py`` finds the package ``t``, so the script is
+    ``__main__``; a script that imports to itself keeps its own name."""
+    script = tmp_path / "t.py"
+    script.write_text("", encoding="utf-8")
+    alone = tmp_path / "alone.py"
+    alone.write_text("", encoding="utf-8")
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / "__init__.py").write_text("", encoding="utf-8")
+
+    assert pipeline_paths.entry_module_name_from_src(str(script)) == "__main__"
+    assert pipeline_paths.entry_module_name_from_src(str(alone)) == "alone"
 
 
 def test_pipeline_facade_reexports_module_path_helpers():

@@ -109,16 +109,29 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    and [acceptance roadmap](multilanguage-roadmap.md).
 5. **NumPy and the value model.** On Linux, drive the pinned NumPy build through
    its stock Meson/Cython generated headers, owned C/C++ and extension import.
-   Host PCC produced an object for unchanged `alloc.c`. Native Stage1 rejected
-   a regex replacement used to read the generated header's `#line` filename.
-   Recheck the [directive fix](https://github.com/ikshengmin/pcc/issues/25)
-   with the same run's Linux Stage1 and verify `PyDataMem_NEW` and
-   `PyDataMem_FREE` in the resulting ELF object. With stock Linux headers,
-   host PCC [compiling `halffloat.cpp`](https://github.com/ikshengmin/pcc/issues/26)
-   accepts the external root-slot array and stops at the pointer member
-   `struct _typeobject *ob_type` in PCC's `Python.h:50`.
-   On Darwin ARM64, host PCC now selects NumPy's target layout. The default
-   NEON build needs `arm_neon.h`, and C++ `sys/types.h` still requires Linux LP64.
+   Native Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974)
+   on Linux x86-64 at `5c2884209`. Host PCC [compiling `halffloat.cpp`](https://github.com/ikshengmin/pcc/issues/26)
+   there stops at the x87 `long double` in `npy_common.h:387`. On macOS ARM64
+   host PCC compiles 112 of the 113 scalar `_core` C and 17 of the 24 C++ sources
+   ([census](../scripts/numpy_compile_census.py), `f2e0317c4`). The target is
+   NumPy compiled and linked by `pcc1` that passes NumPy's own tests, without
+   another compiler, linker or Python. With pcc's linker and runtime the `_core` objects lack
+   [102 symbols](developer-reference.md#numpy-and-other-packages), 84 of them from
+   the eight sources that do not compile: one needs inline assembly and the
+   [C++ ones](cpp-frontend.md#numpy-sources-that-do-not-compile) need Highway or
+   exceptions. NumPy's seven build-time Python scripts, compiled by host PCC,
+   write CPython's files byte for byte
+   ([test](../tests/python/test_native_numpy_code_generators.py)); `re`,
+   `argparse` and `tokenize` there are CPython's own modules. The
+   maintainer chose no pre-generated Cython C: `pcc1` is to run Cython itself,
+   then Meson. Next: repeat the census and the generators with a Stage1 `pcc1`
+   of this source, let `pcc1` write extension libraries, compile the eight
+   sources, make `PyErr_WarnEx` and `PyMutex_Lock` do their work, then run
+   Cython under `pcc1` on the Cython modules. A reference run in CPython
+   3.11.14 checks the object code only.
+   `Py_UNICODE_IS*` agree with CPython for every code point; the runtime's own
+   `str.isalpha()` and its relatives still know ASCII only.
+   On Linux, float and long double complex functions have no owned provider.
    Keep explicit value layouts and arbitrary-precision Python semantics.
    [NumPy import](https://github.com/allstoalls/pcc/issues/155) ·
    [value payload ownership](https://github.com/allstoalls/pcc/issues/182)

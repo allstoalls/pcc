@@ -20,6 +20,9 @@ template<class T> struct is_same<T, T> : integral_constant<bool, true> {};
 template<bool B, class T, class F> struct conditional { using type = T; };
 template<class T, class F> struct conditional<false, T, F> { using type = F; };
 
+template<class Base, class Derived>
+struct is_base_of : integral_constant<bool, __is_base_of(Base, Derived)> {};
+
 template<class T> struct is_integral : integral_constant<bool, false> {};
 #define _PCC_INTEGRAL(T) \
     template<> struct is_integral<T> : integral_constant<bool, true> {}; \
@@ -55,9 +58,58 @@ template<> struct is_unsigned<const char> : integral_constant<bool, (static_cast
 template<> struct is_unsigned<wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) > 0)> {};
 template<> struct is_unsigned<const wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) > 0)> {};
 
+template<class T> struct is_floating_point : integral_constant<bool, false> {};
+template<class T> struct is_signed : integral_constant<bool, false> {};
+#define _PCC_SIGNED(T) \
+    template<> struct is_signed<T> : integral_constant<bool, true> {}; \
+    template<> struct is_signed<const T> : integral_constant<bool, true> {};
+#define _PCC_FLOATING(T) \
+    template<> struct is_floating_point<T> : integral_constant<bool, true> {}; \
+    template<> struct is_floating_point<const T> : integral_constant<bool, true> {}; \
+    _PCC_SIGNED(T)
+_PCC_SIGNED(signed char)
+_PCC_SIGNED(short)
+_PCC_SIGNED(int)
+_PCC_SIGNED(long)
+_PCC_SIGNED(long long)
+_PCC_FLOATING(float)
+_PCC_FLOATING(double)
+_PCC_FLOATING(long double)
+#undef _PCC_FLOATING
+#undef _PCC_SIGNED
+template<> struct is_signed<char> : integral_constant<bool, (static_cast<char>(-1) < 0)> {};
+template<> struct is_signed<const char> : integral_constant<bool, (static_cast<char>(-1) < 0)> {};
+template<> struct is_signed<wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) < 0)> {};
+template<> struct is_signed<const wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) < 0)> {};
+
+// [meta.trans.sign]: bool, floating, enumeration and wide character
+// arguments have no specialization here, so using one is an error.
+template<class T> struct make_signed;
+template<class T> struct make_unsigned;
+#define _PCC_SIGN_PAIR(T, S, U) \
+    template<> struct make_signed<T> { using type = S; }; \
+    template<> struct make_signed<const T> { using type = const S; }; \
+    template<> struct make_unsigned<T> { using type = U; }; \
+    template<> struct make_unsigned<const T> { using type = const U; };
+_PCC_SIGN_PAIR(char, signed char, unsigned char)
+_PCC_SIGN_PAIR(signed char, signed char, unsigned char)
+_PCC_SIGN_PAIR(unsigned char, signed char, unsigned char)
+_PCC_SIGN_PAIR(short, short, unsigned short)
+_PCC_SIGN_PAIR(unsigned short, short, unsigned short)
+_PCC_SIGN_PAIR(int, int, unsigned int)
+_PCC_SIGN_PAIR(unsigned int, int, unsigned int)
+_PCC_SIGN_PAIR(long, long, unsigned long)
+_PCC_SIGN_PAIR(unsigned long, long, unsigned long)
+_PCC_SIGN_PAIR(long long, long long, unsigned long long)
+_PCC_SIGN_PAIR(unsigned long long, long long, unsigned long long)
+#undef _PCC_SIGN_PAIR
+
 template<class T, class U> inline constexpr bool is_same_v = is_same<T, U>::value;
+template<class Base, class Derived> inline constexpr bool is_base_of_v = is_base_of<Base, Derived>::value;
 template<class T> inline constexpr bool is_integral_v = is_integral<T>::value;
 template<class T> inline constexpr bool is_unsigned_v = is_unsigned<T>::value;
+template<class T> inline constexpr bool is_signed_v = is_signed<T>::value;
+template<class T> inline constexpr bool is_floating_point_v = is_floating_point<T>::value;
 template<class T> inline constexpr bool is_trivially_copyable_v = __is_trivially_copyable(T);
 }
 #endif

@@ -154,12 +154,11 @@ DEFERRED = (
     ('nontrivial-member-destruction', 'struct M{M(){}~M(){}};struct O{M m;O():m(){}};', 'cpp.unsupported.destructor-subobjects'),
     ('transitive-member-destruction', 'struct Leaf{~Leaf(){}};struct M{Leaf leaf;};'
      'struct O{M m;O(){}};', 'cpp.unsupported.destructor-subobjects'),
-    ('implicit-member-value-initialization', 'struct M{int value;};struct O{M m;O():m(){}};', 'cpp.unsupported.constructor-subobjects'),
-    ('implicit-member-default-initialization', 'struct M{int value;};struct O{M m;O(){m.value=42;}};', 'cpp.unsupported.constructor-subobjects'),
-    ('implicit-enclosing-constructor', 'struct M{M(){}};struct O{M m;};int f(){O o;return 0;}', 'cpp.unsupported.constructor-subobjects'),
+    ('implicit-member-value-initialization', 'struct M{int value=1;};struct O{M m;O():m(){}};', 'cpp.unsupported.constructor-subobjects'),
+    ('implicit-member-default-initialization', 'struct M{int value=1;};struct O{M m;O(){m.value=42;}};', 'cpp.unsupported.constructor-subobjects'),
     ('scalar-dmi-with-class-member', 'struct M{M(){}};struct O{M m;int n=42;O():m(){}};', 'cpp.unsupported.default-member-initializer-path'),
     ('braced-class-member-initializer', 'struct M{M(int){}};struct O{M m;O():m{42}{}};', 'cpp.unsupported.constructor-list-initialization'),
-    ('class-member-array', 'struct M{M(){}};struct O{M m[2];O(){}};', 'cpp.unsupported.class-array-lifetime'),
+    ('class-member-array', 'struct M{M(){}};struct O{M m[2];O(){}};', 'cpp.unsupported.class-array-members'),
     ('class-member-template-pattern', 'struct M{M(int){}};template<class T>struct O{M m;O(T n):m(n){}};', 'cpp.unsupported.class-templates'),
     ('implicit-member-copy-not-invented', 'struct M{M(int){}};struct O{M m;O(const O&other):m(other.m){}};', 'cpp.unsupported.class-initialization'),
 )

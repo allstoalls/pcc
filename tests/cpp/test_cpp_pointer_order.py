@@ -109,16 +109,15 @@ def test_ordering_does_not_change_equality_null_pointer_conversions():
     CppParser().parse('bool f(int*p){return p==nullptr||p==0||nullptr==p||0==p;}')
 
 
-def test_function_pointer_ordering_retains_value_capability_gate():
+def test_function_pointer_ordering_is_a_bool_comparison():
     parser = CppParser()
     parser.parse('')
     coord = Coord('function-order.cpp', 1, 1)
     dtype = PointerType(FunctionType('int', ()))
     left = Expression(c_ast.ID('p', coord), dtype)
     right = Expression(c_ast.ID('q', coord), dtype)
-    with pytest.raises(CppDiagnostic) as error:
-        parser._binary_expression('<', left, right, coord)
-    assert error.value.code == 'cpp.unsupported.function-pointers'
+    # N4659 [expr.rel]/3 has no object-pointer restriction; the order is unspecified.
+    assert parser._binary_expression('<', left, right, coord).dtype == 'bool'
 
 
 def test_dependent_pointer_order_is_bool_pattern_until_substitution():

@@ -9,7 +9,9 @@
 
 This remains intentionally narrow. It performs only single-basic-block rewrites
 on simple textual LLVM IR patterns, and clears memory facts across labels,
-branches, returns, invokes, unreachable, and calls.
+branches, returns, invokes, unreachable, and calls. A memory instruction that
+it does not model, such as a volatile, atomic, aggregate or global access,
+clears the facts that the instruction could change or observe.
 """
 
 from __future__ import annotations
@@ -44,6 +46,8 @@ _STORE_RE = re.compile(
 _LOAD_RE = re.compile(
     r"^\s+(%\S+)\s+=\s+load\s+(\S+),\s+\S+\s+(%\S+)"
 )
+_OPCODE_RE = re.compile(r'^\s*(?:%(?:"(?:[^"\\]|\\.)+"|[-A-Za-z$._0-9]+)\s*=\s*)?([a-z_]+)\b')
+_MEMORY_WRITERS = frozenset(("store", "atomicrmw", "cmpxchg", "fence"))
 _CALL_RE = re.compile(
     r'''
     ^\s+
@@ -568,10 +572,19 @@ class MemoryOptIRPass(IRPass):
                     eliminated += 1
                     continue
 
+                # This load stays. A store of another type to the same address,
+                # such as a member of the aggregate it reads, stays with it.
+                removable_store_positions.pop(ir.addr, None)
                 block_loads[ir.addr] = (ir.ty, ir.var)
                 new_lines.append(line)
                 continue
 
+            opcode = _OPCODE_RE.match(line)
+            if opcode is not None:
+                if opcode.group(1) in _MEMORY_WRITERS or opcode.group(1) == "load" and " atomic " in line:
+                    _clear_memory_facts(block_stores, block_loads, removable_store_positions)
+                elif opcode.group(1) == "load":
+                    removable_store_positions.clear()
             new_lines.append(line)
 
         if forwarded:

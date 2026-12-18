@@ -1,0 +1,60 @@
+/* PCC-owned C++17 mutex and lock_guard ([thread.mutex]).
+ *
+ * A lock that fails, which the standard reports as a system_error exception,
+ * ends the program. The constructor is not constexpr, so a mutex with static
+ * storage duration is diagnosed. adopt_lock, recursive_mutex, the timed
+ * mutexes, unique_lock, scoped_lock, lock, try_lock and call_once are not
+ * provided.
+ */
+#ifndef PCC_OWNED_CPP_MUTEX
+#define PCC_OWNED_CPP_MUTEX
+
+#pragma GCC system_header
+
+#include <__pcc_pthread.h>
+#include <cstdlib>
+
+namespace std {
+
+class mutex {
+ public:
+  typedef pthread_mutex_t *native_handle_type;
+
+  mutex() {
+    __lock.__sig = _PCC_MUTEX_SIGNATURE;
+    for (unsigned __i = 0; __i < sizeof(__lock.__opaque); ++__i)
+      __lock.__opaque[__i] = 0;
+  }
+  ~mutex() { ::pthread_mutex_destroy(&__lock); }
+  mutex(const mutex &) = delete;
+  mutex &operator=(const mutex &) = delete;
+
+  void lock() {
+    if (::pthread_mutex_lock(&__lock))
+      ::abort();
+  }
+  bool try_lock() { return ::pthread_mutex_trylock(&__lock) == 0; }
+  void unlock() { ::pthread_mutex_unlock(&__lock); }
+  native_handle_type native_handle() { return &__lock; }
+
+ private:
+  pthread_mutex_t __lock;
+};
+
+template<class _Mutex>
+class lock_guard {
+ public:
+  typedef _Mutex mutex_type;
+
+  explicit lock_guard(mutex_type &__m) : __held(&__m) { __held->lock(); }
+  ~lock_guard() { __held->unlock(); }
+  lock_guard(const lock_guard &) = delete;
+  lock_guard &operator=(const lock_guard &) = delete;
+
+ private:
+  mutex_type *__held;
+};
+
+}
+
+#endif

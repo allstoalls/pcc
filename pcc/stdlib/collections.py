@@ -6,6 +6,8 @@ dict/list primitives pcc already ships natively.
 """
 from __future__ import annotations
 
+from keyword import iskeyword
+
 
 class OrderedDict(dict):
     """pcc's native dict is already insertion-ordered (phase 2
@@ -223,76 +225,150 @@ class ChainMap:
         return type(self)(*self.maps[1:])
 
 
-class _NamedTupleType:
-    def __init__(self, name: str, fields) -> None:
-        self.__name__ = name
-        self._name = name
-        self._fields = fields
-
-    def __call__(self, *args, **kwargs):
-        return _NamedTupleInstance(self, args, kwargs)
+def _field_getter(index):
+    return property(lambda self: self[index])
 
 
-class _NamedTupleInstance:
-    def __init__(self, owner, args, kwargs) -> None:
-        self._owner = owner
-        vals = list(args)
-        fields = owner._fields
-        i = 0
-        for f in fields:
-            if i < len(vals):
-                i += 1
-                continue
-            if f in kwargs:
-                vals.append(kwargs[f])
-            else:
-                raise TypeError(f"missing field {f!r}")
-            i += 1
-        if len(vals) > len(fields):
-            raise TypeError("too many positional arguments")
-        self._values = tuple(vals)
+def _namedtuple_arguments(typename, fields, defaults, args, kwargs):
+    """The field values that a call of the class gives, in order."""
+    given = len(args)
+    total = len(fields)
+    if given > total:
+        low = total - len(defaults)
+        wanted = str(total + 1) if not defaults else "from " + str(low + 1) + " to " + str(total + 1)
+        raise TypeError(
+            f"{typename}.__new__() takes {wanted} positional argument{'s' if total or defaults else ''}"
+            f" but {given + 1} were given")
+    if given == total and not kwargs:
+        return args
+    values = list(args)
+    missing = []
+    for name in fields[given:]:
+        if name in kwargs:
+            values.append(kwargs.pop(name))
+        elif name in defaults:
+            values.append(defaults[name])
+        else:
+            missing.append(repr(name))
+    for name in kwargs:
+        if name in fields:
+            raise TypeError(f"{typename}.__new__() got multiple values for argument {name!r}")
+        raise TypeError(f"{typename}.__new__() got an unexpected keyword argument {name!r}")
+    if missing:
+        if len(missing) == 1:
+            listed = missing[0]
+        elif len(missing) == 2:
+            listed = missing[0] + " and " + missing[1]
+        else:
+            listed = ", ".join(missing[:-1]) + ", and " + missing[-1]
+        raise TypeError(
+            f"{typename}.__new__() missing {len(missing)} required positional"
+            f" argument{'s' if len(missing) > 1 else ''}: {listed}")
+    return values
 
-    def __len__(self) -> int:
-        return len(self._values)
 
-    def __getitem__(self, index: int):
-        return self._values[index]
+def namedtuple(typename, field_names, *, rename=False, defaults=None, module=None):
+    """Returns a new subclass of tuple with named fields.
 
-    def __iter__(self):
-        return iter(self._values)
+    CPython 3.15's function, except that ``__new__`` binds its arguments here
+    instead of in a lambda made with ``eval``, the field properties have no
+    docstrings, and the module recorded on the class is the ``module``
+    argument or ``"__main__"``.
+    """
+    # Validate the field names.  At the user's option, either generate an error
+    # message or automatically replace the field name with a valid name.
+    if isinstance(field_names, str):
+        field_names = field_names.replace(',', ' ').split()
+    field_names = list(map(str, field_names))
+    typename = str(typename)
 
-    def __getattr__(self, attr):
-        if attr == "_fields":
-            return self._owner._fields
-        fields = self._owner._fields
-        i = 0
-        while i < len(fields):
-            if fields[i] == attr:
-                return self._values[i]
-            i += 1
-        raise AttributeError(attr)
+    if rename:
+        seen = set()
+        for index, name in enumerate(field_names):
+            if (not name.isidentifier()
+                or iskeyword(name)
+                or name.startswith('_')
+                or name in seen):
+                field_names[index] = f'_{index}'
+            seen.add(name)
+
+    for name in [typename] + field_names:
+        if type(name) is not str:
+            raise TypeError('Type names and field names must be strings')
+        if not name.isidentifier():
+            raise ValueError('Type names and field names must be valid '
+                             f'identifiers: {name!r}')
+        if iskeyword(name):
+            raise ValueError('Type names and field names cannot be a '
+                             f'keyword: {name!r}')
+
+    seen = set()
+    for name in field_names:
+        if name.startswith('_') and not rename:
+            raise ValueError('Field names cannot start with an underscore: '
+                             f'{name!r}')
+        if name in seen:
+            raise ValueError(f'Encountered duplicate field name: {name!r}')
+        seen.add(name)
+
+    field_defaults = {}
+    if defaults is not None:
+        defaults = tuple(defaults)
+        if len(defaults) > len(field_names):
+            raise TypeError('Got more default values than field names')
+        field_defaults = dict(reversed(list(zip(reversed(field_names),
+                                                reversed(defaults)))))
+
+    field_names = tuple(field_names)
+    num_fields = len(field_names)
+    arg_list = ', '.join(field_names)
+    if num_fields == 1:
+        arg_list += ','
+    repr_fmt = '(' + ', '.join(f'{name}=%r' for name in field_names) + ')'
+
+    def __new__(_cls, *args, **kwargs):
+        return tuple.__new__(_cls, _namedtuple_arguments(typename, field_names, field_defaults, args, kwargs))
+
+    @classmethod
+    def _make(cls, iterable):
+        result = tuple.__new__(cls, iterable)
+        if len(result) != num_fields:
+            raise TypeError(f'Expected {num_fields} arguments, got {len(result)}')
+        return result
+
+    def _replace(self, /, **kwds):
+        result = self._make(map(kwds.pop, field_names, self))
+        if kwds:
+            raise TypeError(f'Got unexpected field names: {list(kwds)!r}')
+        return result
 
     def __repr__(self):
-        fields = self._owner._fields
-        parts = ", ".join(
-            f"{f}={v!r}" for f, v in zip(fields, self._values)
-        )
-        return f"{self._owner._name}({parts})"
+        'Return a nicely formatted representation string'
+        return self.__class__.__name__ + repr_fmt % tuple(self)
 
     def _asdict(self):
-        fields = self._owner._fields
-        return {f: v for f, v in zip(fields, self._values)}
+        'Return a new dict which maps field names to their values.'
+        return dict(zip(self._fields, self))
 
+    def __getnewargs__(self):
+        'Return self as a plain tuple.  Used by copy and pickle.'
+        return tuple(self)
 
-def namedtuple(name, field_spec):
-    """Minimal ``namedtuple`` — supports space-or-comma separated
-    field specs; returns a class whose instances are tuples with
-    named attribute access."""
-    if isinstance(field_spec, str):
-        fields = tuple(
-            f.strip() for f in field_spec.replace(",", " ").split() if f.strip()
-        )
-    else:
-        fields = tuple(field_spec)
-
-    return _NamedTupleType(name, fields)
+    class_namespace = {
+        '__doc__': f'{typename}({arg_list})',
+        '__slots__': (),
+        '_fields': field_names,
+        '_field_defaults': field_defaults,
+        '__new__': __new__,
+        '_make': _make,
+        '__replace__': _replace,
+        '_replace': _replace,
+        '__repr__': __repr__,
+        '_asdict': _asdict,
+        '__getnewargs__': __getnewargs__,
+        '__match_args__': field_names,
+        '__module__': '__main__' if module is None else module,
+    }
+    for index, name in enumerate(field_names):
+        class_namespace[name] = _field_getter(index)
+    return type(typename, (tuple,), class_namespace)

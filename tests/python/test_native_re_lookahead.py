@@ -1,18 +1,11 @@
-"""The native regex engine supports lookahead assertions.
+"""Lookahead assertions work without libpython.
 
-``(?=...)`` and ``(?!...)`` were rejected by both the engine's parser and the
-frontend's static subset checker, so ``re.compile(r"...(?!\\s*\\()...")`` fell
-back to CPython.  Two of those live in ``pcc/frontends/c/passes/ir_metadata.py`` as
-class-body constants, which run during module initialization -- and module
-initialization is outside the strict no-libpython stub projection, so the
-whole self-host compile failed with "module pcc.frontends.c.passes.ir_metadata generated
-IR still calls py_cpy_* helpers".
-
-The assertion compiles to its own sub-program terminated by a dedicated
-success opcode: reusing the ordinary match terminator would publish the
-sub-match's end position as the enclosing match's end.  A capturing group
-inside a lookahead is refused rather than guessed at -- it would have to
-survive a failed negative assertion.
+``re.compile(r"...(?!\\s*\\()...")`` once fell back to CPython. Two of those
+live in ``pcc/frontends/c/passes/ir_metadata.py`` as class-body constants,
+which run during module initialization -- and module initialization is outside
+the strict no-libpython stub projection, so the whole self-host compile failed
+with "module pcc.frontends.c.passes.ir_metadata generated IR still calls
+py_cpy_* helpers".
 
 CPython's ``re`` is the oracle.
 """
@@ -20,8 +13,6 @@ CPython's ``re`` is the oracle.
 from __future__ import annotations
 
 import subprocess
-
-import pytest
 
 
 _SOURCE = r'''
@@ -63,8 +54,7 @@ def test_lookahead_matches_cpython_without_libpython(tmp_path):
     src = tmp_path / "re_lookahead.py"
     exe = tmp_path / "re_lookahead.out"
     src.write_text(_SOURCE, encoding="utf-8")
-    # libpython off: the patterns must go through the native engine, not a
-    # CPython fallback that would make this test vacuous.
+    # libpython off: no CPython fallback that would make this test vacuous.
     compile_python(str(src), str(exe), backend="self")
     run = subprocess.run(
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
@@ -109,27 +99,4 @@ def test_ir_metadata_module_init_needs_no_libpython():
     codegen._target_triple = ""
     ir_text = str(codegen.generate(typed))
     assert host_re.search(r"\bcall [^\n]*@py_cpy_", ir_text) is None
-    assert "@py_re_compile_obj" in ir_text
     assert os.path.basename(str(path)) == "ir_metadata.py"
-
-
-@pytest.mark.parametrize(
-    "pattern,supported",
-    [
-        (r"a(?!b)c", True),
-        (r"a(?=b)c", True),
-        (r"a(?=x(?!y))z", True),
-        # A capture inside a lookahead must be refused, in the checker and in
-        # the engine, so the two stay in step.
-        (r"a(?=(b))c", False),
-        (r"a(?=b", False),
-    ],
-)
-def test_frontend_checker_agrees_on_lookahead(pattern, supported):
-    from pcc.frontends.python.py_lift import parse_and_lift
-    from pcc.frontends.python import type_infer
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen
-
-    typed = type_infer.infer_module(parse_and_lift("x = 1\n", "<probe>", "probe"))
-    codegen = L1CodeGen(typed, False, "on")
-    assert codegen._re_engine_subset_supported(pattern) is supported

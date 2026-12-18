@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntLit, IntType, ListExpr, ListType, MemoryViewType, Name, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
+from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListExpr, ListType, MemoryViewType, Name, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
@@ -401,54 +401,54 @@ class SubscriptLoweringMixin:
         rhs_obj = marshal.marshal_to_object(
             self.builder, self.module, self.runtime, rhs, value_ty
         )
+        if isinstance(value_ty, (IntType, FloatType)):
+            self._note_scalar_box(rhs, rhs_obj)
 
         def release_rhs() -> None:
             if release_expr is not None:
                 self._gc_release_if_owned(rhs, release_expr)
 
+        def owned_operands(keys) -> tuple[ir.Value, ...]:
+            # The container takes its own references, so this statement still
+            # holds those of the temporaries it evaluated.
+            owned = self._owned_operands(keys + ((obj, target.obj),))
+            if rhs_obj is not rhs and self._value_is_owned_object(rhs_obj):
+                return owned + (rhs_obj,)
+            if release_expr is not None:
+                return owned + self._owned_operands(((rhs, release_expr),))
+            return owned
+
         if isinstance(idx_expr, Slice):
             if obj not in self._cpy_values:
-                lo_obj = self._emit_slice_bound_object(idx_expr.lo)
-                hi_obj = self._emit_slice_bound_object(idx_expr.hi)
-                step_obj = self._emit_slice_bound_object(idx_expr.step)
                 if isinstance(obj_ty, ListType):
-                    self.builder.call(
-                        self.runtime["py_list_set_slice"],
-                        [obj, lo_obj, hi_obj, step_obj, rhs_obj],
+                    store = "py_list_set_slice"
+                elif isinstance(obj_ty, ByteArrayType):
+                    store = "py_bytearray_set_slice"
+                elif isinstance(obj_ty, (ClassType, DynType)):
+                    store = "py_obj_set_slice"
+                else:
+                    raise NotImplementedError(
+                        f"Layer 1 slice assignment on type "
+                        f"{type(obj_ty).__name__} not supported"
                     )
-                    # A mismatched extended slice, a bound's __index__ or an
-                    # allocation failure reports through the pending-exception
-                    # channel; without this check the store vanished.
-                    self._emit_post_call_err_check(target.span)
-                    release_rhs()
-                    return
-                if isinstance(obj_ty, ByteArrayType):
-                    self.builder.call(
-                        self.runtime["py_bytearray_set_slice"],
-                        [obj, lo_obj, hi_obj, step_obj, rhs_obj],
-                    )
-                    # The store reports a bad replacement type/size through
-                    # the pending-exception channel.
-                    self._emit_post_call_err_check(target.span)
-                    release_rhs()
-                    return
-                if isinstance(obj_ty, (ClassType, DynType)):
-                    self.builder.call(
-                        self.runtime["py_obj_set_slice"],
-                        [obj, lo_obj, hi_obj, step_obj, rhs_obj],
-                    )
-                    # Extension mp_ass_subscript/sq_ass_item failures are
-                    # reported through the pending-exception channel.  Check
-                    # it before continuing so a rejected slice store cannot
-                    # leave a partially initialized numerical container in
-                    # use by later code.
-                    self._emit_post_call_err_check(target.span)
-                    release_rhs()
-                    return
-                raise NotImplementedError(
-                    f"Layer 1 slice assignment on type "
-                    f"{type(obj_ty).__name__} not supported"
+                bounds = [
+                    (self._emit_slice_bound_object(bound), bound)
+                    for bound in (idx_expr.lo, idx_expr.hi, idx_expr.step)
+                ]
+                self.builder.call(
+                    self.runtime[store],
+                    [obj, bounds[0][0], bounds[1][0], bounds[2][0], rhs_obj],
                 )
+                # A mismatched extended slice, a bound's __index__, a rejected
+                # replacement or an extension's mp_ass_subscript failure
+                # reports through the pending-exception channel; without this
+                # check the store vanished.
+                owned = owned_operands(tuple([
+                    (value, bound) for value, bound in bounds if bound is not None
+                ]))
+                self._emit_post_call_err_check(target.span, release_on_error=owned)
+                self._release_operands(owned)
+                return
 
             def _as_cpy_obj(obj_v: ir.Value) -> ir.Value:
                 if obj_v in self._cpy_values:
@@ -525,77 +525,40 @@ class SubscriptLoweringMixin:
             release_rhs()
             return
         weak_dict_kind = self._weak_dict_kind_for_expr(target.obj)
-        if weak_dict_kind == "value":
-            key_obj = self._emit_as_object(idx_expr)
-            self.builder.call(
-                self.runtime["py_weak_value_dict_set"],
-                [obj, key_obj, rhs_obj],
-                name=self._fresh("weak.value.dict.set"),
-            )
-            # the internal py_weakref_new can raise (TypeError on
-            # valueclass payloads); without this check the pending
-            # exception skips enclosing try/except blocks
-            self._emit_post_call_err_check(target.span)
-            release_rhs()
-            return
-        if weak_dict_kind == "key":
-            key_obj = self._emit_as_object(idx_expr)
-            self.builder.call(
-                self.runtime["py_weak_key_dict_set"],
-                [obj, key_obj, rhs_obj],
-                name=self._fresh("weak.key.dict.set"),
-            )
-            # see weak-value note above
-            self._emit_post_call_err_check(target.span)
-            release_rhs()
-            return
-        if isinstance(obj_ty, ListType) and isinstance(idx_expr.ty, (IntType, BoolType)):
-            idx_i64 = self._emit_index_expr_as_i64(idx_expr)
+        if isinstance(obj_ty, ListType) and weak_dict_kind is None and isinstance(
+            idx_expr.ty, (IntType, BoolType)
+        ):
             # User-visible store contract: out-of-range raises catchable
             # IndexError (py_list_set stays the internal non-raising setter).
-            self.builder.call(
-                self.runtime["py_list_setitem"], [obj, idx_i64, rhs_obj]
-            )
-            self._emit_post_call_err_check(target.span)
-            release_rhs()
-            return
-        if isinstance(obj_ty, DictType):
-            key_obj = self._emit_subscript_key_object(idx_expr)
-            self.builder.call(self.runtime["py_dict_set"], [obj, key_obj, rhs_obj])
-            # ``py_dict_set`` has a void ABI and reports rejected keys through
-            # the pending-exception channel.  Branch before the next source
-            # statement so an unhashable key is catchable instead of leaving
-            # a stale TypeError behind a seemingly successful assignment.
-            self._emit_post_call_err_check(target.span)
-            # The dict retained the key; a key temporary (``d[keys[i]] = v``)
-            # is a NEW reference this site must consume.
-            self._gc_release_if_owned(key_obj, idx_expr)
-            release_rhs()
-            return
-        # A tuple-typed target still needs Python's runtime assignment error,
-        # including catch/finally and prior RHS/receiver/key evaluation. The
-        # native protocol dispatches on the actual object, not a static hint.
-        # The unknown receiver may be a mapping: preserve its Python key
-        # just as the dynamic load path does, including computed wide ints.
-        key_obj = self._emit_subscript_key_object(idx_expr)
-        release_key = self._owned_release_needed(key_obj, idx_expr)
-        release_receiver = self._owned_release_needed(obj, target.obj)
-        release_value = (
-            release_expr is not None
-            and self._owned_release_needed(rhs, release_expr)
-        )
-        release_on_error = tuple(
-            value
-            for value, needed in (
-                (key_obj, release_key), (obj, release_receiver), (rhs, release_value)
-            )
-            if needed
-        )
-        self.builder.call(self.runtime["py_obj_assign_subscript"], [obj, key_obj, rhs_obj])
-        self._emit_post_call_err_check(target.span, release_on_error=release_on_error)
-        self._gc_release_if_owned(key_obj, idx_expr)
-        self._gc_release_if_owned(obj, target.obj)
-        release_rhs()
+            key = self._emit_index_expr_as_i64(idx_expr)
+            store = "py_list_setitem"
+            owned = owned_operands(())
+        else:
+            if weak_dict_kind in ("value", "key"):
+                # The internal py_weakref_new can raise (TypeError on
+                # valueclass payloads).
+                key = self._emit_as_object(idx_expr)
+                store = "py_weak_" + weak_dict_kind + "_dict_set"
+            else:
+                # A tuple-typed target still needs Python's runtime assignment
+                # error, including catch/finally and prior RHS/receiver/key
+                # evaluation. The native protocol dispatches on the actual
+                # object, not a static hint. The unknown receiver may be a
+                # mapping: preserve its Python key just as the dynamic load
+                # path does, including computed wide ints.
+                key = self._emit_subscript_key_object(idx_expr)
+                store = (
+                    "py_dict_set" if isinstance(obj_ty, DictType)
+                    else "py_obj_assign_subscript"
+                )
+            owned = owned_operands(((key, idx_expr),))
+        self.builder.call(self.runtime[store], [obj, key, rhs_obj])
+        # Each store reports a rejected key, index or value through the
+        # pending-exception channel. Branch before the next source statement
+        # so the error is catchable instead of leaving a stale TypeError
+        # behind a seemingly successful assignment.
+        self._emit_post_call_err_check(target.span, release_on_error=owned)
+        self._release_operands(owned)
 
     def _emit_slice_bound_object(self, expr: Optional[Expr]) -> ir.Value:
         """Emit a slice bound as a pcc PyObject*."""

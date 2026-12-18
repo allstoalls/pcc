@@ -55,7 +55,9 @@ def test_cstring_global_and_std_imports_preserve_all_entities(name):
     assert len(direct) == (2 if name in SEARCH else 1)
     assert len(imported) == len(direct)
     assert all(a is b for a, b in zip(direct, imported))
-    assert all(not item.defined and not item.internal_linkage for item in direct)
+    # The mutable overloads are inline definitions over the C function.
+    assert [item.defined for item in direct] == [False] + [True] * (len(direct) - 1)
+    assert all(not item.internal_linkage for item in direct)
     assert direct[0].language_linkage == 'C' and direct[0].c_name == name
 
 
@@ -85,7 +87,7 @@ CALLS = (
 
 
 @pytest.mark.parametrize('name,parameter,call,linkage,pointer_result', CALLS)
-def test_calls_select_real_unresolved_symbols_without_const_erasure(
+def test_calls_select_real_symbols_without_const_erasure(
         name, parameter, call, linkage, pointer_result, monkeypatch):
     parser = parse_header()
     selected = next(item for item in parser.scope.names[name].overloads
@@ -100,8 +102,8 @@ def test_calls_select_real_unresolved_symbols_without_const_erasure(
     obj = emit_owned_object(first[0][1], TARGET)
     assert obj == emit_owned_object(first[0][1], TARGET)
     defined, undefined = _object_symbol_sets(parse_relocatable(obj))
-    assert selected.c_name not in defined
-    assert undefined == frozenset((selected.c_name,))
+    assert (selected.c_name in defined) == (linkage == 'C++')
+    assert undefined == frozenset((name,))
 
 
 @pytest.mark.parametrize('source,code', (
@@ -136,7 +138,7 @@ def test_c_compatibility_header_is_not_silently_used_as_cpp_string_header(header
         assert len(standard[name].overloads) == len(direct)
         assert all(a is b for a, b in zip(direct, standard[name].overloads))
         assert direct[0].language_linkage == 'C' and direct[0].c_name == name
-        assert all(not symbol.defined for symbol in direct)
+        assert [symbol.defined for symbol in direct] == [False] + [True] * (len(direct) - 1)
         if name in SEARCH:
             assert direct[1].language_linkage == 'C++' and direct[1].c_name != name
             base = 'void' if name == 'memchr' else 'char'
@@ -174,8 +176,7 @@ def test_string_h_public_calls_keep_exact_const_and_mutable_linkage(monkeypatch)
     compiled = compile_public(STRING_H_PROGRAM)
     obj = emit_owned_object(compiled[0][1], TARGET)
     assert _object_symbol_sets(parse_relocatable(obj))[1] == frozenset(('strchr', 'memcmp', 'strlen'))
-    # Mutable search has a distinct C++ declaration, not a fabricated C ABI
-    # implementation or a cast removing const. Its provider remains unresolved.
+    # Mutable search is a distinct inline C++ function over the C one.
     source = '#include <string.h>\nchar* probe(char* p){return ::strchr(p,0);}'
     pp = preprocess_cpp(source, target_triple=TARGET)
     parser = CppParser(target_triple=TARGET)
@@ -184,7 +185,8 @@ def test_string_h_public_calls_keep_exact_const_and_mutable_linkage(monkeypatch)
                     if item.language_linkage == 'C++')
     mutable = compile_public(source)
     image = emit_owned_object(mutable[0][1], TARGET)
-    assert _object_symbol_sets(parse_relocatable(image))[1] == frozenset((selected.c_name,))
+    defined, undefined = _object_symbol_sets(parse_relocatable(image))
+    assert selected.c_name in defined and undefined == frozenset(('strchr',))
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple=TARGET).parse(preprocess_cpp(
             ' #include <string.h>\nchar* bad(const char* p){return ::strchr(p,0);}',

@@ -129,12 +129,10 @@ def fold_c_integer_binary(
         if shift < 0 or shift >= width:
             return FOLD_POISON, 0
         if op == "<<":
-            if not is_unsigned and lhs_n < 0:
-                return FOLD_POISON, 0
-            result = lhs_u << shift if is_unsigned else lhs_n << shift
-            if not is_unsigned and not (signed_min <= result <= signed_max):
-                return FOLD_POISON, 0
-            return FOLD_CONSTANT, _result(result, width, is_unsigned)
+            # C leaves a signed shift out of range undefined. GCC documents
+            # two's-complement bits here, Clang folds the same value, and
+            # pcc's runtime lowering is a plain ``shl`` without no-wrap flags.
+            return FOLD_CONSTANT, _result(lhs_u << shift, width, is_unsigned)
         if is_unsigned:
             return FOLD_CONSTANT, lhs_u >> shift
         # pcc's C runtime lowering selects arithmetic shift for signed ints.

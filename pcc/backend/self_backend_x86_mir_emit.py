@@ -574,7 +574,7 @@ class Lowerer:
         # Outgoing ABI registers are now the authoritative machine inputs.
         # Never retire a value into a register containing another argument.
         lines.extend(self.retire(operation.inputs,live_after,outgoing_regs))
-        target=x64._asm_symbol(callee) if callee in x64._MODULE_SYMBOLS.defined_symbols else callee
+        target=x64._asm_symbol(callee)
         lines.append("  call "+target)
         if stack_size:lines.append(f"  add rsp, {stack_size}")
         if name is not None and not ret_ty.is_void:
@@ -952,7 +952,7 @@ def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None)
     try:
         if layout.moved:
             new_plan=build_function_stack_map_plan(
-                func,globals_,target="x86_64-linux",identity_name=x64._asm_symbol(func.name),
+                func,globals_,target="x86_64-linux",identity_name=x64._stack_map_identity(func.name),
                 _globals_index=globals_index,
             )
             if not stack_map_remap_is_exact(plan,new_plan,layout):

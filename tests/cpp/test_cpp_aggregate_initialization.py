@@ -23,12 +23,24 @@ AGGREGATE_CASES = (('ordered-members-and-omitted-pointer',
  ('scalar-subobject-braces',
   'struct S{int a;int b;};int cpp_test_entry(){S s{{17},{25}};return s.a+s.b;}',
   42),
+ ('double-constant-to-float-need-not-be-exact',
+  'struct S{float x;};int cpp_test_entry(){S s{0.1};return int(s.x*10.0f);}',
+  1),
  ('empty-scalar-braces',
   'struct S{int a;int b;};int cpp_test_entry(){S s{{},{42}};return s.a+s.b;}',
   42),
  ('nested-explicit-braces-and-omissions',
   'struct I{int a;int b;};struct O{I i;int c;};int cpp_test_entry(){O s{{10},32};return '
   's.i.a+s.i.b+s.c;}',
+  42),
+ ('nested-brace-elision',
+  'struct I{int a;int b;};struct O{I i;int c;};int cpp_test_entry(){O s{10,20,12};return '
+  's.i.a+s.i.b+s.c;}',
+  42),
+ ('nested-elision-keeps-clause-effect-order',
+  'int take(int *n,int v){*n=*n*10+v;return v;}struct I{int a;int b;};struct O{I i;int c;};int '
+  'cpp_test_entry(){int n=0;O s{take(&n,1),take(&n,2),take(&n,3)};return '
+  'n==123&&s.i.a==1&&s.i.b==2&&s.c==3?42:0;}',
   42),
  ('empty-aggregate-requires-an-explicit-empty-clause',
   'struct E{};struct O{E e;int x;};int cpp_test_entry(){O s{{},42};return s.x;}',
@@ -138,35 +150,19 @@ INVALID_CASES = (('too-many-elements', 'struct S{int x;};int f(){S s{1,2};return
   'cpp.narrowing-conversion'))
 
 
-# Contains valid and invalid unmodeled constant forms. Floating proofs and
-# other remaining dependencies are capability gaps, not false diagnostics.
-DEFERRED_CASES = (('nested-brace-elision',
-  'struct I{int a;int b;};struct O{I i;int c;};int cpp_test_entry(){O s{10,20,12};return '
-  's.i.a+s.i.b+s.c;}',
-  'cpp.unsupported.aggregate-brace-elision'),
- ('integer-constant-to-float-exactness',
-  'struct S{float x;};int cpp_test_entry(){S s{16777216};return int(s.x/16777216);}',
-  'cpp.unsupported.narrowing-analysis'),
- ('double-constant-to-float-need-not-be-exact',
-  'struct S{float x;};int cpp_test_entry(){S s{0.1};return int(s.x*10.0f);}',
-  'cpp.unsupported.narrowing-analysis'),
- ('nested-elision-keeps-clause-effect-order',
-  'int take(int *n,int v){*n=*n*10+v;return v;}struct I{int a;int b;};struct O{I i;int c;};int '
-  'cpp_test_entry(){int n=0;O s{take(&n,1),take(&n,2),take(&n,3)};return '
-  'n*1000+s.i.a*100+s.i.b*10+s.c;}',
-  'cpp.unsupported.aggregate-brace-elision'),
- ('nonconstant-double-to-float',
+# Constant-dependent narrowing, and valid forms that are capability gaps.
+DEFERRED_CASES = (('nonconstant-double-to-float',
   'struct S{float x;};int f(){double n=0.1;S s{n};return 0;}',
-  'cpp.unsupported.narrowing-analysis'),
+  'cpp.narrowing-conversion'),
  ('small-integer-to-double-still-needs-constant',
   'struct S{double x;};int f(){short n=42;S s{n};return 0;}',
-  'cpp.unsupported.narrowing-analysis'),
+  'cpp.narrowing-conversion'),
  ('integer-to-float-round-trip-loss',
   'struct S{float x;};int f(){S s{16777217};return 0;}',
-  'cpp.unsupported.narrowing-analysis'),
+  'cpp.narrowing-conversion'),
  ('double-constant-outside-float-range',
   'struct S{float x;};int f(){S s{1e100};return 0;}',
-  'cpp.unsupported.narrowing-analysis'),
+  'cpp.narrowing-conversion'),
  ('brace-elision-into-empty-member',
   'struct E{};struct S{E e;int x;};int f(){S s{42};return 0;}',
   'cpp.unsupported.aggregate-brace-elision'),

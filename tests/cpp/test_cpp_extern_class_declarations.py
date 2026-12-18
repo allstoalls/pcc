@@ -34,24 +34,19 @@ INVALID = (
     ('cv_conflict', 'struct S{};extern S value;extern const S value;', 'cpp.conflicting-object-type'),
     ('nominal_conflict', 'struct S{};struct T{};extern S value;extern T value;', 'cpp.conflicting-object-type'),
     ('scalar_conflict', 'struct S{};extern S value;extern int value;', 'cpp.conflicting-object-type'),
+    ('c_linkage_after_cpp', 'struct S{};extern S value;extern "C" S value;', 'cpp.conflicting-language-linkage'),
     ('function_conflict', 'struct S{};extern S value;int value();', 'cpp.redeclaration'),
 )
 # These legal or unsupported forms must not acquire object lifetime support as
 # a side effect of accepting pure external declarations. Specific old contracts
 # are retained; broader parser boundaries are separately explicit below.
 UNSUPPORTED = (
-    ('incomplete_class', 'struct F;extern F value;', 'cpp.unsupported.static-class-lifetime'),
-    ('union', 'union U{int x;};extern U value;', 'cpp.unsupported.static-class-lifetime'),
     ('specialization', 'template<class T>struct Box{T x;};extern Box<int> value;',
      'cpp.unsupported.static-class-lifetime'),
     ('extern_copy_initializer', 'struct S{int x;};extern S origin;extern S target=origin;',
      'cpp.unsupported.static-class-lifetime'),
-    ('definition', 'struct S{};S value;', 'cpp.unsupported.static-class-lifetime'),
-    ('extern_initializer', 'struct S{};extern S value{};', 'cpp.unsupported.static-class-lifetime'),
-    ('later_definition', 'struct S{};extern S value;S value;', 'cpp.unsupported.static-class-lifetime'),
-    ('c_linkage', 'struct S{};extern "C" S value;', 'cpp.unsupported.static-class-lifetime'),
-    ('c_linkage_block', 'struct S{};extern "C"{extern S value;}', 'cpp.unsupported.static-class-lifetime'),
-    ('c_linkage_after_cpp', 'struct S{};extern S value;extern "C" S value;', 'cpp.unsupported.static-class-lifetime'),
+    ('definition', 'struct S{S();};S value;', 'cpp.unsupported.static-class-lifetime'),
+    ('later_definition', 'struct S{~S();};extern S value;S value;', 'cpp.unsupported.static-class-lifetime'),
     ('internal_namespace', 'struct S{};namespace{extern S value;}', 'cpp.unsupported.static-class-lifetime'),
     ('volatile', 'struct S{};extern volatile S value;', 'cpp.unsupported.volatile'),
 )

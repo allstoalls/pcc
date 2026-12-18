@@ -78,10 +78,7 @@ INVALID = (
 UNSUPPORTED = (
     'extern "C" long double f(long double x){return x;}',
     'extern "Fortran" int f();',
-    'extern "C" {static int f(){return 1;}}',
-    'namespace {extern "C" int f();}',
     'int f(){int x=0;return static_cast<int>(&x);}',
-    'template<class T>T f(T x){return static_cast<T>(x);}',
 )
 
 

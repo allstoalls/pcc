@@ -353,9 +353,6 @@ class GenerationLoweringMixin:
         setattr(self, "_native_builtin_module_aliases", {})
         setattr(self, "_native_builtin_value_aliases", {})
         setattr(self, "_native_module_attr_globals", {})
-        setattr(self, "_native_re_compile_aliases", {})
-        setattr(self, "_native_re_compile_local_aliases", {})
-        setattr(self, "_native_re_static_flag_aliases", {})
         setattr(self, "_native_file_values", set())
         setattr(self, "_native_file_env_flags", {})
         setattr(self, "_weakref_env_flags", {})
@@ -806,7 +803,6 @@ class GenerationLoweringMixin:
                         "shlex",
                         "math",
                         "json",
-                        "re",
                         "codecs",
                         "copy",
                         "functools",
@@ -848,7 +844,6 @@ class GenerationLoweringMixin:
                             "shlex",
                             "math",
                             "json",
-                            "re",
                             "codecs",
                             "copy",
                             "functools",

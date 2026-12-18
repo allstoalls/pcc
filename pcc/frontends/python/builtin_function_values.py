@@ -208,6 +208,25 @@ _SOURCES = {
             "    if len(args) < 2 and \"start\" not in kwargs:\n"
             "        return sum(values[0])\n"
             "    return sum(values[0], values[1])\n"),
+    # Their module parses and runs source text; see _pcc_eval.
+    "eval": ((),
+             "def " + BUILTIN_VALUE_PREFIX + "eval(*args, **kwargs):\n"
+             "    import _pcc_eval\n"
+             "    return _pcc_eval.run_eval(args, kwargs)\n"),
+    "exec": ((),
+             "def " + BUILTIN_VALUE_PREFIX + "exec(*args, **kwargs):\n"
+             "    import _pcc_eval\n"
+             "    _pcc_eval.run_exec(args, kwargs)\n"),
+    # The eight-argument call is the direct lowering's complete form.
+    "open": (("clinic",),
+             "def " + BUILTIN_VALUE_PREFIX + "open(*args, **kwargs):\n"
+             "    values = __pcc_builtin_clinic(\"open\", args, kwargs, (\"file\", \"mode\", \"buffering\","
+             " \"encoding\", \"errors\", \"newline\", \"closefd\", \"opener\"), 1, 0)\n"
+             "    count = len(args)\n"
+             "    mode = values[1] if count > 1 or \"mode\" in kwargs else \"r\"\n"
+             "    buffering = values[2] if count > 2 or \"buffering\" in kwargs else -1\n"
+             "    closefd = values[6] if count > 6 or \"closefd\" in kwargs else True\n"
+             "    return open(values[0], mode, buffering, values[3], values[4], values[5], closefd, values[7])\n"),
     "print": ((),
               "def " + BUILTIN_VALUE_PREFIX + "print(*args, **kwargs):\n"
               "    sep = None\n"
@@ -277,10 +296,13 @@ def builtin_function_value_name_exists(name: str) -> bool:
 # Keywords a builtin's direct call lowering parses itself. Any other keyword,
 # and a * or ** argument (print parses its own *args), takes the wrapper.
 _DIRECT_CALL_KEYWORDS = {
+    "open": ("encoding", "errors", "newline"),
     "print": ("sep", "end", "file", "flush"),
     "sorted": ("key", "reverse"),
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
+# Builtins without a direct lowering: every call runs the wrapper.
+_WRAPPER_ONLY = ("eval", "exec")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -291,11 +313,15 @@ def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
     """
     if name not in _SOURCES:
         return False
+    if name in _WRAPPER_ONLY:
+        return True
     for argument in call.args:
         if (isinstance(argument, Call) and isinstance(argument.func, Name)
                 and argument.func.ident in _UNPACK_MARKERS):
             if name != "print" or argument.func.ident == "**":
                 return True
+    if name == "open" and len(call.args) not in (1, 2):
+        return True
     allowed = _DIRECT_CALL_KEYWORDS.get(name, ())
     keywords = [keyword for keyword, _value in call.kwargs]
     for keyword, value in call.kwargs:

@@ -142,8 +142,7 @@ def test_varargs_invalid_or_unimplemented_contracts_fail_before_emission(body,co
     ('struct S{S();};int f(){S a[1];return 0;}','cpp.unsupported.class-array-lifetime'),
     ('struct S{~S();};int f(){S a[1];return 0;}','cpp.unsupported.class-array-lifetime'),
     ('struct S{int n=1;};int f(){S a[1];return 0;}','cpp.unsupported.class-array-lifetime'),
-    ('struct S{int n;};int f(){S a[1]{};return 0;}','cpp.unsupported.class-array-initialization'),
-    ('struct S{int n;};S global[2];','cpp.unsupported.class-array-lifetime'),
+    ('struct S{int n=1;};S global[2];','cpp.unsupported.class-array-lifetime'),
 ))
 def test_record_array_storage_does_not_claim_nontrivial_or_static_lifetimes(source,code):
     with pytest.raises(CppDiagnostic) as error:

@@ -556,6 +556,8 @@ def _cmp_threeway(a, b) -> int:
                 r: int = 0
                 if ptr_eq(ea, eb) == 0:
                     r = _cmp_threeway(ea, eb)
+                py_decref(ea)
+                py_decref(eb)
                 if r != 0:
                     return r
                 i = i + 1
@@ -1164,9 +1166,9 @@ def _sequence_order(a, b, op: int, is_list: int) -> int:
                         verdict = _obj_order(item_a, item_b, op)
                         if py_err_occurred() != 0:
                             verdict = -1
-            if is_list != 0:
-                py_decref(item_a)
-                py_decref(item_b)
+            # Both getters return a new reference.
+            py_decref(item_a)
+            py_decref(item_b)
             index = index + 1
     return verdict
 

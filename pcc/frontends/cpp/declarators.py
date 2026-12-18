@@ -68,10 +68,12 @@ class QualifiedName:
         self.identifier = tokens[-1]
         self.global_scope = global_scope
         self.coord = coord if coord is not None else tokens[0].coord
+        # Where `template` precedes the last identifier.
+        self.template_keyword = None
 
 
 def parse_qualified_name(cursor, parse_identifier, reject_template_ids=True,
-                         current_instantiation=None):
+                         current_instantiation=None, allow_template_keyword=False):
     """Read an identifier path, leaving all lookup and dependent typing to Sema.
 
     ``parse_identifier`` consumes one ordinary identifier on the same cursor
@@ -79,9 +81,12 @@ def parse_qualified_name(cursor, parse_identifier, reject_template_ids=True,
     ``current_instantiation(token)`` may consume a template argument list
     after a path component that names the current instantiation
     ([temp.dep.type]/1); the component then stands for the injected class.
+    ``allow_template_keyword`` admits ``template`` before the last identifier
+    of a template-id; the caller checks that it names a template.
     Other template-ids and member-pointer operators are explicit remaining gaps.
     """
     start = cursor.peek()
+    template_keyword = None
     global_scope = _scope_separator(cursor) is not None
     tokens = [parse_identifier()]
     while True:
@@ -95,8 +100,12 @@ def parse_qualified_name(cursor, parse_identifier, reject_template_ids=True,
         if cursor.peek().value == "*":
             _unsupported("member-pointers", cursor.peek())
         if cursor.peek().value == "template":
-            _unsupported("dependent-template-names", cursor.peek())
+            if not allow_template_keyword:
+                _unsupported("dependent-template-names", cursor.peek())
+            template_keyword = cursor.take().coord
         tokens.append(parse_identifier())
+        if template_keyword is not None:
+            break
     # A single colon belongs to the enclosing grammar (for example a
     # bit-field width), not to a malformed scope operator. Only diagnose a
     # separated pair here; never consume or reinterpret the punctuation.
@@ -107,7 +116,9 @@ def parse_qualified_name(cursor, parse_identifier, reject_template_ids=True,
             "cpp.invalid-qualified-name", "expected an adjacent '::' token",
             cursor.peek().coord,
         )
-    return QualifiedName(tokens, global_scope, start.coord)
+    name = QualifiedName(tokens, global_scope, start.coord)
+    name.template_keyword = template_keyword
+    return name
 
 
 def parse_cv_qualifiers(cursor):
@@ -159,7 +170,8 @@ class DeclaratorParser:
     """
 
     def __init__(self, cursor, parse_identifier, parse_parameters=None,
-                 parse_array_bound=None, parse_functions=True, on_name=None, parse_noexcept=None):
+                 parse_array_bound=None, parse_functions=True, on_name=None, parse_noexcept=None,
+                 member_owner=None):
         self.cursor = cursor
         self.parse_identifier = parse_identifier
         self.parse_parameters = parse_parameters
@@ -167,6 +179,8 @@ class DeclaratorParser:
         self.parse_functions = parse_functions
         self.on_name = on_name
         self.parse_noexcept = parse_noexcept
+        # Reads `nested-name::*` (member_pointers.OwnerReader).
+        self.member_owner = member_owner
 
     def _expect(self, value):
         token = self.cursor.peek()
@@ -192,8 +206,13 @@ class DeclaratorParser:
     def _parse(self, parse_suffixes, plain_only, abstract=False):
         start = self.cursor.peek()
         prefixes = []
-        while self.cursor.peek().value in ("*", "&", "&&"):
+        while True:
             token = self.cursor.peek()
+            if self.member_owner is not None and self.member_owner.ahead():
+                prefixes.append(self.member_owner.take())
+                continue
+            if token.value not in ("*", "&", "&&"):
+                break
             kind = {"*": "pointer", "&": "lvalue-reference",
                     "&&": "rvalue-reference"}[token.value]
             if plain_only:
@@ -210,7 +229,9 @@ class DeclaratorParser:
             prefixes.append(DeclaratorChunk(kind, token, qualifiers))
         grouping = (self.cursor.peek().value == "(" and
                     (not abstract or self.cursor.tokens[self.cursor.position + 1].value
-                     in ("*", "&", "&&", "(", "[")))
+                     in ("*", "&", "&&", "(", "[")
+                     or self.member_owner is not None
+                     and self.member_owner.ahead(self.cursor.position + 1)))
         if grouping:
             self.cursor.take()
             inner = self._parse(parse_suffixes, plain_only, abstract)

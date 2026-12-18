@@ -267,6 +267,117 @@ now selected for a Python 3.15 target, all NumPy operations, general dependency
 resolution, PEP 517 isolation or arbitrary CPython extensions. Current-source
 clean acquisition/build/import and native application execution remain open.
 
+[`numpy_compile_census.py`](../scripts/numpy_compile_census.py) counts the
+NumPy C and C++ compile steps for which host pcc writes an object for the
+machine it runs on. It needs a NumPy source tree that Meson has configured there, with its
+generated sources built, and a new output directory:
+
+```bash
+uv run python scripts/numpy_compile_census.py --build-dir projects/numpy-2.4.4/build/pcc-package/meson-build --out /tmp/numpy-census
+```
+
+`census.json` lists every step with its error. A source that calls a
+function without a prototype is listed as `implicit` and not counted, because
+the call would lose a floating or pointer result. The count says nothing about
+linking, importing or Cython. `--compiler PCC1` counts with a native compiler
+instead of host pcc. The `pcc1` of `6153720c4` gave no object for a sample of 14
+steps, because it is older than the support for complex values and for NumPy's
+C++ sources. A newer `pcc1` has not been counted.
+
+NumPy support means that `pcc1` compiles and links NumPy and that NumPy's own
+tests pass in the result, without another compiler, linker or Python. At `1cd595e72`, pcc's own linker on macOS arm64
+makes a signed library from the 128 `_multiarray_umath` objects that host pcc
+compiles with pcc's `Python.h`. It exports `PyInit__multiarray_umath` and needs
+only libSystem and the program that loads it. It cannot be loaded yet: a link
+with pcc's runtime archive leaves 102 undefined symbols.
+
+| Symbols | Owner |
+| --- | --- |
+| 84 | The eight sources that do not compile: `loops_minmax` (inline assembly), six Highway sources and `unique.cpp` (exceptions) |
+| 16 | CBLAS, because this build was configured for Apple's Accelerate; NumPy builds without it |
+| 2 | C++ `operator new` and `operator delete`, which the driver adds to a C++ program |
+
+The runtime defines all 343 C API functions that these objects use. Some of
+them return without doing their work, which matters to NumPy:
+
+- `PyErr_WarnEx` and `PyErr_WarnFormat` drop the warning. NumPy's tests check
+  many warnings.
+- `PyMutex_Lock` and `PyMutex_Unlock` do not lock, although pcc's threads run in
+  parallel. NumPy guards its imports and the storage of `StringDType` with them.
+- `PyErr_CheckSignals` does not look for signals, and
+  `PyException_SetTraceback` keeps no traceback.
+
+NumPy's build runs seven Python scripts before it compiles any C:
+`process_src_template.py` expands the `.c.src` and `.h.src` templates,
+`tempita.py` the `.pyx.in` Cython templates, `generate_umath.py` and
+`generate_umath_doc.py` write the ufunc tables, `generate_numpy_api.py` and
+`generate_ufunc_api.py` the C API tables, and `verify_c_api_version.py` checks
+the recorded API hash. Compiled by host pcc with its self backend, each writes
+byte for byte the files, output and exit status that CPython writes from the
+same sources ([test](../tests/python/test_native_numpy_code_generators.py)).
+They run CPython's own `re`, `argparse`, `tokenize` and `token` as pcc
+compiles them (`pcc/stdlib/*.README.md` list the few changed lines), and the
+templates' `eval` and `exec` go through pcc's interpreter `_pcc_eval`. A
+Stage1 `pcc1` of this source has not run them.
+
+The nine `numpy.random` modules are Cython sources. Cython turns them into C
+before pcc compiles them. No pre-generated C is to stand in: `pcc1` is to
+compile and run Cython itself, which needs `string.Template` and more of
+`contextlib`, and then Meson. By default that C reads CPython's own structures, such
+as the digits of an integer, which pcc's objects do not have. Cython's Limited
+API mode uses public functions instead; it still needs functions, types and
+headers such as `compile.h` that pcc's `Python.h` lacks.
+
+A program that imports NumPy contains its Python modules as native code and
+loads `_multiarray_umath` from a separate file with `dlopen`. Installed packages
+need that form, so `pcc1` must be able to write the file;
+`pcc/backend/macho_shared.py`, which does it on macOS, is not compiled into
+`pcc1` yet.
+
+Linking the extension into the program instead is useful for a single-file
+application. It also needs a table of linked extension modules in the import
+system.
+
+#### Reference check in CPython
+
+The following checks the object code. It is not NumPy support by pcc: it uses
+Apple's linker, Apple clang for six sources, and CPython.
+
+At `f2e0317c4` the objects for macOS arm64 were also linked and imported. Host
+pcc compiled them with its self backend, Apple's linker made the modules, and
+CPython 3.11.14 ran NumPy's tests. The reference was the same build with every
+object by Apple clang. Both used NumPy's scalar code only; `_core` had no BLAS
+and `linalg` used Apple's Accelerate.
+
+| Module | Objects by pcc | Objects by Apple clang |
+| --- | --- | --- |
+| `_multiarray_umath` | 111 C, 17 C++ | `loops_minmax` (C), `abort.cc`, `loops_hyperbolic`, `loops_logical`, `loops_trigonometric` and `unique.cpp` (C++) |
+| `_umath_linalg` | `umath_linalg.cpp` | None |
+| `_multiarray_tests`, `_umath_tests`, `_rational_tests`, `_struct_ufunc_tests`, `_operand_flag_tests` | 13 C, 2 C++ | None |
+
+With all these modules together, the 117 test files that ran gave the same
+outcomes as the reference: 46,583 tests passed, 63 were skipped, 40 failed as
+expected and one passed unexpectedly. The files are those of `_core`, `lib`,
+`ma`, `linalg`, `fft`, `matrixlib` and `polynomial`.
+`test_mem_policy.py`, `test_array_interface.py`, `test_cython.py` and
+`test_limited_api.py` build extensions themselves and were left out.
+
+Programs that compare values in more detail show these differences:
+
+- NumPy passes `-ftrapping-math`, which pcc accepts without effect. `<` on a NaN
+  does not raise the invalid flag, so a `float16` NaN converts to `StringDType`
+  without the `RuntimeWarning` of the clang build.
+- `det` and `slogdet` of `complex64` matrices raise an underflow flag in the
+  clang build for some inputs and not in pcc's. The values are the same.
+- pcc does not fuse `a * b + c`. Clang does by default, which changes the last
+  digits of some results.
+- A negative floating value converted to an unsigned type of 8 or 16 bits gives 0
+  instead of the wrapped value. C leaves this conversion undefined.
+
+The C objects were compiled against CPython 3.11's own headers. The C++ objects
+used pcc's `Python.h`, adjusted to CPython's `PyModuleDef` layout, and a small C
+file that supplies the functions which CPython 3.11 has only as macros.
+
 Package acquisition, environment selection, extension building and native
 import are distinct mechanisms. CPython-ABI artifacts remain rejected in
 pcc-native mode. The relevant integration gates are

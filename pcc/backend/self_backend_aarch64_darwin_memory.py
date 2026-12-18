@@ -129,6 +129,7 @@ _ATOMIC_RMW_COMPUTE = {
     "sub": "sub",
     "and": "and",
     "or": "orr",
+    "xor": "eor",
 }
 
 _ACQUIRE_OR_STRONGER = ("acquire", "acq_rel", "seq_cst")
@@ -157,6 +158,7 @@ _LSE_RMW_BASE = {
     "sub": "ldadd",
     "and": "ldclr",
     "or": "ldset",
+    "xor": "ldeor",
     "xchg": "swp",
 }
 
@@ -799,7 +801,7 @@ def emit_memory_instruction_by_id(
             dest, value_type, _ptr_type, ptr_name, ordering = data[:5]
         if not (indexed_dest_has_slot if indexed_kernel is not None else parsed_function_has_value_slot(func, dest)):
             return []
-        _atomic_width_check(func, "load_atomic", value_type)
+        _atomic_width_check(func, "load_atomic", value_type, allow_pointer=True)
         # A load may read its address register and define that same register
         # in one instruction. No address copy is needed for an allocated base.
         address_register = None
@@ -876,7 +878,7 @@ def emit_memory_instruction_by_id(
             value = indexed_kernel.value_name(record.second) if record.second >= 0 else indexed_kernel.call_texts[-record.second - 1]
         else:
             value_type, value, _ptr_type, ptr_name, ordering = data[:5]
-        _atomic_width_check(func, "store_atomic", value_type)
+        _atomic_width_check(func, "store_atomic", value_type, allow_pointer=True)
         address_register = "x9"
         value_register = reg_name(value_type, 10)
         if indexed_kernel is not None and isinstance(data, int):
@@ -903,7 +905,7 @@ def emit_memory_instruction_by_id(
             if source_register >= 0:
                 value_register = reg_name(value_type, source_register)
             elif record.second < 0 and const_int_from_value(value) == 0:
-                value_register = "xzr" if value_type.width == 64 else "wzr"
+                value_register = "xzr" if value_type.is_ptr or value_type.width == 64 else "wzr"
             else:
                 lines.extend(materialize_scalar_value_indexed(
                     func, indexed_kernel, value, record.first, 10, module_symbols,
@@ -922,7 +924,7 @@ def emit_memory_instruction_by_id(
             if value_name is not None:
                 value_register = value_name
             elif not value.startswith("%") and const_int_from_value(value) == 0:
-                value_register = "xzr" if value_type.width == 64 else "wzr"
+                value_register = "xzr" if value_type.is_ptr or value_type.width == 64 else "wzr"
             else:
                 lines.extend(materialize_value(func, value, value_type, 10, module_symbols))
         store_op = (

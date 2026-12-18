@@ -1,0 +1,136 @@
+"""GNU builtin functions with C++ result types, lowered by the C owner.
+
+`__builtin_expect` returns its first argument, converted to long. The
+classification builtins accept one floating value of any type, never raise a
+floating-point exception for a quiet NaN, and return int.
+
+`__builtin_add_overflow(a, b, p)`, and the same for `sub` and `mul`, stores the
+wrapped result and returns whether it overflowed. The three types must be one
+integer type of at least 32 bits. The C owner converts the operands before the
+operation, which would lose an overflow between different types.
+
+The `__atomic_` functions act on an integer or pointer object. The C owner maps
+them to atomic instructions, and an order that is not a constant to the
+sequentially consistent one. Its compare-exchange takes integers only, so the
+one for pointers acts on their integer representation. A signal fence is
+lowered as a thread fence, which orders more.
+"""
+from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.constants import not_constant, unmodeled
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.types import ConstType, PointerType, pointer_type, unqualified
+
+CLASSIFICATION = frozenset(("__builtin_isnan", "__builtin_isinf", "__builtin_isfinite"))
+OVERFLOW = frozenset(("__builtin_add_overflow", "__builtin_sub_overflow", "__builtin_mul_overflow"))
+# The operands after the object's address: "v" a value, "p" the address of an
+# expected value, "w" whether the exchange may fail spuriously, "o" an order.
+ATOMIC = {
+    "__atomic_load_n": "o", "__atomic_store_n": "vo", "__atomic_exchange_n": "vo",
+    "__atomic_compare_exchange_n": "pvwoo",
+    "__atomic_fetch_add": "vo", "__atomic_fetch_sub": "vo", "__atomic_fetch_and": "vo",
+    "__atomic_fetch_or": "vo", "__atomic_fetch_xor": "vo",
+}
+FENCES = frozenset(("__atomic_thread_fence", "__atomic_signal_fence"))
+FUNCTIONS = CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC) | {"__builtin_expect"}
+_FLOATING = ("float", "double", "long double")
+
+
+def parse(parser, token):
+    if (parser.parsing_template or parser.instantiating_template or parser.template_function is not None):
+        raise CppDiagnostic("cpp.unsupported.builtin-templates",
+                            "builtin calls in template definitions are not implemented", token.coord)
+    parser._expect("(")
+    arguments = parser._call_arguments()
+    name = token.value
+    if name in ATOMIC:
+        return _atomic(parser, token, arguments, ATOMIC[name])
+    _require_count(token, arguments, 1 if name in CLASSIFICATION | FENCES else 3 if name in OVERFLOW else 2)
+    if name in OVERFLOW:
+        return _overflow(parser, token, arguments)
+    if name in FENCES:
+        order = parser._convert(arguments[0], "int", token.coord)
+        return _call(parser, "__atomic_thread_fence", [order], "void", token.coord)
+    if name in CLASSIFICATION:
+        dtype, result = unqualified(arguments[0].dtype), "int"
+        if dtype not in _FLOATING:
+            raise CppDiagnostic("cpp.invalid-conversion",
+                                "'" + name + "' requires a floating-point argument", token.coord)
+    else:
+        dtype = result = "long"
+    return _call(parser, name, [parser._convert(argument, dtype, token.coord) for argument in arguments],
+                 result, token.coord)
+
+
+def _require_count(token, arguments, expected):
+    if len(arguments) != expected:
+        raise CppDiagnostic("cpp.no-matching-function",
+                            "'" + token.value + "' takes " + str(expected) + " argument(s)", token.coord)
+
+
+def _call(parser, name, nodes, result, coord):
+    from pcc.frontends.cpp.parser import Expression
+    call = c_ast.FuncCall(c_ast.ID(name, coord), c_ast.ExprList(nodes, coord), coord)
+    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_")
+            else unmodeled(result, "builtin constant evaluation is not implemented", coord))
+    return Expression(call, result, constant_fact=fact)
+
+
+def _cast(parser, node, dtype, coord):
+    return c_ast.Cast(c_ast.Typename(None, [], parser._scalar_type(None, dtype, coord), coord), node, coord)
+
+
+def _object(parser, token, argument, readable):
+    """The address of the object, as a pointer rvalue, and the object's type."""
+    argument = parser._decay_array(argument)
+    dtype = unqualified(argument.dtype)
+    pointee = dtype.pointee if pointer_type(dtype) else None
+    if (pointee is not None and token.value in ATOMIC and unqualified(pointee) != "void"
+            and not (pointer_type(unqualified(pointee)) or parser.types.integral(unqualified(pointee)))):
+        raise CppDiagnostic("cpp.unsupported.atomic-objects",
+                            "atomic operations are implemented for integer and pointer objects only", token.coord)
+    if pointee is None or not (pointer_type(unqualified(pointee)) or parser.types.integral(unqualified(pointee))):
+        raise CppDiagnostic("cpp.invalid-conversion", "'" + token.value
+                            + "' requires the address of an integer or pointer object", token.coord)
+    if isinstance(pointee, ConstType) and not readable:
+        raise CppDiagnostic("cpp.const-assignment", "'" + token.value + "' modifies a const object", token.coord)
+    return argument.node, unqualified(pointee)
+
+
+def _atomic(parser, token, arguments, operands):
+    _require_count(token, arguments, len(operands) + 1)
+    coord, name = token.coord, token.value
+    address, dtype = _object(parser, token, arguments[0], name == "__atomic_load_n")
+    if name.startswith("__atomic_fetch_") and (pointer_type(dtype) or dtype == "bool"):
+        raise CppDiagnostic("cpp.invalid-conversion", "'" + name + "' requires an integer object here", coord)
+    target = {"v": dtype, "p": PointerType(dtype), "w": "bool", "o": "int"}
+    nodes = [address] + [parser._convert(argument, target[kind], coord)
+                         for argument, kind in zip(arguments[1:], operands)]
+    if name != "__atomic_compare_exchange_n":
+        return _call(parser, name, nodes, "void" if name == "__atomic_store_n" else dtype, coord)
+    if pointer_type(dtype):
+        for index, integer in enumerate((PointerType("unsigned long long"),) * 2 + ("unsigned long long",)):
+            nodes[index] = _cast(parser, nodes[index], integer, coord)
+    result = _call(parser, name, nodes, "bool", coord)
+    result.node = _cast(parser, result.node, "bool", coord)
+    return result
+
+
+def _overflow(parser, token, arguments):
+    coord = token.coord
+    address, dtype = _object(parser, token, arguments[2], False)
+    if pointer_type(dtype) or dtype == "bool":
+        raise CppDiagnostic("cpp.invalid-conversion", "'" + token.value + "' requires the address of an integer",
+                            coord)
+    for argument in arguments[:2]:
+        if not parser.types.integral(unqualified(argument.dtype)):
+            raise CppDiagnostic("cpp.invalid-conversion", "'" + token.value + "' requires integer operands", coord)
+        if unqualified(argument.dtype) != dtype:
+            raise CppDiagnostic("cpp.unsupported.builtin-overflow",
+                                "operands and result of different types are not implemented", coord)
+    if parser.types.width(dtype) < 32:
+        raise CppDiagnostic("cpp.unsupported.builtin-overflow",
+                            "integer types narrower than 32 bits are not implemented", coord)
+    nodes = [parser._convert(argument, dtype, coord) for argument in arguments[:2]] + [address]
+    result = _call(parser, token.value, nodes, "bool", coord)
+    result.node = _cast(parser, result.node, "bool", coord)
+    return result

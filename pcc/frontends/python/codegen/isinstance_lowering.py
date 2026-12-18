@@ -518,6 +518,11 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
     def class_name_from_expr(e: Expr) -> tuple[Optional[str], Optional[str], bool]:
         ir_symbol = host._ir_scaffold_class_symbol(e)
         if isinstance(e, Name):
+            if e.ident not in host.class_lowering.classes and (
+                e.ident == "super" or (e.ident == "__class__" and host.current_class is not None)
+            ):
+                # A class object without a compile-time identity here.
+                return None, None, False
             return e.ident, None, False
         if isinstance(e, Attr):
             if ir_symbol is not None:

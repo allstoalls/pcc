@@ -107,7 +107,7 @@ def test_std_import_does_not_create_a_second_overload_candidate():
     assert len(parser.scope.names['isalpha'].overloads) == 1
 
 
-@pytest.mark.parametrize('header', ('ctype.h', 'stdio.h', 'vector'))
+@pytest.mark.parametrize('header', ('ctype.h', 'stdio.h', 'list'))
 def test_missing_cpp_headers_do_not_fall_back_to_c_or_host_headers(header):
     # <ctype.h> and <stdio.h> now have owned spellings. Preserve no fallback:
     # opting out of owned headers must not expose C/fake-libc or host headers.

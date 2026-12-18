@@ -74,6 +74,22 @@ def module_name_from_src(src_path: str) -> str:
     return join_dotted_parts(ordered_parts + [base])
 
 
+def entry_module_name_from_src(src_path: str) -> str:
+    """The module name of a program's entry file.
+
+    It is the file's own name, except when an import of that name finds
+    another file: a script ``t.py`` beside a package ``t`` is ``__main__``.
+    """
+    name = module_name_from_src(src_path)
+    if "." in name:
+        return name
+    absolute = str(os.path.abspath(src_path))
+    found = resolve_module_src(str(os.path.dirname(absolute)), name)
+    if found is None or str(os.path.abspath(found)) == absolute:
+        return name
+    return "__main__"
+
+
 def module_root_from_src(src_path: str, module_name: str) -> str:
     abs_path = str(os.path.abspath(src_path))
     current_dir = str(os.path.dirname(abs_path))
@@ -157,19 +173,21 @@ def path_component_matches_case(path: str, expected_name: str) -> bool:
 
 
 def resolve_module_src(root_dir: str, dotted_name: str) -> Optional[str]:
+    """The file that ``dotted_name`` names under ``root_dir``; a package
+    directory wins over a module file of the same name, as in CPython."""
     parts = dotted_name.split(".")
     leaf = parts[len(parts) - 1]
-    py_path = str(os.path.join(root_dir, *parts)) + ".py"
-    if os.path.isfile(py_path) and path_component_matches_case(
-        py_path, leaf + ".py"
-    ):
-        return py_path
     package_dir = str(os.path.join(root_dir, *parts))
     init_path = str(os.path.join(package_dir, "__init__.py"))
     if os.path.isfile(init_path) and path_component_matches_case(
         package_dir, leaf
     ):
         return init_path
+    py_path = package_dir + ".py"
+    if os.path.isfile(py_path) and path_component_matches_case(
+        py_path, leaf + ".py"
+    ):
+        return py_path
     return None
 
 

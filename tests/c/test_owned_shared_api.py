@@ -211,3 +211,57 @@ def test_owned_shared_publisher_fails_explicitly_at_other_platforms(target):
 
     with pytest.raises(BackendUnavailable, match="Darwin arm64 host"):
         link_shared_library([], target=target, identity="unsupported.dylib")
+
+
+CPP_LIBRARY = (
+    ("first.cpp", '''
+inline int twice(int value) { int step(int); return step(value) * 2; }
+int first(int value) { return twice(value) + 1; }
+'''),
+    ("second.cpp", '''
+inline int twice(int value) { int step(int); return step(value) * 2; }
+int calls;
+int step(int value) { ++calls; return value; }
+int first(int);
+extern "C" int entry(int value) { return first(value) * 100 + twice(value) * 10 + calls; }
+'''),
+)
+
+
+def _cpp_objects():
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
+    from pcc.frontends.c.passes.context import PassContext
+    from pcc.frontends.cpp import CppParser
+
+    target, objects = "arm64-apple-darwin", []
+    for name, source in CPP_LIBRARY:
+        generator = CCodeGenerator(translation_unit_name=name,
+                                   pass_ctx=PassContext(opt_level=0, target_triple=target))
+        generator.generate_code(CppParser(target_triple=target).parse(source, name))
+        objects.append(emit_owned_object(postprocess_ir_text(str(generator.module)), target))
+    return objects
+
+
+@_NATIVE
+def test_named_exports_keep_the_other_definitions_inside_the_library(tmp_path):
+    from pcc.backend import BackendUnavailable
+    from pcc.backend.macho_shared import link_shared_library
+
+    def link(**options):
+        return link_shared_library(_cpp_objects(), target="arm64-apple-darwin", identity=str(tmp_path), **options)
+
+    path = tmp_path / "extension.dylib"
+    path.write_bytes(link(export_symbols=("_entry",)))
+    loaded = ctypes.CDLL(str(path))
+    assert loaded.entry(3) == 762
+    # Neither the inline function nor the ordinary ones can be looked up.
+    for name in ("_Z5twicei", "_Z5firsti", "_Z4stepi", "calls"):
+        with pytest.raises(AttributeError):
+            getattr(loaded, name)
+    # An exported weak definition needs dyld to choose one for all images.
+    for options in ({}, {"export_symbols": ("__Z5twicei",)}):
+        with pytest.raises(BackendUnavailable, match="weak-definition coalescing"):
+            link(**options)
+    with pytest.raises(BackendUnavailable, match="does not define its exports: _absent"):
+        link(export_symbols=("_absent",))

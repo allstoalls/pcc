@@ -126,18 +126,15 @@ INVALID = (
 )
 DEFERRED = (
     ('infix-user-assignment', COPY_CLASS+'void f(S*a,S*b){*a=*b;}', 'cpp.unsupported.class-assignment'),
-    ('implicit-copy-assignment', 'struct S{int n;};void f(S*a,S*b){*a=*b;}', 'cpp.unsupported.class-assignment'),
     ('explicit-implicit-copy-only', 'struct S{int n;};int f(S*a,S*b){return a->operator=(*b).n;}', 'cpp.unsupported.class-assignment'),
     ('implicit-copy-beside-scalar-overload', 'struct S{int n;int operator=(int){return 42;}};'
      'int f(S*a,S*b){return a->operator=(*b).n;}', 'cpp.unsupported.class-assignment'),
     ('template-assignment-body', 'template<class T>struct S{void operator=(const S&){}};', 'cpp.unsupported.member-templates'),
     ('specialized-template-assignment-call', 'template<class T>struct S{void operator=(const S&);};'
      'void f(S<int>*p,S<int>*q){p->operator=(*q);}', 'cpp.unsupported.class-operators'),
-    ('explicit-call-in-template', 'struct S{void operator=(int);};template<class T>int f(S*p){p->operator=(1);return 0;}', 'cpp.unsupported.pointer-templates'),
     ('class-by-value-assignment-parameter', 'struct S{void operator=(S);};', 'cpp.unsupported.class-value-abi'),
     ('class-value-assignment-result', 'struct S{S operator=(const S&);};', 'cpp.unsupported.class-value-abi'),
-    ('discarded-class-reference-result', COPY_CLASS+'void f(S*a,S*b){a->operator=(*b);}', 'cpp.unsupported.class-values'),
-    ('temporary-materialization', COPY_CLASS+'void f(S*a){S&r=a->operator=(S{42});}', 'cpp.unsupported.class-initialization'),
+    ('temporary-materialization', COPY_CLASS+'void f(S*a){S&r=a->operator=(S{42});}', 'cpp.unsupported.reference-temporaries'),
 )
 
 

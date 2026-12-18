@@ -8,7 +8,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
     Assign, Attr, AugAssign, Call, Delete, DynType, FuncDef, Import,
-    Name, NoneLit, NoneType, StrLit, StrType, With,
+    Name, NoneLit, NoneType, StrLit, StrType, TupleExpr, With,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import (
@@ -16,12 +16,17 @@ from pcc.frontends.python.codegen.hoist_analysis import (
 )
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
+from pcc.frontends.python.codegen.builtin_exceptions import (
+    _in_builtin_helper,
+    builtin_call_is_rebound,
+)
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
+# file, mode, buffering, encoding, errors, newline, closefd, opener.
+_OPEN_PARAMETER_COUNT = 8
 
 
 def _builtin_open_namespace_can_change(host):
@@ -87,8 +92,13 @@ def _builtin_open_namespace_can_change(host):
 class NativeFilesLoweringMixin:
     def _native_open_operands_admitted(self, expr: Call) -> bool:
         """Whether open's operands take the native producer: a path and an
-        optional mode, then only encoding/errors/newline keywords."""
-        if not 1 <= len(expr.args) <= 2 or self._has_unpacked_operands(expr.args, expr.kwargs):
+        optional mode, then only encoding/errors/newline keywords, or all
+        eight parameters by position. Other shapes run the Python wrapper."""
+        if self._has_unpacked_operands(expr.args, expr.kwargs):
+            return False
+        if len(expr.args) == _OPEN_PARAMETER_COUNT:
+            return not expr.kwargs
+        if not 1 <= len(expr.args) <= 2:
             return False
         # Preserve every option operand and its evaluation order. The runtime
         # validates codec/error/newline support before opening the file.
@@ -100,6 +110,9 @@ class NativeFilesLoweringMixin:
         func = expr.func
         if not isinstance(func, Name) or func.ident != "open":
             return False
+        if _in_builtin_helper(self):
+            # The builtin's own wrapper, in a module with another ``open``.
+            return self._native_open_operands_admitted(expr)
         if (func.ident in self.env or func.ident in self._module_globals
                 or func.ident in self.functions):
             return False
@@ -129,6 +142,9 @@ class NativeFilesLoweringMixin:
             return None
         if not self._native_open_operands_admitted(expr):
             return None
+        if len(expr.args) == _OPEN_PARAMETER_COUNT:
+            # A with statement's own result slot takes the generic path.
+            return self._emit_native_open_parameters(expr) if result_slot is None else None
 
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -184,6 +200,15 @@ class NativeFilesLoweringMixin:
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+
+    def _emit_native_open_parameters(self, expr: Call) -> ir.Value:
+        """``open`` with every parameter given by position."""
+        operands = TupleExpr(span=expr.span, ty=DynType(name="dyn"), elems=tuple(expr.args))
+        result = self._emit_owned_operand_runtime_call(
+            expr, "py_file_open_parameters", 1, operand_exprs=(operands,),
+        )
+        self._native_file_values.add(result)
+        return result
 
     def _emit_native_file_method(self, expr: Call) -> Optional[ir.Value]:
         attr = expr.func

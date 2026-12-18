@@ -1597,10 +1597,10 @@ class ExactIntLoweringMixin:
             value,
             expr.ty,
         )
-        if isinstance(expr.ty, IntType) and not isinstance(value.type, ir.PointerType):
+        if isinstance(expr.ty, (IntType, FloatType)):
             # py_int_from_i64 may allocate outside the tagged range. Do
             # not apply this rule to an already-boxed borrowed Name.
-            self._note_owned_object_value(boxed)
+            self._note_scalar_box(value, boxed)
         return boxed
 
     def _emit_subscript_load_object(self, expr: Subscript) -> Optional[ir.Value]:

@@ -1289,6 +1289,9 @@ class CallObjectLoweringMixin:
         class_value = self._emit_class_namespace_name_root(expr, label)
         if class_value is not None:
             return class_value
+        if (isinstance(expr, Name) and expr.ident == "__class__" and self.current_class is not None
+                and expr.ident not in self.env):
+            return self._emit_class_cell_root(expr, label)
         adapter_value = self._emit_lambda_adapter_name_root(expr, label)
         if adapter_value is not None:
             return adapter_value
@@ -1340,9 +1343,12 @@ class CallObjectLoweringMixin:
             return self._emit_slot_call_dict(expr.pairs, expr.span, label)
         if isinstance(expr, Slice):
             return self._emit_slot_call_slice(expr, label)
-        if isinstance(expr, Attr) and not self._compile_time_module_attr_marker(expr):
+        if (isinstance(expr, Attr) and not self._compile_time_module_attr_marker(expr)
+                and not self._attr_of_moduleless_builtin(expr)):
             # ``abc.ABC`` and the typing values have no module object to look
-            # up on; the generic path below publishes _emit_attr's value.
+            # up on, nor has ``string.ascii_lowercase`` when only builtin
+            # dispatch provides ``string``; the generic path below publishes
+            # _emit_attr's value.
             return self._emit_slot_call_attribute(expr, label)
         if (isinstance(expr, Subscript)
                 and not self._expr_looks_cpython(expr.obj)
@@ -3392,6 +3398,14 @@ class CallObjectLoweringMixin:
         # lookup_field_index already checks the declaration before proving
         # that its position is stable across subclasses.
         return lowering.lookup_field_index(info, expr.name)
+
+    def _attr_of_moduleless_builtin(self, expr) -> bool:
+        """Whether ``expr`` reads an attribute of a module that builtin
+        dispatch lowers and no compiled module object provides."""
+        if not isinstance(expr.obj, Name):
+            return False
+        module = self._native_builtin_module_for_name(expr.obj.ident)
+        return module is not None and module not in getattr(self, "_sibling_module_inits", ())
 
     def _emit_slot_call_attribute(self, expr, label):
         projected = self._emit_slot_attribute_projection(expr, label)

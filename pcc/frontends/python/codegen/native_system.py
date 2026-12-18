@@ -18,6 +18,16 @@ _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
 
+def sys_encoding_query(name: str) -> Optional[str]:
+    """What ``sys.<name>()`` returns, for the queries with one fixed answer:
+    compiled programs use UTF-8 mode, as CPython 3.15 does."""
+    if name == "getdefaultencoding" or name == "getfilesystemencoding":
+        return "utf-8"
+    if name == "getfilesystemencodeerrors":
+        return "surrogateescape"
+    return None
+
+
 class NativeSystemLoweringMixin:
     def _emit_sys_version_info_tuple(self) -> ir.Value:
         values = PYTHON_TARGET_VERSION_INFO
@@ -793,6 +803,10 @@ class NativeSystemLoweringMixin:
                 kind = "sys.getrecursionlimit"
         if kind == "sys._getframe":
             return self._emit_native_sys_getframe_call(expr)
+        if kind is not None and kind.startswith("sys.") and not expr.args:
+            encoding = sys_encoding_query(kind[4:])
+            if encoding is not None:
+                return self._emit_expr(StrLit(span=expr.span, ty=StrType(name="str"), value=encoding))
         if kind in ("sys.exception", "sys.exc_info") and not expr.args and not expr.kwargs:
             return self._emit_native_sys_exception_call(expr, kind)
         if kind == "sys.getrecursionlimit" and not expr.args:

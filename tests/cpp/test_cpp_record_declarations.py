@@ -48,16 +48,19 @@ def test_original_record_declaration_matches_real_cpp17_reference(units,tmp_path
 @pytest.mark.parametrize('source',[
     'struct R{}; R make();',
     'struct R; R make();',
-    'class R{int value;};R make();',
-    'struct R{int value;R();};R make();',
     'struct R{int value;~R();};R make();',
-    'struct R{int value=42;};R make();',
-    'struct S{int value;};struct R{S value;};R make();',
-    'struct R{int value;};R make(){R r{};return r;}',
-    'struct R{int value;};R make();int main(){make();return 0;}',
     'struct R{int value;};R make();template<class T>int g(T x){make();return 0;}',
 ])
 def test_declarations_do_not_bypass_class_value_or_record_shape_boundaries(source):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source)
+    assert error.value.code=='cpp.unsupported.class-value-abi'
+
+
+@pytest.mark.parametrize('source',['struct R{int value;R();};R make();','struct R{int value=42;};R make();'])
+def test_results_that_only_the_itanium_abi_returns_as_c_aggregates(source):
+    CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source)
+    CppParser(target_triple='arm64-apple-darwin').parse(source)
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(target_triple='x86_64-pc-windows-msvc').parse(source)
     assert error.value.code=='cpp.unsupported.class-value-abi'

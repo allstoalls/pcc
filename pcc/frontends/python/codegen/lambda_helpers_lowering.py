@@ -32,10 +32,12 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_body_scope import (
+    class_body_qualname,
     class_nested_scope_env,
     enter_class_nested_scope,
     leave_class_nested_scope,
 )
+from pcc.frontends.python.codegen.generator_lowering import function_qualname
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
@@ -431,15 +433,15 @@ class LambdaHelperLoweringMixin:
     def _maybe_emit_native_lambda_func(
         self, expr: Lambda, rejection: Optional[list] = None,
     ) -> Optional[ir.Value]:
-        """Lower a small no-closure lambda to a pcc-native function object."""
-        arity = len(expr.params)
-        if arity > 3:
-            _record_native_lambda_rejection(rejection, "arity")
-            return None
-        param_names = [p.name for p in expr.params]
-        if any(name == "" for name in param_names):
-            _record_native_lambda_rejection(rejection, "parameter-name")
-            return None
+        """Lower a lambda to a pcc-native function object.
+
+        The function carries a signature like a ``def``'s, so the runtime
+        binds every call and the adapter gets one argument per parameter, with
+        defaults, ``*args`` and ``**kwargs`` filled in.
+        """
+        # The separators ``*`` and ``/`` are entries with an empty name.
+        formals = tuple(p for p in expr.params if p.name != "")
+        param_names = [p.name for p in formals]
         free_vars = self._lambda_free_vars(expr, param_names)
         # In a class body the lambda's free names do not see the body's
         # bindings; its defaults do (class_body_scope.py).
@@ -474,22 +476,12 @@ class LambdaHelperLoweringMixin:
                 _record_native_lambda_rejection(rejection, "free-variable")
                 return None
         free_var_names = tuple(sorted(fv for fv in free_vars if fv in capture_env))
-        default_params = tuple(
-            (i, p)
-            for i, p in enumerate(expr.params)
-            if getattr(p, "has_default", False)
-            and getattr(p, "default", None) is not None
-        )
-        default_capture_index = {
-            i: len(free_var_names) + default_i
-            for default_i, (i, _p) in enumerate(default_params)
-        }
-
         legacy_adapter = any(
             self._cpy_env_flags.get(name, False)
             or self._is_valueclass_payload_type(capture_env[name][2])
             for name in free_var_names
-        ) or any(self._expr_looks_cpython(param.default) for _index, param in default_params)
+        )
+        qualname = self._native_lambda_qualname()
 
         if not hasattr(self, "_native_lambda_func_counter"):
             self._native_lambda_func_counter = 0
@@ -527,11 +519,13 @@ class LambdaHelperLoweringMixin:
         # fresh never-set flag and leaked the last element.
         saved_ownership_state = _swap_in_fresh_ownership_state(self)
         saved_adapter_scope = getattr(self, "_lambda_adapter_root_scope", None)
+        saved_enclosing_qualname = self._lambda_enclosing_qualname
 
         entry = adapter.append_basic_block(name="entry")
         self.builder = ir.IRBuilder(entry)
         self.current_function = adapter
         self.current_func_def = None
+        self._lambda_enclosing_qualname = qualname
         self.env = {}
         # Receiver facts describe the enclosing locals at this point. The
         # body keeps only those of the values it copies now; a parameter or
@@ -582,49 +576,17 @@ class LambdaHelperLoweringMixin:
                 self.env[name] = (slot, _CSTR, DynType(name="dyn"))
                 bindings.append((name, slot))
 
-            args_len = self.builder.call(
-                self.runtime["py_tuple_len"], [adapter.args[1]],
-                name=self._fresh("lambda.args.len"),
-            )
             for index, name in enumerate(param_names):
                 slot = self._new_slot_call_root("lambda.parameter." + name)
                 roots.append(slot)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                if index in default_capture_index:
-                    has_arg = self.builder.icmp_signed(
-                        ">", args_len, ir.Constant(_I64, index),
-                        name=self._fresh(name + ".has_arg"),
-                    )
-                    arg_bb = adapter.append_basic_block(name=self._fresh(name + ".arg"))
-                    default_bb = adapter.append_basic_block(name=self._fresh(name + ".default"))
-                    cont_bb = adapter.append_basic_block(name=self._fresh(name + ".cont"))
-                    self.builder.cbranch(has_arg, arg_bb, default_bb)
-                    self.builder.position_at_end(arg_bb)
-                    value = self.builder.call(
-                        self.runtime["py_tuple_get"], [adapter.args[1], ir.Constant(_I64, index)],
-                        name=self._fresh(name + ".arg"),
-                    )
-                    self._publish_slot_call_owned(slot, value, label="lambda positional argument")
-                    self._emit_post_call_err_check(expr.span)
-                    self.builder.branch(cont_bb)
-                    self.builder.position_at_end(default_bb)
-                    value = self.builder.call(
-                        self.runtime["py_tuple_get"],
-                        [adapter.args[0], ir.Constant(_I64, default_capture_index[index])],
-                        name=self._fresh(name + ".default"),
-                    )
-                    self._publish_slot_call_owned(slot, value, label="lambda default argument")
-                    self._emit_post_call_err_check(expr.span)
-                    self.builder.branch(cont_bb)
-                    self.builder.position_at_end(cont_bb)
-                else:
-                    value = self.builder.call(
-                        self.runtime["py_tuple_get"], [adapter.args[1], ir.Constant(_I64, index)],
-                        name=self._fresh(name + ".arg"),
-                    )
-                    self._publish_slot_call_owned(slot, value, label="lambda positional argument")
-                    self._emit_post_call_err_check(expr.span)
+                value = self.builder.call(
+                    self.runtime["py_tuple_get"], [adapter.args[1], ir.Constant(_I64, index)],
+                    name=self._fresh(name + ".arg"),
+                )
+                self._publish_slot_call_owned(slot, value, label="lambda argument")
+                self._emit_post_call_err_check(expr.span)
                 self.env[name] = (slot, _CSTR, DynType(name="dyn"))
                 bindings.append((name, slot))
 
@@ -660,6 +622,7 @@ class LambdaHelperLoweringMixin:
                 self._owned_cpy_values = saved_owned_cpy_values
                 self.current_function = saved_current_fn
                 self.current_func_def = saved_current_fd
+                self._lambda_enclosing_qualname = saved_enclosing_qualname
                 self._ir_builder_env_flags = saved_ir_builder_flags
                 self.loop_stack = saved_loops
                 self._current_entry_block = saved_entry_block
@@ -689,60 +652,15 @@ class LambdaHelperLoweringMixin:
                 argument_roots.append((slot, True))
                 self.env[fv] = (slot, _CSTR, DynType(name="dyn"))
 
-            args_len = self.builder.call(
-                self.runtime["py_tuple_len"],
-                [adapter.args[1]],
-                name=self._fresh("lambda.args.len"),
-            )
             for i, pname in enumerate(param_names):
-                slot = self.builder.alloca(_CSTR, name=f"{pname}.addr")
-                if i in default_capture_index:
-                    has_arg = self.builder.icmp_signed(
-                        ">",
-                        args_len,
-                        ir.Constant(_I64, i),
-                        name=self._fresh(f"{pname}.has_arg"),
-                    )
-                    arg_bb = adapter.append_basic_block(name=self._fresh(f"{pname}.arg"))
-                    default_bb = adapter.append_basic_block(
-                        name=self._fresh(f"{pname}.default")
-                    )
-                    cont_bb = adapter.append_basic_block(name=self._fresh(f"{pname}.cont"))
-                    self.builder.cbranch(has_arg, arg_bb, default_bb)
-
-                    self.builder.position_at_end(arg_bb)
-                    obj = self.builder.call(
-                        self.runtime["py_tuple_get"],
-                        [adapter.args[1], ir.Constant(_I64, i)],
-                        name=self._fresh(f"{pname}.arg"),
-                    )
-                    self.builder.store(obj, slot)
-                    self.builder.branch(cont_bb)
-
-                    self.builder.position_at_end(default_bb)
-                    obj = self.builder.call(
-                        self.runtime["py_tuple_get"],
-                        [
-                            adapter.args[0],
-                            ir.Constant(_I64, default_capture_index[i]),
-                        ],
-                        name=self._fresh(f"{pname}.default"),
-                    )
-                    self.builder.store(obj, slot)
-                    self.builder.branch(cont_bb)
-
-                    self.builder.position_at_end(cont_bb)
-                else:
-                    obj = self.builder.call(
-                        self.runtime["py_tuple_get"],
-                        [adapter.args[1], ir.Constant(_I64, i)],
-                        name=self._fresh(f"{pname}.arg"),
-                    )
-                    self.builder.store(obj, slot)
-                # Both tuple-get arms return NEW references. Keep their common
-                # value traced across arbitrary callback bodies and retire it on
-                # normal return or exception, just like a named-function adapter.
-                obj = self.builder.load(slot, name=self._fresh(f"{pname}.bound"))
+                # A NEW reference. Keep it traced across arbitrary callback
+                # bodies and retire it on normal return or exception, just
+                # like a named-function adapter.
+                obj = self.builder.call(
+                    self.runtime["py_tuple_get"],
+                    [adapter.args[1], ir.Constant(_I64, i)],
+                    name=self._fresh(f"{pname}.arg"),
+                )
                 root = self._enter_container_temp_root(obj, self._fresh(f"{pname}.arg"))
                 argument_roots.append((root, True))
                 self.env[pname] = (root, _CSTR, DynType(name="dyn"))
@@ -798,6 +716,7 @@ class LambdaHelperLoweringMixin:
                 self._owned_cpy_values = saved_owned_cpy_values
                 self.current_function = saved_current_fn
                 self.current_func_def = saved_current_fd
+                self._lambda_enclosing_qualname = saved_enclosing_qualname
                 self._ir_builder_env_flags = saved_ir_builder_flags
                 self.loop_stack = saved_loops
                 self._current_entry_block = saved_entry_block
@@ -821,6 +740,7 @@ class LambdaHelperLoweringMixin:
         self._owned_cpy_values = saved_owned_cpy_values
         self.current_function = saved_current_fn
         self.current_func_def = saved_current_fd
+        self._lambda_enclosing_qualname = saved_enclosing_qualname
         self._ir_builder_env_flags = saved_ir_builder_flags
         self.loop_stack = saved_loops
         self._current_entry_block = saved_entry_block
@@ -829,9 +749,6 @@ class LambdaHelperLoweringMixin:
         self._lambda_adapter_root_scope = saved_adapter_scope
         _restore_ownership_state(self, saved_ownership_state)
 
-        # Foreign Python values retain their existing explicit bridge path.
-        # Ordinary native captures/defaults use the same authoritative slot
-        # producers as other call operands, in their existing capture order.
         capture_exprs = tuple(
             Name(
                 span=expr.span,
@@ -840,137 +757,52 @@ class LambdaHelperLoweringMixin:
             )
             for name in free_var_names
         )
-        default_exprs = tuple(param.default for _index, param in default_params)
-        legacy_bridge = any(saved_cpy_env_flags.get(name, False) for name in free_var_names)
-        legacy_bridge = legacy_bridge or any(
-            self._expr_looks_cpython(default) for default in default_exprs
+        display_name = self._pooled_cstr_ptr("<lambda>", ".pyfunc.name")
+        fd = FuncDef(
+            span=expr.span, name="<lambda>", args=formals,
+            return_ty=DynType(name="dyn"), body=(),
         )
-        legacy_bridge = legacy_bridge or any(
-            self._is_valueclass_payload_type(capture.ty) for capture in capture_exprs
+        fn_obj = self._emit_rooted_native_callable(
+            adapter, formals, capture_exprs, display_name, qualname, fd, "lambda.native",
+            nested_scope=True,
+            bridge_capture=self._bridge_lambda_capture if legacy_adapter else None,
         )
-        if not legacy_bridge:
-            previous = self._current_try_err_block()
-            target = previous if previous is not None else self._ensure_fn_err_exit()
-            saved_cleanup = self._cpy_operand_cleanup_block
-            output = self._slot_call_result_sink(expr)
-            owns_output = output is None
-            if owns_output:
-                output = self._new_slot_call_root("lambda.native.result")
-            roots = [output] if owns_output else []
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            try:
-                captures_root = self._new_slot_call_root("lambda.native.captures")
-                roots.append(captures_root)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                captures = self.builder.call(
-                    self.runtime["py_tuple_new"],
-                    [ir.Constant(_I64, len(capture_exprs) + len(default_exprs))],
-                    name=self._fresh("lambda.native.captures.new"),
-                )
-                self._publish_slot_call_owned(captures_root, captures, label="lambda captures")
-                self._emit_post_call_err_check(expr.span)
-                self._guard_cpy_value_not_null(self.builder.load(captures_root))
-                for index, capture in enumerate(capture_exprs + default_exprs):
-                    class_scope = None
-                    if index < len(capture_exprs):
-                        class_scope = enter_class_nested_scope(self)
-                    try:
-                        item = self._emit_slot_call_operand(capture, "lambda.native.capture")
-                    finally:
-                        leave_class_nested_scope(self, class_scope)
-                    roots.append(item)
-                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                    self._cpy_operand_cleanup_block = self._try_err_block
-                    self._slot_call_runtime_call(
-                        "py_tuple_set_item", (captures_root, item),
-                        suffix_args=(ir.Constant(_I64, index),),
-                        argument_order=(0, 2, 1), span=expr.span,
-                    )
-                    self._release_slot_call_roots((item,))
-                    roots.pop()
-                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                    self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_func_new", (captures_root,), result_slot=output,
-                    suffix_args=(adapter,), argument_order=(1, 0), span=expr.span,
-                )
-                self._guard_cpy_value_not_null(self.builder.load(output))
-                self._release_slot_call_roots((captures_root,))
-                if owns_output:
-                    self._try_err_block = self._slot_call_cleanup_block((output,), target)
-                    self._cpy_operand_cleanup_block = self._try_err_block
-                    return self._take_slot_call_root(output)
-                # The caller owns this already-published root; a borrowed load
-                # only satisfies the expression interface, not a new handoff.
-                return self.builder.load(output, name=self._fresh("lambda.native.rooted"))
-            finally:
-                self._try_err_block = previous
-                self._cpy_operand_cleanup_block = saved_cleanup
+        output = self._slot_call_result_sink(expr)
+        if output is None:
+            # A NEW reference, including when the lambda is used directly as
+            # an argument rather than hoisted into a local def.
+            self._note_owned_object_value(fn_obj)
+            return fn_obj
+        self._publish_slot_call_owned(output, fn_obj, label="lambda function")
+        # The caller owns this already-published root; a borrowed load
+        # only satisfies the expression interface, not a new handoff.
+        return self.builder.load(output, name=self._fresh("lambda.native.rooted"))
 
-        captures = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, len(free_var_names) + len(default_params))],
-            name=self._fresh("lambda.native.captures"),
+    def _native_lambda_qualname(self) -> str:
+        """CPython's ``__qualname__`` of a lambda written at this point."""
+        class_name = class_body_qualname(self)
+        if class_name != "":
+            return class_name + ".<lambda>"
+        enclosing = self._lambda_enclosing_qualname
+        fd = self.current_func_def
+        if enclosing == "" and fd is not None:
+            enclosing = function_qualname(self, fd, self.current_class)
+        if enclosing == "":
+            return "<lambda>"
+        return enclosing + ".<locals>.<lambda>"
+
+    def _bridge_lambda_capture(self, capture: Name, captures, index: int) -> None:
+        """Store a captured value that may be a CPython object or a valueclass
+        payload, as an object, into the captures tuple."""
+        raw = self._emit_name(capture)
+        raw_is_cpy = raw in self._cpy_values
+        obj = self._emit_value_as_pcc_object_or_bridge(raw, capture.ty, "lambda.cap.bridge")
+        self.builder.call(
+            self.runtime["py_tuple_set_item"],
+            [self.builder.load(captures), ir.Constant(_I64, index), obj],
         )
-        for i, fv in enumerate(free_var_names):
-            cap_slot = capture_env.get(fv)
-            cap_ty: Type = DynType(name="dyn")
-            if cap_slot is not None:
-                cap_ty = cap_slot[2]
-            class_scope = enter_class_nested_scope(self)
-            try:
-                raw = self._emit_name(
-                    Name(span=expr.span, ty=cap_ty, ident=fv),
-                )
-            finally:
-                leave_class_nested_scope(self, class_scope)
-            raw_is_cpy = raw in self._cpy_values
-            obj = self._emit_value_as_pcc_object_or_bridge(
-                raw,
-                cap_ty,
-                "lambda.cap.bridge",
-            )
-            self.builder.call(
-                self.runtime["py_tuple_set_item"],
-                [captures, ir.Constant(_I64, i), obj],
-            )
-            if raw_is_cpy:
-                # py_tuple_set_item retains rather than steals; the bridge
-                # result carries one pcc reference owned by this expression.
-                self._gc_release(obj)
-        for default_i, (_param_i, param) in enumerate(default_params):
-            default_expr = param.default
-            if default_expr is None:
-                continue
-            raw = self._emit_expr(default_expr)
-            raw_is_cpy = raw in self._cpy_values
-            obj = self._emit_value_as_pcc_object_or_bridge(
-                raw,
-                default_expr.ty,
-                "lambda.default.bridge",
-            )
-            self.builder.call(
-                self.runtime["py_tuple_set_item"],
-                [
-                    captures,
-                    ir.Constant(_I64, len(free_var_names) + default_i),
-                    obj,
-                ],
-            )
-            if raw_is_cpy:
-                self._gc_release(obj)
-        fn_obj = self.builder.call(
-            self.runtime["py_func_new"],
-            [adapter, captures],
-            name=self._fresh("lambda.native.func"),
-        )
-        self._gc_release(captures)
-        # py_func_new returns a NEW reference, including when the lambda is
-        # used directly as an argument rather than hoisted into a local def.
-        self._note_owned_object_value(fn_obj)
-        return fn_obj
+        if raw_is_cpy:
+            self._gc_release(obj)
 
     def _capture_value_as_cpython(self, name: str) -> Optional[ir.Value]:
         """Load ``name`` from the current outer scope as a CPython object.

@@ -94,7 +94,11 @@ typedef __UINTMAX_TYPE__ uintmax_t;
 #define WCHAR_MIN (-WCHAR_MAX - 1)
 #endif
 #define WINT_MAX __WINT_MAX__
+#if __WINT_MAX__ == __UINT16_MAX__ || __WINT_MAX__ == __UINT32_MAX__
+#define WINT_MIN (WINT_MAX - WINT_MAX)
+#else
 #define WINT_MIN (-WINT_MAX - 1)
+#endif
 
 /* C99 7.18.4: constants match the promoted least-width/max-width types.
  * In particular, uint_least8_t and uint_least16_t promote to signed int. */
@@ -104,14 +108,17 @@ typedef __UINTMAX_TYPE__ uintmax_t;
 #define UINT16_C(value) value
 #define INT32_C(value) value
 #define UINT32_C(value) value ## U
-#if __SIZEOF_LONG__ == 8
+#if __SIZEOF_LONG__ == 8 && !defined(__APPLE__)
 #define INT64_C(value) value ## L
 #define UINT64_C(value) value ## UL
-#define INTMAX_C(value) value ## L
-#define UINTMAX_C(value) value ## UL
 #else
 #define INT64_C(value) value ## LL
 #define UINT64_C(value) value ## ULL
+#endif
+#if __SIZEOF_LONG__ == 8
+#define INTMAX_C(value) value ## L
+#define UINTMAX_C(value) value ## UL
+#else
 #define INTMAX_C(value) value ## LL
 #define UINTMAX_C(value) value ## ULL
 #endif

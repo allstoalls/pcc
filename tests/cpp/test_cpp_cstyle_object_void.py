@@ -20,14 +20,7 @@ CASES = (
     ('once', 'int*get(int*p,int*n){*n=*n+1;return p;}int cpp_test_entry(){int x=42;int n=0;void*p=(void*)get(&x,&n);void*q=&x;if(p!=q)return 1;if(n!=1)return 2;return x;}'),
 )
 DEFERRED = (
-    ('remove-const', 'void*f(const int*p){return (void*)p;}', 'cpp.unsupported.c-style-cast'),
-    ('reverse', 'int*f(void*p){return (int*)p;}', 'cpp.unsupported.c-style-cast'),
-    ('integer', 'void*f(){return (void*)0;}', 'cpp.unsupported.c-style-cast'),
-    ('function-pointer', 'using F=int();void*f(F*p){return (void*)p;}', 'cpp.unsupported.function-pointers'),
-    ('void-identity', 'void*f(void*p){return (void*)p;}', 'cpp.unsupported.c-style-cast'),
     ('named-contract', 'void*f(int*p){return static_cast<void*>(p);}', 'cpp.unsupported.static-cast'),
-    ('dependent', 'template<class T>void*f(T*p){return (void*)p;}', 'cpp.unsupported.pointer-templates'),
-    ('nondependent-pattern', 'template<class T>void*f(int*p){return (void*)p;}', 'cpp.unsupported.pointer-templates'),
 )
 
 @pytest.mark.parametrize('name,source', CASES, ids=[row[0] for row in CASES])

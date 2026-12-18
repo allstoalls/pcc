@@ -59,11 +59,6 @@ NEGATIVE = (
     ("scalar-dereference", "int main(){int b=0;std::copy_n(3,1,&b);return 0;}", "cpp.invalid-dereference"),
     ("void-pointer", "int main(){void*p=nullptr;int b=0;std::copy_n(p,1,&b);return 0;}", "cpp.unsupported.pointer-templates"),
     ("unmodeled-overload", "template<class T>T f(T x){return x;}int*f(int*x){return x;}int main(){int a=0;return *f(&a);}", "cpp.unsupported.pointer-templates"),
-    ("declarator-gap", "template<class T>T*f(T*x){return x;}int main(){return 0;}", "cpp.unsupported.pointer-templates"),
-    ("reference-gap", "template<class T>const T&f(const T&x){return x;}int main(){return 0;}", "cpp.unsupported.references"),
-    ("c-style-const-removal", "int main(){const int x=1;char*p=(char*)&x;return 0;}", "cpp.unsupported.c-style-cast"),
-    ("c-style-void-recovery", "int main(){void*p=nullptr;int*q=(int*)p;return 0;}", "cpp.unsupported.c-style-cast"),
-    ("c-style-pointer-to-integer", "int main(){int x=1;return (long long)&x;}", "cpp.unsupported.c-style-cast"),
 )
 
 

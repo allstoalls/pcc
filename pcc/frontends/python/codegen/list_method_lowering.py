@@ -151,6 +151,47 @@ def _list_method_box(host, e: Expr) -> ir.Value:
 
 
 class ListMethodLoweringMixin:
+    def _emit_list_item_method(self, recv, expr, recv_expr=None):
+        """``insert``/``remove``/``index``/``count`` with their item operand.
+
+        ``recv_expr`` is the receiver's expression when this call evaluated
+        it. Returns None for an unsupported argument count, and the machine
+        integer of ``index`` and ``count``.
+        """
+        name = expr.func.name
+        args = expr.args
+        if not 1 <= len(args) <= {"insert": 2, "index": 3}.get(name, 1):
+            return None
+        if name == "insert":
+            if len(args) != 2:
+                return None
+            item_expr = args[1]
+            call_args = [recv, self._emit_expr_as_i64(args[0])]
+            item = _list_method_box(self, item_expr)
+            call_args.append(item)
+            runtime_name = "py_list_insert"
+        else:
+            item_expr = args[0]
+            item = _list_method_box(self, item_expr)
+            call_args = [recv, item]
+            runtime_name = "py_list_" + name
+            if len(args) > 1:
+                runtime_name = "py_list_index_range"
+                call_args.append(self._emit_expr_as_i64(args[1]))
+                call_args.append(
+                    self._emit_expr_as_i64(args[2]) if len(args) == 3
+                    else ir.Constant(_I64, _LIST_INDEX_END_SENTINEL)
+                )
+        operands = ((item, item_expr),)
+        if recv_expr is not None:
+            operands = ((recv, recv_expr),) + operands
+        has_result = name in ("index", "count")
+        result = self._call_releasing_operands(
+            runtime_name, call_args, operands, self._expr_span_or_none(expr),
+            "list." + name if has_result else None,
+        )
+        return result if has_result else self._emit_none_literal()
+
     def _maybe_emit_list_method_via_dyn(
         self,
         expr: Call,
@@ -308,15 +349,18 @@ class ListMethodLoweringMixin:
             )
             return self._emit_none_literal()
 
-        if name == "insert":
-            if len(expr.args) != 2:
+        if name in ("insert", "remove"):
+            return self._emit_list_item_method(recv, expr)
+
+        if name in ("index", "count"):
+            position = self._emit_list_item_method(recv, expr)
+            if position is None:
                 return None
-            idx_val = self._emit_expr_as_i64(expr.args[0])
-            self.builder.call(
-                self.runtime["py_list_insert"],
-                [recv, idx_val, _list_method_box(self, expr.args[1])],
+            return self.builder.call(
+                self.runtime["py_int_from_i64"],
+                [position],
+                name=self._fresh("dyn.list." + name),
             )
-            return self._emit_none_literal()
 
         if name == "pop":
             if len(expr.args) == 0:
@@ -333,67 +377,11 @@ class ListMethodLoweringMixin:
             self._emit_post_call_err_check(getattr(expr, "span", None))
             return popped
 
-        if name == "remove":
-            if len(expr.args) != 1:
-                return None
-            self.builder.call(
-                self.runtime["py_list_remove"],
-                [recv, _list_method_box(self, expr.args[0])],
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            return self._emit_none_literal()
-
         if name == "clear":
             if len(expr.args) != 0:
                 return None
             self.builder.call(self.runtime["py_list_clear"], [recv])
             return self._emit_none_literal()
-
-        if name == "index":
-            if len(expr.args) < 1 or len(expr.args) > 3:
-                return None
-            if len(expr.args) == 1:
-                idx = self.builder.call(
-                    self.runtime["py_list_index"],
-                    [recv, _list_method_box(self, expr.args[0])],
-                    name=self._fresh("dyn.list.index.i64"),
-                )
-            else:
-                start_val = self._emit_expr_as_i64(expr.args[1])
-                if len(expr.args) == 3:
-                    end_val = self._emit_expr_as_i64(expr.args[2])
-                else:
-                    end_val = ir.Constant(_I64, _LIST_INDEX_END_SENTINEL)
-                idx = self.builder.call(
-                    self.runtime["py_list_index_range"],
-                    [
-                        recv,
-                        _list_method_box(self, expr.args[0]),
-                        start_val,
-                        end_val,
-                    ],
-                    name=self._fresh("dyn.list.index.range.i64"),
-                )
-                self._emit_post_call_err_check(getattr(expr, "span", None))
-            return self.builder.call(
-                self.runtime["py_int_from_i64"],
-                [idx],
-                name=self._fresh("dyn.list.index"),
-            )
-
-        if name == "count":
-            if len(expr.args) != 1:
-                return None
-            count = self.builder.call(
-                self.runtime["py_list_count"],
-                [recv, _list_method_box(self, expr.args[0])],
-                name=self._fresh("dyn.list.count.i64"),
-            )
-            return self.builder.call(
-                self.runtime["py_int_from_i64"],
-                [count],
-                name=self._fresh("dyn.list.count"),
-            )
 
         if name == "reverse":
             if len(expr.args) != 0:
@@ -985,6 +973,55 @@ class ListMethodLoweringMixin:
         self._note_owned_object_value(result)
         return result
 
+    def _emit_typed_list_sort(self, recv, expr, list_ty, sort_key_spec, sort_key_expr,
+                              sort_reverse_const):
+        """Sort a list receiver in place; the caller releases the receiver."""
+        # sort(key=<supported inline callable>, reverse=<bool const>):
+        # sort in place, then optionally reverse. Unsupported key callables
+        # and non-constant reverse were already bounced by the kwargs guard.
+        if sort_key_spec is not None:
+            return self._emit_list_sort_with_key_lifetime(
+                recv, sort_key_spec, sort_key_expr, sort_reverse_const,
+            )
+        elem_hint = None
+        if isinstance(expr.func.obj, Name):
+            elem_hint = self.env_list_elem_class_hint.get(expr.func.obj.ident)
+        if elem_hint is not None:
+            info = self._resolve_method_mro(elem_hint, "__lt__")
+            if info is None or not info.valueclass:
+                # An ordinary class's __lt__ runs arbitrary code, including
+                # a collection that moves objects: compare by rich
+                # comparison over the runtime's leased slots, as sorted()
+                # does. Valueclass boxes keep the direct __lt__ lane below.
+                self.builder.call(
+                    self.runtime["py_list_sort_keyed"],
+                    [recv, ir.Constant(_CSTR, None),
+                     ir.Constant(_I64, 1 if sort_reverse_const else 0)],
+                    name=self._fresh("list.sort.objects"),
+                )
+                self._emit_post_call_err_check(expr.span)
+                return self._emit_none_literal()
+        working = self._begin_list_sort_transaction(recv, sort_reverse_const)
+        if elem_hint is not None:
+            self._emit_list_sort_with_dunder_lt(
+                working,
+                elem_hint,
+                list_ty.elem,
+            )
+            return self._finish_list_sort_transaction(
+                recv, working, sort_reverse_const
+            )
+        sorted_list = self.builder.call(
+            self.runtime["py_obj_sorted"],
+            [working],
+            name=self._fresh("list.sort.sorted"),
+        )
+        self._restore_list_sort_on_error(recv, working, sorted_list)
+        self._gc_release(working)
+        return self._finish_list_sort_transaction(
+            recv, sorted_list, sort_reverse_const
+        )
+
     def _maybe_emit_list_method(
         self,
         expr: Call,
@@ -1039,51 +1076,21 @@ class ListMethodLoweringMixin:
         if name == "sort":
             if expr.args:
                 return None
-            # sort(key=<supported inline callable>, reverse=<bool const>):
-            # sort in place, then optionally reverse. Unsupported key callables
-            # and non-constant reverse were already bounced by the kwargs guard.
-            if sort_key_spec is not None:
-                return self._emit_list_sort_with_key_lifetime(
-                    recv, sort_key_spec, sort_key_expr, sort_reverse_const,
+            owned = self._owned_operands(((recv, attr.obj),))
+            outer_error = self._current_try_err_block()
+            if owned:
+                target = outer_error if outer_error is not None else self._ensure_fn_err_exit()
+                self._try_err_block = self._make_cpy_operand_cleanup_block(
+                    (), (), target, "list.sort.receiver", ((recv, True),),
                 )
-            elem_hint = None
-            if isinstance(attr.obj, Name):
-                elem_hint = self.env_list_elem_class_hint.get(attr.obj.ident)
-            if elem_hint is not None:
-                info = self._resolve_method_mro(elem_hint, "__lt__")
-                if info is None or not info.valueclass:
-                    # An ordinary class's __lt__ runs arbitrary code, including
-                    # a collection that moves objects: compare by rich
-                    # comparison over the runtime's leased slots, as sorted()
-                    # does. Valueclass boxes keep the direct __lt__ lane below.
-                    self.builder.call(
-                        self.runtime["py_list_sort_keyed"],
-                        [recv, ir.Constant(_CSTR, None),
-                         ir.Constant(_I64, 1 if sort_reverse_const else 0)],
-                        name=self._fresh("list.sort.objects"),
-                    )
-                    self._emit_post_call_err_check(expr.span)
-                    return self._emit_none_literal()
-            working = self._begin_list_sort_transaction(recv, sort_reverse_const)
-            if elem_hint is not None:
-                self._emit_list_sort_with_dunder_lt(
-                    working,
-                    elem_hint,
-                    list_ty.elem,
+            try:
+                result = self._emit_typed_list_sort(
+                    recv, expr, list_ty, sort_key_spec, sort_key_expr, sort_reverse_const,
                 )
-                return self._finish_list_sort_transaction(
-                    recv, working, sort_reverse_const
-                )
-            sorted_list = self.builder.call(
-                self.runtime["py_obj_sorted"],
-                [working],
-                name=self._fresh("list.sort.sorted"),
-            )
-            self._restore_list_sort_on_error(recv, working, sorted_list)
-            self._gc_release(working)
-            return self._finish_list_sort_transaction(
-                recv, sorted_list, sort_reverse_const
-            )
+            finally:
+                self._try_err_block = outer_error
+            self._release_operands(owned)
+            return result
 
         if name == "append":
             if len(expr.args) != 1:
@@ -1260,15 +1267,8 @@ class ListMethodLoweringMixin:
                 [recv, _list_method_box(self, expr.args[0])],
             )
             return self._emit_none_literal()
-        if name == "insert":
-            if len(expr.args) != 2:
-                return None
-            idx_val = self._emit_expr_as_i64(expr.args[0])
-            self.builder.call(
-                self.runtime["py_list_insert"],
-                [recv, idx_val, _list_method_box(self, expr.args[1])],
-            )
-            return self._emit_none_literal()
+        if name in ("insert", "remove", "index", "count"):
+            return self._emit_list_item_method(recv, expr, attr.obj)
         if name == "pop":
             if len(expr.args) == 0:
                 idx_val = ir.Constant(_I64, -1)
@@ -1297,53 +1297,19 @@ class ListMethodLoweringMixin:
                     list_ty.elem,
                 )
             return popped
-        if name == "remove":
-            if len(expr.args) != 1:
-                return None
-            self.builder.call(
-                self.runtime["py_list_remove"],
-                [recv, _list_method_box(self, expr.args[0])],
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            return self._emit_none_literal()
         if name == "clear":
             if len(expr.args) != 0:
                 return None
-            self.builder.call(self.runtime["py_list_clear"], [recv])
+            self._call_releasing_operands(
+                "py_list_clear", [recv], ((recv, attr.obj),), self._expr_span_or_none(expr),
+            )
             return self._emit_none_literal()
-        if name == "index":
-            if len(expr.args) < 1 or len(expr.args) > 3:
-                return None
-            if len(expr.args) == 1:
-                return self.builder.call(
-                    self.runtime["py_list_index"],
-                    [recv, _list_method_box(self, expr.args[0])],
-                    name=self._fresh("list.index"),
-                )
-            start_val = self._emit_expr_as_i64(expr.args[1])
-            if len(expr.args) == 3:
-                end_val = self._emit_expr_as_i64(expr.args[2])
-            else:
-                end_val = ir.Constant(_I64, _LIST_INDEX_END_SENTINEL)
-            res = self.builder.call(
-                self.runtime["py_list_index_range"],
-                [recv, _list_method_box(self, expr.args[0]), start_val, end_val],
-                name=self._fresh("list.index.range"),
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            return res
-        if name == "count":
-            if len(expr.args) != 1:
-                return None
-            return self.builder.call(
-                self.runtime["py_list_count"],
-                [recv, _list_method_box(self, expr.args[0])],
-                name=self._fresh("list.count"),
-            )
         if name == "reverse":
             if len(expr.args) != 0:
                 return None
-            self.builder.call(self.runtime["py_list_reverse"], [recv])
+            self._call_releasing_operands(
+                "py_list_reverse", [recv], ((recv, attr.obj),), self._expr_span_or_none(expr),
+            )
             return self._emit_none_literal()
         if name == "copy":
             if len(expr.args) != 0:
@@ -1403,7 +1369,8 @@ class ListMethodLoweringMixin:
                 result = self._emit_none_literal()
             else:
                 working = self._begin_list_sort_transaction(recv, reverse)
-                self._emit_list_sort_by_key(working, key_spec)
+                failed = self._list_sort_failure_block(recv, working)
+                self._emit_list_sort_by_key(working, key_spec, failed)
                 result = self._finish_list_sort_transaction(recv, working, reverse)
         finally:
             # Retire the callback after publishing the sorted receiver: its
@@ -1441,9 +1408,10 @@ class ListMethodLoweringMixin:
         then holds every original item, without any added during the sort.
         Clear and extend ignore the pending exception, unlike set_slice.
         """
-        fn = self.current_function
-        failed_bb = fn.append_basic_block(name=self._fresh("list.sort.failed"))
-        sorted_bb = fn.append_basic_block(name=self._fresh("list.sort.sorted"))
+        failed_bb = self._list_sort_failure_block(recv, working)
+        sorted_bb = self.current_function.append_basic_block(
+            name=self._fresh("list.sort.sorted"),
+        )
         failed = self.builder.icmp_unsigned(
             "==",
             ordered,
@@ -1451,16 +1419,25 @@ class ListMethodLoweringMixin:
             name=self._fresh("list.sort.failed.i1"),
         )
         self.builder.cbranch(failed, failed_bb, sorted_bb)
-        self.builder.position_at_end(failed_bb)
-        self.builder.call(self.runtime["py_list_clear"], [recv])
-        self.builder.call(self.runtime["py_list_extend"], [recv, working])
-        self._gc_release(working)
+        self.builder.position_at_end(sorted_bb)
+
+    def _list_sort_failure_block(self, recv: ir.Value, working: ir.Value):
+        """A block that gives ``recv`` its items back and leaves the sort."""
         err_target = (
             getattr(self, "_try_err_block", None)
             or self._ensure_fn_err_exit()
         )
+        current = self.builder.block
+        failed_bb = self.current_function.append_basic_block(
+            name=self._fresh("list.sort.failed"),
+        )
+        self.builder.position_at_end(failed_bb)
+        self.builder.call(self.runtime["py_list_clear"], [recv])
+        self.builder.call(self.runtime["py_list_extend"], [recv, working])
+        self._gc_release(working)
         self.builder.branch(err_target)
-        self.builder.position_at_end(sorted_bb)
+        self.builder.position_at_end(current)
+        return failed_bb
 
     def _finish_list_sort_transaction(
         self,
@@ -1752,10 +1729,13 @@ class ListMethodLoweringMixin:
 
     def _emit_key_of(self, obj, key_spec):
         """Inline the simple key extraction described by ``key_spec`` against
-        element object ``obj`` (PyObject*), returning the key PyObject*."""
+        element object ``obj`` (PyObject*), returning a NEW key reference.
+
+        Every step leaves through the active error handler when it raises.
+        """
         kind, data = key_spec
         if kind == "self":
-            return obj
+            return self._gc_retain(obj, name=self._fresh("sortkey.self"))
         if kind == "callable":
             args = self.builder.call(
                 self.runtime["py_tuple_new"],
@@ -1766,55 +1746,47 @@ class ListMethodLoweringMixin:
                 self.runtime["py_tuple_set_item"],
                 [args, ir.Constant(_I64, 0), obj],
             )
-            result = self.builder.call(
-                self.runtime["py_obj_call"],
-                [data, args, self._emit_none_literal()],
-                name=self._fresh("sortkey.call"),
-            )
-            self._gc_release(args)
-            self._emit_post_call_err_check()
-            return result
+            return self._emit_key_step("py_obj_call", [data, args, self._emit_none_literal()], args)
         if kind == "tuple":
             # Build a tuple of the component keys; py_obj_lt orders tuples
-            # lexicographically. Mirrors the tuple-literal lowering (no extra
-            # incref before py_tuple_set_item).
+            # lexicographically. py_tuple_set_item takes its own reference.
             tup = self.builder.call(
                 self.runtime["py_tuple_new"],
                 [ir.Constant(_I64, len(data))],
                 name=self._fresh("sortkey.tuple"),
             )
-            for i, subspec in enumerate(data):
-                sub = self._emit_key_of(obj, subspec)
-                self.builder.call(
-                    self.runtime["py_tuple_set_item"],
-                    [tup, ir.Constant(_I64, i), sub],
-                )
+            outer_error = self._current_try_err_block()
+            target = outer_error if outer_error is not None else self._ensure_fn_err_exit()
+            self._try_err_block = self._make_cpy_operand_cleanup_block(
+                (), (), target, "sortkey.tuple.error", ((tup, True),),
+            )
+            try:
+                for i, subspec in enumerate(data):
+                    sub = self._emit_key_of(obj, subspec)
+                    self.builder.call(
+                        self.runtime["py_tuple_set_item"],
+                        [tup, ir.Constant(_I64, i), sub],
+                    )
+                    self._gc_release(sub)
+            finally:
+                self._try_err_block = outer_error
             return tup
         if kind == "attr":
-            cur = obj
+            current = None
             for part in data:
-                cur = self.builder.call(
-                    self.runtime["py_obj_getattr"],
-                    [cur, self._attr_name_ptr(part)],
-                    name=self._fresh("sortkey.attr"),
+                current = self._emit_key_step(
+                    "py_obj_getattr",
+                    [obj if current is None else current, self._attr_name_ptr(part)],
+                    current,
                 )
-            return cur
+            return current
         if kind == "strmethod":
             # No-arg str method (gated to str elements at spec time):
             # py_str_<m>(obj) returns the transformed str key.
-            return self.builder.call(
-                self.runtime["py_str_" + data],
-                [obj],
-                name=self._fresh("sortkey.strmethod"),
-            )
+            return self._emit_key_step("py_str_" + data, [obj])
         if kind == "len":
             # key=len is the builtin: an unsized element raises its TypeError.
-            length = self.builder.call(
-                self.runtime["py_builtin_len"],
-                [obj],
-                name=self._fresh("sortkey.len.raw"),
-            )
-            self._emit_post_call_err_check()
+            length = self._emit_key_step("py_builtin_len", [obj])
             return self.builder.call(
                 self.runtime["py_int_from_i64"],
                 [length],
@@ -1822,38 +1794,30 @@ class ListMethodLoweringMixin:
             )
         if kind == "sum":
             # sum() of the selected part, as the builtin computes it.
-            src = self._emit_key_of(obj, data)
-            total = self.builder.call(
-                self.runtime["py_builtin_sum1"],
-                [src],
-                name=self._fresh("sortkey.sum"),
-            )
-            self._emit_post_call_err_check()
-            return total
+            source = self._emit_key_of(obj, data)
+            return self._emit_key_step("py_builtin_sum1", [source], source)
         if kind == "neg":
-            # Descending key: 0 - subkey via the generic py_obj_sub (handles
-            # int and float keys). ``data`` is the wrapped attr/index subspec.
-            sub = self._emit_key_of(obj, data)
-            zero = self.builder.call(
-                self.runtime["py_int_from_i64"],
-                [ir.Constant(_I64, 0)],
-                name=self._fresh("sortkey.neg.zero"),
-            )
-            return self.builder.call(
-                self.runtime["py_obj_sub"],
-                [zero, sub],
-                name=self._fresh("sortkey.neg"),
-            )
-        idx_box = self.builder.call(
+            # Descending key: the negation of the wrapped attr/index subspec.
+            operand = self._emit_key_of(obj, data)
+            return self._emit_key_step("py_obj_neg", [operand], operand)
+        index = self.builder.call(
             self.runtime["py_int_from_i64"],
             [ir.Constant(_I64, data)],
             name=self._fresh("sortkey.idx.box"),
         )
-        return self.builder.call(
-            self.runtime["py_obj_getitem"],
-            [obj, idx_box],
-            name=self._fresh("sortkey.item"),
+        return self._emit_key_step("py_obj_subscript", [obj, index], index)
+
+    def _emit_key_step(self, runtime_name, args, owned=None):
+        """One runtime call of a key; ``owned`` is the temporary it consumes."""
+        result = self.builder.call(
+            self.runtime[runtime_name], args, name=self._fresh("sortkey.step"),
         )
+        self._emit_post_call_err_check(
+            release_on_error=() if owned is None else (owned,),
+        )
+        if owned is not None:
+            self._gc_release(owned)
+        return result
 
     def _emit_sorted_with_key_lambda(self, expr, key_lambda, reverse_const, reverse_expr=None):
         """Evaluate the iterable before the key and use the rooted sort ABI."""
@@ -1949,8 +1913,10 @@ class ListMethodLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_list_sort_by_key(self, recv, key_spec):
+    def _emit_list_sort_by_key(self, recv, key_spec, failed):
         """Sort ``recv`` by ``key_spec`` in ``O(n log n)`` comparisons.
+
+        Control leaves through ``failed`` when a key or a comparison raises.
 
         Emits a Schwartzian transform: build ``(key(elem), index, elem)``
         tuples, hand them to ``py_obj_sorted`` — the runtime's bottom-up stable
@@ -1997,7 +1963,14 @@ class ListMethodLoweringMixin:
             [recv, bi_cur],
             name=self._fresh("sortkey.elem"),
         )
-        key_val = self._emit_key_of(elem, key_spec)
+        outer_error = self._current_try_err_block()
+        self._try_err_block = self._make_cpy_operand_cleanup_block(
+            (), (), failed, "sortkey.error", ((elem, True), (pairs, True)),
+        )
+        try:
+            key_val = self._emit_key_of(elem, key_spec)
+        finally:
+            self._try_err_block = outer_error
         idx_obj = self.builder.call(
             self.runtime["py_int_from_i64"],
             [bi_cur],
@@ -2038,6 +2011,18 @@ class ListMethodLoweringMixin:
         ordered = self.builder.call(
             self.runtime["py_obj_sorted"], [pairs], name=self._fresh("sortkey.ordered")
         )
+        self._gc_release(pairs)
+        # NULL: comparing two keys raised.
+        ordered_bb = fn.append_basic_block(name=self._fresh("sortkey.sorted"))
+        self.builder.cbranch(
+            self.builder.icmp_unsigned(
+                "==", ordered, ir.Constant(ordered.type, None),
+                name=self._fresh("sortkey.failed"),
+            ),
+            failed,
+            ordered_bb,
+        )
+        self.builder.position_at_end(ordered_bb)
         # ---- write-back pass: recv[i] = ordered[i][2]
         wi_slot = self._alloca_in_entry(_I64, name="sortkey.wi.addr")
         self.builder.store(ir.Constant(_I64, 0), wi_slot)
@@ -2074,99 +2059,3 @@ class ListMethodLoweringMixin:
         self.builder.branch(wcond)
         self.builder.position_at_end(wdone)
         self._gc_release(ordered)
-        self._gc_release(pairs)
-
-    def _emit_list_insertion_sort_by_key(self, recv, key_spec):
-        """In-place insertion sort of list ``recv`` ordering by
-        ``py_obj_lt(key(elem), key(prev))``. Mirrors
-        _emit_list_sort_with_dunder_lt's CFG, swapping the per-pair compare.
-
-        Superseded on the hot path by :meth:`_emit_list_sort_by_key`; kept
-        because it needs no temporaries and remains the reference for the
-        stable ordering that method must reproduce."""
-        fn = self.current_function
-        n_val = self.builder.call(
-            self.runtime["py_list_len"], [recv], name=self._fresh("sortkey.len")
-        )
-        i_slot = self._alloca_in_entry(_I64, name="sortkey.i.addr")
-        j_slot = self._alloca_in_entry(_I64, name="sortkey.j.addr")
-        cur_slot = self._alloca_in_entry(_CSTR, name="sortkey.cur.addr")
-        self.builder.store(ir.Constant(_I64, 1), i_slot)
-        outer_cond = fn.append_basic_block(name=self._fresh("sortkey.ocond"))
-        outer_body = fn.append_basic_block(name=self._fresh("sortkey.obody"))
-        inner_cond = fn.append_basic_block(name=self._fresh("sortkey.icond"))
-        inner_cmp = fn.append_basic_block(name=self._fresh("sortkey.icmp"))
-        inner_shift = fn.append_basic_block(name=self._fresh("sortkey.ishift"))
-        inner_done = fn.append_basic_block(name=self._fresh("sortkey.iplace"))
-        outer_step = fn.append_basic_block(name=self._fresh("sortkey.ostep"))
-        done_bb = fn.append_basic_block(name=self._fresh("sortkey.odone"))
-
-        self.builder.branch(outer_cond)
-        self.builder.position_at_end(outer_cond)
-        i_val = self.builder.load(i_slot, name=self._fresh("sortkey.i"))
-        outer_ok = self.builder.icmp_signed(
-            "<", i_val, n_val, name=self._fresh("sortkey.outer_ok")
-        )
-        self.builder.cbranch(outer_ok, outer_body, done_bb)
-
-        self.builder.position_at_end(outer_body)
-        cur = self.builder.call(
-            self.runtime["py_list_get"], [recv, i_val], name=self._fresh("sortkey.cur")
-        )
-        self.builder.store(cur, cur_slot)
-        self.builder.store(i_val, j_slot)
-        self.builder.branch(inner_cond)
-
-        self.builder.position_at_end(inner_cond)
-        j_val = self.builder.load(j_slot, name=self._fresh("sortkey.j"))
-        j_gt_zero = self.builder.icmp_signed(
-            ">", j_val, ir.Constant(_I64, 0), name=self._fresh("sortkey.j_gt_zero")
-        )
-        self.builder.cbranch(j_gt_zero, inner_cmp, inner_done)
-
-        self.builder.position_at_end(inner_cmp)
-        j_prev = self.builder.sub(
-            j_val, ir.Constant(_I64, 1), name=self._fresh("sortkey.j_prev")
-        )
-        prev = self.builder.call(
-            self.runtime["py_list_get"],
-            [recv, j_prev],
-            name=self._fresh("sortkey.prev"),
-        )
-        cur = self.builder.load(cur_slot, name=self._fresh("sortkey.cur2"))
-        key_cur = self._emit_key_of(cur, key_spec)
-        key_prev = self._emit_key_of(prev, key_spec)
-        less_i64 = self.builder.call(
-            self.runtime["py_obj_lt"],
-            [key_cur, key_prev],
-            name=self._fresh("sortkey.cmp.lt"),
-        )
-        less = self.builder.icmp_signed(
-            "!=",
-            less_i64,
-            ir.Constant(less_i64.type, 0),
-            name=self._fresh("sortkey.cmp.i1"),
-        )
-        self.builder.cbranch(less, inner_shift, inner_done)
-
-        self.builder.position_at_end(inner_shift)
-        self.builder.call(self.runtime["py_list_set"], [recv, j_val, prev])
-        self.builder.store(j_prev, j_slot)
-        self.builder.branch(inner_cond)
-
-        self.builder.position_at_end(inner_done)
-        j_final = self.builder.load(j_slot, name=self._fresh("sortkey.j_final"))
-        cur_final = self.builder.load(cur_slot, name=self._fresh("sortkey.cur3"))
-        self.builder.call(self.runtime["py_list_set"], [recv, j_final, cur_final])
-        self.builder.branch(outer_step)
-
-        self.builder.position_at_end(outer_step)
-        i_next = self.builder.add(
-            self.builder.load(i_slot, name=self._fresh("sortkey.i2")),
-            ir.Constant(_I64, 1),
-            name=self._fresh("sortkey.i_next"),
-        )
-        self.builder.store(i_next, i_slot)
-        self.builder.branch(outer_cond)
-
-        self.builder.position_at_end(done_bb)

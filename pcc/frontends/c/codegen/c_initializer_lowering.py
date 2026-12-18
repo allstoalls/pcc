@@ -8,7 +8,9 @@ import struct
 
 from pcc.ir.compat import ir_c as ir
 
+from pcc.frontends.c.codegen.c_complex_lowering import ComplexInitializerError
 from pcc.frontends.c.codegen.c_layout import BitFieldRef
+from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
 from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t
 from pcc.frontends.c.ast import c_ast as c_ast
@@ -797,6 +799,9 @@ class CInitializerLoweringMixin:
             isinstance(init_node, c_ast.UnaryOp)
             and init_node.op == "&"
         ):
+            if isinstance(init_node.expr, c_ast.UnaryOp) and init_node.expr.op == "*":
+                # C11 6.5.3.2p3: ``&*E`` is E; neither operator is evaluated.
+                return self._build_pointer_const(init_node.expr.expr, ir_type)
             addr = self._build_const_address(init_node.expr)
             if addr is not None:
                 if addr.type == ir_type:
@@ -925,6 +930,9 @@ class CInitializerLoweringMixin:
             if ptr_const is None:
                 return self._zero_bytes(size)
             return self._pointer_const_to_bytes(ptr_const)
+
+        if is_complex_ir_type(ir_type):
+            return self._const_complex_bytes(init_node, ir_type)
 
         if self._is_floating_ir_type(ir_type):
             try:
@@ -1165,6 +1173,9 @@ class CInitializerLoweringMixin:
         if isinstance(init_node, c_ast.CompoundLiteral):
             init_node = init_node.init
 
+        if is_complex_ir_type(ir_type):
+            return self._const_complex_initializer(init_node, ir_type)
+
         if getattr(ir_type, "is_union", False):
             address_init = self._union_address_const_init(init_node, ir_type)
             if address_init is not None:
@@ -1184,6 +1195,8 @@ class CInitializerLoweringMixin:
                     tail_bytes = raw[head_size : head_size + tail_size]
                     fields.append(ir.Constant(tail_type, tail_bytes))
                 return ir.Constant(ir_type, fields)
+            except ComplexInitializerError:
+                raise
             except Exception:
                 return self._zero_initializer(ir_type)
 
@@ -1323,6 +1336,8 @@ class CInitializerLoweringMixin:
                             )
                         )
                     return ir.Constant(ir_type, values)
+                except ComplexInitializerError:
+                    raise
                 except Exception:
                     return self._zero_initializer(ir_type)
             if isinstance(init_node, c_ast.InitList):
@@ -1482,7 +1497,8 @@ class CInitializerLoweringMixin:
                 self._safe_store(init_val, dest_ptr)
             return
 
-        scalar_node = self._scalar_init_node(init_node)
+        scalar_node = (self._complex_initializer_node(init_node) if is_complex_ir_type(target_type)
+                       else self._scalar_init_node(init_node))
         if scalar_node is None:
             return
         init_val, _ = self.codegen(scalar_node)
@@ -1610,7 +1626,7 @@ class CInitializerLoweringMixin:
                         return field_index, field_type, first_expr.expr
                 first_expr = first_expr.expr
 
-            if isinstance(field_type, (ir.ArrayType, ir.IdentifiedStructType, ir.LiteralStructType)):
+            if isinstance(field_type, ir.ArrayType) or _is_struct_ir_type(field_type):
                 member_init = (
                     first_expr
                     if len(exprs) == 1 and isinstance(first_expr, c_ast.InitList)

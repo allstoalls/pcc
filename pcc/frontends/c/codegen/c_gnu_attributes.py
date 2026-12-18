@@ -228,13 +228,12 @@ def check_translation_unit(ast, target_triple=""):
 
     The evaluator checks right after parsing and codegen checks again for
     direct callers; an AST already checked is not walked twice. Complex syntax remains in the parser AST and may not be dropped by
-    optimization or projected as a real scalar. Direct builtin queries retain
-    the layout-only owner; a separate target-bound direct-value grammar
-    admits only the proved double-complex pair ABI and rejects other uses.
+    optimization or projected as a real scalar. Returns None for a unit
+    without complex values, else the names of its complex-signature functions.
     """
     try:
         if ast in _CHECKED_UNITS:
-            return False
+            return None
     except TypeError:
         pass
     propagate_typedef_alignment(ast)
@@ -292,12 +291,12 @@ def check_translation_unit(ast, target_triple=""):
         in_function = in_function or isinstance(node, c_ast.FuncDef)
         pending.extend((child, in_function) for _name, child in node.children())
     if complex_types:
-        from pcc.frontends.c.codegen.c_direct_complex import admit_direct_complex_unit
+        from pcc.frontends.c.codegen.c_complex_admission import admit_complex_unit
         # Recheck these units for each target/actual AST, never cache an
         # admission across target changes or transformations.
-        return admit_direct_complex_unit(ast, complex_types, target_triple)
+        return admit_complex_unit(ast, complex_types, target_triple)
     try:
         _CHECKED_UNITS.add(ast)
     except TypeError:
         pass
-    return False
+    return None

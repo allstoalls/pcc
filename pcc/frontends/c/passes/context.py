@@ -138,6 +138,9 @@ class PassContext:
         # Explicit library/evaluation entries are observable roots even when
         # their source linkage is translation-unit private.
         self.entry_roots: set[str] = set()
+        # Functions that access volatile objects: the AST passes do not model
+        # the effect and leave these functions alone.
+        self.volatile_functions: set[str] = set()
         # Per-function analysis: func_name -> FuncInfo
         self.functions: dict[str, FuncInfo] = {}
 

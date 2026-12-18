@@ -21,6 +21,7 @@ from pcc.frontends.cpp.types import PointerType, const_qualified, unqualified
 
 BASE_FIELD = "__pcc_cpp_base"
 ACCESS_ORDER = {"public": 0, "protected": 1, "private": 2}
+MAX_DEPENDENT_BASE_DEPTH = 16
 
 
 def unsupported(message, coord):
@@ -111,12 +112,20 @@ def parse_base_clause(parser, definition_keyword, dtype):
         # definition-point binding as an ordinary nondependent named base.
         # This bounded owner admits only class-template declarations; the
         # existing ordinary-class and dependent base boundaries stay closed.
-        if (not isinstance(dtype, InjectedClassPattern) or symbol is None
+        instantiated = getattr(dtype, "instantiation", None) is not None
+        if (not instantiated and not isinstance(dtype, InjectedClassPattern) or symbol is None
                 or symbol.kind != "class-template" or parser._peek().value != "<"):
             unsupported("class template-id bases are not implemented", name.coord)
         from pcc.frontends.cpp.class_templates import specialize
+        if instantiated:
+            base = specialize(parser, symbol, name.coord)
+            _require_trivial_empty_base(base, name.coord)
+            _require_single_base(parser)
+            return BaseSpecifier(base, access, name.coord)
         previous = getattr(parser, 'class_template_member_declaration', False)
+        previous_alias = getattr(parser, 'class_template_member_alias', False)
         parser.class_template_member_declaration = True
+        parser.class_template_member_alias = dtype.owner
         try:
             try:
                 base = specialize(parser, symbol, name.coord)
@@ -126,12 +135,15 @@ def parse_base_clause(parser, definition_keyword, dtype):
                 unsupported("dependent class template-id bases require dependent lookup", name.coord)
         finally:
             parser.class_template_member_declaration = previous
+            parser.class_template_member_alias = previous_alias
         if not isinstance(base, ClassType):
-            unsupported("dependent class template-id bases require dependent lookup", name.coord)
-        require_complete(base, name.coord)
-        from pcc.frontends.cpp.classes import trivial_special_members
-        if not is_empty_class(base) or not trivial_special_members(base):
-            unsupported("concrete template-id bases currently require trivial empty specializations", name.coord)
+            if not getattr(base, "cpp_template_id_pattern", False):
+                unsupported("dependent class template-id bases require dependent lookup", name.coord)
+            _require_single_base(parser)
+            if parser._peek().value == "{" and parser.cursor.tokens[parser.cursor.position + 1].value != "}":
+                unsupported("a class template with a dependent base and members is not implemented", name.coord)
+            return BaseSpecifier(base, access, name.coord)
+        _require_trivial_empty_base(base, name.coord)
     else:
         if symbol is not None and (symbol.kind == "class-template"
                                    or isinstance(unqualified(symbol.dtype), (TypeParameter, InjectedClassPattern))):
@@ -146,12 +158,87 @@ def parse_base_clause(parser, definition_keyword, dtype):
     if base.is_final:
         raise CppDiagnostic("cpp.derive-final-class",
                             "cannot derive from final class '" + base.name + "'", name.coord)
+    _require_single_base(parser)
+    del colon
+    return BaseSpecifier(base, access, name.coord)
+
+
+def using_declaration(parser, definition):
+    """`using Base::member;` ([namespace.udecl]), where it changes no meaning.
+
+    Lookup in the class already finds the members of its base. The declaration
+    then only matters for access, and for another member of the same name.
+    Those uses stay explicit gaps; check_using_declarations() finds the latter.
+    """
+    keyword = parser._expect("using")
+    parser._accept("typename")
+    from pcc.frontends.cpp.declarators import _scope_separator
+    name = parser._name()
+    owner, member = None, None
+    if parser._peek().value == "<":
+        from pcc.frontends.cpp.class_templates import specialize
+        symbol = parser.scope.resolve_name(name)
+        if symbol is not None and symbol.kind == "class-template":
+            owner = specialize(parser, symbol, name.coord)
+            if _scope_separator(parser.cursor) is not None:
+                member = parser._identifier().value
+    elif len(name.parts) > 1:
+        from pcc.frontends.cpp.declarators import QualifiedName
+        symbol = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
+                                           qualifier_only=True)
+        owner, member = None if symbol is None else unqualified(symbol.dtype), name.parts[-1]
+    specifier = base_specifier(definition)
+    if owner is None or member is None or parser._peek().value != ";":
+        unsupported("this class using-declaration is not implemented", keyword.coord)
+    parser._expect(";")
+    if specifier is None or owner not in [unqualified(specifier.dtype)] + base_chain(specifier.dtype):
+        raise CppDiagnostic("cpp.invalid-using-declaration", "a class using-declaration must name a member of a base",
+                            name.coord)
+    found, _ = find_member(owner, member)
+    if member == owner.name:
+        unsupported("inheriting constructors are not implemented", name.coord)
+    if found is None:
+        raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member + "'", name.coord)
+    if (specifier.access != "public" or definition.access != "public"
+            or any(getattr(item, "access", "public") != "public" for item in [found] + (found.overloads or []))):
+        unsupported("a class using-declaration that can change access is not implemented", name.coord)
+    definition.using_declarations.append((member, name.coord))
+
+
+def check_using_declarations(definition):
+    for name, coord in definition.using_declarations:
+        if name in definition.scope.names:
+            unsupported("a class using-declaration together with a member of the same name is not implemented", coord)
+
+
+def _require_single_base(parser):
     if parser._peek().value == ",":
         unsupported("multiple base classes are not implemented", parser._peek().coord)
     if parser._peek().value == "...":
         unsupported("base pack expansions are not implemented", parser._peek().coord)
-    del colon
-    return BaseSpecifier(base, access, name.coord)
+
+
+def _require_trivial_empty_base(base, coord):
+    from pcc.frontends.cpp.classes import require_complete, trivial_special_members
+    require_complete(base, coord)
+    if not is_empty_class(base) or not trivial_special_members(base):
+        unsupported("concrete template-id bases currently require trivial empty specializations", coord)
+
+
+def instantiate_base(parser, specifier, arguments, instance):
+    """The base of one specialization, for a base that depends on its arguments."""
+    from pcc.frontends.cpp.class_templates import substitute_member
+    depth = getattr(parser, "base_instantiation_depth", 0)
+    if depth == MAX_DEPENDENT_BASE_DEPTH:
+        # `template<class T> struct B : B<T *> {};` never ends.
+        unsupported("dependent base classes are instantiated too deeply", specifier.coord)
+    parser.base_instantiation_depth = depth + 1
+    try:
+        base = substitute_member(specifier.dtype, arguments, instance, specifier.coord, parser)
+        _require_trivial_empty_base(base, specifier.coord)
+    finally:
+        parser.base_instantiation_depth = depth
+    return BaseSpecifier(base, specifier.access, specifier.coord)
 
 
 def record_fields(dtype, types, coord):
@@ -383,6 +470,14 @@ def base_pointer(expression, base, coord):
     target = ConstType(unqualified(base)) if const_qualified(pointee) else unqualified(base)
     typename = c_ast.Typename(None, [], c_ast.PtrDecl([], c_class_type(None, target, coord), coord), coord)
     return type(expression)(c_ast.Cast(typename, expression.node, coord), PointerType(target))
+
+
+def derived_to_base(source, destination):
+    """Whether these are a class and one of its proper bases."""
+    from pcc.frontends.cpp.classes import ClassType
+    source, destination = unqualified(source), unqualified(destination)
+    return (isinstance(source, ClassType) and isinstance(destination, ClassType)
+            and is_proper_base(destination, source))
 
 
 def derived_to_base_pointer(source, destination):

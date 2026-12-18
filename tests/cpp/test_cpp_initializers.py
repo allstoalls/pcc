@@ -229,12 +229,11 @@ def test_forward_class_pointer_needs_no_pointee_completion_but_keeps_nominal_ide
 def test_valid_brace_elision_does_not_receive_a_false_excess_elements_diagnostic():
     inner = define("I", (("a", "int"), ("b", "int")))
     outer = define("O", (("i", inner), ("c", "int")))
-    with pytest.raises(CppDiagnostic) as error:
-        lower_aggregate_initializer(
-            outer, ListInitializer([expression(), expression(), expression()], COORD), TYPES,
-            lambda expr, destination, coord: expr.node, scope=Scope(),
-        )
-    assert error.value.code == "cpp.unsupported.aggregate-brace-elision"
+    lowered = lower_aggregate_initializer(
+        outer, ListInitializer([expression(), expression(), expression()], COORD), TYPES,
+        lambda expr, destination, coord: expr.node, scope=Scope(),
+    )
+    assert [len(lowered.exprs), len(lowered.exprs[0].exprs)] == [2, 2]
 
 
 def test_empty_aggregate_single_class_leaf_never_bypasses_copy_semantics():

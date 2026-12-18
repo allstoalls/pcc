@@ -131,11 +131,24 @@ def compile_host_cpp(
         raise ValueError("C++ test entry has an invalid assembly symbol")
     for assembly in owned_support_assembly:
         object_bytes.append(emit_relocatable(assemble_file(assembly)))
+    objects = [parse_relocatable(data) for data in object_bytes]
+    # This start routine replaces the platform's, which calls the initializers before main.
+    initializers = any(section.name.startswith(".init_array") for item in objects for section in item.sections)
     # Linux starts with 16-byte aligned rsp; retain SysV call alignment. The
     # source result survives write's use of rax/rcx/r11 in the local stack slot.
     startup = assemble_file(
         ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
         "  sub rsp, 16\n"
+        + ("  lea rbx, __init_array_start[rip]\n"
+           "  lea r12, __init_array_end[rip]\n"
+           "initializer:\n"
+           "  cmp rbx, r12\n"
+           "  je initialized\n"
+           "  mov rax, qword ptr [rbx]\n"
+           "  call rax\n"
+           "  add rbx, 8\n"
+           "  jmp initializer\n"
+           "initialized:\n" if initializers else "") +
         f"  call {entry_symbol}\n"
         "  mov dword ptr [rsp], eax\n"
         "  mov rax, 1\n"
@@ -148,7 +161,7 @@ def compile_host_cpp(
         "  syscall\n"
     )
     executable = link_static_executable(
-        [startup, *(parse_relocatable(data) for data in object_bytes)],
+        [startup, *objects],
         entry="_start",
     )
     return HostArtifact(tuple(ir_texts), tuple(object_bytes), executable)

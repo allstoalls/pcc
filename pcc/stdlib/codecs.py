@@ -164,63 +164,12 @@ def _decode_unicode_escape(data: bytes, errors: str) -> str:
     return out
 
 
-_HEX_DIGITS = "0123456789abcdef"
-
-
-def _hex_escape(value: int, digits: int) -> str:
-    out = ""
-    remaining = digits
-    while remaining > 0:
-        out = _HEX_DIGITS[value & 15] + out
-        value = value >> 4
-        remaining -= 1
-    return out
-
-
 def _encode_unicode_escape(text: str) -> bytes:
-    out = ""
-    for ch in text:
-        value = ord(ch)
-        if ch == "\\":
-            out = out + "\\\\"
-        elif ch == "\t":
-            out = out + "\\t"
-        elif ch == "\n":
-            out = out + "\\n"
-        elif ch == "\r":
-            out = out + "\\r"
-        elif value == 7:
-            out = out + "\\a"
-        elif value == 8:
-            out = out + "\\b"
-        elif value == 11:
-            out = out + "\\v"
-        elif value == 12:
-            out = out + "\\f"
-        elif value >= 32 and value < 127:
-            out = out + ch
-        elif value <= 0xFF:
-            out = out + "\\x" + _hex_escape(value, 2)
-        elif value <= 0xFFFF:
-            out = out + "\\u" + _hex_escape(value, 4)
-        else:
-            out = out + "\\U" + _hex_escape(value, 8)
-    return out.encode("utf-8")
+    return text.encode("unicode_escape")
 
 
 def _encode_raw_unicode_escape(text: str) -> bytes:
-    """Code points below 256 as their byte; others as \\uXXXX or
-    \\UXXXXXXXX."""
-    out = bytearray()
-    for ch in text:
-        value = ord(ch)
-        if value < 0x100:
-            out.append(value)
-        elif value <= 0xFFFF:
-            out.extend(("\\u" + _hex_escape(value, 4)).encode("ascii"))
-        else:
-            out.extend(("\\U" + _hex_escape(value, 8)).encode("ascii"))
-    return bytes(out)
+    return text.encode("raw_unicode_escape")
 
 
 def _decode_raw_unicode_escape(data: bytes, errors: str) -> str:
@@ -297,3 +246,43 @@ def encode(text: str, encoding: str = "utf-8", errors: str = "strict") -> bytes:
                 raise ValueError("ordinal not in range(128)")
         return text.encode("utf-8")
     raise LookupError("unknown encoding: " + encoding)
+
+
+# CPython's names of the codecs str.encode and bytes.decode implement, by the
+# name normalized as the codec registry normalizes it.
+_CODEC_NAMES = {
+    "ascii": "ascii", "us-ascii": "ascii", "646": "ascii",
+    "utf-8": "utf-8", "utf8": "utf-8", "u8": "utf-8", "utf": "utf-8",
+    "cp65001": "utf-8", "utf-8-sig": "utf-8-sig", "utf8-sig": "utf-8-sig",
+    "latin-1": "iso8859-1", "latin1": "iso8859-1", "latin": "iso8859-1",
+    "l1": "iso8859-1", "iso-8859-1": "iso8859-1", "iso8859-1": "iso8859-1",
+    "8859": "iso8859-1", "cp819": "iso8859-1",
+    "utf-16-le": "utf-16-le", "utf-16le": "utf-16-le",
+    "utf-16-be": "utf-16-be", "utf-16be": "utf-16-be",
+    "utf-32-le": "utf-32-le", "utf-32le": "utf-32-le",
+    "utf-32-be": "utf-32-be", "utf-32be": "utf-32-be",
+}
+
+
+class CodecInfo:
+    """What lookup() returns: the codec's name and its two functions."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def encode(self, input, errors="strict"):
+        return input.encode(self.name, errors), len(input)
+
+    def decode(self, input, errors="strict"):
+        return bytes(input).decode(self.name, errors), len(input)
+
+
+def lookup(encoding: str) -> CodecInfo:
+    """The codec of that name.
+
+    LookupError for a name no codec has, NotImplementedError for one that
+    CPython has and pcc does not.
+    """
+    "".encode(encoding)
+    key = _encoding_key(encoding)
+    return CodecInfo(_CODEC_NAMES.get(key, key))

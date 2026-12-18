@@ -158,7 +158,9 @@ def test_machinery_metadata_and_source_inspection_are_finite(tmp_path):
     assert loader.get_data(source) == source.read_bytes()
     assert loader.get_source("sample") == host_loader.get_source("sample")
     assert not loader.is_package("sample")
-    with pytest.raises(NotImplementedError, match="ahead-of-time"):
+    # exec_module runs the file with _pcc_eval, which only a program that
+    # calls exec_module links; the host test has none.
+    with pytest.raises(NotImplementedError, match="source interpreter"):
         loader.exec_module(object())
     with pytest.raises(NotImplementedError, match="bytecode"):
         port_machinery.SourcelessFileLoader("sample", "sample.pyc").get_code(
@@ -204,8 +206,12 @@ def test_module_spec_and_util_metadata_match_owned_cpython_subset(tmp_path):
         port_util.source_from_cache(cache.replace(".opt-2.pyc", ".opt-.pyc"))
     with pytest.raises(NotImplementedError, match="selected and linked"):
         port_util.find_spec("runtime_selected_module")
-    with pytest.raises(NotImplementedError, match="module construction"):
-        port_util.module_from_spec(spec)
+    module = port_util.module_from_spec(spec)
+    host_module = host_util.module_from_spec(host_spec)
+    for name in ("__name__", "__package__", "__file__", "__path__"):
+        assert getattr(module, name) == getattr(host_module, name), name
+    assert module.__spec__ is spec
+    assert module.__loader__ is spec.loader
 
 
 @pytest.mark.parametrize(

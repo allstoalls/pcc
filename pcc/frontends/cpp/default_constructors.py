@@ -130,6 +130,7 @@ def bind_defaulted_definitions(parser, definition):
             symbol.defaulted_definition_unavailable = True
             continue
         symbol.nonthrowing = True
+        parser.nonthrowing_definitions.add(symbol.c_name)
         pending.function = c_ast.FuncDef(pending.declaration, None, body, pending.coord)
         # Preserve the exact generated closed C1, not merely its noexcept
         # flag, for any later member-state proof of this selected subobject.

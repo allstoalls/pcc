@@ -1,9 +1,11 @@
-// PCC-owned C++17 floating unary declarations, N4659 [c.math], [cmath.syn].
+// PCC-owned C++17 floating declarations, N4659 [c.math], [cmath.syn].
 // The binary64 definitions live in runtime/py/freestanding_libc_numeric.py.
 // Float and long-double are distinct overloads: never silently call a double
 // provider through a different ABI. Missing definitions remain link errors.
-// Integral overloads, classification functions and the rest of <cmath> are
-// not implemented here. No host libm, errno policy or float ABI is implied.
+// Integral overloads, fpclassify, isnormal, signbit and the rest of <cmath> are
+// not implemented here. isnan, isinf, isfinite and the quiet comparisons
+// isgreater and isless have definitions, except for an extended long double.
+// No host libm, errno policy or float ABI is implied.
 #ifndef _PCC_CXX_CMATH
 #define _PCC_CXX_CMATH
 #define __PCC_CMATH_UNARY(name)      \
@@ -25,5 +27,75 @@ __PCC_CMATH_UNARY(log10)
 __PCC_CMATH_UNARY(sin)
 __PCC_CMATH_UNARY(cos)
 __PCC_CMATH_UNARY(tan)
+__PCC_CMATH_UNARY(log1p)
+__PCC_CMATH_UNARY(expm1)
+__PCC_CMATH_UNARY(exp2)
 #undef __PCC_CMATH_UNARY
+#define __PCC_CMATH_BINARY(name, second, secondf, secondl) \
+    extern "C" double name(double, second);   \
+    extern "C" float name##f(float, secondf); \
+    extern "C" long double name##l(long double, secondl); \
+    float name(float, secondf);               \
+    long double name(long double, secondl);   \
+    namespace std { using ::name; using ::name##f; using ::name##l; }
+__PCC_CMATH_BINARY(atan2, double, float, long double)
+__PCC_CMATH_BINARY(hypot, double, float, long double)
+__PCC_CMATH_BINARY(pow, double, float, long double)
+__PCC_CMATH_BINARY(fmod, double, float, long double)
+__PCC_CMATH_BINARY(copysign, double, float, long double)
+__PCC_CMATH_BINARY(modf, double *, float *, long double *)
+#undef __PCC_CMATH_BINARY
+// [c.math.fpclass]: unlike > and <, these raise no exception for a quiet NaN.
+// [c.math]/5: arguments of different floating types convert to the wider one.
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_CMATH_COMPARE_AS(name, op, type, first, second) bool name(first, second);
+#else
+#define __PCC_CMATH_COMPARE_AS(name, op, type, first, second) \
+    inline bool name(first a, second b) { type x = a, y = b; return x == x && y == y && x op y; }
+#endif
+#if __LDBL_MANT_DIG__ == 53
+#define __PCC_CMATH_COMPARE_LONG __PCC_CMATH_COMPARE_AS
+#else
+#define __PCC_CMATH_COMPARE_LONG(name, op, type, first, second) bool name(first, second);
+#endif
+#define __PCC_CMATH_COMPARE(name, op) \
+    __PCC_CMATH_COMPARE_AS(name, op, float, float, float)             \
+    __PCC_CMATH_COMPARE_AS(name, op, double, double, double)          \
+    __PCC_CMATH_COMPARE_AS(name, op, double, double, float)           \
+    __PCC_CMATH_COMPARE_AS(name, op, double, float, double)           \
+    __PCC_CMATH_COMPARE_LONG(name, op, long double, long double, long double) \
+    __PCC_CMATH_COMPARE_LONG(name, op, long double, long double, double)      \
+    __PCC_CMATH_COMPARE_LONG(name, op, long double, double, long double)      \
+    __PCC_CMATH_COMPARE_LONG(name, op, long double, long double, float)       \
+    __PCC_CMATH_COMPARE_LONG(name, op, long double, float, long double)
+namespace std {
+__PCC_CMATH_COMPARE(isgreater, >)
+__PCC_CMATH_COMPARE(isless, <)
+}
+// [c.math.fpclass]: these raise no exception for a quiet NaN either.
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_CMATH_CLASSIFY_AS(name, type) bool name(type);
+#else
+#define __PCC_CMATH_CLASSIFY_AS(name, type) \
+    inline bool name(type x) { return __builtin_##name(x) != 0; }
+#endif
+#if __LDBL_MANT_DIG__ == 53
+#define __PCC_CMATH_CLASSIFY_LONG __PCC_CMATH_CLASSIFY_AS
+#else
+#define __PCC_CMATH_CLASSIFY_LONG(name, type) bool name(type);
+#endif
+#define __PCC_CMATH_CLASSIFY(name) \
+    __PCC_CMATH_CLASSIFY_AS(name, float) __PCC_CMATH_CLASSIFY_AS(name, double) \
+    __PCC_CMATH_CLASSIFY_LONG(name, long double)
+namespace std {
+__PCC_CMATH_CLASSIFY(isnan)
+__PCC_CMATH_CLASSIFY(isinf)
+__PCC_CMATH_CLASSIFY(isfinite)
+}
+#undef __PCC_CMATH_CLASSIFY_AS
+#undef __PCC_CMATH_CLASSIFY_LONG
+#undef __PCC_CMATH_CLASSIFY
+#undef __PCC_CMATH_COMPARE_AS
+#undef __PCC_CMATH_COMPARE_LONG
+#undef __PCC_CMATH_COMPARE
 #endif

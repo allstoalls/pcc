@@ -3,16 +3,21 @@
 N4659 [dcl.array], [dcl.fct], [dcl.init.aggr], [conv.array], [expr.sub].
 Bounds use C++ typed constant proofs, never C evaluation or source rewriting.
 C array layout/emission remains the existing shared owner. Local explicit-list
-initialization can complete an unknown outer bound. Class-array initialization,
-string-bound deduction and brace elision remain explicit dependencies.
+initialization can complete an unknown outer bound. String initialization
+remains an explicit dependency.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.initializers import ListInitializer, _lower_scalar
+from pcc.frontends.cpp.initializers import ListInitializer
 from pcc.frontends.cpp.types import ArrayType, ConstType, ReferenceType, array_type, function_type, unqualified
+
+
+_CHARACTERS = ("char", "signed char", "unsigned char")
+# allow_class_element for the array type of a parameter, which is adjusted to a pointer.
+PARAMETER = "parameter"
 
 
 def check_array_element(element, coord, allow_class_element=False):
@@ -24,7 +29,8 @@ def check_array_element(element, coord, allow_class_element=False):
     if is_class_type(element):
         if not allow_class_element:
             raise CppDiagnostic("cpp.unsupported.class-array-lifetime", "class arrays require element lifetime semantics", coord)
-        require_complete(element, coord)
+        if allow_class_element != PARAMETER:
+            require_complete(element, coord)
     if array_type(element) and element.bound is None:
         raise CppDiagnostic("cpp.incomplete-array-element", "an array element cannot have unknown bound", coord)
 
@@ -51,6 +57,8 @@ def require_complete_array(dtype, coord):
         return
     if dtype.bound is None:
         raise CppDiagnostic("cpp.unsupported.array-bound-deduction", "array bound is not complete in this context", coord)
+    if is_class_type(dtype.element):
+        require_complete(dtype.element, coord)
     require_complete_array(dtype.element, coord)
 
 
@@ -61,6 +69,14 @@ def deduce_list_bound(dtype, initializer, types):
     their declared bounds and the existing initializer owner rejects elision.
     Called after parsing, so the name remains incomplete in its initializer.
     """
+    element = dtype.element
+    if _braced_string(dtype, initializer):
+        return ArrayType(element, initializer.clauses[0].dtype.bound)
+    if (array_type(element) or is_class_type(element)) and any(
+            not isinstance(clause, ListInitializer) and not is_class_type(clause.dtype)
+            for clause in initializer.clauses):
+        raise CppDiagnostic("cpp.unsupported.array-brace-elision",
+                            "a bound deduced with brace elision is not implemented", initializer.coord)
     count = len(initializer.clauses)
     size_type = c_size_type_name(types.target_triple)
     if not 0 < count < (1 << types.width(size_type)):
@@ -68,6 +84,49 @@ def deduce_list_bound(dtype, initializer, types):
                             'a deduced array bound must be positive and representable in target size_t',
                             initializer.coord)
     return ArrayType(dtype.element, count)
+
+
+def string_initializer(dtype, expression, coord):
+    """(type, C initializer) of `char a[N] = "text"` ([dcl.init.string]).
+
+    The literal supplies an omitted bound, and zeros fill a larger array. The
+    terminating null character must fit, which C does not require.
+    """
+    if unqualified(dtype.element) not in _CHARACTERS:
+        raise CppDiagnostic("cpp.invalid-array-initializer",
+                            "a string literal initializes only an array of characters", coord)
+    length = expression.dtype.bound
+    if dtype.bound is None:
+        dtype = ArrayType(dtype.element, length)
+    elif length > dtype.bound:
+        raise CppDiagnostic("cpp.too-many-initializers", "the string literal is too long for this array", coord)
+    return dtype, expression.node
+
+
+def string_initializer_ahead(parser):
+    """Whether `= "text"` or `("text")`, and no larger expression, is ahead."""
+    if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
+        return False
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    if tokens[index].value not in ("=", "("):
+        return False
+    end = index + 1
+    while tokens[end].kind == "STRING_LITERAL":
+        end += 1
+    return end > index + 1 and tokens[end].value in ((";", ",") if tokens[index].value == "=" else (")",))
+
+
+def takes_string(dtype, clause):
+    """Whether `clause`, a string literal, initializes the whole character array."""
+    node = clause.node
+    return (unqualified(dtype.element) in _CHARACTERS and isinstance(node, c_ast.Constant)
+            and node.type == "string" and array_type(clause.dtype))
+
+
+def _braced_string(dtype, initializer):
+    """[dcl.init.string]/1: the literal may be enclosed in braces."""
+    return (len(initializer.clauses) == 1 and not isinstance(initializer.clauses[0], ListInitializer)
+            and takes_string(dtype, initializer.clauses[0]))
 
 
 def const_array_elements(dtype):
@@ -105,7 +164,7 @@ def require_trivial_member_array(dtype, coord, allow_trivial_class=False):
 
 def zero_array_initializer(dtype, coord):
     """An explicit array subaggregate preserves all nested zero-init boundaries."""
-    require_trivial_member_array(dtype, coord)
+    require_trivial_member_array(dtype, coord, allow_trivial_class=True)
     return c_ast.InitList([], coord)
 
 
@@ -136,46 +195,48 @@ def zero_array_member(parser, dtype, field, coord):
     return c_ast.Compound([declaration, loop], coord)
 
 
-def lower_array_initializer(dtype, initializer, types, convert):
-    require_complete_array(dtype, initializer.coord)
+def lower_array_initializer(dtype, initializer, types, convert, scope=None):
+    from pcc.frontends.cpp.initializers import InitializerClauses
+    if _braced_string(dtype, initializer):
+        return string_initializer(dtype, initializer.clauses[0], initializer.coord)[1]
+    clauses = InitializerClauses(initializer)
+    result = array_elements(dtype, clauses, types, convert, scope)
+    if clauses.peek() is not None:
+        raise CppDiagnostic("cpp.too-many-initializers", "too many array initializer clauses", initializer.coord)
+    return result
+
+
+def array_elements(dtype, clauses, types, convert, scope):
+    """Initialize the elements of an array from the next clauses."""
+    from pcc.frontends.cpp.classes import trivial_special_members
+    from pcc.frontends.cpp.initializers import initialize_element
+    require_complete_array(dtype, clauses.coord)
+    if is_class_type(dtype.element) and not trivial_special_members(dtype.element):
+        raise CppDiagnostic("cpp.unsupported.class-array-initialization",
+                            "array elements require a class with trivial special members", clauses.coord)
     values = []
-    for index, clause in enumerate(initializer.clauses):
-        # A nested array without braces may consume several clauses, so it is
-        # a capability gap rather than a premature excess-element diagnosis.
-        if array_type(dtype.element):
-            if not isinstance(clause, ListInitializer):
-                raise CppDiagnostic("cpp.unsupported.array-brace-elision",
-                                    "nested arrays require explicit braces at this boundary", clause.node.coord)
-            value = lower_array_initializer(dtype.element, clause, types, convert)
-        else:
-            value = _lower_scalar(dtype.element, clause, types, convert, initializer.coord)
-        if index >= dtype.bound:
-            raise CppDiagnostic("cpp.too-many-initializers", "too many array initializer clauses", initializer.coord)
-        values.append(value)
+    while clauses.peek() is not None and len(values) < dtype.bound:
+        values.append(initialize_element(dtype.element, clauses, types, convert, scope))
     # Do not manufacture N expression nodes: C's aggregate initializer owner
     # zero-initializes omitted elements, including empty nested arrays.
-    return c_ast.InitList(values, initializer.coord)
+    return c_ast.InitList(values, clauses.coord)
 
 
-def require_trivial_record_array(dtype, coord):
+def require_trivial_record_array(dtype, coord, initialized=False):
     """No code is needed for a trivially default-initialized/destroyed array.
 
     This is a generic local storage capability, not a va_list type exception.
-    Nontrivial/const/nested subobjects and explicit initialization remain gated.
+    An array with an initializer list needs no default initialization.
     """
+    from pcc.frontends.cpp.classes import default_initialize, trivial_special_members
     require_complete_array(dtype, coord)
     element = dtype
     while array_type(element):
         element = element.element
     require_complete(element, coord)
-    owner = unqualified(element)
-    definition = owner.definition
-    if (isinstance(element, ConstType) or definition.constructors.overloads
-            or definition.destructor is not None
-            or any(is_class_type(member.dtype)
-                   or getattr(member, 'default_initializer_tokens', None) is not None
-                   for member in definition.members)):
+    if isinstance(element, ConstType) and not initialized or not trivial_special_members(
+            element, derived=not initialized):
         raise CppDiagnostic('cpp.unsupported.class-array-lifetime',
                             'record arrays require trivial default initialization and destruction', coord)
-    from pcc.frontends.cpp.classes import default_initialize
-    default_initialize(element, coord)
+    if not initialized:
+        default_initialize(element, coord)

@@ -20,6 +20,7 @@ from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_binding,
 )
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
+from pcc.frontends.python.codegen.native_system import sys_encoding_query
 from pcc.frontends.python.codegen.generator_lowering import emit_generator_may_park_call
 from pcc.frontends.python.codegen.layer1_support import (
     _import_from_binds_nothing_at_runtime,
@@ -50,6 +51,13 @@ _VOID = ir.VoidType()
 
 _MATH_INF = 1e308 * 10.0
 _MATH_NAN = abs((1e308 * 10.0) * 0.0)
+
+
+def _sys_function_is_native(name: str) -> bool:
+    """Whether a call of ``sys.<name>`` has a lowering of its own. A function
+    for the reason _native_builtin_type_value_names gives."""
+    return (name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info")
+            or sys_encoding_query(name) is not None)
 
 
 def _native_builtin_type_value_names():
@@ -501,7 +509,7 @@ class NativeModuleAliasMixin:
             return "time." + expr.name
         if (
             isinstance(expr, Attr)
-            and expr.name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info")
+            and _sys_function_is_native(expr.name)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "sys"
         ):
@@ -713,17 +721,6 @@ class NativeModuleAliasMixin:
             return attr_name in _CODECS_BOM_CONSTANTS
         if module_name == "sys":
             return attr_name in ("maxunicode", "maxsize", "modules")
-        if module_name == "re":
-            return attr_name in (
-                "I",
-                "IGNORECASE",
-                "M",
-                "MULTILINE",
-                "S",
-                "DOTALL",
-                "X",
-                "VERBOSE",
-            )
         return False
 
     def _emit_native_builtin_module_dict(self, module_name: str) -> Optional[ir.Value]:
@@ -775,8 +772,6 @@ class NativeModuleAliasMixin:
                 return self._emit_native_module_constant({"value_kind": "int", "value": flag})
         if module_name == "tempfile" and attr_name == "TemporaryDirectory":
             return self._emit_owned_namespace_runtime_value("py_tempdir_type", ())
-        if module_name == "re" and attr_name in ("error", "PatternError"):
-            return self._emit_owned_namespace_runtime_value("py_re_error_type", ())
         if module_name == "tempfile" and attr_name == "mkdtemp":
             return self._emit_owned_namespace_runtime_value("py_tempfile_mkdtemp_function", ())
         if module_name == "tempfile" and attr_name == "NamedTemporaryFile":
@@ -827,21 +822,6 @@ class NativeModuleAliasMixin:
             return self._emit_native_module_constant(
                 {"value_kind": "str", "value": "little"},
             )
-        if module_name == "re":
-            constants = {
-                "I": 2,
-                "IGNORECASE": 2,
-                "M": 8,
-                "MULTILINE": 8,
-                "S": 16,
-                "DOTALL": 16,
-                "X": 64,
-                "VERBOSE": 64,
-            }
-            if attr_name in constants:
-                return self._emit_native_module_constant(
-                    {"value_kind": "int", "value": constants[attr_name]},
-                )
         return None
 
     def _emit_native_module_placeholder(self, module_name: str) -> ir.Value:
@@ -1315,8 +1295,8 @@ class NativeModuleAliasMixin:
             return True
         if import_module == "sys":
             return all(
-                attr_name
-                in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info", "stdin", "stdout", "stderr", "prefix", "base_prefix")
+                _sys_function_is_native(attr_name)
+                or attr_name in ("stdin", "stdout", "stderr", "prefix", "base_prefix")
                 for attr_name, _as_name in stmt.names
             )
         if import_module == "os":
@@ -1375,11 +1355,6 @@ class NativeModuleAliasMixin:
                     "guarded_i64_dot",
                     "guarded_loop_counter",
                 )
-                for attr_name, _as_name in stmt.names
-            )
-        if import_module == "re":
-            return all(
-                attr_name in ("match", "search", "fullmatch", "compile", "findall", "sub")
                 for attr_name, _as_name in stmt.names
             )
         if import_module == "codecs":
@@ -1576,7 +1551,7 @@ class NativeModuleAliasMixin:
                     },
                 )
                 continue
-            if attr_name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info") and import_module == "sys":
+            if import_module == "sys" and _sys_function_is_native(attr_name):
                 self._register_native_builtin_value_alias(local_name, "sys." + attr_name)
                 continue
             if attr_name == "replace" and import_module == "dataclasses":
@@ -1656,12 +1631,6 @@ class NativeModuleAliasMixin:
                             "nan": _MATH_NAN,
                         }[attr_name],
                     },
-                )
-                continue
-            if attr_name in ("match", "search", "fullmatch", "compile", "findall", "sub") and import_module == "re":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "re." + attr_name,
                 )
                 continue
             if attr_name == "dedent" and import_module == "textwrap":

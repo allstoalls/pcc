@@ -1317,6 +1317,9 @@ class CallExpressionLoweringMixin:
         native_fileinput = self._emit_native_fileinput_call(expr)
         if native_fileinput is not None:
             return native_fileinput
+        if (name == "super" and len(expr.args) in (0, 2) and not expr.kwargs
+                and not self._has_starred_unpack(expr.args)):
+            return self._emit_super_object(expr)
         if name == "slice":
             if (expr.kwargs or len(expr.args) < 1 or len(expr.args) > 3
                     or self._has_starred_unpack(expr.args)):
@@ -1370,27 +1373,6 @@ class CallExpressionLoweringMixin:
                 builtin_value,
                 expr.args,
                 expr.kwargs,
-            )
-            if result is not None:
-                return result
-        if builtin_value == "re.compile":
-            result = self._emit_native_re_compile_call(expr)
-            if result is not None:
-                return result
-        if builtin_value == "re.findall":
-            result = self._emit_native_re_findall_call(expr.args, expr.kwargs, expr)
-            if result is not None:
-                return result
-        if builtin_value == "re.sub":
-            result = self._emit_native_re_sub_call(expr.args, expr.kwargs, expr)
-            if result is not None:
-                return result
-        if builtin_value in ("re.match", "re.search", "re.fullmatch"):
-            result = self._emit_native_re_value_call(
-                builtin_value,
-                expr.args,
-                expr.kwargs,
-                expr,
             )
             if result is not None:
                 return result
@@ -1652,11 +1634,9 @@ class CallExpressionLoweringMixin:
             if result is not None:
                 return result
         if name == "bool" and len(expr.args) == 1:
-            # ``bool(x)`` — truthiness check; reuse ``_truthy`` on the
-            # operand's type. Zero args (``bool()`` → ``False``)
-            # handled trivially.
-            v = self._emit_expr(expr.args[0])
-            return self._truthy(v, expr.args[0].ty)
+            # ``bool(x)`` — the same truth test as ``if x``, which consumes
+            # the operand. Zero args (``bool()`` → ``False``) handled trivially.
+            return self._emit_condition_value(expr.args[0])
         if name == "bool" and not expr.args:
             return ir.Constant(_I1, 0)
         if name == "format" and not expr.kwargs and 1 <= len(expr.args) <= 2:
@@ -1701,7 +1681,13 @@ class CallExpressionLoweringMixin:
             arg = expr.args[0]
             ty = arg.ty
             if isinstance(ty, FloatType):
-                return self._emit_expr(arg)
+                v = self._emit_expr(arg)
+                if not isinstance(v.type, ir.PointerType) or v in self._cpy_values:
+                    return v
+                # An object typed float may be an instance of a float subclass.
+                result = self._to_double(v, ty)
+                self._gc_release_if_owned(v, arg)
+                return result
             if isinstance(ty, (IntType, BoolType)):
                 v = self._emit_expr(arg)
                 return self._to_double(v, ty)
@@ -2156,6 +2142,9 @@ class CallExpressionLoweringMixin:
                 or (class_info is not None
                     and self.class_lowering._class_subclasses_exception(class_info))
                 or getattr(class_info, "dynamic_layout", False)
+                # An instance allocated here would hold no value.
+                or (class_info is not None
+                    and self.class_lowering.class_holds_builtin_value(class_info))
                 # Calling a metaclass makes a class (type.__new__), which
                 # only the runtime class call builds.
                 or (class_info is not None

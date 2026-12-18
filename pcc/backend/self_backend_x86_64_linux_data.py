@@ -23,62 +23,7 @@ from .self_backend_parse import (
     split_top_level,
     strip_typed_initializer,
 )
-
-_RESERVED_ASM_SYMBOLS = frozenset(
-    {
-        "al",
-        "ah",
-        "ax",
-        "eax",
-        "rax",
-        "bl",
-        "bh",
-        "bx",
-        "ebx",
-        "rbx",
-        "cl",
-        "ch",
-        "cx",
-        "ecx",
-        "rcx",
-        "dl",
-        "dh",
-        "dx",
-        "edx",
-        "rdx",
-        "si",
-        "esi",
-        "rsi",
-        "di",
-        "edi",
-        "rdi",
-        "bp",
-        "ebp",
-        "rbp",
-        "sp",
-        "esp",
-        "rsp",
-        "fs",
-        "gs",
-        "eq",
-        "ne",
-        "lt",
-        "le",
-        "gt",
-        "ge",
-        "and",
-        "or",
-        "not",
-        "mod",
-        "shl",
-        "shr",
-    }
-    | {f"r{i}" for i in range(8, 16)}
-    | {f"r{i}d" for i in range(8, 16)}
-    | {f"r{i}w" for i in range(8, 16)}
-    | {f"r{i}b" for i in range(8, 16)}
-    | {f"xmm{i}" for i in range(32)}
-)
+from .x86_64_symbol_names import assembly_symbol_name
 
 _X86_TLS_DIAGNOSTIC_PREFIX = "self-x86_64-linux ELF TLS lowering"
 _SUPPORTED_TLS_MODELS = frozenset({"default", "initialexec"})
@@ -93,12 +38,10 @@ def asm_symbol(name: str, module_symbols: PreparedModuleSymbols) -> str:
         raw = name[len(RAW_SYMBOL_PREFIX):]
         if not raw or name in module_symbols.internal_symbols:
             raise BackendUnavailable("raw assembler symbol " + repr(raw) + " is only an external reference")
-        return raw
+        return assembly_symbol_name(raw)
     if name in module_symbols.internal_symbols:
         return f"{module_symbols.internal_prefix}{name}"
-    if (name in module_symbols.defined_symbols or name in module_symbols.thread_local_symbols) and name.lower() in _RESERVED_ASM_SYMBOLS:
-        return f"__pcc_sym_{name}"
-    return name
+    return assembly_symbol_name(name)
 
 
 def emit_scalar_initializer(

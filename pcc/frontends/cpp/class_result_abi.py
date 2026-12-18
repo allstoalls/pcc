@@ -5,7 +5,7 @@ Source signatures and mangled names must never be changed by this projection.
 This module does not grant admission to class expressions or skip construction.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, is_x86_64_windows_triple
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.constructors import is_copy_constructor
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -32,9 +32,16 @@ def classify_result(parser, dtype, coord):
         return None
     if not plain.complete:
         _unsupported(coord, 'class result ABI needs a complete class definition')
+    from pcc.frontends.cpp.class_values import trivially_copied
     if trivial_special_members(plain):
         # Classification only. Preserve the old declaration-only record path
         # without imposing this new physical transport's target requirement.
+        return 'c-aggregate'
+    if trivially_copied(plain):
+        # Itanium ABI 3.1.1 looks at copies and destructors alone. Microsoft's
+        # returns a class with a user-provided constructor through memory.
+        if is_x86_64_windows_triple(parser.types.target_triple):
+            _unsupported(coord, 'the result of a class with constructors is not implemented for Windows')
         return 'c-aggregate'
     if not is_x86_64_linux_triple(parser.types.target_triple):
         _unsupported(coord, 'class result transport requires SysV x86_64 Linux')

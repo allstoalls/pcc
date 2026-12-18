@@ -6,14 +6,22 @@ resolution or C-AST rewriting. ArithmeticTypes owns target widths/signedness.
 Facts prove constant-expression eligibility, not merely runtime foldability.
 
 N4659 [expr.const], [expr.mul], [expr.shift], [conv.integral] govern this
-integral boundary. Floating/pointer constant evaluation and implementation-
-defined signed representation/conversion policies remain explicitly unmodeled.
-An operation that would have undefined behavior produces NOT_CONSTANT rather
+integral boundary. [conv.integral]/3, [expr.shift]/3 and the operators on the
+representation of a negative number leave their values to the implementation:
+every supported target uses two's complement and converts modulo 2^N. An
+operation that would have undefined behavior produces NOT_CONSTANT rather
 than raising a source diagnostic: an enclosing logical operator may not
 evaluate that operation at all.
+
+floating_constants.py owns floating values. Their facts have the status
+FLOATING, which no consumer of an integral proof accepts, and become KNOWN only
+by a conversion to an integral type. Pointer constant evaluation remains
+explicitly unmodeled.
 """
 
-from pcc.frontends.cpp.types import is_enum_type, unqualified
+from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp.floating_constants import FLOATING
+from pcc.frontends.cpp.types import ConstType, is_enum_type, pointer_type, unqualified
 
 
 KNOWN = "KNOWN"
@@ -52,6 +60,32 @@ def unmodeled(dtype, reason, coord=None):
     return ConstantFact(UNMODELED, dtype, reason=reason, coord=coord)
 
 
+def glvalue_fact(dtype, types, coord=None):
+    """The value of a scalar glvalue that names no declared object.
+
+    [expr.const]/2.7 lets only a const object be read, so the proof needs no
+    further analysis where the type is not const.
+    """
+    if not isinstance(dtype, ConstType) and (pointer_type(dtype) or is_enum_type(dtype) or types.arithmetic_operand(dtype)):
+        return not_constant(dtype, "read of a non-const object", coord)
+    return unmodeled(dtype, "the constant value of this object is not modeled", coord)
+
+
+def operands_fact(dtype, facts, reason, coord=None):
+    """An operation without a constant model, which evaluates all its operands."""
+    for fact in facts:
+        if fact is not None and fact.status == NOT_CONSTANT:
+            return not_constant(dtype, fact.reason, fact.coord)
+    return unmodeled(dtype, reason, coord)
+
+
+def floating(dtype, value, coord=None):
+    """The fact of a finite floating value, or of one that has no model here."""
+    if value is None:
+        return unmodeled(dtype, "this floating value has no constant model", coord)
+    return ConstantFact(FLOATING, dtype, value, coord=coord)
+
+
 def _range(dtype, types):
     dtype = unqualified(dtype)
     if dtype == "bool":
@@ -71,6 +105,18 @@ def _propagate(fact, dtype, coord):
     if fact.status == UNMODELED:
         return unmodeled(dtype, fact.reason, origin)
     return unmodeled(dtype, "invalid constant fact state", origin)
+
+
+def _enum_fact(fact, destination, types, coord):
+    """[expr.static.cast]/10: without a fixed underlying type, the value must be in range."""
+    if not destination.complete:
+        return unmodeled(destination, "incomplete enum constant type", coord)
+    checked = converted_fact(fact, destination.underlying, types, coord)
+    if checked.status == KNOWN and not destination.fixed:
+        minimum, maximum = destination.value_range
+        if not minimum <= int(fact.value) <= maximum:
+            return not_constant(destination, "the value is outside the range of the enumeration", coord)
+    return ConstantFact(checked.status, destination, checked.value, checked.reason, checked.coord)
 
 
 def converted_fact(fact, destination, types, coord=None, allow_scoped=False):
@@ -94,8 +140,13 @@ def converted_fact(fact, destination, types, coord=None, allow_scoped=False):
         # enum conversion. Keep the original expression/nominal type unchanged.
         fact = ConstantFact(fact.status, source.underlying, fact.value, fact.reason, fact.coord)
     if is_enum_type(destination):
-        return unmodeled(destination, "integer-to-enum constant casts are not implemented", coord)
-    if not types.integral(fact.dtype) or not types.integral(destination):
+        return _enum_fact(fact, destination, types, coord)
+    if fact.status == FLOATING:
+        return _from_floating(fact, destination, types, coord)
+    if fact.status == KNOWN and floating_constants.width(destination, types) is not None:
+        # [conv.fpint]/2 leaves the choice of neighbor to the implementation.
+        return floating(destination, floating_constants.from_integer(fact.value, destination, types), coord)
+    if fact.status != NOT_CONSTANT and (not types.integral(fact.dtype) or not types.integral(destination)):
         return unmodeled(destination, "non-integral constant conversion is not implemented", coord)
     if fact.status != KNOWN:
         return _propagate(fact, destination, coord)
@@ -109,7 +160,29 @@ def converted_fact(fact, destination, types, coord=None, allow_scoped=False):
     minimum, maximum = _range(destination, types)
     if minimum <= fact.value <= maximum:
         return known(destination, fact.value, coord)
-    return unmodeled(destination, "out-of-range signed conversion needs target policy", coord)
+    return known(destination, _wrapped(fact.value, destination, types), coord)
+
+
+def _from_floating(fact, destination, types, coord):
+    """[conv.double], [conv.fpint]/1 and [conv.bool]."""
+    if floating_constants.width(destination, types) is not None:
+        return floating(destination, floating_constants.converted(fact.value, destination, types), coord)
+    if not types.integral(destination):
+        return unmodeled(destination, "this constant conversion is not implemented", coord)
+    if destination == "bool":
+        return known(destination, int(bool(fact.value)), coord)
+    value = int(fact.value)  # truncates toward zero
+    minimum, maximum = _range(destination, types)
+    if not minimum <= value <= maximum:
+        return not_constant(destination, "the truncated value does not fit its integral type", coord)
+    return known(destination, value, coord)
+
+
+def _wrapped(value, dtype, types):
+    """The value of a signed type that is congruent to `value` modulo 2^N."""
+    width = types.width(dtype)
+    value %= 1 << width
+    return value - (1 << width) if value >> (width - 1) else value
 
 
 def _result(value, dtype, types, coord):
@@ -134,6 +207,8 @@ def unary_fact(operator, operand, promoted_type, result_type, types, coord=None)
     if operator not in ("+", "-", "~", "!"):
         return unmodeled(result_type, "constant unary operator is not implemented", coord)
     operand = converted_fact(operand, promoted_type, types, coord)
+    if operand.status == FLOATING and operator in ("+", "-"):
+        return floating(result_type, -operand.value if operator == "-" else operand.value, coord)
     if operand.status != KNOWN:
         return _propagate(operand, result_type, coord)
     if operator == "+":
@@ -142,10 +217,7 @@ def unary_fact(operator, operand, promoted_type, result_type, types, coord=None)
         return _result(-operand.value, result_type, types, coord)
     if operator == "!":
         return _result(int(operand.value == 0), result_type, types, coord)
-    if not types.unsigned(promoted_type):
-        return unmodeled(result_type, "signed complement needs target representation policy", coord)
-    mask = (1 << types.width(promoted_type)) - 1
-    return _result(mask ^ operand.value, result_type, types, coord)
+    return _result(~operand.value, result_type, types, coord)
 
 
 def _logical_fact(operator, lhs, rhs, lhs_type, rhs_type, result_type, types, coord):
@@ -172,6 +244,16 @@ def conditional_fact(condition, consequent, alternative, result_type, types, coo
     return converted_fact(selected, result_type, types, coord)
 
 
+def _floating_binary(operator, left, right, result_type, types, coord):
+    if operator in ("==", "!=", "<", "<=", ">", ">="):
+        return _result(int(left.compare(operator, right)), result_type, types, coord)
+    if operator == "/" and not right:
+        return not_constant(result_type, "floating division by zero", coord)
+    if operator not in ("+", "-", "*", "/"):
+        return unmodeled(result_type, "this operator has no floating operands", coord)
+    return floating(result_type, floating_constants.binary(operator, left, right), coord)
+
+
 def binary_fact(operator, lhs, rhs, lhs_type, rhs_type, result_type, types, coord=None):
     """Evaluate integral operands using parser-selected conversion types.
 
@@ -193,6 +275,8 @@ def binary_fact(operator, lhs, rhs, lhs_type, rhs_type, result_type, types, coor
     for fact in (lhs, rhs):
         if fact.status == NOT_CONSTANT:
             return _propagate(fact, result_type, coord)
+    if lhs.status == rhs.status == FLOATING:
+        return _floating_binary(operator, lhs.value, rhs.value, result_type, types, coord)
     for fact in (lhs, rhs):
         if fact.status != KNOWN:
             return _propagate(fact, result_type, coord)
@@ -220,9 +304,7 @@ def binary_fact(operator, lhs, rhs, lhs_type, rhs_type, result_type, types, coor
         if right < 0 or right >= width:
             return not_constant(result_type, "invalid integral shift count", coord)
         if operator == ">>":
-            if left < 0:
-                return unmodeled(result_type, "negative signed right shift needs target policy", coord)
-            value = left >> right
+            value = left >> right  # arithmetic for a negative value
         elif types.unsigned(lhs_type):
             value = (left << right) % (1 << width)
         else:
@@ -231,11 +313,8 @@ def binary_fact(operator, lhs, rhs, lhs_type, rhs_type, result_type, types, coor
             value = left << right
             if value >= 1 << width:
                 return not_constant(result_type, "signed left shift exceeds corresponding unsigned range", coord)
-            if value > _range(lhs_type, types)[1]:
-                return unmodeled(result_type, "signed left-shift result conversion needs target policy", coord)
+            value = _wrapped(value, lhs_type, types)
     elif operator in ("&", "|", "^"):
-        if left < 0 or right < 0:
-            return unmodeled(result_type, "negative signed bitwise operand needs target representation policy", coord)
         if operator == "&":
             value = left & right
         elif operator == "|":

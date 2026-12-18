@@ -1106,15 +1106,27 @@ Py_UCS4 pcc_capi_unicode_read(int kind, const void *data, Py_ssize_t index);
 #define PyUnicode_READ(kind, data, index) pcc_capi_unicode_read((kind), (data), (index))
 #define PyUnicode_READ_CHAR(op, i) \
     pcc_capi_unicode_read(PyUnicode_KIND(op), PyUnicode_DATA(op), (i))
-#define Py_UNICODE_ISSPACE(ch) ((ch) == ' ' || (ch) == '\t' || (ch) == '\n' || (ch) == '\r' || (ch) == '\f' || (ch) == '\v')
-#define Py_UNICODE_ISDIGIT(ch) ((ch) >= '0' && (ch) <= '9')
-#define Py_UNICODE_ISDECIMAL(ch) Py_UNICODE_ISDIGIT((ch))
-#define Py_UNICODE_ISNUMERIC(ch) Py_UNICODE_ISDIGIT((ch))
-#define Py_UNICODE_ISLOWER(ch) ((ch) >= 'a' && (ch) <= 'z')
-#define Py_UNICODE_ISUPPER(ch) ((ch) >= 'A' && (ch) <= 'Z')
-#define Py_UNICODE_ISTITLE(ch) Py_UNICODE_ISUPPER((ch))
-#define Py_UNICODE_ISALPHA(ch) (Py_UNICODE_ISLOWER((ch)) || Py_UNICODE_ISUPPER((ch)))
-#define Py_UNICODE_ISALNUM(ch) (Py_UNICODE_ISALPHA((ch)) || Py_UNICODE_ISDIGIT((ch)))
+/* The character properties come from the runtime's Unicode tables, under the
+ * names that CPython exports. */
+int _PyUnicode_IsWhitespace(Py_UCS4 ch);
+int _PyUnicode_IsDigit(Py_UCS4 ch);
+int _PyUnicode_IsDecimalDigit(Py_UCS4 ch);
+int _PyUnicode_IsNumeric(Py_UCS4 ch);
+int _PyUnicode_IsLowercase(Py_UCS4 ch);
+int _PyUnicode_IsUppercase(Py_UCS4 ch);
+int _PyUnicode_IsTitlecase(Py_UCS4 ch);
+int _PyUnicode_IsAlpha(Py_UCS4 ch);
+#define Py_UNICODE_ISSPACE(ch) _PyUnicode_IsWhitespace(ch)
+#define Py_UNICODE_ISDIGIT(ch) _PyUnicode_IsDigit(ch)
+#define Py_UNICODE_ISDECIMAL(ch) _PyUnicode_IsDecimalDigit(ch)
+#define Py_UNICODE_ISNUMERIC(ch) _PyUnicode_IsNumeric(ch)
+#define Py_UNICODE_ISLOWER(ch) _PyUnicode_IsLowercase(ch)
+#define Py_UNICODE_ISUPPER(ch) _PyUnicode_IsUppercase(ch)
+#define Py_UNICODE_ISTITLE(ch) _PyUnicode_IsTitlecase(ch)
+#define Py_UNICODE_ISALPHA(ch) _PyUnicode_IsAlpha(ch)
+static inline int Py_UNICODE_ISALNUM(Py_UCS4 ch) {
+    return _PyUnicode_IsAlpha(ch) || _PyUnicode_IsDecimalDigit(ch) || _PyUnicode_IsDigit(ch) || _PyUnicode_IsNumeric(ch);
+}
 
 PyObject *PyObject_GetAttr(PyObject *obj, PyObject *attr);
 PyObject *PyObject_GetAttrString(PyObject *obj, const char *attr);

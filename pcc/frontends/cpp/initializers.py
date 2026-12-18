@@ -2,7 +2,7 @@
 
 This layer retains typed initializer clauses in source order and adds only
 list-initialization constraints to the existing arithmetic/pointer conversion
-owner. Constructor overloads, class copies, brace elision and floating/object
+owner. Constructor overloads, user-defined conversions and floating/object
 constant evaluation remain explicit capability boundaries. No host floating
 point or C constant evaluator substitutes for missing C++ constexpr semantics.
 
@@ -20,7 +20,10 @@ from pcc.frontends.cpp.classes import (
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT
-from pcc.frontends.cpp.types import PointerType, array_type, is_enum_type, unqualified
+from pcc.frontends.cpp.floating_constants import (
+    FLOATING, converted as floating_converted, width as floating_width,
+)
+from pcc.frontends.cpp.types import PointerType, array_type, function_type, is_enum_type, unqualified
 
 
 _FLOAT_RANKS = {"float": 1, "double": 2, "long double": 3}
@@ -35,26 +38,38 @@ class ListInitializer:
 
 
 def parse_initializer_list(parser):
-    """Consume exactly one braced list, without token replay or conversions."""
+    """Consume exactly one braced list, without conversions.
+
+    Only the pattern of a pack expansion is read more than once.
+    """
     if parser.template_function is not None:
         raise CppDiagnostic(
             "cpp.unsupported.class-templates",
             "class list-initializers in templates are not implemented",
             parser._peek().coord,
         )
+    from pcc.frontends.cpp.function_pointers import overloaded
     opening = parser._expect("{")
     clauses = []
     if parser._accept("}"):
         return ListInitializer(clauses, opening.coord)
-    while True:
+
+    def parse_clause():
         if parser._peek().value == "{":
-            clause = parse_initializer_list(parser)
-        else:
-            clause = parser._expression()
-            # Retain the type of a class leaf so Sema can reject class-copy
-            # paths rather than accidentally brace-eliding or casting them.
-            parser._require_value(clause, allow_class=True)
+            clauses.append(parse_initializer_list(parser))
+            return
+        clause = parser._expression()
+        # Retain the type of a class leaf so Sema can reject class-copy
+        # paths rather than accidentally brace-eliding or casting them.
+        # An overloaded function name waits for its element's type.
+        if not overloaded(clause):
+            parser._require_value(clause, allow_class=True, object_address=is_class_type(clause.dtype))
         clauses.append(clause)
+
+    from pcc.frontends.cpp.variadic_templates import expand_clause
+    while True:
+        if not expand_clause(parser, parse_clause):
+            parse_clause()
         if parser._accept("}"):
             return ListInitializer(clauses, opening.coord)
         parser._expect(",")
@@ -76,8 +91,8 @@ def _integral_range(dtype, types):
 def check_list_conversion(expression, dtype, types, coord):
     """Check a copy-initialized aggregate element without evaluating it.
 
-    Value-dependent integral conversions consume the shared typed constant
-    proof. Unmodeled floating/object cases retain a capability diagnostic.
+    Value-dependent conversions consume the shared typed constant proof.
+    Unmodeled constants retain a capability diagnostic.
     A const-looking source spelling, host float conversion, or C constant
     evaluator is not a substitute.
     This is not general direct-list-initialization: e.g. nullptr-to-bool has a
@@ -88,8 +103,14 @@ def check_list_conversion(expression, dtype, types, coord):
     # otherwise a bool element would bypass the pointer-narrowing rule below.
     # Preserve the original array's element qualifiers before stripping cv.
     source = (PointerType(expression.dtype.element) if array_type(expression.dtype)
+              else PointerType(expression.dtype) if function_type(expression.dtype)
               else unqualified(expression.dtype))
     destination = unqualified(dtype)
+    from pcc.frontends.cpp.function_pointers import overloaded, pointer_to_function
+    if overloaded(expression):
+        if pointer_to_function(destination):
+            return  # [over.over]: the conversion itself selects the function
+        raise CppDiagnostic("cpp.invalid-conversion", "an overloaded function name has no conversion to this type", coord)
     if is_class_type(source) or is_class_type(destination):
         raise CppDiagnostic(
             "cpp.unsupported.class-initialization",
@@ -119,24 +140,37 @@ def check_list_conversion(expression, dtype, types, coord):
     elif source in _FLOAT_RANKS and destination in _FLOAT_RANKS:
         needs_constant = _FLOAT_RANKS[source] > _FLOAT_RANKS[destination]
     if needs_constant:
-        if source_integral and destination_integral:
-            fact = expression.constant_fact
-            # Only the typed C++ proof owner may discharge this exception.
-            # An arbitrary C Constant node or a source spelling is not proof.
-            if fact is not None and fact.dtype == source:
-                if fact.status == KNOWN:
-                    if destination_min <= fact.value <= destination_max:
-                        return
-                    raise CppDiagnostic(
-                        "cpp.narrowing-conversion",
-                        "constant value is not representable in the destination type", coord,
-                    )
-                if fact.status == NOT_CONSTANT:
-                    raise CppDiagnostic(
-                        "cpp.narrowing-conversion",
-                        "integer list conversion requires a constant expression: " + fact.reason,
-                        coord,
-                    )
+        fact = expression.constant_fact
+        # Only the typed C++ proof owner may discharge this exception.
+        # An arbitrary C Constant node or a source spelling is not proof.
+        if fact is not None and fact.dtype == source:
+            if fact.status == NOT_CONSTANT:
+                raise CppDiagnostic(
+                    "cpp.narrowing-conversion",
+                    "this list conversion requires a constant expression: " + fact.reason, coord,
+                )
+            if source_integral and destination_integral and fact.status == KNOWN:
+                if destination_min <= fact.value <= destination_max:
+                    return
+                raise CppDiagnostic("cpp.narrowing-conversion",
+                                    "constant value is not representable in the destination type", coord)
+            if fact.status == FLOATING and floating_width(destination, types) is not None:
+                # [dcl.init.list]/7.2: the value must be in range, but it can be rounded.
+                if floating_converted(fact.value, destination, types) is not None:
+                    return
+                raise CppDiagnostic("cpp.narrowing-conversion",
+                                    "constant value is not in the range of the destination type", coord)
+        if (source_integral and destination in ("float", "double")
+                and fact is not None and fact.dtype == source and fact.status == KNOWN):
+            # [dcl.init.list]/7.3: the value must survive the round trip, so
+            # its significant bits must fit the binary significand.
+            magnitude = abs(fact.value)
+            if magnitude:
+                magnitude //= magnitude & -magnitude
+            if magnitude.bit_length() <= (24 if destination == "float" else 53):
+                return
+            raise CppDiagnostic("cpp.narrowing-conversion",
+                                "constant value is not representable in the destination type", coord)
         raise CppDiagnostic(
             "cpp.unsupported.narrowing-analysis",
             "this list conversion requires typed constant-expression analysis", coord,
@@ -236,45 +270,88 @@ def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
             initializer.coord,
         )
     check_aggregate_destructor_access(definition, scope)
-    members = definition.members
-    if unqualified(dtype).is_union:
-        # [dcl.init.aggr]/16: a union's list initializes its first member.
-        require_union_list_storage(dtype, types, initializer.coord)
-        members = members[:1]
-    values = []
-    for index, member in enumerate(members):
-        if index >= len(initializer.clauses):
-            values.append(empty_list_initialize(member.dtype, initializer.coord, scope=scope)
-                          if is_class_type(member.dtype)
-                          else _zero_initializer(member.dtype, initializer.coord))
-            continue
-        clause = initializer.clauses[index]
-        if array_type(member.dtype):
-            if not isinstance(clause, ListInitializer):
-                raise CppDiagnostic('cpp.unsupported.aggregate-brace-elision',
-                                    'an array subobject requires an explicit braced initializer at this boundary',
-                                    clause.node.coord)
-            from pcc.frontends.cpp.arrays import lower_array_initializer
-            values.append(lower_array_initializer(member.dtype, clause, types, convert))
-        elif is_class_type(member.dtype):
-            if not isinstance(clause, ListInitializer):
-                code = ("class-initialization" if is_class_type(clause.dtype)
-                        else "aggregate-brace-elision")
-                raise CppDiagnostic(
-                    "cpp.unsupported." + code,
-                    "a class subobject requires an explicit braced initializer at this boundary",
-                    clause.node.coord,
-                )
-            values.append(lower_aggregate_initializer(member.dtype, clause, types, convert, scope=scope))
-        else:
-            values.append(_lower_scalar(member.dtype, clause, types, convert, initializer.coord))
-    # Do not check this before examining class members: a valid brace-elided
-    # list may have more clauses than direct members, and must remain a missing
-    # capability diagnostic rather than an incorrect ill-formed diagnosis.
-    if len(initializer.clauses) > len(members):
+    clauses = InitializerClauses(initializer)
+    result = _aggregate_members(dtype, clauses, types, convert, scope)
+    if clauses.peek() is not None:
         raise CppDiagnostic(
             "cpp.too-many-initializers", "too many aggregate initializer clauses", initializer.coord
         )
+    return result
+
+
+class InitializerClauses:
+    """The clauses of one list, which nested subaggregates without braces share."""
+
+    def __init__(self, initializer):
+        self.values, self.index, self.coord = initializer.clauses, 0, initializer.coord
+
+    def peek(self):
+        return self.values[self.index] if self.index < len(self.values) else None
+
+    def take(self):
+        self.index += 1
+        return self.values[self.index - 1]
+
+
+def _aggregate_members(dtype, clauses, types, convert, scope):
+    """Initialize the members from the next clauses, then the rest from `{}`."""
+    members = unqualified(dtype).definition.members
+    if unqualified(dtype).is_union:
+        # [dcl.init.aggr]/16: a union's list initializes its first member.
+        require_union_list_storage(dtype, types, clauses.coord)
+        members = members[:1]
+    values = []
+    for member in members:
+        if clauses.peek() is None:
+            values.append(empty_list_initialize(member.dtype, clauses.coord, scope=scope)
+                          if is_class_type(member.dtype)
+                          else _zero_initializer(member.dtype, clauses.coord))
+        else:
+            values.append(initialize_element(member.dtype, clauses, types, convert, scope))
     if not values:
-        values.append(c_ast.Constant("int", "0", initializer.coord))
-    return c_ast.InitList(values, initializer.coord)
+        values.append(c_ast.Constant("int", "0", clauses.coord))
+    return c_ast.InitList(values, clauses.coord)
+
+
+def initialize_element(dtype, clauses, types, convert, scope):
+    """[dcl.init.aggr]/12-15: copy-initialize one element from the next clause.
+
+    A subaggregate without its own braces takes as many clauses as it has
+    elements. The C initializer always gets a nested list, so the C frontend
+    makes no such decision.
+    """
+    from pcc.frontends.cpp.arrays import (
+        array_elements, lower_array_initializer, string_initializer, takes_string,
+    )
+    clause = clauses.peek()
+    if isinstance(clause, ListInitializer):
+        clauses.take()
+        if array_type(dtype):
+            return lower_array_initializer(dtype, clause, types, convert, scope)
+        if is_class_type(dtype):
+            return lower_aggregate_initializer(dtype, clause, types, convert, scope=scope)
+        return _lower_scalar(dtype, clause, types, convert, clauses.coord)
+    if array_type(dtype):
+        if takes_string(dtype, clause):
+            return string_initializer(dtype, clauses.take(), clause.node.coord)[1]
+        return array_elements(dtype, clauses, types, convert, scope)
+    if not is_class_type(dtype):
+        return _lower_scalar(dtype, clauses.take(), types, convert, clauses.coord)
+    if is_class_type(clause.dtype):
+        clauses.take()
+        if clause.list_value is not None and unqualified(clause.dtype) is unqualified(dtype):
+            # [dcl.init]/17.6.1: the list of the prvalue initializes the element.
+            return lower_aggregate_initializer(dtype, clause.list_value, types, convert, scope=scope)
+        return convert(clause, dtype, clause.node.coord)
+    definition = unqualified(dtype).definition
+    if definition.aggregate and (not definition.members or unqualified(dtype).is_union):
+        raise CppDiagnostic("cpp.unsupported.aggregate-brace-elision",
+                            "an empty class or a union requires its own braces here", clause.node.coord)
+    if not definition.aggregate:
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "class-copy and user-defined list conversions are not implemented", clause.node.coord)
+    check_aggregate_destructor_access(definition, scope)
+    from pcc.frontends.cpp.default_member_initializers import has_initializers, unsupported
+    if has_initializers(definition):
+        unsupported(clause.node.coord)
+    return _aggregate_members(dtype, clauses, types, convert, scope)

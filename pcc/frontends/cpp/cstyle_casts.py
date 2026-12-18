@@ -1,0 +1,89 @@
+"""C-style casts that produce or consume pointers, N4659 [expr.cast].
+
+Such a cast means the first valid sequence of const_cast, static_cast and
+reinterpret_cast. Every result has the same representation here: pcc places a
+class and its single base at one address, so no sequence adjusts a pointer.
+The cast neither reads storage nor proves that a later access is valid.
+
+The address of a static object or function keeps its static_address mark: the
+result is no constant expression, but [basic.start.static]/3 lets it initialize
+static storage without code.
+
+[expr.cast]/4 ignores base access, and [expr.reinterpret.cast]/8 makes the
+conversions between object and function pointers conditionally supported.
+"""
+from pcc.frontends.c.ast import c_ast
+from pcc.frontends.c.c_abi_layout import pointer_scalar_layout
+from pcc.frontends.cpp.constants import not_constant, operands_fact
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.types import ReferenceType, contains_function, is_enum_type, pointer_type, unqualified
+
+
+def pointer_type_id(parser, dtype):
+    """The abstract declarator of a cast: `*`, `(*)(parameters)` or `(*)[bound]`."""
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    while tokens[index].value in ("*", "const"):
+        index += 1
+    if tokens[index].value != "(" or tokens[index + 1].value != "*":
+        return parser._abstract_pointer_type(dtype)
+    declaration = parser._type_declarator().parse_abstract()
+    return parser._alias_declarator_type(declaration, dtype)
+
+
+def _cast_fact(expression, source, target, coord):
+    """A static_cast of an object pointer to void* keeps a constant address ([expr.const]/2)."""
+    if pointer_type(source) and unqualified(target.pointee) == "void" and not contains_function(source):
+        return operands_fact(target, (expression.constant_fact,), "this address has no constant model", coord)
+    return not_constant(target, "a pointer cast is not a C++17 core constant expression", coord)
+
+
+def convert(parser, target, expression, coord):
+    """The cast to or from a pointer, or None when neither type is one."""
+    from pcc.frontends.cpp.conditional_expressions import _typed_pointer
+    from pcc.frontends.cpp.function_pointers import linkage_conversion, names_function, select
+    from pcc.frontends.cpp.parser import Expression
+    expression = select(parser, expression, target, coord)
+    function = names_function(parser, expression, target, coord)
+    expression = parser._decay_array(expression)
+    address = expression.static_address
+    source = unqualified(expression.dtype)
+    if pointer_type(target):
+        if isinstance(target.pointee, ReferenceType):
+            raise CppDiagnostic("cpp.invalid-reference-type", "a pointer cannot point to a reference", coord)
+        parser._require_value(expression)
+        if function and linkage_conversion(source, target):
+            # A static_cast to the function's own type is still its address constant.
+            node = expression.node
+            return Expression(node if isinstance(node, c_ast.UnaryOp) else c_ast.UnaryOp("&", node, coord), target,
+                              static_address=address,
+                              constant_fact=not_constant(target, "a function address", coord))
+        if source == target or source == "nullptr" or expression.null_pointer:
+            from pcc.frontends.cpp.function_arguments import NullAddress
+            return Expression(parser._convert(expression, target, coord), target,
+                              static_address=address if source == target else NullAddress,
+                              constant_fact=operands_fact(target, (expression.constant_fact,),
+                                                          "this address has no constant model", coord))
+        if not pointer_type(source) and not parser.types.integral(source) and not is_enum_type(source):
+            raise CppDiagnostic("cpp.invalid-conversion",
+                                "only a pointer, integer or enumeration converts to a pointer", coord)
+        node = _typed_pointer(parser, expression.node, target, coord)
+        if isinstance(node, c_ast.Cast):
+            return Expression(node, target, static_address=address, constant_fact=_cast_fact(
+                expression, source, target, coord))
+    elif pointer_type(source) or source == "nullptr":
+        if not parser.types.integral(target):
+            if target == "void":
+                return None
+            raise CppDiagnostic("cpp.invalid-conversion", "a pointer converts only to a pointer or integer", coord)
+        if target == "bool":
+            return Expression(parser._convert(expression, target, coord, force=True), target,
+                              constant_fact=not_constant(target, "a pointer conversion", coord))
+        parser._require_value(expression)
+        if parser.types.width(target) < pointer_scalar_layout().size * 8:
+            raise CppDiagnostic("cpp.invalid-conversion", "the integer type cannot hold a pointer value", coord)
+        typename = c_ast.Typename(None, [], parser._scalar_type(None, target, coord), coord)
+        node = c_ast.Cast(typename, parser._nullptr_rvalue(expression).node, coord)
+    else:
+        return None
+    return Expression(node, target, constant_fact=not_constant(
+        target, "a pointer cast is not a C++17 core constant expression", coord))

@@ -58,6 +58,7 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     malloc,
+    memcpy,
     memmove,
     memset,
     null,
@@ -744,6 +745,10 @@ def _encode_codec_id(encoding) -> int:
         or _encode_codec_equal(encoding, cstr("csutf16be"), 9)
         or _encode_codec_equal(encoding, cstr("unicodebigunmarked"), 18)):
         return 4
+    if (_encode_codec_equal(encoding, cstr("utf_8_sig"), 9)
+        or _encode_codec_equal(encoding, cstr("utf8_sig"), 8)):
+        # UTF-8 behind a signature, the bytes EF BB BF.
+        return 5
     return -1
 
 
@@ -777,7 +782,7 @@ def py_text_codec_id(encoding) -> int:
     codec: int = _encode_codec_id(encoding)
     if codec < 0:
         _codec_lookup_error(encoding, 0)
-    elif codec > 2:
+    elif codec == 3 or codec == 4:
         # TextIO has a separate packed codec/state/seek contract. Do not
         # accidentally interpret a new bytes codec as its single-byte profile.
         py_raise_owned(py_exc_new(11, cstr("native UTF-16 text-file state is not implemented")))
@@ -1062,6 +1067,98 @@ def _str_encode_codec(s, codec: int, mode: int):
     return result
 
 
+def _str_encode_signed(s, mode: int):
+    """UTF-8 behind its signature, the utf-8-sig codec's output."""
+    encoded = _str_encode_codec(s, 0, mode)
+    if ptr_is_null(encoded):
+        return null()
+    count: int = load_i64(encoded, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    buf = malloc(count + 3)
+    if ptr_is_null(buf):
+        py_decref(encoded)
+        py_raise_owned(py_exc_new(19, cstr("cannot allocate encoded string")))
+        return null()
+    store_i8(buf, 0, 239)
+    store_i8(buf, 1, 187)
+    store_i8(buf, 2, 191)
+    memcpy(ptr_add(buf, 3), ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET), count)
+    py_decref(encoded)
+    result = py_bytes_new(buf, count + 3)
+    free(buf)
+    return result
+
+
+def _escape_codec_id(encoding) -> int:
+    """0 for unicode_escape, 1 for raw_unicode_escape, else -1."""
+    if _encode_codec_equal(encoding, cstr("unicode_escape"), 14):
+        return 0
+    if _encode_codec_equal(encoding, cstr("raw_unicode_escape"), 18):
+        return 1
+    return -1
+
+
+def _escape_hex(buf, output: int, marker: int, cp: int, digits: int) -> int:
+    store_i8(buf, output, 92)
+    store_i8(buf, output + 1, marker)
+    output = output + 2
+    shift: int = (digits - 1) * 4
+    while shift >= 0:
+        digit: int = (cp >> shift) & 15
+        store_i8(buf, output, 48 + digit if digit < 10 else 87 + digit)
+        output = output + 1
+        shift = shift - 4
+    return output
+
+
+def _str_encode_escaped(s, raw: int):
+    """The unicode_escape (``raw`` 0) and raw_unicode_escape (1) encoders,
+    as CPython writes them. unicode_escape keeps printable ASCII but the
+    backslash, writes \\t \\n \\r and \\\\, and other code points below
+    256 as \\xHH; raw_unicode_escape writes those code points as their
+    byte. Both write \\uXXXX and \\UXXXXXXXX above, with lowercase digits.
+    No character can fail, so the error handler is never consulted."""
+    if ptr_is_null(s) or is_tagged_int(s) or load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        py_raise_owned(py_exc_new(3, cstr("encode() requires str")))
+        return null()
+    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    # A code point stored in 1 to 4 bytes writes at most 10.
+    if byte_len > 922337203685477580:
+        py_raise_owned(py_exc_new(15, cstr("encoded string is too long")))
+        return null()
+    buf = malloc(byte_len * 10 + 1)
+    if ptr_is_null(buf):
+        py_raise_owned(py_exc_new(19, cstr("cannot allocate encoded string")))
+        return null()
+    byte_at: int = 0
+    output: int = 0
+    while byte_at < byte_len:
+        cp: int = _utf8_ord_at_byte(s, byte_at)
+        if cp >= 65536:
+            output = _escape_hex(buf, output, 85, cp, 8)
+        elif cp >= 256:
+            output = _escape_hex(buf, output, 117, cp, 4)
+        elif raw != 0:
+            store_i8(buf, output, cp)
+            output = output + 1
+        elif cp == 92:
+            store_i8(buf, output, 92)
+            store_i8(buf, output + 1, 92)
+            output = output + 2
+        elif cp == 9 or cp == 10 or cp == 13:
+            store_i8(buf, output, 92)
+            store_i8(buf, output + 1, 116 if cp == 9 else (110 if cp == 10 else 114))
+            output = output + 2
+        elif cp >= 32 and cp < 127:
+            store_i8(buf, output, cp)
+            output = output + 1
+        else:
+            output = _escape_hex(buf, output, 120, cp, 2)
+        byte_at = byte_at + _encode_width(cp)
+    result = py_bytes_new(buf, output)
+    free(buf)
+    return result
+
+
 def _str_encode_names_leased(s, encoding, errors):
     # NULL denotes an omitted argument. Python None remains a TypeError.
     if _encode_validate_named(encoding, cstr("encode() argument 'encoding' must be str, not ")) == 0:
@@ -1070,8 +1167,13 @@ def _str_encode_names_leased(s, encoding, errors):
         return null()
     codec: int = _encode_codec_id(encoding)
     if codec < 0:
+        escape: int = _escape_codec_id(encoding)
+        if escape >= 0:
+            return _str_encode_escaped(s, escape)
         _codec_lookup_error(encoding, 1)
         return null()
+    if codec == 5:
+        return _str_encode_signed(s, _encode_error_id(errors))
     return _str_encode_codec(s, codec, _encode_error_id(errors))
 
 

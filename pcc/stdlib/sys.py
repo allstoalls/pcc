@@ -46,22 +46,6 @@ class _Implementation:
         self.name = name
 
 
-class _Stream:
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    def write(self, text: str) -> int:
-        if self.name == "stdout":
-            return _native_sys.stdout.write(text)
-        return _native_sys.stderr.write(text)
-
-    def flush(self) -> None:
-        if self.name == "stdout":
-            _native_sys.stdout.flush()
-        else:
-            _native_sys.stderr.flush()
-
-
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
 version_info: _VersionInfo = _VersionInfo(
@@ -69,8 +53,6 @@ version_info: _VersionInfo = _VersionInfo(
 )
 version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
 implementation: _Implementation = _Implementation("pcc")
-stdout: _Stream = _Stream("stdout")
-stderr: _Stream = _Stream("stderr")
 
 
 # A local import or a module passed as an argument reads these fields
@@ -79,6 +61,13 @@ modules = _native_sys.modules
 executable = _native_sys.executable
 platform = _native_sys.platform
 stdin = _native_sys.stdin
+stdout = _native_sys.stdout
+stderr = _native_sys.stderr
+# The streams sys started with. A native program cannot rebind sys.stdout, so
+# they are the same objects.
+__stdin__ = stdin
+__stdout__ = stdout
+__stderr__ = stderr
 path = _native_sys.path
 byteorder: str = "little"
 
@@ -96,6 +85,14 @@ maxsize: int = 9223372036854775807
 
 def getdefaultencoding() -> str:
     return "utf-8"
+
+
+def getfilesystemencoding() -> str:
+    return "utf-8"
+
+
+def getfilesystemencodeerrors() -> str:
+    return "surrogateescape"
 
 
 def intern(value: str) -> str:

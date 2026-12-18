@@ -2404,8 +2404,9 @@ class CompareMembershipLoweringMixin:
             phi.add_incoming(rhs_val, rhs_exit)
             if cpy_result:
                 return self._mark_owned_cpy_value(phi)
-            if lhs_pcc_owned and rhs_pcc_owned:
-                self._note_owned_object_value(phi)
+            self._note_boolexpr_result(
+                phi, (short_val, lhs_pcc_owned), (rhs_val, rhs_pcc_owned),
+            )
             return phi
 
         self.builder.position_at_end(short_bb)
@@ -2480,6 +2481,19 @@ class CompareMembershipLoweringMixin:
         phi = self.builder.phi(_CSTR, name=self._fresh(f"{expr.op}.obj"))
         phi.add_incoming(lhs_obj, entry_bb)
         phi.add_incoming(rhs_obj, rhs_exit)
-        if lhs_owned and rhs_owned:
-            self._note_owned_object_value(phi)
+        self._note_boolexpr_result(phi, (lhs_obj, lhs_owned), (rhs_obj, rhs_owned))
         return phi
+
+    def _note_boolexpr_result(self, result: ir.Value, left, right) -> None:
+        """Record ``result`` as an owner when every operand allows its release.
+
+        ``left`` and ``right`` are ``(value, owned)``. Releasing an immortal
+        operand, such as the literal of ``name or ""``, does nothing, so the
+        other operand's reference decides.
+        """
+        if not (left[1] or right[1]):
+            return
+        for value, owned in (left, right):
+            if not (owned or self._value_is_never_gc_object(value)):
+                return
+        self._note_owned_object_value(result)

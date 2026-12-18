@@ -1093,57 +1093,6 @@ class AssignmentStatementLoweringMixin:
         else:
             self._clear_native_builtin_value_alias(target.ident)
 
-        if getattr(self, "current_func_def", None) is None:
-            static_re_flags = self._native_re_static_flags_value(stmt.value)
-            re_flag_aliases = self._native_re_static_flag_aliases
-            if static_re_flags is None:
-                re_flag_aliases.pop(target.ident, None)
-            else:
-                re_flag_aliases[target.ident] = static_re_flags
-
-        re_compile_alias = self._native_re_compile_alias_info(stmt.value)
-        current_func = getattr(self, "current_func_def", None)
-        re_scope_body = (
-            None if current_func is None else getattr(current_func, "body", None)
-        )
-        if (
-            re_compile_alias is not None
-            and (re_compile_alias[1] & ~26) == 0
-            and (self._re_engine_subset_supported(re_compile_alias[0]))
-        ):
-            # Engine-subset flags==0 patterns get a REAL pattern object from
-            # the re.compile expression lowering (py_re_compile_obj), so the
-            # variable must be a normal assignment: skipping emission here
-            # left the modvar null for any use the compile-time rewriting
-            # did not intercept (e.g. method calls lowered inside function
-            # bodies), which surfaced as AttributeError at runtime.
-            re_compile_alias = None
-        if re_compile_alias is not None and (
-            current_func is None or re_scope_body is not None
-        ):
-            if self._native_re_compile_alias_uses_are_safe(
-                target.ident,
-                stmt,
-                re_scope_body,
-            ):
-                if current_func is None:
-                    self._native_re_compile_aliases[target.ident] = re_compile_alias
-                else:
-                    self._native_re_compile_local_aliases[
-                        (id(current_func), target.ident)
-                    ] = re_compile_alias
-                self.env.pop(target.ident, None)
-                self.env_class_hint.pop(target.ident, None)
-                self.env_class_object_hint.pop(target.ident, None)
-                self._cpy_env_flags.pop(target.ident, None)
-                self._weak_dict_env_flags.pop(target.ident, None)
-                self._weakref_env_flags.pop(target.ident, None)
-                return
-        if current_func is None:
-            self._native_re_compile_aliases.pop(target.ident, None)
-        else:
-            self._native_re_compile_local_aliases[(id(current_func), target.ident)] = None
-
         if not hasattr(self, "_ir_builder_env_flags"):
             self._ir_builder_env_flags = {}
         if isinstance(stmt.value, Name):
@@ -1391,6 +1340,7 @@ class AssignmentStatementLoweringMixin:
                 isinstance(declared_ty, IntType)
                 and isinstance(gv.value_type, ir.PointerType)
             )
+            stored = value
             if boxed_module_int:
                 if not isinstance(value.type, ir.PointerType):
                     value = marshal.marshal_to_object(
@@ -1402,6 +1352,7 @@ class AssignmentStatementLoweringMixin:
                     )
             else:
                 value = self._coerce(value, stmt.value.ty, declared_ty, stmt.value)
+            self._note_scalar_box(stored, value)
             if value in self._cpy_values:
                 self._cpy_module_flags[target.ident] = True
                 is_cpy_value = True
@@ -2553,15 +2504,18 @@ class AssignmentStatementLoweringMixin:
                     [obj_as_obj, lo_obj, hi_obj, step_obj],
                     name=self._fresh("augassign.slice.cur"),
                 )
-                self._emit_post_call_err_check(stmt.target.span)
+                owned = self._owned_operands(((obj_as_obj, stmt.target.obj),))
+                self._emit_post_call_err_check(stmt.target.span, release_on_error=owned)
+                owned += self._owned_operands(((cur_obj, None),))
                 rhs = self._emit_expr(stmt.value)
-                rhs_obj = marshal.marshal_to_object(
+                rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     rhs,
                     stmt.value.ty,
-                )
+                ))
+                owned += self._owned_operands(((rhs_obj, stmt.value),))
                 result_raw = self._emit_binop_value(
                     op_bare,
                     cur_obj,
@@ -2582,7 +2536,9 @@ class AssignmentStatementLoweringMixin:
                     self.runtime["py_obj_set_slice"],
                     [obj_as_obj, lo_obj, hi_obj, step_obj, result_raw],
                 )
-                self._emit_post_call_err_check(stmt.target.span)
+                owned += self._owned_operands(((result_raw, None),))
+                self._emit_post_call_err_check(stmt.target.span, release_on_error=owned)
+                self._release_operands(owned)
                 return
             # Exact list receivers use the raising typed accessors with a
             # single i64 index evaluation; everything else keeps the generic
@@ -2621,15 +2577,20 @@ class AssignmentStatementLoweringMixin:
             # enclosing try/except and the inplace op runs on NULL. Like
             # the store back, it is located at the target, the operator at
             # the statement.
-            self._emit_post_call_err_check(stmt.target.span)
+            owned = self._owned_operands(((obj_as_obj, stmt.target.obj),))
+            if idx_obj is not None:
+                owned += self._owned_operands(((idx_obj, stmt.target.idx),))
+            self._emit_post_call_err_check(stmt.target.span, release_on_error=owned)
+            owned += self._owned_operands(((cur_obj, None),))
             rhs = self._emit_expr(stmt.value)
-            rhs_obj = marshal.marshal_to_object(
+            rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                 self.builder,
                 self.module,
                 self.runtime,
                 rhs,
                 stmt.value.ty,
-            )
+            ))
+            owned += self._owned_operands(((rhs_obj, stmt.value),))
             _ip_code = _INPLACE_OP_CODES.get(op_bare)
             if _ip_code is not None:
                 # CPython tries type(cur).__iop__ first (instances);
@@ -2640,7 +2601,9 @@ class AssignmentStatementLoweringMixin:
                     [cur_obj, rhs_obj, ir.Constant(_I64, _ip_code)],
                     name=self._fresh("augassign.inplace"),
                 )
-                self._emit_post_call_err_check(getattr(stmt, "span", None))
+                self._emit_post_call_err_check(
+                    getattr(stmt, "span", None), release_on_error=owned,
+                )
             else:
                 result_raw = self._emit_binop_value(
                     op_bare,
@@ -2673,7 +2636,9 @@ class AssignmentStatementLoweringMixin:
             # The store-back shares the raising user-visible contract
             # (out-of-range list store -> IndexError, user __setitem__ can
             # raise, an immutable container cannot be assigned to).
-            self._emit_post_call_err_check(stmt.target.span)
+            owned += self._owned_operands(((result_raw, None),))
+            self._emit_post_call_err_check(stmt.target.span, release_on_error=owned)
+            self._release_operands(owned)
             return
         if isinstance(stmt.target, Attr):
             target = stmt.target
@@ -2707,26 +2672,37 @@ class AssignmentStatementLoweringMixin:
                     result_ty=target.ty,
                 )
                 result = self._coerce(result, target.ty, target.ty)
+                owned = self._owned_operands(((cur, target), (rhs, stmt.value)))
+                if not isinstance(result.type, ir.PointerType):
+                    result = self._note_scalar_box(result, marshal.marshal_to_object(
+                        self.builder, self.module, self.runtime, result, target.ty,
+                    ))
+                    owned += self._owned_operands(((result, target),))
+                else:
+                    owned += self._owned_operands(((result, None),))
                 self._emit_attr_store_value(target, result, target.ty)
+                self._release_operands(owned)
                 return
 
             if isinstance(target.obj, Name) and target.obj.ident == "self":
                 cur = self._emit_attr(target)
-                cur_obj = marshal.marshal_to_object(
+                cur_obj = self._note_scalar_box(cur, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     cur,
                     target.ty,
-                )
+                ))
+                owned = self._owned_operands(((cur_obj, target),))
                 rhs = self._emit_expr(stmt.value)
-                rhs_obj = marshal.marshal_to_object(
+                rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     rhs,
                     stmt.value.ty,
-                )
+                ))
+                owned += self._owned_operands(((rhs_obj, stmt.value),))
                 _ip_code = _INPLACE_OP_CODES.get(op_bare)
                 if _ip_code is not None:
                     result_obj = self.builder.call(
@@ -2734,7 +2710,9 @@ class AssignmentStatementLoweringMixin:
                         [cur_obj, rhs_obj, ir.Constant(_I64, _ip_code)],
                         name=self._fresh("augassign.self.inplace"),
                     )
-                    self._emit_post_call_err_check(getattr(stmt, "span", None))
+                    self._emit_post_call_err_check(
+                        getattr(stmt, "span", None), release_on_error=owned,
+                    )
                 else:
                     result_obj = self._emit_binop_value(
                         op_bare,
@@ -2757,6 +2735,8 @@ class AssignmentStatementLoweringMixin:
                     result_obj,
                     DynType(name="dyn"),
                 )
+                self._release_operands(
+                    owned + self._owned_operands(((result_obj, None),)))
                 return
 
             # Dynamic/object attribute augmented assignment keeps Python's
@@ -2774,14 +2754,16 @@ class AssignmentStatementLoweringMixin:
                 name=self._fresh("augassign.attr.cur"),
             )
             self._emit_attribute_error_if_null(cur_obj, target.name, target.span)
+            owned = self._owned_operands(((obj_val, target.obj), (cur_obj, None)))
             rhs = self._emit_expr(stmt.value)
-            rhs_obj = marshal.marshal_to_object(
+            rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                 self.builder,
                 self.module,
                 self.runtime,
                 rhs,
                 stmt.value.ty,
-            )
+            ))
+            owned += self._owned_operands(((rhs_obj, stmt.value),))
             _ip_code = _INPLACE_OP_CODES.get(op_bare)
             if _ip_code is not None:
                 # CPython tries type(cur).__iop__ first (instances);
@@ -2792,7 +2774,9 @@ class AssignmentStatementLoweringMixin:
                     [cur_obj, rhs_obj, ir.Constant(_I64, _ip_code)],
                     name=self._fresh("augassign.inplace"),
                 )
-                self._emit_post_call_err_check(getattr(stmt, "span", None))
+                self._emit_post_call_err_check(
+                    getattr(stmt, "span", None), release_on_error=owned,
+                )
             else:
                 result_raw = self._emit_binop_value(
                     op_bare,
@@ -2815,6 +2799,10 @@ class AssignmentStatementLoweringMixin:
                 [obj_val, name_ptr, result_raw],
                 name=self._fresh("augassign.setattr.rc"),
             )
+            # The status is in hand, so the operands end before its check, on
+            # both edges.
+            self._release_operands(
+                owned + self._owned_operands(((result_raw, None),)))
             self._emit_attribute_error_if_status_failed(
                 status,
                 target.name,

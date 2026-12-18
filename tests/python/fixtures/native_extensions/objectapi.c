@@ -244,6 +244,7 @@ static PyObject *objectapi_unicode_macro_score(PyObject *Py_UNUSED(self), PyObje
     Py_UCS4 digit = '7';
     Py_UCS4 lower = 'a';
     Py_UCS4 upper = 'A';
+    Py_UCS4 title = 0x01c5; /* Dz with caron: titlecase, unlike 'A' */
     Py_UCS4 other = '?';
     PyObject *text = PyUnicode_FromString("abcd");
     long score = 0;
@@ -255,7 +256,7 @@ static PyObject *objectapi_unicode_macro_score(PyObject *Py_UNUSED(self), PyObje
     score += Py_UNICODE_ISNUMERIC(digit) ? 10000 : 0;
     score += Py_UNICODE_ISLOWER(lower) ? 100000 : 0;
     score += Py_UNICODE_ISUPPER(upper) ? 1000000 : 0;
-    score += Py_UNICODE_ISTITLE(upper) ? 10000000 : 0;
+    score += Py_UNICODE_ISTITLE(title) && !Py_UNICODE_ISTITLE(upper) ? 10000000 : 0;
     score += Py_UNICODE_ISALPHA(lower) && Py_UNICODE_ISALPHA(upper) ? 100000000 : 0;
     score += Py_UNICODE_ISALNUM(lower) && Py_UNICODE_ISALNUM(digit) && !Py_UNICODE_ISALNUM(other) ? 1000000000 : 0;
     Py_DECREF(text);

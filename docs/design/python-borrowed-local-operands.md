@@ -103,8 +103,10 @@ argument when its compiler loads a local as a borrowed reference.
    list to another type after a guarded append.
 2. Frame writes. Compiled with host pcc0 and run without libpython: a
    function that writes `locals()`, writes `vars()`, calls `sys.settrace`
-   or `sys._getframe` is unavailable (NotImplementedError at its call);
-   `exec` is not defined (NameError). CPython 3.15 does write a caller's
+   or `sys._getframe` is unavailable (NotImplementedError at its call).
+   `exec` and `eval` run source through `pcc/stdlib/_pcc_eval.py` only with
+   a globals dict given, so they cannot write a caller's locals; without one
+   they raise NotImplementedError. CPython 3.15 does write a caller's
    local through `sys._getframe(1).f_locals`. A test pins that pcc has none
    of these, and names this note: adding any of them requires a gate here.
 3. Generator re-entrance. pcc does not raise "generator already executing":

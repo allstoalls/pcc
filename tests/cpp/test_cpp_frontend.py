@@ -150,7 +150,7 @@ class CppParserTests(unittest.TestCase):
     def test_references_and_function_pointer_conversions_are_explicit(self):
         ast = self.parse("int f(int &x){return x;}")
         self.assertEqual(ast.ext[0].decl.name, "_Z1fRi")
-        self.diagnostic("int f(){return 1;} int main(){return f;}", "cpp.unsupported.syntax")
+        self.diagnostic("int f(){return 1;} int main(){return f;}", "cpp.invalid-conversion")
 
     def test_preprocessor_and_unknown_trailing_source_do_not_disappear(self):
         self.diagnostic("#include <vector>\nint main(){}", "cpp.unsupported.preprocessor")

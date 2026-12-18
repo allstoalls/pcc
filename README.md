@@ -363,6 +363,38 @@ support denominator. Historical NumPy 2.4.x experiments cover selected
 import/version, construction, scalar-addition and element-access cases; they
 do not qualify general NumPy compatibility on the current source.
 
+This is how many C and C++ compile steps of NumPy's build produce an object with
+pcc on macOS arm64, without SIMD code:
+
+| NumPy 2.4.4 compile steps | C | C++ |
+|---|---|---|
+| `_core` extension | 112 of 113 | 17 of 24 |
+| Other extensions and tests | 28 of 37 | 2 of 3 |
+
+The count is for pcc running on CPython at commit `f2e0317c4`. It covers
+compilation only, and the nine Cython steps are not attempted.
+
+**NumPy is not supported yet.** Support means that `pcc1` compiles and links
+NumPy and that NumPy's own tests pass in the result, without another compiler,
+linker or Python. `pcc1` has not compiled these files. [What is
+missing](docs/developer-reference.md#numpy-and-other-packages) is known for
+macOS arm64.
+
+As a check of the object code only, the objects were also tested in CPython
+3.11.14, with Apple's linker and Apple clang for the six sources that pcc does
+not compile. NumPy's tests gave the same 46,687 outcomes as with clang objects
+only.
+
+The C++ files that compile are `halffloat.cpp`, `clip.cpp`, `tokenize.cpp`,
+`einsum.cpp`, `string_ufuncs.cpp`, `stringdtype_ufuncs.cpp`, the string
+`casts.cpp`, `special_integer_comparisons.cpp`, `dispatching.cpp`,
+`npy_hashtable.cpp`, `selection.cpp`, `binsearch.cpp`, `umath_linalg.cpp` and
+the quicksort, mergesort, timsort, heapsort and radixsort sources. Each gave the
+same results as an Apple clang build of the same file, without fused
+multiply-add for `umath_linalg.cpp`. Of the other eight C++ steps, six need the
+Highway SIMD library and two need C++ exceptions. You can [repeat the
+count](docs/developer-reference.md#numpy-and-other-packages) on your own build.
+
 Native support claims must identify the package version, platform, pcc1/runtime
 build and workload actually executed. Parsing, host tests and CPython-fallback
 results must not be counted as native pcc1 package support.

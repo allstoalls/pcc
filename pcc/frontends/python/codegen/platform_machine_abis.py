@@ -57,6 +57,7 @@ PLATFORM_MACHINE_ABIS = {
     'GetCommandLineW': ('()', 'c_ptr'),
     'GetComputerNameW': ('(c_ptr,c_ptr)', 'c_int'),
     'GetConsoleMode': ('(c_ptr,c_ptr)', 'c_int'),
+    'GetConsoleScreenBufferInfo': ('(c_ptr,c_ptr)', 'c_int'),
     'GetCurrentDirectoryW': ('(c_int,c_ptr)', 'c_int'),
     'GetCurrentProcessId': ('()', 'c_int'),
     'GetDynamicTimeZoneInformation': ('(c_ptr,)', 'c_int'),

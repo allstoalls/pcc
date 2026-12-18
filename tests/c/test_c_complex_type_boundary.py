@@ -1,10 +1,10 @@
-"""C complex syntax is retained, but unsupported values/layout must not lie.
+"""Complex layout queries, and refusal on targets without complex lowering.
 
 C11 N1570 6.2.5p13: a complex type has the representation and alignment
 of a two-element array of its corresponding real type. Direct builtin
-sizeof/alignof are supported. An unused file-scope typedef declaration
-may retain its original source spelling; no additional complex value or
-call ABI is claimed.
+sizeof/alignof and unused file-scope typedefs work on every target. Values
+work on the targets test_c_complex_values.py covers; elsewhere every use
+must be refused before a pass can drop it.
 """
 from pathlib import Path
 import platform
@@ -18,12 +18,14 @@ from pcc.driver.project import TranslationUnit
 from pcc.frontends.c.c_abi_layout import builtin_scalar_layout
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+from pcc.frontends.c.codegen.c_layout import is_complex_ir_type, is_struct_ir_type
 from pcc.frontends.c.codegen.c_types import get_ir_type_from_names
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 from pcc.frontends.c.parse import make_c_parser
 from pcc.frontends.c.ssa.builder import SSABuilder
 
 TARGET = "x86_64-unknown-linux-gnu"
+UNQUALIFIED_TARGET = "x86_64-pc-windows-msvc"
 GAP = "C complex types are not implemented"
 
 
@@ -92,8 +94,7 @@ SOURCES = (
 def test_complex_rejected_by_public_owner_before_ast_passes(name, source, tmp_path, monkeypatch):
     from pcc.frontends.c.passes import PassPipeline
     if name == "typedef-unused":
-        # Preserve this historical node ID but flip its stale assertion:
-        # declaration-only file-scope aliases are now explicitly admitted.
+        # A declaration-only file-scope alias needs no complex lowering.
         from pcc.backend.owned_object_emit import emit_owned_object
         from pcc.backend.elf_x86_64 import parse_relocatable
         path = tmp_path / (name + ".c")
@@ -112,7 +113,7 @@ def test_complex_rejected_by_public_owner_before_ast_passes(name, source, tmp_pa
     monkeypatch.setattr(PassPipeline, "run_high_tier", forbidden)
     path = tmp_path / (name + ".c")
     path.write_text(source)
-    compiler = CEvaluator(backend="self", target_triple=TARGET)
+    compiler = CEvaluator(backend="self", target_triple=UNQUALIFIED_TARGET)
     with pytest.raises(CodegenError, match=GAP):
         compiler.compile_translation_units(
             [TranslationUnit(path.name, str(path), source)],
@@ -124,7 +125,7 @@ def test_complex_rejected_by_public_owner_before_ast_passes(name, source, tmp_pa
 def test_complex_rejected_by_direct_codegen_owner(name, source):
     ast = make_c_parser().parse(source, name + ".c")
     generator = CCodeGenerator(translation_unit_name=name + ".c")
-    generator.set_target_text(TARGET, "")
+    generator.set_target_text(UNQUALIFIED_TARGET, "")
     if name == "typedef-unused":
         generator.generate_code(ast)
         # The alias is still a genuine C declaration, not a fake scalar.
@@ -146,8 +147,9 @@ def test_complex_rejected_by_direct_codegen_owner(name, source):
 def test_complex_layout_and_ir_projection_separate(target, names):
     from pcc.frontends.c.c_abi_layout import long_double_width
     real_size = 4 if "float" in names else (16 if "long" in names and long_double_width(target) != 64 else 8)
-    with pytest.raises(CodegenError, match=GAP):
-        get_ir_type_from_names(list(names), target)
+    ir_type = get_ir_type_from_names(list(names), target)
+    # A distinct type: never a real scalar, and not an ordinary struct.
+    assert is_complex_ir_type(ir_type) and not is_struct_ir_type(ir_type)
     layout = builtin_scalar_layout(list(names), target)
     assert (layout.size, layout.alignment) == (2*real_size, real_size)
     assert SSABuilder._builtin_type_size(list(names), target) == 2*real_size
@@ -248,6 +250,6 @@ def test_original_numpy_meson_has_type_probe_uses_owned_c_complex_header(tmp_pat
         (tmp_path / f"stock_has_type_{index}.c").write_text(source)
         (tmp_path / f"stock_has_type_{index}.o").write_bytes(payload)
     source = preprocess("#include <complex.h>\ncomplex float value;\n", target_triple=TARGET)
-    with pytest.raises(CodegenError, match=GAP):
-        _compile_preprocessed_translation_unit_artifact(
-            "unsupported_complex_value", source, target_triple=TARGET)
+    artifact = _compile_preprocessed_translation_unit_artifact(
+        "complex_value", source, target_triple=TARGET)
+    assert emit_owned_object(artifact["ir_text"], TARGET).startswith(b"\x7fELF")

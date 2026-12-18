@@ -1,7 +1,7 @@
 #ifndef _FAKE_DEFINES_H
 #define _FAKE_DEFINES_H
 
-#define NULL 0
+#define NULL ((void *)0)
 #define EOF (-1)
 
 #define BUFSIZ 1024

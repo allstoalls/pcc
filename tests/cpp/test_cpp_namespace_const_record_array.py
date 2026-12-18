@@ -45,8 +45,7 @@ def test_namespace_record_array_matches_explicit_cpp17(tmp_path):
 
 @pytest.mark.parametrize(("source", "code"), [
     ('struct E{int v;~E();};static const E a[1]={{1}};', "cpp.unsupported.class-array-lifetime"),
-    ('struct E{int v;};static const E a[1]={1};', "cpp.unsupported.aggregate-brace-elision"),
-    ('int f();struct E{int v;};static const E a[1]={{f()}};', "cpp.unsupported.dynamic-initialization"),
+    ('struct E{int v;};static const E a[]={1};', "cpp.unsupported.array-brace-elision"),
 ])
 def test_namespace_record_array_does_not_weaken_source_rules(source, code):
     with pytest.raises(CppDiagnostic) as error:

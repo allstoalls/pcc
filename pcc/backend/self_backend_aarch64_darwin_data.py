@@ -153,7 +153,7 @@ def emit_globals(
             # Thread-local storage has its own owner below, which has no weak
             # form on either AArch64 target: name TLS, not ODR data.
             raise BackendUnavailable("self-aarch64 TLS does not support weak linkage: " + global_.name)
-        checked_external_odr_data(global_, module_symbols.target_triple)
+        weak_odr = checked_external_odr_data(global_, module_symbols.target_triple)
         if not global_.initializer:
             if is_aarch64_linux_triple(module_symbols.target_triple):
                 symbol = asm_symbol(global_.name, module_symbols)
@@ -190,6 +190,8 @@ def emit_globals(
         lines.append(f".p2align {align_pow2(max(global_.alignment or 0, global_.type.align))}")
         if not global_.is_internal:
             lines.append(f".globl {asm_symbol(global_.name, module_symbols)}")
+        if weak_odr:
+            lines.append(f".weak_definition {asm_symbol(global_.name, module_symbols)}")
         lines.append(f"{asm_symbol(global_.name, module_symbols)}:")
         lines.append(emit_global_initializer(global_, module_symbols))
         if global_.type.slot_size == 0:
@@ -219,8 +221,10 @@ def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModule
     if any(word not in allowed_prefixes for word in global_.ir_prefix.split()):
         raise BackendUnavailable("self-aarch64-darwin TLS does not support this linkage prefix")
     ty = global_.type
-    if not ((ty.is_int and ty.width <= 64) or ty.is_ptr):
-        raise BackendUnavailable("self-aarch64-darwin TLS supports scalar integers and null pointers")
+    if not ty.is_ptr and "@" in re.sub(r'c"[^"]*"', "", global_.initializer):
+        # An address would need a relocation inside the per-thread template,
+        # which no linker test covers yet.
+        raise BackendUnavailable("self-aarch64-darwin TLS initializer cannot hold an address")
     if ty.is_ptr and global_.initializer not in ("null", "0", "zeroinitializer"):
         raise BackendUnavailable("self-aarch64-darwin TLS pointer initializer must be null")
     if any(not attr.startswith("align ") for attr in global_.trailing_attributes):

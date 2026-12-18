@@ -84,6 +84,25 @@ def test_duplicate_strong_definitions_still_fail(kind):
         link_relocatable_native([_representation(_object(weak=False), kind)] * 2)
 
 
+def _constant(value, weak, pointer):
+    lines = [".section __DATA,__const", ".globl _k"] + [".weak_definition _k"] * weak
+    lines += ["_k:", f".quad {value}", ".section __DATA,__data", f".globl {pointer}", f"{pointer}:", ".quad _k"]
+    sections, undefined = assemble_file("\n".join(lines))
+    return NativeObject.from_sections(sections, undefined=undefined)
+
+
+@pytest.mark.parametrize("kind", ["native", "packed", "macho"])
+@pytest.mark.parametrize("strengths,expected", [((True, True), 0), ((True, False), 8), ((False, True), 0)])
+def test_constant_data_has_one_prevailing_definition(kind, strengths, expected):
+    objects = [_representation(_constant(index + 1, weak, f"_p{index}"), kind)
+               for index, weak in enumerate(strengths)]
+    merged = link_relocatable_native(objects)
+    constant = next(symbol for symbol in merged.symbols if symbol.name == "_k")
+    assert (constant.offset, constant.weak_definition) == (expected, all(strengths))
+    data = next(section for section in merged.sections if section.sectname == "__data")
+    assert {row.symbol_index for row in data.relocations} == {merged.symbols.index(constant)}
+
+
 @pytest.mark.parametrize("structured", [False, True])
 def test_recursive_weak_call_keeps_relocation(structured):
     builder = AArch64ModuleBuilder(["_f"])
@@ -196,7 +215,7 @@ def test_weak_definition_cannot_be_local_data_or_undefined():
         Section("__data", "__DATA", b"\0" * 8,
                 symbols=(TextSymbol("_f", 0, weak_definition=True),)),
     ]:
-        with pytest.raises(NativeObjectError, match="external code symbol"):
+        with pytest.raises(NativeObjectError, match="external code or constant data symbol"):
             NativeObject.from_sections([section])
 
 

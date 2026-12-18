@@ -373,6 +373,15 @@ RELOC_EXTERN_SHIFT = 27
 RELOC_TYPE_SHIFT = 28
 
 
+def holds_weak_definitions(segname: str, sectname: str, is_code: bool) -> bool:
+    """Whether a section can define a coalesced symbol: code, or constant data.
+
+    The losing copy of constant data stays in the file, as a losing function
+    body does. Nothing can observe it, because no reference binds to it.
+    """
+    return is_code or sectname == "__const" and segname in ("__DATA", "__TEXT")
+
+
 def unpack_relocation(r_info: int, r_address: int | None = None) -> dict[str, int]:
     """Split relocation_info's packed word (see the RELOC_* layout above)."""
     symbolnum = r_info & RELOC_SYMBOLNUM_MASK

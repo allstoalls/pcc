@@ -117,6 +117,24 @@ class FunctionType:
         return hash((FunctionType, self.result, self.parameters, self.language_linkage))
 
 
+class MemberPointerType:
+    """A pointer to a non-static member function of `owner` ([dcl.mptr])."""
+
+    def __init__(self, owner, function, const=False):
+        self.owner, self.function, self.const = owner, function, const
+
+    def __eq__(self, other):
+        return (isinstance(other, MemberPointerType) and self.owner == other.owner
+                and self.function == other.function and self.const == other.const)
+
+    def __hash__(self):
+        return hash((MemberPointerType, self.owner, self.function, self.const))
+
+
+def member_pointer_type(dtype):
+    return isinstance(unqualified(dtype), MemberPointerType)
+
+
 def function_type(dtype):
     return isinstance(unqualified(dtype), FunctionType)
 
@@ -133,14 +151,23 @@ def contains_function(dtype):
 class ReferenceType:
     """An lvalue reference has identity, not nullable/rebindable pointer semantics."""
 
+    rvalue = False
+
     def __init__(self, referent):
         self.referent = referent
 
     def __eq__(self, other):
-        return isinstance(other, ReferenceType) and self.referent == other.referent
+        return (isinstance(other, ReferenceType) and self.rvalue == other.rvalue
+                and self.referent == other.referent)
 
     def __hash__(self):
-        return hash(("lvalue-reference", self.referent))
+        return hash(("rvalue-reference" if self.rvalue else "lvalue-reference", self.referent))
+
+
+class RvalueReferenceType(ReferenceType):
+    """`T &&`, so far only as a parameter of a deleted function, which no call binds."""
+
+    rvalue = True
 
 
 def reference_type(dtype):
@@ -276,9 +303,13 @@ def _mangle_class(dtype, substitutions):
     template_prefix = ("class-template-prefix", template_origin)
     def encode_arguments():
         from pcc.frontends.cpp.templates import IntegralArgument, mangle_argument
-        return "".join(mangle_argument(arg) if isinstance(arg, IntegralArgument)
-                       else _mangle_type(arg, substitutions)
-                       for arg in dtype.template_arguments)
+        encoded = [mangle_argument(arg, substitutions) if isinstance(arg, IntegralArgument)
+                   else _mangle_type(arg, substitutions) for arg in dtype.template_arguments]
+        pattern = template_origin.dtype
+        if getattr(pattern, "variadic", False):
+            count = len(pattern.parameters)
+            return "".join(encoded[:count]) + "J" + "".join(encoded[count:]) + "E"
+        return "".join(encoded)
     if template_origin is not None and template_prefix in substitutions:
         encoded = _substitution(substitutions.index(template_prefix)) + "I" + encode_arguments() + "E"
         # Namespace template members keep nested-name framing even when the
@@ -326,8 +357,22 @@ def _mangle_type(dtype, substitutions):
         encoded = ("F" + ("Y" if dtype.language_linkage == "C" else "")
                    + _mangle_type(dtype.result, substitutions)
                    + ("".join(_mangle_type(p, substitutions) for p in dtype.parameters) or "v") + "E")
+    elif isinstance(dtype, MemberPointerType):
+        encoded = "M" + _mangle_type(dtype.owner, substitutions)
+        if dtype.const:
+            # Itanium 5.1.5.3: the qualifiers belong to the function type.
+            key = ("const-member-function", dtype.function)
+            if key in substitutions:
+                encoded += _substitution(substitutions.index(key))
+            else:
+                function = dtype.function
+                encoded += ("KF" + _mangle_type(function.result, substitutions)
+                            + ("".join(_mangle_type(p, substitutions) for p in function.parameters) or "v") + "E")
+                substitutions.append(key)
+        else:
+            encoded += _mangle_type(dtype.function, substitutions)
     elif isinstance(dtype, ReferenceType):
-        encoded = "R" + _mangle_type(dtype.referent, substitutions)
+        encoded = ("O" if dtype.rvalue else "R") + _mangle_type(dtype.referent, substitutions)
     elif isinstance(dtype, PointerType):
         encoded = "P" + _mangle_type(dtype.pointee, substitutions)
     elif getattr(dtype, "cpp_class_type", False) or is_enum_type(dtype):
@@ -338,30 +383,60 @@ def _mangle_type(dtype, substitutions):
     return encoded
 
 
+# Itanium C++ ABI 5.1.3: the codes with one and with two operands.
+OPERATOR_CODES = {
+    "operator+": ("ps", "pl"), "operator-": ("ng", "mi"), "operator*": ("de", "ml"), "operator/": (None, "dv"),
+    "operator%": (None, "rm"), "operator&": (None, "an"), "operator|": (None, "or"), "operator^": (None, "eo"),
+    "operator~": ("co", None), "operator!": ("nt", None), "operator++": ("pp", "pp"), "operator--": ("mm", "mm"),
+    "operator==": (None, "eq"), "operator!=": (None, "ne"), "operator<": (None, "lt"), "operator>": (None, "gt"),
+    "operator<=": (None, "le"), "operator>=": (None, "ge"), "operator+=": (None, "pL"), "operator-=": (None, "mI"),
+    "operator*=": (None, "mL"), "operator/=": (None, "dV"), "operator%=": (None, "rM"), "operator&=": (None, "aN"),
+    "operator|=": (None, "oR"), "operator^=": (None, "eO"), "operator=": (None, "aS"), "operator[]": (None, "ix"),
+    "operator()": ("cl", "cl"),
+}
+
+
+def encoded_operator(name, operands):
+    """The <operator-name> of an operator function that has this many operands."""
+    codes = OPERATOR_CODES.get(name)
+    return None if codes is None else codes[0 if operands < 2 else 1]
+
+
 ALLOCATION_OPERATOR_CODES = {"operator new": "nw", "operator new[]": "na",
                              "operator delete": "dl", "operator delete[]": "da"}
 
 
-def mangle_function(name, parameters, namespace_path=(), variadic=False, local_name=False):
+def encode_namespaces(path, substitutions):
+    """The <prefix> of namespaces. They enter the table before any type does."""
+    prefix, start = "", 0
+    for count in range(len(path), 0, -1):
+        if ("namespace-prefix", path[:count]) in substitutions:
+            prefix, start = _substitution(substitutions.index(("namespace-prefix", path[:count]))), count
+            break
+    if not prefix and path and path[0] == "std":
+        prefix, start = "St", 1
+    for index in range(start, len(path)):
+        prefix += str(len(path[index])) + path[index]
+        substitutions.append(("namespace-prefix", path[:index + 1]))
+    return prefix
+
+
+def encode_scoped_name(path, name, substitutions):
+    """`name` in its namespace: nested, except at global scope and directly in std."""
+    prefix = encode_namespaces(path, substitutions)
+    return prefix + name if path in ((), ("std",)) else "N" + prefix + name + "E"
+
+
+def mangle_function(name, parameters, namespace_path=(), variadic=False, local_name=False, substitutions=None):
+    """The symbol, or its encoding inside another one that shares `substitutions`."""
     if name == "main" and not namespace_path:
         return name
-    # Namespace prefixes participate in the ABI substitution table before
-    # repeated pointer/cv types. Keep semantic path components, not "A::f".
-    substitutions = [("namespace-prefix", namespace_path[:i + 1])
-                     for i in range(len(namespace_path))]
+    substitutions = [] if substitutions is None else substitutions
     # Like a namespace-scope data object, an explicitly static function
     # uses the local-source-name marker on its leaf, not before the namespace.
-    encoded_name = ("L" if local_name else "") + ALLOCATION_OPERATOR_CODES.get(name, str(len(name)) + name)
-    if namespace_path == ("std",):
-        encoded_name = "St" + encoded_name
-        substitutions = []
-    elif namespace_path:
-        prefix = ""
-        parts = namespace_path
-        if parts[0] == "std":
-            prefix, parts = "St", parts[1:]
-            substitutions = substitutions[1:]
-        encoded_name = "N" + prefix + "".join(str(len(part)) + part for part in parts) + encoded_name + "E"
+    encoded_name = ("L" if local_name else "") + (
+        encoded_operator(name, len(parameters)) or ALLOCATION_OPERATOR_CODES.get(name, str(len(name)) + name))
+    encoded_name = encode_scoped_name(namespace_path, encoded_name, substitutions)
     return "_Z" + encoded_name + (
         "".join(_mangle_type(unqualified(p), substitutions) for p in parameters)
         + ("z" if variadic else "") or "v")
@@ -456,6 +531,10 @@ class ArithmeticTypes:
             return None
         if source == destination:
             return 0
+        if isinstance(destination, MemberPointerType):
+            return 2 if null_pointer or source == "nullptr" else None  # [conv.mem]/1
+        if isinstance(source, MemberPointerType):
+            return 2 if destination == "bool" else None
         if isinstance(destination, PointerType):
             if null_pointer or source == "nullptr":
                 return 2
@@ -469,6 +548,9 @@ class ArithmeticTypes:
                         and not function_type(source.pointee)
                         and (not const_qualified(source.pointee)
                              or const_qualified(destination.pointee))):
+                    return 2
+                from pcc.frontends.cpp.function_pointers import linkage_conversion
+                if linkage_conversion(source, destination):
                     return 2
             return None
         if isinstance(source, PointerType):

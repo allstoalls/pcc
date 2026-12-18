@@ -1,7 +1,62 @@
 """Class alias tracking helpers for Layer-1 codegen."""
 from __future__ import annotations
 
-from pcc.frontends.python.py_ast import Assign, Attr, Name
+from pcc.frontends.python.py_ast import Assign, Attr, ClassType, DynType, Name, ValueClassType
+
+
+# The class facts about locals follow emission order, not control flow: after
+# both arms of an ``if`` they would describe the arm emitted last, and at a loop
+# top the value from before the loop. A read there used the other class's slots.
+# Statements that branch keep only what holds on every path.
+
+
+def local_class_facts(host) -> tuple:
+    return (
+        dict(host.env_class_hint),
+        dict(host.env_class_object_hint),
+        dict(host.env_list_elem_class_hint),
+    )
+
+
+def restore_local_class_facts(host, facts: tuple) -> None:
+    host.env_class_hint = dict(facts[0])
+    host.env_class_object_hint = dict(facts[1])
+    host.env_list_elem_class_hint = dict(facts[2])
+
+
+def _common_facts(first: dict, second: dict) -> dict:
+    return {name: fact for name, fact in first.items() if second.get(name) == fact}
+
+
+def join_local_class_facts(host, first: tuple, second: tuple) -> None:
+    host.env_class_hint = _common_facts(first[0], second[0])
+    host.env_class_object_hint = _common_facts(first[1], second[1])
+    host.env_list_elem_class_hint = _common_facts(first[2], second[2])
+
+
+def forget_local_slot_classes(host, names) -> None:
+    """Read these locals' slots as holding any object.
+
+    An object slot keeps the class of the store emitted last. Reads whose
+    class holds on every path have it in their own inferred type. A value
+    class (``@valueclass`` or ``ValueClassType``) keeps its aggregate slot.
+    """
+    for name in names:
+        entry = host.env.get(name)
+        if entry is None:
+            continue
+        declared = entry[2]
+        if (isinstance(declared, ClassType) and not isinstance(declared, ValueClassType)
+                and not declared.valueclass):
+            host.env[name] = (entry[0], entry[1], DynType(name="dyn"))
+
+
+def forget_local_class_facts(host, names) -> None:
+    forget_local_slot_classes(host, names)
+    for name in names:
+        host.env_class_hint.pop(name, None)
+        host.env_class_object_hint.pop(name, None)
+        host.env_list_elem_class_hint.pop(name, None)
 
 
 class ClassAliasLoweringMixin:

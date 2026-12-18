@@ -331,9 +331,7 @@ def test_constexpr_template_pointer_declaration_preserves_the_contract():
 
 @pytest.mark.parametrize(("source", "code"), (
     ("template<class T> constexpr T* check(T*) noexcept;"
-     "template<class T> T* check(T*);", "cpp.unsupported.pointer-templates"),
-    ("template<class T> constexpr T* check(T* p) noexcept { return p; }",
-     "cpp.unsupported.constexpr-templates"),
+     "template<class T> T* check(T*);", "cpp.conflicting-constexpr"),
     ("template<class T> constexpr T* check(T*) noexcept;"
      "int f(){ int x=1; return *check(&x); }", "cpp.unsupported.pointer-templates"),
 ))

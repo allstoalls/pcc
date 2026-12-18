@@ -1,12 +1,18 @@
-#include "_fake_defines.h"
-#include "_fake_typedefs.h"
+/* C99 7.8 includes <stdint.h>. */
+#include "stdint.h"
 
-/* C99 7.8.1 fprintf/fscanf macros. int64_t, intmax_t and intptr_t follow
- * the owned target predefines: long on LP64 targets, long long on Win64. */
-#ifdef _WIN64
+/* C99 7.8.1 fprintf/fscanf macros. The types follow the owned target
+ * predefines. int64_t is long on LP64 targets, long long on Apple and Win64.
+ * intmax_t and intptr_t are long on LP64 targets, long long on Win64. */
+#if defined(_WIN64) || defined(__APPLE__)
 #define __PCC_PRI64 "ll"
 #else
 #define __PCC_PRI64 "l"
+#endif
+#ifdef _WIN64
+#define __PCC_PRIMAX "ll"
+#else
+#define __PCC_PRIMAX "l"
 #endif
 #ifndef PRId8
 #define PRId8 "" "d"
@@ -81,16 +87,16 @@
 #define SCNdFAST64 __PCC_PRI64 "d"
 #endif
 #ifndef PRIdMAX
-#define PRIdMAX __PCC_PRI64 "d"
+#define PRIdMAX __PCC_PRIMAX "d"
 #endif
 #ifndef PRIdPTR
-#define PRIdPTR __PCC_PRI64 "d"
+#define PRIdPTR __PCC_PRIMAX "d"
 #endif
 #ifndef SCNdMAX
-#define SCNdMAX __PCC_PRI64 "d"
+#define SCNdMAX __PCC_PRIMAX "d"
 #endif
 #ifndef SCNdPTR
-#define SCNdPTR __PCC_PRI64 "d"
+#define SCNdPTR __PCC_PRIMAX "d"
 #endif
 #ifndef PRIi8
 #define PRIi8 "" "i"
@@ -165,16 +171,16 @@
 #define SCNiFAST64 __PCC_PRI64 "i"
 #endif
 #ifndef PRIiMAX
-#define PRIiMAX __PCC_PRI64 "i"
+#define PRIiMAX __PCC_PRIMAX "i"
 #endif
 #ifndef PRIiPTR
-#define PRIiPTR __PCC_PRI64 "i"
+#define PRIiPTR __PCC_PRIMAX "i"
 #endif
 #ifndef SCNiMAX
-#define SCNiMAX __PCC_PRI64 "i"
+#define SCNiMAX __PCC_PRIMAX "i"
 #endif
 #ifndef SCNiPTR
-#define SCNiPTR __PCC_PRI64 "i"
+#define SCNiPTR __PCC_PRIMAX "i"
 #endif
 #ifndef PRIo8
 #define PRIo8 "" "o"
@@ -249,16 +255,16 @@
 #define SCNoFAST64 __PCC_PRI64 "o"
 #endif
 #ifndef PRIoMAX
-#define PRIoMAX __PCC_PRI64 "o"
+#define PRIoMAX __PCC_PRIMAX "o"
 #endif
 #ifndef PRIoPTR
-#define PRIoPTR __PCC_PRI64 "o"
+#define PRIoPTR __PCC_PRIMAX "o"
 #endif
 #ifndef SCNoMAX
-#define SCNoMAX __PCC_PRI64 "o"
+#define SCNoMAX __PCC_PRIMAX "o"
 #endif
 #ifndef SCNoPTR
-#define SCNoPTR __PCC_PRI64 "o"
+#define SCNoPTR __PCC_PRIMAX "o"
 #endif
 #ifndef PRIu8
 #define PRIu8 "" "u"
@@ -333,16 +339,16 @@
 #define SCNuFAST64 __PCC_PRI64 "u"
 #endif
 #ifndef PRIuMAX
-#define PRIuMAX __PCC_PRI64 "u"
+#define PRIuMAX __PCC_PRIMAX "u"
 #endif
 #ifndef PRIuPTR
-#define PRIuPTR __PCC_PRI64 "u"
+#define PRIuPTR __PCC_PRIMAX "u"
 #endif
 #ifndef SCNuMAX
-#define SCNuMAX __PCC_PRI64 "u"
+#define SCNuMAX __PCC_PRIMAX "u"
 #endif
 #ifndef SCNuPTR
-#define SCNuPTR __PCC_PRI64 "u"
+#define SCNuPTR __PCC_PRIMAX "u"
 #endif
 #ifndef PRIx8
 #define PRIx8 "" "x"
@@ -417,16 +423,16 @@
 #define SCNxFAST64 __PCC_PRI64 "x"
 #endif
 #ifndef PRIxMAX
-#define PRIxMAX __PCC_PRI64 "x"
+#define PRIxMAX __PCC_PRIMAX "x"
 #endif
 #ifndef PRIxPTR
-#define PRIxPTR __PCC_PRI64 "x"
+#define PRIxPTR __PCC_PRIMAX "x"
 #endif
 #ifndef SCNxMAX
-#define SCNxMAX __PCC_PRI64 "x"
+#define SCNxMAX __PCC_PRIMAX "x"
 #endif
 #ifndef SCNxPTR
-#define SCNxPTR __PCC_PRI64 "x"
+#define SCNxPTR __PCC_PRIMAX "x"
 #endif
 #ifndef PRIX8
 #define PRIX8 "" "X"
@@ -465,8 +471,8 @@
 #define PRIXFAST64 __PCC_PRI64 "X"
 #endif
 #ifndef PRIXMAX
-#define PRIXMAX __PCC_PRI64 "X"
+#define PRIXMAX __PCC_PRIMAX "X"
 #endif
 #ifndef PRIXPTR
-#define PRIXPTR __PCC_PRI64 "X"
+#define PRIXPTR __PCC_PRIMAX "X"
 #endif

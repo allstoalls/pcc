@@ -121,8 +121,6 @@ def test_reference_compiler_rejects_the_same_sources(tmp_path):
     ('struct S{static int a[];};int S::a[2]={1};', 'cpp.unsupported.static-data-members'),
     ('struct T{int x;};struct S{static T t[2];};', 'cpp.unsupported.class-array-lifetime'),
     ('struct S{static char s[3];};char S::s[3]="ab";', 'cpp.unsupported.static-initialization-analysis'),
-    ('struct S{static int a[2][2];};int S::a[2][2]={1,2,3,4};', 'cpp.unsupported.array-brace-elision'),
-    ('int f();struct S{static int a[2];};int S::a[2]={f(),1};', 'cpp.unsupported.dynamic-initialization'),
 ))
 def test_remaining_array_shapes_stay_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

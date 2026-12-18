@@ -20,14 +20,14 @@ from pcc.frontends.cpp.types import PointerType as P, ConstType as C
 ])
 def test_pointer_deduction_walks_every_level_and_preserves_pointee_cv(formal, actual, expected):
     t=TypeParameter(0,'T',None)
-    f=SimpleNamespace(parameters=(formal(t),),template_parameters=(t,))
+    f=SimpleNamespace(parameters=(formal(t),),template_parameters=(t,),retained_body=None)
     result=deduce(f,[actual])
     assert result is not None and same_type(result[0],expected)
     assert same_type(substitute(f.parameters[0],result),formal(expected))
 
 def test_pointer_deduction_rejects_wrong_shape_and_repeated_conflict():
     t=TypeParameter(0,'T',None)
-    f=SimpleNamespace(parameters=(P(t),P(t)),template_parameters=(t,))
+    f=SimpleNamespace(parameters=(P(t),P(t)),template_parameters=(t,),retained_body=None)
     assert deduce(f,[P('int'),P('long')]) is None
     assert deduce(f,[P('int'),'int']) is None
     f.parameters=(P(P(t)),)

@@ -154,7 +154,6 @@ NEGATIVE_CASES = (
     ("int f(){return Missing::f();}", "cpp.not-a-namespace"),
     ("namespace A {int f(){return later();}int later();}", "cpp.undeclared"),
     ("namespace A {int f(int);}int g(){ {using A::f;}return f(1);}", "cpp.undeclared"),
-    ("template<class T>int f(T x){return T::g(x);}", "cpp.unsupported.dependent-lookup"),
     ("namespace A {int f(){return 1;}}int g(){return A : : f();}", "cpp.invalid-qualified-name"),
 )
 

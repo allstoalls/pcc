@@ -20,7 +20,7 @@ from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_end as _profile_end
 
-_module_name_from_src = _pipeline_paths.module_name_from_src
+_entry_module_name_from_src = _pipeline_paths.entry_module_name_from_src
 _module_root_from_src = _pipeline_paths.module_root_from_src
 _package_parts_for_module = _pipeline_paths.package_parts_for_module
 _join_dotted_parts = _pipeline_paths.join_dotted_parts
@@ -220,22 +220,38 @@ def _without_attribute_and_inactive_runtime_imports(source):
     return _without_inactive_runtime_imports(_without_attribute_error_handler_imports(source))
 
 
+def _script_search_dir(entry_src: str, entry_mod: str) -> Optional[str]:
+    """The directory a program's absolute imports search first, as CPython's
+    ``sys.path[0]``, when the entry's own package root is another directory."""
+    if "." not in entry_mod or os.path.basename(entry_src) in ("__main__.py", "__init__.py"):
+        return None
+    return str(os.path.dirname(os.path.abspath(entry_src)))
+
+
 def _top_level_import_targets(
     root_dir: str,
     source: str,
     *,
     top_level_only: bool,
     consumed_unsafe_imports: bool = False,
+    script_dir: Optional[str] = None,
 ) -> list[tuple[str, str]]:
     source = _without_attribute_and_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)
     targets: list[tuple[str, str]] = []
     seen: set[str] = set()
 
+    def resolve(module_name: str) -> Optional[str]:
+        if script_dir is not None:
+            src = _resolve_module_src(script_dir, module_name)
+            if src is not None:
+                return src
+        return _resolve_module_src_for_import(root_dir, module_name)
+
     def add_candidate(module_name: str) -> None:
         if not module_name or module_name.startswith(".") or module_name in seen:
             return
-        src = _resolve_module_src_for_import(root_dir, module_name)
+        src = resolve(module_name)
         if src is None:
             src = _locate_pcc_owned_component_source(module_name)
         if src is None:
@@ -250,7 +266,7 @@ def _top_level_import_targets(
             parent_name = ".".join(parts[:index])
             if parent_name in seen:
                 continue
-            parent_src = _resolve_module_src_for_import(root_dir, parent_name)
+            parent_src = resolve(parent_name)
             if parent_src is None:
                 parent_src = _locate_pcc_owned_component_source(parent_name)
             if parent_src is not None and os.path.basename(parent_src) == "__init__.py":
@@ -273,6 +289,12 @@ def _top_level_import_targets(
         # local source package, so retain it even when optional lazy imports
         # stay masked by the ordinary module-scope policy.
         top_level_only=False,
+    ) + _literal_dunder_import_names(
+        # ``m = __import__('genapi')`` imports a sibling module as surely as
+        # ``import genapi`` (NumPy's verify_c_api_version.py does this).
+        source,
+        masked_source,
+        not top_level_only,
     ):
         add_candidate(target_mod)
 
@@ -421,7 +443,7 @@ def _collect_relative_module_closure(
     recursively imported relative siblings and, optionally, a one-hop
     same-package absolute-import leaf set."""
     entry_src = str(os.path.abspath(entry_src))
-    entry_mod = _module_name_from_src(entry_src)
+    entry_mod = _entry_module_name_from_src(entry_src)
     with open(entry_src, "r", encoding="utf-8") as f:
         entry_source = f.read()
     # Only a single entry with no other imports can make this local proof.
@@ -487,6 +509,7 @@ def _collect_relative_module_closure(
         return ordered_srcs, ordered_mods
 
     root_dir = _module_root_from_src(entry_src, entry_mod)
+    script_dir = _script_search_dir(entry_src, entry_mod)
     ordered_srcs = [entry_src]
     ordered_mods = [entry_mod]
     seen = {entry_mod: entry_src}
@@ -551,6 +574,7 @@ def _collect_relative_module_closure(
                     consumed_unsafe_imports=(
                         consumed_unsafe_imports and src_path == entry_src
                     ),
+                    script_dir=script_dir,
                 )
             )
         for target_src, target_mod in targets:
@@ -597,6 +621,7 @@ def _collect_multi_source_relative_closure(
     }
     queue = list(zip(ordered_srcs, ordered_mods))
     absolute_root = _module_root_from_src(queue[0][0], queue[0][1]) if queue else ""
+    script_dir = _script_search_dir(queue[0][0], queue[0][1]) if queue else None
     queue_i = 0
     while queue_i < len(queue):
         src_path, mod_name = queue[queue_i]
@@ -618,6 +643,7 @@ def _collect_multi_source_relative_closure(
             source,
             top_level_only=True,
             consumed_unsafe_imports=consumed_unsafe_imports,
+            script_dir=script_dir,
         )
         targets.extend(
             _package_import_targets(
@@ -1061,14 +1087,15 @@ def _is_pcc_owned_component_module(mod_name: str) -> bool:
     for prefix in _PCC_OWNED_COMPONENT_IMPORT_PREFIXES:
         if mod_name == prefix or mod_name.startswith(prefix + "."):
             return True
-    return False
+    return mod_name in _pipeline_import_policy.PCC_OWNED_PARSER_MODULES
 
 
 def _locate_pcc_owned_component_source(mod_name: str) -> Optional[str]:
     """Resolve an allow-listed first-party component from the pcc tree.
 
     This is intentionally separate from stdlib discovery. The allow-list names
-    runtime components shared with providers, such as the semantic target;
+    runtime components shared with providers, such as the semantic target, and
+    the Python parser that eval and exec use;
     arbitrary pcc compiler internals are never admitted through this route.
     """
     if not _is_pcc_owned_component_module(mod_name):

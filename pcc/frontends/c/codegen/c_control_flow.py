@@ -35,7 +35,11 @@ class CControlFlowMixin:
         return None, None
 
     def codegen_For(self, node):
+        # C17 6.8.5p5: a declaration in the init clause ends with the loop.
+        with self.new_scope():
+            return self._codegen_for_loop(node)
 
+    def _codegen_for_loop(self, node):
         saved_block = self.builder.block
         self.builder.position_at_end(saved_block)  # why the save_block at the end
 

@@ -1,0 +1,109 @@
+/* PCC-owned C++17 vector ([vector]) of trivially copyable elements.
+ *
+ * The elements must be trivially copyable and not bool. There is no
+ * allocator parameter. An allocation that fails ends the program. Copying and
+ * moving a vector, the constructors from a range or a list, insert, erase,
+ * emplace, swap, at, reverse iterators and the comparisons are not provided,
+ * so a use of them is diagnosed.
+ */
+#ifndef PCC_OWNED_CPP_VECTOR
+#define PCC_OWNED_CPP_VECTOR
+
+#pragma GCC system_header
+
+#include <cstddef>
+#include <new>
+#include <type_traits>
+
+namespace std {
+
+template<class _Tp>
+class vector {
+  static_assert(__is_trivially_copyable(_Tp), "pcc: std::vector needs a trivially copyable element type");
+  static_assert(!is_same<_Tp, bool>::value, "pcc: std::vector<bool> is not implemented");
+
+ public:
+  typedef _Tp value_type;
+  typedef _Tp &reference;
+  typedef const _Tp &const_reference;
+  typedef _Tp *pointer;
+  typedef const _Tp *const_pointer;
+  typedef _Tp *iterator;
+  typedef const _Tp *const_iterator;
+  typedef size_t size_type;
+  typedef ptrdiff_t difference_type;
+
+  vector() : __begin(nullptr), __end(nullptr), __limit(nullptr) {}
+  explicit vector(size_type __n) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n); }
+  vector(size_type __n, const _Tp &__value) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n, __value); }
+  ~vector() { ::operator delete(__begin); }
+  vector(const vector &) = delete;
+  vector &operator=(const vector &) = delete;
+
+  iterator begin() { return __begin; }
+  const_iterator begin() const { return __begin; }
+  const_iterator cbegin() const { return __begin; }
+  iterator end() { return __end; }
+  const_iterator end() const { return __end; }
+  const_iterator cend() const { return __end; }
+
+  size_type size() const { return __end - __begin; }
+  size_type capacity() const { return __limit - __begin; }
+  bool empty() const { return __begin == __end; }
+
+  reference operator[](size_type __i) { return __begin[__i]; }
+  const_reference operator[](size_type __i) const { return __begin[__i]; }
+  reference front() { return *__begin; }
+  const_reference front() const { return *__begin; }
+  reference back() { return __end[-1]; }
+  const_reference back() const { return __end[-1]; }
+  _Tp *data() { return __begin; }
+  const _Tp *data() const { return __begin; }
+
+  void reserve(size_type __n) {
+    if (__n > capacity())
+      __reallocate(__n);
+  }
+  void resize(size_type __n) { resize(__n, _Tp()); }
+  void resize(size_type __n, const _Tp &__value) {
+    /* __value can be an element of this vector. */
+    _Tp __copy = __value;
+    if (__n > capacity())
+      __reallocate(__grown(__n));
+    while (size() < __n)
+      *__end++ = __copy;
+    __end = __begin + __n;
+  }
+  void push_back(const _Tp &__value) {
+    _Tp __copy = __value;
+    if (__end == __limit)
+      __reallocate(__grown(size() + 1));
+    *__end++ = __copy;
+  }
+  void pop_back() { --__end; }
+  void clear() { __end = __begin; }
+
+ private:
+  /* The capacity for __n elements: at least twice the current one. */
+  size_type __grown(size_type __n) const { return __n > 2 * capacity() ? __n : 2 * capacity(); }
+  void __reallocate(size_type __n) {
+    size_type __count = size();
+    /* operator new ends the program for this size, as for any it cannot serve. */
+    size_type __bytes = __n > size_type(-1) / sizeof(_Tp) ? size_type(-1) : __n * sizeof(_Tp);
+    _Tp *__storage = static_cast<_Tp *>(::operator new(__bytes));
+    for (size_type __i = 0; __i < __count; ++__i)
+      __storage[__i] = __begin[__i];
+    ::operator delete(__begin);
+    __begin = __storage;
+    __end = __storage + __count;
+    __limit = __storage + __n;
+  }
+
+  _Tp *__begin;
+  _Tp *__end;
+  _Tp *__limit;
+};
+
+}
+
+#endif

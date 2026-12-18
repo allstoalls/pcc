@@ -1,6 +1,6 @@
-"""Typed sizeof storage facts, before C AST projection.
+"""Typed sizeof and alignof storage facts, before C AST projection.
 
-N4659 [expr.sizeof]/1-4,6; [expr]/8; [basic.fundamental]/10.
+N4659 [expr.sizeof]/1-4,6; [expr.alignof]; [expr]/8; [basic.fundamental]/10.
 Reuse target scalar facts and the shared natural-record query used by C IR
 layout. No host sizeof, codegen invocation or alternate record calculation.
 Dependent syntax is retained by the parser until concrete semantic replay.
@@ -12,7 +12,8 @@ from pcc.frontends.c.c_abi_layout import (
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, PointerType, ReferenceType, c_type_names, function_type, is_enum_type, unqualified,
+    ArrayType, PointerType, ReferenceType, c_type_names, function_type, is_enum_type, member_pointer_type,
+    unqualified,
 )
 
 
@@ -54,6 +55,9 @@ def object_layout(dtype, types, coord):
         # A pointer is complete independently of its pointee. nullptr_t has
         # the size of void* in C++17 [basic.fundamental]/10.
         return pointer_scalar_layout()
+    elif member_pointer_type(plain):
+        pointer = pointer_scalar_layout()  # Itanium C++ ABI 2.3
+        return CAbiScalarLayout(pointer.size * 2, pointer.alignment)
     elif is_enum_type(plain):
         if not plain.complete:
             raise CppDiagnostic("cpp.incomplete-enum", "sizeof requires a complete enum type", coord)
@@ -70,3 +74,26 @@ def sizeof_type(dtype, types, coord):
     if not 0 < size < (1 << types.width(size_type)):
         raise CppDiagnostic("cpp.sizeof-overflow", "object size is not representable in target size_t", coord)
     return size
+
+
+def alignment(parser, token):
+    """The constant `alignof(type-id)` with the keyword consumed ([expr.alignof])."""
+    from pcc.frontends.cpp.templates import dependent
+    from pcc.frontends.cpp.types import array_type
+    if parser._peek().value != "(" or not parser._sizeof_type_id_ahead():
+        raise CppDiagnostic("cpp.unsupported.alignof", "alignof is implemented for a type-id only", token.coord)
+    parser._expect("(")
+    try:
+        dtype = parser._sizeof_type_id()
+        parser._expect(")")
+        if dependent(dtype):
+            raise CppDiagnostic("cpp.unsupported.alignof", "alignof a dependent type is not implemented", token.coord)
+        if isinstance(dtype, ReferenceType):
+            dtype = dtype.referent
+        while array_type(dtype):
+            dtype = unqualified(dtype).element
+        return parser._sizeof_result(object_layout(dtype, parser.types, token.coord).alignment, token.coord)
+    except CppDiagnostic as error:
+        if error.code == "cpp.invalid-sizeof":
+            raise CppDiagnostic("cpp.invalid-alignof", "alignof requires a complete object type", token.coord)
+        raise

@@ -136,6 +136,18 @@ def _selected_action(text: str, category, module: str, lineno: int) -> str:
     return "default"
 
 
+def _install_default_filters() -> None:
+    """CPython's filters of a release build, the first one consulted first."""
+    filterwarnings("default", category=DeprecationWarning, module="__main__", append=True)
+    simplefilter("ignore", DeprecationWarning, append=True)
+    simplefilter("ignore", PendingDeprecationWarning, append=True)
+    simplefilter("ignore", ImportWarning, append=True)
+    simplefilter("ignore", ResourceWarning, append=True)
+
+
+_install_default_filters()
+
+
 def _category_name(category) -> str:
     name = getattr(category, "__name__", None)
     if name is None:

@@ -23,28 +23,36 @@ from pcc.frontends.cpp.sema import (
 )
 from pcc.frontends.cpp.classes import (
     ClassType, c_class_type, default_initialize,
-    is_class_type, member_access, parse_class, parse_elaborated_alias_type,
-    project_class_declarations, record_declaration_projection_supported, require_complete,
+    elaborated_type_ahead, is_class_type, member_access, parse_class,
+    parse_elaborated_alias_type, parse_elaborated_type,
+    project_class_declarations, require_complete,
 )
 from pcc.frontends.cpp.initializers import (
     lower_aggregate_initializer, parse_initializer_list,
 )
+from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import (
-    KNOWN, binary_fact, converted_fact, known, not_constant, unary_fact, unmodeled,
+    KNOWN, binary_fact, converted_fact, floating, glvalue_fact, known, not_constant, operands_fact, unary_fact,
+    unmodeled,
 )
-from pcc.frontends.cpp.enums import parse_enum
+from pcc.frontends.cpp.conditional_expressions import expression_sequence
+from pcc.frontends.cpp.enums import enum_name_ahead, parse_enum, parse_enum_specifier
 from pcc.frontends.cpp.arrays import (
     const_array_elements, deduce_list_bound, lower_array_initializer, make_array_type,
     require_complete_array,
 )
 from pcc.frontends.cpp.objects import parse_namespace_object
-from pcc.frontends.cpp.types import (
-    ArithmeticTypes, ArrayType, ConstType, FunctionType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
-    composite_qualified_pointer, contains_function, function_type, is_enum_type, pointer_type, qualify_const, unqualified,
+from pcc.frontends.cpp.placeholder_types import (
+    ahead as placeholder_ahead, class_template_ahead, deduced_class_type, deduced_type,
 )
+from pcc.frontends.cpp.types import (
+    ArithmeticTypes, ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
+    composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type, pointer_type, qualify_const, unqualified,
+)
+from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
 from pcc.frontends.cpp.templates import (
     Pattern, TemplateArgument, TypeParameter, ValueParameter, argument_dependent,
-    dependent, same_type, substitute,
+    convert_integral_argument, dependent, same_type, substitute, value_dependent,
 )
 
 
@@ -91,15 +99,25 @@ class TokenCursor:
     def __init__(self, tokens):
         self.tokens = tokens
         self.position = 0
+        # Nonzero while a speculative parse may not publish declarations.
+        self.tentative_depth = 0
+        # The position of a `>>` whose first half has been taken.
+        self.halved = None
 
     def peek(self):
-        return self.tokens[self.position]
+        token = self.tokens[self.position]
+        return CppToken(token.kind, ">", token.coord) if self.halved == self.position else token
 
     def take(self):
         token = self.peek()
+        self.halved = None
         if token.kind != "EOF":
             self.position += 1
         return token
+
+    def take_half(self):
+        """[temp.names]/3: this `>>` ends two template-argument-lists."""
+        self.halved = self.position
 
     def tentative(self):
         return TentativeParse(self)
@@ -114,13 +132,15 @@ class TentativeParse:
 
     def __init__(self, cursor):
         self.cursor = cursor
-        self.position = cursor.position
+        self.position, self.halved = cursor.position, cursor.halved
 
     def __enter__(self):
+        self.cursor.tentative_depth += 1
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        self.cursor.position = self.position
+        self.cursor.tentative_depth -= 1
+        self.cursor.position, self.cursor.halved = self.position, self.halved
         return False
 
 
@@ -151,6 +171,16 @@ class Expression:
         # Declaration type only for an unparenthesized id/member expression.
         # Parentheses clear this role without changing the value category.
         self.decltype_entity = decltype_entity
+        # The typed clauses of an aggregate prvalue `T{...}`. They initialize
+        # the object that the prvalue denotes, so a static object can use them.
+        self.list_value = None
+        # Whether this lvalue is an inline constant that no object holds.
+        self.by_value = False
+
+
+def _class_glvalue(expression):
+    """[expr.prop]/12: discarding a class glvalue does not read the object."""
+    return expression.lvalue and expression.discarded_known and is_class_type(expression.dtype)
 
 
 class CppParser:
@@ -176,14 +206,45 @@ class CppParser:
         self.unevaluated_depth = 0
         self.instance_registry = InstanceRegistry()
         self.class_template_declarations = []
+        # Whether a specialization can contain a class that is defined elsewhere.
+        self.retained_class_records = False
+        # Forward records of classes first named by an elaborated type.
+        self.introduced_classes = []
+        # Specializations of static variable templates that no declaration
+        # of the unit precedes yet.
+        self.variable_definitions = []
         self.loop_depth = 0
         self.switch_contexts = []
+        # Whether a type of this unit is a pointer to a member function.
+        self.uses_member_pointers = False
+        # Storage that the open block declares for class temporaries.
+        self.temporary_storage = None
         from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
         self.lifetimes = AutomaticLifetimes()
         self.assignment_index = 0
         self.local_projection_index = 0
         self.function_projection_names = set()
         self.namespace_objects = []
+        self.constant_member_uses = []
+        self.inline_constant_objects = []
+        # The stores of the constructor function of this unit.
+        self.dynamic_initializers = []
+        self.function_names = {}
+        self.function_name_objects = []
+        # The C names of external inline functions defined at namespace scope.
+        self.inline_functions = set()
+        # The parameter scope while a retained template body is being bound.
+        self.retained_parameters = None
+        # Whether `typename T::name` may stay dependent in this declaration.
+        self.dependent_member_types = False
+        # While the parameters of a template that keeps its tokens are parsed.
+        self.retained_signature = False
+        self.nonthrowing_definitions = set()
+        self.explicit_instantiations = set()
+        # The goto statements and labels of the body that is being bound.
+        self.function_jumps = None
+        self.constexpr_if_depth = 0
+        self.default_argument_binding = None
         self.pending_construction_proofs = {}
         self.state_member_calls = {}
         self.state_member_bodies = {}
@@ -206,7 +267,9 @@ class CppParser:
                                     "undefined internal objects need ODR-use tracking", symbol.coord)
         from pcc.frontends.cpp.class_templates import ClassTemplatePattern, emit_instance
         from pcc.frontends.cpp.class_template_members import MethodInstance, instantiate_body
+        from pcc.frontends.cpp.retained_class_templates import DeferredMember, order_records
         from pcc.frontends.cpp.variable_templates import VariableTemplateInstance, finish_instance
+        from pcc.frontends.cpp.explicit_specializations import ExplicitSpecialization, emit as emit_specialization
         from pcc.frontends.cpp.default_constructors import DefaultedConstructorDefinition, emit_definition
         from pcc.frontends.cpp.default_destructors import (
             DefaultedDestructorDefinition,
@@ -218,9 +281,12 @@ class CppParser:
             else finish_instance(entry.context) if isinstance(entry.context, VariableTemplateInstance)
             else emit_definition(self, entry.context) if isinstance(entry.context, DefaultedConstructorDefinition)
             else emit_defaulted_destructor(self, entry.context) if isinstance(entry.context, DefaultedDestructorDefinition)
+            else entry.context.bind(self) if isinstance(entry.context, DeferredMember)
+            else emit_specialization(self, entry) if isinstance(entry.context, ExplicitSpecialization)
             else self._instantiate_body(entry.value, entry.context),
         )
         instances = [item for item in instances if item is not None]
+        declarations += self.variable_definitions
         from pcc.frontends.cpp.construction_state import finish as finish_state_construction
         finish_state_construction(self)
         from pcc.frontends.cpp.constructors import unbound_construction_proofs
@@ -229,8 +295,24 @@ class CppParser:
         resolve_explicit_destruction_members(self)
         if self.variadic_virtual_obligations is not None:
             self.variadic_virtual_obligations.finish()
+        if self.dynamic_initializers:
+            from pcc.frontends.cpp.dynamic_initialization import function as initializer_function
+            declarations.append(initializer_function(self))
         declarations = self.class_template_declarations + declarations
-        if instances:
+        if self.retained_class_records:
+            declarations = order_records(declarations)
+        if self.uses_member_pointers:
+            from pcc.frontends.cpp.member_pointers import c_declaration
+            declarations.insert(0, c_declaration(tokens[0].coord))
+        from pcc.frontends.cpp.inline_functions import drop_unused
+        declarations = drop_unused(declarations, self.inline_constant_objects + instances, self.inline_functions)
+        if self.function_name_objects:
+            from pcc.frontends.cpp.function_names import used_objects
+            declarations = used_objects(self, declarations + instances) + declarations
+        from pcc.frontends.cpp.static_data_members import reject_constant_addresses
+        reject_constant_addresses(c_ast.FileAST(declarations + instances), self.constant_member_uses)
+        declarations += self.inline_constant_objects
+        if instances or self.inline_constant_objects:
             # Instances may call declarations appearing anywhere earlier in
             # the source definition context. Publish ordinary C prototypes,
             # not a second C++ ABI/code generator, before emitting any bodies.
@@ -253,25 +335,44 @@ class CppParser:
         return self.instance_registry.pending
 
     def _declarations(self, namespace_body=False, single=False):
+        from pcc.frontends.cpp.explicit_instantiations import ahead as explicit_instantiation_ahead
+        from pcc.frontends.cpp.specialization_members import (
+            ahead as specialization_member_ahead, define as define_specialization_member,
+        )
         declarations = []
         while self._peek().kind != "EOF" and not (namespace_body and self._peek().value == "}"):
             if self._accept(";"):
                 continue
+            while self._peek().value == "__attribute__":
+                self._inert_attribute()
             value = self._peek().value
+            first = len(declarations)
             if (value == "extern" and
                     self.cursor.tokens[self.cursor.position + 1].kind == "STRING_LITERAL"):
                 declarations.extend(self._linkage_specification())
             elif value == "namespace" or (value == "inline" and self.cursor.tokens[self.cursor.position + 1].value == "namespace"):
                 declarations.extend(self._namespace())
-            elif value in _CLASS_KEYS:
+            elif value in _CLASS_KEYS and not elaborated_type_ahead(self):
                 declaration = parse_class(self)
                 declarations.extend(project_class_declarations(declaration, self.last_class_definition))
-            elif value == "enum":
+            elif value == "enum" and not enum_name_ahead(self):
                 parse_enum(self)
+            elif value == "static_assert":
+                from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
+                parse_static_assert(self)
             elif value in ("using", "typedef"):
                 self._alias(declarations)
+            elif value == "template" and explicit_instantiation_ahead(self):
+                from pcc.frontends.cpp.explicit_instantiations import parse as parse_instantiation
+                parse_instantiation(self)
             elif value == "template":
-                self._template()
+                specialization = self._template()
+                if specialization is not None:
+                    declarations.append(specialization)
+            elif specialization_member_ahead(self):
+                definition = define_specialization_member(self)
+                if definition is not None:
+                    declarations.append(definition)
             else:
                 from pcc.frontends.cpp.constructors import constructor_ahead, parse_constructor
                 from pcc.frontends.cpp.destructors import destructor_ahead, parse_destructor
@@ -281,11 +382,41 @@ class CppParser:
                     declaration = parse_constructor(self)
                 else:
                     declaration = self._function(implicit_extern=single)
-                if declaration is not None:
+                if isinstance(declaration, list):
+                    declarations.extend(declaration)
+                elif declaration is not None:
                     declarations.append(declaration)
+            if self.introduced_classes:
+                declarations[first:first] = self.introduced_classes
+                self.introduced_classes = []
+            if self.variable_definitions:
+                from pcc.frontends.cpp.retained_variable_templates import place_definitions
+                place_definitions(self, declarations, first)
             if single:
                 break
         return declarations
+
+    def _inert_attribute(self):
+        """A GNU attribute before a declaration that changes no C++ semantics.
+
+        The C frontend owns the list. Every other attribute stays a gap.
+        """
+        from pcc.frontends.c.codegen.c_gnu_attributes import INERT
+        from pcc.frontends.cpp.inline_constructors import _balanced
+        coord = self._expect("__attribute__").coord
+        self._expect("(")
+        self._expect("(")
+        while not self._accept(")"):
+            if self._accept(","):
+                continue
+            spelling = self.cursor.take().value
+            name = spelling[2:-2] if spelling.startswith("__") and spelling.endswith("__") else spelling
+            if name not in INERT:
+                raise CppDiagnostic("cpp.unsupported.attributes",
+                                    "the GNU attribute '" + spelling + "' is not implemented here", coord)
+            if self._peek().value == "(":
+                _balanced(self, "(")
+        self._expect(")")
 
     def _linkage_specification(self):
         keyword = self._expect("extern")
@@ -353,8 +484,13 @@ class CppParser:
             self.scope = parent
 
     def _name(self):
-        return parse_qualified_name(self.cursor, self._identifier, reject_template_ids=False,
-                                    current_instantiation=self._current_instantiation_arguments)
+        name = parse_qualified_name(self.cursor, self._identifier, reject_template_ids=False,
+                                    current_instantiation=self._current_instantiation_arguments,
+                                    allow_template_keyword=True)
+        if name.template_keyword is not None:
+            from pcc.frontends.cpp.template_id_members import require_template_name
+            require_template_name(self, name)
+        return name
 
     def _current_instantiation_arguments(self, name):
         """Consume `<P1, ..., Pn>` after the template's own name in its member body.
@@ -386,6 +522,14 @@ class CppParser:
         if not followed_by_scope:
             self.cursor.position = saved
         return followed_by_scope
+
+    def _template_named(self, symbol):
+        """[temp.local]/1: an injected-class-name before `<` names the template."""
+        if symbol is not None and symbol.kind == "alias-template":
+            from pcc.frontends.cpp.alias_templates import named_type
+            return named_type(self, symbol, self._peek().coord)
+        template = getattr(symbol, "injected_template", None)
+        return template if template is not None and self._peek().value == "<" else symbol
 
     def _type_symbol(self):
         with self.cursor.tentative():
@@ -443,16 +587,19 @@ class CppParser:
         token = self._peek()
         if token.kind != "ID" or token.value in _KEYWORDS:
             self._unsupported(token, "expected an identifier")
-        if not token.value.isascii() or "$" in token.value:
-            self._unsupported(token, "non-ASCII or extension identifier")
+        if not token.value.isascii():
+            self._unsupported(token, "non-ASCII identifier")
         return self.cursor.take()
 
     def _is_type(self, token):
         if token.value in TYPE_WORDS or token.value in ("const", "volatile", "decltype", "typename"):
             return True
         if token.kind == "ID" and token.value not in _KEYWORDS or token.value in (":", "::"):
+            if token.kind != "ID" and self.cursor.tokens[
+                    self.cursor.position + 1 + (token.value == ":")].value == "operator":
+                return False
             symbol = self._type_symbol()
-            return symbol is not None and symbol.kind in ("type", "template-type", "class-template")
+            return symbol is not None and symbol.kind in ("type", "template-type", "class-template", "alias-template")
         return False
 
     def _check_value_type(self, dtype, token):
@@ -465,7 +612,7 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported.references", "reference template deduction/replay is not implemented", token.coord)
         if self.parsing_template and contains_array(dtype):
             raise CppDiagnostic("cpp.unsupported.array-templates", "array template typing/deduction is not implemented", token.coord)
-        if self.parsing_template and is_enum_type(nominal):
+        if self.parsing_template and is_enum_type(nominal) and not self.dependent_member_types:
             raise CppDiagnostic("cpp.unsupported.enum-templates",
                                 "enum-related template semantics are not implemented", token.coord)
         if (self.parsing_template and getattr(self, 'class_template_method', None) is None
@@ -489,9 +636,11 @@ class CppParser:
     def _type(self, check_lowering=True, storage_specifiers=None, inline_specifiers=None,
               alias_declarations=None, typedef=False):
         token = self._peek()
-        # Only a committed namespace-scope type alias can introduce a class here.
-        # Tentative type lookahead must never publish declarations.
-        if not self._is_type(token) and not (alias_declarations is not None and token.value in _CLASS_KEYS):
+        if token.value == "const":
+            from pcc.frontends.cpp.placeholder_types import ahead, unsupported
+            if ahead(self):
+                unsupported(token.coord, "a placeholder type is not implemented in this declaration")
+        if not self._is_type(token) and token.value not in _CLASS_KEYS and token.value != "enum":
             if self.scope.lookup(token.value) is not None:
                 raise CppDiagnostic("cpp.not-a-type", f"'{token.value}' does not name a type",
                                     token.coord)
@@ -510,6 +659,8 @@ class CppParser:
                     raise CppDiagnostic("cpp.invalid-storage-specifier",
                                         "multiple storage class specifiers", self._peek().coord)
                 storage_specifiers.append(self.cursor.take())
+            elif storage_specifiers is not None and value == "__attribute__":
+                self._inert_attribute()
             elif value in ("const", "volatile"):
                 qualifier = self.cursor.take()
                 if value == "volatile":
@@ -519,15 +670,25 @@ class CppParser:
                 qualifiers.append(value)
             elif value in TYPE_WORDS and dtype is None:
                 words.append(self.cursor.take().value)
+            elif value == "typename" and not words and dtype is None and not requires_typename:
+                self.cursor.take()
+                requires_typename = True
             elif not words and dtype is None and value == "decltype":
                 from pcc.frontends.cpp.type_queries import parse_decltype
                 dtype = parse_decltype(self)
             elif (alias_declarations is not None and not words and dtype is None
                   and value in _CLASS_KEYS and not requires_typename):
                 dtype = parse_elaborated_alias_type(self, alias_declarations, typedef=typedef)
+            elif not words and dtype is None and value in _CLASS_KEYS and not requires_typename:
+                dtype = parse_elaborated_type(self)
+            elif not words and dtype is None and value == "enum" and not requires_typename:
+                dtype = parse_enum_specifier(self, typedef=typedef)
+            elif (requires_typename and self.dependent_member_types and not words and dtype is None
+                  and names_parameter_member(self)):
+                dtype, requires_typename = parameter_member_type(self), False
             elif not words and dtype is None and self._is_type(self._peek()):
                 name = self._name()
-                symbol = self.scope.resolve_name(name)
+                symbol = self._template_named(self.scope.resolve_name(name))
                 if symbol.kind == "class-template":
                     from pcc.frontends.cpp.class_templates import specialize
                     dtype = specialize(self, symbol, name.coord)
@@ -538,6 +699,11 @@ class CppParser:
                         requires_typename = False
                 else:
                     dtype = symbol.dtype
+                    if len(name.parts) > 1:
+                        if not requires_typename and self.retained_parameters is not None:
+                            from pcc.frontends.cpp.retained_templates import require_typename
+                            require_typename(self, name)
+                        requires_typename = False  # [temp.res]/5: it may also name a known type.
             else:
                 break
         if requires_typename:
@@ -576,11 +742,7 @@ class CppParser:
                     raise CppDiagnostic("cpp.invalid-alias", "alias name must be unqualified", name_path.coord)
                 name = name_path.identifier
                 dtype = self._type(check_lowering=False, alias_declarations=declarations)
-                declaration = DeclaratorParser(
-                    self.cursor, self._identifier,
-                    parse_parameters=self._sizeof_parameter_syntax,
-                    parse_array_bound=self._array_bound,
-                ).parse_abstract()
+                declaration = self._type_declarator().parse_abstract()
                 dtype = self._alias_declarator_type(declaration, dtype)
             else:
                 while True:
@@ -597,11 +759,7 @@ class CppParser:
                 return
         else:
             dtype = self._type(check_lowering=False, alias_declarations=declarations, typedef=True)
-            declaration = DeclaratorParser(
-                self.cursor, self._identifier,
-                parse_parameters=self._sizeof_parameter_syntax,
-                parse_array_bound=self._array_bound,
-            ).parse()
+            declaration = self._type_declarator().parse()
             if declaration.name.global_scope or len(declaration.name.parts) != 1:
                 raise CppDiagnostic("cpp.invalid-alias", "typedef name must be unqualified", declaration.coord)
             name = declaration.name.identifier
@@ -609,23 +767,30 @@ class CppParser:
         self._expect(";")
         self.scope.declare(Symbol(name.value, "type", name.coord, dtype=dtype))
 
+    def _type_declarator(self, parse_name=None):
+        """A reader of declarators that may name functions and class members."""
+        from pcc.frontends.cpp.member_pointers import OwnerReader
+        return DeclaratorParser(self.cursor, parse_name or self._identifier,
+                                parse_parameters=self._sizeof_parameter_syntax,
+                                parse_array_bound=self._array_bound, member_owner=OwnerReader(self))
+
     def _alias_declarator_type(self, declaration, dtype):
-        for chunk in reversed(declaration.chunks):
+        chunks = tuple(reversed(declaration.chunks))
+        for index, chunk in enumerate(chunks):
             if chunk.kind == "function":
-                if chunk.qualifiers or chunk.ref_qualifier:
+                member = index + 1 < len(chunks) and chunks[index + 1].kind == "member-pointer"
+                if chunk.ref_qualifier or chunk.qualifiers and (not member or "volatile" in chunk.qualifiers):
                     raise CppDiagnostic("cpp.unsupported.function-declarators", "cv/ref-qualified function aliases are not implemented", chunk.coord)
                 if function_type(dtype) or array_type(dtype):
                     raise CppDiagnostic("cpp.invalid-function-return", "function cannot return a function or array", chunk.coord)
-                signature = (dtype,) + tuple(t for _, t in chunk.parameters)
-                for t in signature:
-                    leaf = unqualified(t)
-                    while pointer_type(leaf) or array_type(leaf):
-                        leaf = unqualified(leaf.pointee if pointer_type(leaf) else leaf.element)
-                    if is_class_type(leaf) or is_enum_type(leaf) or contains_function(t):
-                        raise CppDiagnostic("cpp.unsupported.function-pointers", "nested callback and nominal function types require additional ABI rules", chunk.coord)
+                from pcc.frontends.cpp.function_pointers import require_class_operands
+                require_class_operands(self, (dtype,) + tuple(t for _, t in chunk.parameters), chunk.coord)
                 dtype = FunctionType(dtype, [t for _, t in chunk.parameters], self.language_linkage or "C++")
             elif chunk.kind == "pointer":
                 dtype = self._pointer(dtype, chunk.token, chunk.qualifiers)
+            elif chunk.kind == "member-pointer":
+                from pcc.frontends.cpp.member_pointers import apply
+                dtype = apply(self, chunk, dtype, bool(index and chunks[index - 1].qualifiers))
             elif chunk.kind == "array":
                 dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord,
                                         allow_class_element=getattr(self, "class_array_alias", False))
@@ -658,6 +823,9 @@ class CppParser:
         return qualify_const(result) if "const" in qualifiers else result
 
     def _reference(self, dtype, token):
+        if token.value == '&&' and getattr(self, 'deleted_declaration', False):
+            from pcc.frontends.cpp.references import rvalue_reference
+            return rvalue_reference(dtype, token.coord)
         if (token.value != '&'
                 or (self.parsing_template and not getattr(self, 'class_template_signature', False)
                     and not getattr(self, 'function_template_type_patterns', False)
@@ -696,7 +864,7 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.function-declarators", "function cv/ref qualifiers are not implemented", clause.coord)
         for chunk in reversed(chunks):
             if chunk.kind == "array":
-                if self.parsing_template:
+                if self.parsing_template and not self.retained_signature:
                     raise CppDiagnostic("cpp.unsupported.array-templates", "dependent array bounds/types are not implemented", chunk.coord)
                 dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord,
                                         allow_class_element=allow_class_element or getattr(self, "class_array_alias", False))
@@ -712,11 +880,57 @@ class CppParser:
         return name.identifier, dtype
 
     def _array_bound(self):
-        if self.parsing_template:
-            raise CppDiagnostic("cpp.unsupported.array-templates", "dependent array bound analysis is not implemented", self._peek().coord)
-        return self._expression()
+        if not self.parsing_template:
+            return self._expression()
+        coord = self._peek().coord
+        bound = self._expression() if self.retained_signature else None
+        if bound is None or value_dependent(bound):
+            raise CppDiagnostic("cpp.unsupported.array-templates", "dependent array bound analysis is not implemented", coord)
+        return bound
+
+    def _function_pointer_declarator_ahead(self):
+        """`* ... (* ...)(`, where the last parenthesis opens a parameter list.
+
+        [dcl.ambig.res]/1: a clause that can be a parameter list is one. In
+        `int (*p)(&x)` it is the initializer of an ordinary pointer.
+        """
+        tokens, index = self.cursor.tokens, self.cursor.position
+        while tokens[index].value in ("*", "const"):
+            index += 1
+        from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
+        if tokens[index].value != "(" or tokens[index + 1].value != "*" and not member_pointer_ahead(self, index + 1):
+            return False
+        depth = 0
+        while tokens[index].kind != "EOF":
+            depth += {"(": 1, ")": -1}.get(tokens[index].value, 0)
+            index += 1
+            if depth == 0:
+                break
+        if tokens[index].value != "(":
+            return False
+        first = tokens[index + 1]
+        if first.value in (")", "...") or first.value in _CLASS_KEYS:
+            return True
+        with self.cursor.tentative():
+            self.cursor.position = index + 1
+            return self._is_type(first)
 
     def _declarator(self, dtype, parse_arrays=True, allow_class_element=False, parse_name=None):
+        if parse_arrays and self._function_pointer_declarator_ahead():
+            declaration = self._type_declarator(parse_name).parse()
+            if declaration.chunks[0].kind == "function":
+                raise CppDiagnostic("cpp.unsupported.function-pointers",
+                                    "a function returning a function pointer requires a type alias", declaration.coord)
+            if any(chunk.kind == "function" for chunk in declaration.chunks):
+                name = declaration.name
+                if name.global_scope or len(name.parts) != 1:
+                    raise CppDiagnostic("cpp.unsupported.qualified-names",
+                                        "out-of-namespace member declarations are not implemented", name.coord)
+                if self.parsing_template:
+                    raise CppDiagnostic("cpp.unsupported.function-pointers",
+                                        "function pointers in template definitions are not implemented", name.coord)
+                return name.identifier, self._alias_declarator_type(declaration, dtype)
+            return self._apply_declarator(declaration, dtype, allow_class_element=allow_class_element)
         declaration = DeclaratorParser(self.cursor, parse_name or self._identifier,
                                        parse_array_bound=self._array_bound,
                                        parse_functions=False).parse(parse_suffixes=parse_arrays)
@@ -726,6 +940,9 @@ class CppParser:
         first = self._peek()
         if first.value == "static":
             return True
+        if first.value in _CLASS_KEYS or first.value == "const" and (
+                self.cursor.tokens[self.cursor.position + 1].value in _CLASS_KEYS):
+            return True  # no expression begins with a class-key
         # A single builtin followed by a plain declarator name and its
         # delimiter needs no tentative AST. The committed parse still
         # validates the type, enters the name and checks the initializer.
@@ -754,6 +971,9 @@ class CppParser:
                 # Other type errors must retain the existing diagnostic path.
                 return error.code != "cpp.template-member-not-type"
             pointer_prefix = self._peek().value in ("*", "&", "&&")
+            from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
+            if self._peek().value == "(" and member_pointer_ahead(self, self.cursor.position + 1):
+                return True
             try:
                 self._declarator(dtype, parse_arrays=False)
             except CppDiagnostic:
@@ -780,6 +1000,9 @@ class CppParser:
                 parameters = [c_ast.Typename(None, [], CppParser._scalar_type(None, "void", coord), coord)]
             return c_ast.FuncDecl(c_ast.ParamList(parameters, coord),
                                   CppParser._scalar_type(name, dtype.result, coord), coord)
+        if isinstance(dtype, MemberPointerType):
+            from pcc.frontends.cpp.member_pointers import c_type
+            return c_type(name, qualifiers, coord)
         if dtype == "nullptr":
             # nullptr_t is nominally distinct from every pointer in Sema. Its
             # ABI storage/argument representation is that of void*, not int.
@@ -811,6 +1034,9 @@ class CppParser:
                 return projected
 
     def _decay_array(self, expression):
+        if function_type(expression.dtype):
+            from pcc.frontends.cpp.function_pointers import decay
+            return decay(self, expression)
         if not array_type(expression.dtype):
             return expression
         if self.template_function is not None:
@@ -830,7 +1056,9 @@ class CppParser:
         address = expression.node
         if isinstance(address, c_ast.UnaryOp) and address.op == "*":
             address = address.expr
+        named = expression.symbol if isinstance(address, c_ast.ID) else None
         return Expression(c_ast.Cast(target, address, coord), dtype,
+                          static_address=named if getattr(named, "namespace_object", False) else None,
                           constant_fact=unmodeled(dtype, "array address constant proof is not implemented", coord))
 
     def _nullptr_rvalue(self, expression):
@@ -876,10 +1104,17 @@ class CppParser:
         self._check_extended_value_type(dtype, expression.node)
         if array_type(dtype):
             raise CppDiagnostic("cpp.invalid-array-conversion", "an array is not a scalar conversion destination", coord)
+        if contains_function(dtype):
+            from pcc.frontends.cpp.function_pointers import select
+            expression = select(self, expression, dtype, coord)
         expression = self._nullptr_rvalue(self._decay_array(expression))
         if is_class_type(dtype) or is_class_type(expression.dtype):
-            raise CppDiagnostic("cpp.unsupported.class-conversions",
-                                "class value conversion/copy/lifetime semantics are not implemented", coord)
+            from pcc.frontends.cpp.class_values import same_class_value
+            value = same_class_value(self, expression, dtype) if is_class_type(dtype) else None
+            if value is None:
+                raise CppDiagnostic("cpp.unsupported.class-conversions",
+                                    "class value conversion/copy/lifetime semantics are not implemented", coord)
+            return value
         # Only an explicit conversion may discard an arithmetic result. Return
         # statements perform their own void check and preserve their expression.
         if dtype == "void" and force:
@@ -888,14 +1123,21 @@ class CppParser:
                 return Pattern("cast", coord, (dtype, force, contextual), [expression])
             typename = c_ast.Typename(None, [], self._scalar_type(None, dtype, coord), coord)
             return c_ast.Cast(typename, self._discarded_value_node(expression), coord)
+        if (isinstance(dtype, MemberPointerType) or member_pointer_type(expression.dtype)) and not (
+                dependent(expression.dtype) or dependent(dtype)):
+            from pcc.frontends.cpp.member_pointers import convert as convert_member_pointer
+            return convert_member_pointer(self, expression, dtype, coord)
         self._require_value(expression)
         nullptr_bool = unqualified(expression.dtype) == "nullptr" and dtype == "bool" and (force or contextual)
         enum_explicit = (force and is_enum_type(expression.dtype)
                          and self.types.arithmetic_operand(dtype) and not is_enum_type(dtype))
         if (force and is_enum_type(dtype)
                 and unqualified(expression.dtype) is not dtype):
-            raise CppDiagnostic("cpp.unsupported.enum-casts",
-                                "casts to a distinct enum require range/conversion semantics", coord)
+            if self.template_function is not None:
+                raise CppDiagnostic("cpp.unsupported.enum-casts",
+                                    "casts to a distinct enum are not implemented in this template", coord)
+            from pcc.frontends.cpp.enums import convert as convert_enum
+            return convert_enum(self, dtype, expression, coord).node
         if self.template_function is not None:
             if not dependent(expression.dtype) and not dependent(dtype):
                 if (self.types.conversion_rank(expression.dtype, dtype, expression.null_pointer) is None
@@ -917,6 +1159,18 @@ class CppParser:
         typename = c_ast.Typename(None, [], self._scalar_type(None, dtype, coord), coord)
         return c_ast.Cast(typename, expression.node, coord)
 
+    def _value_parameter_default(self, parameter, coord):
+        from pcc.frontends.cpp.function_arguments import function_parameter, parse_default
+        if function_parameter(parameter):
+            parameter.default_value = parse_default(self, parameter, coord)
+            return
+        expression = self._expression(template_argument=True)
+        self._require_value(expression)
+        if dependent(parameter.dtype) or value_dependent(expression):
+            raise CppDiagnostic("cpp.unsupported.template-default-arguments",
+                                "dependent non-type template defaults are not implemented", coord)
+        parameter.default_value = convert_integral_argument(expression, parameter.dtype, self.types, coord)
+
     def _template(self, member_definition=None):
         keyword = self._expect("template")
         if self.language_linkage == "C":
@@ -929,32 +1183,47 @@ class CppParser:
         parameters = []
         try:
             if self._accept(">"):
-                if member_definition is not None or self._peek().value not in ("class", "struct"):
-                    self._unsupported(keyword, "only bounded explicit class specializations are implemented")
+                if member_definition is not None:
+                    self._unsupported(keyword, "explicit specializations in a class are not implemented")
+                if self._peek().value not in ("class", "struct"):
+                    from pcc.frontends.cpp.explicit_specializations import parse as parse_specialization
+                    self.scope, self.parsing_template = parent, False
+                    return parse_specialization(self)
                 from pcc.frontends.cpp.class_templates import parse_declaration
                 parse_declaration(self, (), parent, explicit=True)
                 return
             while True:
                 if self._peek().value in ("class", "typename"):
                     self.cursor.take()
+                    if self._peek().value == "...":
+                        from pcc.frontends.cpp.variadic_templates import parse_declaration as parse_variadic
+                        parse_variadic(self, tuple(parameters), parent, member_definition)
+                        return
                     name = self._identifier()
                     parameter = TypeParameter(len(parameters), name.value, name.coord)
                     self.scope.declare(Symbol(name.value, "template-type", name.coord, dtype=parameter))
                 else:
                     token = self._peek()
                     dtype = self._type(check_lowering=False)
-                    if self._peek().value in ("*", "&", "&&", "(", "..."):
+                    if self._peek().value == "...":
+                        from pcc.frontends.cpp.variadic_templates import parse_declaration as parse_variadic
+                        parse_variadic(self, tuple(parameters), parent, member_definition, unqualified(dtype))
+                        return
+                    from pcc.frontends.cpp.function_arguments import declarator_ahead, parse_declarator
+                    if contains_function(dtype) or declarator_ahead(self):
+                        name, dtype = parse_declarator(self, dtype, token.coord)
+                    elif self._peek().value in ("*", "&", "&&", "("):
                         raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
-                                            "pointer/reference/pack non-type template parameters are not implemented", token.coord)
-                    name = self._identifier()
-                    if self._peek().value in ("[", "("):
-                        raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
-                                            "array/function non-type template parameters are not implemented", token.coord)
+                                            "pointer/reference non-type template parameters are not implemented", token.coord)
+                    else:
+                        name = self._identifier()
+                        if self._peek().value == "[":
+                            raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
+                                                "array non-type template parameters are not implemented", token.coord)
+                    from pcc.frontends.cpp.function_pointers import pointer_to_function
                     dtype = unqualified(dtype)
-                    if is_enum_type(dtype):
-                        raise CppDiagnostic("cpp.unsupported.enum-templates",
-                                            "enum non-type template parameters are not implemented", token.coord)
-                    if not isinstance(dtype, TypeParameter) and not self.types.integral(dtype):
+                    if (not isinstance(dtype, TypeParameter) and not self.types.integral(dtype)
+                            and not is_enum_type(dtype) and not pointer_to_function(dtype)):
                         raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
                                             "only integral non-type template parameters are implemented", token.coord)
                     parameter = ValueParameter(len(parameters), name.value, dtype, name.coord)
@@ -965,28 +1234,56 @@ class CppParser:
                 if self._peek().value == "=":
                     default_at = self.cursor.take()
                     if not isinstance(parameter, TypeParameter):
-                        raise CppDiagnostic("cpp.unsupported.template-default-arguments",
-                                            "non-type template defaults are not implemented", default_at.coord)
-                    from pcc.frontends.cpp.class_templates import validate_type_default
-                    previous = getattr(self, "class_template_default_pattern", False)
-                    self.class_template_default_pattern = True
-                    try:
-                        default = self._abstract_pointer_type(self._type(check_lowering=False))
-                    finally:
-                        self.class_template_default_pattern = previous
-                    validate_type_default(default, parameter.index, default_at.coord)
-                    parameter.default_type = default
+                        self._value_parameter_default(parameter, default_at.coord)
+                    else:
+                        from pcc.frontends.cpp.class_templates import validate_type_default
+                        previous = getattr(self, "class_template_default_pattern", False)
+                        self.class_template_default_pattern = self.dependent_member_types = True
+                        try:
+                            default = self._abstract_pointer_type(self._type(check_lowering=False))
+                        finally:
+                            self.class_template_default_pattern, self.dependent_member_types = previous, False
+                        validate_type_default(default, parameter.index, default_at.coord)
+                        parameter.default_type = default
                 if self._accept(">"):
                     break
                 self._expect(",")
-            if self._peek().value in ("class", "struct"):
+            from pcc.frontends.cpp.retained_templates import definition_ahead, has_default
+            from pcc.frontends.cpp.retained_class_templates import redeclare_constant
+            from pcc.frontends.cpp.function_arguments import function_parameter
+            if any(map(function_parameter, parameters)) and (
+                    member_definition is not None or self._peek().value in ("class", "struct", "union", "using", "friend")):
+                raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
+                                    "function parameters of class, alias and member templates are not implemented",
+                                    keyword.coord)
+            if member_definition is None and redeclare_constant(self, tuple(parameters), parent):
+                return
+            if self._peek().value == "using":
+                from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias_template
+                parse_alias_template(self, parameters, parent, member_definition)
+            elif self._peek().value in ("class", "struct"):
+                if any(parameter.default_value is not None for parameter in parameters):
+                    raise CppDiagnostic("cpp.unsupported.template-default-arguments",
+                                        "non-type class template defaults are not implemented", keyword.coord)
+                from pcc.frontends.cpp.templates import parameter_members
+                if any(parameter.default_type is not None and parameter_members(parameter.default_type)
+                       for parameter in parameters):
+                    raise CppDiagnostic("cpp.unsupported.template-default-arguments",
+                                        "class template defaults that name a member type are not implemented",
+                                        keyword.coord)
                 from pcc.frontends.cpp.class_templates import parse_declaration
                 parse_declaration(self, tuple(parameters), parent)
             else:
-                if any(isinstance(parameter, TypeParameter) and parameter.default_type is not None
-                       for parameter in parameters):
+                from pcc.frontends.cpp import retained_variable_templates
+                if retained_variable_templates.definition_ahead(self, member_definition):
+                    retained_variable_templates.parse_definition(self, tuple(parameters), parent)
+                    return
+                from pcc.frontends.cpp.retained_templates import require_parameter_lane
+                require_parameter_lane(self, parameters, member_definition, keyword.coord)
+                if any(map(has_default, parameters)) and (
+                        member_definition is not None or not definition_ahead(self, parameters)):
                     raise CppDiagnostic("cpp.unsupported.template-default-arguments",
-                                        "function template defaults are not implemented", keyword.coord)
+                                        "template defaults here require a free function template definition", keyword.coord)
                 self._function(template_parameters=tuple(parameters), declaration_scope=parent,
                                member_definition=member_definition)
         finally:
@@ -1000,15 +1297,16 @@ class CppParser:
             self._abstract_pointer_type(dtype)
             unnamed = self._peek().value in (",", ")", "...", "=")
             abstract_group = False
+            from pcc.frontends.cpp.member_pointers import OwnerReader, ahead as member_pointer_ahead
             if self._accept("(") and self._peek().value == "*":
                 self._abstract_pointer_type(dtype)
                 abstract_group = self._peek().value == ")"
+            elif member_pointer_ahead(self):
+                OwnerReader(self).take()
+                abstract_group = self._peek().value == ")"
         if unnamed:
             return None, self._abstract_pointer_type(dtype)
-        reader = DeclaratorParser(
-            self.cursor, self._identifier, parse_parameters=self._sizeof_parameter_syntax,
-            parse_array_bound=self._array_bound,
-        )
+        reader = self._type_declarator()
         declaration = reader.parse_abstract() if abstract_group else reader.parse()
         if any(chunk.kind == "function" for chunk in declaration.chunks):
             name = declaration.name
@@ -1018,7 +1316,9 @@ class CppParser:
                     self._alias_declarator_type(declaration, dtype))
         if abstract_group:
             self._unsupported(declaration.chunks[0].token, "expected a callback declarator")
-        return self._apply_declarator(declaration, dtype)
+        # [dcl.fct]/5: an array parameter is a pointer, so its elements have no lifetime here.
+        from pcc.frontends.cpp.arrays import PARAMETER
+        return self._apply_declarator(declaration, dtype, allow_class_element=PARAMETER)
 
     def _parameter_clause(self, params=None, parameter_symbols=None, variadic=None, check_lowering=True, defaults=None):
         # Share the existing fixed-parameter grammar with sizeof type-id
@@ -1053,7 +1353,8 @@ class CppParser:
                     leaf = dtype.element
                     while array_type(leaf):
                         leaf = leaf.element
-                    if pointer_type(leaf):
+                    if pointer_type(leaf) and (self.parsing_template and not self.retained_signature or self.template_function is not None
+                                               or contains_function(leaf)):
                         raise CppDiagnostic("cpp.unsupported.multilevel-pointers", "array-of-pointer parameter qualification is not implemented", dtype_token.coord)
                     dtype = PointerType(dtype.element)
                 if unqualified(dtype) == "void":
@@ -1113,18 +1414,27 @@ class CppParser:
             self._expect("]")
             noreturn = True
         storage = None
-        named_scope = (member_definition is None and self.scope.kind == "namespace"
-                       and bool(self.scope.namespace_path()) and not self.scope.internal_linkage
-                       and not template_parameters and self.language_linkage is None)
+        external_scope = (member_definition is None and self.scope.kind == "namespace"
+                          and not self.scope.internal_linkage and not template_parameters
+                          and self.language_linkage in (None, "C++"))
         # Collect declaration specifiers before deciding linkage. The order
         # of static, inline and the type specifiers does not change its kind.
         namespace_declaration = (member_definition is None and self.scope.kind == "namespace")
         inline_specifiers = [] if (member_definition is not None or namespace_declaration
                                    or template_parameters) else None
-        virtual_specifier = None
-        while (self._peek().value in ("extern", "static")
+        virtual_specifier = member_constexpr = None
+        from pcc.frontends.cpp.retained_templates import declaration_ahead, definition_ahead
+        retained = (bool(template_parameters) and member_definition is None and declaration_scope is not None
+                    and declaration_scope.kind == "namespace"
+                    and (definition_ahead(self, template_parameters) or declaration_ahead(self, template_parameters)))
+        while (self._peek().value in ("extern", "static", "__attribute__")
+               or self._peek().value == "constexpr" and (
+                   retained or not template_parameters and (member_definition is not None or namespace_declaration))
                or inline_specifiers is not None and self._peek().value == "inline"
                or member_definition is not None and self._peek().value == "virtual"):
+            if self._peek().value == "__attribute__":
+                self._inert_attribute()
+                continue
             if self._peek().value == "virtual":
                 from pcc.frontends.cpp.virtual_functions import take_virtual
                 virtual_specifier = take_virtual(self, virtual_specifier)
@@ -1132,6 +1442,12 @@ class CppParser:
             if self._peek().value == "inline":
                 from pcc.frontends.cpp.inline_methods import take_explicit_inline
                 take_explicit_inline(self, inline_specifiers)
+                continue
+            if self._peek().value == "constexpr":
+                if member_constexpr is not None:
+                    raise CppDiagnostic("cpp.duplicate-constexpr-specifier",
+                                        "constexpr may occur only once in a declaration", self._peek().coord)
+                member_constexpr = self.cursor.take()
                 continue
             if storage is not None:
                 raise CppDiagnostic("cpp.invalid-storage-specifier",
@@ -1142,7 +1458,7 @@ class CppParser:
                                     "language linkage specifications are not implemented", storage.coord)
         storage_specifiers = [] if storage is None else [storage]
         constexpr = None
-        if template_parameters and member_definition is None:
+        if template_parameters and member_definition is None and not retained:
             constexpr = self._accept("constexpr")
         # [class.access]/6: a member's access context includes its return
         # type, before the qualified declarator identifies the class. Resolve
@@ -1154,10 +1470,14 @@ class CppParser:
         return_lookup.deferred_member_access = []
         self.scope = return_lookup
         try:
+            # A template of this lane can return a class template-id.
+            self.dependent_member_types = self.function_template_type_patterns = retained
             result_type = self._type(check_lowering=False, storage_specifiers=storage_specifiers,
                                      inline_specifiers=inline_specifiers)
         finally:
             self.scope = return_parent
+            self.dependent_member_types = self.function_template_type_patterns = False
+        base_type = result_type
         storage = storage_specifiers[0] if storage_specifiers else None
         if implicit_extern and storage is not None:
             raise CppDiagnostic("cpp.linkage-storage",
@@ -1222,30 +1542,42 @@ class CppParser:
         variadic = []
         default_arguments = []
         def parameter_clause():
-            if template_parameters and (member_owner is not None or constexpr is not None):
+            if template_parameters and (member_owner is not None or constexpr is not None or retained):
                 from pcc.frontends.cpp.member_template_calls import signature_operation
-                return signature_operation(self, self._parameter_clause, params, parameter_symbols,
-                                           variadic, check_lowering=False, defaults=default_arguments)
+                self.dependent_member_types = self.retained_signature = retained
+                try:
+                    return signature_operation(self, self._parameter_clause, params, parameter_symbols,
+                                               variadic, check_lowering=False, defaults=default_arguments)
+                finally:
+                    self.dependent_member_types = self.retained_signature = False
             previous_reference_mode = getattr(self, "free_scalar_reference_parameters", False)
             self.free_scalar_reference_parameters = bool(template_parameters and member_owner is None)
+            self.deleted_declaration = deleted_declaration
             try:
                 return self._parameter_clause(params, parameter_symbols, variadic,
                                               check_lowering=False, defaults=default_arguments)
             finally:
                 self.free_scalar_reference_parameters = previous_reference_mode
+                self.deleted_declaration = False
 
         from pcc.frontends.cpp.allocation import declaration_name, validate_declaration
+        from pcc.frontends.cpp.deleted_functions import declaration_ahead as deleted_declaration_ahead
+        deleted_declaration = not template_parameters and deleted_declaration_ahead(self)
+        function_pointer_object = (constexpr is None and not retained and not template_parameters
+                                   and member_definition is None and self._function_pointer_declarator_ahead())
         try:
-            declarator = DeclaratorParser(self.cursor, lambda: declaration_name(self), parameter_clause, self._array_bound,
+            declarator = None if function_pointer_object else DeclaratorParser(self.cursor, lambda: declaration_name(self), parameter_clause, self._array_bound,
                                           on_name=declarator_name,
                                           parse_noexcept=self._declaration_noexcept).parse()
-            is_function = any(chunk.kind == "function" for chunk in declarator.chunks)
+            is_function = declarator is not None and any(chunk.kind == "function" for chunk in declarator.chunks)
             # A class-qualified object declarator names a static data member.
-            if is_function and template_parameters and member_owner is not None:
+            if declarator is None:
+                name, result_type = self._declarator(result_type)
+            elif is_function and template_parameters and member_owner is not None:
                 from pcc.frontends.cpp.member_template_calls import signature_operation
                 name, result_type = signature_operation(self, self._apply_declarator, declarator,
                                                         result_type, function=True, member=True)
-            elif constexpr is not None:
+            elif constexpr is not None or retained:
                 from pcc.frontends.cpp.member_template_calls import signature_operation
                 name, result_type = signature_operation(
                     self, self._apply_declarator, declarator, result_type, function=is_function,
@@ -1253,15 +1585,12 @@ class CppParser:
                     namespace_function=namespace_owner is not None and is_function,
                 )
             else:
-                namespace_static_record_array = (
-                    not is_function and member_owner is None and parent.kind == "namespace"
-                    and storage is not None and storage.value == "static"
-                    and self.language_linkage is None and not template_parameters
-                    and isinstance(result_type, ConstType) and is_class_type(result_type)
-                )
+                # parse_namespace_object checks what the elements need.
+                namespace_record_array = (not is_function and member_owner is None
+                                          and parent.kind == "namespace" and not template_parameters)
                 name, result_type = self._apply_declarator(declarator, result_type, function=is_function,
                                                            member=member_owner is not None,
-                                                           allow_class_element=namespace_static_record_array,
+                                                           allow_class_element=namespace_record_array,
                                                            namespace_function=namespace_owner is not None and is_function)
         finally:
             self.scope = parent
@@ -1276,10 +1605,10 @@ class CppParser:
         access_scope = member_owner.scope if member_owner is not None else parent
         for accessed, access_coord in return_lookup.deferred_member_access:
             access_scope.check_member_access(accessed, access_coord)
-        if name.value == "operator[]" and any(default_arguments):
-            raise CppDiagnostic("cpp.invalid-subscript-operator", "operator[] parameters cannot have defaults", name.coord)
-        if name.value == "operator=" and any(default_arguments):
-            raise CppDiagnostic("cpp.invalid-assignment-operator", "assignment operator parameters cannot have defaults", name.coord)
+        if name.kind == "OPERATOR_FUNCTION_ID" and any(default_arguments) and name.value != "operator()":
+            code = {"operator[]": "cpp.invalid-subscript-operator",
+                    "operator=": "cpp.invalid-assignment-operator"}.get(name.value, "cpp.invalid-operator-function")
+            raise CppDiagnostic(code, name.value + " parameters cannot have defaults", name.coord)
         if any(default_arguments) and (not is_function or template_parameters or variadic
                 or any(contains_function(dtype) for _, dtype in params)):
             raise CppDiagnostic("cpp.unsupported.default-argument-context",
@@ -1289,7 +1618,7 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.references", "namespace reference objects require lifetime semantics", name.coord)
             from pcc.frontends.cpp.references import check_result, ordinary_class_result_context
             check_result(result_type, name.coord,
-                         allow_class=not template_parameters and ordinary_class_result_context(self))
+                         allow_class=retained or not template_parameters and ordinary_class_result_context(self))
         if not is_function:
             if (constexpr is not None and template_parameters and inline_specifiers
                     and member_owner is None and namespace_owner is None and storage is None
@@ -1310,15 +1639,43 @@ class CppParser:
                 raise CppDiagnostic("cpp.invalid-noreturn", "noreturn applies to a function declaration", name.coord)
             if member_owner is not None:
                 from pcc.frontends.cpp.static_data_members import parse_static_data_member
-                return parse_static_data_member(self, name, result_type, storage, member_definition, member_owner)
+                if member_constexpr is not None and storage is None and member_definition is not None:
+                    raise CppDiagnostic("cpp.invalid-member-storage",
+                                        "a constexpr data member must be static", name.coord)
+                return parse_static_data_member(self, name, result_type, storage, member_definition, member_owner,
+                                                constexpr=member_constexpr)
             if template_parameters:
                 raise CppDiagnostic("cpp.unsupported.variable-templates",
                                     "variable templates require instantiation and ODR semantics", name.coord)
-            return parse_namespace_object(self, name, result_type, storage, implicit_extern)
+            objects = []
+            while True:
+                if member_constexpr is not None:
+                    # [dcl.constexpr]/1,9: implicitly const, with a constant value.
+                    if self._peek().value not in ("=", "{"):
+                        raise CppDiagnostic("cpp.invalid-constexpr-object",
+                                            "a constexpr object requires an initializer", name.coord)
+                    result_type = qualify_const(result_type)
+                    if (not self.types.integral(unqualified(result_type)) and not is_enum_type(result_type)
+                            and floating_constants.width(result_type, self.types) is None):
+                        raise CppDiagnostic("cpp.unsupported.constexpr-objects",
+                                            "constexpr objects are implemented for arithmetic and enumeration types only",
+                                            name.coord)
+                declaration = parse_namespace_object(self, name, result_type, storage, implicit_extern,
+                                                     constexpr=member_constexpr is not None)
+                if declaration is not None:
+                    objects.append(declaration)
+                if not self._accept(","):
+                    break
+                name, result_type = self._declarator(base_type, allow_class_element=True)
+                if isinstance(result_type, ReferenceType):
+                    raise CppDiagnostic("cpp.unsupported.references",
+                                        "namespace reference objects require lifetime semantics", name.coord)
+                self._check_value_type(result_type, name)
+            return objects
         if array_type(result_type) or function_type(result_type):
             raise CppDiagnostic("cpp.invalid-function-return", "a function cannot return an array or function", name.coord)
         explicit_static = (member_owner is None and storage is not None and storage.value == "static")
-        if member_owner is None and storage is not None and template_parameters:
+        if member_owner is None and storage is not None and template_parameters and not (retained and explicit_static):
             raise CppDiagnostic("cpp.unsupported.function-storage",
                                 "function template storage requires instantiation linkage semantics", storage.coord)
         if (member_owner is None and name.value == "main" and not function_scope.namespace_path()
@@ -1328,17 +1685,24 @@ class CppParser:
         if self.scope.lookup_lexical(name.value) is not None and self.scope.lookup_lexical(name.value).kind in ("template-type", "template-value"):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
                                 "function name shadows a template parameter", name.coord)
-        declaration_only = (self._peek().value == ";" and member_owner is None and not template_parameters)
         from pcc.frontends.cpp.class_result_declarations import admitted_signature
         class_result_projection = (is_class_type(result_type) and admitted_signature(
             self, result_type, member_definition, template_parameters, name.coord))
         for signature_index, signature_type in enumerate((result_type,) + tuple(dtype for param, dtype in params)):
             plain = unqualified(signature_type)
-            if is_class_type(plain) and not (
-                    signature_index == 0 and class_result_projection or
-                    declaration_only and record_declaration_projection_supported(plain, self.types)):
-                raise CppDiagnostic("cpp.unsupported.class-value-abi",
-                                    "class by-value function ABI/lifetime is not implemented", name.coord)
+            if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
+                from pcc.frontends.cpp.class_values import available
+                if (not plain.complete and self._peek().value == "{" and getattr(plain, "complete_layout", None)
+                        and (member_definition is None or plain is not member_definition.dtype)):
+                    require_complete(plain, name.coord)  # [dcl.fct.def.general]/2
+                if member_definition is not None and plain is member_definition.dtype and not plain.complete:
+                    # The class is complete where a member function is defined
+                    # or called; materialize_completed_class checks it then.
+                    member_definition.own_value_parameters.append(name.coord)
+                elif not available(self, plain) and not self._class_value_parameter(
+                        plain, name, signature_index, member_owner, variadic, retained, template_parameters):
+                    raise CppDiagnostic("cpp.unsupported.class-value-abi",
+                                        "class by-value function ABI/lifetime is not implemented", name.coord)
             pointee = plain
             while pointer_type(pointee) or array_type(pointee) or isinstance(pointee, ReferenceType):
                 pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType)
@@ -1361,19 +1725,28 @@ class CppParser:
                                 and declaration_scope.kind == "namespace" and self._peek().value == "="
                                 and self.cursor.tokens[self.cursor.position + 1].value == "delete")
         definition = self._peek().value == "{" or deleted_template
+        from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, finish as finish_deleted
+        deleted = not template_parameters and deleted_ahead(self)
         if (inline_specifiers and member_owner is not None and member_definition is None
                 and not template_parameters):
             raise CppDiagnostic("cpp.unsupported.inline-declarations",
                                 "out-of-class non-template inline member definitions require separate ODR tracking", name.coord)
-        if inline_specifiers and template_parameters and member_owner is None:
+        if inline_specifiers and template_parameters and member_owner is None and not retained:
             raise CppDiagnostic('cpp.unsupported.inline-declarations',
                                 'inline free function templates require separate ODR tracking', name.coord)
-        if inline_specifiers and not definition and member_owner is not None:
+        if member_constexpr is not None and member_owner is None and not template_parameters:
+            if not definition and not deleted:
+                raise CppDiagnostic("cpp.unsupported.inline-declarations",
+                                    "a constexpr function declaration requires separate definition tracking", name.coord)
+            if not inline_specifiers:
+                inline_specifiers.append(member_constexpr)  # [dcl.constexpr]/1
+        if ((inline_specifiers or member_constexpr is not None) and not definition and not deleted
+                and member_owner is not None):
             raise CppDiagnostic("cpp.unsupported.inline-member-declarations",
                                 "explicit inline member declarations without an in-class body need separate ODR tracking", name.coord)
         if variadic and any(isinstance(t, ReferenceType) for _, t in params):
             raise CppDiagnostic("cpp.unsupported.references", "variadic reference signatures require dedicated va_start/ABI admission", name.coord)
-        scalar_reference_template = bool(template_parameters and member_owner is None
+        scalar_reference_template = bool(template_parameters and member_owner is None and not retained
                                          and any(isinstance(t, ReferenceType) for _, t in params))
         if scalar_reference_template and (
                 not definition or deleted_template or variadic or isinstance(result_type, ReferenceType)
@@ -1383,13 +1756,16 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported.references", "reference template parameter deduction is not implemented", name.coord)
         if any(isinstance(t, ReferenceType) and is_class_type(t.referent) for _, t in params) and definition:
             from pcc.frontends.cpp.references import ordinary_class_result_context
-            if not ordinary_class_result_context(self) and not (template_parameters and member_owner is not None):
+            if (not ordinary_class_result_context(self) and not retained
+                    and not (template_parameters and member_owner is not None)):
                 raise CppDiagnostic("cpp.unsupported.class-reference-values", "class-reference template bodies require separate semantics", name.coord)
         if definition or member_owner is not None or template_parameters:
             for dtype in (result_type,) + tuple(t for _, t in params):
-                if template_parameters and (member_owner is not None or constexpr is not None):
+                if template_parameters and (member_owner is not None or constexpr is not None or retained):
                     from pcc.frontends.cpp.member_template_calls import signature_operation
+                    self.dependent_member_types = retained
                     signature_operation(self, self._check_value_type, dtype, name)
+                    self.dependent_member_types = False
                 else:
                     previous_reference_mode = getattr(self, "free_scalar_reference_parameters", False)
                     self.free_scalar_reference_parameters = scalar_reference_template
@@ -1421,14 +1797,21 @@ class CppParser:
         closed_deallocation_definition = (definition and exception_specification is True
                                           and not noreturn
                                           and name.value in ('operator delete', 'operator delete[]'))
-        if ((exception_specification is not None or noreturn) and constexpr is None
+        if ((exception_specification is not None or noreturn) and constexpr is None and not deleted
                 and (definition or member_owner is not None or template_parameters)
-                and not closed_deallocation_definition):
+                and not closed_deallocation_definition and not (retained and not noreturn)):
             raise CppDiagnostic("cpp.unsupported.exceptions", "function contract definitions/members/templates require additional semantics", name.coord)
         if (definition or member_owner is not None or template_parameters) and any(
                 contains_function(t) for t in (result_type,) + tuple(t for _, t in params)):
-            raise CppDiagnostic("cpp.unsupported.function-pointers",
-                                "callback definitions, members and templates require function-value semantics", name.coord)
+            from pcc.frontends.cpp.function_pointers import require_object
+            from pcc.frontends.cpp.retained_templates import concrete_callbacks
+            signature = (result_type,) + tuple(t for _, t in params)
+            if template_parameters and not (retained and concrete_callbacks(signature)):
+                raise CppDiagnostic("cpp.unsupported.function-pointers",
+                                    "function pointers in template signatures are not implemented", name.coord)
+            if not template_parameters:
+                for dtype in signature:
+                    require_object(self, dtype, name.coord)
         if variadic:
             from pcc.frontends.cpp.references import ordinary_class_result_context
             if template_parameters or (member_owner is not None and not ordinary_class_result_context(self)):
@@ -1459,6 +1842,7 @@ class CppParser:
         new_symbol.explicit_inline = bool(inline_specifiers)
         new_symbol.internal_linkage = explicit_static
         new_symbol.constexpr = constexpr is not None
+        new_symbol.constexpr_function = member_constexpr is not None
         new_symbol.deleted_template = deleted_template
         new_symbol.variadic = bool(variadic)
         new_symbol.nonthrowing = bool(exception_specification)
@@ -1466,7 +1850,12 @@ class CppParser:
         new_symbol.template_parameters = template_parameters
         new_symbol.scalar_reference_template = scalar_reference_template
         new_symbol.requested_language_linkage = self.language_linkage
-        if member_owner is None and self.language_linkage == "C":
+        if member_owner is None and self.language_linkage == "C" and (
+                function_scope.internal_linkage or explicit_static):
+            # [dcl.link]/4: language linkage applies to names with external
+            # linkage. This function is identified like any internal one.
+            new_symbol.requested_language_linkage = None
+        elif member_owner is None and self.language_linkage == "C":
             # Pointers retain their complete semantic pointee type here. The
             # declarator/type owners have already rejected unsupported function
             # pointers, references and object types. C linkage changes the
@@ -1475,12 +1864,10 @@ class CppParser:
             # neither completes them nor promises cross-language layout.
             if any(not self.types.integral(dtype) and unqualified(dtype) not in ("void", "float", "double", "long double")
                    and not pointer_type(dtype) and not isinstance(dtype, ReferenceType) and not is_class_type(dtype)
+                   and not is_enum_type(dtype)
                    for dtype in (result_type,) + new_symbol.parameters):
                 raise CppDiagnostic("cpp.unsupported.c-linkage-signature",
                                     "C-linkage signatures require declarable fundamental scalars or pointers", name.coord)
-            if function_scope.internal_linkage or explicit_static:
-                raise CppDiagnostic("cpp.unsupported.c-linkage-internal",
-                                    "C function type with internal name linkage is not implemented", name.coord)
         registry = function_scope if declaration_scope is None else declaration_scope
         if member_owner is not None:
             from pcc.frontends.cpp.members import declare_member_function
@@ -1500,17 +1887,20 @@ class CppParser:
             symbol = declare_namespace_function(namespace_owner, new_symbol, definition)
         else:
             symbol = registry.declare_function(new_symbol, definition)
-        if inline_specifiers and member_owner is None:
+        if inline_specifiers and member_owner is None and not deleted:
             # The selected canonical declaration owns linkage, including a
             # plain or extern definition of a previously static declaration.
             # Internal inline function definitions never need external ODR
             # emission; preserve the existing external-inline boundary.
-            if symbol.internal_linkage:
+            if symbol.internal_linkage or retained:
                 symbol.explicit_inline = True
-            elif not (named_scope and namespace_owner is None and storage is None and definition):
+            elif name.value == "main" and not function_scope.namespace_path():
+                raise CppDiagnostic("cpp.invalid-main-linkage", "main cannot be inline", name.coord)
+            elif not (external_scope and namespace_owner is None and storage is None and definition):
                 raise CppDiagnostic("cpp.unsupported.inline-declarations",
-                                    "external inline requires the admitted named namespace definition", name.coord)
-        if definition and (symbol.nonthrowing or symbol.noreturn) and not closed_deallocation_definition:
+                                    "an external inline function requires a definition in its own namespace",
+                                    name.coord)
+        if definition and (symbol.nonthrowing or symbol.noreturn) and not closed_deallocation_definition and not retained:
             raise CppDiagnostic("cpp.unsupported.exceptions", "definitions of inherited function contracts require runtime enforcement", name.coord)
         if template_parameters:
             # Sema may inspect viable signatures without registering work.
@@ -1522,6 +1912,14 @@ class CppParser:
                 parameter.c_name = self._local_projection_name(parameter.name)
         from pcc.frontends.cpp.default_arguments import merge
         merge(self, symbol, default_arguments, member_owner.scope if member_owner is not None else registry)
+        if deleted:  # No declaration to project: nothing can use the function.
+            if getattr(symbol, "method_virtual", False):
+                raise CppDiagnostic("cpp.unsupported.virtual-functions",
+                                    "a deleted virtual function is not implemented", name.coord)
+            if member_owner is None and name.value == "main" and not function_scope.namespace_path():
+                raise CppDiagnostic("cpp.invalid-main-linkage", "main cannot be deleted", name.coord)
+            finish_deleted(self, symbol, name.coord, redeclaration=symbol is not new_symbol)
+            return None
         if template_parameters:
             if deleted_template:
                 self._expect("=")
@@ -1530,6 +1928,13 @@ class CppParser:
                 return None
             if not definition:
                 self._expect(";")
+                if retained:
+                    from pcc.frontends.cpp.retained_templates import declare
+                    declare(self, symbol)
+                return None
+            if retained:
+                from pcc.frontends.cpp.retained_templates import retain
+                retain(self, symbol, parameter_symbols, declaration_scope)
                 return None
             if member_owner is None:
                 for param, dtype in params:
@@ -1539,7 +1944,10 @@ class CppParser:
                 from pcc.frontends.cpp.member_templates import (
                     bind_member_template_body, defer_member_template_body,
                 )
-                if member_definition is not None:
+                from pcc.frontends.cpp.retained_member_templates import owns, retain as retain_member
+                if member_definition is not None and owns(member_definition, template_parameters):
+                    retain_member(self, member_definition, symbol, parameter_symbols)
+                elif member_definition is not None:
                     defer_member_template_body(self, member_owner, symbol, result_type,
                                                parameter_scope, parameter_symbols)
                 else:
@@ -1562,6 +1970,12 @@ class CppParser:
                                  ("__pcc_cpp_unnamed_" + str(index) if definition else None),
                                  dtype, p.coord if p else name.coord)
                        for index, (p, dtype) in enumerate(params)]
+        if member_owner is None:
+            from pcc.frontends.cpp.empty_values import split_parameters
+            param_decls, objects = split_parameters(self, param_decls, parameter_symbols,
+                                                    [dtype for _, dtype in params])
+            if definition:
+                symbol.parameter_objects = objects
         if variadic:
             param_decls.append(c_ast.EllipsisParam(name.coord))
         this_symbol = None
@@ -1589,13 +2003,14 @@ class CppParser:
             if not definition:
                 self._expect(';')
                 return declaration
-            if named_scope and inline_specifiers and not symbol.internal_linkage:
+            if external_scope and inline_specifiers and not symbol.internal_linkage:
                 from pcc.backend.definition_linkage import supports_external_odr_function_definitions
                 if not supports_external_odr_function_definitions(self.types.target_triple):
                     raise CppDiagnostic('cpp.unsupported.inline-declarations',
-                                        'named namespace inline functions require external-ODR definition linkage', name.coord)
+                                        'external inline functions require external-ODR definition linkage', name.coord)
                 symbol.explicit_inline = True
                 symbol.definition_linkage = declaration.definition_linkage = 'external_odr'
+                self.inline_functions.add(symbol.c_name)
             return self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                             declaration, this_symbol, member_owner, name.coord)
         declaration = self._decl(symbol.c_name, result_type, name.coord)
@@ -1619,17 +2034,27 @@ class CppParser:
                 this_symbol, collect_body(self), name.coord,
             ))
             return declaration
-        if named_scope and inline_specifiers and not symbol.internal_linkage:
+        if external_scope and inline_specifiers and not symbol.internal_linkage:
             from pcc.backend.definition_linkage import supports_external_odr_function_definitions
             if not supports_external_odr_function_definitions(self.types.target_triple):
                 raise CppDiagnostic("cpp.unsupported.inline-declarations",
-                                    "named namespace inline functions require external-ODR definition linkage", name.coord)
+                                    "external inline functions require external-ODR definition linkage", name.coord)
             # The block-static owner consults the canonical symbol while binding
             # the body: do not turn one inline static local into one per TU.
             symbol.explicit_inline = True
             symbol.definition_linkage = declaration.definition_linkage = "external_odr"
+            self.inline_functions.add(symbol.c_name)
         return self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                         declaration, this_symbol, member_owner, name.coord)
+
+    def _class_value_parameter(self, dtype, name, signature_index, member_owner, variadic, retained,
+                               template_parameters):
+        """A by-value class in a free function that class_values does not own."""
+        from pcc.frontends.cpp.class_values import trivially_copied
+        from pcc.frontends.cpp.empty_values import left_out
+        if member_owner is not None or variadic or template_parameters and not retained:
+            return False
+        return retained and trivially_copied(dtype) or bool(signature_index) and left_out(self, dtype, name.coord)
 
     def _bind_function_body(self, symbol, result_type, parameter_scope, parameter_symbols,
                             declaration, this_symbol, member_owner, coord):
@@ -1660,8 +2085,14 @@ class CppParser:
         symbol.parameter_symbols = parameter_symbols
         from pcc.frontends.cpp.class_result_effects import ResultBodyEffects
         effect_proof = ResultBodyEffects(self, symbol) if result_plan is not None else None
+        from pcc.frontends.cpp.jumps import FunctionJumps
+        previous_jumps, self.function_jumps = self.function_jumps, FunctionJumps()
+        previous_constexpr_if, self.constexpr_if_depth = self.constexpr_if_depth, 0
         try:
             body = self._block(new_scope=False)
+            if symbol.parameter_objects:
+                body.block_items[:0] = symbol.parameter_objects
+            self.function_jumps.finish()
             if symbol.nonthrowing and symbol.name in ('operator delete', 'operator delete[]'):
                 from pcc.frontends.cpp.constructors import call_free_body
                 if not call_free_body(body):
@@ -1679,6 +2110,7 @@ class CppParser:
             self.direct_destruction_member_graph = previous_member_graph
             self.class_result_projection = previous_class_result
             self.class_result_constructed_returns = previous_constructed_returns
+            self.function_jumps, self.constexpr_if_depth = previous_jumps, previous_constexpr_if
             if effect_proof is not None:
                 effect_proof.restore(self)
             self.member_function, self.this_symbol = previous_member, previous_this
@@ -1707,6 +2139,7 @@ class CppParser:
             self.scope = Scope(parent)
         items = []
         self.lifetimes.enter()
+        enclosing_storage, self.temporary_storage = self.temporary_storage, []
         try:
             while not self._accept("}"):
                 if self._peek().kind == "EOF":
@@ -1717,7 +2150,9 @@ class CppParser:
                 elif item is not None:
                     items.append(item)
             items.extend(self.lifetimes.current_cleanup(start.coord))
+            items[:0] = self.temporary_storage
         finally:
+            self.temporary_storage = enclosing_storage
             self.lifetimes.leave()
             self.scope = parent
         if self.template_function is not None:
@@ -1748,23 +2183,31 @@ class CppParser:
         if token.value in ("using", "typedef"):
             self._alias()
             return None
+        if token.value == "static_assert":
+            from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
+            parse_static_assert(self)
+            return None
         if token.value == "switch":
             from pcc.frontends.cpp.switches import parse_switch
             return parse_switch(self)
         if token.value in ("case", "default"):
             from pcc.frontends.cpp.switches import parse_case
             return parse_case(self)
+        if token.value == "goto":
+            from pcc.frontends.cpp.jumps import parse_goto
+            return parse_goto(self)
+        if token.kind == "ID":
+            from pcc.frontends.cpp.jumps import label_ahead, parse_label
+            if label_ahead(self):
+                return parse_label(self)
+        if token.value == "if" and self.cursor.tokens[self.cursor.position + 1].value == "constexpr":
+            self.constexpr_if_depth += 1
+            try:
+                return self._if_statement()
+            finally:
+                self.constexpr_if_depth -= 1
         if token.value == "if":
-            self.cursor.take()
-            condition = self._condition()
-            consequent = self._substatement()
-            alternative = self._substatement() if self._accept("else") else None
-            if self.template_function is not None:
-                children = [condition, consequent]
-                if alternative is not None:
-                    children.append(alternative)
-                return Pattern("if", token.coord, children=children)
-            return c_ast.If(condition.node, consequent, alternative, token.coord)
+            return self._if_statement()
         if token.value == "for":
             return self._for_statement()
         if token.value == "do":
@@ -1794,163 +2237,259 @@ class CppParser:
             return self.lifetimes.jump(token.value, jump, token.coord)
         if self._accept("return"):
             projection = getattr(self, 'class_result_projection', None)
-            if projection is None:
-                expression = None if self._peek().value == ";" else self._expression()
+            if self._peek().value == "{" and projection is None:
+                from pcc.frontends.cpp.returned_lists import parse as parse_returned_list
+                expression = parse_returned_list(self, token.coord)
+            elif projection is None:
+                expression = None if self._peek().value == ";" else expression_sequence(self)
             else:
                 from pcc.frontends.cpp.class_result_frontend import parse_return_expression
                 expression = parse_return_expression(self)
             self._expect(";")
             return self._return_statement(expression, token.coord)
+        from pcc.frontends.cpp import block_functions
+        if not for_init and block_functions.ahead(self):
+            return block_functions.declare(self)
+        if placeholder_ahead(self):
+            return self._init_declarator_list(deduced_type(self), for_init)
+        deduced = class_template_ahead(self)
+        if deduced is not None:
+            return self._init_declarator_list(deduced_class_type(self, deduced), for_init)
         if self._is_declaration(allow_range=for_init):
             dtype = self._type()
-            name, dtype = self._declarator(dtype, allow_class_element=True)
-            if isinstance(dtype, ReferenceType):
-                from pcc.frontends.cpp.references import declare_local
-                return declare_local(self, name, dtype, for_init=for_init)
-            # An unknown outer bound is completed by an explicit braced list.
-            # Keep the declared symbol incomplete while its clauses are parsed;
-            # sizeof/self lookup must not acquire the eventual bound early.
-            deducing_array = (array_type(dtype) and dtype.bound is None
-                              and (self._peek().value == "{" or self._peek().value == "="
-                                   and self.cursor.tokens[self.cursor.position + 1].value == "{"))
-            self._check_object_type(dtype.element if deducing_array else dtype, name.coord)
-            # The point of declaration precedes the initializer.
-            symbol = self.scope.declare(Symbol(
-                name.value, "value", name.coord, dtype=dtype,
-                c_name=self._local_projection_name(name.value),
-            ))
-            init = None
-            initializer = None
-            direct_initializer = False
-            if array_type(dtype):
-                leaf = dtype
-                while array_type(leaf):
-                    leaf = leaf.element
-                if is_class_type(leaf) and self._peek().value in ("=", "{", "("):
-                    raise CppDiagnostic("cpp.unsupported.class-array-initialization",
-                                        "record arrays currently require trivial default initialization", name.coord)
-                equals = self._accept("=")
-                if self._peek().value == "{":
-                    initializer_list = parse_initializer_list(self)
-                    if deducing_array:
-                        dtype = deduce_list_bound(dtype, initializer_list, self.types)
-                        self._check_object_type(dtype, name.coord)
-                        symbol.dtype = dtype
-                    init = lower_array_initializer(dtype, initializer_list, self.types, self._convert)
-                elif equals is not None or self._peek().value == "(":
-                    if self._peek().kind == "STRING_LITERAL":
-                        raise CppDiagnostic("cpp.unsupported.string-array-initialization", "string encoding and terminator rules are not implemented", self._peek().coord)
-                    raise CppDiagnostic("cpp.invalid-array-initializer", "C++17 arrays require braced or string initialization", self._peek().coord)
-                elif const_array_elements(dtype):
-                    raise CppDiagnostic("cpp.const-initializer", "const array elements require initialization", name.coord)
-                self._expect(";")
-                symbol.initialization_complete = True
-                symbol.jump_entry = "uninitialized" if init is None else "initialized"
-                return self._decl(symbol.c_name, dtype, name.coord, init)
-            if is_class_type(dtype):
-                if self.template_function is not None:
-                    raise CppDiagnostic("cpp.unsupported.class-templates", "class objects in templates are not implemented", name.coord)
-                definition = unqualified(dtype).definition
-                aggregate_list = definition.aggregate and (
-                    self._peek().value == "{"
-                    or self._peek().value == "="
-                    and self.cursor.tokens[self.cursor.position + 1].value == "{"
-                )
-                if definition.constructors.overloads and not aggregate_list:
-                    from pcc.frontends.cpp.constructors import construct_local
-                    statements = construct_local(self, symbol)
-                    self.lifetimes.register(self, symbol)
-                    return statements
-                from pcc.frontends.cpp.default_member_initializers import has_initializers, initialize_local, unsupported
-                if has_initializers(unqualified(dtype).definition):
-                    if self._peek().value != ";":
-                        unsupported(self._peek().coord)
-                    statements = initialize_local(self, symbol)
-                    self.lifetimes.register(self, symbol)
-                    return statements
-                equals = self._accept("=")
-                aggregate_initialization = False
-                if self._peek().value == "{":
-                    initializer_list = parse_initializer_list(self)
-                    init = lower_aggregate_initializer(
-                        dtype, initializer_list, self.types, self._convert, scope=self.scope,
-                    )
-                    aggregate_initialization = unqualified(dtype).definition.aggregate
-                elif equals is not None or self._peek().value == "(":
-                    coord = equals.coord if equals is not None else self._peek().coord
-                    raise CppDiagnostic("cpp.unsupported.class-initialization", "class copy/direct initialization is not implemented", coord)
-                else:
-                    init = default_initialize(dtype, name.coord)
-                self._expect(";")
-                symbol.jump_entry = "class-default" if init is None else "initialized"
-                declaration = self._decl(symbol.c_name, dtype, name.coord, init)
-                self.lifetimes.register(self, symbol, init, aggregate_initialization=aggregate_initialization)
-                return declaration
-            if self._accept("="):
-                if is_enum_type(dtype) and self._peek().value == "{":
-                    raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
-                                        "enum copy-list initialization is not implemented", self._peek().coord)
-                expression = self._expression()
-                self._require_value(expression)
-                init = self._convert(expression, dtype, name.coord)
-                initializer = expression
-            elif self._accept("("):
-                if self._peek().value == ")" or self._is_type(self._peek()):
-                    self._unsupported(self._peek(), "block function declarations")
-                expression = self._expression()
-                self._require_value(expression)
-                init = self._convert(expression, dtype, name.coord, contextual=True)
-                initializer = expression
-                direct_initializer = True
-                self._expect(")")
-            elif is_enum_type(dtype) and self._peek().value == "{":
-                raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
-                                    "enum direct-list initialization requires context-sensitive rules", self._peek().coord)
-            # A dependent const local can become a class object. Its lifetime
-            # gap or scalar initialization error belongs to typed substitution.
-            if (isinstance(dtype, ConstType) and initializer is None
-                    and not (getattr(self, 'class_template_method', None) is not None
-                             and dependent(dtype))):
-                raise CppDiagnostic("cpp.const-initializer", "const objects require an initializer", name.coord)
-            if for_init and self._peek().value == ":":
-                raise CppDiagnostic("cpp.unsupported.range-for",
-                                    "range-for requires range binding and lifetime semantics", self._peek().coord)
-            if for_init and self._peek().value == ",":
-                raise CppDiagnostic("cpp.unsupported.for-declaration-list",
-                                    "multiple init-declarators are not implemented", self._peek().coord)
-            self._expect(";")
-            symbol.jump_entry = "uninitialized" if initializer is None else "initialized"
-            if self.template_function is not None:
-                return Pattern("decl", name.coord, (symbol, direct_initializer),
-                               [] if initializer is None else [initializer])
-            if (isinstance(dtype, ConstType) and (self.types.integral(dtype) or is_enum_type(dtype))
-                    and initializer is not None):
-                symbol.constant_fact = converted_fact(
-                    self._constant_fact(initializer), dtype, self.types, name.coord,
-                )
-            symbol.initialization_complete = True
-            return self._decl(symbol.c_name, dtype, name.coord, init)
-        expression = self._expression()
+            if not self.introduced_classes:
+                return self._init_declarator_list(dtype, for_init)
+            classes, self.introduced_classes = self.introduced_classes, []
+            if not for_init and self._accept(";"):
+                if unqualified(dtype).name == "<unnamed>":
+                    raise CppDiagnostic("cpp.unsupported.classes",
+                                        "an unnamed local class requires an object declarator", token.coord)
+                return classes
+            items = self._init_declarator_list(dtype, for_init)
+            return classes + (items if isinstance(items, list) else [items])
+        expression = expression_sequence(self)
         from pcc.frontends.cpp.class_result_calls import CallResultPlan
         if isinstance(expression.node, CallResultPlan):
             from pcc.frontends.cpp.class_result_lifetimes import discard_full_expression
             self._expect(";")
             return discard_full_expression(self, expression, token.coord)
-        self._require_value(expression, allow_void=True)
+        node = self._full_discarded_node(expression)
         self._expect(";")
-        return self._discarded_value_node(expression)
+        return node
+
+    def _full_discarded_node(self, expression):
+        """The statement of a discarded full-expression, which can be a class prvalue."""
+        from pcc.frontends.cpp.class_values import available
+        class_value = not expression.lvalue and available(self, expression.dtype)
+        self._require_value(expression, allow_void=True, allow_class=class_value or _class_glvalue(expression),
+                            object_address=class_value or _class_glvalue(expression))
+        return expression.node if class_value else self._discarded_value_node(expression)
+
+    def _if_statement(self):
+        token = self._expect("if")
+        constant = self._accept("constexpr") is not None
+        condition = self._constant_condition() if constant else self._condition()
+        if constant and self.retained_parameters is not None:
+            # [stmt.if]/2: instantiation leaves the discarded one out.
+            from pcc.frontends.cpp.retained_templates import skip_statement
+            taken = self._substatement() if condition.constant_fact.value else skip_statement(self)
+            if self._accept("else"):
+                if condition.constant_fact.value:
+                    skip_statement(self)
+                else:
+                    taken = self._substatement()
+            return taken if taken is not None else c_ast.EmptyStatement(token.coord)
+        consequent = self._substatement()
+        alternative = self._substatement() if self._accept("else") else None
+        if constant and self.template_function is None:
+            # Both substatements were checked. Outside a template the
+            # discarded one is well-formed code that is not executed.
+            taken = consequent if condition.constant_fact.value else alternative
+            return taken if taken is not None else c_ast.EmptyStatement(token.coord)
+        if self.template_function is not None:
+            children = [condition, consequent]
+            if alternative is not None:
+                children.append(alternative)
+            return Pattern("if-constexpr" if constant else "if", token.coord, children=children)
+        return c_ast.If(condition.node, consequent, alternative, token.coord)
+
+    def _init_declarator_list(self, base, for_init):
+        """Each init-declarator after a `,` is its own declaration ([dcl.decl]/3)."""
+        items = []
+        while True:
+            item = self._init_declarator(base, for_init)
+            items.extend(item if isinstance(item, list) else [item])
+            if self.cursor.tokens[self.cursor.position - 1].value == ";":
+                break
+            self._expect(",")
+        if len(items) == 1:
+            return items[0]
+        if self.template_function is not None:
+            return Pattern("declaration-list", items[0].coord, children=items)
+        return items
+
+    def _end_init_declarator(self):
+        """Consume the closing `;`, or leave a `,` for the next declarator."""
+        if self._peek().value != ",":
+            self._expect(";")
+
+    def _init_declarator(self, dtype, for_init):
+        name, dtype = self._declarator(dtype, allow_class_element=True)
+        if isinstance(dtype, ReferenceType):
+            from pcc.frontends.cpp.references import declare_local
+            return declare_local(self, name, dtype)
+        # An unknown outer bound is completed by an explicit braced list.
+        # Keep the declared symbol incomplete while its clauses are parsed;
+        # sizeof/self lookup must not acquire the eventual bound early.
+        deducing_array = (array_type(dtype) and dtype.bound is None
+                          and (self._peek().value == "{" or self._peek().value == "="
+                               and self.cursor.tokens[self.cursor.position + 1].value == "{"))
+        from pcc.frontends.cpp.arrays import string_initializer_ahead
+        string_initialized = array_type(dtype) and string_initializer_ahead(self)
+        self._check_object_type(dtype.element if deducing_array or string_initialized and dtype.bound is None
+                                else dtype, name.coord, initialized=self._peek().value in ("=", "{"))
+        # The point of declaration precedes the initializer.
+        symbol = self.scope.declare(Symbol(
+            name.value, "value", name.coord, dtype=dtype,
+            c_name=self._local_projection_name(name.value),
+        ))
+        init = None
+        initializer = None
+        direct_initializer = False
+        if array_type(dtype):
+            leaf = dtype
+            while array_type(leaf):
+                leaf = leaf.element
+            if is_class_type(leaf) and self._peek().value in ("=", "{", "("):
+                from pcc.frontends.cpp.classes import trivial_special_members
+                braced = self._peek().value == "{" or (
+                    self._peek().value == "=" and self.cursor.tokens[self.cursor.position + 1].value == "{")
+                if not braced or not trivial_special_members(leaf):
+                    raise CppDiagnostic("cpp.unsupported.class-array-initialization",
+                                        "record arrays require a braced list and trivial special members", name.coord)
+            equals = self._accept("=")
+            if string_initialized:
+                from pcc.frontends.cpp.arrays import string_initializer
+                direct = self._accept("(")
+                dtype, init = string_initializer(dtype, self._expression(), name.coord)
+                if direct is not None:
+                    self._expect(")")
+                self._check_object_type(dtype, name.coord)
+                symbol.dtype = dtype
+            elif self._peek().value == "{":
+                initializer_list = parse_initializer_list(self)
+                if deducing_array:
+                    dtype = deduce_list_bound(dtype, initializer_list, self.types)
+                    self._check_object_type(dtype, name.coord, initialized=True)
+                    symbol.dtype = dtype
+                init = lower_array_initializer(dtype, initializer_list, self.types, self._convert, self.scope)
+            elif equals is not None or self._peek().value == "(":
+                if self._peek().kind == "STRING_LITERAL":
+                    raise CppDiagnostic("cpp.unsupported.string-array-initialization", "string encoding and terminator rules are not implemented", self._peek().coord)
+                raise CppDiagnostic("cpp.invalid-array-initializer", "C++17 arrays require braced or string initialization", self._peek().coord)
+            elif const_array_elements(dtype):
+                raise CppDiagnostic("cpp.const-initializer", "const array elements require initialization", name.coord)
+            self._end_init_declarator()
+            symbol.initialization_complete = True
+            symbol.jump_entry = "uninitialized" if init is None else "initialized"
+            return self._decl(symbol.c_name, dtype, name.coord, init)
+        if is_class_type(dtype):
+            if self.template_function is not None:
+                raise CppDiagnostic("cpp.unsupported.class-templates", "class objects in templates are not implemented", name.coord)
+            definition = unqualified(dtype).definition
+            aggregate_list = definition.aggregate and (
+                self._peek().value == "{"
+                or self._peek().value == "="
+                and self.cursor.tokens[self.cursor.position + 1].value == "{"
+            )
+            if definition.constructors.overloads and not aggregate_list:
+                from pcc.frontends.cpp.constructors import construct_local
+                statements = construct_local(self, symbol)
+                self.lifetimes.register(self, symbol)
+                return statements
+            from pcc.frontends.cpp.default_member_initializers import has_initializers, initialize_local, unsupported
+            if has_initializers(unqualified(dtype).definition):
+                if self._peek().value != ";":
+                    unsupported(self._peek().coord)
+                statements = initialize_local(self, symbol)
+                self.lifetimes.register(self, symbol)
+                return statements
+            equals = self._accept("=")
+            aggregate_initialization = False
+            if self._peek().value == "{":
+                initializer_list = parse_initializer_list(self)
+                init = lower_aggregate_initializer(
+                    dtype, initializer_list, self.types, self._convert, scope=self.scope,
+                )
+                aggregate_initialization = unqualified(dtype).definition.aggregate
+            elif equals is not None or self._peek().value == "(":
+                from pcc.frontends.cpp.class_values import copy_initialize_local
+                init = copy_initialize_local(self, symbol, equals)
+            else:
+                from pcc.frontends.cpp import implicit_construction
+                if implicit_construction.needed(dtype):
+                    statements = implicit_construction.initialize_local(self, symbol)
+                    self.lifetimes.register(self, symbol)
+                    return statements
+                init = default_initialize(dtype, name.coord)
+            self._end_init_declarator()
+            symbol.jump_entry = "class-default" if init is None else "initialized"
+            declaration = self._decl(symbol.c_name, dtype, name.coord, init)
+            self.lifetimes.register(self, symbol, init, aggregate_initialization=aggregate_initialization)
+            return declaration
+        from pcc.frontends.cpp.function_pointers import select
+        if self._accept("="):
+            if is_enum_type(dtype) and self._peek().value == "{":
+                raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
+                                    "enum copy-list initialization is not implemented", self._peek().coord)
+            expression = select(self, self._expression(), dtype, name.coord)
+            self._require_value(expression)
+            init = self._convert(expression, dtype, name.coord)
+            initializer = expression
+        elif self._accept("("):
+            if self._peek().value == ")" or self._is_type(self._peek()):
+                self._unsupported(self._peek(), "block function declarations")
+            expression = select(self, self._expression(), dtype, name.coord)
+            self._require_value(expression)
+            init = self._convert(expression, dtype, name.coord, contextual=True)
+            initializer = expression
+            direct_initializer = True
+            self._expect(")")
+        elif is_enum_type(dtype) and self._peek().value == "{":
+            raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
+                                "enum direct-list initialization requires context-sensitive rules", self._peek().coord)
+        # A dependent const local can become a class object. Its lifetime
+        # gap or scalar initialization error belongs to typed substitution.
+        if (isinstance(dtype, ConstType) and initializer is None
+                and not (getattr(self, 'class_template_method', None) is not None
+                         and dependent(dtype))):
+            raise CppDiagnostic("cpp.const-initializer", "const objects require an initializer", name.coord)
+        if for_init and self._peek().value == ":":
+            raise CppDiagnostic("cpp.unsupported.range-for",
+                                "range-for requires range binding and lifetime semantics", self._peek().coord)
+        self._end_init_declarator()
+        symbol.jump_entry = "uninitialized" if initializer is None else "initialized"
+        if self.template_function is not None:
+            return Pattern("decl", name.coord, (symbol, direct_initializer),
+                           [] if initializer is None else [initializer])
+        if (isinstance(dtype, ConstType) and (self.types.integral(dtype) or is_enum_type(dtype))
+                and initializer is not None):
+            symbol.constant_fact = converted_fact(
+                self._constant_fact(initializer), dtype, self.types, name.coord,
+            )
+        symbol.initialization_complete = True
+        return self._decl(symbol.c_name, dtype, name.coord, init)
 
     def _discarded_expression_sequence(self):
-        expressions = [self._expression()]
-        self._require_value(expressions[0], allow_void=True)
-        while self._accept(","):
+        expressions, nodes = [], []
+        while not expressions or self._accept(","):
             expression = self._expression()
-            self._require_value(expression, allow_void=True)
+            nodes.append(self._full_discarded_node(expression))
             expressions.append(expression)
         coord = expressions[0].node.coord
         if self.template_function is not None:
             return Pattern("discarded-sequence", coord, children=expressions)
-        return c_ast.ExprList([self._discarded_value_node(expression) for expression in expressions], coord)
+        return c_ast.ExprList(nodes, coord)
 
     def _for_statement(self):
         start = self._expect("for")
@@ -1962,7 +2501,7 @@ class CppParser:
             init = None
             if self._accept(";"):
                 pass
-            elif self._is_declaration(allow_range=True):
+            elif placeholder_ahead(self) or self._is_declaration(allow_range=True):
                 init = self._statement(for_init=True)
             elif self._peek().value == "typedef":
                 self._alias()
@@ -1974,7 +2513,7 @@ class CppParser:
                 if self._is_declaration():
                     raise CppDiagnostic("cpp.unsupported.condition-declaration",
                                         "for condition declarations require per-iteration lifetime", self._peek().coord)
-                condition = self._expression()
+                condition = expression_sequence(self)
                 coord = condition.node.coord
                 condition = Expression(self._convert(condition, "bool", coord, contextual=True), "bool")
                 self._expect(";")
@@ -1995,10 +2534,10 @@ class CppParser:
             self.scope = parent
         if self.template_function is not None:
             return Pattern("for", start.coord, children=[init, condition, step, body])
-        # C's For owner scopes only its body, not its init-declaration. A real
-        # compound gives the header its own lowering scope without changing C.
-        before = init if isinstance(init, list) else []
-        loop_init = None if isinstance(init, list) else init
+        # A declaration in C's init clause ends with the loop. The compound
+        # keeps it in scope for the destructor calls that follow.
+        before = init if isinstance(init, list) else [init] if cleanup else []
+        loop_init = None if before or isinstance(init, list) else init
         return c_ast.Compound(before + [c_ast.For(loop_init, None if condition is None else condition.node,
                                                   step, body, start.coord)] + cleanup, start.coord)
 
@@ -2029,12 +2568,33 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported.condition-declaration",
                                 "condition declarations and init-statements are not implemented",
                                 self._peek().coord)
-        expression = self._expression()
+        expression = expression_sequence(self)
         self._expect(")")
         coord = expression.node.coord
         return Expression(self._convert(expression, "bool", coord, contextual=True), "bool",
                           constant_fact=converted_fact(self._constant_fact(expression),
                                                        "bool", self.types, coord))
+
+    def _constant_condition(self):
+        """The contextually converted constant of `if constexpr` ([stmt.if]/2)."""
+        self._expect("(")
+        expression = self._expression()
+        self._expect(")")
+        if self.template_function is not None and value_dependent(expression):
+            return expression
+        return self._constant_condition_value(expression)
+
+    def _constant_condition_value(self, expression):
+        coord = expression.node.coord
+        self._require_value(expression)
+        fact = self._constant_fact(expression)
+        if fact is None or fact.status != KNOWN or not self.types.integral_operand(expression.dtype):
+            raise CppDiagnostic("cpp.unsupported.if-constexpr",
+                                "this condition has no modeled constant value", coord)
+        if fact.value not in (0, 1):
+            raise CppDiagnostic("cpp.narrowing-conversion",
+                                "if constexpr requires a non-narrowing constant conversion to bool", coord)
+        return Expression(expression.node, "bool", constant_fact=known("bool", fact.value, coord))
 
     def _constant_fact(self, expression):
         if expression.constant_fact is not None:
@@ -2046,8 +2606,15 @@ class CppParser:
     def _symbol_constant_fact(self, symbol, coord):
         # Snapshot the already-resolved declaration now. In particular, a read
         # during its own initializer must not acquire a proof retroactively.
-        if (self.template_function is not None
-                or not (self.types.integral(symbol.dtype) or is_enum_type(symbol.dtype))):
+        if self.template_function is not None:
+            return unmodeled(unqualified(symbol.dtype), "dependent object", coord)
+        if not (self.types.integral(symbol.dtype) or is_enum_type(symbol.dtype)):
+            # [expr.const]/2.7: only an object defined with constexpr can be read.
+            if getattr(symbol, "constexpr_object", False) and symbol.constant_fact is not None:
+                return symbol.constant_fact
+            if (symbol.kind == "value" and not getattr(symbol, "constexpr_object", False)
+                    and (pointer_type(symbol.dtype) or self.types.arithmetic_operand(symbol.dtype))):
+                return not_constant(unqualified(symbol.dtype), "read of an object that is not constexpr", coord)
             return unmodeled(unqualified(symbol.dtype), "dependent or non-integral object", coord)
         if not isinstance(symbol.dtype, ConstType):
             return not_constant(unqualified(symbol.dtype), "read of a non-const integral object", coord)
@@ -2082,18 +2649,20 @@ class CppParser:
             return c_ast.Compound([statement] + cleanup, coord)
         return statement
 
-    def _check_object_type(self, dtype, coord):
-        if contains_function(dtype):
-            raise CppDiagnostic("cpp.unsupported.function-pointers", "callback object/function-alias declaration semantics are not implemented", coord)
+    def _check_object_type(self, dtype, coord, initialized=False):
+        from pcc.frontends.cpp.function_pointers import require_object
+        from pcc.frontends.cpp.virtual_functions import require_concrete
+        require_object(self, dtype, coord)
         element = dtype
         while array_type(element):
             element = element.element
         if array_type(dtype) and is_class_type(element):
             from pcc.frontends.cpp.arrays import require_trivial_record_array
-            require_trivial_record_array(dtype, coord)
+            require_complete(element, coord)
+            require_concrete(element, coord)
+            require_trivial_record_array(dtype, coord, initialized)
         require_complete_array(dtype, coord)
         require_complete(dtype, coord)
-        from pcc.frontends.cpp.virtual_functions import require_concrete
         require_concrete(element, coord)
         if is_enum_type(dtype) and not unqualified(dtype).complete:
             raise CppDiagnostic("cpp.incomplete-enum", "an object requires a complete enum type", coord)
@@ -2119,8 +2688,13 @@ class CppParser:
                 raise CppDiagnostic("cpp.return-value-required",
                                     "non-void function requires a return expression", coord)
         else:
-            self._require_value(expression, allow_void=True, allow_class=class_reference_result,
-                                object_address=class_reference_result)
+            from pcc.frontends.cpp.class_values import available
+            if contains_function(result_type):
+                from pcc.frontends.cpp.function_pointers import select
+                expression = select(self, expression, result_type, coord)
+            class_result = class_reference_result or available(self, result_type)
+            self._require_value(expression, allow_void=True, allow_class=class_result,
+                                object_address=class_result)
             if not dependent(result_type) and not dependent(expression.dtype):
                 if result_type == "void" and unqualified(expression.dtype) != "void":
                     raise CppDiagnostic("cpp.return-value-in-void",
@@ -2152,7 +2726,8 @@ class CppParser:
         if not object_address:
             self._check_extended_value_type(expression.dtype, expression.node)
         if contains_function(expression.dtype):
-            raise CppDiagnostic("cpp.unsupported.function-pointers", "callback value/call semantics are not implemented", expression.node.coord)
+            from pcc.frontends.cpp.function_pointers import require_value
+            require_value(self, expression.dtype, expression.node.coord)
         if is_class_type(expression.dtype) and not allow_class:
             raise CppDiagnostic("cpp.unsupported.class-values",
                                 "class value/materialization semantics are not implemented", expression.node.coord)
@@ -2165,7 +2740,7 @@ class CppParser:
         lhs = self._binary(1, template_argument=template_argument)
         question = self._accept('?')
         if question:
-            from pcc.frontends.cpp.conditional_expressions import conditional_expression, expression_sequence
+            from pcc.frontends.cpp.conditional_expressions import conditional_expression
             consequent = expression_sequence(self, template_argument=template_argument)
             self._expect(':')
             alternative = self._expression(template_argument=template_argument)
@@ -2177,6 +2752,9 @@ class CppParser:
             return self._compound_assignment_expression(assignment.value[:-1], lhs, rhs, assignment.coord)
         assignment = self._accept("=")
         if assignment:
+            if self._peek().value == "{":
+                from pcc.frontends.cpp.class_values import assign_list
+                return assign_list(self, lhs, assignment.coord)
             rhs = self._expression(template_argument=template_argument)
             return self._assignment_expression(lhs, rhs, assignment.coord)
         return lhs
@@ -2186,7 +2764,11 @@ class CppParser:
         if array_type(lhs.dtype):
             raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
-            raise CppDiagnostic("cpp.unsupported.class-assignment", "class compound assignment requires operator lookup", coord)
+            from pcc.frontends.cpp.operators import call
+            called = call(self, operator + "=", (lhs, rhs), coord)
+            if called is None:
+                raise CppDiagnostic("cpp.unsupported.class-assignment", "class compound assignment requires operator lookup", coord)
+            return called
         if lhs.assignment_result:
             raise CppDiagnostic("cpp.unsupported.syntax", "simple-assignment result lvalue lowering", coord)
         if not lhs.lvalue:
@@ -2240,7 +2822,11 @@ class CppParser:
         if array_type(lhs.dtype):
             raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
-            raise CppDiagnostic("cpp.unsupported.class-assignment", "class copy/move assignment is not implemented", coord)
+            from pcc.frontends.cpp.class_values import assign
+            assigned = assign(self, lhs, rhs, coord)
+            if assigned is None:
+                raise CppDiagnostic("cpp.unsupported.class-assignment", "class copy/move assignment is not implemented", coord)
+            return assigned
         if lhs.assignment_result:
             raise CppDiagnostic("cpp.unsupported.syntax", "assignment-result lvalue lowering", coord)
         if not lhs.lvalue:
@@ -2272,6 +2858,9 @@ class CppParser:
 
     def _binary(self, minimum, template_argument=False):
         lhs = self._unary()
+        from pcc.frontends.cpp.member_pointers import bind, operator_ahead
+        while operator_ahead(self):
+            lhs = bind(self, lhs, self._peek().coord)
         while _BINARY_PRECEDENCE.get(self._peek().value, 0) >= minimum:
             # [temp.names]: an unparenthesized > closes a template argument;
             # parentheses/call arguments enter their own expression grammar.
@@ -2330,8 +2919,9 @@ class CppParser:
         # array pointees erased by a generic C formal/result projection.
         value = c_ast.BinaryOp(operator, c_ast.ID(left_name, coord), c_ast.ID(right_name, coord), coord)
         node = c_ast.StmtExpr(c_ast.Compound(declarations + [value], coord), coord)
-        return Expression(node, dtype, constant_fact=unmodeled(
-            dtype, "pointer offset constant-expression proof is not implemented", coord))
+        return Expression(node, dtype, constant_fact=operands_fact(
+            dtype, (lhs.constant_fact, rhs.constant_fact),
+            "pointer offset constant-expression proof is not implemented", coord))
 
     def _pointer_difference_expression(self, lhs, rhs, coord):
         """[expr.add] signed element distance, with target ptrdiff_t identity."""
@@ -2363,17 +2953,25 @@ class CppParser:
         value = c_ast.BinaryOp("-", c_ast.ID(left_name, coord),
                               c_ast.ID(right_name, coord), coord)
         node = c_ast.StmtExpr(c_ast.Compound(declarations + [value], coord), coord)
-        return Expression(node, dtype, constant_fact=unmodeled(
-            dtype, "pointer difference constant-expression proof is not implemented", coord))
+        return Expression(node, dtype, constant_fact=operands_fact(
+            dtype, (lhs.constant_fact, rhs.constant_fact),
+            "pointer difference constant-expression proof is not implemented", coord))
 
     def _binary_expression(self, operator, lhs, rhs, coord):
         reject_pending('binary operator', coord, lhs, rhs)
         lhs, rhs = self._decay_array(lhs), self._decay_array(rhs)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
-            raise CppDiagnostic("cpp.unsupported.class-operators", "class operator lookup/conversion is not implemented", coord)
+            from pcc.frontends.cpp.operators import call
+            called = call(self, operator, (lhs, rhs), coord)
+            if called is None:
+                raise CppDiagnostic("cpp.unsupported.class-operators", "class operator lookup/conversion is not implemented", coord)
+            return called
         self._require_value(lhs)
         self._require_value(rhs)
         left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
+        if member_pointer_type(left) or member_pointer_type(right):
+            from pcc.frontends.cpp.member_pointers import reject_operator
+            reject_operator(operator, lhs, rhs, coord)
         if any(is_enum_type(t) and t.scoped for t in (left, right)):
             if self.template_function is not None:
                 raise CppDiagnostic("cpp.unsupported.enum-templates",
@@ -2475,8 +3073,9 @@ class CppParser:
             self.cursor.take()
             if not self._is_type(self._peek()):
                 return False
+            from pcc.frontends.cpp.cstyle_casts import pointer_type_id
             try:
-                self._abstract_pointer_type(self._type())
+                pointer_type_id(self, self._type())
             except CppDiagnostic:
                 return False
             # A type-id must finish here: (int(42)) is instead a parenthesized
@@ -2491,6 +3090,11 @@ class CppParser:
         if dependent(target) or dependent(source):
             raise CppDiagnostic("cpp.unsupported." + feature,
                                 "dependent explicit casts require additional template conversion semantics", coord)
+        if is_class_type(source) and target != "void":
+            from pcc.frontends.cpp.conversion_functions import convert as convert_class
+            converted = convert_class(self, expression, target, coord)
+            if converted is not None:
+                return converted
         if is_class_type(target) or is_class_type(source):
             raise CppDiagnostic("cpp.unsupported.class-conversions",
                                 "explicit class conversions require constructor/conversion lookup", coord)
@@ -2499,45 +3103,16 @@ class CppParser:
         if style == "static_cast" and pointer_type(target):
             from pcc.frontends.cpp.static_casts import convert_void_pointer
             return convert_void_pointer(self, target, expression, coord)
-        # [expr.cast], [conv.ptr]: this is only the standard object-pointer
-        # conversion. Do not admit the other C-style reinterpret/const/static
-        # combinations or route named static_cast through this owner.
-        if (style == "C-style" and pointer_type(target)
-                and unqualified(target.pointee) == "void"
-                and pointer_type(source)
-                and unqualified(source.pointee) != "void"
-                and not contains_function(source)
-                and not isinstance(source.pointee, ReferenceType)
-                and (not const_qualified(source.pointee)
-                     or const_qualified(target.pointee))
-                and not self.parsing_template
-                and self.template_function is None
+        if (style == "C-style" and not self.parsing_template and self.template_function is None
                 and not self.instantiating_template):
-            node = self._convert(expression, target, coord)
-            return Expression(node, target, constant_fact=not_constant(
-                target, "pointer conversion is not a supported constant expression", coord))
-        # [expr.cast] considers reinterpret_cast after const/static cast
-        # forms. For two distinct arithmetic object pointees there is no
-        # base adjustment or other earlier object conversion. Admit that
-        # single-level, cv-preserving representation lane only; void
-        # recovery, const removal and class/nested-pointer combinations
-        # retain their previous capability diagnostics.
-        if (style == "C-style" and pointer_type(target) and pointer_type(source)
-                and unqualified(target.pointee) != unqualified(source.pointee)
-                and self.types.arithmetic_operand(unqualified(target.pointee))
-                and self.types.arithmetic_operand(unqualified(source.pointee))
-                and not is_enum_type(unqualified(target.pointee))
-                and not is_enum_type(unqualified(source.pointee))
-                and (not const_qualified(source.pointee)
-                     or const_qualified(target.pointee))
-                and not self.parsing_template and self.template_function is None
-                and not self.instantiating_template):
-            from pcc.frontends.cpp.reinterpret_casts import convert
-            return convert(self, target, expression, coord)
+            from pcc.frontends.cpp.cstyle_casts import convert as convert_pointer
+            converted = convert_pointer(self, target, expression, coord)
+            if converted is not None:
+                return converted
         same_enum = is_enum_type(target) and source is target
         if is_enum_type(target) and not same_enum:
-            raise CppDiagnostic("cpp.unsupported.enum-casts",
-                                "integer/distinct-enum destination casts require range semantics", coord)
+            from pcc.frontends.cpp.enums import convert as convert_enum
+            return convert_enum(self, target, expression, coord)
         if target != "void" and not (same_enum or
                 self.types.arithmetic_operand(target)
                 and (self.types.arithmetic_operand(source) or is_enum_type(source))):
@@ -2647,10 +3222,18 @@ class CppParser:
             return parse_delete(self)
         if token.value == "sizeof":
             self.cursor.take()
+            if self._peek().value == "...":
+                from pcc.frontends.cpp.variadic_templates import sizeof_pack
+                return sizeof_pack(self)
             return self._sizeof_expression(token)
-        if self._c_style_cast_ahead():
+        if token.value == "alignof":
+            from pcc.frontends.cpp.size_queries import alignment
             self.cursor.take()
-            dtype = self._abstract_pointer_type(self._type())
+            return alignment(self, token)
+        if self._c_style_cast_ahead():
+            from pcc.frontends.cpp.cstyle_casts import pointer_type_id
+            self.cursor.take()
+            dtype = pointer_type_id(self, self._type())
             self._expect(")")
             return self._explicit_arithmetic_cast(dtype, self._unary(), token.coord, "C-style")
         if token.value in ("++", "--"):
@@ -2658,11 +3241,37 @@ class CppParser:
             return self._increment_expression(token.value, self._unary(), token.coord)
         if token.value in ("+", "-", "~", "!", "&", "*"):
             self.cursor.take()
+            if token.value == "&":
+                from pcc.frontends.cpp.member_pointers import parse_address
+                member = parse_address(self, token.coord)
+                if member is not None:
+                    return member
             expression = self._unary(address_operand=token.value == "&")
             return self._unary_expression(token.value, expression, token.coord)
         expression = self._primary(address_operand=address_operand)
-        while self._peek().value in (".", "->", "++", "--", "["):
+        from pcc.frontends.cpp.function_pointers import callable_value
+        from pcc.frontends.cpp.member_pointers import callable_member, operator_ahead
+        while (self._peek().value in (".", "->", "++", "--", "[") and not operator_ahead(self)
+               or self._peek().value == "(" and (callable_value(expression.dtype)
+                                                 or is_class_type(expression.dtype)
+                                                 or callable_member(expression))):
             operator = self.cursor.take()
+            if operator.value == "(":
+                if callable_member(expression):
+                    from pcc.frontends.cpp.member_pointers import call as call_member_pointer
+                    expression = call_member_pointer(self, expression, operator.coord)
+                    continue
+                if is_class_type(expression.dtype):
+                    from pcc.frontends.cpp.operators import call as call_operator
+                    called = call_operator(self, "()", (expression, *self._call_arguments()), operator.coord)
+                    if called is None:
+                        raise CppDiagnostic("cpp.unsupported.class-operators",
+                                            "this class has no operator() that can be called here", operator.coord)
+                    expression = called
+                    continue
+                from pcc.frontends.cpp.function_pointers import call
+                expression = call(self, expression, operator.coord)
+                continue
             if operator.value == "[":
                 index = self._expression()
                 self._expect("]")
@@ -2679,8 +3288,7 @@ class CppParser:
             member = declaration_name(self)
             if member.kind == 'OPERATOR_FUNCTION_ID':
                 from pcc.frontends.cpp.references import ordinary_class_result_context
-                if (member.value not in ('operator[]', 'operator=')
-                        or member.value == 'operator=' and not ordinary_class_result_context(self)):
+                if member.value != 'operator[]' and not ordinary_class_result_context(self):
                     raise CppDiagnostic('cpp.unsupported.class-operators',
                                         'explicit calls of other or template member operators require their semantic owner', member.coord)
                 # Explicit operator= syntax is an ordinary member call. Its
@@ -2715,6 +3323,10 @@ class CppParser:
             group = owner.definition.scope.names.get('operator[]')
             if group is None or group.kind != 'function':
                 raise CppDiagnostic("cpp.no-viable-overload", "class has no operator[]", coord)
+            from pcc.frontends.cpp.class_values import available, through_temporary
+            if not left.lvalue and available(self, owner):
+                return through_temporary(self, left, coord,
+                                         lambda held: self._subscript_expression(held, right, coord))
             receiver = self._unary_expression('&', left, coord)
             from pcc.frontends.cpp.members import call_member
             return call_member(self, group, receiver, [right], coord)
@@ -2759,7 +3371,7 @@ class CppParser:
                      if null_glvalue or class_glvalue else None)
         return Expression(c_ast.UnaryOp("*", body, coord), dtype, True,
                           discarded_known=null_glvalue or class_glvalue, discarded_node=discarded,
-                          constant_fact=unmodeled(unqualified(dtype), "array element constant proof is not implemented", coord))
+                          constant_fact=glvalue_fact(dtype, self.types, coord))
 
     def _increment_expression(self, operator, expression, coord, postfix=False):
         reject_pending('increment', coord, expression)
@@ -2768,7 +3380,13 @@ class CppParser:
         if array_type(dtype):
             raise CppDiagnostic("cpp.invalid-operands", "an array is not a modifiable scalar lvalue", coord)
         if is_class_type(dtype):
-            raise CppDiagnostic("cpp.unsupported.class-operators", "class increment/decrement requires overload lookup", coord)
+            from pcc.frontends.cpp.operators import call
+            # [over.inc]/1: the postfix form has the argument zero.
+            zero = (self._literal("int", "0", "int", coord, 0),) if postfix else ()
+            called = call(self, operator, (expression, *zero), coord)
+            if called is None:
+                raise CppDiagnostic("cpp.unsupported.class-operators", "class increment/decrement requires overload lookup", coord)
+            return called
         if expression.assignment_result:
             raise CppDiagnostic("cpp.unsupported.syntax", "assignment-result lvalue lowering", coord)
         if not expression.lvalue:
@@ -2776,7 +3394,8 @@ class CppParser:
         if isinstance(expression.dtype, ConstType):
             raise CppDiagnostic("cpp.const-assignment", "increment/decrement requires a modifiable lvalue", coord)
         if not dependent(dtype):
-            if dtype == "bool" or is_enum_type(dtype) or dtype in ("void", "nullptr"):
+            if (dtype == "bool" or is_enum_type(dtype) or dtype in ("void", "nullptr") or member_pointer_type(dtype)
+                    or pointer_type(dtype) and function_type(dtype.pointee)):
                 raise CppDiagnostic("cpp.invalid-operands", "increment/decrement requires non-bool arithmetic or object pointer", coord)
             if isinstance(dtype, PointerType):
                 if unqualified(dtype.pointee) == "void":
@@ -2816,8 +3435,16 @@ class CppParser:
         if operator == "&" and expression.qualified_member is not None:
             raise CppDiagnostic("cpp.unsupported.member-pointers",
                                 "qualified member address requires a pointer-to-member type and representation", coord)
+        from pcc.frontends.cpp.function_pointers import overloaded
+        if operator == "&" and overloaded(expression) and self.template_function is None:
+            return expression  # [over.over]/1: the target still selects the function
         if operator != "&":
             expression = self._decay_array(expression)
+            if is_class_type(expression.dtype):
+                from pcc.frontends.cpp.operators import call
+                called = call(self, operator, (expression,), coord)
+                if called is not None:
+                    return called
         self._require_value(expression, allow_class=operator == "&", object_address=operator == "&")
         if operator in ("&", "*"):
             if (self.parsing_template and getattr(self, 'class_template_method', None) is None
@@ -2852,7 +3479,9 @@ class CppParser:
                               discarded_known=class_glvalue,
                               discarded_node=expression.node if class_glvalue else None,
                               discarded_fact=self._constant_fact(expression) if class_glvalue else None,
-                              static_address=(expression.symbol if operator == "&"
+                              constant_fact=glvalue_fact(dtype, self.types, coord) if operator == "*" else None,
+                              static_address=(expression.static_address if operator == "&" and function_type(
+                                                  expression.dtype) else expression.symbol if operator == "&"
                                               and (getattr(expression.symbol, "namespace_object", False)
                                                    or getattr(expression.symbol, "static_data_member", False))
                                               else None))
@@ -2887,6 +3516,7 @@ class CppParser:
     def _literal(self, kind, value, dtype, coord, integer_value=None):
         null_pointer = dtype == "nullptr" or kind == "int" and value.rstrip("uUlL") == "0"
         fact = (known(dtype, integer_value, coord) if integer_value is not None
+                else floating(dtype, floating_constants.literal(value, dtype, self.types), coord) if kind == "float"
                 else unmodeled(dtype, "non-integral literal constant semantics", coord))
         if self.template_function is not None:
             return Expression(Pattern("literal", coord, (kind, value, dtype, integer_value)), dtype,
@@ -2898,28 +3528,43 @@ class CppParser:
     def _check_call_value_abi(self, selected, coord):
         from pcc.frontends.cpp.references import check_result, ordinary_class_result_context
         check_result(selected.dtype, coord, allow_class=ordinary_class_result_context(self))
-        # Only an independently projected, ordinary result admits a destination
-        # plan. By-value parameters and every unclassified return keep the gate.
+        # An independently projected, ordinary result admits a destination
+        # plan. Trivially copied classes are C aggregates in either direction.
+        from pcc.frontends.cpp.class_values import available
         result_plan = getattr(selected, 'class_result_abi', None)
         owned = result_plan is not None and ordinary_class_result_context(self)
         for dtype in (() if owned else (selected.dtype,)) + selected.parameters:
             if is_class_type(dtype):
+                from pcc.frontends.cpp.empty_values import left_out
+                if available(self, dtype) or dtype is not selected.dtype and left_out(self, dtype, coord):
+                    continue
                 raise CppDiagnostic("cpp.unsupported.class-value-abi", "record declaration projection does not implement copy/materialization at a call", coord)
             self._check_extended_value_type(dtype, selected)
 
-    def _call_expression(self, group, arguments, coord, explicit_arguments=None, unqualified_lookup=False):
+    def _call_expression(self, group, arguments, coord, explicit_arguments=None, unqualified_lookup=False,
+                         callee=None):
+        """`callee` declares the pointer that the single candidate names."""
         reject_pending('function argument', coord, *arguments)
         if (self.template_function is not None or self.instantiating_template) and any(
                 isinstance(t, ReferenceType) for candidate in group.overloads for t in candidate.parameters):
-            if not (len(group.overloads) == 1
-                    and getattr(group.overloads[0], "scalar_reference_template", False)):
+            single = group.overloads[0] if len(group.overloads) == 1 else None
+            if single is None or not (single.scalar_reference_template or single.bind_signature_type and all(
+                    isinstance(t.referent, TypeParameter) for t in single.parameters if isinstance(t, ReferenceType))):
                 raise CppDiagnostic("cpp.unsupported.references", "reference calls in template replay require value-category deduction", coord)
+        templates = [candidate for candidate in group.overloads if candidate.template_parameters]
+        retained_only = (bool(templates) and self.template_function is None and not self.instantiating_template
+                         and all(candidate.bind_signature_type for candidate in templates))
         if any(contains_array(arg.dtype) for arg in arguments):
             # A class template member calling a non-template function decays
             # array arguments ([conv.array]); no deduction is involved.
             member_context = (getattr(self, 'class_template_method', None) is not None
                               or getattr(self, 'class_template_instance', None) is not None)
-            if (any(candidate.template_parameters for candidate in group.overloads)
+            # [temp.deduct.call]/2: only a reference parameter sees the array.
+            decays = retained_only and not any(
+                contains_array(argument.dtype) and index < len(candidate.parameters)
+                and isinstance(candidate.parameters[index], ReferenceType)
+                for candidate in group.overloads for index, argument in enumerate(arguments))
+            if (templates and not decays
                     or (self.template_function is not None or self.instantiating_template) and not member_context):
                 raise CppDiagnostic("cpp.unsupported.array-templates", "array-related template deduction is not implemented", coord)
         arguments = [self._decay_array(argument) for argument in arguments]
@@ -2929,18 +3574,17 @@ class CppParser:
             enum_arguments.append(unqualified(dtype.pointee) if isinstance(dtype, PointerType) else dtype)
         if any(is_enum_type(dtype) for dtype in enum_arguments):
             if (self.template_function is not None or self.instantiating_template
-                    or any(candidate.template_parameters for candidate in group.overloads)):
+                    or templates and not retained_only):
                 raise CppDiagnostic("cpp.unsupported.enum-templates",
                                     "enum-related template deduction is not implemented", coord)
         if any(is_class_type(arg.dtype) for arg in arguments):
             from pcc.frontends.cpp.references import ordinary_class_result_context
-            if (not ordinary_class_result_context(self)
-                    or any(candidate.template_parameters for candidate in group.overloads)):
+            if not ordinary_class_result_context(self) or templates and not retained_only:
                 raise CppDiagnostic("cpp.unsupported.class-value-abi", "class argument template deduction/replay is not implemented", coord)
         if any(pointer_type(arg.dtype) and is_class_type(unqualified(arg.dtype).pointee) for arg in arguments):
             # Class-pointer ADL has already run at the unqualified call site;
             # dependent template association/deduction remains a separate gate.
-            if any(candidate.template_parameters for candidate in group.overloads):
+            if templates and not retained_only:
                 raise CppDiagnostic("cpp.unsupported.class-templates", "class-related template deduction/ADL is not implemented", coord)
         argument_types = [arg.dtype for arg in arguments]
         null_constants = [arg.null_pointer for arg in arguments]
@@ -2982,10 +3626,17 @@ class CppParser:
         selected = resolve_overload(group, argument_types, self.types, coord, null_constants,
                                     [arg.lvalue or arg.assignment_result for arg in arguments], explicit_arguments)
         self._check_call_value_abi(selected, coord)
-        if selected.nonthrowing or selected.noreturn:
-            raise CppDiagnostic("cpp.unsupported.exceptions", "invoking declared noexcept/noreturn contracts requires runtime contract support", coord)
-        if any(contains_function(t) for t in (selected.dtype,) + selected.parameters):
-            raise CppDiagnostic("cpp.unsupported.function-pointers", "callback invocation semantics are not implemented", coord)
+        retained = getattr(selected.template_origin, "bind_signature_type", None) is not None
+        if retained:
+            from pcc.frontends.cpp.retained_templates import require_specialization
+            require_specialization(self, selected, coord)
+            if selected.nonthrowing:
+                self.nonthrowing_definitions.add(selected.c_name)
+        # [except.spec]/11 and [dcl.attr.noreturn] oblige the function that is
+        # called, whose definition here would be diagnosed, not its caller.
+        if (self.instantiating_template or selected.template_origin is not None and not retained) and any(
+                contains_function(t) for t in (selected.dtype,) + selected.parameters):
+            raise CppDiagnostic("cpp.unsupported.function-pointers", "callback invocation in templates is not implemented", coord)
         if selected.template_origin is not None and getattr(self, "default_argument_binding", None) is not None:
             raise CppDiagnostic("cpp.unsupported.default-argument-context",
                                 "template calls in default arguments require instantiation-context support", coord)
@@ -2997,7 +3648,10 @@ class CppParser:
             selected = entry.value
         from pcc.frontends.cpp.default_arguments import expand
         arguments = expand(self, selected, arguments, coord)
-        from pcc.frontends.cpp.references import convert_call_arguments
+        from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
+        bound = []
+        if getattr(selected, 'class_result_abi', None) is None:
+            bound, arguments = materialize_arguments(self, arguments, selected.parameters, coord)
         converted = convert_call_arguments(self, arguments, selected.parameters, coord)
         if selected.variadic:
             from pcc.frontends.cpp.varargs import convert_ellipsis_arguments
@@ -3020,14 +3674,20 @@ class CppParser:
                 and selected.template_origin is None
                 and getattr(selected, "closed_destructor_leaf_helper", False)):
             observer[1][call] = selected
-        return call_result(call, selected.dtype, coord, allow_class=ordinary_class_result_context(self))
+        from pcc.frontends.cpp.references import check_bound_temporaries
+        check_bound_temporaries(bound, selected.dtype, coord)
+        if callee is not None:
+            bound = [*callee, *bound]
+        if bound:
+            call = c_ast.StmtExpr(c_ast.Compound([*bound, call], coord), coord)
+        return call_result(call, selected.dtype, coord, allow_class=ordinary_class_result_context(self),
+                           selected=selected)
 
     def _explicit_template_arguments(self, allow_class_types=False):
         """Parse type-ids or typed expressions, never re-lex or replace tokens.
 
         The expression parser itself owns nested parentheses and function calls.
-        It stops only at an unparenthesized template closing delimiter. Nested
-        class template type-ids remain outside this function-template slice.
+        It stops only at an unparenthesized template closing delimiter.
         """
         self._expect("<")
         arguments = []
@@ -3037,6 +3697,12 @@ class CppParser:
             start = self.cursor.position
             coord = self._peek().coord
             is_type_argument = False
+            if self.cursor.tokens[start + 1].value == "..." and self._peek().value != "sizeof":
+                from pcc.frontends.cpp.variadic_templates import expand_arguments
+                arguments.extend(expand_arguments(self))
+                if self._template_arguments_end():
+                    break
+                continue
             if self._is_type(self._peek()):
                 try:
                     with self.cursor.tentative():
@@ -3072,18 +3738,31 @@ class CppParser:
                                         "explicit template type arguments require arithmetic types", coord)
                 argument = TemplateArgument("type", dtype, coord)
             else:
+                from pcc.frontends.cpp.function_pointers import overloaded
                 expression = self._expression(template_argument=True)
-                self._require_value(expression)
+                if not overloaded(expression):
+                    self._require_value(expression)
+                elif self.template_function is not None:
+                    raise CppDiagnostic("cpp.unsupported.template-id-values",
+                                        "a function as a template argument is not implemented in this template", coord)
                 argument = TemplateArgument("value", expression, coord)
             argument.tokens = tuple(self.cursor.tokens[start:self.cursor.position])
+            if self.cursor.halved is not None:
+                argument.tokens += (CppToken("PUNCT", ">", self._peek().coord),)
             arguments.append(argument)
-            if self._accept(">"):
+            if self._template_arguments_end():
                 break
-            if self._peek().value == ">>":
-                raise CppDiagnostic("cpp.unsupported.template-argument-syntax",
-                                    "nested template type-ids are not implemented; parenthesize value shifts", self._peek().coord)
-            self._expect(",")
         return tuple(arguments)
+
+    def _template_arguments_end(self):
+        """Consume the `>` that ends an argument list, or the `,` that continues it."""
+        if self._accept(">"):
+            return True
+        if self._peek().value == ">>":
+            self.cursor.take_half()
+            return True
+        self._expect(",")
+        return False
 
     def _call_arguments(self):
         from pcc.frontends.cpp.references import ordinary_class_result_context
@@ -3122,12 +3801,18 @@ class CppParser:
         if token.value == "__is_trivially_copyable":
             from pcc.frontends.cpp.type_traits_queries import parse_trivially_copyable
             return parse_trivially_copyable(self, token.coord)
+        if token.value == "__is_base_of":
+            from pcc.frontends.cpp.type_traits_queries import parse_base_of
+            return parse_base_of(self, token.coord)
         if token.value == "__pcc_cpp_assert_fail":
             from pcc.frontends.cpp.assertions import parse_failure
             return parse_failure(self, token)
         from pcc.frontends.cpp.varargs import BUILTINS, parse_builtin
         if token.value in BUILTINS:
             return parse_builtin(self, token)
+        from pcc.frontends.cpp.builtins import FUNCTIONS, parse as parse_function
+        if token.value in FUNCTIONS:
+            return parse_function(self, token)
         if token.value == "this":
             if self.member_function is None or self.this_symbol is None:
                 raise CppDiagnostic("cpp.this-outside-member", "this requires a non-static member function", token.coord)
@@ -3146,7 +3831,6 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.pointer-templates", "nullptr template expressions are not implemented", token.coord)
             return self._literal("int", "0", "nullptr", token.coord)
         if token.value == "(":
-            from pcc.frontends.cpp.conditional_expressions import expression_sequence
             expression = expression_sequence(self)
             self._expect(")")
             expression.qualified_member = None
@@ -3183,19 +3867,26 @@ class CppParser:
                                  "bool", token.coord)
             return Expression(node, "bool", constant_fact=known("bool", int(value), token.coord))
         symbol = None
-        if token.kind == "ID" and token.value not in _KEYWORDS or token.value in (":", "::"):
+        from pcc.frontends.cpp.operators import global_function_ahead, named_function
+        if token.value == "operator" or global_function_ahead(self, token):
+            token, name, symbol = named_function(self, token)
+        elif token.kind == "ID" and token.value not in _KEYWORDS or token.value in (":", "::"):
             self.cursor.position -= 1
             name = self._name()
             token = name.identifier
-            symbol = self.scope.resolve_name(name)
+            symbol = self._template_named(self.scope.resolve_name(name))
         elif token.value not in TYPE_WORDS:
             if token.value == "static_assert" and self.template_function is not None:
                 raise CppDiagnostic("cpp.unsupported.template-static-assert",
                                     "dependent static assertions require instantiation-time assertion checking", token.coord)
             self._unsupported(token)
+        if symbol is not None and symbol.kind in ("template-pack", "pack-function-template"):
+            from pcc.frontends.cpp.variadic_templates import unsupported_use
+            unsupported_use(symbol, token.coord)
         if symbol is not None and symbol.kind == "variable-template":
+            from pcc.frontends.cpp.retained_variable_templates import parse_use as parse_retained, retained
             from pcc.frontends.cpp.variable_templates import parse_use
-            return parse_use(self, symbol, token.coord)
+            return (parse_retained if retained(symbol) else parse_use)(self, symbol, token.coord)
         if symbol is not None and symbol.kind == "class-template" and self._peek().value == "<":
             if self.template_function is not None:
                 from pcc.frontends.cpp.dependent_template_values import parse_member
@@ -3214,7 +3905,13 @@ class CppParser:
                 if getattr(self, 'reading_class_return_expression', False):
                     from pcc.frontends.cpp.class_result_prvalues import parse_prvalue
                     return parse_prvalue(self, dtype, token.coord)
-                raise CppDiagnostic("cpp.unsupported.class-initialization", "class temporary materialization is not implemented", token.coord)
+                value = None
+                if self._peek().value in ("(", "{"):
+                    from pcc.frontends.cpp.class_values import temporary
+                    value = temporary(self, dtype, token.coord)
+                if value is None:
+                    raise CppDiagnostic("cpp.unsupported.class-initialization", "class temporary materialization is not implemented", token.coord)
+                return value
             # [expr]/6: a non-class, non-array prvalue loses top-level cv.
             # The named alias itself and entity decltype retain their cv type.
             dtype = unqualified(dtype)
@@ -3231,6 +3928,11 @@ class CppParser:
                                                                self.types, token.coord, allow_scoped=True))
             expression = self._expression()
             self._expect(")")
+            if is_class_type(expression.dtype) and dtype != "void":
+                from pcc.frontends.cpp.conversion_functions import convert as convert_class
+                converted = convert_class(self, expression, dtype, token.coord)
+                if converted is not None:
+                    return converted
             return Expression(self._convert(expression, dtype, token.coord, force=True), dtype,
                               constant_fact=converted_fact(self._constant_fact(expression), dtype,
                                                            self.types, token.coord, allow_scoped=True))
@@ -3243,21 +3945,21 @@ class CppParser:
         explicit_arguments = None
         if (symbol is not None and symbol.kind == "function" and self._peek().value == "<"
                 and any(candidate.template_parameters for candidate in symbol.overloads)):
-            explicit_arguments = self._explicit_template_arguments(allow_class_types=getattr(symbol, "class_owner", None) is not None)
+            explicit_arguments = self._explicit_template_arguments(allow_class_types=(
+                getattr(symbol, "class_owner", None) is not None
+                or any(candidate.bind_signature_type for candidate in symbol.overloads)))
             if self._peek().value != "(":
-                raise CppDiagnostic("cpp.unsupported.template-id-values",
-                                    "a function template-id is implemented only as a direct call", token.coord)
-        if self._accept("("):
+                from pcc.frontends.cpp.function_pointers import template_id_designator
+                return template_id_designator(self, symbol, explicit_arguments, token.coord)
+        from pcc.frontends.cpp.operators import callable_object
+        if (not (symbol is not None and symbol.kind in ("value", "member", "template-function")
+                 and callable_object(symbol.dtype))
+                and self._accept("(")):
             if symbol is not None and symbol.kind != "function":
                 raise CppDiagnostic("cpp.not-callable", f"'{token.value}' is not callable", token.coord)
             arguments = []
             from pcc.frontends.cpp.references import ordinary_class_result_context
-            # Qualified and member calls do not require argument-dependent
-            # lookup. Keep unqualified free class-argument calls at their old
-            # value gate, before entering the existing ADL owner.
-            allow_class_arguments = (ordinary_class_result_context(self)
-                                     and (name.global_scope or len(name.parts) > 1
-                                          or getattr(symbol, 'class_owner', None) is not None))
+            allow_class_arguments = ordinary_class_result_context(self)
             if not self._accept(")"):
                 while True:
                     expression = self._expression()
@@ -3297,27 +3999,51 @@ class CppParser:
             return self._call_expression(symbol, arguments, token.coord, explicit_arguments,
                                          unqualified_lookup=unqualified_call)
         if symbol is None:
+            from pcc.frontends.cpp.function_names import NAMES, expression as function_name
+            if token.value in NAMES and not name.global_scope and len(name.parts) == 1:
+                return function_name(self, token)
             raise CppDiagnostic("cpp.undeclared", f"undeclared name '{token.value}'", token.coord)
         default_binding = getattr(self, "default_argument_binding", None)
         if (default_binding is not None and symbol in default_binding.parameters
                 and not self.unevaluated_depth):
             raise CppDiagnostic("cpp.default-argument-parameter-use",
                                 "a parameter cannot be potentially evaluated in a default argument", token.coord)
+        if symbol.kind == "function":
+            from pcc.frontends.cpp.function_pointers import designator
+            return designator(self, symbol, token.coord)
         if symbol.kind == "template-value":
             return Expression(Pattern("template-value", token.coord, symbol.template_parameter),
                               symbol.dtype, symbol=symbol)
         if symbol.kind == "template-static-constant":
             return Expression(Pattern("member-static-constant", token.coord, symbol),
                               symbol.dtype, True, symbol, decltype_entity=symbol.dtype)
+        if getattr(symbol, "value_only_constant", False):
+            if self.template_function is not None:
+                return Expression(Pattern("constant-name", token.coord, (symbol, symbol.constant_fact)),
+                                  symbol.dtype, True, symbol, constant_fact=symbol.constant_fact)
+            from pcc.frontends.cpp.static_data_members import constant_value
+            return constant_value(self, symbol, token.coord)
         if getattr(symbol, "template_static_constant", False):
             if self.template_function is not None:
                 return Expression(Pattern("concrete-static-constant", token.coord, symbol),
                                   symbol.dtype, True, symbol, decltype_entity=symbol.dtype)
             from pcc.frontends.cpp.class_template_static_constants import value_expression
             return value_expression(self, symbol, token.coord)
+        if getattr(symbol, "inline_object", None) is not None:
+            from pcc.frontends.cpp.static_data_members import object_expression
+            return object_expression(self, symbol, token.coord)
+        if symbol.kind == "placeholder":
+            raise CppDiagnostic("cpp.invalid-placeholder",
+                                "'" + token.value + "' is used in the initializer that gives its type", token.coord)
         if symbol.kind == "template-enumerator":
             # A member enumerator of the current instantiation is dependent.
             return Expression(Pattern("member-enumerator", token.coord, symbol), symbol.dtype, symbol=symbol)
+        if symbol.kind == "template-constant":
+            # [temp.param]/6: a non-type template parameter is a prvalue.
+            return self._enum_constant_projection(symbol.dtype, symbol.constant_fact.value, token.coord)
+        if symbol.kind == "template-function":
+            from pcc.frontends.cpp.function_arguments import value as function_value
+            return function_value(self, symbol.function_argument, token.coord)
         if symbol.kind == "enumerator":
             result = self._enum_constant_expression(symbol.dtype, symbol.enum_value, token.coord)
             result.decltype_entity = symbol.dtype
@@ -3442,6 +4168,9 @@ class CppParser:
         if kind == 'assertion-failure':
             from pcc.frontends.cpp.assertions import failure
             return failure(self, pattern.value, coord)
+        if kind == "function-name":
+            from pcc.frontends.cpp.function_names import instantiate as instantiate_function_name
+            return instantiate_function_name(self, pattern, environment)
         if kind == "string-literal":
             from pcc.frontends.cpp.string_literals import literal_expression
             spelling, length = pattern.value
@@ -3465,6 +4194,9 @@ class CppParser:
         if kind == "trivially-copyable-query":
             from pcc.frontends.cpp.type_traits_queries import replay_trivially_copyable
             return replay_trivially_copyable(self, pattern.value, bindings, coord)
+        if kind == "base-of-query":
+            from pcc.frontends.cpp.type_traits_queries import replay_base_of
+            return replay_base_of(self, pattern.value, bindings, coord)
         if kind in ("member-static-constant", "concrete-static-constant"):
             from pcc.frontends.cpp.class_template_static_constants import replay_constant
             return replay_constant(self, pattern.value, coord)
@@ -3580,11 +4312,22 @@ class CppParser:
             return group
         return argument_dependent_lookup(group.name, [argument.dtype for argument in arguments], group, coord)
 
+    def _instantiate_statements(self, patterns, bindings, environment):
+        """Statements of one block; a declaration list adds no scope of its own."""
+        items = []
+        for pattern in patterns:
+            if pattern.kind == "declaration-list":
+                items.extend(self._instantiate_statements(pattern.children, bindings, environment))
+            else:
+                items.append(self._instantiate_statement(pattern, bindings, environment))
+        return items
+
     def _instantiate_statement(self, pattern, bindings, environment):
         kind, coord = pattern.kind, pattern.coord
         if kind == "block":
-            return c_ast.Compound([self._instantiate_statement(child, bindings, environment)
-                                   for child in pattern.children], coord)
+            return c_ast.Compound(self._instantiate_statements(pattern.children, bindings, environment), coord)
+        if kind == "declaration-list":
+            return c_ast.Compound(self._instantiate_statements([pattern], bindings, environment), coord)
         if kind == "empty":
             return c_ast.EmptyStatement(coord)
         if kind == "if":
@@ -3593,14 +4336,24 @@ class CppParser:
             alternative = (self._instantiate_statement(pattern.children[2], bindings, environment)
                            if len(pattern.children) > 2 else None)
             return c_ast.If(condition.node, consequent, alternative, coord)
+        if kind == "if-constexpr":
+            # [stmt.if]/2: the discarded substatement is not instantiated.
+            condition = self._constant_condition_value(
+                self._instantiate_expression(pattern.children[0], bindings, environment))
+            taken = pattern.children[1:][0 if condition.constant_fact.value else 1:][:1]
+            return (self._instantiate_statement(taken[0], bindings, environment) if taken
+                    else c_ast.EmptyStatement(coord))
         if kind == "for":
             local = dict(environment)
             init, condition, step, body = pattern.children
+            before = []
+            if init is not None and init.kind == "declaration-list":
+                before, init = self._instantiate_statements([init], bindings, local), None
             init_node = None if init is None else self._instantiate_statement(init, bindings, local)
             condition_node = None if condition is None else self._instantiate_expression(condition, bindings, local).node
             step_node = None if step is None else self._instantiate_statement(step, bindings, local)
             body_node = self._instantiate_statement(body, bindings, local)
-            return c_ast.Compound([c_ast.For(init_node, condition_node, step_node, body_node, coord)], coord)
+            return c_ast.Compound([*before, c_ast.For(init_node, condition_node, step_node, body_node, coord)], coord)
         if kind == "discarded-sequence":
             return c_ast.ExprList([self._discarded_value_node(self._instantiate_expression(child, bindings, environment))
                                    for child in pattern.children], coord)
@@ -3641,6 +4394,12 @@ class CppParser:
             from pcc.frontends.cpp.member_template_instances import instantiate_body
             return instantiate_body(self, instance, request_coord)
         origin = instance.template_origin
+        if origin.retained_body is not None:
+            from pcc.frontends.cpp.retained_templates import instantiate_body
+            return instantiate_body(self, instance, request_coord)
+        if origin.bind_signature_type is not None:
+            from pcc.frontends.cpp.retained_templates import external_declaration
+            return external_declaration(self, instance, request_coord)
         if origin.pattern is None:
             raise CppDiagnostic("cpp.template-definition", "selected template has no available definition",
                                 request_coord)

@@ -71,16 +71,13 @@ def test_active_assert_emits_real_runtime_abi_and_void_result(target, monkeypatc
     assert 'br i1' in ir and len(image) > 0
 
 
-def test_active_assert_does_not_erase_semantic_checks_or_admit_arbitrary_noexcept():
+def test_active_assert_does_not_erase_semantic_checks():
     def parse(body):
         pp = preprocess_cpp('#include <cassert>\n#include <cstdlib>\n' + body,
                             target_triple=TARGET)
         return CppParser(target_triple=TARGET).parse(pp)
     with pytest.raises(CppDiagnostic, match='not found|undeclared|unknown'):
         parse('int main(){assert(unbound_name);return 42;}')
-    with pytest.raises(CppDiagnostic) as raised:
-        parse('int main(){std::abort();return 42;}')
-    assert raised.value.code == 'cpp.unsupported.exceptions'
     with pytest.raises(CppDiagnostic) as raised:
         parse('int main(){return assert(true);}')
     assert raised.value.code == 'cpp.return-void-expression'

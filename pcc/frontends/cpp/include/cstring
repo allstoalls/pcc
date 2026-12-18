@@ -1,13 +1,11 @@
 // PCC-owned C++17 declarations; N4659 [cstring.syn].
-// No byte/string routines are implemented by this header. In particular the
-// mutable search overloads retain C++ linkage and require real definitions;
-// they are not silently redirected to a differently typed C declaration.
+// The C library has one search function for const and mutable strings. The
+// const overload is that function. The mutable overload has C++ linkage, and
+// its inline definition calls the const one.
 #ifndef _PCC_CXX_CSTRING
 #define _PCC_CXX_CSTRING
 using size_t = __SIZE_TYPE__;
-#ifndef NULL
-#define NULL 0
-#endif
+#include "__pcc_null.h"
 extern "C" {
 void* memcpy(void*, const void*, size_t);
 void* memmove(void*, const void*, size_t);
@@ -32,11 +30,22 @@ void* memset(void*, int, size_t);
 char* strerror(int);
 size_t strlen(const char*);
 }
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_STRING_SEARCH(name, type) char* name(char*, type);
 void* memchr(void*, int, size_t);
-char* strchr(char*, int);
-char* strpbrk(char*, const char*);
-char* strrchr(char*, int);
-char* strstr(char*, const char*);
+#else
+#define __PCC_STRING_SEARCH(name, type) \
+    inline char* name(char* s, type x) { const char* from = s; return const_cast<char*>(::name(from, x)); }
+inline void* memchr(void* s, int c, size_t n) {
+    const void* from = s;
+    return const_cast<void*>(::memchr(from, c, n));
+}
+#endif
+__PCC_STRING_SEARCH(strchr, int)
+__PCC_STRING_SEARCH(strpbrk, const char*)
+__PCC_STRING_SEARCH(strrchr, int)
+__PCC_STRING_SEARCH(strstr, const char*)
+#undef __PCC_STRING_SEARCH
 namespace std {
 using ::size_t;
 using ::memcpy;

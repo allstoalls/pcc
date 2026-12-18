@@ -18,9 +18,7 @@ using __pcc_tm_zone_name = char*;
 #endif
 using size_t = __SIZE_TYPE__;
 using time_t = long;
-#ifndef NULL
-#define NULL 0
-#endif
+#include "__pcc_null.h"
 #define CLOCKS_PER_SEC ((clock_t)1000000)
 #define TIME_UTC 1
 struct timespec {

@@ -3171,7 +3171,15 @@ def _bytes_payload_length(value) -> int:
 
 
 
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
+
+
 def _format_percent(data: c_ptr, length: int, arguments, bytes_mode: int):
+    # An instance of a tuple subclass gives its items, as a tuple does. The
+    # caller's reference to the instance keeps its payload alive.
+    items = py_tuple_payload(arguments)
+    if ptr_is_null(items) == 0:
+        arguments = items
     borrowed = stack_alloc(2 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, arguments)
     store_ptr(borrowed, C_POINTER_SIZE, null())

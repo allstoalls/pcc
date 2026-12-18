@@ -65,12 +65,16 @@ def emit(source):
     return str(codegen.generate(module))
 
 
-def immediate_store(text, callee):
+def immediate_store(text, callee, named=''):
+    """How many results of ``callee`` there are, of those with ``named`` in
+    their name; each is stored at once."""
     count = 0
     lines = text.splitlines()
     for index, line in enumerate(lines):
         found = re.search(r'(%[-\w.]+) = call ptr[^\n]*@' + callee + r'\(', line)
         if not found:
+            continue
+        if named not in found.group(1):
             continue
         following = lines[index + 1].strip()
         assert re.match(r'store ptr ' + re.escape(found.group(1)) + r', ptr %[-\w.]+', following), (line, following)
@@ -78,41 +82,36 @@ def immediate_store(text, callee):
     return count
 
 
+# Lambdas without captures whose defaults are constants.
+STATIC = {'identity', 'subscript', 'negative'}
+
+
 @pytest.mark.parametrize('case', CASES)
-def test_native_lambda_constructor_has_immediate_authoritative_result(case):
+def test_native_lambda_constructor_publishes_into_its_output_root(case):
+    """Assigned lambdas are hoisted to the named-function constructor, others
+    are built in place. Both use the same runtime constructors, which read the
+    operands from their roots, publish into the output slot and report a
+    checked status."""
     text = emit(CASES[case])
-    if case == 'ordinary_assignment':
-        # Assignment is hoisted to the existing named-function constructor.
-        # This is a compatibility control for that actual rooted route: the
-        # constructor publishes into its output slot, reads the captures from
-        # their operand root and reports a checked status.
-        selected = re.search(r'^define[^\n]*@user_lambda_owned_probe\([^\n]*\).*?^}', text, re.M | re.S)
-        assert selected is not None
-        checked = selected.group(0)
+    assert re.search(r'\bcall[^\n]*@py_cpy_', text) is None
+    prefix = 'function' if case == 'ordinary_assignment' else r'lambda\.native'
+    result = r'%' + prefix + r'\.metadata\.result\.operand[-\w.]*'
+    captures = r'%' + prefix + r'\.captures\.operand[-\w.]*'
+    if case in STATIC:
         constructions = re.findall(
-            r'(%[-\w.]+) = call i64 [^\n]*@py_func_new_signature_slots\(ptr (%[-\w.]+)', checked,
+            r'(%[-\w.]+) = call i64 [^\n]*@py_func_new_static_def\([^\n]*ptr ' + result + r'\)', text,
         )
-        assert constructions, case
-        for status, captures in constructions:
-            # The capture operand root is passed directly, or through an identity alias.
-            assert (re.fullmatch(r'%function\.captures\.operand[-\w.]*', captures)
-                    or re.search(re.escape(captures) + r' = bitcast ptr %function\.captures\.operand[-\w.]* to ptr', checked))
-            assert re.search(r'icmp slt i64 ' + re.escape(status) + r', 0', checked)
-        assert re.search(r'\bcall[^\n]*@py_cpy_', text) is None
-        return
     else:
-        checked = text
-        created = immediate_store(checked, 'py_func_new')
-        capture_prefix = 'lambda.native'
-    assert created >= 1, case
-    # Check capture tuple publication in the actual selected constructor.
-    lines = checked.splitlines()
-    captures = 0
-    for index, line in enumerate(lines):
-        found = re.search(r'(%' + re.escape(capture_prefix) + r'\.captures\.new[-\w.]*) = call ptr[^\n]*@py_tuple_new\(', line)
-        if found:
-            assert re.match(r'\s*store ptr ' + re.escape(found.group(1)) + r', ptr %[-\w.]+', lines[index + 1])
-            captures += 1
-    assert captures >= 1
-    cpy_call = re.search(r'\bcall[^\n]*@py_cpy_', text)
-    assert cpy_call is None
+        constructions = []
+        for status, source, output in re.findall(
+            r'(%[-\w.]+) = call i64 [^\n]*@py_func_new_signature_slots\(ptr (%[-\w.]+)[^\n]*ptr (%[-\w.]+)\)', text,
+        ):
+            # An operand root is passed directly, or through an identity alias.
+            for value, root in ((source, captures), (output, result)):
+                assert (re.fullmatch(root, value)
+                        or re.search(re.escape(value) + r' = bitcast ptr ' + root + r' to ptr', text)), value
+            constructions.append(status)
+        assert immediate_store(text, 'py_tuple_new', 'captures') >= 1
+    assert constructions, case
+    for status in constructions:
+        assert re.search(r'icmp slt i64 ' + re.escape(status) + r', 0', text)

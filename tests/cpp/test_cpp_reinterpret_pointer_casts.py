@@ -72,6 +72,9 @@ CASES = (
      'int cpp_test_entry(){char value=42;'
      'if(sizeof(reinterpret_cast<unsigned char*>(choose(&value)))!=sizeof(unsigned char*))return 1;'
      'if(calls!=0)return 2;return 42;}'),
+    ('nested-pointer-and-static-initializer',
+     'int n=42;char*p=reinterpret_cast<char*>(&n);char**f(int**q){return reinterpret_cast<char**>(q);}'
+     'int cpp_test_entry(){int*q=&n;if(*f(&q)!=p)return 1;return *p;}'),
     ('default-argument-evaluates-at-call',
      'char value=42;char*p=&value;int read(const unsigned char*q=reinterpret_cast<const unsigned char*>(p))'
      '{return *q;}int cpp_test_entry(){return read();}'),
@@ -109,19 +112,11 @@ DEFERRED = (
      'cpp.unsupported.syntax'),
     ('nullptr-to-integer', 'unsigned long long f(){return reinterpret_cast<unsigned long long>(nullptr);}',
      'cpp.unsupported.syntax'),
-    ('nested-pointer', 'char**f(int**p){return reinterpret_cast<char**>(p);}',
-     'cpp.unsupported.multilevel-pointers'),
     ('array-pointer', 'void f(int(*p)[2]){reinterpret_cast<char(*)[8]>(p);}', 'cpp.unsupported.syntax'),
     ('reference-result', 'void f(int&n){reinterpret_cast<char&>(n);}', 'cpp.unsupported.references'),
     ('function-pointer', 'using F=int();void f(void*p){reinterpret_cast<F*>(p);}',
      'cpp.unsupported.function-pointers'),
     ('volatile-pointee', 'void f(int*p){reinterpret_cast<volatile char*>(p);}', 'cpp.unsupported.volatile'),
-    ('dependent-target', 'template<class T>void f(int*p){reinterpret_cast<T*>(p);}',
-     'cpp.unsupported.pointer-templates'),
-    ('concrete-cast-in-template', 'using P=char*;template<class T>void f(T x){reinterpret_cast<P>(x);}',
-     'cpp.unsupported.pointer-templates'),
-    ('namespace-dynamic-initializer', 'int n;char*p=reinterpret_cast<char*>(&n);',
-     'cpp.unsupported.static-initialization-analysis'),
 )
 
 

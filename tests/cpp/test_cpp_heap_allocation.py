@@ -130,9 +130,10 @@ def test_cpp_executables_link_weak_default_allocation_functions():
     assert evaluator._cxx_allocation_support_units([('main.c', '', None, [])]) == []
     unit, = evaluator._cxx_allocation_support_units([('main.cpp', '', None, [])])
     defines = [line for line in unit[1].splitlines() if line.startswith('define')]
-    assert len(defines) == 6 and all(line.startswith('define weak ') for line in defines)
-    assert {name for kind, name, _ in unit[3]} == {'_Znwm', '_Znam', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm'}
-    assert all(kind == 'weak function' for kind, _name, _ in unit[3])
+    assert len(defines) == 8 and all(line.startswith('define weak ') for line in defines)
+    assert {(kind, name) for kind, name, _ in unit[3]} == {('object', '_ZSt7nothrow')} | {
+        ('weak function', name) for name in (
+            '_Znwm', '_Znam', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm')}
     calls = unit[1][unit[1].index('@_Znwm('):]
     assert '@malloc(' in calls and '@abort(' in calls
 

@@ -9,6 +9,7 @@ import sys
 
 from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
 from pcc.frontends.python.py_ast import Assign, AugAssign, Break, ClassDef, Continue, Delete, DynType, ExprStmt, For, FuncDef, Global, If, Import, ImportFrom, Name, Nonlocal, Pass, Raise, Return, Stmt, Try, While, With
+from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts, forget_local_slot_classes
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.layer1_support import _is_import_from_stmt, _is_import_stmt, _stmt_kind_name
 
@@ -109,7 +110,8 @@ def _persist_generator_import_bindings(host, stmt, from_import: bool) -> None:
         register_generator_operand_root(host, name, slot, flag)
 
 
-def _scaffold_try_touched_names(stmt) -> set[str]:
+def statement_bound_names(stmt) -> set[str]:
+    """Every name a compound statement binds in its own scope, at any depth."""
     names: set[str] = set()
 
     def collect_target(target) -> None:
@@ -262,7 +264,11 @@ class StmtDispatchLoweringMixin:
             return
         if _stmt_is_for(stmt):
             scaffold_before = dict(self._ir_builder_env_flags)
+            # The body runs again after its own stores.
+            rebound = statement_bound_names(stmt)
+            forget_local_class_facts(self, rebound)
             self._emit_for(stmt)
+            forget_local_class_facts(self, rebound)
             self._ir_builder_env_flags = _scaffold_loop_exit_facts(
                 scaffold_before, self._ir_builder_env_flags
             )
@@ -281,7 +287,8 @@ class StmtDispatchLoweringMixin:
             self._emit_try(stmt)
             # Preserve identities of locals the try/handlers/finally never
             # bind. For touched names the emitted last arm is not a join.
-            touched = _scaffold_try_touched_names(stmt)
+            touched = statement_bound_names(stmt)
+            forget_local_class_facts(self, touched)
             self._ir_builder_env_flags = {
                 name: kind for name, kind in scaffold_before.items() if name not in touched
             }
@@ -314,10 +321,14 @@ class StmtDispatchLoweringMixin:
             return
         if isinstance(stmt, If):
             self._emit_if(stmt)
+            forget_local_slot_classes(self, statement_bound_names(stmt))
             return
         if isinstance(stmt, While):
             scaffold_before = dict(self._ir_builder_env_flags)
+            rebound = statement_bound_names(stmt)
+            forget_local_class_facts(self, rebound)
             self._emit_while(stmt)
+            forget_local_class_facts(self, rebound)
             self._ir_builder_env_flags = _scaffold_loop_exit_facts(
                 scaffold_before, self._ir_builder_env_flags
             )

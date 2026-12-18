@@ -41,6 +41,33 @@ int main(void) {
 """
 
 
+POINTER_ACCESS_SOURCE = r"""
+static int first = 3;
+static int second = 9;
+struct box { int before; int *value; int after; };
+static struct box global_box = {17, &first, 29};
+static void *slot;
+int exercise(struct box *box) {
+    if (__atomic_load_n(&box->value, __ATOMIC_ACQUIRE) != &first) return 1;
+    __atomic_store_n(&box->value, &second, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&box->value, __ATOMIC_SEQ_CST) != &second) return 2;
+    if (*__atomic_load_n(&box->value, __ATOMIC_RELAXED) != 9) return 3;
+    __atomic_store_n(&box->value, (int *)0, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&box->value, __ATOMIC_ACQUIRE)) return 4;
+    if (box->before != 17 || box->after != 29) return 5;
+    __atomic_store_n(&slot, (void *)box, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&slot, __ATOMIC_ACQUIRE) != box) return 6;
+    return 0;
+}
+int main(void) {
+    struct box local_box = {17, &first, 29};
+    int result = exercise(&local_box);
+    if (result) return result;
+    return exercise(&global_box);
+}
+"""
+
+
 def _object(source, target):
     evaluator = CEvaluator(target_triple=target, backend="self")
     ir = evaluator.compile_translation_units(
@@ -58,6 +85,19 @@ def _forbid_process(*args, **kwargs):
 def test_pointer_exchange_emits_owned_object(monkeypatch, target):
     monkeypatch.setattr(subprocess, "Popen", _forbid_process)
     assert _object(POINTER_SOURCE, target)
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_pointer_load_and_store_emit_owned_object(monkeypatch, target):
+    monkeypatch.setattr(subprocess, "Popen", _forbid_process)
+    assert _object(POINTER_ACCESS_SOURCE, target)
+
+
+def test_pointer_load_and_store_keep_values_and_neighbors():
+    from tests.owned_c_execution import compile_and_run_owned_c
+
+    result = compile_and_run_owned_c(POINTER_ACCESS_SOURCE)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 
 @pytest.mark.parametrize("target", TARGETS)

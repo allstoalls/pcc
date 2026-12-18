@@ -29,6 +29,7 @@ VirtualFree = extern("VirtualFree", (c_ptr, c_int64, c_int), c_int)
 GetLastError = extern("GetLastError", (), c_int)
 FormatMessageW = extern("FormatMessageW", (c_int, c_ptr, c_int, c_int, c_ptr, c_int, c_ptr), c_int)
 GetConsoleMode = extern("GetConsoleMode", (c_ptr, c_ptr), c_int)
+GetConsoleScreenBufferInfo = extern("GetConsoleScreenBufferInfo", (c_ptr, c_ptr), c_int)
 BCryptGenRandom = extern("BCryptGenRandom", (c_ptr, c_ptr, c_int, c_int), c_int)
 platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
@@ -972,6 +973,22 @@ def isatty(fd: i64) -> i64:
     mode = stack_alloc(4)
     if GetConsoleMode(handle(fd), mode):
         return 1
+    return 0
+
+
+@c_abi_export("pcc_win_terminal_window_size")
+def terminal_window_size(fd: i64, buffer: c_ptr) -> i64:
+    """The console window as struct winsize (rows, columns, two zeros)."""
+    information = stack_alloc(32)
+    if not GetConsoleScreenBufferInfo(handle(fd), information):
+        return -25
+    # CONSOLE_SCREEN_BUFFER_INFO.srWindow: left, top, right, bottom.
+    left_top: i64 = load_i32(information, 10)
+    right_bottom: i64 = load_i32(information, 14)
+    columns: i64 = (right_bottom & 65535) - (left_top & 65535) + 1
+    rows: i64 = ((right_bottom >> 16) & 65535) - ((left_top >> 16) & 65535) + 1
+    store_i32(buffer, 0, rows | (columns << 16))
+    store_i32(buffer, 4, 0)
     return 0
 
 

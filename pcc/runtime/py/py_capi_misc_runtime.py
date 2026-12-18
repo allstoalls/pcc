@@ -7,8 +7,8 @@ pointers, the dict-proxy no-op view, and the buffer release helper.
 Owned surface (stable C ABI names):
 
   PyException_SetCause, PyException_SetContext, PyException_SetTraceback,
-  PyInterpreterState_Main, PyThreadState_Get, PyDictProxy_New,
-  PyBuffer_Release
+  PyInterpreterState_Main, PyThreadState_Get, PyThreadState_GetFrame,
+  PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release
 
 Constants (inlined per the pcc-Python runtime-module contract):
   PY_EXC_TYPEERROR = 3
@@ -55,6 +55,14 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 free_c = extern("free", (c_ptr,), c_void)
+py_frame_top = extern("py_frame_top", (), c_ptr)
+py_sys_getframe = extern("py_sys_getframe", (c_int64,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+# Moves one owned reference into the thread's exception slot; the old value of
+# the slot keeps its reference, so storing NULL hands it to the caller.
+py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 
@@ -100,6 +108,56 @@ def PyThreadState_Get() -> c_ptr:
     storage = global_addr("pcc_capi_main_tstate_storage")
     store_ptr(storage, 0, global_addr("pcc_capi_main_interp"))
     return storage
+
+
+@c_abi_typed_export("PyThreadState_GetFrame", "ptr", ("ptr",))
+def PyThreadState_GetFrame(tstate) -> c_ptr:
+    """NEW reference to the Python frame that called into C, or NULL without
+    an exception when this thread runs no Python code.
+
+    It is the frame of sys._getframe(0), so each call builds a new object.
+    All threads share one PyThreadState, which stands for the calling thread.
+    """
+    if ptr_is_null(py_frame_top()):
+        return null()
+    pending = py_current_exception()
+    if not ptr_is_null(pending):
+        py_tls_exc_set(null())
+    frame = py_sys_getframe(0)
+    if ptr_is_null(frame):
+        py_clear_exception()
+    if not ptr_is_null(pending):
+        py_tls_exc_set(pending)
+    return frame
+
+
+def _frame_attribute(frame, name) -> c_ptr:
+    """NEW attribute of a frame. C code asks for it while it handles an
+    error, so a pending exception neither stops the lookup nor gets lost."""
+    pending = py_current_exception()
+    if ptr_is_null(pending):
+        return py_obj_getattr(frame, name)
+    py_tls_exc_set(null())
+    value = py_obj_getattr(frame, name)
+    py_clear_exception()
+    py_tls_exc_set(pending)
+    return value
+
+
+@c_abi_typed_export("PyFrame_GetBack", "ptr", ("ptr",))
+def PyFrame_GetBack(frame) -> c_ptr:
+    """NEW reference to the calling frame, or NULL for the outermost one."""
+    back = _frame_attribute(frame, cstr("f_back"))
+    if ptr_eq(back, global_load_ptr("py_None")) != 0:
+        py_decref(back)
+        return null()
+    return back
+
+
+@c_abi_typed_export("PyFrame_GetCode", "ptr", ("ptr",))
+def PyFrame_GetCode(frame) -> c_ptr:
+    """NEW reference to the code object of the frame."""
+    return _frame_attribute(frame, cstr("f_code"))
 
 
 @c_abi_typed_export("PyDictProxy_New", "ptr", ("ptr",))

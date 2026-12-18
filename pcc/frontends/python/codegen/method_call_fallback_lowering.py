@@ -209,14 +209,12 @@ class MethodCallFallbackLoweringMixin:
             return self._emit_int_to_bytes_method(expr, attr)
         if isinstance(obj_ty, DynType):
             if attr.name == "clear" and not expr.args and not expr.kwargs:
-                self.builder.call(
-                    self.runtime["py_obj_clear"],
-                    [self._emit_as_object(attr.obj)],
-                    name=self._fresh("obj.clear"),
-                )
                 # Any receiver other than list/dict/set/bytearray takes the
                 # ordinary method call inside py_obj_clear and may raise.
-                self._emit_post_call_err_check(expr.span)
+                receiver = self._emit_as_object(attr.obj)
+                self._call_releasing_operands(
+                    "py_obj_clear", [receiver], ((receiver, attr.obj),), expr.span,
+                )
                 return self._emit_none_literal()
             native = self._maybe_emit_dict_method_via_dyn(expr)
             if native is not None:
@@ -723,6 +721,7 @@ class MethodCallFallbackLoweringMixin:
                 [obj],
                 name=self._fresh("float.is_integer"),
             )
+            self._gc_release_if_owned(obj, attr.obj)
             return self.builder.icmp_signed(
                 "!=",
                 i64v,

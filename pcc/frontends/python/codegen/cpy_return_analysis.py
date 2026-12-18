@@ -86,7 +86,9 @@ class CpyReturnAnalysisMixin:
                     # the argument never looks cpy.
                     return self._expr_looks_cpython(expr.args[0])
                 if expr.func.ident in _CPY_BUILTIN_FALLBACK:
-                    return True
+                    # A call that the builtin's Python wrapper takes gives a
+                    # native object.
+                    return self._builtin_function_wrapper(expr.func.ident) is None
                 return self._expr_looks_cpython(expr.func)
             if isinstance(expr.func, Attr):
                 if (
@@ -96,6 +98,10 @@ class CpyReturnAnalysisMixin:
                     )
                     is not None
                 ):
+                    return False
+                if (isinstance(expr.func.obj, Name)
+                        and self._native_builtin_module_for_name(expr.func.obj.ident) == "builtins"
+                        and self._builtin_function_wrapper(expr.func.name) is not None):
                     return False
                 return self._expr_looks_cpython(expr.func.obj)
             return False

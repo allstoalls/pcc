@@ -13,16 +13,21 @@ not rebuilding all of CPython.
 
 | Module | Status | Notes |
 |---|---|---|
-| `sys` | skeleton | argv, exit, platform, version |
+| `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
 | `os` | skeleton | env, getcwd, exists, path submodule |
 | `os.path` | skeleton | join, basename, dirname, exists |
-| `io` | skeleton | StringIO minimal |
-| `re` | stub | binds PCRE2 via extern; surface matches CPython's `re` |
+| `io` | port | `StringIO` and `BytesIO` as CPython's C implementation behaves; `open` is `builtins.open`; no `TextIOWrapper` over a binary stream yet |
+| `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
+| `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
+| `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
+| `codecs` | skeleton+ | `encode`, `decode` and `lookup` for the codecs `str.encode` implements, with CPython's names; `unicode_escape` and `raw_unicode_escape` |
+| `warnings` | skeleton+ | `warn`, filters with CPython's defaults of a release build |
+| `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `json` | stub | loads/dumps for JSON subset used by pcc |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
 | `functools` | skeleton | lru_cache, wraps, partial |
 | `itertools` | skeleton | chain, repeat, islice |
-| `collections` | skeleton | OrderedDict, defaultdict, namedtuple, deque |
+| `collections` | skeleton | OrderedDict, defaultdict, deque; `namedtuple` builds its class as CPython's does |
 | `decimal` | skeleton | Decimal type identity; construction fails explicitly |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
@@ -36,7 +41,7 @@ not rebuilding all of CPython.
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | skeleton | package-style native dotted import; quote, unquote, urlparse subset |
 | `typing` | noop+ | Generic/Protocol/TypeVar/NewType/Annotated markers, get_origin/get_args |
-| `types` | skeleton | SimpleNamespace, ModuleType, MappingProxyType, marker type aliases |
+| `types` | skeleton | SimpleNamespace, MappingProxyType, marker type aliases; `ModuleType` is the class of module objects |
 | `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
 | `enum` | skeleton+ | Enum/IntEnum, auto, unique, iteration/value lookup |

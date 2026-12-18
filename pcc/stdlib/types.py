@@ -7,6 +7,13 @@ as ModuleType / FunctionType without doing CPython-specific introspection.
 """
 from __future__ import annotations
 
+import sys
+
+from pcc.extern import c_int64, c_obj, c_str, c_void, extern
+
+_set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
+_add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
+
 
 class SimpleNamespace:
     def __init__(self, **kwargs) -> None:
@@ -23,16 +30,25 @@ class SimpleNamespace:
         return hasattr(other, "__dict__") and self.__dict__ == other.__dict__
 
 
-class ModuleType:
-    def __init__(self, name: str, doc=None) -> None:
-        self.__name__ = name
-        self.__doc__ = doc
-        self.__package__ = ""
-        self.__loader__ = None
-        self.__spec__ = None
+def _module_init(self, name, doc=None):
+    if not isinstance(name, str):
+        raise TypeError("module() argument 'name' must be str, not "
+                        + ("None" if name is None else type(name).__name__))
+    namespace = self.__dict__
+    namespace["__name__"] = name
+    namespace["__doc__"] = doc
+    namespace["__package__"] = None
+    namespace["__loader__"] = None
+    namespace["__spec__"] = None
 
-    def __repr__(self) -> str:
-        return "<module '" + self.__name__ + "'>"
+
+# The class of every module object. The runtime makes the linked modules
+# without calling it; a program's own ``ModuleType(name)`` runs the
+# initializer.
+ModuleType = type(sys)
+if sys.implementation.name == "pcc":
+    _set_class_attribute(ModuleType, "__init__", _module_init)
+    _add_class_method(ModuleType, "__init__", _module_init)
 
 
 class MappingProxyType:
@@ -62,6 +78,34 @@ class MappingProxyType:
 
     def __len__(self) -> int:
         return len(self._mapping)
+
+    def __reversed__(self):
+        return reversed(self._mapping)
+
+    def __eq__(self, other):
+        if isinstance(other, MappingProxyType):
+            other = other._mapping
+        return self._mapping == other
+
+    def __hash__(self) -> int:
+        return hash(self._mapping)
+
+    def __or__(self, other):
+        if isinstance(other, MappingProxyType):
+            other = other._mapping
+        return self._mapping | other
+
+    def __ror__(self, other):
+        return other | self._mapping
+
+    def __str__(self) -> str:
+        return str(self._mapping)
+
+    def __repr__(self) -> str:
+        return "mappingproxy(" + repr(self._mapping) + ")"
+
+    def copy(self):
+        return self._mapping.copy()
 
 
 def new_class(name, bases=(), kwds=None, exec_body=None):

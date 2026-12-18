@@ -436,6 +436,7 @@ class AssignmentStoreLoweringMixin:
             self.current_func_def is None or target.ident in self._current_global_names
         ):
             gv, declared_ty = module_globals[target.ident]
+            stored = value
             boxed_module_int = (
                 isinstance(declared_ty, IntType)
                 and isinstance(gv.value_type, ir.PointerType)
@@ -451,6 +452,9 @@ class AssignmentStoreLoweringMixin:
                     )
             else:
                 value = self._coerce(value, value_ty, declared_ty)
+            if value is not stored and not value_is_owned:
+                self._note_scalar_box(stored, value)
+                value_is_owned = self._value_is_owned_object(value)
             if value in self._cpy_values:
                 self._cpy_module_flags[target.ident] = True
                 is_cpy_value = True

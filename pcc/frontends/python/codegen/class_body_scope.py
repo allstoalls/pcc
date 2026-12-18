@@ -8,9 +8,10 @@ lambda's defaults are evaluated in the class block itself.
 
 While class_gen emits a class body, the class body binds its attributes,
 methods and captures in ``host.env``. It records in ``_class_body_scope``
-the function that runs the body and, for each name the body binds, the
-binding the enclosing scope had (or ``missing``). A nested scope restores
-those bindings while it is emitted, and the class namespace is not read.
+the function that runs the body, for each name the body binds the binding
+the enclosing scope had (or ``missing``), and the class's ``__qualname__``. A
+nested scope restores those bindings while it is emitted, and the class
+namespace is not read.
 """
 from __future__ import annotations
 
@@ -28,6 +29,14 @@ def class_body_hidden_names(host) -> frozenset:
     if scope is None:
         return frozenset()
     return frozenset(scope[1])
+
+
+def class_body_qualname(host) -> str:
+    """The ``__qualname__`` of the class whose body is emitted, or ``""``."""
+    scope = _active_class_body_scope(host)
+    if scope is None:
+        return ""
+    return scope[3]
 
 
 def class_nested_scope_env(host):

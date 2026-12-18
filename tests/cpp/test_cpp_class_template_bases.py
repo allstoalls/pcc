@@ -58,7 +58,7 @@ GAPS = {
     "base-member-through-this":
         ("struct B{int x;};template<int N> struct D:B{int f(){return this->x;}};", "cpp.unsupported.class-templates"),
     "dependent-base": ("template<class T> struct D:T{};", "cpp.unsupported.class-templates"),
-    "template-id-base": ("template<int N> struct A{int x;};template<int N> struct D:A<N>{};",
+    "template-id-base": ("template<int N> struct A{int x;};template<int N> struct D:A<N>{};int f(){D<1> d;return 1;}",
                          "cpp.unsupported.base-classes"),
     "base-mem-initializer": ("struct B{int x;B(int v){x=v;}};template<int N> struct D:B{D():B(N){}};",
                              "cpp.unsupported.class-templates"),

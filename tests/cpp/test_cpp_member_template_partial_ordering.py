@@ -1,6 +1,7 @@
 """Symbolic partial ordering and identical-source C++17 member-call obligations.
 
-No full class-template, NTTP, array, pack or free-function ordering claim.
+Ordinary function templates have test_cpp_function_template_ordering.py. No
+array, function type or pack ordering claim.
 """
 import os
 import platform
@@ -13,9 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from pcc.frontends.cpp.member_template_ordering import compare_member_template_order
+from pcc.frontends.cpp.template_ordering import compare_template_order
 from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
-from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType
+from pcc.frontends.cpp.types import ArrayType, ConstType, PointerType, ReferenceType
 from tests.cpp.owned_execution import (
     Execution, assert_exact, compile_host_cpp, compile_reference_cpp,
     run_executable, write_host_executable,
@@ -52,13 +53,16 @@ def origin(owner, shapes):
     ((('p', 'T'), 'T'), (('p', 'U'), 'U'), 2, 0),
     (('T', 'T'), ('T', 'U'), 1, 0),
     (('T',), (('p', 'T'), 'int'), 1, 1),
+    (('T', 'int'), ('T', 'U'), 2, -1),
+    (('T', 'T'), ('T', 'int'), 2, 0),
+    ((('p', 'int'),), (('p', ('c', 'int')),), 1, 0),
 ])
 def test_order_is_bidirectional_structural_deduction(first, second, count, expected):
     owner = object()
     a, b = origin(owner, first), origin(owner, second)
-    assert compare_member_template_order(a, b, count) == expected
-    assert compare_member_template_order(b, a, count) == -expected
-    assert compare_member_template_order(a, a, count) == 0
+    assert compare_template_order(a, b, count) == expected
+    assert compare_template_order(b, a, count) == -expected
+    assert compare_template_order(a, a, count) == 0
 
 
 def test_unsupported_is_not_proved_ambiguity_or_winner():
@@ -69,14 +73,13 @@ def test_unsupported_is_not_proved_ambiguity_or_winner():
                         ('variadic', True), ('class_owner', object())]:
         old = getattr(b, attr, None)
         setattr(b, attr, value)
-        assert compare_member_template_order(a, b, 1) is None
+        assert compare_template_order(a, b, 1) is None
         setattr(b, attr, old)
     b.template_parameters = (ValueParameter(0, 'N', 'int', None),)
-    assert compare_member_template_order(a, b, 1) is None
-    b = origin(owner, ('int',))
-    assert compare_member_template_order(a, b, 1) is None
-    a.class_owner = b.class_owner = None
-    assert compare_member_template_order(a, b, 1) is None
+    assert compare_template_order(a, b, 1) is None
+    b = origin(owner, ('T',))
+    b.parameters = (ArrayType(b.template_parameters[0], 2),)
+    assert compare_template_order(a, b, 1) is None
 
 
 CASES = (

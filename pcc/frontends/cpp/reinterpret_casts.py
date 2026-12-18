@@ -1,8 +1,9 @@
-"""Single-level object-pointer reinterpretation, N4659 [expr.reinterpret.cast].
+"""Object-pointer reinterpretation, N4659 [expr.reinterpret.cast].
 
 Reuse the existing address representation without granting an access, alignment
-or lifetime proof. Const may be added but not removed. Nested pointer/array,
-reference, function and integer conversions retain separate capability gates.
+or lifetime proof. The cast cannot cast away constness at any pointer level
+that both types have. Array, reference, function and integer conversions
+retain separate capability gates.
 """
 
 from pcc.frontends.c.ast import c_ast
@@ -11,12 +12,28 @@ from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
     ReferenceType,
-    array_type,
-    const_qualified,
+    contains_array,
     contains_function,
+    pointer_qualification_signature,
     pointer_type,
     unqualified,
 )
+
+
+def casts_away_constness(source, target):
+    """[expr.const.cast]/7, for the pointer levels that both types have.
+
+    The source with the qualifiers of the target at these levels must be
+    reachable by a qualification conversion ([conv.qual]/3).
+    """
+    _, before = pointer_qualification_signature(source)
+    _, after = pointer_qualification_signature(target)
+    for level in range(1, min(len(before), len(after))):
+        if before[level] and not after[level]:
+            return True
+        if after[level] and not before[level] and not all(after[1:level]):
+            return True
+    return False
 
 
 def convert(parser, dtype, expression, coord):
@@ -42,15 +59,12 @@ def convert(parser, dtype, expression, coord):
         # other representation mapping is not supplied by this owner.
         raise CppDiagnostic('cpp.unsupported.syntax',
                             'this reinterpret_cast requires object pointers on both sides', coord)
-    if pointer_type(target.pointee) or pointer_type(source.pointee):
-        raise CppDiagnostic('cpp.unsupported.multilevel-pointers',
-                            'reinterpret_cast across nested pointer qualifications is not implemented', coord)
-    if array_type(target.pointee) or array_type(source.pointee):
+    if contains_array(target) or contains_array(source):
         raise CppDiagnostic('cpp.unsupported.syntax',
                             'reinterpret_cast of pointer-to-array representations is not implemented', coord)
-    if const_qualified(source.pointee) and not const_qualified(target.pointee):
+    if casts_away_constness(source, target):
         raise CppDiagnostic('cpp.invalid-reinterpret-cast',
-                            'reinterpret_cast cannot remove pointee const qualification', coord)
+                            'reinterpret_cast cannot cast away constness', coord)
     # Pointees may be incomplete: conversion alone does not require layout or
     # access their storage. Existing object-pointer representation is unchanged,
     # including typed nulls and the address of a pointer-interconvertible object.
@@ -58,8 +72,9 @@ def convert(parser, dtype, expression, coord):
     typename = c_ast.Typename(None, [], parser._scalar_type(None, target, coord), coord)
     node = c_ast.Cast(typename, expression.node, coord)
     # [expr.const]/2 excludes reinterpret_cast even when the operand itself
-    # carries an address/null constant fact. Never mint a static-address proof.
-    return Expression(node, target, constant_fact=not_constant(
+    # carries an address/null constant fact. [basic.start.static]/3 still lets
+    # the address of an object initialize static storage without code.
+    return Expression(node, target, static_address=expression.static_address, constant_fact=not_constant(
         target, 'reinterpret_cast is not a C++17 core constant expression', coord))
 
 

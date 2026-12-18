@@ -642,8 +642,9 @@ def _validate_section(
             raise MachOEmitError(f"bad symbol name {sym.name!r}")
         if not isinstance(sym.weak_definition, bool):
             raise MachOEmitError("weak definition flag must be boolean")
-        if sym.weak_definition and (not sym.external or not sec.is_code):
-            raise MachOEmitError("weak definition requires an external code symbol")
+        if sym.weak_definition and (not sym.external or not spec.holds_weak_definitions(
+                sec.segname, sec.sectname, sec.is_code)):
+            raise MachOEmitError("weak definition requires an external code or constant data symbol")
         if sym.private_external and not sym.external:
             raise MachOEmitError(
                 f"private-extern symbol {sym.name!r} must also be external"

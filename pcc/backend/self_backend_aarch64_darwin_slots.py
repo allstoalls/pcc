@@ -247,15 +247,20 @@ def copy_address_to_address(
     src_addr_reg: str, dst_addr_reg: str, size: int
 ) -> list[str]:
     lines: list[str] = []
+    # Both bases must survive every chunk, so an offset is never added to one
+    # in place, and a large offset is materialized in the result register.
+    data_reg = _pick_copy_data_reg(src_addr_reg, dst_addr_reg, chunk_size=8)
+    dst_chunk_reg = _pick_temp_xreg(src_addr_reg, dst_addr_reg, data_reg)
+    src_chunk_reg = _pick_temp_xreg(src_addr_reg, dst_addr_reg, dst_chunk_reg)
     for offset, chunk_size in aggregate_copy_chunks(size):
         reg = _pick_copy_data_reg(src_addr_reg, dst_addr_reg, chunk_size=chunk_size)
         src_reg = src_addr_reg
         dst_reg = dst_addr_reg
         if offset:
-            lines.extend(emit_add_offset("x16", src_addr_reg, offset))
-            lines.extend(emit_add_offset("x17", dst_addr_reg, offset))
-            src_reg = "x16"
-            dst_reg = "x17"
+            lines.extend(emit_add_offset(src_chunk_reg, src_addr_reg, offset, scratch_reg=src_chunk_reg))
+            lines.extend(emit_add_offset(dst_chunk_reg, dst_addr_reg, offset, scratch_reg=dst_chunk_reg))
+            src_reg = src_chunk_reg
+            dst_reg = dst_chunk_reg
         lines.append(
             emitted_memory_instruction_line(
                 chunk_load_op(chunk_size, stack=False), reg, src_reg
@@ -380,8 +385,9 @@ def zero_address(addr_reg: str, size: int) -> list[str]:
         reg = zero_reg if chunk_size > 4 else f"w{zero_reg[1:]}"
         target_reg = addr_reg
         if offset:
-            lines.extend(emit_add_offset("x16", addr_reg, offset))
-            target_reg = "x16"
+            # The default scratch register may be the one that holds the zero.
+            target_reg = _pick_temp_xreg(addr_reg, zero_reg, "x17")
+            lines.extend(emit_add_offset(target_reg, addr_reg, offset, scratch_reg=target_reg))
         lines.append(
             emitted_memory_instruction_line(
                 chunk_store_op(chunk_size, stack=False), reg, target_reg

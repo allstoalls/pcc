@@ -28,7 +28,7 @@ from pcc.frontends.cpp.classes import (
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.parser import CppToken, Expression
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.types import ConstType, PointerType, c_type_names, unqualified
+from pcc.frontends.cpp.types import ArithmeticTypes, ConstType, PointerType, c_type_names, unqualified
 
 
 COORD = Coord("class-model.cpp", 3, 7)
@@ -56,7 +56,8 @@ def project_type(name, dtype, coord):
 
 
 def access(dtype, name="value", operator=".", scope=None, lvalue=True):
-    parser = SimpleNamespace(scope=Scope() if scope is None else scope)
+    parser = SimpleNamespace(scope=Scope() if scope is None else scope, parsing_template=True,
+                             types=ArithmeticTypes("x86_64-unknown-linux-gnu"))
     expr = Expression(c_ast.ID("object", COORD), dtype, lvalue=lvalue)
     return member_access(parser, expr, operator, CppToken("ID", name, COORD))
 

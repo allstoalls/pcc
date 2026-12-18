@@ -77,12 +77,7 @@ INVALID = (
 )
 
 UNIMPLEMENTED = (
-    'int get();int value=get();',
-    'int a=42;int b=a;',
-    'double value=1.5;',
     'int value{42};',
-    'int a=1,b=2;',
-    'struct S{int value;};S object;',
     'inline int value=42;',
     'thread_local int value=42;',
     'int value=42;template<class T>T get(T x){return value;}',
@@ -90,7 +85,6 @@ UNIMPLEMENTED = (
     'struct S{};int S;',
     'int S;struct S{};',
     'int E;enum E{A};',
-    'int *get();int *p=get();',
 )
 
 

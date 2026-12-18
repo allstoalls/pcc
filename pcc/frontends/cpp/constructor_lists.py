@@ -40,6 +40,10 @@ def parse_arguments(parser):
                 "cpp.unsupported.constructor-list-initialization",
                 "braced constructor arguments require list-specific overload resolution", clause.coord,
             )
+        if is_class_type(clause.dtype) and len(initializer.clauses) == 1:
+            # [over.match.list] reaches the copy constructor of this class.
+            # The construction owner rejects every other class argument.
+            return [clause]
         if is_class_type(clause.dtype):
             raise CppDiagnostic(
                 "cpp.unsupported.class-initialization",

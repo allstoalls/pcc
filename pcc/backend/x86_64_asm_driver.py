@@ -39,6 +39,7 @@ from .elf_x86_64 import (
     ElfSection,
     ElfSymbol,
 )
+from .x86_64_symbol_names import object_symbol_name
 from .x86_64_encode import (
     X86EncodeError,
     _OperandParseCache,
@@ -842,7 +843,7 @@ def _assemble_file(
             elif symbol_type == STT_NOTYPE:
                 symbol_type = STT_FUNC if section.flags & SHF_EXECINSTR else STT_OBJECT
             record = ElfSymbol(
-                name,
+                object_symbol_name(name),
                 section_indices[section_name],
                 offset,
                 symbol_size or 0,
@@ -859,7 +860,7 @@ def _assemble_file(
     for name in sorted(undefined_symbols):
         meta = symbol_meta.get(name)
         global_symbols.append(ElfSymbol(
-            name, 0, 0, 0, STB_WEAK if meta is not None and meta.weak else STB_GLOBAL,
+            object_symbol_name(name), 0, 0, 0, STB_WEAK if meta is not None and meta.weak else STB_GLOBAL,
             STT_NOTYPE if meta is None else meta.type,
         ))
     all_symbols = [ElfSymbol.null(), *local_symbols, *global_symbols]
@@ -873,7 +874,7 @@ def _assemble_file(
         section = sections[name]
         relocations: list[ElfRelocation] = []
         for relocation in section_relocations[name]:
-            symbol_index = symbol_indices.get(relocation.symbol)
+            symbol_index = symbol_indices.get(object_symbol_name(relocation.symbol))
             if symbol_index is None:
                 raise X86EncodeError(
                     f"relocation symbol {relocation.symbol!r} was not materialized"

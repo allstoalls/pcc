@@ -652,6 +652,7 @@ def prepare_executable_object(
     coordinator_timing=None,
     required_symbols=(),
     runtime_main=False,
+    _relinked: bool = False,
 ):
     """Resolve a final link job into its reusable relocatable state.
 
@@ -660,6 +661,10 @@ def prepare_executable_object(
     the command-line objects.  The returned object is still pre-layout and
     pre-relocation, so compatible input payloads can patch it before final
     executable layout without re-reading and re-merging every input module.
+
+    ``_relinked`` says that the result is an input of another link, as it is
+    when a shared library is published. Only the last link may encode the
+    runtime stack-map table, which no later merge reads.
 
     ``_consume_inputs`` transfers the caller's mutable input list. The owned
     CLI uses it to retire decoded inputs after the merge; ordinary API calls
@@ -776,7 +781,7 @@ def prepare_executable_object(
             resolved_objects,
             _consume_inputs=_consume_inputs,
             _source_view=_source_view,
-            _final_executable=semantic_manifest is None,
+            _final_executable=semantic_manifest is None and not _relinked,
         )
     else:
         merged = link_relocatable_native(
@@ -784,7 +789,7 @@ def prepare_executable_object(
             _consume_inputs=_consume_inputs,
             _source_view=_source_view,
             compact_budget=compact_budget,
-            _final_executable=semantic_manifest is None,
+            _final_executable=semantic_manifest is None and not _relinked,
         )
     if coordinator_timing is not None:
         coordinator_timing.complete("macho_prepare_merge", merge_started)

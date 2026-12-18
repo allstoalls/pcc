@@ -7,7 +7,9 @@ from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, complex_real_typ
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
-from pcc.frontends.c.codegen.c_layout import ir_type_align, ir_type_size, is_floating_ir_type, is_struct_ir_type
+from pcc.frontends.c.codegen.c_layout import (
+    complex_ir_type, ir_type_align, ir_type_size, is_complex_ir_type, is_floating_ir_type, is_struct_ir_type,
+)
 
 bool_t = ir.IntType(1)
 int8_t = ir.IntType(8)
@@ -92,7 +94,11 @@ def get_ir_type_from_names(names, target_triple=""):
     # Do not let the compatibility tail map a complex type to its
     # real component (or an unrecognized type to i64).
     if "_Complex" in names:
-        raise CodegenError("C complex types are not implemented")
+        try:
+            real_names = complex_real_type_names(names)
+        except ValueError as exc:
+            raise CodegenError(str(exc)) from exc
+        return complex_ir_type(get_ir_type_from_names(real_names, target_triple))
     canonical = " ".join(sorted(names))
     type_map = {
         "_Bool": bool_t,
@@ -252,7 +258,7 @@ def _resolve_union_type(union_node, target_triple=""):
             )
         if isinstance(member_type, ir.PointerType):
             size = 8
-        if is_floating_ir_type(member_type):
+        if is_floating_ir_type(member_type) or is_complex_ir_type(member_type):
             size = ir_type_size(member_type)
         alignment = ir_type_align(member_type)
         max_size = max(max_size, size)

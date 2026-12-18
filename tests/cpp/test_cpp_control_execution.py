@@ -130,8 +130,8 @@ def test_cpp_control_host_owned_artifact_is_deterministic(owned_only, name, sour
     (
         ("int cpp_test_entry(){if(int x=2)return x;return 0;}",
          "cpp.unsupported.condition-declaration"),
-        ("int cpp_test_entry(){if constexpr(true)return 1;return 0;}",
-         "cpp.unsupported.syntax"),
+        ("int cpp_test_entry(){int n=1;if constexpr(n)return 1;return 0;}",
+         "cpp.unsupported.if-constexpr"),
         ("void f(){}int cpp_test_entry(){if(f())return 1;return 0;}", "cpp.void-value"),
         ("int cpp_test_entry(){break;return 0;}", "cpp.jump-outside-loop"),
         ("int cpp_test_entry(){if(true)int x=2;return x;}", "cpp.undeclared"),

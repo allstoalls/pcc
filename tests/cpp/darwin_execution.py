@@ -52,6 +52,15 @@ int main() {
 '''
 
 
+def allocation_support(ir):
+    """The driver's default allocation functions, if the unit's IR declares any."""
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    if not any(line.startswith('declare ') and ('@_Zn' in line or '@_Zd' in line) for line in ir.splitlines()):
+        return []
+    units = CEvaluator(target_triple=TARGET)._cxx_allocation_support_units([('unit.cpp', '', None, [])])
+    return [unit[1] for unit in units]
+
+
 def run_owned_cpp(units, tmp_path, monkeypatch):
     """Compile every unit, run the observer, return cpp_test_entry()'s int."""
     from pcc.backend import macho_exec, macho_obj
@@ -61,7 +70,7 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
     from pcc.frontends.c.passes.context import PassContext
     from pcc.frontends.cpp import CppParser
     from tests.cpp.owned_execution import entry_definition
-    objects, entry = [], None
+    objects, entry, support = [], None, []
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, 'Popen', lambda *a, **k: pytest.fail('owned compile/link invoked a tool'))
         for filename, source in units:
@@ -74,7 +83,10 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
             generator = CCodeGenerator(translation_unit_name=filename,
                                        pass_ctx=PassContext(opt_level=0, target_triple=TARGET))
             generator.generate_code(ast)
-            objects.append(emit_owned_object(postprocess_ir_text(str(generator.module)), TARGET))
+            ir = postprocess_ir_text(str(generator.module))
+            objects.append(emit_owned_object(ir, TARGET))
+            support = support or allocation_support(ir)
+        objects.extend(emit_owned_object(ir, TARGET) for ir in support)
         assert entry is not None, 'no unit defines int cpp_test_entry()'
         sections, undefined = assemble_file(OBSERVER.format(symbol=entry))
         image = macho_exec.link_executable([*objects, macho_obj.emit_object(sections, undefined=undefined)])

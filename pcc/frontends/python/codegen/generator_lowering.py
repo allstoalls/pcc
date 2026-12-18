@@ -301,12 +301,12 @@ def _inline_generator_frames(host) -> bool:
     )
 
 
-def _generator_qualname(host, fd, class_info) -> str:
-    """The generator function's ``__qualname__``: ``Class.method`` for a
-    method, ``outer.<locals>.inner`` for a hoisted nested def, else its
-    source name."""
+def function_qualname(host, fd, class_info) -> str:
+    """The ``__qualname__`` of ``fd``: ``outer.<locals>.inner`` for a
+    hoisted nested def, ``Class.method`` for a method of ``class_info``, else
+    its source name."""
     hoisted = getattr(host, "_hoisted_qualnames", {})
-    if class_info is not None:
+    if class_info is not None and fd.name not in hoisted:
         return (hoisted.get(class_info.name) or class_info.name) + "." + _source_name(fd)
     return hoisted.get(fd.name) or _source_name(fd)
 
@@ -2791,7 +2791,7 @@ class GeneratorLoweringMixin:
         # the last dotted part) and shows it in its repr, as CPython does.
         self.builder.call(
             self.runtime["py_gen_set_qualname"],
-            [gen, self._pooled_cstr_ptr(_generator_qualname(self, fd, class_info), ".pygen.qualname")],
+            [gen, self._pooled_cstr_ptr(function_qualname(self, fd, class_info), ".pygen.qualname")],
         )
         # Source generators preserve their parking effect marker, but a
         # virtual-thread call must return them as data instead of delegating.
@@ -3064,7 +3064,7 @@ class GeneratorLoweringMixin:
             frame_qualname = None
             if class_info is not None:
                 # A method generator's frame shows ``Class.method``.
-                frame_qualname = _generator_qualname(self, fd, class_info)
+                frame_qualname = function_qualname(self, fd, class_info)
             self._instrument_python_activation(fn, frame_qualname)
         self.builder = saved_builder
         self.current_function = saved_fn

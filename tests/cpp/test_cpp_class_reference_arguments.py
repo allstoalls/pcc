@@ -101,10 +101,6 @@ INVALID = (
      'int g(){S s{1};return ::f(s);}', 'cpp.ambiguous-overload'),
 )
 DEFERRED = (
-    ('unqualified-free-call', 'struct S{int n;};int f(const S&s){return s.n;}int g(){S s{42};return f(s);}', 'cpp.unsupported.class-values'),
-    ('adl-only-free-call', 'namespace N{struct S{int n;};int f(const S&s){return s.n;}}'
-     'int g(){N::S s{42};return f(s);}', 'cpp.unsupported.class-values'),
-    ('class-by-value-call', 'struct S{int n;};int f(S);int g(){S s{42};return ::f(s);}', 'cpp.unsupported.class-value-abi'),
     ('class-ellipsis-call', 'struct S{int n;};int f(int,...);int g(){S s{42};return ::f(0,s);}', 'cpp.unsupported.class-value-abi'),
     # The original now reaches the unchanged class-value ellipsis boundary.
     ('static-member-class-ellipsis', 'struct S{int n;};struct H{static int f(int,...);};'
@@ -112,8 +108,6 @@ DEFERRED = (
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
     ('class-temporary-binding', 'struct S{S(int){} };int f(const S&);int g(){return ::f(S(42));}', 'cpp.unsupported.class-initialization'),
     ('reference-default', 'struct S{};S&object();int f(const S&s=object());', 'cpp.unsupported.default-argument-context'),
-    ('class-reference-template', 'template<class T>int f(const T&s){return 42;}', 'cpp.unsupported.references'),
-    ('class-template-reference-member', 'template<class T>struct H{int f(const T&s){return 42;}};', 'cpp.unsupported.references'),
     ('variadic-reference-signature', 'struct S{};int f(const S&,...);', 'cpp.unsupported.references'),
 )
 
@@ -135,13 +129,11 @@ def test_selected_class_reference_projects_address_not_aggregate_value():
     assert isinstance(argument.expr, c_ast.ID) and argument.expr.name == declaration.name
 
 
-def test_unqualified_class_arguments_stop_before_adl(monkeypatch):
+def test_unqualified_class_arguments_use_adl(monkeypatch):
     import pcc.frontends.cpp.parser as parser_module
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError('unqualified class-value call reached ADL')
-
-    monkeypatch.setattr(parser_module, 'argument_dependent_lookup', forbidden)
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser().parse('struct S{};void f(const S&s){}void g(){S s;f(s);}')
-    assert caught.value.code == 'cpp.unsupported.class-values'
+    lookup, seen = parser_module.argument_dependent_lookup, []
+    monkeypatch.setattr(parser_module, 'argument_dependent_lookup',
+                        lambda *args, **kwargs: seen.append(args) or lookup(*args, **kwargs))
+    CppParser().parse('struct S{};void f(const S&s){}void g(){S s;f(s);}')
+    assert seen

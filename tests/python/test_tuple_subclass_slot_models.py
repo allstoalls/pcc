@@ -433,6 +433,10 @@ class SelectionMemory(TupleViewMemory):
                 node.decorator_list=[];body.append(node)
         exec(compile(ast.Module(body=body,type_ignores=[]),str(PORT),'exec'),self.ns)
         self.ns['py_int_value_i64']=lambda value:value
+        # The runtime puts __new__ into the namespaces of object and str when
+        # super() first asks for it; the model's classes hold theirs from the
+        # start.
+        self.ns['_super_new_prepare']=lambda actual:None
 
     def bind_method(self,function,receiver,name):
         assert function.leases>0 and receiver.leases>0

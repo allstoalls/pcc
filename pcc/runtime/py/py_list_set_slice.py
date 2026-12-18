@@ -42,6 +42,12 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
@@ -246,12 +252,30 @@ def _normalize_set_slice_scalars(
     store_i64(hi_out, 0, hi)
 
 
+def _iterable_items(iterable):
+    """A list of the items of ``iterable``, NEW; NULL with an exception."""
+    iterator = py_obj_iter(iterable)
+    if ptr_is_null(iterator) != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0:
+            py_clear_exception()
+            py_raise_owned(py_exc_new(3, cstr("must assign iterable to extended slice")))
+        return null()
+    items = py_list_new(0)
+    if ptr_is_null(items) == 0:
+        py_list_extend(items, iterator)
+        if py_err_occurred() != 0:
+            py_decref(items)
+            items = null()
+    py_decref(iterator)
+    return items
+
+
 def _snapshot_set_slice_replacement(replacement):
     tag: int = _type_of(replacement)
     if tag == PY_TYPE_LIST:
         return py_list_copy(replacement)
     if tag != PY_TYPE_TUPLE:
-        return null()
+        return _iterable_items(replacement)
     source_slot = stack_alloc(8)
     store_ptr(source_slot, 0, replacement)
     length: int = py_tuple_len(replacement)

@@ -61,6 +61,8 @@ class NamespaceMemory(DictMemory):
             'pcc_gc_store_root_plan_finish': self.copy_finish,
             'py_tuple_from_owned_roots': self.tuple_from_owned_roots,
             'py_list_append_from_slots': self.append_from_slots,
+            # These classes have no builtin base, so no flag to mark.
+            '_class_mark_builtin_roles': lambda cls: None,
         })
         for file, prefixes, names in (
             ('py_protocol_runtime.py', (), {'py_dict_storage_slots'}),

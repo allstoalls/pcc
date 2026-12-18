@@ -32,6 +32,7 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
+    memcpy,
     null,
     ptr_add,
     ptr_is_null,
@@ -78,6 +79,7 @@ py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 PyObject_CheckBuffer = extern("PyObject_CheckBuffer", (c_ptr,), c_int32)
 PyObject_GetIter = extern("PyObject_GetIter", (c_ptr,), c_ptr)
 PyIter_Next = extern("PyIter_Next", (c_ptr,), c_ptr)
@@ -315,6 +317,41 @@ def PyBytes_FromStringAndSize(value, size: int):
         _raise_collection(2, cstr("negative bytes size"))
         return null()
     return py_bytes_new(value, size)
+
+
+@c_abi_typed_export("_PyBytes_Resize", "i32", ("ptr", "i64"))
+def _PyBytes_Resize(slot, size: int) -> int:
+    """Replace the bytes object in ``*slot`` by one of ``size`` bytes.
+
+    The call takes over the reference in the slot. An object cannot change
+    its size in place here, so the kept bytes move to a new object and other
+    holders of the old one do not notice. Bytes past the old length are
+    unset, as after PyBytes_FromStringAndSize(NULL, size). A failure leaves
+    NULL in the slot.
+    """
+    old = load_ptr(slot, 0)
+    if _is_exact_type(old, PY_TYPE_BYTES) == 0 or size < 0:
+        store_ptr(slot, 0, null())
+        py_decref(old)
+        PyErr_BadInternalCall()
+        return -1
+    kept: int = load_i64(old, 16)
+    if kept == size:
+        return 0
+    resized = null()
+    if size > 9223372036854775807 - 25:  # the header and the trailing NUL
+        _raise_collection(19, cstr("bytes: out of memory"))
+    else:
+        resized = py_bytes_new(null(), size)
+    if not ptr_is_null(resized):
+        if kept > size:
+            kept = size
+        memcpy(ptr_add(resized, 24), ptr_add(old, 24), kept)
+    store_ptr(slot, 0, resized)
+    py_decref(old)
+    if ptr_is_null(resized):
+        return -1
+    return 0
 
 
 @c_abi_typed_export("PyBytes_FromString", "ptr", ("ptr",))

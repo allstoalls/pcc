@@ -180,7 +180,7 @@ def test_self_emitted_tls_initializers_and_thread_isolation(tmp_path, request, m
 
 @pytest.mark.parametrize("declaration", [
     "@value = thread_local(localexec) global i32 7",
-    "@value = thread_local global [2 x i32] [i32 7, i32 9]",
+    "@other = global i32 1\n@value = thread_local global [1 x ptr] [ptr @other]",
     "@value = thread_local global ptr inttoptr (i64 1 to ptr)",
     '@value = thread_local global i32 7, section "custom"',
     "@value = weak thread_local global i32 7",
@@ -188,6 +188,16 @@ def test_self_emitted_tls_initializers_and_thread_isolation(tmp_path, request, m
 def test_unsupported_tls_definitions_fail_explicitly(declaration):
     with pytest.raises(BackendUnavailable, match="TLS"):
         emit_aarch64_darwin_asm('target triple = "arm64-apple-darwin"\n' + declaration)
+
+
+def test_aggregate_tls_template_keeps_its_initial_bytes():
+    asm = emit_aarch64_darwin_asm(
+        'target triple = "arm64-apple-darwin"\n'
+        '@values = thread_local global [2 x i32] [i32 7, i32 9]\n'
+        '@text = thread_local global [4 x i8] c"a@b\\00"\n')
+    template = asm[asm.index("_values$tlv$init:"):]
+    assert template.index(".long 7") < template.index(".long 9") < template.index("_values:")
+    assert "_text$tlv$init:" in asm
 
 
 def test_global_initializer_cannot_capture_one_threads_tls_address():

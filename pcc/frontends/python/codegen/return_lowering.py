@@ -1094,6 +1094,7 @@ class ReturnLoweringMixin:
                     )
                 else:
                     value = self._coerce(value, stmt.value.ty, self.current_func_def.return_ty, stmt.value)
+                    self._note_scalar_box(source, value)
                 if (unboxed_owner is not None and value is not unboxed_owner
                         and not isinstance(value.type, ir.PointerType)):
                     # A scalar return ABI reads the object's projection; the

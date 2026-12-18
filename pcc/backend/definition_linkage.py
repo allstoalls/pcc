@@ -48,8 +48,7 @@ def checked_function_definition_linkage(function, target_triple: str) -> str:
 
 
 def supports_external_odr_data_definitions(target_triple: str) -> bool:
-    from .self_backend_target_match import is_x86_64_linux_triple
-    return is_x86_64_linux_triple(target_triple)
+    return supports_external_odr_function_definitions(target_triple)
 
 
 def has_weak_data_linkage(prefix: str) -> bool:
@@ -58,20 +57,26 @@ def has_weak_data_linkage(prefix: str) -> bool:
 
 
 def checked_external_odr_data(global_, target_triple: str) -> bool:
-    """Only bounded readonly integral ODR storage, not general weak data."""
+    """Only constant ODR storage with a complete initializer, not general weak data."""
     if not has_weak_data_linkage(global_.ir_prefix):
         return False
     if not supports_external_odr_data_definitions(target_triple):
         raise BackendUnavailable("external_odr data definitions unavailable for target: " + target_triple)
     if (global_.ir_prefix != "weak_odr" or global_.is_internal or
-            not global_.is_constant or global_.tls_model or not global_.type.is_int or
-            global_.type.width not in (1, 8, 16, 32, 64)):
+            not global_.is_constant or global_.tls_model or not (
+                global_.type.is_array or global_.type.is_struct or
+                global_.type.is_int and global_.type.width in (1, 8, 16, 32, 64))):
         raise BackendUnavailable("unsupported external_odr data definition: " + global_.name)
     if global_.alignment not in (0, global_.type.align) or (
             global_.trailing_attributes and
             global_.trailing_attributes != ("align " + str(global_.alignment),)):
         raise BackendUnavailable("unsupported external_odr data attributes: " + global_.name)
     init = global_.initializer
+    if not global_.type.is_int:
+        # The data owner of the target checks each element that it emits.
+        if not init or any(word in init for word in ("undef", "poison")):
+            raise BackendUnavailable("external_odr data requires a complete initializer: " + global_.name)
+        return True
     if init in ("true", "false") and global_.type.width == 1:
         return True
     if init == "zeroinitializer":

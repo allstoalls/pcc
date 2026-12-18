@@ -391,6 +391,24 @@ def PyObject_GC_UnTrack(op) -> None:
     py_gc_untrack(op)
 
 
+pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
+
+
+@c_abi_typed_export("_Py_SetImmortal", "void", ("ptr",))
+def _Py_SetImmortal(op) -> None:
+    """Keep ``op`` for the rest of the process.
+
+    Reference counting stops here, so the count no longer shows who holds
+    the object. Untrack it first, as CPython does: the cycle collector would
+    otherwise compare that count with the references it finds.
+    """
+    if ptr_is_null(op) or is_tagged_int(op):
+        return
+    if (load_i32(op, 12) & 2) != 0:  # PY_FLAG_GC_TRACKED
+        py_gc_untrack(op)
+    pcc_gc_immortalize(op)
+
+
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)

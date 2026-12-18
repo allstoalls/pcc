@@ -63,6 +63,7 @@ class _IntTextModel:
             "store_i64": lambda p, o, v: self.set_integer(p, o, v, "q"),
             "store_ptr": self.set_pointer,
             "py_obj_type_tag": self.tag,
+            "is_tagged_int": lambda value: int(type(value) is int),
             "py_bytes_data_ptr": self.payload,
             "pcc_gc_load_ptr": lambda _owner, slot: self.get_pointer(slot),
             "pcc_py_gc_minor_graph_lock": self.lock,

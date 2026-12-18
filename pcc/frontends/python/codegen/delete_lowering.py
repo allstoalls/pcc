@@ -238,7 +238,7 @@ class DeleteLoweringMixin:
             if isinstance(target, Subscript):
                 native_slice = (
                     isinstance(target.idx, Slice)
-                    and isinstance(target.obj.ty, (ListType, ByteArrayType, DynType))
+                    and isinstance(target.obj.ty, (ListType, ByteArrayType, ClassType, DynType))
                 )
                 if live_import_expr_binding(self, target.obj) or native_slice:
                     # Bounds can call back, collect or raise. Keep the receiver

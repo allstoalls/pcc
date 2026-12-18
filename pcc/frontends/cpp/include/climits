@@ -34,4 +34,10 @@
 #define LLONG_MIN (-LLONG_MAX - 1LL)
 #define ULLONG_MAX (2ULL * LLONG_MAX + 1ULL)
 
+// The X/Open widths of POSIX <limits.h>. Windows does not have them.
+#ifndef _WIN32
+#define WORD_BIT (__SIZEOF_INT__ * __CHAR_BIT__)
+#define LONG_BIT (__SIZEOF_LONG__ * __CHAR_BIT__)
+#endif
+
 #endif

@@ -60,12 +60,7 @@ INVALID = (
 
 DEFERRED = (
     ('int f(){int x=0;return static_cast<int>(&x);}', 'cpp.unsupported.static-cast'),
-    ('int f(){int x=0;return (long long)&x;}', 'cpp.unsupported.c-style-cast'),
-    ('int f(){void*p=nullptr;int*q=(int*)p;return 0;}', 'cpp.unsupported.c-style-cast'),
-    ('enum class K{A};int f(){K k=static_cast<K>(0);return 0;}', 'cpp.unsupported.enum-casts'),
-    ('enum class K{A};int f(){K k=(K)0;return 0;}', 'cpp.unsupported.enum-casts'),
     ('struct R{};int f(){R r{};return (int)r;}', 'cpp.unsupported.class-conversions'),
-    ('template<class T>T f(T x){return static_cast<T>(x);}', 'cpp.unsupported.static-cast'),
     ('template<class T>int f(T x){return (int)x;}', 'cpp.unsupported.c-style-cast'),
 )
 

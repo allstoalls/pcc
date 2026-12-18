@@ -244,13 +244,14 @@ def test_original_tail_padding_same_bytes_gcc_reference_only(tmp_path, name, sou
 
 
 @pytest.mark.parametrize('used', (False, True))
-def test_original_explicit_delete_preserves_earlier_capability_diagnostic(used):
+def test_original_explicit_delete_deletes_the_derived_default_constructor(used):
     source = EXPLICIT_DELETE_BASE + 'struct D:B{};'
-    if used:
-        source += 'int cpp_test_entry(){D obj;return 42;}'
-    with pytest.raises(CppDiagnostic) as caught:
+    if not used:
         _parse(source)
-    assert caught.value.code == 'cpp.unsupported.inline-member-functions'
+        return
+    with pytest.raises(CppDiagnostic) as caught:
+        _parse(source + 'int cpp_test_entry(){D obj;return 42;}')
+    assert caught.value.code == 'cpp.deleted-default-constructor'
 
 
 @pytest.mark.integration

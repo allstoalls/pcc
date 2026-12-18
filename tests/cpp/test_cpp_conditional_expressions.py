@@ -177,8 +177,6 @@ DEFERRED = (
     ('class-converting-arm', 'struct S{S(int){}};void f(bool c,S*p){c?*p:42;}', 'cpp.unsupported.class-conversions'),
     ('overloaded-comma-declaration', 'struct S{int n;};int operator,(S,int);void f(S*p){true?(*p,42):1;}', 'cpp.unsupported.syntax'),
     ('class-comma-needs-overload-lookup', 'struct S{int n;};void f(S*p){true?(*p,42):1;}', 'cpp.unsupported.class-operators'),
-    ('function-template-pointer', 'template<class T>T*choose(bool c,T*a,T*b){return c?a:b;}', 'cpp.unsupported.pointer-templates'),
-    ('function-pointers', 'using F=int();void f(bool c,F*p,F*q){c?p:q;}', 'cpp.unsupported.function-pointers'),
     ('member-pointers', 'struct S{int a;int b;};void f(bool c){c?&S::a:&S::b;}', 'cpp.unsupported.member-pointers'),
     ('qualified-data-member-pointer',
      'struct S{int x;};void f(){&S::x;}', 'cpp.unsupported.member-pointers'),
@@ -194,8 +192,6 @@ DEFERRED = (
     ('throw-arm', 'int f(bool c){return c?42:throw 1;}', 'cpp.unsupported.exceptions'),
     ('bitfield-lvalue', 'struct S{int a:6;int b:6;};void f(bool c,S*p){(c?p->a:p->b)=21;}', 'cpp.unsupported.classes'),
     ('assignment-result-address', 'void f(bool c){int a=0;int b=0;int*p=&(c?(a=1):(b=2));}', 'cpp.unsupported.references'),
-    ('static-comma-nullptr', 'int f();int*p=(f(),nullptr);', 'cpp.unsupported.static-initialization-analysis'),
-    ('static-conditional-nullptr', 'int f();int*p=f()?nullptr:nullptr;', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 

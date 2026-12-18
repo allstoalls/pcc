@@ -14,6 +14,8 @@ for an array without a cookie. The allocation functions come from the program
 There is no exception support: an allocation failure terminates inside the
 allocation function, and an array size that overflows (or a negative count) is
 passed as SIZE_MAX so that allocation fails, as the Itanium ABI permits.
+`new (std::nothrow) T` calls the allocation function that returns null
+instead, and then initializes nothing ([expr.new]/16).
 Construction or destruction that could throw would terminate as well, so no
 deallocation cleanup path is generated. Class-specific allocation functions,
 placement forms other than the reserved one, aligned (over-aligned) forms,
@@ -92,11 +94,21 @@ def check_new_type(parser, dtype, coord, array):
                                 'array-new class elements require constructor, destructor and cookie semantics', coord)
 
 
-def lower_new(parser, dtype, count, kind, arguments, global_only, coord):
+def _allocate(parser, array, size_type, size, nothrow, coord):
+    if nothrow is None:
+        return _call(parser, ALLOCATION_NAMES[('new', array)], PointerType('void'), (size_type,), [size], coord)
+    # std::nothrow comes from <new>, which declares this function.
+    argument = parser._unary_expression('&', nothrow, coord).node
+    return c_ast.FuncCall(c_ast.ID(ALLOCATION_NAMES[('new', array)] + 'RKSt9nothrow_t', coord),
+                          c_ast.ExprList([size, argument], coord), coord)
+
+
+def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow=None):
     """`new T`, `new T()`, `new T(args)`, `new E[count]` after Sema of the operands.
 
     ``kind`` is 'default', 'value' or 'direct'; ``count`` is None for a
-    non-array new. Returns the typed Expression of the new pointer.
+    non-array new, and ``nothrow`` is the placement argument std::nothrow or
+    None. Returns the typed Expression of the new pointer.
     """
     from pcc.frontends.cpp.parser import Expression
     _require_lp64(parser, coord)
@@ -110,7 +122,7 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord):
     items = []
     if count is None:
         size = parser._sizeof_result(element_size, coord).node
-        raw = _call(parser, ALLOCATION_NAMES[('new', False)], PointerType('void'), (size_type,), [size], coord)
+        raw = _allocate(parser, False, size_type, size, nothrow, coord)
     else:
         if kind != 'default':
             unsupported(coord, 'initialized array-new is not implemented')
@@ -135,11 +147,14 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord):
         size = c_ast.TernaryOp(too_large, all_ones,
                                c_ast.BinaryOp('*', _cast(parser, c_ast.ID(count_name, coord), size_type, coord),
                                               parser._sizeof_result(element_size, coord).node, coord), coord)
-        raw = _call(parser, ALLOCATION_NAMES[('new', True)], PointerType('void'), (size_type,), [size], coord)
+        raw = _allocate(parser, True, size_type, size, nothrow, coord)
     items.append(parser._decl(name, pointer_type, coord, _cast(parser, raw, pointer_type, coord)))
     pointer = c_ast.ID(name, coord)
     if count is None:
-        items.extend(_initialize(parser, dtype, kind, arguments, pointer, coord))
+        initialization = _initialize(parser, dtype, kind, arguments, pointer, coord)
+        if nothrow is not None and initialization:
+            initialization = [c_ast.If(c_ast.ID(name, coord), c_ast.Compound(initialization, coord), None, coord)]
+        items.extend(initialization)
     items.append(c_ast.ID(name, coord))
     node = c_ast.StmtExpr(c_ast.Compound(items, coord), coord)
     return Expression(node, pointer_type, constant_fact=not_constant(pointer_type, 'C++17 new-expression', coord))

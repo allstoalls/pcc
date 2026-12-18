@@ -601,6 +601,7 @@ def py_dealloc_set(o) -> None:
 @c_abi_export("py_dealloc_file")
 def py_dealloc_file(o) -> None:
     py_file_close(o)
+    free(load_ptr(o, 48))  # what the file was opened with (py_file._FILE_OPENED)
     pcc_gc_free_object_memory(o)
 
 

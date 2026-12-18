@@ -36,6 +36,7 @@ _SIGNATURES = {
     "socket_sockname": ("i", "ipi"), "socket_peername": ("i", "ipi"),
     "file_lock_region": ("i", "iiii"),
     "fd_control": ("i", "iii"), "poll_fd": ("i", "iii"),
+    "terminal_window_size": ("i", "ip"),
     "poll_readable_pair": ("i", "iii"),
     "dynamic_library_open_global": ("p", "p"),
 }

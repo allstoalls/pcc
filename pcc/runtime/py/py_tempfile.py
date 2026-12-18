@@ -58,6 +58,8 @@ pcc_platform_ftruncate = extern(
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 py_file_fdopen_options = extern("py_file_fdopen_options",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_ptr)
+py_file_open_buffered = extern("py_file_open_buffered",
+    (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
 py_file_close = extern("py_file_close", (c_ptr,), c_void)
 py_file_close_checked = extern("py_file_close_checked", (c_ptr,), c_void)
@@ -1122,18 +1124,64 @@ def _file_c_int_argument(slots, index: int) -> int:
     return value
 
 
+def _open_names_descriptor(slots) -> int:
+    """Whether the first operand of open or fdopen is an integer."""
+    descriptor = load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE)
+    if is_tagged_int(descriptor):
+        return 1
+    if ptr_is_null(descriptor):
+        return 0
+    tag: int = load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    return 1 if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL else 0
+
+
 def _fdopen_descriptor_type(slots) -> int:
     # os.fdopen explicitly requires an int before delegating to io.open;
     # an arbitrary __index__ provider is accepted by os.close, not fdopen.
-    descriptor = load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE)
-    if is_tagged_int(descriptor):
+    if _open_names_descriptor(slots) != 0:
         return 0
-    if not ptr_is_null(descriptor):
-        tag: int = load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-        if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
-            return 0
     _td_error(3, cstr("invalid fd type: expected integer"))
     return -1
+
+
+@c_abi_export("py_file_open_parameters")
+def py_file_open_parameters(args):
+    """``open`` with all eight parameters given, as a tuple in their order."""
+    if py_tuple_len(args) != _FDOPEN_ARGUMENT_COUNT:
+        return _td_error(3, cstr("open expects eight bound arguments"))
+    slots = stack_alloc(_TD_SLOTS * C_POINTER_SIZE)
+    memset(slots, 0, _TD_SLOTS * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_tempdir_frame_map"), slots)
+    index: int = _FDOPEN_DESCRIPTOR
+    while index < _FDOPEN_ARGUMENT_COUNT:
+        _td_hold(slots, index, py_tuple_get(args, index))
+        index = index + 1
+    buffering: int = -1
+    closefd: int = 1
+    if not py_err_occurred():
+        buffering = _file_c_int_argument(slots, _FDOPEN_BUFFERING)
+    if not py_err_occurred():
+        closefd = py_obj_truthy(load_ptr(slots, _FDOPEN_CLOSEFD * C_POINTER_SIZE))
+    if not py_err_occurred() and not ptr_eq(load_ptr(slots, _FDOPEN_OPENER * C_POINTER_SIZE), _td_none()):
+        _td_error(11, cstr("native open custom openers are not implemented"))
+    descriptor: int = _open_names_descriptor(slots)
+    if not py_err_occurred() and descriptor != 0 and load_i8(target_sys_platform(), 0) == 119:
+        _td_error(11, cstr("native open of a descriptor requires an owned Windows provider"))
+    if not py_err_occurred() and descriptor == 0 and closefd == 0:
+        _td_error(2, cstr("Cannot use closefd=False with file name"))
+    if not py_err_occurred():
+        source = load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE)
+        mode = load_ptr(slots, _FDOPEN_MODE * C_POINTER_SIZE)
+        encoding = load_ptr(slots, _FDOPEN_ENCODING * C_POINTER_SIZE)
+        errors = load_ptr(slots, _FDOPEN_ERRORS * C_POINTER_SIZE)
+        newline = load_ptr(slots, _FDOPEN_NEWLINE * C_POINTER_SIZE)
+        if descriptor != 0:
+            _td_hold(slots, _TD_OUTPUT, py_file_fdopen_options(
+                source, mode, encoding, errors, newline, closefd, buffering))
+        else:
+            _td_hold(slots, _TD_OUTPUT, py_file_open_buffered(
+                source, mode, encoding, errors, newline, buffering))
+    return _nt_finish(slots)
 
 
 @c_abi_export("pcc_file_fdopen_entry")

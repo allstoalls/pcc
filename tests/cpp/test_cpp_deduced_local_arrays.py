@@ -102,10 +102,6 @@ INVALID = (
 )
 DEFERRED = (
     ('brace-elision', 'void f(){int a[][2]={1,2,3,4};}', 'cpp.unsupported.array-brace-elision'),
-    ('class-array-initialization', 'struct S{int n;};void f(){S a[]={{42}};}',
-     'cpp.unsupported.class-array-initialization'),
-    ('string-bound-deduction', 'void f(){char a[]="x";}', 'cpp.unsupported.array-bound-deduction'),
-    ('namespace-array', 'int a[]={1,2};', 'cpp.unsupported.namespace-array-objects'),
     ('template-array', 'template<class T>int f(T x){int a[]={1,2};return a[0];}',
      'cpp.unsupported.array-templates'),
 )

@@ -37,6 +37,7 @@ from pcc.frontends.c.codegen.c_layout import (
     StructStorageSegment,
     ir_type_align as _ir_type_align_static,
     ir_type_size as _ir_type_size_static,
+    is_complex_ir_type as _is_complex_ir_type,
     is_floating_ir_type as _is_floating_ir_type_static,
     is_struct_ir_type as _is_struct_ir_type,
 )
@@ -78,6 +79,7 @@ from pcc.frontends.c.codegen.c_libc_declarations import (
     libc_registry_shadow_names,
     refresh_libc_registry_from_declarative,
 )
+from pcc.frontends.c.codegen.c_complex_lowering import CComplexLoweringMixin
 from pcc.frontends.c.codegen.c_expression_flow import CExpressionFlowMixin
 from pcc.frontends.c.codegen.c_unevaluated_types import CUnevaluatedTypeMixin, UnevaluatedVLAType
 from pcc.frontends.c.codegen.c_control_flow import CControlFlowMixin
@@ -91,6 +93,7 @@ from pcc.frontends.c.codegen.c_integer_fold_contract import (
 )
 from pcc.frontends.c.codegen.c_switch_flow import CSwitchFlowMixin
 from pcc.frontends.c.codegen.c_ssa_lowering import CSSALoweringMixin
+from pcc.frontends.c.codegen.c_volatile import LVALUE_NODES, CVolatileAccessMixin
 IRBuilder = ir.IRBuilder
 from pcc.frontends.c.codegen.c_varargs import (
     build_report as _build_varargs_report,
@@ -250,7 +253,9 @@ _AARCH64_BRANCH_PROTECTION_ATTRS = (
 
 
 class CCodeGenerator(
+    CVolatileAccessMixin,
     CUnevaluatedTypeMixin,
+    CComplexLoweringMixin,
     CExpressionFlowMixin,
     CControlFlowMixin,
     CDeclarationLoweringMixin,
@@ -288,8 +293,10 @@ class CCodeGenerator(
         self.in_global = True
         self._declared_libc = set()
         self._unsigned_bindings = set()  # alloca/global ids with unsigned type
-        self._volatile_local_slots = {}
-        self._admitted_volatile_declarations = {}
+        # Set by the driver before code generation; see c_volatile.
+        self.volatile_functions = set()
+        self.record_members = {}
+        self._enter_volatile_function(None)
         self._unsigned_pointee_bindings = set()
         self._unsigned_return_bindings = set()
         self._vla_bindings = set()
@@ -312,6 +319,7 @@ class CCodeGenerator(
             translation_unit_name
         )
         self._global_compound_literal_cache = {}
+        self._static_local_owners = {}
         self._switch_contexts = []
         # Each translation unit already has its own IR Context. A process-wide
         # serial here cannot add isolation, but makes identical compilations
@@ -585,10 +593,17 @@ class CCodeGenerator(
             return f"__pcc_internal_{self.translation_unit_name}_{name}"
         return name
 
-    def _static_local_symbol_name(self, name):
+    def _static_local_symbol_name(self, decl):
+        """One symbol per declaration: sibling scopes may reuse the name."""
+        base = f"__static_{self.function.name}_{decl.name}"
         if self.translation_unit_name:
-            return f"__static_{self.translation_unit_name}_{self.function.name}_{name}"
-        return f"__static_{self.function.name}_{name}"
+            base = f"__static_{self.translation_unit_name}_{self.function.name}_{decl.name}"
+        candidate = base
+        ordinal = 1
+        while self._static_local_owners.setdefault(candidate, decl) is not decl:
+            ordinal += 1
+            candidate = f"{base}__scope{ordinal}"
+        return candidate
 
     def _create_bound_global(
         self, bind_name, ir_type, symbol_name=None, external=False, storage=None
@@ -1046,7 +1061,7 @@ class CCodeGenerator(
                 self._unsigned_bindings.add(binding)
 
     def _mark_unsigned_pointee(self, binding):
-        """Mark a pointer/array binding whose immediate pointee is unsigned."""
+        """Mark a pointer/array binding that leads to an unsigned scalar."""
         if binding is not None:
             try:
                 binding._pcc_unsigned_pointee_binding = True
@@ -1054,9 +1069,12 @@ class CCodeGenerator(
                 self._unsigned_pointee_bindings.add(binding)
 
     def _mark_unsigned_return(self, binding):
-        """Mark a function or function-pointer binding with unsigned return."""
+        """Mark a function or function-pointer binding with unsigned return.
+
+        For a pointer result this describes the scalar that the pointer leads to.
+        """
         if binding is not None:
-            if isinstance(binding, ir.Function):
+            if isinstance(binding, ir.Function) and isinstance(binding.return_value.type, ir.IntType):
                 # Integer IR widths do not encode the source's signedness.
                 # Keep it at the producer for typed native evaluation too.
                 binding.attributes.add('"pcc-c-unsigned-return"')
@@ -1211,6 +1229,38 @@ class CCodeGenerator(
             return self._tag_unsigned_pointee(val)
         return self._tag_unsigned(val)
 
+    def _view_as_type_of(self, target, value):
+        """`value` with the C type of `target`, which has the same IR type.
+
+        The result is a new value when the signedness differs, so that the
+        operand keeps its own type.
+        """
+        if value.type != target.type:
+            return value
+        if isinstance(value.type, ir.IntType) and value.type.width > 1:
+            unsigned = self._is_unsigned_val(target)
+            if unsigned == self._is_unsigned_val(value):
+                return value
+            view = self.builder.add(value, ir.Constant(value.type, 0), "assigned")
+            return self._tag_unsigned(view) if unsigned else self._clear_unsigned(view)
+        if isinstance(value.type, ir.PointerType):
+            unsigned = self._is_unsigned_pointee(target)
+            if unsigned == self._is_unsigned_pointee(value):
+                return value
+            view = self.builder.gep(value, [ir.Constant(int64_t, 0)], name="assigned")
+            view._pcc_unsigned_pointee = unsigned
+            return view
+        return value
+
+    def _offset_pointer(self, pointer, index, name):
+        """`pointer + index`, which leads to the same C type as `pointer`."""
+        result = self.builder.gep(pointer, [index], name=name)
+        if self._is_unsigned_pointee(pointer):
+            self._tag_unsigned_pointee(result)
+        if self._is_unsigned_return(pointer):
+            self._tag_unsigned_return(result)
+        return result
+
     def _tag_unsigned_return(self, val):
         try:
             val._pcc_unsigned_return = True
@@ -1303,6 +1353,8 @@ class CCodeGenerator(
         lhs_type = self._integer_promotion_ir_type(lhs_type)
         rhs_type = self._integer_promotion_ir_type(rhs_type)
 
+        if _is_complex_ir_type(lhs_type) or _is_complex_ir_type(rhs_type):
+            return self._complex_common_type(lhs_type, rhs_type)
         if self._is_floating_ir_type(lhs_type) or self._is_floating_ir_type(rhs_type):
             if self._is_floating_ir_type(lhs_type) and self._is_floating_ir_type(
                 rhs_type
@@ -1937,6 +1989,8 @@ class CCodeGenerator(
             self._aligned_local_slots = getattr(self, "_aligned_local_slots", set()) | {id(ret)}
         else:
             ret = entry_builder.alloca(ir_type, size=None, name=name)
+        if name is not None and name == self._pending_volatile_local:
+            self._mark_volatile_slot(ret)
         if (
             self.builder is not None
             and current_block is entry_block
@@ -1972,6 +2026,8 @@ class CCodeGenerator(
         fn = disp.get(type(node).__name__)
         if fn is None:
             return None, None
+        if self._volatile_function and isinstance(node, LVALUE_NODES):
+            return self._codegen_lvalue(fn, node)
         return fn(self, node)
 
     @staticmethod
@@ -2027,7 +2083,7 @@ class CCodeGenerator(
     def codegen_FileAST(self, node):
         # Every GNU attribute is honored, inert or an explicit gap before IR.
         from pcc.frontends.c.codegen.c_gnu_attributes import check_translation_unit
-        self._admitted_complex_double = check_translation_unit(node, str(self.module.triple))
+        check_translation_unit(node, str(self.module.triple))
         # Collect names of functions that have definitions (FuncDef)
         funcdef_names = set()
         for ext in node.ext:
@@ -2275,20 +2331,10 @@ class CCodeGenerator(
         if aggregate_copy is not None:
             return aggregate_copy
 
-        # A plain scalar assignment does not read its volatile left operand.
-        if self._volatile_local_slots and node.op == "=" and isinstance(node.lvalue, c_ast.ID):
-            stored = self.env.get(node.lvalue.name)
-            if isinstance(stored, tuple) and self._is_volatile_local_slot(stored[1]):
-                target_type, addr = stored
-                self._set_expr_ir_type(node.lvalue, target_type)
-                rv, _ = self.codegen(node.rvalue)
-                if rv is None:
-                    raise CodegenError("volatile assignment requires a scalar value")
-                if rv.type != target_type:
-                    rv = self._implicit_convert(rv, target_type,
-                                                target_unsigned=True if self._is_unsigned_binding(addr) else None)
-                self._safe_store(rv, addr)
-                return rv, addr
+        if self._volatile_function and node.op == "=":
+            # A plain assignment does not read its left operand. The ordinary
+            # load that comes with the address is dead and is removed later.
+            self._unread_lvalue = node.lvalue
         lv, lv_addr = self.codegen(node.lvalue)
         rv, _ = self.codegen(node.rvalue)
         if lv is None or rv is None:
@@ -2316,6 +2362,15 @@ class CCodeGenerator(
             ("^=", dispatch_type_int): self.builder.xor,
         }
         is_unsigned = False
+        left = lv
+        if node.op != "=" and (_is_complex_ir_type(lv.type) or _is_complex_ir_type(rv.type)):
+            if is_bitfield:
+                raise CodegenError("C complex types are not implemented in a bit-field assignment")
+            result = self._implicit_convert(
+                self._complex_binary(node.op[:-1], lv, rv), lv.type,
+                target_unsigned=True if self._is_unsigned_binding(lv_addr) else None)
+            self._safe_store(result, lv_addr)
+            return result, lv_addr
         # Promote mismatched types before compound assignment
         if isinstance(lv.type, ir.IntType) and isinstance(rv.type, ir.IntType):
             if node.op in ("<<=", ">>="):
@@ -2372,6 +2427,7 @@ class CCodeGenerator(
                 rv = self._load_bitfield(lv_addr)
             else:
                 self._safe_store(rv, lv_addr)
+                rv = self._view_as_type_of(left, rv)
             return rv, lv_addr  # return value for chained assignment
         else:
             # Pointer compound assignment: p += n, p -= n
@@ -2379,10 +2435,10 @@ class CCodeGenerator(
                 rv = self._integer_promotion(rv)
                 rv = self._convert_int_value(rv, int64_t, result_unsigned=False)
                 if node.op == "+=":
-                    addresult = self.builder.gep(lv, [rv], name="ptradd")
+                    addresult = self._offset_pointer(lv, rv, "ptradd")
                 elif node.op == "-=":
                     neg = self.builder.neg(rv, "neg")
-                    addresult = self.builder.gep(lv, [neg], name="ptrsub")
+                    addresult = self._offset_pointer(lv, neg, "ptrsub")
                 else:
                     addresult = handle(lv, rv, "addtmp")
             else:
@@ -2403,8 +2459,12 @@ class CCodeGenerator(
             if is_bitfield:
                 self._store_bitfield(addresult, lv_addr)
                 return self._load_bitfield(lv_addr), lv_addr
+            # C17 6.5.16p3: the value has the type of the left operand.
+            if addresult.type != left.type:
+                addresult = self._implicit_convert(
+                    addresult, left.type, target_unsigned=self._is_unsigned_val(left))
             self._safe_store(addresult, lv_addr)
-            return addresult, lv_addr
+            return self._view_as_type_of(left, addresult), lv_addr
 
     @staticmethod
     def _is_direct_addressable_aggregate_expr(node):
@@ -2772,11 +2832,13 @@ class CCodeGenerator(
             lv, lv_addr = self.codegen(node.expr)
             if lv is None:
                 return ir.Constant(int64_t, 0), None
+            if _is_complex_ir_type(lv.type):
+                raise CodegenError("C complex types are not implemented for increment and decrement")
             is_post = node.op.startswith("p")
             is_inc = "+" in node.op
             if isinstance(lv.type, ir.PointerType):
                 delta = ir.Constant(int64_t, 1 if is_inc else -1)
-                new_val = self.builder.gep(lv, [delta], name="ptrincdec")
+                new_val = self._offset_pointer(lv, delta, "ptrincdec")
             elif self._is_floating_ir_type(lv.type):
                 one = ir.Constant(lv.type, 1.0)
                 new_val = (
@@ -2815,6 +2877,8 @@ class CCodeGenerator(
                     ap_addr = self._builtin_va_list_storage(va_args[0])
                     if ap_addr is not None:
                         aggregate_type = target_ptr_type.pointee
+                        if _is_complex_ir_type(aggregate_type):
+                            raise CodegenError("C complex types are not implemented for va_arg")
                         self._vaarg_counter += 1
                         if self._is_aggregate_ir_type(aggregate_type):
                             result, result_ptr = self._codegen_aggregate_va_arg(
@@ -2837,10 +2901,18 @@ class CCodeGenerator(
                             [ap_addr],
                             name=f"vaargtmp.{self._vaarg_counter}",
                         )
+                        pointer_decl = node.expr.to_type.type
+                        if isinstance(pointer_decl, c_ast.PtrDecl):
+                            self._tag_value_from_decl_type(result, pointer_decl.type)
                         return result, None
             name_ir, name_ptr = self.codegen(node.expr)
             if name_ptr is None and isinstance(name_ir.type, ir.ArrayType):
                 result_ptr = self._decay_array_value_to_pointer(name_ir, "derefarray")
+            elif (isinstance(name_ir.type, ir.PointerType) and isinstance(name_ir.type.pointee, ir.ArrayType)
+                    and self._get_expr_ir_type(node.expr) == name_ir.type.pointee):
+                # The operand is an array, represented by its address: `*p[1]`
+                # reads the first element of the row and not the row itself.
+                result_ptr = self._decay_array_expr_to_pointer(node.expr, name_ir, "derefarray")
             else:
                 result_ptr = name_ir
             if isinstance(getattr(result_ptr, "type", None), ir.PointerType) and isinstance(
@@ -2857,12 +2929,6 @@ class CCodeGenerator(
                 self._tag_unsigned_return(result)
 
         elif node.op == "&":
-            # This bounded direct scalar owner does not claim indirect
-            # pointer-to-volatile access. Reject an actual escaping address.
-            if self._volatile_local_slots and isinstance(node.expr, c_ast.ID):
-                stored = self.env.get(node.expr.name)
-                if isinstance(stored, tuple) and self._is_volatile_local_slot(stored[1]):
-                    raise CodegenError("address of volatile automatic scalar requires indirect qualifier support")
             if isinstance(node.expr, c_ast.StructRef) and self._is_offsetof_like_structref(
                 node.expr
             ):
@@ -2895,6 +2961,8 @@ class CCodeGenerator(
                 result = self.builder.neg(operand, "negtmp")
                 if self._is_unsigned_val(operand):
                     self._tag_unsigned(result)
+            elif _is_complex_ir_type(operand.type):
+                result = self._complex_negate(operand)
             else:
                 result = self.builder.fneg(operand, "negtmp")
 
@@ -2909,6 +2977,9 @@ class CCodeGenerator(
                     "==", operand, ir.Constant(operand.type, 0), "nottmp"
                 )
                 result = self.builder.zext(cmp, int64_t, "notres")
+            elif _is_complex_ir_type(operand.type):
+                cmp = self.builder.not_(self._to_bool(operand), "nottmp")
+                result = self.builder.zext(cmp, int64_t, "notres")
             else:
                 cmp = self.builder.fcmp_ordered(
                     "==", operand, ir.Constant(operand.type, 0.0), "nottmp"
@@ -2917,6 +2988,8 @@ class CCodeGenerator(
 
         elif node.op == "~":
             operand, _ = self.codegen(node.expr)
+            if _is_complex_ir_type(operand.type):
+                raise CodegenError("C complex types are not implemented for '~'")
             if isinstance(operand.type, ir.IntType):
                 operand = self._integer_promotion(operand)
             result = self.builder.not_(operand, "invtmp")
@@ -3030,12 +3103,6 @@ class CCodeGenerator(
         resolved = self._resolve_type_str(type_str)
         if isinstance(resolved, ir.Type):
             return resolved
-        if getattr(self, "_admitted_complex_double", False):
-            names = resolved.split() if isinstance(resolved, str) else resolved
-            if (isinstance(names, (list, tuple)) and len(names) == 2
-                    and all(isinstance(name, str) for name in names)
-                    and sorted(names) == ["_Complex", "double"]):
-                return ir.LiteralStructType([ir.DoubleType(), ir.DoubleType()])
         return get_ir_type(resolved, str(self.module.triple))
 
     def _is_unsigned_type_names(self, type_str):
@@ -3106,17 +3173,23 @@ class CCodeGenerator(
         return max_value >= (1 << (bit_width - 1))
 
     def _has_unsigned_scalar_pointee(self, node_type):
+        """Whether pointers and arrays at any depth lead to an unsigned scalar."""
         if isinstance(node_type, (c_ast.ArrayDecl, c_ast.PtrDecl)):
             child = node_type.type
             if self._is_unsigned_scalar_decl_type(child):
                 return True
             return self._has_unsigned_scalar_pointee(child)
+        if (isinstance(node_type, c_ast.TypeDecl) and isinstance(node_type.type, c_ast.IdentifierType)
+                and len(node_type.type.names) == 1):
+            # The typedef recorded this where its own names were in scope.
+            return self.env.get(f"__typedef_unsigned_pointee_{node_type.type.names[0]}", False)
         return False
 
     def _func_decl_returns_unsigned(self, node_type):
-        return isinstance(
-            node_type, c_ast.FuncDecl
-        ) and self._is_unsigned_scalar_decl_type(node_type.type)
+        """Whether a result, or the scalar a pointer result leads to, is unsigned."""
+        return isinstance(node_type, c_ast.FuncDecl) and (
+            self._is_unsigned_scalar_decl_type(node_type.type)
+            or self._has_unsigned_scalar_pointee(node_type.type))
 
     def _tag_value_from_decl_type(self, value, decl_type):
         if value is None:
@@ -3195,6 +3268,8 @@ class CCodeGenerator(
             inner = node_type.type
             if isinstance(inner, c_ast.FuncDecl):
                 return self._build_func_ptr_type(inner)
+            if isinstance(inner, c_ast.ArrayDecl):
+                return ir.PointerType(self._build_array_ir_type(inner))
             pointee = self._resolve_ast_type(inner)
             if isinstance(pointee, ir.VoidType):
                 return voidptr_t
@@ -3283,7 +3358,10 @@ class CCodeGenerator(
                         param_types.append(t)
         if isinstance(ret_ir, ir.VoidType):
             ret_ir = ir.VoidType()
-        return ir.FunctionType(ret_ir, param_types, var_arg=is_var_arg), ret_ir
+        function_type = ir.FunctionType(ret_ir, param_types, var_arg=is_var_arg)
+        # Typedefs, members, elements and casts all reuse this type object.
+        function_type.returns_unsigned = self._func_decl_returns_unsigned(func_decl_node)
+        return function_type, ret_ir
 
     def _build_future_funcdef_ir_type(self, func_def_node):
         """Build the most specific callable type we can infer for a FuncDef."""
@@ -3294,7 +3372,9 @@ class CCodeGenerator(
         arg_types = [param_type for _name, param_type, _decl in param_infos]
         if isinstance(ret_ir, ir.VoidType):
             ret_ir = ir.VoidType()
-        return ir.FunctionType(ret_ir, arg_types, var_arg=is_var_arg), ret_ir
+        function_type = ir.FunctionType(ret_ir, arg_types, var_arg=is_var_arg)
+        function_type.returns_unsigned = self._func_decl_returns_unsigned(func_def_node.decl.type)
+        return function_type, ret_ir
 
     def _funcdef_param_infos(self, node):
         infos = []
@@ -3329,17 +3409,13 @@ class CCodeGenerator(
 
         return infos, is_var_arg
 
-    def _is_volatile_local_slot(self, ptr):
-        return (bool(self._volatile_local_slots)
-                and self._volatile_local_slots.get(id(ptr)) is ptr)
-
     def _safe_load(self, ptr, name=""):
         """Load from ptr, guard against non-pointer types."""
         if not isinstance(ptr.type, ir.PointerType):
             return ptr
         if isinstance(ptr.type.pointee, ir.FunctionType):
             return ptr  # function pointers are first-class as pointers
-        if self._volatile_local_slots and self._is_volatile_local_slot(ptr):
+        if self._volatile_access and self._is_volatile_load(ptr):
             return self.builder.load_volatile(ptr, name=name)
         try:
             return self.builder.load(ptr, name=name)
@@ -3412,8 +3488,11 @@ class CCodeGenerator(
                     True if self._is_unsigned_binding(ptr) else None
                 ),
             )
-        if self._volatile_local_slots and self._is_volatile_local_slot(ptr):
+        if self._volatile_slots and self._is_volatile_store(ptr):
             self.builder.store_volatile(value, ptr)
+            return
+        if _is_complex_ir_type(value.type):
+            self.builder.store(value, ptr)
             return
         try:
             self.builder.store(value, ptr)
@@ -3429,6 +3508,8 @@ class CCodeGenerator(
             return self._zero_initializer(target_type)
         if self._same_ir_type_semantics(val.type, target_type):
             return self._apply_integer_target_signedness(val, target_unsigned)
+        if _is_complex_ir_type(val.type) or _is_complex_ir_type(target_type):
+            return self._convert_complex(val, target_type, target_unsigned)
         if isinstance(target_type, ir.IntType) and target_type.width == 1:
             return self._tag_unsigned(self._to_bool(val))
         if isinstance(val.type, ir.IntType) and self._is_floating_ir_type(target_type):
@@ -3532,10 +3613,14 @@ class CCodeGenerator(
             return lhs.count == rhs.count and self._same_ir_type_semantics(
                 lhs.element, rhs.element
             )
-        return str(lhs) == str(rhs)
+        return str(lhs) == str(rhs) and _is_complex_ir_type(lhs) == _is_complex_ir_type(rhs)
 
     def _validate_explicit_cast(self, source_type, target_type):
         if isinstance(target_type, ir.VoidType):
+            return
+
+        if _is_complex_ir_type(source_type) or _is_complex_ir_type(target_type):
+            self._require_complex_arithmetic(source_type, target_type)
             return
 
         if self._is_aggregate_ir_type(target_type) or isinstance(
@@ -3569,6 +3654,9 @@ class CCodeGenerator(
         raise SemanticError("invalid cast expression")
 
     def _extend_call_result(self, result, returns_unsigned=False):
+        self._require_complex_call_abi(result.type)
+        if isinstance(result.type, ir.PointerType) and returns_unsigned:
+            return self._tag_unsigned_pointee(result)
         if not isinstance(result.type, ir.IntType):
             return result
         if returns_unsigned:
@@ -3586,6 +3674,8 @@ class CCodeGenerator(
         elif isinstance(val.type, ir.PointerType):
             null = ir.Constant(val.type, None)
             return self.builder.icmp_unsigned("!=", val, null, name)
+        elif _is_complex_ir_type(val.type):
+            return self._complex_to_bool(val, name)
         else:
             return self.builder.fcmp_unordered(
                 "!=", val, ir.Constant(val.type, 0.0), name
@@ -4566,6 +4656,8 @@ class CCodeGenerator(
             false_type = self._decay_ir_type(false_type)
             if true_type == false_type:
                 return true_type
+            if _is_complex_ir_type(true_type) or _is_complex_ir_type(false_type):
+                return self._complex_common_type(true_type, false_type)
             if (
                 isinstance(
                     true_type,
@@ -4836,6 +4928,8 @@ class CCodeGenerator(
 
         lhs_names = lhs[2]
         rhs_names = rhs[2]
+        if "_Complex" in lhs_names or "_Complex" in rhs_names:
+            raise CodegenError("C complex types are not implemented for this generic type query")
 
         if "double" in lhs_names or "double" in rhs_names:
             return ("base", (), ("double",))
@@ -5147,6 +5241,9 @@ class CCodeGenerator(
         lhs = self._decay_array_expr_to_pointer(node.left, lhs, "lhsarraydecay")
         rhs = self._decay_array_expr_to_pointer(node.right, rhs, "rhsarraydecay")
 
+        if _is_complex_ir_type(lhs.type) or _is_complex_ir_type(rhs.type):
+            return self._complex_binary(node.op, lhs, rhs), None
+
         # Pointer arithmetic: ptr + int or ptr - int
         if (
             node.op in ("+", "-")
@@ -5157,7 +5254,7 @@ class CCodeGenerator(
             rhs = self._convert_int_value(rhs, int64_t, result_unsigned=False)
             if node.op == "-":
                 rhs = self.builder.neg(rhs, "negidx")
-            return self.builder.gep(lhs, [rhs], name="ptradd"), None
+            return self._offset_pointer(lhs, rhs, "ptradd"), None
         if (
             node.op == "+"
             and isinstance(rhs.type, ir.PointerType)
@@ -5165,7 +5262,7 @@ class CCodeGenerator(
         ):
             lhs = self._integer_promotion(lhs)
             lhs = self._convert_int_value(lhs, int64_t, result_unsigned=False)
-            return self.builder.gep(rhs, [lhs], name="ptradd"), None
+            return self._offset_pointer(rhs, lhs, "ptradd"), None
 
         # Pointer subtraction: ptr - ptr -> int (element count)
         if (
@@ -5398,6 +5495,8 @@ class CCodeGenerator(
                 lhs.type, ir.IntType
             ):
                 return rhs.type
+            if _is_complex_ir_type(lhs.type) or _is_complex_ir_type(rhs.type):
+                return self._complex_common_type(lhs.type, rhs.type)
             if self._is_floating_ir_type(lhs.type) or self._is_floating_ir_type(
                 rhs.type
             ):
@@ -5457,12 +5556,16 @@ class CCodeGenerator(
                 )
             elif value.type != target or isinstance(value.type, ir.ArrayType):
                 value = self._implicit_convert(value, target)
+            if _is_complex_ir_type(target):
+                value = self._complex_parts(value)
             incoming.append((self.builder.block, value))
             self.builder.branch(merge_bb)
 
         self.builder.position_at_end(merge_bb)
         if not incoming:
             return zero_value(target), None
+        if _is_complex_ir_type(target):
+            return self._complex_phi(target, [(block, *parts) for block, parts in incoming], "ternary"), None
         result_is_unsigned = isinstance(target, ir.IntType) and (
             integer_decision.is_unsigned
             if integer_decision is not None
@@ -5536,7 +5639,7 @@ class CCodeGenerator(
             node.to_type.type.type, c_ast.IdentifierType
         ):
             is_unsigned = self._is_unsigned_type_names(node.to_type.type.type.names)
-        if self._is_floating_ir_type(expr.type) and isinstance(
+        if (self._is_floating_ir_type(expr.type) or _is_complex_ir_type(expr.type)) and isinstance(
             dest_ir_type, ir.IntType
         ):
             # In particular, _Bool is a comparison with zero, not a numeric
@@ -5794,7 +5897,8 @@ class CCodeGenerator(
                 result = self.builder.call(call_target, call_args, "fpcall")
                 return (
                     self._extend_call_result(
-                        result, returns_unsigned=self._is_unsigned_return(fp_val)
+                        result,
+                        returns_unsigned=ftype.returns_unsigned or self._is_unsigned_return(fp_val),
                     ),
                     None,
                 )
@@ -5819,7 +5923,7 @@ class CCodeGenerator(
             if hasattr(callee_func, "type") and isinstance(
                 callee_func.type, ir.PointerType
             ):
-                loaded = self._safe_load(callee_func, name="fptr")
+                loaded = self._load_operand(node.name, callee_func, name="fptr")
                 if self._is_unsigned_return_binding(callee_func):
                     self._tag_unsigned_return(loaded)
                 # loaded could be a function pointer (ptr to FunctionType)
@@ -5854,7 +5958,8 @@ class CCodeGenerator(
                     result = self.builder.call(call_target, coerced, "fpcall")
                     return (
                         self._extend_call_result(
-                            result, returns_unsigned=self._is_unsigned_return(func_val)
+                            result,
+                            returns_unsigned=ftype.returns_unsigned or self._is_unsigned_return(func_val),
                         ),
                         None,
                     )
@@ -6279,6 +6384,8 @@ class CCodeGenerator(
         expr_key = self._generic_expr_type_key(arg_node)
         if isinstance(expr_key, tuple) and expr_key and expr_key[0] == "base":
             names = expr_key[2]
+            if "_Complex" in names:
+                return ir.Constant(int32_t, 9), None
             if "float" in names or "double" in names:
                 return ir.Constant(int32_t, 8), None
             return ir.Constant(int32_t, 1), None
@@ -6776,6 +6883,20 @@ class CCodeGenerator(
             self.builder.fence(ordering)
         return ir.Constant(int64_t, 0), None
 
+    def _atomic_object(self, ptr):
+        """Address the byte that stores a `_Bool`, which is i1 as a value."""
+        if ptr.type.pointee == ir.IntType(1):
+            return self.builder.bitcast(ptr, ir.IntType(8).as_pointer(), name="atomic.bool.byte")
+        return ptr
+
+    def _atomic_value(self, value, dtype):
+        """Convert between a `_Bool` value and its stored byte, which is 0 or 1."""
+        if value.type == dtype:
+            return value
+        if value.type == ir.IntType(1):
+            return self.builder.zext(value, dtype, name="atomic.bool.stored")
+        return self.builder.trunc(value, dtype, name="atomic.bool.value")
+
     def _codegen_builtin_atomic_load(self, node):
         if not node.args or len(node.args.exprs) < 2:
             return ir.Constant(int64_t, 0), None
@@ -6785,7 +6906,8 @@ class CCodeGenerator(
         pointee_type = ptr.type.pointee
         align = max(1, self._ir_type_align(pointee_type))
         ordering = self._atomic_ordering(node.args.exprs[1], is_store=False)
-        result = self.builder.load_atomic(ptr, ordering, align)
+        result = self.builder.load_atomic(self._atomic_object(ptr), ordering, align)
+        result = self._atomic_value(result, pointee_type)
         if self._is_unsigned_pointee(ptr):
             self._tag_unsigned_loaded_value(result)
         return result, ptr
@@ -6802,7 +6924,8 @@ class CCodeGenerator(
             value = self._implicit_convert(value, pointee_type)
         align = max(1, self._ir_type_align(pointee_type))
         ordering = self._atomic_ordering(node.args.exprs[2], is_store=True)
-        self.builder.store_atomic(value, ptr, ordering, align)
+        cell = self._atomic_object(ptr)
+        self.builder.store_atomic(self._atomic_value(value, cell.type.pointee), cell, ordering, align)
         return ir.Constant(int64_t, 0), None
 
     def _codegen_builtin_atomic_fetch_op(self, node, op, *, return_new=True):
@@ -6825,9 +6948,11 @@ class CCodeGenerator(
         if value.type != pointee_type:
             value = self._implicit_convert(value, pointee_type)
         ordering = self._atomic_rmw_ordering(node.args.exprs[2])
+        cell = self._atomic_object(ptr) if op == "xchg" else ptr
         old = self.builder.atomic_rmw(
-            op, ptr, value, ordering, name=f"atomic.{op}.old"
+            op, cell, self._atomic_value(value, cell.type.pointee), ordering, name=f"atomic.{op}.old"
         )
+        old = self._atomic_value(old, pointee_type)
         if not return_new:
             result = old
         elif op == "add":
@@ -6866,15 +6991,18 @@ class CCodeGenerator(
             desired = self._implicit_convert(desired, pointee_type)
         success_order = self._atomic_rmw_ordering(node.args.exprs[4])
         failure_order = self._atomic_ordering(node.args.exprs[5], is_store=False)
+        cell = self._atomic_object(ptr)
         pair = self.builder.cmpxchg(
-            ptr,
-            expected,
-            desired,
+            cell,
+            self._atomic_value(expected, cell.type.pointee),
+            self._atomic_value(desired, cell.type.pointee),
             success_order,
             failure_order,
             name="atomic.cmpxchg",
         )
-        old = self.builder.extract_value(pair, 0, name="atomic.cmpxchg.old")
+        old = self._atomic_value(
+            self.builder.extract_value(pair, 0, name="atomic.cmpxchg.old"), pointee_type
+        )
         success = self.builder.extract_value(pair, 1, name="atomic.cmpxchg.ok")
         stored_expected = old
         if stored_expected.type != expected_ptr.type.pointee:
@@ -6895,13 +7023,14 @@ class CCodeGenerator(
         pointee_type = ptr.type.pointee
         if not isinstance(pointee_type, ir.IntType):
             return ir.Constant(int32_t, 0), None
-        one = ir.Constant(pointee_type, 1)
+        cell = self._atomic_object(ptr)
+        stored_type = cell.type.pointee
         ordering = self._atomic_rmw_ordering(node.args.exprs[1])
         old = self.builder.atomic_rmw(
-            "xchg", ptr, one, ordering, name="atomic.test_and_set.old"
+            "xchg", cell, ir.Constant(stored_type, 1), ordering, name="atomic.test_and_set.old"
         )
         is_set = self.builder.icmp_unsigned(
-            "!=", old, ir.Constant(pointee_type, 0), name="atomic.test_and_set.bool"
+            "!=", old, ir.Constant(stored_type, 0), name="atomic.test_and_set.bool"
         )
         result = self.builder.zext(is_set, int32_t, name="atomic.test_and_set.i32")
         self._clear_unsigned(result)
@@ -6918,8 +7047,9 @@ class CCodeGenerator(
             return ir.Constant(int64_t, 0), None
         ordering = self._atomic_ordering(node.args.exprs[1], is_store=True)
         align = max(1, self._ir_type_align(pointee_type))
+        cell = self._atomic_object(ptr)
         self.builder.store_atomic(
-            ir.Constant(pointee_type, 0), ptr, ordering, align
+            ir.Constant(cell.type.pointee, 0), cell, ordering, align
         )
         return ir.Constant(int64_t, 0), None
 
@@ -6946,6 +7076,8 @@ class CCodeGenerator(
         arg = self._decay_array_expr_to_pointer(arg_node, arg, "varargarraydecay")
         if isinstance(arg.type, ir.ArrayType):
             return self._implicit_convert(arg, ir.PointerType(arg.type.element))
+        if _is_complex_ir_type(arg.type):
+            raise CodegenError("C complex types are not implemented as variadic or unprototyped arguments")
         if self._is_aggregate_ir_type(arg.type):
             return self._coerce_variadic_aggregate_arg(arg)
         if isinstance(arg.type, (ir.HalfType, ir.FloatType)):
@@ -6956,6 +7088,7 @@ class CCodeGenerator(
 
     def _coerce_arg(self, arg, expected, arg_node=None):
         """Coerce a single argument to the expected type."""
+        self._require_complex_call_abi(expected)
         if arg is None or isinstance(getattr(arg, "type", None), ir.VoidType):
             return (
                 ir.Constant(expected, None)
@@ -7101,6 +7234,8 @@ class CCodeGenerator(
         if subscript_ir is None:
             return ir.Constant(int64_t, 0), None
 
+        if _is_complex_ir_type(subscript_ir.type):
+            raise CodegenError("array subscript requires an integer index")
         if isinstance(subscript_ir.type, ir.IntType):
             subscript_ir = self._implicit_convert(subscript_ir, ir.IntType(64))
         else:
@@ -7249,20 +7384,10 @@ class CCodeGenerator(
         final_address = False
         with self.new_scope():
             items = list(getattr(node.stmt, "block_items", None) or [])
-            for stmt in items:
+            for index, stmt in enumerate(items):
                 if self.builder and self.builder.block.is_terminated:
-                    if self._switch_contexts and (
-                        isinstance(stmt, (c_ast.Case, c_ast.Default))
-                        or self._stmt_contains_switch_label(stmt)
-                    ):
-                        current = self.codegen(stmt)
-                    elif isinstance(stmt, c_ast.Label):
-                        current = self.codegen(stmt)
-                    elif isinstance(stmt, c_ast.Compound) and self._stmt_contains_label(
-                        stmt
-                    ):
-                        current = self._codegen_compound_with_forward_labels(stmt)
-                    else:
+                    current = self._codegen_after_jump(stmt, items[index + 1:])
+                    if current is None:
                         continue
                 else:
                     if stmt is items[-1] and (address_only or preserve_final_lvalue):
@@ -7324,66 +7449,25 @@ class CCodeGenerator(
                 return True
         return False
 
-    def _codegen_compound_with_forward_labels(self, node):
-        with self.new_scope():
-            seen_label = False
-            for stmt in node.block_items or []:
-                if seen_label:
-                    self.codegen(stmt)
-                    continue
+    def _codegen_after_jump(self, stmt, following):
+        """Lower the parts of `stmt` that matter although control cannot reach it.
 
-                if isinstance(stmt, c_ast.Label):
-                    seen_label = True
-                    self.codegen(stmt)
-                    continue
-
-                if isinstance(stmt, c_ast.Compound) and self._stmt_contains_label(stmt):
-                    seen_label = True
-                    self._codegen_compound_with_forward_labels(stmt)
-                    continue
-
-                if isinstance(stmt, c_ast.Decl):
-                    if stmt.init is not None:
-                        raise CodegenError(
-                            "goto into block skips declaration with initializer is not supported"
-                        )
-                    self._codegen_decl_before_forward_label(stmt)
-                    continue
-
-                if isinstance(stmt, (c_ast.Typedef, c_ast.EmptyStatement)):
-                    self.codegen(stmt)
-                    continue
-
-    def _codegen_decl_before_forward_label(self, node):
-        if (
-            self.builder is None
-            or self.function is None
-            or self.builder.block is None
-            or not self.builder.block.is_terminated
-        ):
-            self.codegen(node)
-            return
-
-        saved_block = self.builder.block
-        entry_block = self.function.entry_basic_block
-        entry_builder = ir.IRBuilder(entry_block)
-        insert_before = None
-        for inst in entry_block.instructions:
-            if inst.opname not in ("phi", "alloca"):
-                insert_before = inst
-                break
-        if insert_before is not None:
-            entry_builder.position_before(insert_before)
-        else:
-            entry_builder.position_at_end(entry_block)
-
-        saved_builder = self.builder
-        self.builder = entry_builder
-        try:
-            self.codegen(node)
-        finally:
-            self.builder = saved_builder
-            self.builder.position_at_end(saved_block)
+        C11 6.8.6.1: a jump can enter the statement at a label inside it, and
+        a declaration is in scope at the labels that follow it in its block.
+        Both are lowered in a block without predecessors, so an initializer
+        that the jump passes is not executed.
+        """
+        if isinstance(stmt, c_ast.Label):
+            return self.codegen(stmt)
+        if self._switch_contexts and self._stmt_contains_switch_label(stmt):
+            return self.codegen(stmt)
+        declares = isinstance(stmt, (c_ast.Decl, c_ast.Typedef)) and any(
+            self._stmt_contains_label(item) or self._switch_contexts and self._stmt_contains_switch_label(item)
+            for item in following)
+        if not declares and not self._stmt_contains_label(stmt):
+            return None
+        self.builder.position_at_end(self.function.append_basic_block("unreachable"))
+        return self.codegen(stmt)
 
     def _codegen_compound_items(self, node, use_new_scope, function_definition=None):
         scope = self.new_scope() if use_new_scope else nullcontext()
@@ -7393,22 +7477,9 @@ class CCodeGenerator(
 
         with scope:
             if node.block_items:
-                for stmt in node.block_items:
+                for index, stmt in enumerate(node.block_items):
                     if self.builder and self.builder.block.is_terminated:
-                        # After a terminator (goto/break/continue/return),
-                        # only process reachable label paths — skip other unreachable code
-                        if self._switch_contexts and (
-                            isinstance(stmt, (c_ast.Case, c_ast.Default))
-                            or self._stmt_contains_switch_label(stmt)
-                        ):
-                            self.codegen(stmt)
-                            continue
-                        if isinstance(stmt, c_ast.Label):
-                            self.codegen(stmt)
-                        elif isinstance(stmt, c_ast.Compound) and self._stmt_contains_label(
-                            stmt
-                        ):
-                            self._codegen_compound_with_forward_labels(stmt)
+                        self._codegen_after_jump(stmt, node.block_items[index + 1:])
                         continue
                     if (vla_context is not None and isinstance(stmt, c_ast.Decl)
                             and isinstance(stmt.type, c_ast.ArrayDecl)):
@@ -7454,8 +7525,11 @@ class CCodeGenerator(
         if getattr(node.decl.type, "args", None) is None:
             is_var_arg = True
         arg_types = [param_type for _name, param_type, _decl in param_infos]
+        for value_type in (ir_type, *arg_types):
+            self._require_complex_call_abi(value_type)
 
         function_type = ir.FunctionType(ir_type, arg_types, var_arg=is_var_arg)
+        function_type.returns_unsigned = self._func_decl_returns_unsigned(node.decl.type)
         prior_state = self._file_scope_function_states.get(funcname)
         if node.param_decls and prior_state is not None:
             prior_decl = self.module.globals.get(prior_state.symbol_name)
@@ -7540,6 +7614,7 @@ class CCodeGenerator(
             if len(self.env.maps) > 1:
                 self.env.maps[1][funcname] = (ir_type, self.function)
             self.define(funcname, (ir_type, self.function))
+            self._enter_volatile_function(funcname)
             for param_idx, (pname, arg_type, p) in enumerate(param_infos):
                 if param_idx >= len(arg_types):
                     break
@@ -7547,6 +7622,8 @@ class CCodeGenerator(
                 self.define(pname, (arg_type, var))
                 if isinstance(p, c_ast.Decl):
                     self._record_decl_ast_type(pname, p.type)
+                    if self._volatile_function and self._unaliased_type(p.type)[1]:
+                        self._mark_volatile_slot(var)
                 self._safe_store(self.function.args[param_idx], var)
                 # Track unsigned params
                 if isinstance(p, c_ast.Decl) and isinstance(
@@ -8064,7 +8141,7 @@ class CCodeGenerator(
                 node, struct_addr, struct_type, node.field.name)
 
         if isinstance(node.name, c_ast.StructRef):
-            inner_val, inner_addr = self.codegen_StructRef(node.name)
+            inner_val, inner_addr = self.codegen(node.name)
             if node.type == "->":
                 # Chain: (a->b)->c — need to use the VALUE of a->b as pointer base
                 # inner_val is the loaded field value (a pointer to next struct)
@@ -8113,7 +8190,7 @@ class CCodeGenerator(
                         name="structrefarraydecay",
                     )
                 else:
-                    ptr_val = self._safe_load(struct_instance_addr)
+                    ptr_val = self._load_operand(node.name, struct_instance_addr)
                 struct_type = (
                     ptr_val.type.pointee if hasattr(ptr_val.type, "pointee") else int8_t
                 )
@@ -8724,7 +8801,9 @@ class CCodeGenerator(
 
     def codegen_Typedef(self, node):
         # typedef int myint; / typedef int* intptr; / typedef struct{...} Name;
+        unsigned_pointee = self._has_unsigned_scalar_pointee(node.type)
         self._record_typedef_ast_type(node.name, node.type)
+        self.define(f"__typedef_unsigned_pointee_{node.name}", unsigned_pointee)
         if isinstance(node.type, c_ast.TypeDecl):
             if isinstance(node.type.type, c_ast.IdentifierType):
                 base_type = node.type.type.names
@@ -8775,6 +8854,16 @@ class CCodeGenerator(
                 else:
                     ptr_type = ir.PointerType(base_ir)
                 self.define(f"__typedef_{node.name}", ptr_type)
+            else:
+                # A pointer to a pointer or to an array, at any depth.
+                levels = 1
+                while isinstance(inner, c_ast.PtrDecl) and isinstance(inner.type, (c_ast.PtrDecl, c_ast.ArrayDecl)):
+                    levels, inner = levels + 1, inner.type
+                pointer = (self._build_array_ir_type(inner) if isinstance(inner, c_ast.ArrayDecl)
+                           else self._resolve_ast_type(inner))
+                for _ in range(levels):
+                    pointer = ir.PointerType(pointer)
+                self.define(f"__typedef_{node.name}", pointer)
         elif isinstance(node.type, c_ast.FuncDecl):
             func_type, _ = self._build_function_ir_type(node.type)
             self.define(f"__typedef_{node.name}", func_type)

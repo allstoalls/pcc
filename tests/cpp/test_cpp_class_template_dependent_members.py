@@ -76,9 +76,13 @@ def test_template_id_member_names_the_shared_specialization(owned_only):
     assert destructor.index('@_ZN4PoolILm16EE5ClearEv') < destructor.index('@_ZN3BoxIPN4PoolILm16EE4ItemELm4EED1Ev')
 
 
+def test_a_member_declared_with_a_dependent_template_id_has_its_layout():
+    CppParser(target_triple='x86_64-unknown-linux-gnu').parse(
+        'typedef unsigned long size_t;template<class T,size_t N>struct B{T v[N];};'
+        'template<size_t S>struct P{B<int,S> b;};int size(){return sizeof(P<3>)==12?1:-1;}int a[sizeof(P<3>)==12?1:-1];')
+
+
 @pytest.mark.parametrize('source,code', (
-    ('typedef unsigned long size_t;template<class T,size_t N>struct B{T v[N];};'
-     'template<size_t S>struct P{B<int,S> b;};', 'cpp.unsupported.class-templates'),
     ('template<class T>struct B{T v;};template<class T>struct P{B<T*> get();};',
      'cpp.unsupported.class-templates'),
     ('template<class T>struct B{T v;};template<int N>struct P{struct I{int x;};B<I*> f(){return B<I*>();}};',

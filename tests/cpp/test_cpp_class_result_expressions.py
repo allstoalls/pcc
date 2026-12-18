@@ -45,7 +45,7 @@ def test_result_has_a_complete_destination(source):
     ('void g(){&f();}', 'class-result-context'),
     ('H g(int n){if(n)return H(n);}', 'class-result-fallthrough'),
     ('H g(){H x(4);return x;}', 'class-result-prvalue'),
-    ('H g(){goto e;e:return H(42);}', 'syntax'),
+    ('H g(){goto e;e:return H(42);}', 'class-result-control-flow'),
     ('H g(){while(true){return H(42);}}', 'class-result-fallthrough'),
 ])
 def test_missing_owner_is_a_typed_diagnostic(source, code):
@@ -54,7 +54,5 @@ def test_missing_owner_is_a_typed_diagnostic(source, code):
     assert error.value.code == 'cpp.unsupported.' + code
 
 
-def test_class_result_does_not_grant_external_noexcept_call_support():
-    with pytest.raises(CppDiagnostic) as error:
-        parse('H external() noexcept; H g(){return external();}')
-    assert error.value.code == 'cpp.unsupported.exceptions'
+def test_class_result_of_an_external_noexcept_function():
+    parse('H external() noexcept; H g(){return external();}')

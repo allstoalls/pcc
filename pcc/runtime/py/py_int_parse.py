@@ -11,6 +11,7 @@ from pcc.extern import extern, c_abi_export, c_ptr, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
+    PYINSTANCEOBJECT_CLS_OFFSET,
     PYMEMORYVIEWOBJECT_BASE_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -28,9 +29,11 @@ from pcc.unsafe import (
     f64_signbit,
     free,
     global_load_ptr,
+    is_tagged_int,
     load_i8,
     load_i32,
     load_i64,
+    load_ptr,
     malloc,
     null,
     ptr_add,
@@ -59,6 +62,11 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new      = extern("py_exc_new",      (c_int64, c_ptr), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+py_class_number_base = extern("py_class_number_base", (c_ptr,), c_int64)
+py_raise_conversion_result_error = extern(
+    "py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -626,6 +634,15 @@ def py_int_from_cstr_or_raise(s: c_ptr, base: int):
     return null()
 
 
+def _is_int_subclass_instance(value, tag: int) -> int:
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return 0
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    cls = load_ptr(value, PYINSTANCEOBJECT_CLS_OFFSET)
+    return 1 if py_class_number_base(cls) == PY_TYPE_INT else 0
+
+
 @c_abi_export("py_obj_as_int_object")
 def py_obj_as_int_object(obj, base: int):
     # `int(o[, base])` with an
@@ -634,6 +651,8 @@ def py_obj_as_int_object(obj, base: int):
     # object projection emit ONE call here instead.  Returns a NEW reference.
     if ptr_is_null(obj):
         return null()
+    if is_tagged_int(obj) != 0:
+        return obj
     tag: int = py_obj_type_tag(obj)
     if tag == PY_TYPE_STR:
         return py_int_from_cstr_or_raise(py_str_utf8(obj), base)
@@ -658,7 +677,19 @@ def py_obj_as_int_object(obj, base: int):
             result = py_obj_call(method, empty, global_load_ptr("py_None"))
             py_decref(empty)
             py_decref(method)
-            return result
+            if ptr_is_null(result) != 0 or is_tagged_int(result) != 0:
+                return result
+            result_tag: int = py_obj_type_tag(result)
+            if result_tag == PY_TYPE_INT:
+                return result
+            if result_tag == PY_TYPE_BOOL or _is_int_subclass_instance(result, result_tag) != 0:
+                # A bool or an int subclass: int() returns the exact value.
+                exact = py_obj_as_int_object(result, base)
+                py_decref(result)
+                return exact
+            py_raise_conversion_result_error(obj, cstr(".__int__() must return an int, not "), result)
+            py_decref(result)
+            return null()
         if py_err_occurred() != 0:
             py_clear_exception()
     # int([1]) is a TypeError; this used to hand the list back as the "int".

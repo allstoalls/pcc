@@ -100,6 +100,7 @@ _join_strings = _pipeline_paths.join_strings
 _join_dotted_parts = _pipeline_paths.join_dotted_parts
 _first_string = _pipeline_paths.first_string
 _module_name_from_src = _pipeline_paths.module_name_from_src
+_entry_module_name_from_src = _pipeline_paths.entry_module_name_from_src
 _module_root_from_src = _pipeline_paths.module_root_from_src
 _package_parts_for_module = _pipeline_paths.package_parts_for_module
 _resolve_module_src = _pipeline_paths.resolve_module_src
@@ -2806,7 +2807,7 @@ def _compile_python_routed(
     if not os.path.isfile(src_path):
         raise PyPipelineError(f"input file not found: {src_path}")
 
-    module_name = _module_name_from_src(src_path)
+    module_name = _entry_module_name_from_src(src_path)
     gpu_source = None
     gpu_source_has_kernels = False
     gpu_artifact_dir: Optional[str] = None
@@ -3000,7 +3001,7 @@ def _compile_python_routed(
     ast_mod = _parse_and_lift(
         source,
         src_path,
-        _module_name_from_src(src_path),
+        module_name,
     )
     _profile_end(profile, "parse_and_lift", t)
 

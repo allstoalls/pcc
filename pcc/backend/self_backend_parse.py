@@ -153,7 +153,7 @@ _STORE_ATOMIC_RE = re.compile(
     r"(?P<ordering>unordered|monotonic|release|seq_cst)(?:,\s+align\s+(?P<align>\d+))?$"
 )
 _ATOMICRMW_RE = re.compile(
-    rf"^(?P<dest>%.*)\s*=\s*atomicrmw\s+(?P<op>add|sub|and|or|xchg)\s+"
+    rf"^(?P<dest>%.*)\s*=\s*atomicrmw\s+(?P<op>add|sub|and|or|xor|xchg)\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN}),\s+"
     rf"(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?)\s+"
     r"(?P<ordering>monotonic|acquire|release|acq_rel|seq_cst)(?:,\s+align\s+\d+)?$"

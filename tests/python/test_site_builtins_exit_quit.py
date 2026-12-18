@@ -96,12 +96,13 @@ SHADOWED = textwrap.dedent(
 
 
 def test_import_scan_pulls_in_sitebuiltins_only_for_the_names():
-    from pcc.frontends.python.pipeline_import_scan import _source_uses_site_builtins
+    from pcc.frontends.python.pipeline_import_scan import _source_names_builtin
 
-    assert _source_uses_site_builtins("exit(1)\n")
-    assert _source_uses_site_builtins("q = quit\n")
-    assert not _source_uses_site_builtins("import sys\nsys.exit(1)\n")
-    assert not _source_uses_site_builtins("on_exit = 1\nquitting = 2\n")
+    names = ("exit", "quit")
+    assert _source_names_builtin("exit(1)\n", names)
+    assert _source_names_builtin("q = quit\n", names)
+    assert not _source_names_builtin("import sys\nsys.exit(1)\n", names)
+    assert not _source_names_builtin("on_exit = 1\nquitting = 2\n", names)
 
 
 def _run_both(tmp_path, name, program):

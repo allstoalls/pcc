@@ -111,9 +111,8 @@ def test_function_pointee_offset_is_invalid_before_c_projection():
     rhs = Expression(c_ast.Constant('int','0',coord),'int')
     with pytest.raises(CppDiagnostic) as error:
         parser._binary_expression('+',lhs,rhs,coord)
-    assert error.value.code == 'cpp.unsupported.function-pointers'
-    # The existing callback-value gate precedes additive Sema. Exercise the
-    # same typed operands directly too, without weakening either boundary.
+    assert error.value.code == 'cpp.invalid-operands'
+    # The additive owner itself rejects the same typed operands.
     with pytest.raises(CppDiagnostic) as error:
         parser._pointer_additive_expression('+',lhs,rhs,coord)
     assert error.value.code == 'cpp.invalid-operands'

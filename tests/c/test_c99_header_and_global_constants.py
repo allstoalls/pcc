@@ -70,7 +70,8 @@ STDINT_SOURCE += r"""
     if (INTMAX_MIN != INT64_MIN || INTMAX_MAX != INT64_MAX || UINTMAX_MAX != UINT64_MAX) return 5;
     if (PTRDIFF_MIN != INT64_MIN || PTRDIFF_MAX != INT64_MAX || SIZE_MAX != UINT64_MAX) return 6;
     if (SIG_ATOMIC_MIN != INT32_MIN || SIG_ATOMIC_MAX != INT32_MAX) return 7;
-    if (WINT_MIN != INT32_MIN || WINT_MAX != INT32_MAX) return 8;
+    if ((__WINT_TYPE__)WINT_MIN != WINT_MIN || (__WINT_TYPE__)WINT_MAX != WINT_MAX) return 8;
+    if ((__WINT_TYPE__)(WINT_MAX + 1u) != (__WINT_TYPE__)WINT_MIN) return 8;
     if ((wchar_t)WCHAR_MIN != WCHAR_MIN || (wchar_t)WCHAR_MAX != WCHAR_MAX) return 9;
     if (_Generic(INT8_C(1), int: 1, default: 0) != 1 || _Generic(UINT8_C(1), int: 1, default: 0) != 1) return 10;
     if (_Generic(INT16_C(1), int: 1, default: 0) != 1 || _Generic(UINT16_C(1), int: 1, default: 0) != 1) return 11;
@@ -104,6 +105,16 @@ _Static_assert(_Generic(WCHAR_MAX, int: 1, default: 0), "promoted wchar maximum 
 #error signed wchar minimum is incorrect
 #endif
 #endif
+/* wint_t is int on Darwin, unsigned short on Windows and unsigned int on Linux. */
+#if defined(__APPLE__)
+_Static_assert(WINT_MIN == INT32_MIN && WINT_MAX == INT32_MAX, "Darwin wint_t limits");
+#elif defined(_WIN32)
+_Static_assert(WINT_MIN == 0 && WINT_MAX == 65535 && _Generic(WINT_MIN, int: 1, default: 0), "Windows wint_t limits");
+#else
+_Static_assert(WINT_MIN == 0 && WINT_MAX == UINT32_MAX, "Linux wint_t limits");
+_Static_assert(_Generic(WINT_MIN, unsigned int: 1, default: 0), "Linux wint_t minimum type");
+_Static_assert(_Generic(WINT_MAX, unsigned int: 1, default: 0), "Linux wint_t maximum type");
+#endif
 _Static_assert(_Generic(INT64_C(1), int64_t: 1, default: 0), "int64 constant type");
 _Static_assert(_Generic(UINT64_C(1), uint64_t: 1, default: 0), "uint64 constant type");
 _Static_assert(_Generic(INTMAX_C(1), intmax_t: 1, default: 0), "intmax constant type");
@@ -136,6 +147,86 @@ def test_c99_constants_emit_owned_target_objects(monkeypatch, source, target):
         raise AssertionError("owned compilation attempted an external process")
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     assert _compile(source, target)
+
+
+WIDE_TYPES_SOURCE = r"""
+#include <inttypes.h>
+#if defined(__APPLE__) || defined(_WIN64)
+#define EXACT(value) value ## LL
+#define UEXACT(value) value ## ULL
+#define EXACT_FORMAT "ll"
+#else
+#define EXACT(value) value ## L
+#define UEXACT(value) value ## UL
+#define EXACT_FORMAT "l"
+#endif
+#ifdef _WIN64
+#define WIDEST(value) value ## LL
+#define UWIDEST(value) value ## ULL
+#define WIDEST_FORMAT "ll"
+#else
+#define WIDEST(value) value ## L
+#define UWIDEST(value) value ## UL
+#define WIDEST_FORMAT "l"
+#endif
+#define IS(value, type) _Static_assert(_Generic(value, type: 1, default: 0), #type)
+IS(EXACT(0), int64_t); IS(EXACT(0), int_least64_t); IS(EXACT(0), int_fast64_t);
+IS(UEXACT(0), uint64_t); IS(UEXACT(0), uint_least64_t); IS(UEXACT(0), uint_fast64_t);
+IS(INT64_MAX, int64_t); IS(UINT64_MAX, uint64_t);
+IS(WIDEST(0), intmax_t); IS(UWIDEST(0), uintmax_t); IS(WIDEST(0), intptr_t); IS(UWIDEST(0), uintptr_t);
+IS(INTMAX_MAX, intmax_t); IS(INTPTR_MAX, intptr_t);
+_Static_assert(sizeof(PRId64) == sizeof(EXACT_FORMAT "d"), "PRId64");
+_Static_assert(sizeof(SCNxLEAST64) == sizeof(EXACT_FORMAT "x"), "SCNxLEAST64");
+_Static_assert(sizeof(PRIdPTR) == sizeof(WIDEST_FORMAT "d"), "PRIdPTR");
+_Static_assert(sizeof(PRIuPTR) == sizeof(WIDEST_FORMAT "u"), "PRIuPTR");
+int main(void) { return 0; }
+"""
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_64_bit_types_follow_the_target_abi(target):
+    assert _compile(WIDE_TYPES_SOURCE, target)
+
+
+SIGNED_SHIFT_SOURCE = r"""
+#include <stdalign.h>
+#if !defined(__alignas_is_defined) || !defined(__alignof_is_defined)
+#error missing C11 stdalign macros
+#endif
+static const int SIGN_BIT = (1 << 31);
+static const long long WIDE_SIGN_BIT = (1LL << 63);
+static const int NEGATIVE = -3 << 2;
+enum { ENUM_SIGN_BIT = 1 << 31 };
+struct aligned_box { char first; alignas(16) char second; };
+int main(void) {
+    volatile int one = 1;
+    if (SIGN_BIT != (-2147483647 - 1) || SIGN_BIT != (one << 31)) return 1;
+    if (WIDE_SIGN_BIT != (-9223372036854775807LL - 1)) return 2;
+    if (NEGATIVE != -12) return 3;
+    if (ENUM_SIGN_BIT != SIGN_BIT) return 4;
+    if (alignof(struct aligned_box) != 16 || sizeof(struct aligned_box) != 32) return 5;
+    return 0;
+}
+"""
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_signed_shift_constants_and_stdalign_emit_owned_object(target):
+    assert _compile(SIGNED_SHIFT_SOURCE, target)
+
+
+def test_signed_shift_constants_match_runtime_shift():
+    # GCC and Clang both give the two's-complement bits for a signed left
+    # shift whose count is in range. NumPy 2.4.4 initializes flags this way.
+    from tests.owned_c_execution import compile_and_run_owned_c
+
+    result = compile_and_run_owned_c(SIGNED_SHIFT_SOURCE)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_negative_shift_count_stays_nonconstant():
+    with pytest.raises(Exception, match="compile-time constant"):
+        _compile("static const int bad = (1 << -1);\nint main(void) { return bad; }\n", TARGETS[0])
 
 
 # native x86_64 Linux boundary

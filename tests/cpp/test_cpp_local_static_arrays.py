@@ -116,7 +116,7 @@ DEFERRED = (
     ('brace-elision', 'void f(){static int a[][2]={1,2,3,4};}', 'cpp.unsupported.array-brace-elision'),
     # Namespace-scope inline functions stop at their own ODR boundary first;
     # an in-class member body reaches the inline local-static gate.
-    ('inline-function', 'inline int f(){static int a[]={42};return a[0];}', 'cpp.unsupported.inline-declarations'),
+    ('inline-function', 'inline int f(){static int a[]={42};return a[0];}', GAP),
     ('inline-member-function', 'struct S{int f(){static int a[]={42};return a[0];}};', GAP),
     ('inline-constructor', 'struct S{S(){static int a[]={42};}};int f(){S s;return 42;}', GAP),
     ('template-function', 'template<class T>int f(T x){static int a[]={42};return a[0];}', GAP),

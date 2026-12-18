@@ -558,6 +558,15 @@ def fd_control(fd: int, command: int, value: int) -> int:
     _trap("fd_control")
 
 
+def terminal_window_size(fd: int, buffer: Any) -> int:
+    """Store the terminal's ``struct winsize`` in an 8-byte buffer.
+
+    The four u16 fields are rows, columns and two pixel sizes. Returns 0 or a
+    negative errno.
+    """
+    _trap("terminal_window_size")
+
+
 def eventfd_create(initial_value: int, flags: int) -> int:
     """Create a Linux eventfd, returning its fd or a negative errno.
 
@@ -1427,6 +1436,7 @@ __all__ = [
     "socket_setsockopt",
     "socket_getsockopt",
     "fd_control",
+    "terminal_window_size",
     "file_flock",
     "file_lock_region",
     "eventfd_create",

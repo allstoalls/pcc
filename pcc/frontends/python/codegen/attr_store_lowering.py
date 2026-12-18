@@ -5,7 +5,7 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
-from pcc.frontends.python.py_ast import Attr, Call, DictExpr, DynType, Expr, IntType, Lambda, ListExpr, Name, Type
+from pcc.frontends.python.py_ast import Attr, Call, DictExpr, DynType, Expr, FloatType, IntType, Lambda, ListExpr, Name, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.attr_load_lowering import _is_literal_class_value
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -433,6 +433,8 @@ class AttrStoreLoweringMixin:
                         param_ty = setter_fn.args[1].type
                         if isinstance(param_ty, ir.IntType) and param_ty.width == 64:
                             value = self._coerce(value, value_ty, IntType(name="int"))
+                        elif isinstance(param_ty, ir.DoubleType):
+                            value = self._to_double(value, value_ty)
                         elif isinstance(param_ty, ir.PointerType):
                             value = marshal.marshal_to_object(
                                 self.builder,
@@ -699,5 +701,17 @@ class AttrStoreLoweringMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
             return
+        if (
+            not isinstance(value.type, ir.PointerType)
+            and isinstance(value_expr.ty, (FloatType, IntType))
+            and not (
+                isinstance(target.obj, Name)
+                and target.obj.ident in getattr(self, "_native_module_aliases", {})
+            )
+        ):
+            # The store keeps its own reference, so the box ends here.
+            value = self._note_scalar_box(value, marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, value, value_expr.ty,
+            ))
         self._emit_attr_store_value(target, value, value_expr.ty)
         self._gc_release_if_owned(value, value_expr)

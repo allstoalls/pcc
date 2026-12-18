@@ -1,0 +1,101 @@
+"""Values of empty classes: `T{}`, and parameters passed by value.
+
+N4659 [expr.type.conv], [expr.call]/4, [over.best.ics]/6. A trivial copy of an
+empty class copies nothing. Its arguments occupy no register and no stack in
+the arm64 Darwin and x86-64 System V calling conventions, so the C function has
+no parameter for them. A named parameter is an object of the function body.
+Windows and AArch64 Linux pass one byte, which is not implemented.
+
+The C object of such a class is one byte of padding. A base class subobject can
+share that byte with a member, so no value of an empty class is ever stored
+into an existing object.
+"""
+from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.types import ReferenceType, unqualified
+
+
+def empty_value(dtype):
+    """A complete empty class that has only implicit, trivial special members."""
+    from pcc.frontends.cpp.classes import ClassType
+    from pcc.frontends.cpp.inheritance import base_chain
+    owner = unqualified(dtype)
+    if not isinstance(owner, ClassType) or not owner.complete or owner.is_union:
+        return False
+    for step in [owner, *base_chain(owner)]:
+        definition = step.definition
+        if (definition.members or definition.polymorphic or definition.constructors.overloads
+                or definition.destructor is not None):
+            return False
+    return True
+
+
+def left_out(parser, dtype, coord):
+    """Whether a parameter of this type is absent from the C function."""
+    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
+    from pcc.frontends.cpp.classes import ClassType
+    owner = unqualified(dtype)
+    if not isinstance(owner, ClassType):
+        return False
+    complete_layout = getattr(owner, "complete_layout", None)
+    if complete_layout is not None and not owner.complete and owner.template_origin.dtype.members is not None:
+        complete_layout(coord)
+    triple = parser.types.target_triple
+    return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))
+
+
+def split_parameters(parser, declarations, symbols, dtypes):
+    """The C parameters, and the objects that named empty parameters denote."""
+    passed, objects = [], []
+    for declaration, symbol, dtype in zip(declarations, symbols, dtypes):
+        if not left_out(parser, dtype, declaration.coord):
+            passed.append(declaration)
+        elif symbol is not None:
+            objects.append(parser._decl(symbol.c_name, dtype, declaration.coord,
+                                        c_ast.InitList([c_ast.Constant("int", "0", declaration.coord)],
+                                                       declaration.coord)))
+    return passed, objects
+
+
+def accepts(parser, argument, target, coord):
+    """Whether `argument` initializes a left-out parameter of type `target`."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.inheritance import derived_to_base, require_accessible_base
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if (isinstance(target, ReferenceType) or not is_class_type(argument.dtype) or not is_class_type(target)
+            or not ordinary_class_result_context(parser) or not left_out(parser, target, coord)):
+        return False
+    if unqualified(argument.dtype) is unqualified(target):
+        return True
+    if not derived_to_base(argument.dtype, target):
+        return False
+    require_accessible_base(parser.scope, unqualified(argument.dtype), unqualified(target), coord)
+    return True
+
+
+def evaluation(argument, coord):
+    """The statement that evaluates an argument whose value is not passed."""
+    if isinstance(argument.node, c_ast.ID):
+        return None
+    if not argument.lvalue or argument.assignment_result:
+        return argument.node
+    node = argument.node
+    return node.expr if isinstance(node, c_ast.UnaryOp) and node.op == "*" else c_ast.UnaryOp("&", node, coord)
+
+
+def temporary(parser, dtype, coord):
+    """`T{}` or `T()`; the opening bracket is ahead. None for another class."""
+    from pcc.frontends.cpp.class_values import value
+    from pcc.frontends.cpp.classes import empty_list_initialize
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    owner = unqualified(dtype)
+    if not ordinary_class_result_context(parser) or not empty_value(owner):
+        return None
+    closing = "}" if parser.cursor.take().value == "{" else ")"
+    if not parser._accept(closing):
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "a temporary of an empty class is implemented only with an empty initializer", coord)
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    initializer = empty_list_initialize(owner, coord, scope=parser.scope)
+    body = [parser._decl(name, owner, coord, initializer), c_ast.ID(name, coord)]
+    return value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)

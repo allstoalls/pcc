@@ -55,7 +55,13 @@ CONSTANT_CASES = (
      "int cpp_test_entry(){S s{U(298)};return s.value;}", 42),
     ("short-circuit-excludes-instantiated-nonconstexpr-call",
      byte_case("42+(false&&id(9))", "template<class T>T id(T n){return n;}"), 42),
+    ("arithmetic-right-shift-of-a-negative", byte_case("(-84>>1)+84"), 42),
+    ("left-shift-into-the-sign-bit", byte_case("(1<<31)+2147483647+43"), 42),
+    ("signed-complement", byte_case("~0+43"), 42),
+    ("bitwise-operator-on-a-negative", byte_case("(-1&42)"), 42),
+    ("out-of-range-conversion-to-signed", byte_case("int(4294967295u)+43"), 42),
     ("value-initialized-integral-cast", byte_case("42+int()"), 42),
+    ("floating-to-integral-constant-proof", byte_case("int(42.5)"), 42),
     ("no-constant-requirement-for-range-contained-conversion",
      "struct S{long value;};int cpp_test_entry(){int n=42;S s{n};return s.value;}", 42),
     ("literal-zero-pointer-semantics-unchanged",
@@ -94,12 +100,6 @@ NARROWING_CASES = (
 
 
 UNMODELED_CASES = (
-    ("signed-right-shift-negative", byte_case("(-84>>1)+84")),
-    ("signed-left-shift-conversion-policy", byte_case("(1<<31)+2147483647")),
-    ("signed-complement-representation", byte_case("~0+43")),
-    ("negative-signed-bitwise-representation", byte_case("(-1&42)")),
-    ("out-of-range-signed-explicit-conversion", byte_case("int(4294967295u)+43")),
-    ("floating-to-integral-constant-proof", byte_case("int(42.0)")),
     ("pointer-derived-read-proof", byte_case("*p", statements="const int n=42;const int*p=&n;")),
     ("const-class-member-not-a-complete-integral-object",
      "struct I{const int x;};struct S{unsigned char value;};"

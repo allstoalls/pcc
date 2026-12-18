@@ -12,7 +12,7 @@ intentionally narrow and explicit:
 - finite ELF TLS definitions/accesses via the initial-exec model
 - the `pcc.unsafe.syscall6` inline-asm shape (musl x86_64 syscall ABI)
 - i8/i16/i32/i64 atomics (`load atomic`, `store atomic`, `atomicrmw`
-  add/sub/and/or/xchg, `cmpxchg`, `fence`) via x86-TSO `mov`/`xchg`/
+  add/sub/and/or/xor/xchg, `cmpxchg`, `fence`) via x86-TSO `mov`/`xchg`/
   `lock xadd`/`lock cmpxchg`/`mfence`
 - `ret` / `ret void`
 
@@ -87,6 +87,7 @@ from .x86_64_frame_registers import (
     keep_frame_slots_in_registers,
 )
 from .x86_64_register_copies import retarget_and_forward_register_copies
+from .x86_64_symbol_names import assembly_symbol_name, object_symbol_name
 
 _WINDOWS_ABI = False
 _WINDOWS_SCRATCH_BASE = 0
@@ -139,61 +140,6 @@ _ARG_REGS_32 = ("edi", "esi", "edx", "ecx", "r8d", "r9d")
 _ARG_REGS_16 = ("di", "si", "dx", "cx", "r8w", "r9w")
 _ARG_REGS_8 = ("dil", "sil", "dl", "cl", "r8b", "r9b")
 _FP_ARG_REGS = ("xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7")
-_RESERVED_ASM_SYMBOLS = frozenset(
-    {
-        "al",
-        "ah",
-        "ax",
-        "eax",
-        "rax",
-        "bl",
-        "bh",
-        "bx",
-        "ebx",
-        "rbx",
-        "cl",
-        "ch",
-        "cx",
-        "ecx",
-        "rcx",
-        "dl",
-        "dh",
-        "dx",
-        "edx",
-        "rdx",
-        "si",
-        "esi",
-        "rsi",
-        "di",
-        "edi",
-        "rdi",
-        "bp",
-        "ebp",
-        "rbp",
-        "sp",
-        "esp",
-        "rsp",
-        "fs",
-        "gs",
-        "eq",
-        "ne",
-        "lt",
-        "le",
-        "gt",
-        "ge",
-        "and",
-        "or",
-        "not",
-        "mod",
-        "shl",
-        "shr",
-    }
-    | {f"r{i}" for i in range(8, 16)}
-    | {f"r{i}d" for i in range(8, 16)}
-    | {f"r{i}w" for i in range(8, 16)}
-    | {f"r{i}b" for i in range(8, 16)}
-    | {f"xmm{i}" for i in range(32)}
-)
 _GP_REG_ALIASES = {
     "rax": {1: "al", 2: "ax", 4: "eax", 8: "rax"},
     "rdx": {1: "dl", 2: "dx", 4: "edx", 8: "rdx"},
@@ -542,9 +488,12 @@ def _thread_x86_jumps(lines: list[str]) -> list[str]:
 def _asm_symbol(name: str) -> str:
     if name in _MODULE_SYMBOLS.internal_symbols:
         return f"{_MODULE_SYMBOLS.internal_prefix}{name}"
-    if name in _MODULE_SYMBOLS.defined_symbols and name.lower() in _RESERVED_ASM_SYMBOLS:
-        return f"__pcc_sym_{name}"
-    return name
+    return assembly_symbol_name(name)
+
+
+def _stack_map_identity(name: str) -> str:
+    """The object-file symbol whose hash identifies a function's stack map."""
+    return object_symbol_name(_asm_symbol(name))
 
 
 def _mem_size(type_desc: TypeDesc) -> str:
@@ -2205,7 +2154,7 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
 
     if kind == "load_atomic":
         dest, value_type, ptr_type, ptr_name, _ordering = data[:5]
-        _atomic_width_check(func, kind, value_type)
+        _atomic_width_check(func, kind, value_type, allow_pointer=True)
         if dest not in func.value_slots:
             return []
         # x86-TSO: every aligned mov load is already an acquire load; a
@@ -2227,7 +2176,7 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
 
     if kind == "store_atomic":
         value_type, value, ptr_type, ptr_name, ordering = data[:5]
-        _atomic_width_check(func, kind, value_type)
+        _atomic_width_check(func, kind, value_type, allow_pointer=True)
         val_reg = _reg_name(value_type, 10)
         lines = _materialize_value(func, value, value_type, val_reg)
         lines.extend(_materialize_value(func, ptr_name, ptr_type, "r11"))
@@ -2256,11 +2205,11 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
             lines.extend(_materialize_value(func, value, value_type, val_reg))
             lines.append(f"  xchg {mem}, {val_reg}")
             old_reg = val_reg
-        elif op in ("and", "or"):
+        elif op in ("and", "or", "xor"):
             label = ".Lat_" + sanitize_label(func.name) + "_" + sanitize_label(dest)
             lines.append(f"  mov {acc_reg}, {mem}")
             lines.append(f"{label}:")
-            # and/or are commutative, so `val OP old` computes the new
+            # and/or/xor are commutative, so `val OP old` computes the new
             # value with only rax/r10/r11 live; on a cmpxchg miss rax is
             # reloaded with the current memory value by the hardware.
             lines.extend(_materialize_value(func, value, value_type, val_reg))
@@ -3177,7 +3126,7 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             lines.extend(_materialize_value(func, callee, callee_type, "r11"))
             lines.append("  call r11")
         else:
-            lines.append(f"  call {_asm_symbol(callee) if callee in _MODULE_SYMBOLS.defined_symbols else callee}")
+            lines.append(f"  call {_asm_symbol(callee)}")
         if call_stack_size:
             lines.append(f"  add rsp, {call_stack_size}")
         if dest is None or ret_type.is_void or dest not in func.value_slots:
@@ -4214,7 +4163,7 @@ def _emit_prepared_x86_64_module(
                 func,
                 prepared.globals_,
                 target="x86_64-linux",
-                identity_name=_asm_symbol(func.name),
+                identity_name=_stack_map_identity(func.name),
                 _globals_index=globals_index,
             )
             if phase_timing is not None:

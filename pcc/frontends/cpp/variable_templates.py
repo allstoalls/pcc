@@ -1,16 +1,19 @@
 """Inline constexpr integral namespace variable templates (C++17).
 
 One declaration-bound Pattern, one shared InstanceRegistry specialization per
-concrete type argument tuple, one real readonly ODR object if evaluated.
+concrete type argument tuple, one real readonly ODR object if evaluated. A
+target without weak data uses the value only and rejects the address.
 Explicit inline is required in this initial slice; other storage, partial
-specializations, non-type parameters and defaults remain explicit gaps.
+specializations, non-type parameters and defaults remain explicit gaps. Static
+variable templates are those of retained_variable_templates.py.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.static_data_members import constant_value, has_inline_definitions
 from pcc.frontends.cpp.templates import Pattern, TypeParameter, dependent, value_dependent
-from pcc.frontends.cpp.types import _mangle_type, qualify_const, unqualified
+from pcc.frontends.cpp.types import qualify_const, unqualified
 
 
 def unsupported(coord, message):
@@ -68,8 +71,9 @@ def mangle_variable(origin, arguments):
     substitutions = [("namespace-prefix", path[:i + 1])
                      for i in range(len(path)) if path[:i + 1] != ("std",)]
     substitutions.append(("variable-template-prefix", origin))
-    name = str(len(origin.name)) + origin.name + "I" + "".join(
-        _mangle_type(argument, substitutions) for argument in arguments) + "E"
+    from pcc.frontends.cpp.template_abi import mangle_function_arguments
+    name = (str(len(origin.name)) + origin.name + "I"
+            + mangle_function_arguments(origin.template_parameters, arguments, substitutions) + "E")
     if path == ("std",):
         name = "St" + name
     elif path:
@@ -137,10 +141,11 @@ def value_expression(parser, origin, arguments, coord):
             proof = converted_fact(parser._constant_fact(result), symbol.dtype, parser.types, coord)
             if proof.status != KNOWN:
                 raise CppDiagnostic("cpp.invalid-constexpr-initializer", "variable template initializer is not a target constant", coord)
-            init = parser._enum_constant_projection(unqualified(symbol.dtype), proof.value, coord).node
-            declaration = parser._decl(symbol.c_name, symbol.dtype, coord, init)
-            declaration.definition_linkage = "external_odr_data"
-            parser.class_template_declarations.append(declaration)
+            if has_inline_definitions(parser):
+                init = parser._enum_constant_projection(unqualified(symbol.dtype), proof.value, coord).node
+                declaration = parser._decl(symbol.c_name, symbol.dtype, coord, init)
+                declaration.definition_linkage = "external_odr_data"
+                parser.class_template_declarations.append(declaration)
             symbol.constant_fact = proof
             symbol.initialization_complete = True
             symbol.defined = True
@@ -149,6 +154,8 @@ def value_expression(parser, origin, arguments, coord):
              parser.class_template_instance, parser.template_specialization,
              parser.member_template_instance) = previous
             symbol.variable_initializing = False
+    if symbol.defined and not has_inline_definitions(parser):
+        return constant_value(parser, symbol, coord)
     return Expression(c_ast.ID(symbol.c_name, coord), symbol.dtype, True, symbol,
                       constant_fact=symbol.constant_fact, decltype_entity=symbol.dtype)
 

@@ -9,6 +9,7 @@ from pcc.backend.definition_linkage import checked_external_odr_data
 from pcc.backend.self_backend_indexed_codec import decode_indexed_module_file, encode_indexed_module_file
 from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
 from pcc.backend.x86_64_asm_driver import assemble_file
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
@@ -20,9 +21,9 @@ from pcc.ir.direct_indexed_kernel import build_direct_indexed_module
 TARGET = "x86_64-unknown-linux-gnu"
 
 
-def _module(source, target=TARGET):
+def _module(source, target=TARGET, marked=0):
     ast = make_c_parser().parse(source)
-    ast.ext[0].definition_linkage = "external_odr_data"
+    ast.ext[marked].definition_linkage = "external_odr_data"
     generator = CCodeGenerator()
     generator.set_target_text(target, "")
     generator.generate_code(ast)
@@ -63,7 +64,20 @@ def test_ast_marker_is_fail_closed(source):
         _module(source)
 
 
-@pytest.mark.parametrize("target", ["aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"])
+def test_const_structure_is_a_weak_object_on_elf_and_darwin():
+    source = """struct pair { int key; const char *name; };
+const struct pair value = {7, "seven"};
+const int *addr(void) { return &value.key; }
+"""
+    obj = assemble_file(emit_x86_64_linux_asm(str(_module(source, marked=1).module)))
+    symbol = next(s for s in obj.symbols if s.name == "value")
+    assert (symbol.binding, symbol.type, symbol.size) == (elf.STB_WEAK, elf.STT_OBJECT, 16)
+    module = _module(source, "arm64-apple-darwin", marked=1).module
+    assert module.globals["value"].linkage == "weak_odr"
+    assert ".weak_definition _value" in emit_aarch64_darwin_asm(str(module))
+
+
+@pytest.mark.parametrize("target", ["aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
 def test_target_capability_is_explicit(target):
     with pytest.raises(CodegenError, match="external_odr data.*unavailable"):
         _module("const int value=7;", target)

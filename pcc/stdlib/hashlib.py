@@ -154,7 +154,7 @@ class _SHA256:
         return "".join(f"{b:02x}" for b in self.digest())
 
 
-def sha256(data=b""):
+def sha256(data=b"", *, usedforsecurity=True):
     return _SHA256(data)
 
 
@@ -194,7 +194,7 @@ class _SHA224(_SHA256):
         return b"".join(x.to_bytes(4, "big") for x in clone._h[:7])
 
 
-def sha224(data=b""):
+def sha224(data=b"", *, usedforsecurity=True):
     return _SHA224(data)
 
 
@@ -289,7 +289,7 @@ class _SHA1:
         return "".join(f"{b:02x}" for b in self.digest())
 
 
-def sha1(data=b""):
+def sha1(data=b"", *, usedforsecurity=True):
     return _SHA1(data)
 
 
@@ -390,11 +390,11 @@ class _MD5(_SHA1):
         return b"".join(word.to_bytes(4, "little") for word in clone._h)
 
 
-def md5(data=b""):
+def md5(data=b"", *, usedforsecurity=True):
     return _MD5(data)
 
 
-def new(name, data=b""):
+def new(name, data=b"", *, usedforsecurity=True):
     n = name.lower().replace("-", "")
     if n == "sha1":
         return sha1(data)

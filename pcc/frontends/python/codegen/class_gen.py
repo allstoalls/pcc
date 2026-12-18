@@ -2368,13 +2368,31 @@ class ClassLowering:
         for index, runtime in enumerate(flags):
             if index < len(local_flags) and local_flags[index]:
                 runtime = True
-            if not runtime and self._base_names_extension_value(bases[index]):
+            if not runtime and (self._base_names_extension_value(bases[index])
+                                or self._base_names_module_value(bases[index])):
                 runtime = True
             merged.append(runtime)
             any_runtime = any_runtime or runtime
         if not any_runtime:
             return ()
         return tuple(merged)
+
+    def _base_names_module_value(self, base) -> bool:
+        """True when a base names a value that a compiled module computes.
+
+        ``class Lazy(types.ModuleType)``: the module assigns the name, no
+        class statement declares it, so only running the module gives the
+        base.
+        """
+        qualified = self._base_import_qualified(base)
+        separator = qualified.rfind(".")
+        if separator <= 0:
+            return False
+        exports = (self.parent._native_module_exports or {}).get(qualified[:separator])
+        if not exports:
+            return False
+        export = exports.get(qualified[separator + 1:])
+        return isinstance(export, dict) and export.get("kind") == "module_global"
 
     def _base_names_extension_value(self, base) -> bool:
         """True when a base names a value of an imported C extension module.
@@ -2964,7 +2982,7 @@ class ClassLowering:
                     )
                     base = Name(base.span, base.ty, base_info.name)
                     changed = True
-                else:
+                elif exported.get("kind") != "module_global":
                     raise ClassLoweringError("native class base is not a class: " + module_name + "." + base.name)
             elif _is_ast_node(base, Attr):
                 from pcc.frontends.python.pipeline_closed_world import qualified_class_base_name
@@ -6079,7 +6097,6 @@ class ClassLowering:
         saved_weakref_flags = parent._weakref_env_flags
         saved_native_file_flags = parent._native_file_env_flags
         saved_native_fileinput_flags = parent._native_fileinput_env_flags
-        saved_native_re_local_aliases = parent._native_re_compile_local_aliases
         saved_literal_dict_bindings = parent._literal_dict_expr_bindings
         saved_virtual_literal_dict_bindings = parent._virtual_literal_dict_expr_bindings
         saved_cpy_env_flags = parent._cpy_env_flags
@@ -6158,7 +6175,6 @@ class ClassLowering:
             parent._weakref_env_flags = {}
             parent._native_file_env_flags = {}
             parent._native_fileinput_env_flags = {}
-            parent._native_re_compile_local_aliases = {}
             parent._literal_dict_expr_bindings = {}
             parent._virtual_literal_dict_expr_bindings = set()
             parent._cpy_env_flags = {}
@@ -6249,7 +6265,6 @@ class ClassLowering:
             parent._weakref_env_flags = saved_weakref_flags
             parent._native_file_env_flags = saved_native_file_flags
             parent._native_fileinput_env_flags = saved_native_fileinput_flags
-            parent._native_re_compile_local_aliases = saved_native_re_local_aliases
             parent._literal_dict_expr_bindings = saved_literal_dict_bindings
             parent._virtual_literal_dict_expr_bindings = saved_virtual_literal_dict_bindings
             parent._cpy_env_flags = saved_cpy_env_flags
@@ -6999,6 +7014,7 @@ class ClassLowering:
         saved_class_body_scope = self.parent._class_body_scope
         self.parent._class_body_scope = (
             self.parent.current_function, saved_class_attr_env, missing_env,
+            self._class_source_qualname(cd),
         )
         try:
             for _line, _index, event_kind, attr_name, value_expr in events:
@@ -7617,17 +7633,13 @@ class ClassLowering:
         previous = parent._current_try_err_block()
         target = previous if previous is not None else parent._ensure_fn_err_exit()
         saved_cpy = parent._cpy_operand_cleanup_block
-        re_pattern = parent._native_re_class_compile_attr_string_value(info.name, attr_name, value_expr)
-        source_expr = value_expr
-        if re_pattern is not None:
-            source_expr = StrLit(span=value_expr.span, ty=StrType(name="str"), value=re_pattern)
-        value = parent._emit_slot_call_operand(source_expr, "class.attribute.initializer")
+        value = parent._emit_slot_call_operand(value_expr, "class.attribute.initializer")
         cleanup = parent._slot_call_cleanup_block((value,), target)
         parent._try_err_block = cleanup
         parent._cpy_operand_cleanup_block = cleanup
         try:
             status = parent._slot_call_runtime_call(
-                "py_class_setattr_raw", (class_root, value),
+                "py_class_bind_body_attr", (class_root, value),
                 suffix_args=(self._cname_ptr(attr_name),), argument_order=(0, 2, 1),
                 span=value_expr.span,
             )
@@ -7714,25 +7726,17 @@ class ClassLowering:
         elif attr_name in prepared_attr_objects:
             obj = prepared_attr_objects[attr_name]
         else:
-            re_pattern = self.parent._native_re_class_compile_attr_string_value(
-                info.name,
-                attr_name,
-                value_expr,
+            raw = self.parent._emit_expr(value_expr)
+            obj = marshal.marshal_to_object(
+                builder,
+                self.parent.module,
+                runtime,
+                raw,
+                value_expr.ty,
             )
-            if re_pattern is not None:
-                obj = self.parent._emit_str_literal(re_pattern)
-            else:
-                raw = self.parent._emit_expr(value_expr)
-                obj = marshal.marshal_to_object(
-                    builder,
-                    self.parent.module,
-                    runtime,
-                    raw,
-                    value_expr.ty,
-                )
         builder.store(obj, gv)
         builder.call(
-            runtime["py_class_setattr_raw"],
+            runtime["py_class_bind_body_attr"],
             [cls_ptr, self._cname_ptr(attr_name), obj],
         )
         self.parent.env[attr_name] = (gv, _PTR, value_expr.ty)
@@ -9661,6 +9665,23 @@ class ClassLowering:
             name=self._fresh(".super.start"),
         )
 
+    def defining_class_expr(self, span):
+        """The expression that reads what emit_defining_class emits."""
+        name = Name(span=span, ty=DynType(name="dyn"), ident="__class__")
+        if "__class__" not in self.parent.env:
+            return name
+        from pcc.frontends.python.codegen.hoist_boxing import CELL_READ
+
+        return Call(
+            span=span, ty=DynType(name="dyn"),
+            func=Name(span=span, ty=DynType(name="dyn"), ident=CELL_READ),
+            args=(
+                name,
+                StrLit(span=span, ty=StrType(name="str"), value="__class__"),
+                BoolLit(span=span, ty=BoolType(name="bool"), value=True),
+            ),
+        )
+
     def emit_defining_class(self, enclosing: ClassInfo, span=None) -> tuple[ir.Value, bool]:
         """The class zero-argument ``super()`` and ``__class__`` name.
 
@@ -9673,18 +9694,8 @@ class ClassLowering:
         parent = self.parent
         if "__class__" in parent.env:
             from pcc.frontends.python.codegen.closure_cell_lowering import emit_closure_cell_expr
-            from pcc.frontends.python.codegen.hoist_boxing import CELL_READ
 
-            read = Call(
-                span=span, ty=DynType(name="dyn"),
-                func=Name(span=span, ty=DynType(name="dyn"), ident=CELL_READ),
-                args=(
-                    Name(span=span, ty=DynType(name="dyn"), ident="__class__"),
-                    StrLit(span=span, ty=StrType(name="str"), value="__class__"),
-                    BoolLit(span=span, ty=BoolType(name="bool"), value=True),
-                ),
-            )
-            return emit_closure_cell_expr(parent, read), True
+            return emit_closure_cell_expr(parent, self.defining_class_expr(span)), True
         if enclosing.name in parent._hoisted_class_capture_params:
             raise L1CodegenError(
                 "zero-argument super()/__class__ in function-local class "
@@ -9846,6 +9857,15 @@ class ClassLowering:
             if name in ("list", "set") and name not in self.classes:
                 return name
         return None
+
+    def class_holds_builtin_value(self, info) -> bool:
+        """Whether ``info`` (transitively) derives from int, float, str or
+        tuple. The builtin's ``__new__`` gives such an instance its value, also
+        when the call has no arguments."""
+        for name in self._class_ancestor_names(info):
+            if name in ("int", "float", "str", "tuple") and name not in self.classes:
+                return True
+        return False
 
     def _class_subclasses_exception(self, info) -> bool:
         """True if ``info`` (transitively) subclasses a builtin exception

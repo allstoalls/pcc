@@ -61,8 +61,6 @@ def test_unimplemented_random_or_locale_policy_is_not_fake_numeric_value(name):
 
 
 @pytest.mark.parametrize('tail,code',[
-    ('int main(){std::abort();return 0;}', 'cpp.unsupported.exceptions'),
-    ('int main(){std::div(17,2);return 0;}', 'cpp.unsupported.class-value-abi'),
     ('int main(){std::strtold(nullptr,nullptr);return 0;}', 'cpp.unsupported.extended-float'),
     ('int main(){return RAND_MAX;}', 'cpp.incomplete-class'),
 ])

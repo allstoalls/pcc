@@ -1603,8 +1603,7 @@ def py_dict_popitem(d):
             found = 1
         i = i - 1
     if found == 0:
-        exc = py_exc_new_with_value(4, null())  # bare KeyError
-        py_raise_owned(exc)
+        py_raise_owned(py_exc_new(4, cstr("popitem(): dictionary is empty")))
         return null()
     return result
 

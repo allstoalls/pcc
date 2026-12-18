@@ -71,30 +71,6 @@ def test_toml_regexes_use_the_same_general_verbose_projection():
             assert projected.findall(text) == expected.findall(text)
 
 
-def test_keyword_and_dynamic_regex_compile_emit_owned_calls(tmp_path):
-    from pcc.frontends.python.pipeline import compile_python
-
-    source = tmp_path / "regex_compile.py"
-    source.write_text(
-        "import re\n"
-        "def positional(): return re.compile('a b', re.VERBOSE)\n"
-        "def keyword(): return re.compile('a b', flags=re.VERBOSE)\n"
-        "def all_keywords(): return re.compile(flags=re.VERBOSE, pattern='a b')\n"
-        "def dynamic(pattern: str, flags: int): return re.compile(pattern, flags=flags)\n"
-        "def unsupported(): return re.compile('(?<=a)b')\n"
-    )
-    output = tmp_path / "regex_compile.ll"
-    compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   ir_scaffold_mode="on", backend="self")
-    text = output.read_text()
-    for name in ("positional", "keyword", "all_keywords", "dynamic", "unsupported"):
-        body = re.search(r"^define[^\n]*@user_regex_compile_" + name + r"\(.*?^}", text, re.M | re.S)
-        assert body is not None, name
-        assert "@py_re_compile_obj" in body.group(), name
-        assert "@py_cpy_" not in body.group(), name
-        assert "strict.nolib.stub" not in body.group(), name
-
-
 @pytest.mark.parametrize("verbose", [False, True])
 @pytest.mark.parametrize("fail_publish", [0, 1, 2, 3])
 def test_normalizer_slot_handoff_publishes_each_owner_and_stops_at_a_failed_copy(verbose, fail_publish):

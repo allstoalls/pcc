@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import os
 import sys
 
-from pcc.frontends.python import py_lex as _py_lex
+import pcc.frontends.python.py_lex as _py_lex
 from pcc.frontends.python.py_lex import Lexer, Token
 
 # Keep these token-kind strings local to avoid pulling sibling-module
@@ -595,6 +595,43 @@ class _FStringExprParts:
     expr: str
     conversion: "str | None"
     spec: "str | None"
+
+
+def _mark_parameter_kinds(params: list) -> None:
+    """Give each parameter its kind from the separators around it.
+
+    Parameters are parsed one by one, so a name after ``*`` or ``*args`` and a
+    name before ``/`` still carry the ordinary ``pos`` marker here. The
+    separators stay in the list, as entries with an empty name.
+    """
+    kw_only_mode = False
+    for param_index in range(len(params)):
+        param = params[param_index]
+        param_kind = param[0]
+        if param_kind == "pos-only-sep":
+            for previous_index in range(param_index):
+                previous = params[previous_index]
+                if previous[0] == "pos":
+                    params[previous_index] = (
+                        "pos_only",
+                        previous[1],
+                        previous[2],
+                        previous[3],
+                    )
+            continue
+        if param_kind == "kwonly-sep":
+            kw_only_mode = True
+            continue
+        if param_kind == "*args":
+            kw_only_mode = True
+            continue
+        if param_kind == "pos" and kw_only_mode:
+            params[param_index] = (
+                "kw_only",
+                param[1],
+                param[2],
+                param[3],
+            )
 
 
 class Parser:
@@ -1615,41 +1652,7 @@ class Parser:
                     if self._peek().text == ")":
                         break
                     params.append(self._parse_funcdef_param())
-            # Parameter tokens are parsed independently, so names following
-            # ``*`` / ``*args`` initially carry the ordinary ``pos`` marker,
-            # and names preceding ``/`` do too.  Normalize the surrounding
-            # separator semantics before py_lift constructs Arg nodes.  Keep
-            # the empty separator entries themselves for the existing
-            # closed-world representation; downstream runtime-argument lists
-            # already exclude their empty names.
-            kw_only_mode = False
-            for param_index in range(len(params)):
-                param = params[param_index]
-                param_kind = param[0]
-                if param_kind == "pos-only-sep":
-                    for previous_index in range(param_index):
-                        previous = params[previous_index]
-                        if previous[0] == "pos":
-                            params[previous_index] = (
-                                "pos_only",
-                                previous[1],
-                                previous[2],
-                                previous[3],
-                            )
-                    continue
-                if param_kind == "kwonly-sep":
-                    kw_only_mode = True
-                    continue
-                if param_kind == "*args":
-                    kw_only_mode = True
-                    continue
-                if param_kind == "pos" and kw_only_mode:
-                    params[param_index] = (
-                        "kw_only",
-                        param[1],
-                        param[2],
-                        param[3],
-                    )
+            _mark_parameter_kinds(params)
             phase = "close_paren"
             self._expect(TK_OP, ")")
             # Optional ``-> type`` return annotation.
@@ -1985,7 +1988,10 @@ class Parser:
         if self._peek().text != ":":
             params.append(self._parse_funcdef_param(in_lambda=True))
             while self._accept(TK_OP, ","):
+                if self._peek().text == ":":
+                    break
                 params.append(self._parse_funcdef_param(in_lambda=True))
+        _mark_parameter_kinds(params)
         self._expect(TK_OP, ":")
         body = self._parse_expr()
         return _Lambda(params=params, body=body, line=kw.line)

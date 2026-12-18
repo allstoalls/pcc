@@ -57,6 +57,10 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     pin_rooted_direct_call_arguments,
 )
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
+from pcc.frontends.python.codegen.class_body_scope import (
+    enter_class_nested_scope,
+    leave_class_nested_scope,
+)
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_function_auto_park_role,
     function_auto_park_role,
@@ -2630,6 +2634,26 @@ class UserFunctionLoweringMixin:
         self.builder = saved_builder
         return adapter_ir
 
+    def _emit_class_cell_root(self, expr, label):
+        """Read ``__class__`` of a module-scope class into an operand root.
+
+        The class cell is no local or global slot, and the read checks that
+        the class body has filled it.
+        """
+        previous = self._current_try_err_block()
+        saved_cpy = self._cpy_operand_cleanup_block
+        output = self._new_slot_call_root(label + ".class.cell")
+        self._try_err_block = self._slot_call_cleanup_block(
+            (output,), previous if previous is not None else self._ensure_fn_err_exit(),
+        )
+        self._cpy_operand_cleanup_block = self._try_err_block
+        try:
+            self._emit_defining_class_into(output, self.current_class, expr.span)
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return output
+
     def _emit_class_namespace_name_root(self, expr, label):
         """Read an exact active class binding from its live namespace owner.
 
@@ -3250,11 +3274,16 @@ class UserFunctionLoweringMixin:
     def _emit_rooted_native_callable(
         self, adapter, original_args, capture_exprs, display_name_ptr,
         qualname, fd, label, cache_gv=None, enclosing_capture_names=(),
+        nested_scope=False, bridge_capture=None,
     ):
         """Construct, initialize and publish a callable under one output owner.
 
         ``enclosing_capture_names`` are capture sources a class statement
-        reads from its enclosing function rather than its namespace.
+        reads from its enclosing function rather than its namespace. With
+        ``nested_scope`` no capture sees the bindings of a class body
+        (class_body_scope.py). ``bridge_capture(expr, captures, index)`` puts
+        a capture into the tuple in the slot ``captures`` itself, when a
+        captured value may have no slot producer.
         """
         # A capture-free callable whose signature and docstring are static
         # data needs no definition-time evaluation: one runtime call performs
@@ -3343,7 +3372,14 @@ class UserFunctionLoweringMixin:
                 capture_scope = self.class_lowering._enter_capture_source_scope(enclosing_capture_names)
             try:
                 for index, expr in enumerate(capture_exprs):
-                    item = self._emit_slot_call_operand(expr, label + ".capture")
+                    nested = enter_class_nested_scope(self) if nested_scope else None
+                    try:
+                        if bridge_capture is not None:
+                            bridge_capture(expr, captures, index)
+                            continue
+                        item = self._emit_slot_call_operand(expr, label + ".capture")
+                    finally:
+                        leave_class_nested_scope(self, nested)
                     roots.append(item)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block

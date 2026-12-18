@@ -60,6 +60,10 @@ def test_owned_narrow_atomic_family_preserves_values_and_neighbors(
                     (atomic_word)-1) return 11;
             if (__atomic_fetch_or(&box->value, 0x41, __ATOMIC_RELAXED) !=
                     (atomic_word)0x36) return 12;
+            if (__atomic_fetch_xor(&box->value, 0x0f, __ATOMIC_SEQ_CST) !=
+                    (atomic_word)0x77) return 26;
+            if (__atomic_xor_fetch(&box->value, 0x0f, __ATOMIC_ACQ_REL) !=
+                    (atomic_word)0x77) return 27;
             if (__atomic_exchange_n(&box->value, (atomic_word)-2,
                     __ATOMIC_ACQUIRE) != (atomic_word)0x77) return 13;
 
@@ -118,3 +122,42 @@ def test_owned_narrow_atomic_family_preserves_values_and_neighbors(
         + result.stdout
         + result.stderr
     )
+
+
+BOOL_SOURCE = r"""
+#include <stdatomic.h>
+struct box { char before; _Bool value; char after; };
+static struct box global_box = {0x55, 0, 0x2a};
+int exercise(struct box *box) {
+    _Bool expected = 0;
+    if (__atomic_load_n(&box->value, __ATOMIC_SEQ_CST)) return 1;
+    __atomic_store_n(&box->value, 256, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&box->value, __ATOMIC_ACQUIRE) != 1) return 2;
+    if (*(unsigned char *)&box->value != 1) return 3;
+    if (__atomic_exchange_n(&box->value, 0, __ATOMIC_SEQ_CST) != 1 || box->value) return 4;
+    if (!__atomic_compare_exchange_n(&box->value, &expected, 1, 0, 5, 5)) return 5;
+    if (expected || !box->value) return 6;
+    if (__atomic_compare_exchange_n(&box->value, &expected, 0, 0, 5, 5)) return 7;
+    if (!expected || !box->value) return 8;
+    if (!__atomic_test_and_set(&box->value, __ATOMIC_SEQ_CST)) return 9;
+    __atomic_clear(&box->value, __ATOMIC_SEQ_CST);
+    if (box->value || __atomic_test_and_set(&box->value, __ATOMIC_SEQ_CST)) return 10;
+    if (box->before != 0x55 || box->after != 0x2a) return 11;
+    box->value = 0;
+    return 0;
+}
+int main(void) {
+    struct box local_box = {0x55, 0, 0x2a};
+    atomic_bool flag = 0;
+    int result = exercise(&local_box);
+    if (result) return result;
+    if ((result = exercise(&global_box))) return 20 + result;
+    atomic_store(&flag, 1);
+    return atomic_load(&flag) == 1 ? 0 : 40;
+}
+"""
+
+
+def test_owned_bool_atomics_use_the_stored_byte():
+    result = compile_and_run_owned_c(BOOL_SOURCE)
+    assert result.returncode == 0, f"_Bool atomic step {result.returncode}:\n" + result.stdout + result.stderr

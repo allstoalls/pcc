@@ -1,0 +1,156 @@
+"""<atomic>, the __atomic builtins and checked arithmetic builtins.
+
+N4659 [atomics.types.operations], [atomics.fences]. NumPy reads and writes
+plain objects through `(std::atomic<uint8_t> *)obj` (npy_atomic.h). Every
+operation is sequentially consistent, which is at least as strong as the
+order a caller names. GAPS are valid C++17 that stays diagnosed; INVALID must
+be rejected by both compilers.
+"""
+import pytest
+
+from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.darwin_execution import (
+    REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+)
+from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.test_cpp_owned_execution import owned_only
+
+PROGRAMS = (
+    ('numpy-atomic-header-shapes', 80071, r'''
+extern "C++" {
+#include <atomic>
+}
+static inline unsigned char load8(const unsigned char *obj) { using namespace std; return (unsigned char)atomic_load((const atomic<uint8_t>*)obj); }
+static inline void *loadp(const void *obj) { using namespace std; return atomic_load((const atomic<void *>*)obj); }
+static inline void store8(unsigned char *obj, unsigned char v) { using namespace std; atomic_store((atomic<uint8_t>*)obj, v); }
+static inline void storep(void *obj, void *v) { using namespace std; atomic_store((atomic<void *>*)obj, v); }
+int cpp_test_entry() {
+  unsigned char b = 200; long x = 0; void *p = &b; int s = load8(&b); store8(&b, 17); s = s * 100 + b; s = s * 2 + (loadp(&p) == &b); storep(&p, &x); return s * 2 + (p == &x);
+}
+'''),
+    ('atomic-members', 64637, r'''
+#include <atomic>
+static long run() {
+  long s = 0; std::atomic<int> a(7); std::atomic<bool> b(false); std::atomic<unsigned char> c(250); std::atomic<long> total(5);
+  s += a.load(); a.store(9, std::memory_order_release); s = s * 10 + a.load(std::memory_order_acquire); s = s * 10 + a.exchange(3) + a.load();
+  int e = 4; s = s * 2 + a.compare_exchange_strong(e, 8); s = s * 10 + e; s = s * 2 + a.compare_exchange_strong(e, 8) + a.load();
+  while (!a.compare_exchange_weak(e, 20)) {} s += e * 3 + a.load(); b.store(true); s = s * 2 + b.load() + b.exchange(false) + b.load();
+  s += c.fetch_add(10) + c.load() * 3; s += a.fetch_sub(5) + a.fetch_and(6) + a.fetch_or(9) + a.fetch_xor(3) + a.load();
+  std::atomic_signal_fence(std::memory_order_seq_cst); std::atomic_thread_fence(std::memory_order_acquire);
+  total.store(8); s += total.load() + total.fetch_add(2); s += total.load() + a.is_lock_free();
+  return s;
+}
+int cpp_test_entry() { return (int)run(); }
+'''),
+    ('builtins', 33045180, r'''
+static int g1 = 1, g2 = 2;
+int cpp_test_entry() {
+  unsigned char b = 7; bool t = false; short sh = -3; long l = 10; int *p = &g1; unsigned u = 5;
+  long s = __atomic_load_n(&b, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&b, 255, __ATOMIC_SEQ_CST); s = s * 10 + (__atomic_load_n(&b, __ATOMIC_ACQUIRE) == 255);
+  __atomic_store_n(&t, true, __ATOMIC_RELEASE); s = s * 10 + t + __atomic_exchange_n(&t, false, 5) + t;
+  s += __atomic_fetch_add(&sh, 5, __ATOMIC_RELAXED) + sh * 100; s += __atomic_fetch_sub(&l, 3, __ATOMIC_ACQ_REL) + l * 7;
+  s += __atomic_fetch_or(&u, 10u, 5) * 3 + u; s += __atomic_fetch_and(&u, 6u, 5) + u; s += __atomic_fetch_xor(&u, 1u, 5) + u;
+  int *e = &g2; bool ok = __atomic_compare_exchange_n(&p, &e, &g2, false, 5, 5); s = s * 10 + ok + (e == &g1) * 2 + (p == &g1) * 4;
+  ok = __atomic_compare_exchange_n(&p, &e, &g2, false, 5, 5); s = s * 10 + ok + (p == &g2) * 2 + *__atomic_load_n(&p, 2);
+  unsigned char x = 254; ok = __atomic_compare_exchange_n(&b, &x, 3, true, 5, 0); s = s * 10 + ok + (x == 255) * 2 + (b == 255) * 4;
+  __atomic_thread_fence(5); __atomic_signal_fence(5);
+  long r; int ri; unsigned long long ur; 
+  s = s * 2 + __builtin_mul_overflow(l, 1L << 62, &r); s = s * 2 + __builtin_mul_overflow(l, 3L, &r) + r;
+  s = s * 2 + __builtin_add_overflow(2147483647, 1, &ri) + (ri < 0); s = s * 2 + __builtin_sub_overflow(1ull, 2ull, &ur) + (ur == ~0ull);
+  s = s * 2 + __builtin_mul_overflow(-4L, 2L, &r) + r;
+  return (int)s;
+}
+'''),
+)
+ADMITTED = (
+    'int f(const int *p){return __atomic_load_n(p,5);}',
+    'int f(int a,int b,int *r){return __builtin_mul_overflow(a,b,r);}',
+)
+INVALID = (
+    ('#include <atomic>\nint f(){std::atomic<int> a(1); std::atomic<int> b=a; return b.load();}', 'cpp.unsupported.class-initialization'),
+    ('#include <atomic>\nint f(){std::atomic<int> a(1),b(2); a=b; return b.load();}', 'cpp.unsupported.class-assignment'),
+    ('#include <atomic>\nint f(){std::atomic<int> a(1); return a.__value;}', 'cpp.member-access'),
+    ('#include <atomic>\nint f(){const std::atomic<int> a(1); a.store(2); return 0;}', 'cpp.no-viable-overload'),
+    ('#include <atomic>\nint f(const int *p){return std::atomic_load(p);}', 'cpp.no-viable-overload'),
+    ('#include <atomic>\nbool f(std::atomic<bool> *p){return p->fetch_add(true);}', 'cpp.invalid-conversion'),
+    ('#include <atomic>\nint f(std::atomic<int> *p){long e=1; return p->compare_exchange_strong(e,2);}', 'cpp.no-viable-overload'),
+    ('int f(const int *p){__atomic_store_n(p,1,5);return 0;}', 'cpp.const-assignment'),
+    ('int f(float *p){return __atomic_load_n(p,5);}', 'cpp.unsupported.atomic-objects'),
+    ('int f(int *p){return __atomic_load_n(p);}', 'cpp.no-matching-function'),
+    ('int f(int p){return __atomic_load_n(p,5);}', 'cpp.invalid-conversion'),
+    ('int f(void *p){return __atomic_load_n(p,5)!=0;}', 'cpp.invalid-conversion'),
+    ('int f(int *p,int *q){return __atomic_exchange_n(p,q,5);}', 'cpp.invalid-conversion'),
+    ('int f(int *p,short *q){return __atomic_compare_exchange_n(p,q,1,0,5,5);}', 'cpp.invalid-conversion'),
+    ('int f(int a,int b,const int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.const-assignment'),
+    ('int f(int a,int b,float *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.invalid-conversion'),
+    ('int f(int a,int b){return __builtin_mul_overflow(a,b);}', 'cpp.no-matching-function'),
+    ('int f(float a,int b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.invalid-conversion'),
+)
+GAPS = (
+    ('#include <atomic>\nfloat f(std::atomic<float> *p){return p->load();}', 'cpp.unsupported.atomic-objects'),
+    ('#include <atomic>\nint f(std::atomic<int> *p){return *p;}', 'cpp.unsupported.class-values'),
+    ('#include <atomic>\nint f(std::atomic<int> *p){return *p=3;}', 'cpp.unsupported.class-assignment'),
+    ('#include <atomic>\nint f(std::atomic<int> *p){return ++*p;}', 'cpp.unsupported.class-operators'),
+    ('#include <atomic>\nstd::atomic<int> g; int f(){return g.load();}', 'cpp.unsupported.static-class-lifetime'),
+    ('#include <atomic>\nstd::atomic<int> g(3); int f(){return g.load();}', 'cpp.unsupported.syntax'),
+    ('#include <atomic>\nint f(){static std::atomic<int> g; return g.load();}', 'cpp.unsupported.static-initialization-analysis'),
+    ('#include <atomic>\nstruct P{int a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.unsupported.class-value-abi'),
+    ('int f(int a,long b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
+    ('int f(short a,short b,short *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
+)
+
+
+def units(source, target='arm64-apple-darwin'):
+    return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+    linux = units(source, 'x86_64-unknown-linux-gnu')
+    assert compile_host_cpp(linux) == compile_host_cpp(linux)
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expected, source, tmp_path, monkeypatch):
+    assert run_owned_cpp(units(source), tmp_path, monkeypatch) == expected
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
+
+
+@pytest.mark.parametrize('source', ADMITTED)
+def test_former_gaps_are_admitted(source):
+    for target in ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'):
+        CppParser(target_triple=target).parse(units(source, target)[0][1])
+
+
+@pytest.mark.parametrize('source,code', INVALID)
+def test_invalid_programs_are_rejected(source, code):
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
+    assert error.value.code == code
+
+
+@pytest.mark.parametrize('source,code', GAPS)
+def test_unimplemented_forms_stay_diagnosed(source, code):
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
+    assert error.value.code == code
+
+
+@pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
+                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
+    rejected, output = reference_rejects((('unit.cpp', source),), tmp_path)
+    assert rejected is not valid, output

@@ -99,8 +99,6 @@ DEFERRED = (
     ("qualified-template-definition", "namespace A{template<class T>T f(T x);}"
      "template<class T>T A::f(T x){return x;}int cpp_test_entry(){return A::f(42);}",
      "cpp.unsupported.namespace-templates"),
-    ("namespace-pointer-template", "namespace A{template<class T>T*f(T*x){return x;}}"
-     "int cpp_test_entry(){int x=42;return *A::f(&x);}", "cpp.unsupported.pointer-templates"),
 )
 
 

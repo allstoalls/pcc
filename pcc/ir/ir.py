@@ -505,6 +505,10 @@ class FunctionType(Type):
         self.return_type = return_type
         self.args = tuple(args)
         self.var_arg = var_arg
+        # Source signedness of an integer result. LLVM integer types have
+        # none, so it is neither printed nor compared; a frontend sets it
+        # and reads it back wherever the type reaches an indirect call.
+        self.returns_unsigned = False
 
     def __str__(self) -> str:
         arg_parts = []

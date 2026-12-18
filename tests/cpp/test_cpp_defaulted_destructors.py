@@ -129,7 +129,7 @@ INVALID = (
 
 DEFERRED = (
     ('later-defaulting', 'struct S{~S();};S::~S()=default;', 'cpp.unsupported.inline-member-functions'),
-    ('deleted-declaration', 'struct S{~S()=delete;};', 'cpp.unsupported.inline-member-functions'),
+    ('deleted-virtual', 'struct S{virtual ~S()=delete;};', 'cpp.unsupported.inline-member-functions'),
     ('defaulted-template', 'template<class T>struct S{~S()=default;};', 'cpp.unsupported.member-templates'),
     # The original explicit exception-specification case is now checked
     # positively by test_cpp_destructor_exception_specifications.
@@ -138,7 +138,7 @@ DEFERRED = (
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
     ('implicit-nontrivial-member-use', 'struct L{~L(){}};struct M{L leaf;};'
      'struct S{M member;~S()=default;};void f(S*p){p->~S();}', 'cpp.unsupported.destructor-subobjects'),
-    ('class-array-lifetime', 'struct M{~M()=default;};struct S{M members[2];~S()=default;};', 'cpp.unsupported.class-array-lifetime'),
+    ('class-array-lifetime', 'struct M{~M()=default;};struct S{M members[2];~S()=default;};', 'cpp.unsupported.class-array-members'),
 )
 
 

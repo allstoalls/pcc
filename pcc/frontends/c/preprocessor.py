@@ -22,10 +22,11 @@ import platform
 import warnings
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 
-IDENTIFIER_RE = re.compile(r"[a-zA-Z_]\w*")
+# GCC and Clang accept `$` in identifiers of C and C++, as in Accelerate's `dgesv$NEWLAPACK`.
+IDENTIFIER_RE = re.compile(r"[a-zA-Z_$][\w$]*")
 _CPP_TOKEN_RE = re.compile(
     r'''(?:u8|u|U|L)?"(?:\\.|[^"\\])*"|(?:u|U|L)?'(?:\\.|[^'\\])*'|'''
-    r"[A-Za-z_]\w*|(?:\d|\.\d)(?:[eEpP][+-]|[\w.])*|"
+    r"[A-Za-z_$][\w$]*|(?:\d|\.\d)(?:[eEpP][+-]|[\w.])*|"
     r"%:%:|>>=|<<=|\.\.\.|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||"
     r"\*=|/=|%=|\+=|-=|&=|\^=|\|=|##|<:|:>|<%|%>|%:|\S",
 )
@@ -78,7 +79,17 @@ def _blank_comment(match):
     return " " + "\n" * text.count("\n")
 
 
-def _blank_source_comments(source):
+# Stands for a newline inside a block comment until the line it belongs to is
+# known. It is not a C source character; a source that holds one keeps "\n".
+_COMMENT_NEWLINE = "\x1e"
+
+
+def _blank_comment_marking_newlines(match):
+    text = _blank_comment(match)
+    return text if text[0] in "\"'" else text.replace("\n", _COMMENT_NEWLINE)
+
+
+def _blank_source_comments(source, comment_newline="\n"):
     """Apply _LITERAL_OR_COMMENT_RE/_blank_comment to any source text.
 
     Native re takes ASCII subjects. C comment and literal delimiters are
@@ -86,7 +97,8 @@ def _blank_source_comments(source):
     offsets, jumping between delimiters, without re-indexing by code point.
     """
     if source.isascii():
-        return _LITERAL_OR_COMMENT_RE.sub(_blank_comment, source)
+        blank = _blank_comment if comment_newline == "\n" else _blank_comment_marking_newlines
+        return _LITERAL_OR_COMMENT_RE.sub(blank, source)
     data = source.encode("utf-8", "surrogatepass")
     end = len(data)
     pieces = []
@@ -121,7 +133,7 @@ def _blank_source_comments(source):
                 if close < 0:
                     raise RuntimeError("owned preprocessor: unterminated comment")
                 pieces.append(data[start:i])
-                pieces.append(b" " + b"\n" * data[i:close].count(b"\n"))
+                pieces.append(b" " + comment_newline.encode("ascii") * data[i:close].count(b"\n"))
                 i = close + 2
                 start = i
             elif follower == ord("/"):
@@ -153,7 +165,8 @@ def _source_line_records(source):
     Splicing removes each original backslash-newline once (a pair it forms is
     kept); a literal runs to its closing quote even across lines; a block
     comment becomes one space plus its newlines and a line comment one space,
-    so every spliced line keeps the physical line it starts on.
+    so every spliced line keeps the physical line it starts on. A newline in
+    a block comment does not end a directive (C11 5.1.1.2 phases 3 and 4).
     """
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "\\\n" in source:
@@ -170,12 +183,31 @@ def _source_line_records(source):
         source = "".join(parts)
     else:
         physical_lines = None
-    lines = _blank_source_comments(source).split("\n")
+    comment_newline = "\n" if _COMMENT_NEWLINE in source else _COMMENT_NEWLINE
+    lines = []
+    starts = []
+    index = 0
+    for text in _blank_source_comments(source, comment_newline).split("\n"):
+        pieces = [text] if comment_newline == "\n" else text.split(comment_newline)
+        line = pieces[0]
+        start = index
+        for piece in pieces[1:]:
+            index += 1
+            if line.lstrip().startswith("#"):
+                line += piece
+                continue
+            lines.append(line)
+            starts.append(start)
+            line = piece
+            start = index
+        lines.append(line)
+        starts.append(start)
+        index += 1
     if lines[-1] == "":
         lines.pop()
     if physical_lines is None:
-        return [_SourceLine(text, index) for index, text in enumerate(lines, 1)]
-    return [_SourceLine(text, physical_lines[index]) for index, text in enumerate(lines)]
+        return [_SourceLine(text, starts[position] + 1) for position, text in enumerate(lines)]
+    return [_SourceLine(text, physical_lines[starts[position]]) for position, text in enumerate(lines)]
 
 
 def _source_lines(source):
@@ -600,7 +632,7 @@ class Macro:
             if params[-1] == "...":
                 self.variadic_parameter = "__VA_ARGS__"
             else:
-                named_variadic = re.fullmatch(r"([A-Za-z_]\w*)\s*\.\.\.", params[-1])
+                named_variadic = re.fullmatch(r"([A-Za-z_$][\w$]*)\s*\.\.\.", params[-1])
                 if named_variadic:
                     self.variadic_parameter = named_variadic.group(1)
                     self.params = params[:-1] + ["..."]
@@ -815,6 +847,14 @@ class Preprocessor:
             predefines["__APPLE__"] = "1"
             predefines["__MACH__"] = "1"
             predefines["__PCC_HOST_DARWIN__"] = "1"
+            # Apple's 64-bit exact, least and fast types are long long. The
+            # pointer-width and greatest-width types stay long. C++ names and
+            # _Generic distinguish the two.
+            for family in ("", "_LEAST", "_FAST"):
+                predefines["__INT" + family + "64_TYPE__"] = "long long"
+                predefines["__UINT" + family + "64_TYPE__"] = "unsigned long long"
+            predefines["__INT64_MAX__"] = "9223372036854775807LL"
+            predefines["__UINT64_MAX__"] = "18446744073709551615ULL"
             # Darwin compilers enable -fblocks by default. pcc has no block
             # literals, so only the __block storage class is accepted (and
             # ignored); __BLOCKS__ stays undefined for ^-literal feature tests.
@@ -1055,7 +1095,7 @@ class Preprocessor:
                     # last one is not a word character cannot end in a name.
                     last = processed.rstrip()[-1:]
                     tail = None
-                    if last and (last.isalnum() or last == "_" or not last.isascii()):
+                    if last and (last.isalnum() or last in "_$" or not last.isascii()):
                         tokens = _CPP_TOKEN_RE.findall(processed)
                         tail = self.macros.get(tokens[-1]) if tokens else None
                     if tail is None or not tail.is_function:
@@ -1176,7 +1216,7 @@ class Preprocessor:
             return
 
         # #define NAME(params) body   -- function-like macro
-        m = re.match(r"define\s+(\w+)\(([^)]*)\)\s*(.*)", directive)
+        m = re.match(r"define\s+([\w$]+)\(([^)]*)\)\s*(.*)", directive)
         if m:
             name = m.group(1)
             params = [p.strip() for p in m.group(2).split(",") if p.strip()]
@@ -1186,7 +1226,7 @@ class Preprocessor:
             return
 
         # #define NAME body   -- object-like macro
-        m = re.match(r"define\s+(\w+)\s*(.*)", directive)
+        m = re.match(r"define\s+([\w$]+)\s*(.*)", directive)
         if m:
             name = m.group(1)
             body = m.group(2).strip()
@@ -1195,7 +1235,7 @@ class Preprocessor:
             return
 
         # #undef NAME
-        m = re.match(r"undef\s+(\w+)", directive)
+        m = re.match(r"undef\s+([\w$]+)", directive)
         if m:
             self.macros.pop(m.group(1), None)
             self._invalidate_expand_cache()
@@ -1229,7 +1269,7 @@ class Preprocessor:
 
     def _handle_pragma(self, pragma):
         """Share directive and operator semantics without expanding pragma tokens."""
-        stack_pragma = re.fullmatch(r'(push_macro|pop_macro)\s*\(\s*"([A-Za-z_]\w*)"\s*\)', pragma)
+        stack_pragma = re.fullmatch(r'(push_macro|pop_macro)\s*\(\s*"([A-Za-z_$][\w$]*)"\s*\)', pragma)
         if stack_pragma:
             operation, name = stack_pragma.groups()
             stack = self._macro_stacks.setdefault(name, [])

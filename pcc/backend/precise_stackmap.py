@@ -1673,6 +1673,26 @@ def _scan_stack_map_payload(payload: bytes, *, compact_budget=None):
     return function_count, functions, table_start, table_count
 
 
+def rescope_stack_map_function(payload, span, name) -> int:
+    """Give one function of a mutable version 2 table the identity of *name*.
+
+    Identities are unique across a whole table, so the function's safepoints
+    get their own ones too. Return the new function id.
+    """
+    _function_id, start, end = span
+    identity = function_id(name)
+    payload[start:start + 8] = identity.to_bytes(8, "little")
+    position = start + FUNCTION_SIZE
+    while position < end:
+        record_id = scoped_stable_id(
+            "relocatable-safepoint", name,
+            str(int.from_bytes(payload[position:position + 8], "little")),
+        )
+        payload[position:position + 8] = record_id.to_bytes(8, "little")
+        position += RECORD_SIZE
+    return identity
+
+
 def merge_stack_map_payloads(
     payloads: tuple[bytes, ...] | list[bytes],
     *,

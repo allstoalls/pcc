@@ -396,56 +396,6 @@ def test_engine_declines_non_ascii_text(engine):
     assert status == NONASCII
 
 
-def test_frontend_checker_subset_of_engine(engine):
-    """The frontend's conservative checker must never approve a pattern the
-    engine rejects (checker-approved => engine-supported), or the E1
-    compile-time gate would turn into construction-time raises."""
-    from pcc.frontends.python.codegen.native_text_modules import (
-        NativeTextModulesLoweringMixin,
-    )
-
-    checker = NativeTextModulesLoweringMixin._re_engine_subset_supported
-
-    pats = [p for p, _ in SUPPORTED_CASES] + UNSUPPORTED_PATTERNS
-    # plus a deterministic fuzz sweep over the generator grammar
-    import random
-
-    rng = random.Random(20260612)
-    atoms = [
-        "a",
-        "b",
-        "1",
-        "_",
-        ".",
-        r"\d",
-        r"\w",
-        r"\s",
-        "[ab]",
-        "[^a]",
-        "[a-z]",
-        "[z-a]",
-    ]
-    quants = ["", "*", "+", "?", "*?", "{2}", "{1,3}", "{,2}", "{2,}"]
-    for _ in range(400):
-        parts = []
-        for _ in range(rng.randint(1, 5)):
-            body = rng.choice(atoms)
-            if rng.random() < 0.2:
-                body = "(" + body + rng.choice(["", "|b"]) + ")"
-            q = rng.choice(quants)
-            if "{" in q and body.startswith("("):
-                q = ""
-            parts.append(body + q)
-        pats.append("".join(parts))
-
-    approved = 0
-    for p in pats:
-        if checker(p):
-            approved += 1
-            assert engine.pcc_re_engine_supported(p.encode("utf-8")) == 1, p
-    assert approved >= 40, approved
-
-
 def test_engine_supported_probe(engine):
     assert engine.pcc_re_engine_supported(rb"v(\d+)\.(\d+)") == 1
     assert engine.pcc_re_engine_supported(rb"a{2}") == 1

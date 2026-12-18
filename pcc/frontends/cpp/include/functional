@@ -1,0 +1,63 @@
+#ifndef _PCC_CXX_FUNCTIONAL
+#define _PCC_CXX_FUNCTIONAL
+
+// The function objects for comparisons, logical and arithmetic operations
+// ([comparisons], [logical.operations], [arithmetic.operations]) of a named
+// type. The transparent forms such as std::less<> are missing, as are hash,
+// function, bind and reference_wrapper.
+
+#pragma GCC system_header
+
+namespace std {
+
+#define _PCC_BINARY_FUNCTION(_Name, _Result, _Operator)                  \
+    template <class _Tp>                                                 \
+    struct _Name {                                                       \
+        typedef _Tp first_argument_type;                                 \
+        typedef _Tp second_argument_type;                                \
+        typedef _Result result_type;                                     \
+        constexpr _Result operator()(const _Tp &__x, const _Tp &__y) const \
+        {                                                                \
+            return __x _Operator __y;                                    \
+        }                                                                \
+    };
+
+_PCC_BINARY_FUNCTION(less, bool, <)
+_PCC_BINARY_FUNCTION(less_equal, bool, <=)
+_PCC_BINARY_FUNCTION(greater, bool, >)
+_PCC_BINARY_FUNCTION(greater_equal, bool, >=)
+_PCC_BINARY_FUNCTION(equal_to, bool, ==)
+_PCC_BINARY_FUNCTION(not_equal_to, bool, !=)
+_PCC_BINARY_FUNCTION(logical_and, bool, &&)
+_PCC_BINARY_FUNCTION(logical_or, bool, ||)
+_PCC_BINARY_FUNCTION(plus, _Tp, +)
+_PCC_BINARY_FUNCTION(minus, _Tp, -)
+_PCC_BINARY_FUNCTION(multiplies, _Tp, *)
+_PCC_BINARY_FUNCTION(divides, _Tp, /)
+_PCC_BINARY_FUNCTION(modulus, _Tp, %)
+
+#undef _PCC_BINARY_FUNCTION
+
+template <class _Tp>
+struct negate {
+    typedef _Tp argument_type;
+    typedef _Tp result_type;
+    constexpr _Tp operator()(const _Tp &__x) const
+    {
+        return -__x;
+    }
+};
+
+template <class _Tp>
+struct logical_not {
+    typedef _Tp argument_type;
+    typedef bool result_type;
+    constexpr bool operator()(const _Tp &__x) const
+    {
+        return !__x;
+    }
+};
+
+}  // namespace std
+
+#endif

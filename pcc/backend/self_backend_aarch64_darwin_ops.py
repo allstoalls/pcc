@@ -276,9 +276,7 @@ def emit_cast(op: str, src_type: TypeDesc, dst_type: TypeDesc) -> list[str]:
             raise BackendUnavailable(
                 f"self backend sitofp mismatch: {src_type.describe()} -> {dst_type.describe()}"
             )
-        if src_type.width > 32:
-            return [emitted_scalar_register_line('scvtf', dst10, 'x9')]
-        return [emitted_scalar_register_line('scvtf', dst10, 'w9')]
+        return _signed_integer_to_fp(dst10, 9, src_type.width)
 
     if op == "uitofp":
         if not src_type.is_int or not dst_type.is_fp:
@@ -416,14 +414,34 @@ def emit_cast_indexed(
     if op == "sitofp" or op == "uitofp":
         if src.first != TYPE_KIND_INT or dst.first != TYPE_KIND_FP:
             raise BackendUnavailable(f"self backend {op} type mismatch")
-        mnemonic = "scvtf" if op == "sitofp" else "ucvtf"
-        return [emitted_scalar_register_line(mnemonic, dst10, src_x if src.second > 32 else src_w)]
+        if op == "sitofp":
+            return _signed_integer_to_fp(dst10, src_index, src.second)
+        return [emitted_scalar_register_line("ucvtf", dst10, src_x if src.second > 32 else src_w)]
     if op == "fptosi" or op == "fptoui":
         if src.first != TYPE_KIND_FP or dst.first != TYPE_KIND_INT:
             raise BackendUnavailable(f"self backend {op} type mismatch")
         mnemonic = "fcvtzs" if op == "fptosi" else "fcvtzu"
         return [emitted_scalar_register_line(mnemonic, dst10, src9)]
     raise BackendUnavailable(f"self backend does not support cast op {op!r}")
+
+
+def _signed_integer_to_fp(dst: str, src_index: int, width: int) -> list[str]:
+    """``scvtf`` of an integer whose register holds its zero-extended bits.
+
+    The instruction reads a whole W or X register, so a narrower source is
+    sign-extended first, in the scratch register: an allocated source keeps
+    its value.
+    """
+    bank = "x" if width > 32 else "w"
+    src = bank + str(src_index)
+    if width in (32, 64):
+        return [emitted_scalar_register_line("scvtf", dst, src)]
+    scratch = bank + "9"
+    if width in (8, 16):
+        extended = [emitted_scalar_register_line("sxtb" if width == 8 else "sxth", scratch, src)]
+    else:
+        extended = _sign_extend_odd_width(scratch, src, width, 64 if width > 32 else 32)
+    return extended + [emitted_scalar_register_line("scvtf", dst, scratch)]
 
 
 def _zero_extend_odd_width(dst: str, src: str, width: int) -> list[str]:

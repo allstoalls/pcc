@@ -59,11 +59,19 @@ def test_owned_linux_posix_seek_native_object_keeps_i64_offset(target, monkeypat
     assert not any(name.startswith("_Z5lseek") for name in unresolved)
 
 
-@pytest.mark.parametrize("target", ("arm64-apple-darwin", "x86_64-pc-windows-msvc",
-                                    "x86_64-w64-windows-gnu"))
+@pytest.mark.parametrize("target", ("x86_64-pc-windows-msvc", "x86_64-w64-windows-gnu"))
 def test_unproved_posix_target_does_not_import_guessed_sys_types(target):
-    with pytest.raises(RuntimeError, match="Linux LP64 ABI"):
+    with pytest.raises(RuntimeError, match="Linux LP64 or macOS arm64 ABI"):
         preprocess_cpp("#include <sys/types.h>\n", target_triple=target)
+
+
+@pytest.mark.parametrize("target,mangled", (
+    ("arm64-apple-darwin", "_Z1fxl"), ("x86_64-unknown-linux-gnu", "_Z1fll")))
+def test_posix_types_keep_the_platform_identity(target, mangled):
+    parser = CppParser(target_triple=target)
+    parser.parse(preprocess_cpp("#include <sys/types.h>\nint f(off_t,ssize_t);", target_triple=target))
+    function, = parser.scope.names["f"].overloads
+    assert function.c_name == mangled
 
 
 def test_no_unrelated_posix_runtime_declarations_are_invented():

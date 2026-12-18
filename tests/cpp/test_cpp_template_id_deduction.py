@@ -207,18 +207,6 @@ def test_mutable_scalar_reference_template_source_is_admitted_and_instantiated()
     assert any(getattr(getattr(item, 'decl', None), 'name', None) == instance.c_name for item in unit.ext)
 
 
-@pytest.mark.parametrize('parameter', ('const T& x',))
-def test_reference_template_source_remains_explicitly_unimplemented(parameter):
-    # The mutable scalar admission does not enable const-reference template
-    # replay or richer reference/category/lifetime shapes. Preserve the
-    # existing const-reference negative and its original source/nodeid.
-    from pcc.frontends.cpp import CppParser
-    source = 'template<class T> int f(' + parameter + '){return 1;}'
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser('x86_64-unknown-linux-gnu').parse(source, 'reference.cpp')
-    assert error.value.code == 'cpp.unsupported.references'
-
-
 @pytest.mark.integration
 @pytest.mark.parametrize('source,accepted', (
     ('enum class E { item }; template<class T> int f(T x){return 1;} '

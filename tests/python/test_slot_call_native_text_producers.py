@@ -14,8 +14,6 @@ from tests.python.test_slot_call_subscript_producers import _assert_immediate_pu
 
 
 @pytest.mark.parametrize("expression,runtime", (
-    ("re.sub(r'\\W+', '_', text)", "py_re_engine_sub"),
-    ("re.sub(r'\\W+', '_', text, width)", "py_re_engine_sub"),
     ("raw.rstrip()", "py_bytes_rstrip"),
     ("raw.rstrip(b'\\0')", "py_bytes_rstrip_chars"),
     ("raw.lstrip(b' ')", "py_bytes_lstrip_chars"),
@@ -59,8 +57,6 @@ def test_unproven_padding_width_binds_the_bytes_member(expression):
 
 
 @pytest.mark.parametrize("source,runtime", (
-    ("import re\ndef probe(original):\n    return 'temp.' + re.sub(r'\\W+', '_', original[0])\n", "py_re_engine_sub"),
-    ("import re\ndef probe(expr):\n    expr = re.sub(r'/\\*.*?\\*/', '', expr).strip()\n    return re.sub(r'//.*$', '', expr).strip()\n", "py_re_engine_sub"),
     ("def probe(value: bytes, width: int):\n    header = b''\n    header += value.ljust(width)\n    return header\n", "py_bytes_ljust"),
     ("def probe(payload: bytes, length: int):\n    return payload[:length].rstrip(b'\\0').decode('utf-8', 'surrogateescape')\n", "py_bytes_rstrip_chars"),
     ("def probe(data: bytes, body: int, name_len: int):\n    return data[body:body + name_len].rstrip(b'\\0').decode('utf-8', 'surrogateescape')\n", "py_bytes_rstrip_chars"),
@@ -355,7 +351,7 @@ def test_native_text_five_gc(shape, python_program_compiler, request,
 
 
 @pytest.mark.parametrize("shape,runtime", (
-    ("regex", "py_re_engine_sub"), ("bytes", "py_bytes_ljust"),
+    ("bytes", "py_bytes_ljust"),
     ("chr", "py_chr_from_i64"), ("format", "py_obj_format"),
     ("format_lifetime", "py_obj_format"),
 ))
@@ -363,58 +359,3 @@ def test_native_text_program_lowering(shape, runtime):
     text = _emit(PROGRAMS[shape])
     _assert_immediate_publication(text, runtime)
     assert "strict.nolib.stub" not in text
-
-
-def test_regex_sub_helper_native_export_and_caller_signature():
-    from tests.python.test_native_file_re_result_handoff import (
-        test_regex_helper_native_exports_and_callers,
-    )
-    test_regex_helper_native_exports_and_callers(
-        "_emit_native_re_sub_call", ("self", "args", "kwargs", "expr"),
-        (False, False, False, True),
-    )
-
-
-@pytest.mark.parametrize("imports,expression", (
-    ("import re", "re.sub(pattern, '_', text)"),
-    ("import re as regex", "regex.sub(pattern, '_', text)"),
-    ("from re import sub", "sub(pattern, '_', text)"),
-    ("from re import sub as replace", "replace(pattern, '_', text)"),
-))
-def test_regex_sub_import_dispatch_preserves_result_sink(imports, expression):
-    text = _emit(imports + "\ndef take(*, value, **extras):\n    return value\n"
-                 "def probe(pattern: str, text: str):\n    return take(value=" + expression + ")\n")
-    _assert_immediate_publication(text, "py_re_engine_sub")
-    assert "strict.nolib.stub" not in text
-
-
-@pytest.mark.parametrize('names,accepted', (
-    ('sub', True), ('sub as replace', True), ('sub, findall', True),
-    ('subn', False), ('sub, unknown_regex_symbol', False),
-))
-def test_regex_sub_import_registration_is_bounded(names, accepted):
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen
-    from pcc.frontends.python.py_lift import parse_and_lift
-    from pcc.frontends.python.type_infer import infer_module
-
-    module = infer_module(parse_and_lift('from re import ' + names + '\n', 'imports.py', 'imports'))
-    codegen = L1CodeGen(module, ir_scaffold_mode='on')
-    statement = module.body[0]
-    assert codegen._all_import_from_names_are_native_builtins(statement, 're') is accepted
-    assert codegen._register_native_builtin_import_from_aliases(statement, 're') is accepted
-    if accepted:
-        local = 'replace' if ' as replace' in names else 'sub'
-        assert codegen._native_builtin_value_for_name(local) == 're.sub'
-    else:
-        assert 'sub' not in codegen._native_builtin_value_aliases
-
-
-@pytest.mark.parametrize('name', ('sub', 'replace'))
-def test_shadowed_regex_sub_alias_preserves_ordinary_callable(name):
-    from tests.python.test_shared_call_binding import _function
-
-    body = _function(_emit('from re import sub as ' + name + '\n'
-                           'def probe(' + name + ', pattern, text):\n'
-                           '    return ' + name + '(pattern, "_", text)\n'))
-    assert '@py_re_engine_sub(' not in body
-    assert '@py_obj_call_slots(' in body

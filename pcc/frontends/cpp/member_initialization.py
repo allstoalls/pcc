@@ -2,15 +2,16 @@
 
 N4659 [class.base.init]/7,9,13: initialize the actual member subobject in
 declaration order, before the enclosing constructor body. This is neither
-aggregate assignment nor synthesis of an implicit special member. Class-element
-arrays, implicit special members and unknown construction effects remain gaps.
+aggregate assignment nor synthesis of an implicit special member. A member
+whose class has only implicit, trivial special members needs no call. Class-element
+arrays, other implicit special members and unknown construction effects remain gaps.
 Members with declared D1s require the enclosing constructor's closed-path proof.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import array_type, unqualified
+from pcc.frontends.cpp.types import ConstType, array_type, unqualified
 
 
 class MemberArguments:
@@ -44,13 +45,38 @@ def require_declared_constructor(member):
     if requires_destruction(member.dtype) and definition.destructor is None:
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
                             "member construction requires a declared destructor, not implicit D1 synthesis", member.coord)
-    if not definition.constructors.overloads:
+    if not definition.constructors.overloads and not trivial_special_members(member.dtype):
         raise CppDiagnostic("cpp.unsupported.constructor-subobjects",
                             "implicit member default/value/copy construction requires special-member semantics", member.coord)
 
 
+def _initialize_trivially(parser, member, field, initializer):
+    """[dcl.init]/7, /8 and /17 for a class with only implicit, trivial special members."""
+    from pcc.frontends.cpp.class_values import same_class_value
+    from pcc.frontends.cpp.classes import default_initialize
+    coord = member.coord
+    if initializer is None or not initializer.expressions:
+        default_initialize(member.dtype, coord)
+        if initializer is None:
+            if isinstance(member.dtype, ConstType) and not unqualified(member.dtype).definition.const_default_constructible:
+                raise CppDiagnostic("cpp.const-initializer", "const data member requires initialization", coord)
+            return None
+        typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(member.dtype), coord), coord)
+        value = c_ast.CompoundLiteral(typename, c_ast.InitList([], coord), coord)
+    else:
+        value = (same_class_value(parser, initializer.expressions[0], member.dtype)
+                 if len(initializer.expressions) == 1 else None)
+        if value is None:
+            raise CppDiagnostic("cpp.unsupported.constructor-subobjects",
+                                "this initialization of a member without a constructor is not implemented", coord)
+    return c_ast.Assignment("=", field, value, coord)
+
+
 def initialize(parser, member, this, initializer, *, construction_calls=None):
-    """Call a selected C1 directly at the member's address; never zero/copy it."""
+    """Call a selected C1 directly at the member's address; never zero/copy it.
+
+    Returns None where the initialization has nothing to do.
+    """
     require_declared_constructor(member)
     if requires_destruction(member.dtype) and construction_calls is None:
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
@@ -58,6 +84,8 @@ def initialize(parser, member, this, initializer, *, construction_calls=None):
     from pcc.frontends.cpp.constructors import constructor_call
     field = c_ast.StructRef(c_ast.ID(this.c_name, member.coord), "->",
                            c_ast.ID(member.c_name, member.coord), member.coord)
+    if not unqualified(member.dtype).definition.constructors.overloads:
+        return _initialize_trivially(parser, member, field, initializer)
     address = c_ast.UnaryOp("&", field, member.coord)
     arguments = [] if initializer is None else list(initializer.expressions)
     # Omission default-initializes; an explicit empty () value-initializes.

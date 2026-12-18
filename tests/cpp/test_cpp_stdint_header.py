@@ -3,6 +3,7 @@
 The owned C ABI, not host libc, chooses implementation-defined fast types.
 Native/reference programs test portable integer guarantees and Linux LP64
 exact-width interfaces; target-only checks are not native Windows/ARM claims.
+Apple's 64-bit types are long long, but its intptr_t and intmax_t are long.
 """
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from pcc.frontends.c.preprocessor import preprocess
 from pcc.frontends.cpp import CppParser
 from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.darwin_execution import REFERENCE, REFERENCE_UNAVAILABLE, UNAVAILABLE
 from tests.cpp.owned_execution import Execution, TARGET
 from tests.cpp.test_cpp_class_execution import record_execution
 from tests.cpp.test_cpp_public_driver import compile_cpp
@@ -24,16 +26,19 @@ from tests.cpp.test_cpp_public_driver_execution import link_object
 
 
 TARGETS = (
-    ('x86_64-unknown-linux-gnu', 'long', 32, False),
-    ('aarch64-unknown-linux-gnu', 'long', 32, True),
-    ('x86_64-pc-windows-msvc', 'long long', 16, True),
+    ('x86_64-unknown-linux-gnu', 'long', 'long', 32, False),
+    ('aarch64-unknown-linux-gnu', 'long', 'long', 32, True),
+    ('arm64-apple-darwin', 'long long', 'long', 32, False),
+    ('x86_64-pc-windows-msvc', 'long long', 'long long', 16, True),
 )
+# wint_t is int on Darwin, unsigned short on Windows, else unsigned int; the limits are promoted.
+WINT = {'arm64-apple-darwin': ('int', -(1 << 31), (1 << 31) - 1), 'x86_64-pc-windows-msvc': ('int', 0, 65535)}
 
 
-def aliases(wide):
+def aliases(exact, wide):
     result = {}
     for family in ('', '_least', '_fast'):
-        for bits, signed in ((8, 'signed char'), (16, 'short'), (32, 'int'), (64, wide)):
+        for bits, signed in ((8, 'signed char'), (16, 'short'), (32, 'int'), (64, exact)):
             result['int' + family + str(bits) + '_t'] = signed
             result['uint' + family + str(bits) + '_t'] = 'unsigned ' + ('char' if bits == 8 else signed)
     for name in ('intptr_t', 'intmax_t'):
@@ -42,12 +47,12 @@ def aliases(wide):
     return result
 
 
-def limits(wide, wchar_bits, wchar_unsigned):
+def limits(target, exact, wide, wchar_bits, wchar_unsigned):
     result = []
     for family in ('', '_LEAST', '_FAST'):
         for bits in (8, 16, 32, 64):
             stem = 'INT' + family + str(bits)
-            dtype = wide if bits == 64 else 'int'
+            dtype = exact if bits == 64 else 'int'
             result.extend(((stem + '_MIN', dtype, -(1 << (bits - 1))),
                            (stem + '_MAX', dtype, (1 << (bits - 1)) - 1),
                            ('U' + stem + '_MAX', 'unsigned ' + dtype if bits >= 32 else 'int',
@@ -56,28 +61,29 @@ def limits(wide, wchar_bits, wchar_unsigned):
         result.extend(((stem + '_MIN', wide, -(1 << 63)), (stem + '_MAX', wide, (1 << 63) - 1)))
     result.extend((name, 'unsigned ' + wide, (1 << 64) - 1)
                   for name in ('UINTPTR_MAX', 'UINTMAX_MAX', 'SIZE_MAX'))
+    wint_type, wint_min, wint_max = WINT.get(target, ('unsigned int', 0, (1 << 32) - 1))
     result.extend((('SIG_ATOMIC_MIN', 'int', -(1 << 31)), ('SIG_ATOMIC_MAX', 'int', (1 << 31) - 1),
-                   ('WINT_MIN', 'int', -(1 << 31)), ('WINT_MAX', 'int', (1 << 31) - 1)))
+                   ('WINT_MIN', wint_type, wint_min), ('WINT_MAX', wint_type, wint_max)))
     wchar_type = 'unsigned int' if wchar_unsigned and wchar_bits == 32 else 'int'
     result.extend((('WCHAR_MIN', wchar_type, 0 if wchar_unsigned else -(1 << (wchar_bits - 1))),
                    ('WCHAR_MAX', wchar_type, (1 << (wchar_bits if wchar_unsigned else wchar_bits - 1)) - 1)))
     return tuple(result)
 
 
-@pytest.mark.parametrize('target,wide,wchar_bits,wchar_unsigned', TARGETS)
-def test_stdint_aliases_are_the_owned_target_c_integer_types(target, wide, wchar_bits, wchar_unsigned):
+@pytest.mark.parametrize('target,exact,wide,wchar_bits,wchar_unsigned', TARGETS)
+def test_stdint_aliases_are_the_owned_target_c_integer_types(target, exact, wide, wchar_bits, wchar_unsigned):
     parser = CppParser(target_triple=target)
     parser.parse(preprocess_cpp('#include <stdint.h>\n#include <stdint.h>\n', target_triple=target))
-    expected = aliases(wide)
+    expected = aliases(exact, wide)
     for name, dtype in expected.items():
         assert parser.scope.names[name].kind == 'type'
         assert parser.scope.names[name].dtype == dtype
     assert 'FILE' not in parser.scope.names and 'va_list' not in parser.scope.names
 
 
-@pytest.mark.parametrize('target,wide,wchar_bits,wchar_unsigned', TARGETS)
-def test_stdint_limits_are_exact_target_constant_expressions(target, wide, wchar_bits, wchar_unsigned):
-    rows = limits(wide, wchar_bits, wchar_unsigned)
+@pytest.mark.parametrize('target,exact,wide,wchar_bits,wchar_unsigned', TARGETS)
+def test_stdint_limits_are_exact_target_constant_expressions(target, exact, wide, wchar_bits, wchar_unsigned):
+    rows = limits(target, exact, wide, wchar_bits, wchar_unsigned)
     source = '#include <stdint.h>\n' + ''.join(
         'const ' + dtype + ' value_' + name + '=' + name + ';' for name, dtype, _ in rows)
     parser = CppParser(target_triple=target)
@@ -87,14 +93,14 @@ def test_stdint_limits_are_exact_target_constant_expressions(target, wide, wchar
         assert (fact.status, fact.dtype, fact.value) == (KNOWN, dtype, value)
 
 
-@pytest.mark.parametrize('target,wide,wchar_bits,wchar_unsigned', TARGETS)
-def test_limit_and_constant_macros_keep_their_promoted_integer_types(target, wide, wchar_bits, wchar_unsigned):
+@pytest.mark.parametrize('target,exact,wide,wchar_bits,wchar_unsigned', TARGETS)
+def test_limit_and_constant_macros_keep_their_promoted_integer_types(target, exact, wide, wchar_bits, wchar_unsigned):
     codes = {'int': 'i', 'unsigned int': 'j', 'long': 'l', 'unsigned long': 'm',
              'long long': 'x', 'unsigned long long': 'y'}
-    rows = [(name, dtype) for name, dtype, _ in limits(wide, wchar_bits, wchar_unsigned)]
+    rows = [(name, dtype) for name, dtype, _ in limits(target, exact, wide, wchar_bits, wchar_unsigned)]
     for bits in (8, 16, 32, 64):
-        rows.append(('INT' + str(bits) + '_C(42)', wide if bits == 64 else 'int'))
-        rows.append(('UINT' + str(bits) + '_C(42)', 'unsigned ' + wide if bits == 64 else
+        rows.append(('INT' + str(bits) + '_C(42)', exact if bits == 64 else 'int'))
+        rows.append(('UINT' + str(bits) + '_C(42)', 'unsigned ' + exact if bits == 64 else
                      'unsigned int' if bits == 32 else 'int'))
     rows.extend((('INTMAX_C(42)', wide), ('UINTMAX_C(42)', 'unsigned ' + wide)))
     source = '#include <stdint.h>\n' + ''.join('int pick(' + dtype + ');' for dtype in codes)
@@ -110,10 +116,10 @@ def test_limit_and_constant_macros_keep_their_promoted_integer_types(target, wid
     assert calls == ['_Z4pick' + codes[dtype] for _, dtype in rows]
 
 
-@pytest.mark.parametrize('target,wide,wchar_bits,wchar_unsigned', TARGETS)
-def test_all_integer_limits_remain_usable_in_preprocessor_conditions(target, wide, wchar_bits, wchar_unsigned):
+@pytest.mark.parametrize('target,exact,wide,wchar_bits,wchar_unsigned', TARGETS)
+def test_all_integer_limits_remain_usable_in_preprocessor_conditions(target, exact, wide, wchar_bits, wchar_unsigned):
     source = '#include <stdint.h>\n'
-    for name, _dtype, value in limits(wide, wchar_bits, wchar_unsigned):
+    for name, _dtype, value in limits(target, exact, wide, wchar_bits, wchar_unsigned):
         expected = str(value) + ('ULL' if value > (1 << 63) - 1 else 'LL')
         if value == -(1 << 63):
             expected = '(-9223372036854775807LL - 1LL)'
@@ -122,9 +128,9 @@ def test_all_integer_limits_remain_usable_in_preprocessor_conditions(target, wid
     assert 'return 42' in preprocess_cpp(source, target_triple=target)
 
 
-@pytest.mark.parametrize('target,wide,wchar_bits,wchar_unsigned', TARGETS)
-def test_cpp_and_owned_c_headers_have_identical_integer_macro_contract(target, wide, wchar_bits, wchar_unsigned):
-    names = [name for name, _, _ in limits(wide, wchar_bits, wchar_unsigned)]
+@pytest.mark.parametrize('target,exact,wide,wchar_bits,wchar_unsigned', TARGETS)
+def test_cpp_and_owned_c_headers_have_identical_integer_macro_contract(target, exact, wide, wchar_bits, wchar_unsigned):
+    names = [name for name, _, _ in limits(target, exact, wide, wchar_bits, wchar_unsigned)]
     names += [name + '_C(42)' for name in ('INT8', 'UINT8', 'INT16', 'UINT16', 'INT32', 'UINT32',
                                          'INT64', 'UINT64', 'INTMAX', 'UINTMAX')]
     tail = '\n'.join('PCC_INTEGER_' + str(index) + ' ' + name for index, name in enumerate(names))
@@ -136,6 +142,23 @@ def test_cpp_and_owned_c_headers_have_identical_integer_macro_contract(target, w
         return [' '.join(line.split()) for line in text.splitlines() if line.startswith('PCC_INTEGER_')]
     assert expansions(c_text) == expansions(cpp_text)
     assert len(expansions(cpp_text)) == len(names)
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
+def test_apple_functions_have_the_names_of_the_sdk_types(tmp_path):
+    names = sorted(aliases('', ''))
+    source = '#include <stdint.h>\n' + ''.join('struct tag_' + name + ';void take(' + name + '*,tag_' + name + '*){}\n'
+                                              for name in names)
+    parser = CppParser(target_triple='arm64-apple-darwin')
+    parser.parse(preprocess_cpp(source, target_triple='arm64-apple-darwin'))
+    owned = {symbol.c_name for symbol in parser.scope.names['take'].overloads}
+    unit = tmp_path / 'apple.cpp'
+    unit.write_text(source)
+    assembly = subprocess.run([REFERENCE, '-arch', 'arm64', '-S', '-o', '-', str(unit)],
+                              capture_output=True, text=True, timeout=20, check=True).stdout
+    reference = {line[1:].split(':')[0] for line in assembly.splitlines() if line.startswith('__Z4take')}
+    assert len(owned) == len(names)
+    assert owned == reference
 
 
 PROGRAMS = (

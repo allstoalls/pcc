@@ -32,6 +32,14 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 
 _DOUBLE = ir.DoubleType()
+# The methods the tuple type object's own namespace holds.
+_TUPLE_NAMESPACE_METHODS = frozenset(
+    {
+        "__len__", "__iter__", "__getitem__", "__contains__", "__repr__", "__hash__",
+        "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__add__",
+        "__mul__", "__rmul__", "count", "index", "__getnewargs__",
+    }
+)
 _CPY_BUILTIN_TYPE_NAMES = frozenset(
     {
         "BaseException",
@@ -114,6 +122,7 @@ NATIVE_BYTES_TYPE_MEMBERS = frozenset((
     "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith",
     "strip", "swapcase", "title", "translate", "upper", "zfill",
 ))
+NATIVE_BYTEARRAY_TYPE_MEMBERS = NATIVE_BYTES_TYPE_MEMBERS | {"take_bytes"}
 # The int and float type namespaces (py_class.py, _number_type_member_names):
 # ``int.__add__(3, 4)`` and ``float.hex(x)`` call the namespace function, as
 # an int or float subclass's MRO lookup does. ``__new__`` is lowered apart,
@@ -151,7 +160,7 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
     },
     "str": NATIVE_STR_TYPE_MEMBERS,
     "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS,
-    "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | {"pop"},
+    "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS | {"pop"},
     "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "object": NATIVE_OBJECT_NAMESPACE_MEMBERS,
@@ -877,8 +886,10 @@ class UnaryCallLoweringMixin:
             # Resolve the callable before evaluating operands and preserve the
             # positional-only runtime binder, including explicit receivers.
             return self._emit_slot_call_object(expr, "str." + attr.name)
+        if builtin_name == "tuple" and attr.name in _TUPLE_NAMESPACE_METHODS:
+            return self._emit_slot_call_object(expr, "tuple." + attr.name)
         if attr.name == "__new__":
-            if builtin_name in ("str", "int", "float"):
+            if builtin_name in ("str", "int", "float", "tuple"):
                 # The allocator must receive the requested class. Rewriting
                 # str.__new__(cls, x) as str(x) discards subclass identity.
                 return self._emit_slot_call_object(expr, builtin_name + ".__new__")

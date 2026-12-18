@@ -1100,6 +1100,7 @@ def _runtime_signatures_part_25():
     "py_obj_format": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # ---- File I/O --------------------------------------------------
     "py_file_open": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_file_open_parameters": (_PYOBJ, [_PYOBJ], False),
     "py_file_open_options": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_file_read_all": (_PYOBJ, [_PYOBJ], False),
     "py_file_read": (_PYOBJ, [_PYOBJ, _I64], False),
@@ -1373,6 +1374,7 @@ def _runtime_signatures_part_31():
     "py_dict_get_default_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_class_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_setattr_raw": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
+    "py_class_bind_body_attr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_apply_namespace_dict": (_I64, [_PYOBJ, _PYOBJ], False),
     }
 
@@ -1511,6 +1513,7 @@ def _runtime_signatures_part_34():
     # py_super_getattr(start_cls, from_cls, receiver, name) -> NEW bound
     # attribute of ``super(from_cls, receiver)`` (descriptor protocol).
     "py_super_getattr": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _CSTR], False),
+    "py_super_new": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # py_obj_pow(a, b) -> NEW: ``a ** b`` by actual operand types.
     "py_obj_pow": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # Canonical immortal classes for both abc import spellings.

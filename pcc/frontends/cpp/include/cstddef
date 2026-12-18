@@ -9,9 +9,7 @@
 #define _PCC_CXX_CSTDDEF
 using size_t = __SIZE_TYPE__;
 using ptrdiff_t = __PTRDIFF_TYPE__;
-#ifndef NULL
-#define NULL 0
-#endif
+#include "__pcc_null.h"
 struct __pcc_max_align_unimplemented;
 using max_align_t = __pcc_max_align_unimplemented;
 #define offsetof(type, member) __pcc_offsetof_unimplemented(type, member)

@@ -218,9 +218,7 @@ def pcc_capi_exception_tag(type) -> int:
         return 5
     if ptr_eq(type, global_load_ptr("PyExc_AttributeError")):
         return 6
-    if ptr_eq(type, global_load_ptr("PyExc_RuntimeError")) or ptr_eq(
-        type, global_load_ptr("PyExc_SystemError")
-    ) or ptr_eq(type, global_load_ptr("PyExc_RecursionError")):
+    if ptr_eq(type, global_load_ptr("PyExc_RuntimeError")):
         return 7
     if ptr_eq(type, global_load_ptr("PyExc_StopIteration")):
         return 8
@@ -230,9 +228,7 @@ def pcc_capi_exception_tag(type) -> int:
         return 10
     if ptr_eq(type, global_load_ptr("PyExc_NotImplementedError")):
         return 11
-    if ptr_eq(type, global_load_ptr("PyExc_ArithmeticError")) or ptr_eq(
-        type, global_load_ptr("PyExc_FloatingPointError")
-    ):
+    if ptr_eq(type, global_load_ptr("PyExc_ArithmeticError")):
         return 12
     if ptr_eq(type, global_load_ptr("PyExc_LookupError")):
         return 13
@@ -260,6 +256,26 @@ def pcc_capi_exception_tag(type) -> int:
         return 20
     if ptr_eq(type, global_load_ptr("PyExc_ModuleNotFoundError")):
         return 21
+    if ptr_eq(type, global_load_ptr("PyExc_Warning")):
+        return 22
+    if ptr_eq(type, global_load_ptr("PyExc_UserWarning")):
+        return 23
+    if ptr_eq(type, global_load_ptr("PyExc_DeprecationWarning")):
+        return 24
+    if ptr_eq(type, global_load_ptr("PyExc_RuntimeWarning")):
+        return 27
+    if ptr_eq(type, global_load_ptr("PyExc_FutureWarning")):
+        return 28
+    if ptr_eq(type, global_load_ptr("PyExc_ImportWarning")):
+        return 29
+    if ptr_eq(type, global_load_ptr("PyExc_RecursionError")):
+        return 56
+    if ptr_eq(type, global_load_ptr("PyExc_FloatingPointError")):
+        return 61
+    if ptr_eq(type, global_load_ptr("PyExc_BufferError")):
+        return 62
+    if ptr_eq(type, global_load_ptr("PyExc_SystemError")):
+        return 64
     return 1  # PY_EXC_EXCEPTION
 
 

@@ -23,7 +23,7 @@ from pcc.backend.self_backend_target_match import (
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, known
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.types import unqualified
+from pcc.frontends.cpp.types import is_enum_type, unqualified
 
 
 _PROMOTION_TYPES = ("int", "unsigned int", "long", "unsigned long",
@@ -260,8 +260,52 @@ def enum_promotion_type(dtype, types):
     return targets[-1] if targets else None
 
 
-def parse_enum(parser):
-    """Consume a namespace or class enum without runtime storage."""
+def enum_name_ahead(parser):
+    """`enum E` as the type of a declaration, not an enum declaration."""
+    tokens, position = parser.cursor.tokens, parser.cursor.position
+    return (tokens[position + 1].kind == "ID" and tokens[position + 1].value not in ("class", "struct") and (
+        tokens[position + 2].value not in ("{", ";", ":") or tokens[position + 3].value == ":"))
+
+
+def parse_enum_specifier(parser, *, typedef=False):
+    """An enum-specifier or elaborated enum name inside a decl-specifier-seq."""
+    from pcc.frontends.cpp.declarators import parse_qualified_name
+    tokens, position = parser.cursor.tokens, parser.cursor.position
+    body = position + (2 if tokens[position + 1].kind == "ID" else 1)
+    if tokens[body].value in ("{", ":") and tokens[body + 1].value != ":":
+        if not typedef:
+            raise CppDiagnostic("cpp.unsupported.enum-declarators",
+                                "enum definitions with object declarators are not implemented", tokens[position].coord)
+        return parse_enum(parser, typedef=True)
+    keyword = parser._expect("enum")
+    path = parse_qualified_name(parser.cursor, parser._identifier)
+    symbol = parser.scope.resolve_name(path, elaborated_type=True)
+    if symbol is None or not getattr(unqualified(symbol.dtype), "cpp_enum_type", False):
+        raise CppDiagnostic("cpp.unsupported.enum-elaborated-declaration",
+                            "an elaborated enum type must name a declared enum", keyword.coord)
+    return symbol.dtype
+
+
+def _typedef_name(parser, coord):
+    """[dcl.typedef]/9: the first declarator names an unnamed enum for linkage."""
+    from pcc.frontends.cpp.inline_constructors import collect_body
+    with parser.cursor.tentative():
+        if parser._accept(":"):
+            parser._type(check_lowering=False)
+        collect_body(parser)
+        if parser._peek().kind == "ID":
+            name = parser._identifier()
+            if parser._peek().value == ";":
+                return name.value
+    raise CppDiagnostic("cpp.unsupported.enum-declarators",
+                        "an unnamed enum requires a single direct typedef name", coord)
+
+
+def parse_enum(parser, *, typedef=False):
+    """Consume a namespace or class enum without runtime storage.
+
+    A typedef declaration keeps its declarator and receives the type.
+    """
     keyword = parser._expect("enum")
     if parser.parsing_template or parser.template_function is not None:
         raise CppDiagnostic("cpp.unsupported.enum-templates", "dependent enum declarations are not implemented", keyword.coord)
@@ -305,10 +349,15 @@ def parse_enum(parser):
         if parser._peek().value != "{":
             raise CppDiagnostic("cpp.enum-definition-required", "an unnamed enumeration requires a definition", parser._peek().coord)
         owner_name = enclosing_class.qualified_name if enclosing_class is not None else parent.namespace_path()
-        dtype = EnumType("<unnamed enum>", owner_name + ("<unnamed enum>",), coord,
+        typedef_name = _typedef_name(parser, coord) if typedef else None
+        dtype = EnumType(typedef_name or "<unnamed enum>", owner_name + (typedef_name or "<unnamed enum>",), coord,
                          underlying=underlying, declaration_scope=parent,
                          internal_linkage=parent.namespace().internal_linkage, types=parser.types)
-        if enclosing_class is None:
+        if typedef_name is not None:
+            if enclosing_class is not None:
+                raise CppDiagnostic("cpp.unsupported.enum-declarators",
+                                    "unnamed member enum typedefs are not implemented", coord)
+        elif enclosing_class is None:
             # [basic.link] No typedef-name for linkage. Publish only the
             # enumerators and keep this distinct type out of external ABIs.
             dtype.unnamed_at_namespace = True
@@ -379,6 +428,9 @@ def parse_enum(parser):
                     break
     finally:
         parser.scope = parent
+    if typedef:
+        dtype.finish(parser.types)
+        return dtype
     if parser._peek().value != ";":
         raise CppDiagnostic("cpp.unsupported.enum-declarators", "enum definitions with object declarators are not implemented", parser._peek().coord)
     if anonymous and not dtype.enumerators:
@@ -394,3 +446,22 @@ def parse_enum(parser):
     parser._expect(";")
     dtype.finish(parser.types)
     return None
+
+
+def convert(parser, target, expression, coord):
+    """An explicit conversion to another enumeration type ([expr.static.cast]/10).
+
+    The value is converted to the underlying type. A value outside the range of
+    an enumeration without a fixed underlying type has undefined behavior, and
+    it is kept as the converted integer, as GNU compilers keep it.
+    """
+    from pcc.frontends.cpp.constants import converted_fact
+    from pcc.frontends.cpp.parser import Expression
+    source = unqualified(expression.dtype)
+    if not target.complete:
+        raise CppDiagnostic("cpp.incomplete-enum", "conversion to the incomplete enum '" + target.name + "'", coord)
+    if not (parser.types.arithmetic_operand(source) or is_enum_type(source)):
+        raise CppDiagnostic("cpp.invalid-conversion", "only a number or an enumerator converts to an enum type", coord)
+    fact = converted_fact(parser._constant_fact(expression), target, parser.types, coord, allow_scoped=True)
+    node = parser._convert(expression, target.underlying, coord, force=True)
+    return Expression(node, target, constant_fact=fact)

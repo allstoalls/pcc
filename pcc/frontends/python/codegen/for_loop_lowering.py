@@ -352,8 +352,13 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
             or (target_ident not in host._cpy_env_flags
                 and is_preplanned_owned_local(host, target_ident, existing[0]))
         )
-        and target_ident
-        not in host._borrowed_gc_rooted_local_names
+        # A rebound parameter keeps its lexical borrowed marker after its entry
+        # promotion. The matching owned flag outranks it: a second slot made
+        # inside a branch would stay null on the path around that branch.
+        and (
+            target_ident not in host._borrowed_gc_rooted_local_names
+            or host._owned_local_flag_for(target_ident, existing[0]) is not None
+        )
     ):
         alloca = existing[0]
         host.env[target_ident] = (alloca, _CSTR, target_ty)

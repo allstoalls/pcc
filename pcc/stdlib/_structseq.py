@@ -34,6 +34,9 @@ def new(cls, sequence, mapping, names, visible, qualified_name):
     if isinstance(storage, BaseException):
         raise storage
     length = len(values)
+    if length != visible and visible == len(names):
+        raise TypeError(qualified_name + "() takes a " + str(visible)
+                        + "-sequence (" + str(length) + "-sequence given)")
     if length < visible:
         raise TypeError(qualified_name + "() takes an at least " + str(visible)
                         + "-sequence (" + str(length) + "-sequence given)")

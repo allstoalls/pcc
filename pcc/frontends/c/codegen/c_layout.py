@@ -78,8 +78,25 @@ def floating_ir_width(ir_type):
     raise ValueError("not a floating type: " + spelling)
 
 
+def complex_ir_type(element):
+    """C11 6.2.5p13: a complex type is represented as two ``element`` values."""
+    pair = ir.LiteralStructType([element, element])
+    pair.is_complex = True
+    return pair
+
+
+def is_complex_ir_type(ir_type) -> bool:
+    """True for a C complex type, which is a scalar and never a record."""
+    return getattr(ir_type, "is_complex", False)
+
+
+def complex_element_type(ir_type):
+    return ir_type.elements[0]
+
+
 def is_struct_ir_type(ir_type) -> bool:
-    return isinstance(ir_type, (ir.LiteralStructType, ir.IdentifiedStructType))
+    return (isinstance(ir_type, (ir.LiteralStructType, ir.IdentifiedStructType))
+            and not is_complex_ir_type(ir_type))
 
 
 def ir_type_align(ir_type):
@@ -102,6 +119,8 @@ def ir_type_align(ir_type):
         return pointer_scalar_layout().alignment
     if isinstance(ir_type, ir.ArrayType):
         return ir_type_align(ir_type.element)
+    if is_complex_ir_type(ir_type):
+        return ir_type_align(complex_element_type(ir_type))
     if is_struct_ir_type(ir_type):
         if not ir_type.elements:
             return 1
@@ -127,6 +146,8 @@ def ir_type_size(ir_type):
         return pointer_scalar_layout().size
     if isinstance(ir_type, ir.ArrayType):
         return int(ir_type.count) * ir_type_size(ir_type.element)
+    if is_complex_ir_type(ir_type):
+        return 2 * ir_type_size(complex_element_type(ir_type))
     if is_struct_ir_type(ir_type):
         return natural_record_layout(
             (CAbiScalarLayout(ir_type_size(element), ir_type_align(element))

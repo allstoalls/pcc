@@ -171,9 +171,8 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
         raise CppDiagnostic('cpp.invalid-virtual', 'a constructor cannot be virtual or overriding', name.coord)
     if parser._peek().value in ('volatile', '&', '&&', 'noexcept', 'throw', 'try', '=', '->'):
         unsupported(parser._peek().coord, 'member ref/exception/default/delete/trailing contracts are not implemented')
-    from pcc.frontends.cpp.operators import validate_assignment, validate_subscript
-    validate_subscript(name, params, member=True, static=static)
-    validate_assignment(name, params, member=True, static=static)
+    from pcc.frontends.cpp.operators import validate
+    validate(name, [dtype for _, dtype in params], member=True, static=static)
     if copy_declaration and parser._peek().value != ';':
         unsupported(name.coord, 'copy-reference member definitions require explicit copy/lifetime semantics')
     from pcc.frontends.cpp.references import check_result
@@ -406,6 +405,10 @@ def has_tu_local_type(types):
 def request_body(parser, symbol, coord):
     context = getattr(symbol, 'class_template_instance', None)
     if context is None or parser.unevaluated_depth:
+        return
+    from pcc.frontends.cpp.retained_class_templates import DeferredMember
+    if isinstance(context, DeferredMember):
+        context.request(parser, coord)
         return
     if has_tu_local_type(context.arguments + (symbol.dtype,) + symbol.parameters):
         unsupported(coord, 'TU-local nominal arguments/signatures require local specialization identity and linkage')

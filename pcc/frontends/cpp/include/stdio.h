@@ -5,4 +5,9 @@
 #ifndef _PCC_CXX_STDIO_H
 #define _PCC_CXX_STDIO_H
 #include "cstdio"
+// POSIX: functions over file descriptors.
+extern "C" {
+FILE* fdopen(int, const char*);
+int fileno(FILE*);
+}
 #endif

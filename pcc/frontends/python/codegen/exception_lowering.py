@@ -32,9 +32,11 @@ from pcc.frontends.python.py_ast import (
     While,
     With,
 )
+from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts
 from pcc.frontends.python.codegen.generator_lowering import emit_generator_terminal_frame_clear
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
+from pcc.frontends.python.codegen.stmt_dispatch_lowering import statement_bound_names
 
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_exc_tag_or_missing as _builtin_exc_tag_or_missing, builtin_name_uses_module_lookup
 
@@ -762,7 +764,6 @@ class ExceptionLoweringMixin:
                 "shlex",
                 "math",
                 "json",
-                "re",
                 "gc",
                 "weakref",
                 "copy",
@@ -841,12 +842,14 @@ class ExceptionLoweringMixin:
                 self.builder.call(
                     self.runtime["py_exc_set_cause"], [exc_val, cause_val]
                 )
-                if self._raise_value_expr_returns_owned_object(stmt.cause):
+                if (self._value_is_owned_object(cause_val)
+                        or self._raise_value_expr_returns_owned_object(stmt.cause)):
                     self._gc_release(
                         cause_val, self._release_expr_label("owned", stmt.cause)
                     )
             self.builder.call(self.runtime["py_raise"], [exc_val])
-            if self._raise_value_expr_returns_owned_object(stmt.exc):
+            if (self._value_is_owned_object(exc_val)
+                    or self._raise_value_expr_returns_owned_object(stmt.exc)):
                 self._gc_release(exc_val, self._release_expr_label("owned", stmt.exc))
 
         if stmt.exc is not None:
@@ -957,6 +960,10 @@ class ExceptionLoweringMixin:
 
         try_log("dispatch begin")
         self.builder.position_at_end(err_bb)
+        # The body can stop after any of its stores, and a handler runs
+        # without those another handler made.
+        rebound = statement_bound_names(stmt)
+        forget_local_class_facts(self, rebound)
         current_exc = self.builder.call(
             self.runtime["py_current_exception"],
             [],
@@ -1135,6 +1142,7 @@ class ExceptionLoweringMixin:
             self._finally_stack = list(saved_finally) + [leave_handler]
             handler_error = fn.append_basic_block(name=self._fresh("except.handler.error"))
             saved_handler_error = self._push_try_err_block(handler_error)
+            forget_local_class_facts(self, rebound)
             try:
                 self._emit_stmts(h.body)
             finally:

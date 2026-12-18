@@ -14,6 +14,29 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.context import PassContext
 
 _logger = logging.getLogger("pcc.frontends.c.passes")
+
+# Passes that need every function: they resolve references between them, or
+# collect facts that hold for a volatile access too.
+_WHOLE_UNIT_PASSES = frozenset((
+    "lower-expect", "escape-analysis", "alloc-decision", "nsw-inference", "inline-opt", "deadargelim-analysis",
+    "global-dce", "elim-avail-extern-src", "scc-analysis", "verify", "constmerge",
+))
+
+
+def _run_without(functions, pass_, ast, ctx):
+    """Run a pass on a unit from which the named functions are left out."""
+    held = [isinstance(item, c_ast.FuncDef) and item.decl.name in functions for item in ast.ext]
+    visible = c_ast.FileAST([item for item, hidden in zip(ast.ext, held) if not hidden], ast.coord)
+    count = len(visible.ext)
+    result = pass_.run(visible, ctx)
+    items = (visible if result is None else result).ext
+    if len(items) != count:
+        raise RuntimeError(f"AST pass '{pass_.name}' added or removed declarations beside a held function")
+    remaining = iter(items)
+    ast.ext = [item if hidden else next(remaining) for item, hidden in zip(ast.ext, held)]
+    return None if result is None else ast
+
+
 class Pass(ABC):
     """Base class for all passes."""
 
@@ -122,7 +145,10 @@ class PassPipeline:
 
             t0 = time.monotonic()
             try:
-                result = p.run(ast, ctx)
+                if ctx.volatile_functions and p.name not in _WHOLE_UNIT_PASSES:
+                    result = _run_without(ctx.volatile_functions, p, ast, ctx)
+                else:
+                    result = p.run(ast, ctx)
             except Exception as exc:
                 ctx.note_pass_failure(p.name, "high", exc)
                 if not ctx.fail_open:

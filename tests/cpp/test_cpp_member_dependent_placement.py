@@ -187,7 +187,7 @@ def test_cold_nondependent_reference_rejects(name, definition, expression, code,
 
 @pytest.mark.parametrize('definition,expression,code', (
     ('struct Concrete{Concrete()=delete;};', 'new(p) Concrete()',
-     'cpp.unsupported.inline-member-functions'),
+     'cpp.use-of-deleted-function'),
     ('struct Concrete{Concrete();};', 'new(p) Concrete()',
      'cpp.unsupported.placement-constructor-effects'),
 ))

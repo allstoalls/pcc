@@ -10,8 +10,8 @@ that CPython types after the receiver (``bytearray(b"a").upper()``) take its
 family. Every argument conversion that can run user code (``__index__``,
 truthiness) happens before the receiver's payload is read.
 
-``find`` and bytearray's mutators keep their bound-method operations in
-py_obj_ops_dispatch.
+``find`` and bytearray's other mutators keep their bound-method operations
+in py_obj_ops_dispatch.
 """
 
 __pcc_runtime_port__ = True
@@ -48,6 +48,7 @@ py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytes_family_new = extern("py_bytes_family_new", (c_ptr, c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytearray_take = extern("py_bytearray_take", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_bytes_upper = extern("py_bytes_upper", (c_ptr,), c_ptr)
 py_bytes_lower = extern("py_bytes_lower", (c_ptr,), c_ptr)
 py_bytes_strip = extern("py_bytes_strip", (c_ptr,), c_ptr)
@@ -96,6 +97,7 @@ py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c
 
 _EXC_VALUE_ERROR = 2
 _EXC_TYPE_ERROR = 3
+_EXC_INDEX_ERROR = 5
 _MAX_INDEX = 9223372036854775807
 
 # Native binder parameter kinds (py_func signature v1).
@@ -141,6 +143,7 @@ _BYTES_MEMBER_TITLE = 36
 _BYTES_MEMBER_TRANSLATE = 37
 _BYTES_MEMBER_UPPER = 38
 _BYTES_MEMBER_ZFILL = 39
+_BYTES_MEMBER_TAKE_BYTES = 40  # bytearray only
 
 # bytes.hex's ``sep`` has no representable default: an omitted separator
 # differs from every passed value, None included (which has no len()). The
@@ -227,6 +230,8 @@ def py_bytes_member_name(operation: int):
         return cstr("translate")
     if operation == _BYTES_MEMBER_UPPER:
         return cstr("upper")
+    if operation == _BYTES_MEMBER_TAKE_BYTES:
+        return cstr("take_bytes")
     return cstr("zfill")
 
 
@@ -270,7 +275,7 @@ def _member_formal_count(operation: int) -> int:
             or operation == _BYTES_MEMBER_PARTITION or operation == _BYTES_MEMBER_RPARTITION
             or operation == _BYTES_MEMBER_REMOVEPREFIX or operation == _BYTES_MEMBER_REMOVESUFFIX
             or operation == _BYTES_MEMBER_ZFILL or operation == _BYTES_MEMBER_EXPANDTABS
-            or operation == _BYTES_MEMBER_SPLITLINES):
+            or operation == _BYTES_MEMBER_SPLITLINES or operation == _BYTES_MEMBER_TAKE_BYTES):
         return 2
     return 1
 
@@ -373,6 +378,8 @@ def py_bytes_member_signature(operation: int):
     elif operation == _BYTES_MEMBER_SPLITLINES:
         status = status | py_member_formal(signature, 1, cstr("keepends"), _SIG_POSITIONAL,
                                            global_load_ptr("py_False"))
+    elif operation == _BYTES_MEMBER_TAKE_BYTES:
+        status = status | py_member_formal(signature, 1, cstr("n"), _SIG_POSITIONAL_ONLY, none)
     if status != 0:
         py_decref(signature)
         return null()
@@ -1191,6 +1198,42 @@ def _decode_member(receiver, args):
     return py_bytes_decode_with_encoding(receiver, encoding, errors)
 
 
+def _take_bytes_member(receiver, args):
+    """bytearray.take_bytes(n=None, /): the first ``n`` bytes, or all of them,
+    removed from the receiver."""
+    limit = _arg(args, 1)
+    everything: int = _is_none(limit)
+    wanted: int = 0
+    if everything == 0:
+        if py_obj_has_index(limit) == 0:
+            if py_err_occurred() != 0:
+                return null()
+            return _raise(_EXC_TYPE_ERROR, cstr("n must be an integer or None"))
+        wanted = py_obj_index_i64(limit)
+        if py_err_occurred() != 0:
+            return null()
+    while True:
+        length: int = py_bytes_len(receiver)
+        count: int = wanted
+        if everything != 0:
+            count = length
+        elif count < 0:
+            count = count + length
+        if count < 0 or count > length:
+            message = stack_alloc(96)
+            at: int = _append_text(message, 0, cstr("can't take "))
+            at = _append_decimal(message, at, count)
+            at = _append_text(message, at, cstr(" bytes outside size "))
+            _append_decimal(message, at, length)
+            return _raise(_EXC_INDEX_ERROR, message)
+        taken = py_bytes_new(null(), count)
+        if ptr_is_null(taken) != 0:
+            return null()
+        if py_bytearray_take(receiver, taken, length, count) == 0:
+            return taken
+        py_decref(taken)
+
+
 @c_abi_export("py_bytes_member_call")
 def py_bytes_member_call(operation: int, receiver, args):
     """Bytes member ``operation`` on exact bytes/bytearray ``receiver``, NEW."""
@@ -1237,4 +1280,6 @@ def py_bytes_member_call(operation: int, receiver, args):
         return _translate_member(receiver, args)
     if operation == _BYTES_MEMBER_DECODE:
         return _decode_member(receiver, args)
+    if operation == _BYTES_MEMBER_TAKE_BYTES:
+        return _take_bytes_member(receiver, args)
     return _raise(_EXC_TYPE_ERROR, cstr("unknown bytes member"))

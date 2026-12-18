@@ -123,6 +123,7 @@ UNSAFE_INTRINSICS = frozenset(
         "socket_setsockopt",
         "socket_getsockopt",
         "fd_control",
+        "terminal_window_size",
         "file_flock",
         "file_lock_region",
         "eventfd_create",
@@ -370,6 +371,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'socket_setsockopt',
         'socket_getsockopt',
         'fd_control',
+        'terminal_window_size',
         'file_flock',
         'file_lock_region',
         'eventfd_create',
@@ -3917,6 +3919,37 @@ class UnsafeIntrinsicMixin:
                 )
             raise NotImplementedError(
                 "pcc.unsafe.fd_control supports Darwin libSystem and Linux x86_64 raw syscalls"
+            )
+        if intrinsic == "terminal_window_size":
+            # ioctl(fd, TIOCGWINSZ, buffer): struct winsize is four u16.
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            fd = self._unsafe_i64_arg(expr.args[0])
+            buffer = self._unsafe_ptr_arg(expr.args[1])
+            platform_name = self._target_sys_platform_text()
+            if platform_name == "darwin":
+                ioctl_fn = self._declare_external_function(
+                    "ioctl", _I32, [_I32, _I64], var_arg=True
+                )
+                raw = self.builder.call(
+                    ioctl_fn,
+                    [self.builder.trunc(fd, _I32), ir.Constant(_I64, 0x40087468), buffer],
+                    name=self._fresh("unsafe.terminal_window_size.i32"),
+                )
+                return self._unsafe_darwin_errno_result(raw, intrinsic)
+            if platform_name == "linux":
+                zero = ir.Constant(_I64, 0)
+                return self._unsafe_linux_syscall6(
+                    ir.Constant(_I64, 16),
+                    fd,
+                    ir.Constant(_I64, 0x5413),
+                    self.builder.ptrtoint(buffer, _I64),
+                    zero,
+                    zero,
+                    zero,
+                    name=self._fresh("unsafe.terminal_window_size.syscall"),
+                )
+            raise NotImplementedError(
+                "pcc.unsafe.terminal_window_size supports Darwin libSystem, Linux raw syscalls and Windows"
             )
         if intrinsic == "eventfd_create":
             self._unsafe_expect_arity(intrinsic, expr, 2)

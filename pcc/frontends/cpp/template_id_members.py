@@ -4,28 +4,46 @@ N4659 [temp.names]/1, [basic.lookup.qual]/1 and [class.static.mfct]: in
 ``S<int>::f(args)`` the simple-template-id names one class specialization,
 and qualified lookup finds the static member in that specialization's scope.
 The specialization is the shared instance owner of class_templates.py, so
-its body is requested exactly as for an object call. Named this way outside
-its class, a non-static member function is invalid. ``S<1>::K`` names that
-specialization's member enumerator, a constant with its member access
-([class.access]); data members, member types, implicit-object calls and a
-functional cast of the template-id remain explicit gaps. The specialization
-owner itself rejects dependent template-ids.
+its body is requested exactly as for an object call. A non-static member
+function named this way needs an implicit object, so it is valid only in a
+member function of that specialization or of a class derived from it, and the
+call is not virtual ([class.mfct.non-static]/3, [class.virtual]/15).
+``S<1>::K`` names that specialization's member enumerator, a constant with its
+member access ([class.access]); data members and member types remain explicit
+gaps. The specialization owner itself rejects dependent template-ids.
 """
-from pcc.frontends.cpp.classes import require_complete
+from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.types import unqualified
 
 
 def member_expression(parser, symbol, coord):
     from pcc.frontends.cpp.class_templates import specialize
     owner = specialize(parser, symbol, coord)
     if _scope_separator(parser.cursor) is None:
+        if parser._peek().value in ("(", "{"):
+            require_complete(owner, coord)
+            from pcc.frontends.cpp.class_values import temporary
+            value = temporary(parser, owner, coord)
+            if value is not None:
+                return value
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "class temporary materialization is not implemented", coord)
     member = parser._identifier()
     require_complete(owner, member.coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
     group, declaring = find_member(owner, member.value)
+    while group is not None and group.kind == "type" and is_class_type(group.dtype) and (
+            _scope_separator(parser.cursor) is not None):
+        # [basic.lookup.qual]/1: a member class, or an alias of a class, is a further qualifier.
+        if declaring is owner:
+            parser.scope.check_member_access(group, member.coord)
+        else:
+            require_member_access(parser.scope, group, owner, None, member.coord)
+        owner, member = unqualified(group.dtype), parser._identifier()
+        require_complete(owner, member.coord)
+        group, declaring = find_member(owner, member.value)
     if group is None:
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member.value + "'",
                             member.coord)
@@ -45,15 +63,31 @@ def member_expression(parser, symbol, coord):
             require_member_access(parser.scope, group, owner, None, member.coord)
         from pcc.frontends.cpp.class_template_static_constants import value_expression
         return value_expression(parser, group, member.coord)
+    if getattr(group, "static_data_member", False):
+        if declaring is owner:
+            parser.scope.check_member_access(group, member.coord)
+        else:
+            require_member_access(parser.scope, group, owner, None, member.coord)
+        from pcc.frontends.cpp.static_data_members import constant_value, object_expression
+        if getattr(group, "value_only_constant", False):
+            return constant_value(parser, group, member.coord)
+        return object_expression(parser, group, member.coord)
     if declaring is not owner:
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "inherited template-id value members require a separate static/object owner", member.coord)
+    from pcc.frontends.cpp.member_template_calls import call as call_template, has_templates
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if group.kind == "function" and has_templates(group) and ordinary_class_result_context(parser):
+        explicit = parser._explicit_template_arguments(allow_class_types=True) if parser._peek().value == "<" else None
+        parser._expect("(")
+        return call_template(parser, group, None, parser._call_arguments(), member.coord, explicit=explicit,
+                             named=True, virtual_dispatch=False)
     if group.kind == "function" and not is_static_group(group) and parser._peek().value == "(":
-        current = parser.member_function
-        if current is None or getattr(current, "class_owner", None) is not owner:
-            # [class.mfct.non-static]/1: no object outside its own members.
-            raise CppDiagnostic("cpp.nonstatic-member-without-object", "a non-static member requires an object",
-                                member.coord)
+        from pcc.frontends.cpp.members import call_named_member
+        if ordinary_class_result_context(parser):
+            parser._expect("(")
+            return call_named_member(parser, group, parser._call_arguments(), member.coord, virtual_dispatch=False)
+        parser._implicit_object(owner, member.coord)
     if group.kind != "function" or not is_static_group(group) or parser._peek().value != "(":
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "only static member calls through a class template-id are implemented", member.coord)
@@ -62,7 +96,11 @@ def member_expression(parser, symbol, coord):
 
 
 class TemplateMemberTypePattern:
-    """One definition-bound dependent qualified type in a class alias."""
+    """One definition-bound dependent qualified type.
+
+    Its owner is a dependent template-id in a class alias, or a template type
+    parameter in a data member, an alias or a function template signature.
+    """
     cpp_dependent_type = True
     cpp_template_member_type_pattern = True
 
@@ -70,7 +108,51 @@ class TemplateMemberTypePattern:
         self.owner, self.name, self.scope, self.coord = owner, name, scope, coord
 
 
+def require_template_name(parser, name):
+    """[temp.names]/5: the name after `template` is a template-id."""
+    symbol = parser.scope.resolve_name(name)
+    template = symbol is not None and (symbol.kind == 'class-template' or symbol.kind == 'function' and any(
+        candidate.template_parameters for candidate in symbol.overloads))
+    if not template or parser._peek().value != '<':
+        raise CppDiagnostic('cpp.invalid-template-name',
+                            "'template' must precede the name and arguments of a template", name.template_keyword)
+
+
+def names_parameter_member(parser):
+    """Whether `T::` follows, where `T` is a template type parameter."""
+    token = parser._peek()
+    first = parser.scope.lookup(token.value) if token.kind == 'ID' else None
+    if first is None or first.kind != 'template-type':
+        return False
+    with parser.cursor.tentative():
+        parser.cursor.take()
+        return _scope_separator(parser.cursor) is not None
+
+
+def parameter_member_type(parser):
+    """The dependent type `T::name`."""
+    first = parser.scope.lookup(parser.cursor.take().value)
+    _scope_separator(parser.cursor)
+    member = parser._identifier()
+    if parser._peek().value in (':', '::', '<'):
+        raise CppDiagnostic('cpp.unsupported.templates',
+                            'only a direct member type of a template parameter is implemented', member.coord)
+    return TemplateMemberTypePattern(first.dtype, member.value, parser.scope, member.coord)
+
+
+def names_member_type(owner, name, coord):
+    """Whether lookup finds an accessible-or-not member type `name` in `owner`."""
+    if not is_class_type(owner):
+        return False
+    require_complete(owner, coord)
+    from pcc.frontends.cpp.inheritance import find_member
+    symbol, _declaring = find_member(owner, name)
+    return symbol is not None and symbol.kind == 'type'
+
+
 def select_member_type(owner, name, scope, coord):
+    if not is_class_type(owner):
+        raise CppDiagnostic('cpp.not-a-class', "'" + name + "' is looked up in a type that is not a class", coord)
     require_complete(owner, coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
     symbol, declaring = find_member(owner, name)
@@ -94,7 +176,8 @@ def member_type_if_present(parser, owner, coord, *, requires_typename=False):
             # Tentative type argument parsing must leave a dependent static
             # value to the ordinary expression owner, not accept it as a type.
             raise CppDiagnostic('cpp.template-member-not-type', 'dependent qualified type requires typename', coord)
-        if (not requires_typename or not getattr(parser, 'class_template_member_alias', False)
+        if (not requires_typename or not (getattr(parser, 'class_template_member_alias', False)
+                                          or parser.function_template_type_patterns)
                 or not getattr(owner, 'cpp_template_id_pattern', False)):
             raise CppDiagnostic('cpp.unsupported.class-templates', 'dependent qualified template member types require typed alias substitution', coord)
         member = parser._identifier()

@@ -3,6 +3,7 @@
 Pending declarations are deliberately NOT C AST nodes. Every projection consumes
 one canonical function's separately classified ABI, never a changed source dtype.
 """
+from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import unqualified
@@ -39,6 +40,9 @@ class DeferredClassResultDeclaration:
 
     def materialize(self, parser):
         symbol = self.symbol
+        from pcc.frontends.cpp.class_values import trivially_copied
+        if trivially_copied(symbol.dtype):
+            return self._ordinary(parser)
         plan = plan_for(parser, symbol, self.coord)
         hidden = getattr(symbol, 'class_result_hidden_name', None)
         if hidden is None:
@@ -52,7 +56,24 @@ class DeferredClassResultDeclaration:
         return declaration
 
 
+    def _ordinary(self, parser):
+        """The completed class is returned as a C aggregate: no hidden object."""
+        declaration = parser._decl(self.symbol.c_name, self.symbol.dtype, self.coord)
+        if self.symbol.noreturn:
+            declaration.funcspec = ['_Noreturn']
+        declaration.type = c_ast.FuncDecl(c_ast.ParamList(self.parameters, self.coord),
+                                          declaration.type, self.coord)
+        if self.symbol.internal_linkage:
+            declaration.storage = ['static']
+        return declaration
+
+
 def materialize_completed_class(parser, definition):
+    from pcc.frontends.cpp.class_values import trivially_copied
+    for coord in definition.own_value_parameters:
+        if not trivially_copied(definition.dtype):
+            raise CppDiagnostic('cpp.unsupported.class-value-abi',
+                                'class by-value function ABI/lifetime is not implemented', coord)
     replacements = {}
     for index, item in enumerate(definition.method_declarations):
         if isinstance(item, DeferredClassResultDeclaration):

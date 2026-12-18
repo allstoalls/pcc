@@ -20,7 +20,6 @@ NEGATIVE={
  'private-member-alias':'template<class T> class A{using type=T;};using B=typename A<int>::type;',
  'not-type-member':'template<int N> struct A{enum{value=N};};using B=typename A<42>::value;',
  'missing-member':'template<class T> struct A{};using B=typename A<int>::type;',
- 'partial-storage-unqualified':'template<class T,class U> struct A{};template<class T> struct A<T,T>{int x;};',
  'partial-after-use':'template<class T,class U> struct A{};A<int,int>* x;template<class T> struct A<T,T>{};',
 }
 

@@ -8,54 +8,210 @@ static storage duration and the class's linkage, named `C::m` (Itanium
 definition `T C::m = init;` may follow; its initializer is looked up and
 access-checked as if in a member function of C. Reads, writes and addresses
 are those of an ordinary namespace object. The initializer reuses the
-namespace-object static initialization owner (constants, null, addresses,
-string literals); dynamic initialization stays explicit.
+namespace-object owner (objects.py), also for a value that code stores before
+main. A member of an explicit specialization of a class template is defined
+like that of an ordinary class, without `template <>` ([temp.expl.spec]/5).
 
 A member may be an array of scalar elements declared with its bound; the
 definition may omit that major bound ([basic.link]/10) and initializes it
-with explicit braces whose elements are those same static constants
-([dcl.init.aggr]), omitted elements and a missing initializer zero-filled.
+with explicit braces ([dcl.init.aggr]), omitted elements and a missing
+initializer zero-filled. A member of class type can be incomplete where it is
+declared; its definition requires trivial special members.
 
-Explicit gaps: in-class initializers (constant and inline members), arrays
-of unknown bound in the class and of class type, brace elision and string
-initialization of arrays, class-type members, unions, local and
-unnamed-namespace classes, class templates, and several declarators in one
-declaration.
+A `static constexpr` member ([dcl.constexpr]/9) is an inline variable. One of
+arithmetic, enumeration or function pointer type is used by value only: its
+definition is not emitted, so taking its address or binding a reference to it
+stays an explicit gap. One of aggregate class type is an object that every unit
+which uses it defines, and the linker keeps one copy of. It needs a target with
+such definitions, and static constants as its elements. C++17 still permits
+the redundant namespace-scope declaration `constexpr T C::m;` ([depr.static_constexpr]).
+
+Explicit gaps: other in-class initializers (const and inline members), arrays
+of unknown bound in the class and of class type, string initialization of
+arrays, unions, local and unnamed-namespace classes, implicitly instantiated
+members that are not constexpr, and several declarators in one declaration.
 Original implementation; no upstream compiler source is copied.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.function_pointers import pointer_to_function
 from pcc.frontends.cpp.members import mangle_member
-from pcc.frontends.cpp.arrays import const_array_elements
-from pcc.frontends.cpp.objects import static_array_initializer, static_initializer, zero_initializer
+from pcc.frontends.cpp.objects import braced_clauses, check_static_record, define, static_initializer
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.templates import same_type
-from pcc.frontends.cpp.types import array_type, unqualified
+from pcc.frontends.cpp.types import array_type, is_enum_type, qualify_const, unqualified
 
 
 def _gap(message, coord):
     raise CppDiagnostic("cpp.unsupported.static-data-members", message, coord)
 
 
-def _check_type(parser, dtype, coord):
+def _check_type(parser, dtype, coord, constexpr):
+    if is_class_type(dtype):
+        return  # [class.static.data]/2: it can be incomplete. A definition has its own rules.
     leaf = dtype
     while array_type(leaf):
         if leaf.bound is None:
             _gap("static data member arrays of unknown bound require completion by the definition", coord)
         leaf = leaf.element
     if is_class_type(leaf):
-        _gap("static data members of class type require static initialization and lifetime semantics", coord)
+        _gap("static data member arrays of class type are not implemented", coord)
     parser._check_object_type(dtype, coord)
 
 
-def parse_static_data_member(parser, name, dtype, storage, member_definition, owner):
+def parse_static_data_member(parser, name, dtype, storage, member_definition, owner, constexpr=None):
     if member_definition is not None:
-        return _declare(parser, name, dtype, storage, member_definition)
-    return _define(parser, name, dtype, storage, owner)
+        return _declare(parser, name, dtype, storage, member_definition, constexpr)
+    return _define(parser, name, dtype if constexpr is None else qualify_const(dtype), storage, owner, constexpr)
 
 
-def _declare(parser, name, dtype, storage, definition):
+def constant_value(parser, symbol, coord):
+    """Read a constant member: [basic.def.odr]/3 needs no object for its value.
+
+    The result keeps the member's lvalue identity. parser.constant_member_uses
+    records the node, so a use of its address is found before C projection.
+    """
+    from pcc.frontends.cpp.parser import Expression
+    if symbol.constant_node is not None:
+        typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(symbol.dtype), coord), coord)
+        node = c_ast.Cast(typename, symbol.constant_node, coord)
+        return used_by_value(parser, Expression(
+            node, symbol.dtype, True, symbol, decltype_entity=symbol.dtype, discarded_known=True,
+            constant_fact=unmodeled(symbol.dtype, "function address constant", coord)))
+    fact = symbol.constant_fact
+    if fact.status == floating_constants.FLOATING:
+        typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(symbol.dtype), coord), coord)
+        node = c_ast.Cast(typename, floating_constants.node(fact.value, symbol.dtype, coord), coord)
+    else:
+        node = parser._enum_constant_projection(unqualified(symbol.dtype), fact.value, coord).node
+    return used_by_value(parser, Expression(
+        node, symbol.dtype, True, symbol, constant_fact=fact, decltype_entity=symbol.dtype, discarded_known=True))
+
+
+def used_by_value(parser, expression):
+    """Note an lvalue that has a value but no object, until its uses are known."""
+    expression.by_value = True
+    parser.constant_member_uses.append(expression.node)
+    return expression
+
+
+def has_inline_definitions(parser):
+    """Whether the target can emit one definition of an inline constant in
+    several units. Without it, such a constant is used by value only."""
+    from pcc.backend.definition_linkage import supports_external_odr_data_definitions
+    return supports_external_odr_data_definitions(parser.types.target_triple)
+
+
+def reject_constant_addresses(tree, uses):
+    """An address, or a reference, needs the object that is never emitted."""
+    if not uses:
+        return tree
+    values = {id(node) for node in uses}
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, c_ast.UnaryOp) and node.op == "&" and id(node.expr) in values:
+            _gap("the address of this inline constant requires its definition", node.coord)
+        pending.extend(child for _, child in node.children())
+    return tree
+
+
+def declare_placeholder(parser, definition):
+    """`static constexpr auto m = value;` in a class, if it is ahead here."""
+    from pcc.frontends.cpp.placeholder_types import ahead, deduced_type
+    with parser.cursor.tentative():
+        first = parser._peek()
+        specifiers = []
+        while parser._peek().value in ("static", "constexpr", "inline"):
+            specifiers.append(parser.cursor.take().value)
+        found = ahead(parser)
+    if not found:
+        return False
+    if sorted(specifiers) not in (["constexpr", "static"], ["constexpr", "inline", "static"]):
+        _gap("a data member of placeholder type must be static and constexpr here", first.coord)
+    storage = None
+    for _ in specifiers:
+        specifier = parser.cursor.take()
+        storage = specifier if specifier.value == "static" else storage
+    dtype = deduced_type(parser)
+    _declare(parser, parser._identifier(), dtype, storage, definition, first)
+    return True
+
+
+def _declare_constant(parser, name, dtype, definition):
+    """`static constexpr T m = value;` ([class.static.data]/3, [dcl.constexpr]/9)."""
+    coord = name.coord
+    dtype = qualify_const(dtype)
+    if pointer_to_function(dtype):
+        if parser._peek().value != "=":
+            _gap("a constexpr static data member requires an equals initializer here", parser._peek().coord)
+        return dtype, None, static_initializer(parser, dtype, coord)[0]
+    floating = floating_constants.width(dtype, parser.types) is not None
+    if not floating and not parser.types.integral(unqualified(dtype)) and not is_enum_type(dtype):
+        _gap("constexpr static data members are implemented for arithmetic, enumeration, function pointer and "
+             "aggregate class types only", coord)
+    if parser._peek().value != "=":
+        _gap("a constexpr static data member requires an equals initializer here", parser._peek().coord)
+    parser._expect("=")
+    if parser._peek().value == "{":
+        _gap("list initialization of a constexpr static data member is not implemented", parser._peek().coord)
+    expression = parser._expression()
+    parser._require_value(expression)
+    parser._convert(expression, dtype, coord)
+    proof = converted_fact(parser._constant_fact(expression), unqualified(dtype), parser.types, coord)
+    if proof.status != (floating_constants.FLOATING if floating else KNOWN):
+        _gap("this initializer has no modeled constant value", coord)
+    return dtype, proof, None
+
+
+def _declare_object(parser, dtype, coord):
+    """`static constexpr T m = {...};` or `= T{...};` of an aggregate class type.
+
+    Returns the constant initializer. require_object() emits the definition.
+    """
+    from pcc.frontends.cpp.classes import require_complete, trivial_special_members
+    from pcc.frontends.cpp.initializers import lower_aggregate_initializer
+    from pcc.frontends.cpp.objects import static_element
+    require_complete(dtype, coord)
+    owner = unqualified(dtype)
+    if owner.is_union or not owner.definition.aggregate or not trivial_special_members(owner):
+        _gap("a constexpr static data member of this class type is not implemented", coord)
+    if not has_inline_definitions(parser):
+        _gap("an inline constant of class type requires a target with coalesced data definitions", coord)
+    if parser._peek().value not in ("=", "{"):
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
+    clauses = braced_clauses(parser, owner, coord)
+    return lower_aggregate_initializer(dtype, clauses, parser.types, static_element(parser), scope=parser.scope)
+
+
+def require_object(parser, symbol, coord):
+    """Emit the definition of an inline constant object for its first use."""
+    if symbol.inline_object is None or parser.unevaluated_depth:
+        return
+    init, symbol.inline_object = symbol.inline_object, None
+    declaration = parser._decl(symbol.c_name, symbol.dtype, coord)
+    declaration.storage = ["extern"]
+    parser.class_template_declarations.append(declaration)
+    definition = parser._decl(symbol.c_name, symbol.dtype, coord, init)
+    definition.definition_linkage = "external_odr_data"
+    parser.inline_constant_objects.append(definition)
+    parser.retained_class_records = True
+
+
+def object_expression(parser, symbol, coord):
+    """The lvalue of a static data member that is an object."""
+    from pcc.frontends.cpp.parser import Expression
+    require_object(parser, symbol, coord)
+    fact = parser._symbol_constant_fact(symbol, coord)
+    return Expression(c_ast.ID(symbol.c_name, coord), symbol.dtype, True, symbol, constant_fact=fact,
+                      discarded_known=is_class_type(symbol.dtype) or unqualified(symbol.dtype) == "nullptr",
+                      discarded_fact=fact, decltype_entity=symbol.dtype)
+
+
+def _declare(parser, name, dtype, storage, definition, constexpr):
     coord = name.coord
     if storage is None or storage.value != "static":
         raise CppDiagnostic("cpp.invalid-member-storage", "a data member cannot be declared extern",
@@ -67,8 +223,14 @@ def _declare(parser, name, dtype, storage, definition):
         _gap("static data members of internal-linkage classes require ODR-use tracking", coord)
     if getattr(parser, "class_template_instance", None) is not None or parser.parsing_template:
         _gap("static data members of class templates require per-specialization definitions", coord)
-    _check_type(parser, dtype, coord)
-    if parser._peek().value in ("=", "{"):
+    _check_type(parser, dtype, coord, constexpr is not None)
+    proof = node = inline_object = None
+    if constexpr is not None and is_class_type(dtype):
+        dtype = qualify_const(dtype)
+        inline_object = _declare_object(parser, dtype, coord)
+    elif constexpr is not None:
+        dtype, proof, node = _declare_constant(parser, name, dtype, definition)
+    elif parser._peek().value in ("=", "{"):
         _gap("in-class initializers of static data members (constant or inline members) are not implemented",
              parser._peek().coord)
     if parser._peek().value == ",":
@@ -86,6 +248,13 @@ def _declare(parser, name, dtype, storage, definition):
     symbol.defined = False
     symbol.internal_linkage = False
     definition.scope.declare(symbol)
+    symbol.inline_object, symbol.constant_node = inline_object, node
+    if constexpr is not None:
+        symbol.constexpr_member = True
+        symbol.value_only_constant = inline_object is None
+        symbol.constant_fact = proof
+        symbol.initialization_complete = True
+        return None
     declaration = parser._decl(symbol.c_name, dtype, coord)
     declaration.storage = ["extern"]
     symbol.object_declaration = declaration
@@ -93,12 +262,25 @@ def _declare(parser, name, dtype, storage, definition):
     return declaration
 
 
-def _define(parser, name, dtype, storage, owner):
+def _redeclare_constant(parser, symbol, storage, coord):
+    """`constexpr T C::m;` ([depr.static_constexpr]): its inline definition is in the class."""
+    if storage is not None:
+        raise CppDiagnostic("cpp.invalid-member-storage",
+                            "a static data member definition cannot repeat a storage class", storage.coord)
+    if parser._peek().value in ("=", "{"):
+        raise CppDiagnostic("cpp.redefinition", "a constexpr static data member has its initializer in the class",
+                            coord)
+    parser._expect(";")
+
+
+def _define(parser, name, dtype, storage, owner, constexpr):
     coord = name.coord
     if storage is not None:
         raise CppDiagnostic("cpp.invalid-member-storage",
                             "a static data member definition cannot repeat a storage class", storage.coord)
     symbol = owner.scope.names.get(name.value)
+    if is_class_type(dtype) and constexpr is None:
+        check_static_record(dtype, coord)
     if symbol is None or not getattr(symbol, "static_data_member", False):
         raise CppDiagnostic("cpp.no-matching-member",
                             "definition does not match a declared static data member", coord)
@@ -109,6 +291,10 @@ def _define(parser, name, dtype, storage, owner):
     if not same_type(unqualified(symbol.dtype), unqualified(dtype)) or not same_type(symbol.dtype, dtype):
         raise CppDiagnostic("cpp.conflicting-object-type",
                             "static data member definition has a different type", coord)
+    if getattr(symbol, "constexpr_member", False):
+        return _redeclare_constant(parser, symbol, storage, coord)
+    if constexpr is not None:
+        _gap("a constexpr definition of a member that the class declares without constexpr is not implemented", coord)
     if symbol.defined:
         raise CppDiagnostic("cpp.redefinition", "static data member has more than one definition", coord)
     # [basic.lookup.unqual]/13: names after the declarator are looked up, and
@@ -116,19 +302,7 @@ def _define(parser, name, dtype, storage, owner):
     previous = parser.scope
     parser.scope = Scope(owner.scope)
     try:
-        if array_type(dtype):
-            proof = None
-            if parser._peek().value in ("=", "{"):
-                init, dtype = static_array_initializer(parser, dtype, coord)
-            elif const_array_elements(dtype):
-                raise CppDiagnostic("cpp.const-initializer", "const array elements require initialization", coord)
-            else:
-                # Zero-initialized by the shared C aggregate owner.
-                init = c_ast.InitList([], coord)
-        elif parser._peek().value in ("=", "{"):
-            init, proof = static_initializer(parser, dtype, coord)
-        else:
-            init, proof = zero_initializer(parser, dtype, coord), None
+        init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in ("=", "{"), False, coord)
     finally:
         parser.scope = previous
     if parser._peek().value == ",":
@@ -166,6 +340,14 @@ def object_member_access(parser, expression, operator, symbol, member):
     if getattr(symbol, "template_static_constant", False):
         from pcc.frontends.cpp.class_template_static_constants import materialize
         materialize(parser, symbol, member.coord)
+    if getattr(symbol, "value_only_constant", False):
+        value = constant_value(parser, symbol, member.coord)
+        if discarded is not None:
+            value.node = c_ast.ExprList([discarded, value.node], member.coord)
+            value.lvalue = False
+            value.constant_fact = unmodeled(value.dtype, "evaluated object expression", member.coord)
+        return value
+    require_object(parser, symbol, member.coord)
     node = c_ast.ID(symbol.c_name, member.coord)
     if discarded is not None:
         address = c_ast.UnaryOp("&", node, member.coord)

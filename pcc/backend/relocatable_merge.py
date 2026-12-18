@@ -8,13 +8,11 @@ not a byte concatenation of the tables emitted by its input units.
 from .precise_stackmap import (
     ARCH_AARCH64,
     ARCH_X86_64,
-    FUNCTION_SIZE,
-    RECORD_SIZE,
     _scan_stack_map_payload,
     function_address_offsets,
     function_id,
     merge_stack_map_payloads,
-    scoped_stable_id,
+    rescope_stack_map_function,
     validate_stack_map_payload,
 )
 
@@ -49,19 +47,7 @@ def _stack_table(inputs, arch, error):
                 raise error("duplicate stable function id in stack-map inputs")
             targets[identity] = symbol
             if old_name != name:
-                start = span[1]
-                scoped[start:start + 8] = identity.to_bytes(8, "little")
-                # v2 has a 32-byte function header followed by fixed-size
-                # 32-byte safepoint records. Scope those IDs too: uniqueness
-                # is across the entire table, not just within a function.
-                record_count = (span[2] - start - FUNCTION_SIZE) // RECORD_SIZE
-                for ordinal in range(record_count):
-                    position = start + FUNCTION_SIZE + ordinal * RECORD_SIZE
-                    old_id = int.from_bytes(data[position:position + 8], "little")
-                    record_id = scoped_stable_id(
-                        "relocatable-safepoint", name, str(old_id)
-                    )
-                    scoped[position:position + 8] = record_id.to_bytes(8, "little")
+                rescope_stack_map_function(scoped, span, name)
         payloads.append(bytes(scoped))
     payload, offsets = merge_stack_map_payloads(tuple(payloads))
     validate_stack_map_payload(payload, expected_arch=arch, final_image=False)

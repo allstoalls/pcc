@@ -46,6 +46,11 @@ _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
+# sys.stdin and friends, and the originals that sys keeps under __stdin__. A
+# native program cannot rebind the first, so both name the same object.
+_SYS_STREAM_FDS = {
+    "stdin": 0, "stdout": 1, "stderr": 2, "__stdin__": 0, "__stdout__": 1, "__stderr__": 2,
+}
 _MATH_INF = 1e308 * 10.0
 _MATH_NAN = abs((1e308 * 10.0) * 0.0)
 
@@ -138,8 +143,6 @@ class AttrLoadLoweringMixin:
                 return ("int", access[expr.name])
         if module == "tempfile" and expr.name == "TemporaryDirectory":
             return ("runtime", "py_tempdir_type", ())
-        if module == "re" and expr.name in ("error", "PatternError"):
-            return ("runtime", "py_re_error_type", ())
         if module == "os":
             provider = {"fdopen": "py_file_fdopen_function", "open": "py_os_open_function",
                         "close": "py_os_close_function", "mkdir": "py_os_mkdir_function",
@@ -166,9 +169,8 @@ class AttrLoadLoweringMixin:
             return ("argv",)
         if name == "version_info":
             return ("version_info",)
-        if name in ("stdin", "stdout", "stderr"):
-            fd = {"stdin": 0, "stdout": 1, "stderr": 2}[name]
-            return ("runtime", "py_sys_stream_object", (ir.Constant(_I64, fd),))
+        if name in _SYS_STREAM_FDS:
+            return ("runtime", "py_sys_stream_object", (ir.Constant(_I64, _SYS_STREAM_FDS[name]),))
         if name in ("prefix", "base_prefix"):
             return ("runtime", "py_sys_prefix_str", (ir.Constant(_I64, name == "base_prefix"),))
         calls = {"executable": "py_sys_executable_str", "platform": "py_sys_platform_str",
@@ -963,9 +965,10 @@ class AttrLoadLoweringMixin:
             # callable rather than asking the runtime builtin-type ClassInfo
             # for a descriptor it does not own.
             builtin_name = expr.obj.ident
-            if builtin_name == "str":
+            if builtin_name in ("str", "tuple"):
+                # The type's own namespace holds its allocator.
                 return self._take_slot_call_root(
-                    self._emit_slot_call_attribute(expr, "str.__new__.descriptor")
+                    self._emit_slot_call_attribute(expr, builtin_name + ".__new__.descriptor")
                 )
             builtin_type = self._emit_native_builtin_callable_value(builtin_name)
             if builtin_type is not None:
@@ -1194,9 +1197,6 @@ class AttrLoadLoweringMixin:
         pathlib_suffix_attr = self._emit_native_pathlib_suffix_attr(expr)
         if pathlib_suffix_attr is not None:
             return pathlib_suffix_attr
-        re_compile_method_attr = self._emit_native_re_compile_method_attr(expr)
-        if re_compile_method_attr is not None:
-            return re_compile_method_attr
         if self._native_builtin_value_kind_for_expr(expr.obj) == "os.path":
             # Target OS path constants. These are
             # plain literals — emitting them natively keeps ``os.path.<const>``
@@ -1430,23 +1430,6 @@ class AttrLoadLoweringMixin:
                             "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
                             "\t\n\r\x0b\x0c"
                         )
-                if builtin_module == "re":
-                    _RE_CONSTS = {
-                        "I": 2,
-                        "IGNORECASE": 2,
-                        "M": 8,
-                        "MULTILINE": 8,
-                        "S": 16,
-                        "DOTALL": 16,
-                        "X": 64,
-                        "VERBOSE": 64,
-                    }
-                    if expr.name in _RE_CONSTS:
-                        return self.builder.call(
-                            self.runtime["py_int_from_i64"],
-                            [ir.Constant(_I64, _RE_CONSTS[expr.name])],
-                            name=self._fresh(f"re.{expr.name}"),
-                        )
                 if builtin_module == "sys" and expr.name == "argv":
                     return self._emit_program_argv_list()
                 if builtin_module == "sys" and expr.name == "executable":
@@ -1455,20 +1438,15 @@ class AttrLoadLoweringMixin:
                         [],
                         name=self._fresh("sys.executable"),
                     )
-                if builtin_module == "sys" and expr.name in (
-                    "stdin",
-                    "stdout",
-                    "stderr",
-                ):
+                if builtin_module == "sys" and expr.name in _SYS_STREAM_FDS:
                     # Value-position standard streams (``destination = sys.stderr``,
                     # ``print(..., file=out)``): a real file object over fd 0/1/2.
                     # Direct stream methods such as sys.stdin.readline() still
                     # lower through native_system.py.  This used to be the string
                     # "<sys.stderr>", so every stored stream failed on .write.
-                    fd = {"stdin": 0, "stdout": 1, "stderr": 2}[expr.name]
                     return self.builder.call(
                         self.runtime["py_sys_stream_object"],
-                        [ir.Constant(_I64, fd)],
+                        [ir.Constant(_I64, _SYS_STREAM_FDS[expr.name])],
                         name=self._fresh(f"sys.{expr.name}"),
                     )
                 if builtin_module == "sys" and expr.name in ("prefix", "base_prefix"):
@@ -2033,6 +2011,25 @@ class AttrLoadLoweringMixin:
             [obj, name_ptr],
             name=self._fresh(f"attr.{expr.name}"),
         )
+        owned = self._owned_operands(((obj, expr.obj),))
+        if owned:
+            # A receiver this read made, such as ``D(1)`` in ``D(1).zz``,
+            # ends before the AttributeError leaves as well.
+            failed_bb = self.current_function.append_basic_block(
+                name=self._fresh(f"attr.{expr.name}.release"),
+            )
+            checked_bb = self.current_function.append_basic_block(
+                name=self._fresh(f"attr.{expr.name}.checked"),
+            )
+            missing = self.builder.icmp_unsigned(
+                "==", result, ir.Constant(result.type, None),
+                name=self._fresh(f"attr.{expr.name}.null"),
+            )
+            self.builder.cbranch(missing, failed_bb, checked_bb)
+            self.builder.position_at_end(failed_bb)
+            self._release_operands(owned)
+            self.builder.branch(checked_bb)
+            self.builder.position_at_end(checked_bb)
         self._emit_attribute_error_if_null(result, expr.name, expr.span)
         if isinstance(expr.ty, (IntType, FloatType, BoolType)):
             native_result = marshal.marshal_from_object(

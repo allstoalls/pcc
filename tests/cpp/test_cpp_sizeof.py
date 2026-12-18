@@ -94,6 +94,7 @@ INVALID = (
     ('int f(){void*p=nullptr;return sizeof(*p);}', 'cpp.invalid-dereference'),
     ('class S{int x;};int f(){return sizeof(S::x);}', 'cpp.member-access'),
     ('class S{int g();};int f(S*p){return sizeof(p->g());}', 'cpp.member-access'),
+    ('int f(){return sizeof...(T);}', 'cpp.invalid-pack'),
 )
 
 DEFERRED = (
@@ -101,7 +102,6 @@ DEFERRED = (
     ('int f(){return sizeof(int(*)());}', 'cpp.unsupported.function-pointers'),
     ('struct S{};int f(){return sizeof(S[2]);}', 'cpp.unsupported.class-array-lifetime'),
     ('int f(){return sizeof(volatile int);}', 'cpp.unsupported.volatile'),
-    ('int f(){return sizeof...(T);}', 'cpp.unsupported.sizeof-packs'),
 )
 
 

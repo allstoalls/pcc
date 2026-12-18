@@ -114,10 +114,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'struct R{int x;};extern "C" R value;',
-    'extern "C" int value[2]={1,2};',
-    'struct R{int x;};extern R items[];',
-    'int get();extern "C" int value=get();',
     'extern "C"{thread_local int value;}',
     'extern "C"{inline int value=1;}',
 )

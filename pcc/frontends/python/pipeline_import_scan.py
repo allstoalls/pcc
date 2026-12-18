@@ -162,18 +162,19 @@ def _source_uses_typing_runtime(source: str) -> bool:
     return False
 
 
-def _source_uses_site_builtins(source: str) -> bool:
-    """Whether ``source`` names the builtin ``exit`` or ``quit``.
+def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
+    """Whether ``source`` names one of the builtins ``names``.
 
-    Their objects live in the owned ``_sitebuiltins`` module, which the
-    module's injected helper imports when the name is read; the module
-    must be in the program. ``sys.exit`` and other attributes do not
-    count.
+    The module's injected wrapper imports the owned module behind such a
+    builtin when the name is read, so the module must be in the program.
+    ``builtins.eval`` counts, ``sys.exit`` and other attributes do not.
     """
-    for name in ("exit", "quit"):
+    for name in names:
         start = source.find(name)
         while start >= 0:
             before = source[start - 1] if start > 0 else " "
+            if start >= 9 and source[start - 9 : start] == "builtins.":
+                before = " "
             end = start + len(name)
             after = source[end] if end < len(source) else " "
             if (not (before.isalnum() or before == "_" or before == ".")
@@ -188,15 +189,20 @@ def _iter_source_import_specs_with_scope_state(
 ) -> list[str]:
     """Return module names from simple ``import mod[, other]`` lines,
     ``types`` for a module that builds builtin generic aliases,
-    ``_typing`` for one that uses typing's run-time classes and
-    ``_sitebuiltins`` for one that names ``exit`` or ``quit``."""
+    ``_typing`` for one that uses typing's run-time classes,
+    ``_sitebuiltins`` for one that names ``exit`` or ``quit`` and
+    ``_pcc_eval`` for one that names ``eval`` or ``exec`` or calls a
+    loader's ``exec_module``."""
     out: list[str] = []
     if _source_uses_builtin_generic_alias(source):
         out.append("types")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
-    if _source_uses_site_builtins(source):
+    if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
+    if _source_names_builtin(source, ("eval", "exec")) or ".exec_module(" in source:
+        # A loader's exec_module runs its source file with the same module.
+        out.append("_pcc_eval")
     lines = _source_import_lines_with_scope_state(source, top_level_only, scope_state)
     for raw_line, at_module_scope in lines:
         if top_level_only and not at_module_scope:

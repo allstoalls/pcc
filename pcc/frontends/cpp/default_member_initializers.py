@@ -88,7 +88,7 @@ def initialize_local(parser, symbol):
     """Default-initialize an automatic complete object; omit unspecified stores."""
     from pcc.frontends.cpp.classes import default_initialize
     default_initialize(symbol.dtype, symbol.coord)
-    parser._expect(';')
+    parser._end_init_declarator()
     receiver = c_ast.UnaryOp('&', c_ast.ID(symbol.c_name, symbol.coord), symbol.coord)
     statements = [parser._decl(symbol.c_name, symbol.dtype, symbol.coord)]
     for member in unqualified(symbol.dtype).definition.members:

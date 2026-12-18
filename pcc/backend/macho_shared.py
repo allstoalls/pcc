@@ -49,11 +49,22 @@ def validate_link_args(link_args):
         raise BackendUnavailable("owned Darwin linking does not support link argument " + repr(argument))
 
 
-def _check_imports(merged, host_import_symbols=()):
+def _check_exports(merged, export_symbols):
+    """A library with an explicit export list keeps every other name private."""
+    defined = {symbol.name: symbol for symbol in merged.symbols if symbol.section_index and symbol.external}
+    missing = [name for name in export_symbols if name not in defined]
+    if missing:
+        raise BackendUnavailable("owned shared library does not define its exports: " + ", ".join(missing))
+    if any(defined[name].weak_definition for name in export_symbols):
+        raise BackendUnavailable("owned shared libraries do not support weak-definition coalescing")
+
+
+def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=False):
     # Share the executable linker's native loader intrinsic and host oracle.
     # Do not turn an unsupported import into a different execution owner.
     for symbol in merged.symbols:
-        if symbol.weak_definition:
+        # dyld would have to choose one exported weak definition for all images.
+        if symbol.weak_definition and not weak_definitions_are_private:
             raise BackendUnavailable("owned shared libraries do not support weak-definition coalescing")
         if symbol.section_index and symbol.name in host_import_symbols:
             raise BackendUnavailable("owned shared library defines a host-provider symbol: " + symbol.name)
@@ -84,7 +95,7 @@ def _with_text_entry(merged, reserved_symbols=()):
             align_log2=2, data=struct.pack("<I", 0xD65F03C0),
             symbols=(TextSymbol(name, 0, external=False),),
         )])
-        merged = prepare_executable_object([merged, anchor])
+        merged = prepare_executable_object([merged, anchor], _relinked=True)
         entries = [symbol for symbol in merged.symbols
                    if symbol.section_index
                    and merged.sections[symbol.section_index - 1].segname == "__TEXT"
@@ -93,17 +104,23 @@ def _with_text_entry(merged, reserved_symbols=()):
     return merged, entries[0].name
 
 
-def link_shared_library(objects, *, target, identity, link_args=(), host_import_symbols=()):
-    """Return a signed, loadable Mach-O dylib, without an external linker."""
+def link_shared_library(objects, *, target, identity, link_args=(), host_import_symbols=(), export_symbols=()):
+    """Return a signed, loadable Mach-O dylib, without an external linker.
+
+    Every external definition is exported unless *export_symbols* names the
+    exports, as an extension module does with its initialization function.
+    """
     validate_target(target)
     validate_link_args(link_args)
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
-    merged = prepare_executable_object(objects)
+    export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
+    merged = prepare_executable_object(objects, _relinked=True)
+    _check_exports(merged, export_symbols)
     definitions = [symbol for symbol in merged.symbols if symbol.section_index]
     if not definitions:
         raise BackendUnavailable("owned shared library requires at least one concrete definition")
     merged, entry = _with_text_entry(merged, host_import_symbols)
-    _check_imports(merged, host_import_symbols)
+    _check_imports(merged, host_import_symbols, weak_definitions_are_private=bool(export_symbols))
     token = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
     identifier = ("pcc-shared-" + token).encode("ascii")
     install_name = ("@rpath/libpcc_" + token + ".dylib").encode("ascii")
@@ -128,7 +145,8 @@ def link_shared_library(objects, *, target, identity, link_args=(), host_import_
         address = symbol["n_value"] - TEXT_BASE
         section = sections[symbol["n_sect"] - 1]
         flags = 1 if section["flags"] & spec.SECTION_TYPE == 0x13 else 0
-        if symbol["n_type"] & spec.N_EXT and not symbol["n_type"] & spec.N_PEXT:
+        if (symbol["n_type"] & spec.N_EXT and not symbol["n_type"] & spec.N_PEXT
+                and (not export_symbols or symbol["name"] in export_symbols)):
             exports.append((symbol["name"].encode("utf-8"), address, flags))
         # nlist section indices count sections, not segments, and survive
         # removal of the section-free __PAGEZERO segment unchanged.

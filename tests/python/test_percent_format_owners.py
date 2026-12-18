@@ -369,6 +369,8 @@ class PercentMemory:
             py_obj_getattr=getattr_, py_obj_call=call,
             py_tuple_new=lambda count: (self.park(), self.new(ABI['PY_TYPE_TUPLE'], None, 'args', pending=True))[1],
             py_tuple_len=lambda value: len(self.object(value)['children']),
+            # The model makes no tuple subclasses: a tuple is its own payload.
+            py_tuple_payload=lambda value: value if isinstance(value, Handle) and self.object(value)['tag'] == ABI['PY_TYPE_TUPLE'] else None,
             py_dict_get_default_slots=dict_get,
             py_obj_str=lambda value: self.rendered(value, 'str'),
             py_obj_repr=lambda value: self.rendered(value, 'repr'),

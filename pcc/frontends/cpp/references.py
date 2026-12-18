@@ -6,16 +6,22 @@ Selected constructor parameters, ordinary call parameters and local aliases
 may borrow class lvalues. Free class-argument calls require explicit qualification
 until their separate unqualified-call capability is admitted.
 Ordinary reference results borrow existing scalar/pointer/class lvalues.
-Temporary materialization, class-value calls and implicit class copies remain
-gaps; class-reference results in template patterns/replay remain separate.
+A `const T &` parameter of a free function, or of the constructor of a declared
+local object, can bind to a temporary object that lives for the call. Other temporary materialization remains a gap;
+class-reference results in template patterns/replay remain separate.
 """
 
 from pcc.frontends.cpp.class_result_guards import reject_pending
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, ReferenceType, array_type, function_type, unqualified,
+    ConstType, ReferenceType, RvalueReferenceType, array_type, function_type, unqualified,
 )
+
+
+def rvalue_reference(referent, coord):
+    """`T &&` as a parameter of a deleted function."""
+    return RvalueReferenceType(lvalue_reference(referent, coord).referent)
 
 
 def lvalue_reference(referent, coord):
@@ -38,17 +44,17 @@ def ordinary_class_result_context(parser):
 def check_result(dtype, coord, *, allow_class=False):
     """No temporary, class-value, callback or array-result ABI is implied."""
     from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.types import contains_array, contains_function
+    from pcc.frontends.cpp.types import contains_array, function_type
     if not isinstance(dtype, ReferenceType):
         return
     if ((is_class_type(dtype.referent) and not allow_class)
-            or contains_array(dtype.referent) or contains_function(dtype.referent)):
+            or contains_array(dtype.referent) or function_type(unqualified(dtype.referent))):
         raise CppDiagnostic('cpp.unsupported.references', 'reference results require scalar or object-pointer referents', coord)
 
 
-def call_result(node, dtype, coord, *, allow_class=False):
+def call_result(node, dtype, coord, *, allow_class=False, selected=None):
     """A reference call returns an address in C and a referent lvalue in C++."""
-    from pcc.frontends.cpp.constants import not_constant
+    from pcc.frontends.cpp.constants import not_constant, unmodeled
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.parser import Expression
     if isinstance(dtype, ReferenceType):
@@ -58,7 +64,12 @@ def call_result(node, dtype, coord, *, allow_class=False):
                           discarded_known=no_fetch, discarded_node=node if no_fetch else None,
                           constant_fact=not_constant(unqualified(dtype.referent), 'reference call', coord))
     dtype = unqualified(dtype)
-    return Expression(node, dtype, constant_fact=not_constant(dtype, 'call to a non-constexpr function', coord))
+    declared = getattr(selected, 'template_origin', None) or selected
+    if getattr(declared, 'constexpr_function', False):
+        fact = unmodeled(dtype, 'constexpr function evaluation is not implemented', coord)
+    else:
+        fact = not_constant(dtype, 'call to a non-constexpr function', coord)
+    return Expression(node, dtype, constant_fact=fact)
 
 
 def directly_compatible(source, destination, lvalue):
@@ -69,15 +80,21 @@ def directly_compatible(source, destination, lvalue):
 
 def base_compatible(source, destination, lvalue):
     """[dcl.init.ref]/4-5: cv1 B reference-compatible with a cv2 D lvalue."""
-    from pcc.frontends.cpp.inheritance import is_proper_base
-    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.inheritance import derived_to_base
     referent = destination.referent
-    return (lvalue and is_class_type(source) and is_class_type(referent)
-            and is_proper_base(unqualified(referent), unqualified(source))
+    return (lvalue and derived_to_base(source, referent)
             and (not isinstance(source, ConstType) or isinstance(referent, ConstType)))
 
 
 def conversion_rank(source, destination, lvalue, types, null_pointer=False):
+    if destination.rvalue:
+        # [over.ics.ref]/3: an rvalue reference does not bind to an lvalue of
+        # its type. It binds to the temporary that any other conversion gives.
+        from pcc.frontends.cpp.inheritance import derived_to_base
+        referent = destination.referent
+        if lvalue and (unqualified(source) == unqualified(referent) or derived_to_base(source, referent)):
+            return None
+        return value_conversion_rank(source, referent, types, null_pointer)
     if directly_compatible(source, destination, lvalue):
         return 0
     if base_compatible(source, destination, lvalue):
@@ -86,28 +103,36 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False):
         # Keep otherwise-valid temporary bindings in overload resolution. If
         # selected, bind() rejects their missing lifetime implementation; do
         # not silently select a worse by-value overload by dropping them here.
-        return types.conversion_rank(source, destination.referent, null_pointer)
+        return value_conversion_rank(source, destination.referent, types, null_pointer)
     return None
+
+
+def value_conversion_rank(source, destination, types, null_pointer=False):
+    """[over.best.ics]/6: the rank of initializing a parameter or a temporary."""
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    return 2 if derived_to_base(source, destination) else types.conversion_rank(source, destination, null_pointer)
 
 
 def compare(source, first, second, types, null_pointer=False):
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
-    if first_ref and second_ref:
-        a, b = first.referent, second.referent
-        if unqualified(a) == unqualified(b):
-            return int(isinstance(a, ConstType)) - int(isinstance(b, ConstType))
-        from pcc.frontends.cpp.inheritance import is_proper_base
-        from pcc.frontends.cpp.classes import is_class_type
-        if is_class_type(source) and is_class_type(a) and is_class_type(b):
-            # [over.ics.rank]/4.4: the nearer base (or the exact class) is better.
-            if unqualified(a) is unqualified(source) or is_proper_base(unqualified(b), unqualified(a)):
-                return -1
-            if unqualified(b) is unqualified(source) or is_proper_base(unqualified(a), unqualified(b)):
-                return 1
+    a = first.referent if first_ref else first
+    b = second.referent if second_ref else second
+    if first_ref and second_ref and first.rvalue != second.rvalue and unqualified(a) == unqualified(b):
+        return -1 if first.rvalue else 1  # [over.ics.rank]/3.2.3: both bind to an rvalue here.
+    if first_ref and second_ref and unqualified(a) == unqualified(b):
+        return int(isinstance(a, ConstType)) - int(isinstance(b, ConstType))
+    from pcc.frontends.cpp.inheritance import is_proper_base
+    from pcc.frontends.cpp.classes import is_class_type
+    if is_class_type(source) and is_class_type(a) and is_class_type(b):
+        # [over.ics.rank]/4.4: the nearer base (or the exact class) is better.
+        if unqualified(a) is unqualified(b):
+            return 0
+        if unqualified(a) is unqualified(source) or is_proper_base(unqualified(b), unqualified(a)):
+            return -1
+        if unqualified(b) is unqualified(source) or is_proper_base(unqualified(a), unqualified(b)):
+            return 1
     # A reference and a by-value exact match do not gain a fictitious ordering.
-    return types.compare_conversions(source,
-        first.referent if first_ref else first,
-        second.referent if second_ref else second, null_pointer)
+    return types.compare_conversions(source, a, b, null_pointer)
 
 
 def bind(parser, expression, destination, coord, *, allow_class=False):
@@ -125,8 +150,8 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
         require_accessible_base(parser.scope, unqualified(expression.dtype), unqualified(destination.referent), coord)
         expression = base_subobject(parser, expression, unqualified(destination.referent), coord)
     if not directly_compatible(expression.dtype, destination, expression.lvalue):
-        if isinstance(destination.referent, ConstType) and parser.types.conversion_rank(
-                expression.dtype, destination.referent, expression.null_pointer) is not None:
+        if isinstance(destination.referent, ConstType) and value_conversion_rank(
+                expression.dtype, destination.referent, parser.types, expression.null_pointer) is not None:
             raise CppDiagnostic('cpp.unsupported.reference-temporaries',
                                 'reference binding that materializes a temporary requires lifetime support', coord)
         raise CppDiagnostic('cpp.invalid-reference-binding',
@@ -156,16 +181,76 @@ gates. This is argument conversion, not general class value conversion.
 def convert_call_arguments(parser, arguments, parameters, coord):
     from pcc.frontends.cpp.classes import is_class_type
     for index, argument in enumerate(arguments):
-        if is_class_type(argument.dtype):
+        if argument is not None and is_class_type(argument.dtype):
             target = parameters[index] if index < len(parameters) else None
-            if not isinstance(target, ReferenceType) or not is_class_type(target.referent):
+            if isinstance(target, ReferenceType) and is_class_type(target.referent):
+                continue
+            from pcc.frontends.cpp.class_values import same_class_value
+            if target is None or same_class_value(parser, argument, target) is None:
                 raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                     'class arguments require an explicit reference parameter', coord)
     return [convert_call_argument(parser, argument, dtype, coord)
-            for argument, dtype in zip(arguments, parameters)]
+            for argument, dtype in zip(arguments, parameters) if argument is not None]
 
 
-def declare_local(parser, name, dtype, *, for_init=False):
+def materialize_arguments(parser, arguments, parameters, coord):
+    """[dcl.init.ref]/5.2.2: a temporary object for each `const T &` argument
+    that cannot bind directly. Returns their declarations and the arguments.
+    An argument that the C function has no parameter for becomes None, and its
+    evaluation joins the declarations.
+
+    The objects live in the statement expression of the call, which must not
+    return anything that can refer to them. Initializing them first is one of
+    the orders that [expr.call]/5 permits for the arguments of a call.
+    """
+    from pcc.frontends.cpp.class_values import same_class_value
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.empty_values import accepts, empty_value, evaluation
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    from pcc.frontends.cpp.parser import Expression
+    declarations, result = [], []
+    for index, argument in enumerate(arguments):
+        target = parameters[index] if index < len(parameters) else None
+        if target is not None and accepts(parser, argument, target, coord):
+            evaluated = evaluation(argument, coord)
+            if evaluated is not None:
+                declarations.append(evaluated)
+            result.append(None)
+            continue
+        value = None
+        if (isinstance(target, ReferenceType) and isinstance(target.referent, ConstType)
+                and ordinary_class_result_context(parser) and not argument.assignment_result
+                and not directly_compatible(argument.dtype, target, argument.lvalue)
+                and not base_compatible(argument.dtype, target, argument.lvalue)):
+            referent = unqualified(target.referent)
+            if is_class_type(referent) or is_class_type(argument.dtype):
+                if derived_to_base(argument.dtype, referent):
+                    referent = unqualified(argument.dtype)  # bind() then names its base subobject.
+                if not argument.lvalue and empty_value(referent) and unqualified(argument.dtype) is referent:
+                    value = argument.node
+                elif not argument.lvalue:
+                    value = same_class_value(parser, argument, referent)
+            elif parser.types.conversion_rank(argument.dtype, referent, argument.null_pointer) is not None:
+                value = parser._convert(argument, referent, coord)
+        if value is None:
+            result.append(argument)
+            continue
+        name = parser._fresh_projection_name("__pcc_cpp_bound_")
+        declarations.append(parser._decl(name, referent, coord, value))
+        result.append(Expression(c_ast.ID(name, coord), referent, True))
+    return declarations, result
+
+
+def check_bound_temporaries(bound, dtype, coord):
+    """A call's result must not refer to the temporaries of materialize_arguments()."""
+    from pcc.frontends.cpp.class_values import may_refer_to_object
+    if any(isinstance(item, c_ast.Decl) for item in bound) and may_refer_to_object(dtype):
+        raise CppDiagnostic("cpp.unsupported.reference-temporaries",
+                            "a result that can refer to a temporary argument requires its full-expression lifetime",
+                            coord)
+
+
+def declare_local(parser, name, dtype):
     """Bind an automatic reference with '=' without owning the referent.
 
     The binding captures its address once. There is no temporary, object copy
@@ -173,14 +258,14 @@ def declare_local(parser, name, dtype, *, for_init=False):
     responsible for cleanup. Other initialization forms keep their old gate.
     """
     from pcc.frontends.cpp.sema import Symbol
-    from pcc.frontends.cpp.types import contains_function
+    from pcc.frontends.cpp.types import function_type
 
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
         raise CppDiagnostic('cpp.unsupported.references',
                             'local reference template replay requires binding patterns', name.coord)
-    if contains_function(dtype.referent):
+    if function_type(unqualified(dtype.referent)):
         raise CppDiagnostic('cpp.unsupported.function-pointers',
-                            'callback reference storage requires its own value rules', name.coord)
+                            'a reference to a function is not implemented', name.coord)
     # [basic.scope.pdecl]: the reference hides any outer spelling during its
     # initializer. In particular, do not silently bind a self-reference to it.
     symbol = parser.scope.declare(Symbol(
@@ -196,10 +281,7 @@ def declare_local(parser, name, dtype, *, for_init=False):
     expression = parser._expression()
     parser._require_value(expression, allow_class=True, object_address=True)
     initializer = bind(parser, expression, dtype, name.coord, allow_class=True)
-    if for_init and parser._peek().value == ',':
-        raise CppDiagnostic('cpp.unsupported.for-declaration-list',
-                            'multiple init-declarators are not implemented', parser._peek().coord)
-    parser._expect(';')
+    parser._end_init_declarator()
     symbol.initialization_complete = True
     symbol.jump_entry = 'initialized'
     return parser._decl(symbol.c_name, dtype, name.coord, initializer)

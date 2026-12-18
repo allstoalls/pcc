@@ -5,4 +5,6 @@
 #ifndef _PCC_CXX_LIMITS_H
 #define _PCC_CXX_LIMITS_H
 #include "climits"
+// POSIX adds the maximum of ssize_t to this header, not to <climits>.
+#define SSIZE_MAX __PTRDIFF_MAX__
 #endif

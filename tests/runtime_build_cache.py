@@ -146,6 +146,17 @@ def _write_pcc_runtime_cache_marker(
     )
 
 
+def _is_hidden_source(path: Path) -> bool:
+    """Whether ``path`` is in a dot or cache directory of the checkout.
+
+    The place of the checkout does not count: a linked worktree can itself be
+    in a dot directory such as .claude/worktrees."""
+    return any(
+        part.startswith(".") or part == "__pycache__"
+        for part in path.relative_to(_REPO_ROOT).parts
+    )
+
+
 @lru_cache(maxsize=1)
 def self_host_source_key() -> str:
     """Fingerprint inputs that can change the self-host compiler stages."""
@@ -207,7 +218,7 @@ def self_host_source_key() -> str:
     for path in (_REPO_ROOT / "pcc").rglob("*"):
         if not path.is_file():
             continue
-        if any(part.startswith(".") or part == "__pycache__" for part in path.parts):
+        if _is_hidden_source(path):
             continue
         if path.suffix not in {".c", ".h", ".py"} and path.name != "Makefile":
             continue
@@ -311,9 +322,7 @@ def _pcc_runtime_source_key(
             # Override location and snapshot permissions are not build inputs.
             # Preserve the original logical paths and ordering in the digest.
             path = root / source_path.relative_to(source_root)
-            if any(
-                part.startswith(".") or part == "__pycache__" for part in path.parts
-            ):
+            if _is_hidden_source(path):
                 continue
             if path.suffix not in {".c", ".h", ".py"} and path.name != "Makefile":
                 continue

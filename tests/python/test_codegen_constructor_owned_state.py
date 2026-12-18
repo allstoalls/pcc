@@ -33,9 +33,6 @@ CONSTRUCTOR_OWNED = {
     "_except_binding_names": set,
     "_finally_stack": list,
     "_native_module_attr_globals": dict,
-    "_native_re_compile_aliases": dict,
-    "_native_re_compile_local_aliases": dict,
-    "_native_re_static_flag_aliases": dict,
     "_owned_local_flag_allocas": dict,
     "_virtual_literal_dict_expr_bindings": set,
 }

@@ -37,12 +37,22 @@ def test_projection_preserves_source_and_places_result_before_this():
 
 
 @pytest.mark.parametrize('source',[
-    'struct H{int*p;H(int*);};',
+    'struct B{int n;};struct H:B{int*p;H(int*);};',
     'struct H{int*p;H(const H&);~H();};',
     'struct Inner{int n;Inner();};struct H{Inner value;H(const H&);};',
 ])
 def test_unknown_shapes_rejected(source):
     parser,dtype=parsed(source)
+    with pytest.raises(CppDiagnostic,match='class-value-abi'):
+        classify_result(parser,dtype,None)
+
+
+def test_a_class_with_constructors_and_trivial_copies_is_a_c_aggregate():
+    # Itanium ABI 3.1.1; Microsoft's ABI returns the same class through memory.
+    source='struct H{int*p;H(int*);};'
+    parser,dtype=parsed(source)
+    assert classify_result(parser,dtype,None)=='c-aggregate'
+    parser,dtype=parsed(source,'x86_64-pc-windows-msvc')
     with pytest.raises(CppDiagnostic,match='class-value-abi'):
         classify_result(parser,dtype,None)
 
@@ -81,7 +91,7 @@ def test_nonthrowing_result_callee_does_not_hide_throwing_argument():
 
 def test_implicit_member_constructor_still_has_its_own_gate():
     with pytest.raises(CppDiagnostic, match='constructor-subobjects'):
-        parsed('struct Inner{int n;};struct H{Inner value;H(const H&);};')
+        parsed('struct Inner{int n=1;};struct H{Inner value;H(const H&);};')
 
 
 def test_call_preserves_qualified_source_type_separately_from_physical_storage():

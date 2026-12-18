@@ -128,9 +128,6 @@ def test_static_prototype_and_definition_share_canonical_identity():
     ('namespace N{int f();static int f(){return 1;}}', 'cpp.conflicting-function-linkage'),
     ('static int main(){return 0;}', 'cpp.invalid-main-linkage'),
     ('static static int f(){return 0;}', 'cpp.invalid-storage-specifier'),
-    ('template<class T>static int f(T n){return 0;}', 'cpp.unsupported.function-storage'),
-    ('extern "C"{static int f(){return 1;}}', 'cpp.unsupported.c-linkage-internal'),
-    ('inline int f(){return 1;}', 'cpp.unsupported.inline-declarations'),
     ('namespace N{inline int f();}', 'cpp.unsupported.inline-declarations'),
     ('static inline int x=0;', 'cpp.unsupported.inline-declarations'),
 ))

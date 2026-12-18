@@ -6,7 +6,7 @@ this file pins the x86-TSO mapping the x86_64-linux emitter uses:
 - ``load atomic``  -> plain ``mov`` (every aligned x86 load is acquire)
 - ``store atomic`` -> ``mov``; seq_cst -> implicitly locked ``xchg``
 - ``atomicrmw``    -> ``lock xadd`` (add/sub via ``neg``), ``xchg``,
-                      and a ``lock cmpxchg`` retry loop for and/or
+                      and a ``lock cmpxchg`` retry loop for and/or/xor
 - ``cmpxchg``      -> ``lock cmpxchg`` + ``sete`` into the {T, i1} pair
 - ``fence``        -> ``mfence`` only for seq_cst
 
@@ -83,7 +83,7 @@ def test_atomicrmw_op_outside_the_set_fails_closed():
     builder = ir.IRBuilder(fn.append_basic_block("entry"))
     builder.atomic_rmw("nand", cell, ir.Constant(i64, 1), "seq_cst")
     builder.ret(ir.Constant(i32, 0))
-    # the shared parser already rejects ops outside add/sub/and/or/xchg
+    # the shared parser already rejects ops outside add/sub/and/or/xor/xchg
     with pytest.raises(BackendUnavailable, match="atomicrmw"):
         emit_self_asm(str(mod))
 
@@ -142,6 +142,7 @@ def test_narrow_atomic_family_uses_width_correct_tso_instructions(
           %sub = atomicrmw sub ptr %cell, i{width} 3 release
           %and = atomicrmw and ptr %cell, i{width} 54 seq_cst
           %or = atomicrmw or ptr %cell, i{width} 65 monotonic
+          %xor = atomicrmw xor ptr %cell, i{width} 17 acq_rel
           %exchange = atomicrmw xchg ptr %cell, i{width} -2 acquire
           %pair = cmpxchg ptr %cell, i{width} -2, i{width} -7 acq_rel acquire
           %old = extractvalue {{ i{width}, i1 }} %pair, 0
@@ -162,11 +163,12 @@ def test_narrow_atomic_family_uses_width_correct_tso_instructions(
         f"mov {accumulator}, {memory} [r11]",
         f"and {value_reg}, {accumulator}",
         f"or {value_reg}, {accumulator}",
+        f"xor {value_reg}, {accumulator}",
         f"lock cmpxchg {memory} [r11], {value_reg}",
         "sete r10b",
     ):
         assert "  " + instruction in asm, instruction
     assert asm.count("lock xadd") == 2
-    assert asm.count("lock cmpxchg") == 3
-    assert asm.count("jne .Lat_main_") == 2
+    assert asm.count("lock cmpxchg") == 4
+    assert asm.count("jne .Lat_main_") == 3
     assert "mfence" not in asm

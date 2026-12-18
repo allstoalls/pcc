@@ -211,10 +211,8 @@ UNIMPLEMENTED_ENUM_CASES = (
      "enum class E{A};E *get(){return nullptr;}"
      "template<class T>bool f(T x){return get()==nullptr;}"
      "int cpp_test_entry(){return int(f(1));}"),
-    ("integer-to-enum-explicit-cast", "enum E:int{A};int f(){return int(E(0));}"),
     ("direct-list-fixed-enum", "enum class E:int{A};int f(){E e{0};return int(e);}"),
     ("copy-list-same-enum", "enum E{A};int f(){E e={A};return e;}"),
-    ("unmodeled-signed-constant-policy", "enum E{A=-1>>1};"),
     ("cxx17-range-versus-storage-edge", "enum E{A=-2147483647-1};"),
     ("unscoped-tag-hiding", "enum E{E};"),
     ("enum-definition-object-declarator", "enum E{A} object;"),

@@ -46,6 +46,34 @@ def _is_class_type_for_numeric_builtin(ty) -> bool:
 
 
 class NumericBuiltinLoweringMixin:
+    def _exact_int_of_int_value(self, expr, value):
+        """``int(x)`` where ``x`` is typed int and emitted as ``value``.
+
+        An object of that type may be a bool or an instance of an int subclass
+        (``isinstance(x, int)`` narrows to int), so the runtime makes the exact
+        int, a NEW reference also when ``x`` is one already. A raw integer or
+        no value stays as it is.
+        """
+        if (value is None or not isinstance(value.type, ir.PointerType)
+                or value in self._cpy_values
+                or getattr(self, "_runtime_port_module", False)
+                or getattr(self, "_freestanding_module", False)):
+            return value
+        arg = expr.args[0]
+        owned = self._owned_release_needed(value, arg)
+        result = self.builder.call(
+            self.runtime["py_obj_as_int_object"],
+            [value, ir.Constant(_I32, 10)],
+            name=self._fresh("int.obj.exact"),
+        )
+        self._emit_post_call_err_check(
+            getattr(expr, "span", None), release_on_error=(value,) if owned else (),
+        )
+        self._note_owned_object_value(result)
+        if owned:
+            self._gc_release_if_owned(value, arg)
+        return result
+
     def emit_int_builtin_as_object(self, expr) -> Optional[ir.Value]:
         """Produce int's object projection before any lossy scalar conversion.
 
@@ -54,14 +82,17 @@ class NumericBuiltinLoweringMixin:
         0.  Callers that want the object projection ask for it here instead, so
         no re-box has to recover a value that was already destroyed.
 
-        String and dynamic conversions return NEW runtime references, recorded
-        in the ownership ledger. An already-integer argument keeps its own
-        projection and ownership; callers must not treat that borrow as new.
+        Every conversion returns a NEW runtime reference, recorded in the
+        ownership ledger.
         """
         if len(expr.args) not in (1, 2):
             return None
         arg = expr.args[0]
-        if len(expr.args) == 2 or isinstance(arg.ty, (DynType, BytesType, ByteArrayType, MemoryViewType)):
+        if (
+            len(expr.args) == 2
+            or isinstance(arg.ty, (DynType, BytesType, ByteArrayType, MemoryViewType))
+            or _is_class_type_for_numeric_builtin(arg.ty)
+        ):
             # Evaluate in Python order into updateable owners, then acquire
             # counted address leases before exposing raw runtime ABI copies.
             # Base.__index__ may allocate, relocate or clear Boolean pins.
@@ -130,8 +161,8 @@ class NumericBuiltinLoweringMixin:
             # OBJECT projection.  Without this the argument goes through
             # `_emit_expr` -> i64 and a bignum is truncated -- which is the hop
             # that still lost pcc1's own parse, where `IntLit.value` is re-wrapped
-            # as `int(expr.value)`.  No basic blocks are created here.
-            return self._maybe_emit_exact_int_object(arg)
+            # as `int(expr.value)`.
+            return self._exact_int_of_int_value(expr, self._maybe_emit_exact_int_object(arg))
         if isinstance(arg.ty, DynType):
             # ONE call, no basic blocks.  The runtime does the four-way dispatch
             # (`py_obj_as_int_object`), because building the dispatch here means
@@ -337,16 +368,23 @@ class NumericBuiltinLoweringMixin:
         - bool argument → ``zext`` to i64.
         - float argument → ``fptosi``.
         - str argument → ``py_int_from_cstr(utf8, base)`` then unbox.
-        - class instance → call ``__int__`` and unbox the result.
+        - class instance → ``py_obj_as_int_object_args``: ``__int__``, then
+          ``__index__``, then CPython's TypeError.
         Returns None for unsupported shapes so the caller errors.
         """
         arg = expr.args[0]
         arg_ty = arg.ty
-        if len(expr.args) == 2 or isinstance(arg_ty, (DynType, BytesType, ByteArrayType, MemoryViewType)):
+        if (
+            len(expr.args) == 2
+            or isinstance(arg_ty, (DynType, BytesType, ByteArrayType, MemoryViewType))
+            or _is_class_type_for_numeric_builtin(arg_ty)
+        ):
             boxed = self.emit_int_builtin_as_object(expr)
-            return marshal.marshal_from_object(
+            value = marshal.marshal_from_object(
                 self.builder, self.module, self.runtime, boxed, IntType(name="int"),
             )
+            self._gc_release(boxed)
+            return value
         base_val: ir.Value
         if len(expr.args) == 2:
             base_val = self._emit_expr_as_i64(expr.args[1])
@@ -358,7 +396,7 @@ class NumericBuiltinLoweringMixin:
         else:
             base_val = ir.Constant(_I32, 10)
         if isinstance(arg_ty, IntType):
-            return self._emit_expr(arg)
+            return self._exact_int_of_int_value(expr, self._emit_expr(arg))
         if isinstance(arg_ty, BoolType):
             v = self._emit_expr(arg)
             if self._ir_type_matches(v.type, _I1):
@@ -399,21 +437,6 @@ class NumericBuiltinLoweringMixin:
                 self.module,
                 self.runtime,
                 boxed,
-                IntType(name="int"),
-            )
-        if len(expr.args) == 1 and _is_class_type_for_numeric_builtin(arg_ty):
-            int_obj = self._emit_callable_attribute_call(
-                arg,
-                "__int__",
-                (),
-                (),
-                expr.span,
-            )
-            return marshal.marshal_from_object(
-                self.builder,
-                self.module,
-                self.runtime,
-                int_obj,
                 IntType(name="int"),
             )
         if isinstance(arg_ty, DynType):

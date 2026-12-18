@@ -133,10 +133,10 @@ class FunctionTemplateTests(unittest.TestCase):
         self.diagnostic("template<class T,class T> int f(T x){return 0;}",
                         "cpp.template-parameter-shadowing")
 
-    def test_remaining_partial_ordering_and_adl_are_explicit(self):
+    def test_crossed_templates_are_ambiguous_and_adl_is_explicit(self):
         self.diagnostic("template<class T> int f(T x,T y){return 11;} "
                         "template<class T> int f(T x,int y){return 22;} "
-                        "int run(){return f(1,2);}", "cpp.unsupported.template-ordering")
+                        "int run(){return f(1,2);}", "cpp.ambiguous-overload")
         self.diagnostic("template<class T> int f(T x){return adl_only(x);}",
                         "cpp.unsupported.dependent-lookup")
 

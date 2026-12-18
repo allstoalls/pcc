@@ -119,6 +119,17 @@ PCC_OWNED_COMPONENT_IMPORT_PREFIXES: tuple[str, ...] = (
     "pcc.stdlib._structseq",
 )
 
+# The Python parser. The owned ``_pcc_eval`` module parses the source text a
+# program gives eval and exec with it; these modules import nothing else of
+# the compiler.
+PCC_OWNED_PARSER_MODULES: tuple[str, ...] = (
+    "pcc.frontends.python.py_parse",
+    "pcc.frontends.python.py_lex",
+    "pcc.frontends.python.unicode_identifiers",
+    "pcc.frontends.python._unicode_identifier_data",
+    "pcc.frontends.python.string_escapes",
+)
+
 ANNOTATION_ONLY_IMPORT_MODULES = frozenset(
     {"llvmlite.binding", "llvmlite.ir"}
 )
@@ -139,7 +150,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "shlex",
         "math",
         "json",
-        "re",
         "gc",
         "weakref",
         "copy",
@@ -340,7 +350,6 @@ NATIVE_IMPORT_FROMS = {
             "nan",
         }
     ),
-    "re": frozenset({"match", "search", "fullmatch"}),
     "gc": frozenset(
         {
             "collect",

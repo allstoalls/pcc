@@ -1,12 +1,7 @@
-"""Strict no-libpython gates for the E1a engine wiring of native re.match/search.
+"""``re`` in native programs gives CPython's results without libpython.
 
-Before the wiring, the native ``re.match``/``re.search`` lowering routed ANY
-pattern through the toy Pike-style matcher, which treats ``|``, ``[...]``,
-``(...)`` etc. as literal characters — silently diverging from CPython
-(e.g. ``re.match("a|b", "b")`` was None). With the wiring, flags==0 patterns
-inside the engine subset run on the faithful engine; flags==0 patterns
-OUTSIDE the subset raise NotImplementedError instead of silently
-mismatching; flags!=0 keeps the legacy toy behavior (documented gap).
+The module is ``pcc/stdlib/re`` (CPython's parser and compiler) over the
+``_sre`` matcher in the runtime archive. The expected lists are CPython's.
 """
 
 from __future__ import annotations
@@ -60,24 +55,33 @@ def test_native_re_match_engine_subset_matches_cpython(tmp_path):
     assert out == ["True", "False", "True", "True", "True", "True", "True"]
 
 
-def test_native_re_match_unsupported_pattern_raises(tmp_path):
-    # Lookahead joined the engine subset; lookbehind is still outside it.
+def test_native_re_lookbehind_and_errors(tmp_path):
     out = _build_and_run(
         tmp_path,
         """
         import re
 
         def main():
-            try:
-                re.match("(?<=a)b", "ab")
-                print("no-raise")
-            except NotImplementedError:
-                print("raised")
+            print(re.search("(?<=a)b", "cb ab").span())
+            print(re.search("(?<!a)b", "ab cb").span())
+            for pattern in ("(?<=a*)b", "(", "a**", "[b-a]"):
+                try:
+                    re.compile(pattern)
+                    print("no-raise")
+                except re.error as error:
+                    print(type(error).__name__, error)
 
         main()
         """,
     )
-    assert out == ["raised"]
+    assert out == [
+        "(4, 5)",
+        "(4, 5)",
+        "PatternError look-behind requires fixed-width pattern",
+        "PatternError missing ), unterminated subpattern at position 0",
+        "PatternError multiple repeat at position 2",
+        "PatternError bad character range b-a at position 1",
+    ]
 
 
 def test_native_re_match_object_methods(tmp_path):
@@ -256,11 +260,7 @@ def test_native_re_findall_engine_semantics(tmp_path):
             for y in ys:
                 print("<" + y + ">")
             print(len(re.findall("(?=x)", "xax")))
-            try:
-                re.findall("(?<=a)b", "ab")
-                print("no-raise")
-            except NotImplementedError:
-                print("raised")
+            print(len(re.findall("(?<=a)b", "ab")))
 
         main()
         """,
@@ -279,7 +279,7 @@ def test_native_re_findall_engine_semantics(tmp_path):
         "<1>",
         "<22>",
         "2",
-        "raised",
+        "1",
     ]
 
 
@@ -314,7 +314,7 @@ def test_native_re_sub_split_engine_semantics(tmp_path):
             try:
                 re.sub("a", "\\\\1", "aa")
                 print("no-raise")
-            except NotImplementedError:
+            except re.error:
                 print("tmpl-raised")
 
         main()
@@ -416,19 +416,15 @@ def test_native_re_flags_engine_semantics(tmp_path):
             xs = re.findall("^.", "ab\\ncd", 8)
             for x in xs:
                 print("<" + x + ">")
-            try:
-                re.match("a", "a", 64)
-                print("no-raise")
-            except NotImplementedError:
-                print("flags-raised")
+            print(re.match("a b  # two", "ab", 64).span())
 
         main()
         """,
     )
     # CPython ground truth: True, False ([^a] folds before negation),
     # True (re.M ^ab$ mid-string), True (re.S), False (no S), "BB"
-    # (re.I compiled pattern group), M-mode findall ['a','c'], and re.X
-    # (64) is outside the engine mask -> honest raise.
+    # (re.I compiled pattern group), M-mode findall ['a','c'], and re.X (64)
+    # ignoring the blanks and the comment.
     assert out == [
         "True",
         "False",
@@ -438,7 +434,7 @@ def test_native_re_flags_engine_semantics(tmp_path):
         "BB",
         "<a>",
         "<c>",
-        "flags-raised",
+        "(0, 2)",
     ]
 
 

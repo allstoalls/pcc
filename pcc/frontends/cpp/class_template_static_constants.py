@@ -6,7 +6,8 @@ template parameter. Keep the parsed typed binding, not source substitution.
 The class has no additional instance storage. Qualified reads, constant
 proofs, references and addresses select the same canonical symbol. Layout
 merely declares it; only a potentially evaluated use instantiates storage.
-The C AST external_odr_data marker owns the readonly weak ELF definition.
+The C AST external_odr_data marker owns the readonly weak ELF definition. A
+target without weak data uses the value only and rejects the address.
 Other constexpr initializers/types, variable templates and general inline
 static members remain explicit capability boundaries.
 """
@@ -15,6 +16,7 @@ from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.static_data_members import constant_value, has_inline_definitions
 from pcc.frontends.cpp.templates import Pattern, TypeParameter
 from pcc.frontends.cpp.types import qualify_const, unqualified
 
@@ -77,10 +79,11 @@ def materialize(parser, symbol, coord):
     proof = converted_fact(parser._constant_fact(expression), symbol.dtype, parser.types, coord)
     if proof.status != KNOWN:
         raise CppDiagnostic("cpp.invalid-static-constant", "constexpr initializer is not a target constant", coord)
-    init = parser._enum_constant_projection(unqualified(symbol.dtype), proof.value, coord).node
-    declaration = parser._decl(symbol.c_name, symbol.dtype, coord, init)
-    declaration.definition_linkage = "external_odr_data"
-    parser.class_template_declarations.append(declaration)
+    if has_inline_definitions(parser):
+        init = parser._enum_constant_projection(unqualified(symbol.dtype), proof.value, coord).node
+        declaration = parser._decl(symbol.c_name, symbol.dtype, coord, init)
+        declaration.definition_linkage = "external_odr_data"
+        parser.class_template_declarations.append(declaration)
     symbol.constant_fact = proof
     symbol.initialization_complete = True
     symbol.defined = True
@@ -89,6 +92,8 @@ def materialize(parser, symbol, coord):
 def value_expression(parser, symbol, coord):
     from pcc.frontends.cpp.parser import Expression
     materialize(parser, symbol, coord)
+    if symbol.defined and not has_inline_definitions(parser):
+        return constant_value(parser, symbol, coord)
     return Expression(c_ast.ID(symbol.c_name, coord), symbol.dtype, True, symbol,
                       constant_fact=symbol.constant_fact, decltype_entity=symbol.dtype)
 

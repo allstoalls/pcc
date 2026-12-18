@@ -303,7 +303,7 @@ def _lambda_rejection_detail(expr: Expr, rejection: list) -> str:
     reason = "unknown"
     exception = "unknown"
     adapter_ir = "unknown"
-    if code in ("arity", "parameter-name", "free-variable"):
+    if code == "free-variable":
         stage = "preflight"
         reason = code
         exception = "none"

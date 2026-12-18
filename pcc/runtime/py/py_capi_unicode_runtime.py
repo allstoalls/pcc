@@ -709,10 +709,7 @@ def PyUnicode_AsUCS4Copy(unicode) -> c_ptr:
 
 
 def _raise_system_error(message) -> None:
-    # The compact native exception table intentionally represents
-    # PyExc_SystemError with the RuntimeError class/tag (see
-    # pcc_capi_exception_tag).  Tag 6 is AttributeError.
-    py_raise_owned(py_exc_new(7, message))  # PY_EXC_RUNTIMEERROR / SystemError bridge
+    py_raise_owned(py_exc_new(64, message))  # SystemError
 
 
 @c_abi_typed_export("PyUnicode_Decode", "ptr", ("ptr", "i64", "ptr", "ptr"))

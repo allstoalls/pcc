@@ -20,6 +20,7 @@ from pcc.frontends.python.py_ast import (
     For,
     If,
     IfExpr,
+    IntType,
     IntLit,
     Name,
     NoneLit,
@@ -31,6 +32,11 @@ from pcc.frontends.python.py_ast import (
     With,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.class_alias_lowering import (
+    join_local_class_facts,
+    local_class_facts,
+    restore_local_class_facts,
+)
 from pcc.frontends.python.types import type_eq
 from pcc.frontends.python.codegen.cpy_import_state import live_import_name_slot
 from pcc.frontends.python.codegen.generator_lowering import (
@@ -422,6 +428,7 @@ class ControlFlowLoweringMixin:
             getattr(self, "_class_attr_runtime_state", {})
         )
         scaffold_facts_before = dict(getattr(self, "_ir_builder_env_flags", {}))
+        class_facts_before = local_class_facts(self)
 
         fn = self.current_function
         then_bb = fn.append_basic_block(name=self._fresh("if.then"))
@@ -441,6 +448,7 @@ class ControlFlowLoweringMixin:
             getattr(self, "_class_attr_runtime_state", {})
         )
         scaffold_facts_then = dict(self._ir_builder_env_flags)
+        class_facts_then = local_class_facts(self)
         then_reaches_merge = not self._builder_block_is_terminated()
         if then_reaches_merge:
             self.builder.branch(merge_bb)
@@ -448,6 +456,7 @@ class ControlFlowLoweringMixin:
         self.builder.position_at_end(else_bb)
         self._class_attr_runtime_state = dict(class_attr_state_before)
         self._ir_builder_env_flags = dict(scaffold_facts_before)
+        restore_local_class_facts(self, class_facts_before)
         if stmt.else_body:
             self._emit_stmts(stmt.else_body)
         class_attr_state_else = dict(
@@ -481,8 +490,10 @@ class ControlFlowLoweringMixin:
                 for name, kind in scaffold_facts_then.items()
                 if scaffold_facts_else.get(name) == kind
             }
+            join_local_class_facts(self, class_facts_then, local_class_facts(self))
         elif then_reaches_merge:
             self._ir_builder_env_flags = scaffold_facts_then
+            restore_local_class_facts(self, class_facts_then)
         elif else_reaches_merge:
             self._ir_builder_env_flags = scaffold_facts_else
         else:
@@ -556,7 +567,9 @@ class ControlFlowLoweringMixin:
         )
         if not ((raw_freestanding_join and isinstance(then_val.type, ir.IntType))
                 or (raw_manual_join and isinstance(then_val.type, ir.PointerType))):
-            then_val = self._coerce(then_val, expr.then_e.ty, result_ty, expr.then_e)
+            then_val = self._note_scalar_box(
+                then_val, self._coerce(then_val, expr.then_e.ty, result_ty, expr.then_e),
+            )
         then_exit = self.builder._block
 
         self.builder.position_at_end(else_bb)
@@ -567,7 +580,9 @@ class ControlFlowLoweringMixin:
         )
         if not ((raw_freestanding_join and isinstance(else_val.type, ir.IntType))
                 or (raw_manual_join and isinstance(else_val.type, ir.PointerType))):
-            else_val = self._coerce(else_val, expr.else_e.ty, result_ty, expr.else_e)
+            else_val = self._note_scalar_box(
+                else_val, self._coerce(else_val, expr.else_e.ty, result_ty, expr.else_e),
+            )
         else_exit = self.builder._block
 
         phi_ty = self._storage_ir_type(result_ty)
@@ -628,29 +643,30 @@ class ControlFlowLoweringMixin:
                 else_exit = self.builder._block
             if not isinstance(then_val.type, ir.PointerType):
                 self.builder.position_at_end(then_exit)
-                then_val = marshal.marshal_to_object(
+                then_val = self._note_scalar_box(then_val, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     then_val,
                     expr.then_e.ty,
-                )
+                ))
                 then_exit = self.builder._block
             if not isinstance(else_val.type, ir.PointerType):
                 self.builder.position_at_end(else_exit)
-                else_val = marshal.marshal_to_object(
+                else_val = self._note_scalar_box(else_val, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     else_val,
                     expr.else_e.ty,
-                )
+                ))
                 else_exit = self.builder._block
 
         pcc_owned_result = (
             isinstance(phi_ty, ir.PointerType)
             and not cpy_result
-            and self._is_object(result_ty)
+            and (self._is_object(result_ty)
+                 or isinstance(result_ty, IntType) and self._if_expr_branches_are_owned(expr))
             and not self._expr_returns_unsafe_raw_pointer(expr)
         )
         if pcc_owned_result:
@@ -708,33 +724,15 @@ class ControlFlowLoweringMixin:
         self.builder.cbranch(cond_b, then_bb, else_bb)
 
         self.builder.position_at_end(then_bb)
-        then_val = self._emit_expr_as_pcc_object(expr.then_e)
-        if (
-            isinstance(expr.then_e, Name)
-            and self._exact_int_env_flags.get(
-                expr.then_e.ident,
-                False,
-            )
-        ):
-            then_val = self._gc_retain(
-                then_val,
-                name=self._fresh("ternary.obj.then.retain"),
-            )
+        then_val = self._own_if_expr_branch(
+            expr, expr.then_e, self._emit_expr_as_pcc_object(expr.then_e), "then",
+        )
         then_exit = self.builder._block
 
         self.builder.position_at_end(else_bb)
-        else_val = self._emit_expr_as_pcc_object(expr.else_e)
-        if (
-            isinstance(expr.else_e, Name)
-            and self._exact_int_env_flags.get(
-                expr.else_e.ident,
-                False,
-            )
-        ):
-            else_val = self._gc_retain(
-                else_val,
-                name=self._fresh("ternary.obj.else.retain"),
-            )
+        else_val = self._own_if_expr_branch(
+            expr, expr.else_e, self._emit_expr_as_pcc_object(expr.else_e), "else",
+        )
         else_exit = self.builder._block
 
         self.builder.position_at_end(then_exit)
@@ -746,7 +744,33 @@ class ControlFlowLoweringMixin:
         phi = self.builder.phi(_CSTR, name=self._fresh("ternary.obj"))
         phi.add_incoming(then_val, then_exit)
         phi.add_incoming(else_val, else_exit)
+        if self._if_expr_branches_are_owned(expr):
+            self._note_owned_object_value(phi)
         return phi
+
+    def _if_expr_branches_are_owned(self, expr: IfExpr) -> bool:
+        """Whether both branches of an object conditional hand over a reference."""
+        return not (
+            getattr(self, "_runtime_port_module", False)
+            or getattr(self, "_freestanding_module", False)
+            or self._expr_returns_unsafe_raw_pointer(expr)
+        )
+
+    def _own_if_expr_branch(self, expr: IfExpr, branch: Expr, value, which: str):
+        """``value`` of one branch as a reference the joined result may own."""
+        if self._if_expr_branches_are_owned(expr):
+            borrowed = not (
+                self._value_is_never_gc_object(value)
+                or self._value_is_owned_object(value)
+                or self._pcc_pointer_source_is_owned(branch)
+            )
+        else:
+            borrowed = isinstance(branch, Name) and self._exact_int_env_flags.get(
+                branch.ident, False,
+            )
+        if not borrowed:
+            return value
+        return self._gc_retain(value, name=self._fresh("ternary.obj." + which + ".retain"))
 
     def _emit_while(self, stmt: While) -> None:
         if stmt.else_body:

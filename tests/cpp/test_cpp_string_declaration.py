@@ -106,7 +106,6 @@ def test_string_storage_and_operations_stay_closed(tail):
     ("template<class T=T> struct Bad;", "cpp.invalid-template-default"),
     ("template<class T=int,class U> struct Bad;", "cpp.invalid-template-default-order"),
     ("template<int N=1> struct Bad;", "cpp.unsupported.template-default-arguments"),
-    ("template<class T=int> int f(){return 0;}", "cpp.unsupported.template-default-arguments"),
     ("template<class T> struct X; template<class T=int> struct X;", "cpp.unsupported.template-default-arguments"),
     ("template<class T> struct X; X<> *p;", "cpp.template-argument-count"),
     ("template<class T> struct X; X<int,int>*p;", "cpp.template-argument-count"),

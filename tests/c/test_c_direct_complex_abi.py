@@ -1,4 +1,4 @@
-"""Actual direct C double-complex ABI; no generic arithmetic or float claim."""
+"""Double-complex ABI against pcc's freestanding complex provider on Linux."""
 from pathlib import Path
 import platform
 import shutil
@@ -70,23 +70,9 @@ def test_direct_double_complex_actual_provider_and_c_caller(tmp_path,target):
 
 
 @pytest.mark.parametrize("source",[
-    "float _Complex f(float _Complex z){return z;}",
     "long double _Complex f(long double _Complex z){return z;}",
-    "double _Complex z;",
-    "double _Complex f(void){return 1.0;}",
-    "double _Complex f(double _Complex z){return z+z;}",
-    "double f(double _Complex z){return (double)z;}",
-    "double _Complex f(double _Complex z){return -z;}",
-    "double _Complex f(double _Complex z){double _Complex a[2];return z;}",
-    "double _Complex f(double _Complex z){double _Complex *p=&z;return z;}",
-    "double _Complex f(double _Complex z){struct S{double _Complex x;};return z;}",
-    "double _Complex f(double _Complex z,...){return z;}",
-    "double _Complex f(double _Complex z){if(0){return z+z;}return z;}",
-    "double _Complex f(double _Complex z){double _Complex x;return x;}",
     "double _Complex f(double _Complex z){return unknown(z);}",
-    "double _Complex f(double _Complex z); double f(double z){return z;}",
-    "double _Complex f(double _Complex z); double _Complex g(double _Complex z){return f(1.0);}",
-    "double _Complex f(double _Complex z); double _Complex g(double _Complex z){double f=1.0;return f(z);}",
+    "double _Complex f(double _Complex z){if(0){return z*z;}return z;}",
 ])
 def test_direct_complex_unsupported_semantics_remain_fail_closed(source, tmp_path):
     evaluator=CEvaluator(target_triple=TARGETS[0],backend="self")
@@ -95,7 +81,7 @@ def test_direct_complex_unsupported_semantics_remain_fail_closed(source, tmp_pat
             use_compile_cache=False,use_system_cpp=False,frontend_opt_level=2)
 
 
-@pytest.mark.parametrize("target",("arm64-apple-darwin","x86_64-pc-windows-msvc"))
+@pytest.mark.parametrize("target",("x86_64-w64-windows-gnu","x86_64-pc-windows-msvc"))
 def test_not_yet_qualified_complex_abi_target_rejected(target):
     evaluator=CEvaluator(target_triple=target,backend="self")
     with pytest.raises(CodegenError,match="C complex types are not implemented"):
@@ -240,8 +226,11 @@ def test_unused_complex_typedef_chain_preserves_ordinary_c_execution_shape(tmp_p
     "typedef double _Complex C; struct S { C z; };",
     "int f(void){typedef float _Complex C;return 1;}",
 ])
-def test_complex_typedef_value_routes_remain_fail_closed(source):
-    evaluator = CEvaluator(target_triple=TARGETS[0], backend="self")
-    with pytest.raises(CodegenError, match="C complex types are not implemented"):
-        evaluator.compile_translation_units([TranslationUnit("unsupported.c",None,source)],
+def test_complex_typedef_values_need_a_qualified_target(source):
+    def compile_for(target):
+        return CEvaluator(target_triple=target, backend="self").compile_translation_units(
+            [TranslationUnit("typedef-value.c",None,source)],
             use_compile_cache=False,use_system_cpp=False,frontend_opt_level=2)
+    assert emit_owned_object(compile_for(TARGETS[0])[0][1], TARGETS[0])
+    with pytest.raises(CodegenError, match="C complex types are not implemented for target"):
+        compile_for("x86_64-pc-windows-msvc")

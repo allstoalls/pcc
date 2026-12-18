@@ -12,7 +12,7 @@ import sys as _native_sys
 
 from pcc.unsafe import (
     fd_control, free, fstat_fields, load_i32, load_i64, malloc, ptr_is_null, stack_alloc,
-    store_i32, strlen, sync_file,
+    store_i32, strlen, sync_file, terminal_window_size,
 )
 from pcc.stdlib import _structseq
 
@@ -25,6 +25,7 @@ _setenv = extern("setenv", (c_str, c_str, c_int), c_int)
 _getcwd = extern("getcwd", (c_str, c_int64), c_rawptr)
 _access = extern("pcc_platform_access", (c_str, c_int64), c_int64)
 _getpid = extern("pcc_platform_getpid", (), c_int64)
+_isatty = extern("isatty", (c_int,), c_int)
 _fd_integer = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
 _new_text = extern("py_str_new", (c_rawptr, c_int64), c_obj)
@@ -197,6 +198,53 @@ def dup(fd, /):
     if result < 0:
         _os_error(-result)
     return result
+
+
+def isatty(fd, /):
+    """Return True if the fd is connected to a terminal."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.isatty(fd)
+    return _isatty(_native_c_int(fd)) != 0
+
+
+class terminal_size(tuple):
+    """A tuple of (columns, lines) for holding terminal window size"""
+    __slots__ = ()
+    __pcc_struct_sequence__ = True
+    n_fields = 2
+    n_sequence_fields = 2
+    n_unnamed_fields = 0
+
+    def __new__(cls, sequence, dict={}):
+        return _structseq.new(cls, sequence, dict, ("columns", "lines"), 2,
+                              "os.terminal_size")
+
+    @property
+    def columns(self):
+        return self[0]
+
+    @property
+    def lines(self):
+        return self[1]
+
+    def __repr__(self):
+        return "os.terminal_size(columns=" + repr(self[0]) + ", lines=" + repr(self[1]) + ")"
+
+    def __reduce__(self):
+        return type(self), (tuple(self), {})
+
+
+def get_terminal_size(fd=1, /):
+    """Return the size of the terminal window as (columns, lines)."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.get_terminal_size(fd)
+    number = _native_c_int(fd)
+    window = stack_alloc(8)  # struct winsize: rows, columns, two pixel sizes
+    status = terminal_window_size(number, window)
+    if status < 0:
+        _os_error(-status)
+    size = load_i32(window, 0)
+    return terminal_size(((size >> 16) & 0xFFFF, size & 0xFFFF))
 
 
 # The fstat_fields record: one signed i64 slot per field (byte offset / 8).
@@ -1521,3 +1569,7 @@ class _path:
 
 
 path = _path()
+
+if _native_sys.implementation.name == "pcc":
+    # As CPython's os does: a run-time import of "os.path" finds it here.
+    _native_sys.modules["os.path"] = path

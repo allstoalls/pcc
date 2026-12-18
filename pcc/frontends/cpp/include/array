@@ -1,0 +1,54 @@
+/* PCC-owned C++17 fixed-size array ([array]).
+ *
+ * `array` is an aggregate that holds its elements and nothing else.  A
+ * zero-length array, at(), reverse iterators, swap(), comparisons, get() and
+ * the tuple interface are not provided, so a use of them is diagnosed. The
+ * exception specifications are absent: the frontend has no noexcept operator
+ * that could observe them.
+ */
+#ifndef PCC_OWNED_CPP_ARRAY
+#define PCC_OWNED_CPP_ARRAY
+#include <cstddef>
+
+namespace std {
+
+template<class T, size_t N>
+struct array {
+  typedef T value_type;
+  typedef T *pointer;
+  typedef const T *const_pointer;
+  typedef T &reference;
+  typedef const T &const_reference;
+  typedef size_t size_type;
+  typedef ptrdiff_t difference_type;
+  typedef T *iterator;
+  typedef const T *const_iterator;
+
+  T __elements[N];
+
+  void fill(const T &__value) { for (size_t __i = 0; __i < N; ++__i) __elements[__i] = __value; }
+
+  T *begin() { return __elements; }
+  const T *begin() const { return __elements; }
+  T *end() { return __elements + N; }
+  const T *end() const { return __elements + N; }
+  const T *cbegin() const { return __elements; }
+  const T *cend() const { return __elements + N; }
+
+  constexpr size_t size() const { return N; }
+  constexpr size_t max_size() const { return N; }
+  constexpr bool empty() const { return N == 0; }
+
+  T &operator[](size_t __n) { return __elements[__n]; }
+  const T &operator[](size_t __n) const { return __elements[__n]; }
+  T &front() { return __elements[0]; }
+  const T &front() const { return __elements[0]; }
+  T &back() { return __elements[N - 1]; }
+  const T &back() const { return __elements[N - 1]; }
+  T *data() { return __elements; }
+  const T *data() const { return __elements; }
+};
+
+}
+
+#endif

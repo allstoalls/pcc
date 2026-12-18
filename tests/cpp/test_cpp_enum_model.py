@@ -387,7 +387,7 @@ def test_parser_explicit_unsigned_expression_wrap_is_not_implicit_successor_wrap
     ("enum E : void {};", "cpp.enum-underlying-type"),
     ("enum E { A = 1.5 };", "cpp.enum-initializer-type"),
     ("enum E { A = 1 / 0 };", "cpp.enum-constant-expression"),
-    ("enum E { A = -1 >> 1 };", "cpp.unsupported.enum-constant-expression"),
+    ("enum E { A = -1 << 1 };", "cpp.enum-constant-expression"),
     ("enum E { A, A };", "cpp.redeclaration"),
     ("enum E {}; enum E {};", "cpp.enum-redefinition"),
     ("enum E : int; enum class E {};", "cpp.enum-redeclaration"),

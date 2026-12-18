@@ -1,0 +1,48 @@
+"""str.encode and bytes.decode under CPython's names of the codecs pcc has.
+
+``UTF8``, ``utf_8``, ``U8``, ``iso-8859-1``, ``l1``, ``us-ascii`` and the
+other aliases name the same codec as in CPython; ``utf-8-sig`` writes and
+skips the signature; an unknown name raises LookupError. The program prints
+the same in CPython and compiled with pcc's self backend.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+_CODECS = r'''
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+for enc in ("utf-8", "UTF8", "utf_8", "latin-1", "iso-8859-1", "ascii", "us-ascii", "utf-8-sig", "utf-16-le", "nope", "U8", "l1", "latin1"):
+    t(lambda: ("﻿aé" if enc.startswith("utf-8-") else "ae").encode(enc))
+    t(lambda: b"\xef\xbb\xbfab".decode(enc))
+t(lambda: b"a\xff".decode("utf-8", "replace")); t(lambda: b"a\xff".decode("ascii", "replace")); t(lambda: b"a\xff".decode("latin-1", "replace"))
+'''
+
+
+def _outputs(tmp_path, name, program):
+    """CPython's and the self-backend program's standard output."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / (name + ".py")
+    binary = tmp_path / (name + ".out")
+    source.write_text(program, encoding="utf-8")
+    expected = subprocess.run(
+        [sys.executable, "-I", "-W", "ignore", str(source)],
+        capture_output=True, text=True, timeout=120, cwd=tmp_path,
+    )
+    assert expected.returncode == 0, expected.stderr[-2000:]
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on")
+    native = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=120, cwd=tmp_path,
+        env={**os.environ, "PATH": "/nonexistent"},
+    )
+    assert native.returncode == 0, (native.stdout[-2000:], native.stderr[-2000:])
+    return expected.stdout.splitlines(), native.stdout.splitlines()
+
+
+def test_codec_names_match_cpython(tmp_path):
+    expected, native = _outputs(tmp_path, "codecs", _CODECS)
+    assert native == expected

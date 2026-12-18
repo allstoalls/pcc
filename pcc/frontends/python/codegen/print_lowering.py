@@ -86,6 +86,7 @@ class PrintLoweringMixin:
                     self.runtime["py_tuple_set_item"],
                     [current_tup, idx, exact_obj],
                 )
+                self._gc_release_if_owned(exact_obj, arg)
                 return
         v = self._emit_expr(arg)
         if v in self._cpy_values:
@@ -108,14 +109,16 @@ class PrintLoweringMixin:
             if boxed_valueclass is not None:
                 v_obj = boxed_valueclass
             else:
-                v_obj = marshal.marshal_to_object(
+                v_obj = self._note_scalar_box(v, marshal.marshal_to_object(
                     self.builder, self.module, self.runtime, v, arg.ty
-                )
+                ))
         current_tup = self._load_print_many_tuple(tup, frame_slot)
         self.builder.call(
             self.runtime["py_tuple_set_item"],
             [current_tup, idx, v_obj],
         )
+        # The tuple holds its own reference now.
+        self._gc_release_if_owned(v_obj, arg)
 
     def _emit_print_call(self, call: Call) -> None:
         # print(*items) / print(a, *rest): a positional *splat. The per-arg
@@ -175,6 +178,7 @@ class PrintLoweringMixin:
             exact_obj = self._maybe_emit_exact_int_object(arg)
             if exact_obj is not None:
                 self.builder.call(self.runtime["py_print"], [exact_obj])
+                self._gc_release_if_owned(exact_obj, arg)
                 return
 
         value = self._emit_expr(arg)
@@ -197,13 +201,13 @@ class PrintLoweringMixin:
             return
 
         if isinstance(arg_ty, IntType):
-            if isinstance(value.type, ir.PointerType):
-                self.builder.call(self.runtime["py_print"], [value])
-                return
-            obj = marshal.marshal_to_object(
-                self.builder, self.module, self.runtime, value, arg_ty
-            )
+            obj = value
+            if not isinstance(value.type, ir.PointerType):
+                obj = self._note_scalar_box(value, marshal.marshal_to_object(
+                    self.builder, self.module, self.runtime, value, arg_ty
+                ))
             self.builder.call(self.runtime["py_print"], [obj])
+            self._gc_release_if_owned(obj, arg)
             return
         if isinstance(arg_ty, FloatType):
             self._emit_print_float_value(value)
@@ -243,6 +247,7 @@ class PrintLoweringMixin:
             name=self._fresh("print.float.box"),
         )
         self.builder.call(self.runtime["py_print"], [boxed])
+        self._gc_release(boxed)
 
     def _emit_print_many(self, call: Call) -> None:
         n = len(call.args)
@@ -329,11 +334,13 @@ class PrintLoweringMixin:
             end_obj: Optional[ir.Value] = None
             file_obj: Optional[ir.Value] = None
             flush_obj: Optional[ir.Value] = None
+            options = []
             for k, vexpr in self._print_kwargs_without_flush(call.kwargs):
                 v = self._emit_expr(vexpr)
-                boxed = marshal.marshal_to_object(
+                boxed = self._note_scalar_box(v, marshal.marshal_to_object(
                     self.builder, self.module, self.runtime, v, vexpr.ty
-                )
+                ))
+                options.append((boxed, vexpr))
                 if k == "sep":
                     sep_obj = boxed
                 elif k == "end":
@@ -351,6 +358,7 @@ class PrintLoweringMixin:
         self._emit_print_many_or_file_call(
             current_tup, sep_obj, end_obj, file_obj, flush_obj
         )
+        self._release_operands(self._owned_operands(options))
         if tup_frame_slot is None:
             self._emit_post_call_err_check(
                 getattr(call, "span", None),
@@ -459,11 +467,13 @@ class PrintLoweringMixin:
             end_obj: Optional[ir.Value] = None
             file_obj: Optional[ir.Value] = None
             flush_obj: Optional[ir.Value] = None
+            options = []
             for k, vexpr in self._print_kwargs_without_flush(call.kwargs):
                 v = self._emit_expr(vexpr)
-                boxed = marshal.marshal_to_object(
+                boxed = self._note_scalar_box(v, marshal.marshal_to_object(
                     self.builder, self.module, self.runtime, v, vexpr.ty
-                )
+                ))
+                options.append((boxed, vexpr))
                 if k == "sep":
                     sep_obj = boxed
                 elif k == "end":
@@ -480,6 +490,7 @@ class PrintLoweringMixin:
         self._emit_print_many_or_file_call(
             current_tup, sep_obj, end_obj, file_obj, flush_obj
         )
+        self._release_operands(self._owned_operands(options))
         self._emit_post_call_err_check(
             getattr(call, "span", None),
             rooted_release_on_error=((tup, tup_root),),

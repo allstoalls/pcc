@@ -18,17 +18,28 @@ from pcc.frontends.cpp.constants import not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import same_type
-from pcc.frontends.cpp.types import ConstType, PointerType, _mangle_type, unqualified
+from pcc.frontends.cpp.types import (
+    ConstType, PointerType, _mangle_type, encoded_operator, scalar_mangling_code, unqualified,
+)
 
 
-def mangle_member(owner, name, parameters, const=False, variadic=False):
-    substitutions = []
+def encoded_member_name(name, parameters=()):
+    operator = encoded_operator(name, len(parameters) + 1)
+    if operator is not None:
+        return operator
+    if name.startswith("operator "):
+        return "cv" + scalar_mangling_code(name[len("operator "):])
+    return str(len(name)) + name
+
+
+def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None):
+    substitutions = [] if substitutions is None else substitutions
     prefix = _mangle_type(unqualified(owner), substitutions)
     # Use the type owner's real namespace/template-prefix substitution order.
     # Only nested-name framing is removed; template-argument E remains intact.
     if prefix.startswith("N") and prefix.endswith("E"):
         prefix = prefix[1:-1]
-    encoded_name = {"operator=": "aS", "operator[]": "ix"}.get(name, str(len(name)) + name)
+    encoded_name = encoded_member_name(name, parameters)
     encoded = "_ZN" + ("K" if const else "") + prefix + encoded_name + "E"
     return encoded + ("".join(_mangle_type(unqualified(t), substitutions)
                               for t in parameters) + ("z" if variadic else "") or "v")
@@ -104,6 +115,7 @@ def select_member_overload(parser, group, object_expression, arguments, coord):
                            parameters=(object_pointer_type(method),) + method.parameters)
         candidate.neutral_object = getattr(method, "method_static", False)
         candidate.variadic = method.variadic
+        candidate.deleted = getattr(method, "deleted", False)
         candidate.member_origin = method
         candidate.default_arguments = (None,) + tuple(getattr(method, "default_arguments", (None,) * len(method.parameters)))
         candidates.overloads.append(candidate)
@@ -217,7 +229,11 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     name = parser._fresh_projection_name("__pcc_cpp_this_")
     temporary = parser._decl(name, this_type, coord,
                              parser._convert(object_expression, this_type, coord))
-    from pcc.frontends.cpp.references import convert_call_arguments
+    from pcc.frontends.cpp.references import (
+        check_bound_temporaries, convert_call_arguments, materialize_arguments,
+    )
+    bound, arguments = materialize_arguments(parser, arguments, selected.parameters, coord)
+    check_bound_temporaries(bound, selected.dtype, coord)
     converted = [c_ast.ID(name, coord)] + convert_call_arguments(parser, arguments, selected.parameters, coord)
     if selected.variadic:
         from pcc.frontends.cpp.varargs import convert_ellipsis_arguments
@@ -241,9 +257,9 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     # [expr.call]: postfix-expression (including object) precedes every
     # argument. Capture once before evaluating arguments; do not rely on C's
     # argument evaluation order, or repeat an effectful object expression.
-    node = c_ast.StmtExpr(c_ast.Compound([temporary, call], coord), coord)
+    node = c_ast.StmtExpr(c_ast.Compound([temporary, *bound, call], coord), coord)
     from pcc.frontends.cpp.references import call_result, ordinary_class_result_context
-    return call_result(node, selected.dtype, coord,
+    return call_result(node, selected.dtype, coord, selected=selected,
                        allow_class=ordinary_class_result_context(parser))
 
 
@@ -290,5 +306,5 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None):
     if discarded_base is not None:
         node = c_ast.ExprList([discarded_base, node], coord)
     from pcc.frontends.cpp.references import call_result, ordinary_class_result_context
-    return call_result(node, selected.dtype, coord,
+    return call_result(node, selected.dtype, coord, selected=selected,
                        allow_class=ordinary_class_result_context(parser))

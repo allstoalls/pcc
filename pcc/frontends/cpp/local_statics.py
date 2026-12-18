@@ -22,6 +22,9 @@ def declare(parser, *, for_init=False):
     # A constructor can be bound lazily while a calling function is active.
     # Its member owner, not the caller's current_function, owns this storage.
     owner = parser.member_function or parser.current_function
+    if getattr(owner, 'constexpr_function', False):
+        raise CppDiagnostic('cpp.invalid-constexpr-function',
+                            'a C++17 constexpr function cannot define a static variable', keyword.coord)
     if (owner is None or getattr(owner, 'definition_linkage', None) == 'external_odr'
             or parser.parsing_template or parser.template_function is not None
             or parser.instantiating_template or getattr(parser, 'class_template_method', None) is not None):

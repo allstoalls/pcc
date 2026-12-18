@@ -42,6 +42,8 @@ SINGLE_PROGRAMS = (
      "int cpp_test_entry(){int n=42;S s{n};return int(s.value);}"),
     ("floating-promotion", "struct S{S(double n):value(n){}double value;};"
      "int cpp_test_entry(){float n=42.0f;S s{n};return int(s.value);}"),
+    ("floating-constant-proof", "struct S{S(float n):value(n){}float value;};"
+     "int cpp_test_entry(){S s{42.0};return int(s.value);}"),
     ("nullptr-selects-pointer-not-bool", "struct S{S(int*p):value(42){}S(bool):value(1){}int value;};"
      "int cpp_test_entry(){S s{nullptr};return s.value;}"),
     ("array-argument-decay", "struct S{S(int*p):value(p[1]){}int value;};"
@@ -106,13 +108,11 @@ DEFERRED = (
     ("nested-braced-argument", "struct S{S(int);};int f(){S s{{42}};return 0;}",
      "cpp.unsupported.constructor-list-initialization"),
     ("same-type-copy-list-element", "struct S{S(int);S(const S&);};int f(){S a(42);S b{a};return 0;}",
-     "cpp.unsupported.class-initialization"),
+     "cpp.unsupported.constructor-list-initialization"),
     ("class-reference-candidate-set", "struct Values{};struct S{S(int);S(const Values&);};"
      "int f(){S s{42};return 0;}", "cpp.unsupported.constructor-list-initialization"),
     ("reference-temporary", "struct S{S(const int&);};int f(){S s{42};return 0;}",
      "cpp.unsupported.reference-temporaries"),
-    ("floating-constant-proof", "struct S{S(float);};int f(){S s{2.0};return 0;}",
-     "cpp.unsupported.narrowing-analysis"),
 )
 
 

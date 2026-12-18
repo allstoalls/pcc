@@ -11,9 +11,7 @@ using size_t = __SIZE_TYPE__;
 struct __pcc_stdio_position_unimplemented;
 using fpos_t = __pcc_stdio_position_unimplemented;
 struct __pcc_stdio_limits_unimplemented;
-#ifndef NULL
-#define NULL 0
-#endif
+#include "__pcc_null.h"
 #define EOF (-1)
 #define SEEK_SET 0
 #define SEEK_CUR 1

@@ -21,7 +21,7 @@ NEGATIVE={
  'private-inherited-enumerator':('template<int N>struct B{enum{K=N};};template<class T>class X:B<42>{};int main(){return X<int>::K;}','cpp.member-access'),
  'private-inherited-alias':('template<class T>struct B{using type=T;};template<class T>class X:B<int>{};using I=typename X<double>::type;','cpp.member-access'),
  'private-base-member':('template<int N>class B{enum{K=N};};template<class T>struct X:B<42>{};int main(){return X<int>::K;}','cpp.member-access'),
- 'dependent-base':('template<int N> struct B{int v;};template<int N>struct X:B<N>{};','cpp.unsupported.base-classes'),
+ 'dependent-base':('template<int N> struct B{int v;};template<int N>struct X:B<N>{};int f(){X<1> x;return 1;}','cpp.unsupported.base-classes'),
  'partial-nonempty-base':('template<int N>struct B{int v;};template<class T,class U>struct X{};template<class T>struct X<T,T>:B<1>{};','cpp.unsupported.base-classes'),
  'inherited-function-owner':('template<int N>struct B{static int f(){return N;}};template<class T>struct X:B<42>{};int main(){return X<int>::f();}','cpp.unsupported.class-templates'),
 }

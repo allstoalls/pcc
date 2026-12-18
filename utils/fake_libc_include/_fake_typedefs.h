@@ -27,7 +27,7 @@ typedef int __gid_t;
 typedef int _off64_t;
 typedef int _fpos_t;
 typedef __PTRDIFF_TYPE__ _ssize_t;
-typedef int wint_t;
+typedef __WINT_TYPE__ wint_t;
 typedef int wctype_t;
 typedef int _mbstate_t;
 typedef int _flock_t;

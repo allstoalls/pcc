@@ -77,8 +77,10 @@ from .precise_stackmap import (
     PreciseStackMapError,
     _scan_stack_map_payload,
     function_address_offsets,
+    function_id as stack_map_function_id,
     merge_stack_map_payloads,
     precise_stackmap_runtime_format,
+    rescope_stack_map_function,
     transcode_runtime_table,
 )
 
@@ -986,7 +988,7 @@ def _fold_relocation_rows_into(
 
 
 def _validate_weak_definition_object(obj):
-    """Bound weak ODR support to external code and physical metadata anchors.
+    """Bound weak ODR support to external code, constant data and physical metadata anchors.
 
     Runtime/DWARF metadata belongs to an emitted body, not its coalesced public
     name. Section targets and ordinary local anchors retain that distinction;
@@ -1001,11 +1003,15 @@ def _validate_weak_definition_object(obj):
         if not _symbol_is_weak_definition(symbol):
             continue
         section_index = _symbol_section_index(symbol)
-        if (not (_symbol_type(symbol) & spec.N_EXT)
-                or not 1 <= section_index <= len(sections)
-                or not (_section_flags(sections[section_index - 1]) & spec.S_ATTR_PURE_INSTRUCTIONS)
+        allowed = False
+        if 1 <= section_index <= len(sections):
+            section = sections[section_index - 1]
+            segname, sectname = _section_key(section)
+            allowed = spec.holds_weak_definitions(
+                segname, sectname, bool(_section_flags(section) & spec.S_ATTR_PURE_INSTRUCTIONS))
+        if (not allowed or not _symbol_type(symbol) & spec.N_EXT
                 or _symbol_is_weak_reference(symbol)):
-            raise LinkError("weak definition requires an external code symbol")
+            raise LinkError("weak definition requires an external code or constant data symbol")
         weak_indices.add(index)
     if not weak_indices:
         return symbols
@@ -1032,6 +1038,22 @@ def _validate_weak_definition_object(obj):
                         and (info & spec.RELOC_SYMBOLNUM_MASK) in weak_indices):
                     raise LinkError("weak definition metadata requires a physical local or section target")
     return symbols
+
+
+def _replaced_function_ids(index, symbols, external_definitions) -> set[int]:
+    """Stack-map ids of the weak functions whose name binds to another body.
+
+    Such a body stays in the output without its name. Its table entry would
+    claim the id of the prevailing body, which has an entry of its own.
+    """
+    replaced = set()
+    for symbol_index, symbol in enumerate(symbols):
+        if not _symbol_is_weak_definition(symbol):
+            continue
+        name = _symbol_name(symbol)
+        if external_definitions.owner(name) != SymbolDefinition(index, symbol_index, True):
+            replaced.add(stack_map_function_id(name))
+    return replaced
 
 
 def _inspect_link_input(
@@ -1505,10 +1527,17 @@ def link_relocatable_native(
                     for sym in symbols
                 ):
                     raise LinkError("stack-map section must not define symbols")
-                for (function_id, _fn_start, _fn_end), address_offset in zip(
-                    scanned, address_offsets,
-                ):
+                replaced = _replaced_function_ids(index, symbols, external_definitions)
+                if replaced:
+                    payload = bytearray(payload)
+                for span, address_offset in zip(scanned, address_offsets):
+                    function_id = span[0]
                     relocation = relocation_by_offset[address_offset]
+                    if function_id in replaced:
+                        # The local anchor is unique in the output.
+                        function_id = rescope_stack_map_function(
+                            payload, span, relocation.symbol,
+                        )
                     if (
                         relocation.type != spec.ARM64_RELOC_UNSIGNED
                         or relocation.pcrel
@@ -1531,6 +1560,8 @@ def link_relocatable_native(
                         relocation.symbol
                     )
                     referenced.add(relocation.symbol)
+                if replaced:
+                    payload = bytes(payload)
                 stack_map_payloads.append(payload)
                 if compact_budget is not None:
                     stack_map_snapshot_bytes += len(payload)

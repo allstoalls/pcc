@@ -1018,8 +1018,6 @@ class NameLoweringMixin:
                 return self._emit_typing_runtime_value(builtin_value, expr)
             if builtin_value == "tempfile.TemporaryDirectory":
                 return self._emit_owned_namespace_runtime_value("py_tempdir_type", (), expr)
-            if builtin_value in ("re.error", "re.PatternError"):
-                return self._emit_owned_namespace_runtime_value("py_re_error_type", (), expr)
             if builtin_value in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
                 provider = {"os.fdopen": "py_file_fdopen_function", "os.open": "py_os_open_function",
                             "os.close": "py_os_close_function", "os.mkdir": "py_os_mkdir_function",

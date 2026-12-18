@@ -223,6 +223,56 @@ class OwnershipLoweringMixin:
     def _value_is_never_gc_object(self, value: ir.Value) -> bool:
         return value in getattr(self, "_never_gc_object_values", ())
 
+    def _note_scalar_box(self, scalar: ir.Value, value: ir.Value) -> ir.Value:
+        """Record ``value``, made from ``scalar``, as an owner if it is a box.
+
+        Boxing a machine float or integer makes a new object, so whoever
+        boxed it holds its one reference.
+        """
+        if (
+            isinstance(value.type, ir.PointerType)
+            and not isinstance(scalar.type, ir.PointerType)
+            and value not in self._cpy_values
+            and not self._value_is_never_gc_object(value)
+        ):
+            self._note_owned_object_value(value)
+        return value
+
+    def _owned_operands(self, operands) -> tuple[ir.Value, ...]:
+        """The operands of one statement that it has to release.
+
+        ``operands`` holds ``(value, expression)`` pairs; a None expression
+        marks a runtime result, which is always a NEW reference.
+        """
+        return tuple([
+            value for value, expr in operands
+            if isinstance(value.type, ir.PointerType)
+            and value not in self._cpy_values
+            and not self._value_is_never_gc_object(value)
+            and (expr is None or self._owned_release_needed(value, expr))
+        ])
+
+    def _release_operands(self, values: tuple[ir.Value, ...]) -> None:
+        for value in values:
+            self._gc_release(value, self._release_context_label("operand"))
+
+    def _call_releasing_operands(self, runtime_name, args, operands, span, name=None):
+        """Call a runtime function that borrows ``args``, then release them.
+
+        ``operands`` are the ``(value, expression)`` pairs this statement
+        evaluated for the call. They are released whether the call returns or
+        raises; a pending exception leaves through the active error handler.
+        """
+        callee = self.runtime[runtime_name]
+        if name is None:
+            result = self.builder.call(callee, args)
+        else:
+            result = self.builder.call(callee, args, name=self._fresh(name))
+        owned = self._owned_operands(operands)
+        self._emit_post_call_err_check(span, release_on_error=owned)
+        self._release_operands(owned)
+        return result
+
     def _note_global_backed_value(self, value: ir.Value, source) -> None:
         """Record that ``value`` was loaded from module-level ``source``.
 
@@ -337,56 +387,6 @@ class OwnershipLoweringMixin:
         label = "owned.emitted" if self._value_is_owned_object(obj) else "owned"
         self._gc_release(obj, self._release_expr_label(label, source_expr))
 
-    def _native_re_call_returns_owned_object(self, expr) -> bool:
-        """True when *expr* is a call the native ``re`` lowering will emit.
-
-        Every ``py_re_*`` runtime helper returns a NEW reference (or the
-        immortal ``py_None``, for which a release is a no-op), but the
-        classifier below saw only a DynType Call and answered "not owned", so
-        no release was ever emitted: **every native re match leaked its whole
-        Match object** — instance, six method funcs, six captures tuples, six
-        name strings.  A 300k-iteration ``pat.match(...)`` loop leaked 1.76 GB,
-        and the self-backend IR parser runs one match per operand, which is
-        what drove an oversized stage2 emit worker past 24 GB.
-
-        The shape conditions here MUST mirror the native emitters'
-        applicability gates in ``native_text_modules``: if the emitter falls
-        through to a generic path, this must answer False.
-        """
-        if expr.kwargs:
-            return False
-        func = expr.func
-        nargs = len(expr.args)
-        if isinstance(func, Attr) and isinstance(func.obj, Name):
-            root = func.obj.ident
-            if self._native_builtin_module_for_name(root) == "re":
-                if func.name in ("match", "search", "fullmatch"):
-                    return 2 <= nargs <= 3
-                if func.name == "findall":
-                    return 2 <= nargs <= 3
-                if func.name == "sub":
-                    return 3 <= nargs <= 4
-                if func.name == "escape":
-                    return nargs == 1
-                # ``re.split`` and ``re.compile`` have emitter gates that
-                # depend on evaluated flag/pattern constants and can fall
-                # through to generic lowering; classifying them here could
-                # over-release a borrowed fallback result.  They are cold
-                # (module scope) next to the per-operand match calls.
-                return False
-            if (
-                func.name in ("match", "search", "findall")
-                and nargs == 1
-                and self._native_re_compile_alias_for_name(root) is not None
-            ):
-                return True
-            return False
-        if isinstance(func, Name):
-            kind = self._native_builtin_value_for_name(func.ident)
-            if kind in ("re.match", "re.search", "re.fullmatch"):
-                return 2 <= nargs <= 3
-        return False
-
     def _expr_returns_owned_object(self, expr: Expr) -> bool:
         if getattr(self, "_freestanding_module", False):
             # Every pointer in a freestanding module is raw: the module
@@ -440,8 +440,6 @@ class OwnershipLoweringMixin:
             if self._weakref_constructor_kind_for_expr(expr) is not None:
                 return True
             if self._weakref_call_expr_returns_owned_object(expr):
-                return True
-            if self._native_re_call_returns_owned_object(expr):
                 return True
             if isinstance(expr.func, Name) and expr.func.ident == "__await__":
                 return True
@@ -868,11 +866,6 @@ class OwnershipLoweringMixin:
             # py_obj_invert, each of which returns a new reference.
             return True
         if isinstance(expr, Call):
-            # The raw integer ABI does not turn Python regex results into
-            # borrowed pointers. Keep the same emitter-proven NEW-ref rule
-            # used below for ordinary modules (including immortal None).
-            if self._native_re_call_returns_owned_object(expr):
-                return True
             native_call = self._native_builtin_value_kind_for_expr(expr.func)
             if (
                 native_call == "os._pcc_sha256_file_hex"

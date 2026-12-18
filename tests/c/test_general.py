@@ -54,9 +54,11 @@ class TestParsing(unittest.TestCase):
         self.assertTrue(isinstance(ast, c_ast.FileAST))
 
     def test_no_real_content_after_cpp(self):
+        # Without -E the compiler precompiles a header next to its source.
         ast = parse_file(self._find_file('empty.h'), use_cpp=True,
-            cpp_path=CPPPATH)
+            cpp_path=CPPPATH, cpp_args='-E')
         self.assertTrue(isinstance(ast, c_ast.FileAST))
+        self.assertEqual(ast.ext, [])
 
 
 if __name__ == '__main__':

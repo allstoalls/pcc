@@ -142,6 +142,7 @@ py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
@@ -149,6 +150,12 @@ py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_complex_repr = extern("py_complex_repr", (c_ptr,), c_ptr)
 py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_mem_alloc = extern("py_mem_alloc", (c_int64,), c_ptr)
@@ -1092,7 +1099,10 @@ def _buffer_sequence_fill(slots, mutable: int) -> int:
             if py_err_occurred() != 0:
                 status = -1
             elif load_i32(overflow, 0) != 0 or byte < 0 or byte > 255:
-                status = _buffer_error(2, cstr("bytes must be in range(0, 256)"))
+                if mutable != 0:
+                    status = _buffer_error(2, cstr("byte must be in range(0, 256)"))
+                else:
+                    status = _buffer_error(2, cstr("bytes must be in range(0, 256)"))
             else:
                 store_i8(data, current, byte)
         if status == 0:
@@ -1176,6 +1186,82 @@ def _buffer_payload_fill(slots, mutable: int) -> int:
     return _buffer_new_raw(slots, data, count, mutable)
 
 
+def _type_error_pending() -> int:
+    """Whether the pending exception is a TypeError (PY_EXC_TYPEERROR)."""
+    current = py_current_exception()
+    if ptr_is_null(current) != 0:
+        return 0
+    return py_exc_matches(current, py_exc_builtin_class(3))
+
+
+def _buffer_dunder_bytes(slots) -> int:
+    """bytes(x) of an object whose ``__bytes__`` the ITEM slot holds."""
+    source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
+    leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
+    item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
+    result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
+    store_ptr(leaf, 0, py_tuple_new(0))
+    if _buffer_adopt(slots, _BUFFER_LEAF) != 0:
+        return -1
+    store_ptr(result, 0, py_obj_call(load_ptr(item, 0), load_ptr(leaf, 0), global_load_ptr("py_None")))
+    _buffer_drop(slots, _BUFFER_LEAF)
+    _buffer_drop(slots, _BUFFER_ITEM)
+    if ptr_is_null(load_ptr(result, 0)) != 0:
+        if py_err_occurred() != 0:
+            return -1
+        return _buffer_error(19, cstr("__bytes__ returned NULL without an exception"))
+    if _type_of(load_ptr(result, 0)) != PY_TYPE_BYTES:
+        py_raise_conversion_result_error(
+            load_ptr(source, 0), cstr(".__bytes__() must return a bytes, not "), load_ptr(result, 0))
+        return -1
+    return 0
+
+
+def _buffer_object_fill(slots, mutable: int) -> int:
+    """bytes(x) or bytearray(x) of an object that has no buffer, as CPython's
+    bytes_new_impl and bytearray___init___impl take it: ``__bytes__`` for
+    bytes, then ``__index__`` as a count, then the items of any iterable."""
+    source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
+    leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
+    item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
+    tag: int = _type_of(load_ptr(source, 0))
+    if tag == PY_TYPE_STR:
+        return _buffer_error(3, cstr("string argument without an encoding"))
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        if mutable == 0:
+            store_ptr(item, 0, py_obj_getattr(load_ptr(source, 0), cstr("__bytes__")))
+            if ptr_is_null(load_ptr(item, 0)) == 0:
+                return _buffer_dunder_bytes(slots)
+            py_clear_exception()
+        store_ptr(item, 0, py_obj_getattr(load_ptr(source, 0), cstr("__index__")))
+        if ptr_is_null(load_ptr(item, 0)) == 0:
+            _buffer_drop(slots, _BUFFER_ITEM)
+            return _buffer_count_fill(slots, mutable)
+        py_clear_exception()
+    store_ptr(item, 0, py_obj_iter(load_ptr(source, 0)))
+    if ptr_is_null(load_ptr(item, 0)) != 0:
+        if py_err_occurred() != 0 and _type_error_pending() == 0:
+            return -1
+        py_clear_exception()
+        if mutable != 0:
+            py_raise_type_named_error(cstr("cannot convert '"), load_ptr(source, 0), cstr("' object to bytearray"))
+        else:
+            py_raise_type_named_error(cstr("cannot convert '"), load_ptr(source, 0), cstr("' object to bytes"))
+        return -1
+    # The items go into a list, which the sequence path converts.
+    store_ptr(leaf, 0, py_list_new(0))
+    if _buffer_adopt(slots, _BUFFER_LEAF) != 0:
+        return -1
+    py_list_extend(load_ptr(leaf, 0), load_ptr(item, 0))
+    if py_err_occurred() != 0:
+        return -1
+    _buffer_drop(slots, _BUFFER_ITEM)
+    _buffer_drop(slots, _BUFFER_SOURCE)
+    if pcc_gc_root_move(source, leaf) != 0:
+        return _buffer_error(7, cstr("cannot transfer the item list"))
+    return _buffer_sequence_fill(slots, mutable)
+
+
 def _buffer_fill(slots, mode: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
@@ -1219,6 +1305,8 @@ def _buffer_fill(slots, mode: int) -> int:
         return _buffer_count_fill(slots, mode)
     if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
         return _buffer_sequence_fill(slots, mode)
+    if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
+        return _buffer_object_fill(slots, mode)
     return _buffer_payload_fill(slots, mode)
 
 
@@ -2478,6 +2566,20 @@ def py_bytes_from_obj(o):
     return _buffer_convert_owned(o, 0)
 
 
+def _bytearray_from_iterable(iterable):
+    """The bytearray of an iterable's items for bytearray.extend, or NULL
+    with CPython's "can't extend bytearray with int"."""
+    iterator = py_obj_iter(iterable)
+    if ptr_is_null(iterator) != 0:
+        if py_err_occurred() != 0 and _type_error_pending() == 0:
+            return null()
+        py_clear_exception()
+        return py_raise_type_named_error(cstr("can't extend bytearray with "), iterable, cstr(""))
+    result = py_bytearray_from_obj(iterator)
+    py_decref(iterator)
+    return result
+
+
 @c_abi_export("py_bytearray_extend")
 def py_bytearray_extend(o, iterable):
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
@@ -2494,13 +2596,18 @@ def py_bytearray_extend(o, iterable):
     tmp = null()
     if ptr_is_null(bd) != 0:
         tag: int = _type_of(iterable)
+        if tag == PY_TYPE_STR:
+            py_raise_owned(py_exc_new(3, cstr("expected iterable of integers; got: 'str'")))
+            return null()
         if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
             tmp = _bytes_from_int_sequence(iterable, 1)
-            if py_err_occurred() != 0:
-                return null()
-            if ptr_is_null(tmp) == 0:
-                bd = _bytes_data(tmp)
-                bn = py_bytes_len(tmp)
+        else:
+            tmp = _bytearray_from_iterable(iterable)
+        if py_err_occurred() != 0:
+            return null()
+        if ptr_is_null(tmp) == 0:
+            bd = _bytes_data(tmp)
+            bn = py_bytes_len(tmp)
         if ptr_is_null(bd) != 0:
             if ptr_is_null(tmp) == 0:
                 py_decref(tmp)
@@ -2734,6 +2841,42 @@ def _bytearray_shrink_locked(current, at: int, clear: int) -> int:
     return result
 
 
+def _bytearray_take_locked(current, taken, length: int, count: int) -> int:
+    if load_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET) != length:
+        return 1
+    data = _bytes_data(current)
+    rest: int = length - count
+    if count > 0:
+        memcpy(_bytes_data(taken), data, count)
+        if rest > 0:
+            memmove(data, ptr_add(data, count), rest)
+        store_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET, rest)
+        store_i8(data, rest, 0)
+    return 0
+
+
+@c_abi_export("py_bytearray_take")
+def py_bytearray_take(o, taken, length: int, count: int) -> int:
+    """Move the first ``count`` bytes of bytearray ``o`` into the fresh bytes
+    ``taken``. 1, and nothing moved, when ``o`` no longer has ``length``
+    bytes: the caller measured it before it made ``taken``."""
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(o)
+        moved: int = _bytearray_take_locked(o, taken, length, count)
+        pcc_container_unlock(o)
+        return moved
+    # As in _bytearray_shrink: publish the receiver before a wait that may park.
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    pcc_py_gc_minor_graph_lock()
+    result: int = _bytearray_take_locked(
+        pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), taken, length, count)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_frame_leave_local(slot)
+    return result
+
+
 @c_abi_export("py_bytearray_clear")
 def py_bytearray_clear(o) -> None:
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
@@ -2764,6 +2907,12 @@ def py_bytearray_pop(o, index):
 
 @c_abi_export("py_memoryview_new")
 def py_memoryview_new(o):
+    if not ptr_is_null(o):
+        tag: int = _type_of(o)
+        if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
+            py_raise_type_named_error(
+                cstr("memoryview: a bytes-like object is required, not '"), o, cstr("'"))
+            return null()
     return _buffer_convert_owned(o, 2)
 
 
@@ -3075,6 +3224,14 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
 
 @c_abi_export("py_text_decode")
 def py_text_decode(data, count: int, codec: int, mode: int):
+    if codec == 5:
+        # utf-8-sig: the signature is optional, and errors count from the
+        # byte after it.
+        codec = 0
+        if (count >= 3 and (load_i8(data, 0) & 255) == 239
+                and (load_i8(data, 1) & 255) == 187 and (load_i8(data, 2) & 255) == 191):
+            data = ptr_add(data, 3)
+            count = count - 3
     decoded = stack_alloc(24)
     if py_text_decode_buffer(data, count, codec, mode, 1, decoded) != 0:
         return null()
@@ -5032,6 +5189,56 @@ def py_obj_default_repr(o):
     return _default_object_repr(o, _type_of(o))
 
 
+def _joined_text(text, piece):
+    """``text`` + ``piece``, both str references it takes over; NULL ones
+    (an error is set) give NULL."""
+    out = null()
+    if not ptr_is_null(text) and not ptr_is_null(piece):
+        out = py_str_concat(text, piece)
+    py_decref(text)
+    py_decref(piece)
+    return out
+
+
+def _is_syntax_error(o) -> int:
+    cls = py_exc_builtin_class_if_made(49)  # PY_EXC_SYNTAXERROR
+    if ptr_is_null(cls):
+        return 0
+    return py_exc_matches(o, cls)
+
+
+def _syntax_error_str(o):
+    """SyntaxError.__str__: its msg, with the file's base name and the line
+    when it has them."""
+    msg = py_obj_getattr(o, cstr("msg"))
+    text = py_obj_str(msg)
+    py_decref(msg)
+    filename = py_obj_getattr(o, cstr("filename"))
+    lineno = py_obj_getattr(o, cstr("lineno"))
+    has_file: int = 0
+    has_line: int = 0
+    if not ptr_is_null(filename) and _type_of(filename) == PY_TYPE_STR:
+        has_file = 1
+    if not ptr_is_null(lineno) and _type_of(lineno) == PY_TYPE_INT:
+        has_line = 1
+    if has_file != 0:
+        data = py_str_utf8(filename)
+        count: int = py_str_byte_len(filename)
+        start: int = count
+        while start > 0 and load_i8(data, start - 1) != 47:  # '/'
+            start = start - 1
+        text = _joined_text(text, py_str_new(cstr(" ("), 2))
+        text = _joined_text(text, py_str_new(ptr_add(data, start), count - start))
+    if has_line != 0:
+        text = _joined_text(text, py_str_new(cstr(", line "), 7) if has_file != 0 else py_str_new(cstr(" (line "), 7))
+        text = _joined_text(text, py_obj_str(lineno))
+    if has_file != 0 or has_line != 0:
+        text = _joined_text(text, py_str_new(cstr(")"), 1))
+    py_decref(filename)
+    py_decref(lineno)
+    return text
+
+
 @c_abi_export("py_exc_base_str")
 def py_exc_base_str(o, key_error: int):
     """BaseException.__str__ (``key_error`` 0) or KeyError.__str__ (1).
@@ -5242,6 +5449,8 @@ def py_obj_str(o):
             if _type_of(import_msg) == PY_TYPE_STR:
                 return import_msg
             py_decref(import_msg)
+        if _is_syntax_error(o) != 0:
+            return _syntax_error_str(o)
         if (load_i32(o, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
             return py_os_error_format(o, 0)
         if (load_i32(o, 12) & PY_FLAG_EXC_ARGS_TUPLE) != 0:
@@ -5295,6 +5504,8 @@ def py_obj_str(o):
     exc_base = py_exc_builtin_class(0)  # PY_EXC_BASE
     if not ptr_is_null(exc_base):
         if py_isinstance(o, exc_base) != 0:
+            if _is_syntax_error(o) != 0:
+                return _syntax_error_str(o)
             # KeyError.__str__ shows one key as repr(key).
             return py_exc_base_str(o, py_isinstance(o, py_exc_builtin_class(4)))  # PY_EXC_KEYERROR
     # No user __str__: object.__str__ falls back to __repr__.

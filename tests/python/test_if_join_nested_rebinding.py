@@ -61,7 +61,7 @@ def _assignment_types(source: str, name: str) -> list[tuple[int, str]]:
         "    else:\n        for i in range(2):\n            try:\n"
         "                r = i\n            finally:\n                pass\n    return r\n",
         # with block inside the arm
-        "def f(t, k, cm):\n    a, r = t\n    if k == 0:\n        r = 0\n"
+        "def f(t, k, cm):\n    a, r = t\n    if k == 0:\n        r = 0.5\n"
         "    else:\n        with cm:\n            r = 1\n    return r\n",
     ],
     ids=["elif", "loop-try", "with"],
@@ -175,12 +175,14 @@ def test_same_layout_exits_need_only_linear_comparisons(monkeypatch):
     for size in (16, 64, 256):
         count = 0
         candidates = [A.ListType("list", A.DynType("dyn")) for _ in range(size)]
-        assert inference._typeconf_loop_join_kind(candidates) == inference._LOOP_JOIN_NONE
+        assert not inference._typeconf_needs_object_slot(candidates)
         assert count <= size
+        assert inference._typeconf_joined_read(candidates) is None
         candidates.append(A.TupleType("tuple", ()))
-        assert inference._typeconf_loop_join_kind(candidates) == inference._LOOP_JOIN_READ_DYN
+        assert not inference._typeconf_needs_object_slot(candidates)
+        assert isinstance(inference._typeconf_joined_read(candidates), A.DynType)
         candidates.append(A.FloatType("float"))
-        assert inference._typeconf_loop_join_kind(candidates) == inference._LOOP_JOIN_OBJECT_SLOT
+        assert inference._typeconf_needs_object_slot(candidates)
 
 
 def test_optional_rebinding_preserves_tuple_fields(tmp_path, python_program_compiler, pcc_runtime_archive):

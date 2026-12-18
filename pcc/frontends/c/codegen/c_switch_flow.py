@@ -6,6 +6,7 @@ from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_types import int32_t, int64_t
 
 
@@ -14,6 +15,8 @@ class CSwitchFlowMixin:
 
         cond_val, _ = self.codegen(node.cond)
         # Switch requires integer condition
+        if is_complex_ir_type(cond_val.type):
+            raise CodegenError("switch requires an integer condition")
         if isinstance(cond_val.type, ir.PointerType):
             cond_val = self.builder.ptrtoint(cond_val, int64_t)
         elif self._is_floating_ir_type(cond_val.type):
@@ -211,10 +214,10 @@ class CSwitchFlowMixin:
             try:
                 for idx, item in enumerate(labels):
                     self.builder.position_at_end(label_blocks[id(item)])
-                    for stmt in label_bodies.get(id(item), []):
+                    body = label_bodies.get(id(item), [])
+                    for index, stmt in enumerate(body):
                         if self.builder.block.is_terminated:
-                            if isinstance(stmt, c_ast.Label):
-                                self.codegen(stmt)
+                            self._codegen_after_jump(stmt, body[index + 1:])
                             continue
                         self.codegen(stmt)
                     if not self.builder.block.is_terminated:

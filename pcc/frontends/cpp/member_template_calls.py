@@ -67,8 +67,7 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
         raise binding_errors[0]
     selected = resolve_overload(survey, [a.dtype for a in actuals], parser.types, coord,
                                 [a.null_pointer for a in actuals],
-                                [a.lvalue or a.assignment_result for a in actuals],
-                                distinguish_template_ambiguity=True)
+                                [a.lvalue or a.assignment_result for a in actuals])
     return selected.member_origin
 
 

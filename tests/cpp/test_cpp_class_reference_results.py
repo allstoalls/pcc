@@ -105,10 +105,8 @@ INVALID = (
     ('nonconst-alias-of-const-result', 'struct S{};const S&f(S*p){return *p;}void g(S*p){S&r=f(p);}', 'cpp.invalid-reference-binding'),
 )
 DEFERRED = (
-    ('class-copy-from-result', 'struct S{int n;};S&f(S*p){return *p;}void g(S*p){S copy=f(p);}', 'cpp.unsupported.class-initialization'),
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
     ('class-value-return', 'struct S{};S f(){S s;return s;}', 'cpp.unsupported.class-value-abi'),
-    ('discarded-class-result-statement', 'struct S{};S&f(S*p){return *p;}void g(S*p){f(p);}', 'cpp.unsupported.class-values'),
     ('template-class-reference-result', 'struct S{};template<class T>struct Box{S&get();};', 'cpp.unsupported.references'),
     ('dependent-class-reference-result', 'struct S{};template<class T>struct Box{T*p;T&get(){return *p;}};'
      'S&f(Box<S>*p){return p->get();}', 'cpp.unsupported.references'),

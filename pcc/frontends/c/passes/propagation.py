@@ -12,7 +12,7 @@ At AST level, we focus on the patterns most impactful for codegen quality.
 from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, get_safe_int_value, has_type_sensitive_introspection, has_unstructured_control_flow, is_side_effect_free, make_int_constant
+from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, contains_node_type, get_safe_int_value, has_type_sensitive_introspection, has_unstructured_control_flow, is_side_effect_free, make_int_constant
 from pcc.frontends.c.passes.base import ASTPass, FunctionAnalysisPass
 from pcc.frontends.c.passes.context import PassContext
 
@@ -20,8 +20,9 @@ from pcc.frontends.c.passes.context import PassContext
 class _CopyPropagator(ASTTransformer):
     """Pass 37: Copy Propagation.
 
-    Tracks simple assignments: `type x = y;` or `x = y;` where y is a
-    simple ID, and replaces subsequent uses of x with y (when safe).
+    Replaces uses of x after `type x = y;` with y. Both objects must keep that
+    one value for the whole function body, so y is a parameter or an earlier
+    automatic local, and neither is written, redeclared or has its address taken.
     """
 
     def __init__(self, ctx: PassContext):
@@ -49,9 +50,17 @@ class _CopyPropagator(ASTTransformer):
         self._current_func_name = getattr(getattr(node, "decl", None), "name", None)
         self._visit_children(node)
         if isinstance(node.body, c_ast.Compound) and node.body.block_items:
-            self._propagate_copies(node.body)
+            self._propagate_copies(node.body, self._stable_parameters(node.decl))
         self._current_func_name = None
         return node
+
+    @staticmethod
+    def _stable_parameters(decl) -> set[str]:
+        arguments = getattr(decl.type, "args", None)
+        return {
+            parameter.name for parameter in (arguments.params if arguments else ())
+            if isinstance(parameter, c_ast.Decl) and "volatile" not in (parameter.quals or ())
+        }
 
     def _type_name(self, var_name: str) -> str:
         if not self._current_func_name:
@@ -115,40 +124,40 @@ class _CopyPropagator(ASTTransformer):
             "long double",
         }
 
-    def _propagate_copies(self, compound: c_ast.Compound):
-        """Within a compound, propagate simple copies forward."""
-        if not compound.block_items:
-            return
-
-        # Build copy map: var_name → source_name
-        # Only for: int x = y; (where y is a simple ID, x is never reassigned or &-taken)
-        copies: dict[str, str] = {}
-
-        # First pass: find eligible copies
-        assigned_more_than_once: set[str] = set()
+    def _propagate_copies(self, compound: c_ast.Compound, stable: set[str]):
+        """Propagate copies between objects that never change in this body."""
+        written: set[str] = set()
         addr_taken: set[str] = set()
-        seen_defs: set[str] = set()
-
+        declared: dict[str, int] = {}
         for item in compound.block_items:
-            self._collect_reassigned(item, assigned_more_than_once, seen_defs)
+            self._collect_writes(item, written, declared)
             self._collect_addr_taken(item, addr_taken)
 
+        def keeps_its_value(name):
+            return name not in written and name not in addr_taken
+
+        # var_name → source_name
+        copies: dict[str, str] = {}
+        stable = {name for name in stable if name not in declared}
         for item in compound.block_items:
-            # Pattern: int x = y;
-            if isinstance(item, c_ast.Decl) and item.name and isinstance(item.init, c_ast.ID):
+            if not isinstance(item, c_ast.Decl) or not item.name:
+                continue
+            if set(item.storage or ()) - {"auto", "register"} or "volatile" in (item.quals or ()):
+                continue
+            if declared[item.name] != 1:
+                continue
+            tgt = item.name
+            if isinstance(item.init, c_ast.ID) and item.init.name in stable:
                 src = item.init.name
-                tgt = item.name
                 tgt_type = self._type_name(tgt)
-                src_type = self._type_name(src)
                 if (
-                    tgt not in assigned_more_than_once
-                    and tgt not in addr_taken
-                    and src not in addr_taken
-                    and src not in assigned_more_than_once
-                    and tgt_type == src_type
+                    keeps_its_value(tgt)
+                    and keeps_its_value(src)
+                    and tgt_type == self._type_name(src)
                     and self._is_copy_propagatable_type(tgt_type)
                 ):
                     copies[tgt] = src
+            stable.add(tgt)
 
         if not copies:
             return
@@ -164,26 +173,17 @@ class _CopyPropagator(ASTTransformer):
             self.changed = True
 
     @staticmethod
-    def _collect_reassigned(node, assigned: set, seen_decls: set):
-        """Collect names assigned more than once (including init + later assign)."""
-        if node is None:
-            return
+    def _collect_writes(node, written: set, declared: dict):
+        """Collect written names, and count the declarations of each name."""
         if isinstance(node, c_ast.Decl) and node.name:
-            if node.init is not None:
-                seen_decls.add(node.name)
-        if isinstance(node, c_ast.Assignment):
-            for name in _CopyPropagator._assigned_object_names(node.lvalue):
-                if name in seen_decls:
-                    assigned.add(name)
-                seen_decls.add(name)
-        if isinstance(node, c_ast.UnaryOp) and node.op in ("++", "--", "p++", "p--"):
-            for name in _CopyPropagator._assigned_object_names(node.expr):
-                if name in seen_decls:
-                    assigned.add(name)
-                seen_decls.add(name)
+            declared[node.name] = declared.get(node.name, 0) + 1
+        elif isinstance(node, c_ast.Assignment):
+            written.update(_CopyPropagator._assigned_object_names(node.lvalue))
+        elif isinstance(node, c_ast.UnaryOp) and node.op in ("++", "--", "p++", "p--"):
+            written.update(_CopyPropagator._assigned_object_names(node.expr))
         for _, child in node.children():
             if isinstance(child, c_ast.Node):
-                _CopyPropagator._collect_reassigned(child, assigned, seen_decls)
+                _CopyPropagator._collect_writes(child, written, declared)
 
     @staticmethod
     def _assigned_object_names(node) -> set[str]:
@@ -442,6 +442,10 @@ class _LocalValueNumbering(ASTTransformer):
             if self._may_write_aliased_memory(item):
                 expr_to_var.clear()
                 continue
+            # A jump can enter at a label without running the items above it.
+            if contains_node_type(item, (c_ast.Label, c_ast.Case, c_ast.Default)):
+                expr_to_var.clear()
+                continue
             target_name, expr, assign_back = self._extract_assignment_like(item)
             if expr is not None:
                 key = self._expr_key(expr)
@@ -499,6 +503,11 @@ class _LocalValueNumbering(ASTTransformer):
     @staticmethod
     def _extract_assignment_like(item):
         if isinstance(item, c_ast.Decl) and item.name and item.init is not None:
+            if {"static", "_Thread_local", "__thread"} & set(item.storage or ()):
+                # Initialized once, before the function runs (C11 6.2.4p3): the
+                # object need not hold that value here, and its initializer
+                # must stay a constant expression.
+                return None, None, lambda new_expr: None
             return item.name, item.init, lambda new_expr: setattr(item, "init", new_expr)
         if (
             isinstance(item, c_ast.Assignment)

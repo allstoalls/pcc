@@ -66,6 +66,8 @@ class Layer1InitMixin:
         self._prefer_native_callable_values = True
         # The class body being emitted, while one is (class_body_scope.py).
         self._class_body_scope = None
+        # The ``__qualname__`` of the lambda whose body is being emitted.
+        self._lambda_enclosing_qualname = ""
         self._cpy_values = set()
         # `_cpy_values` is a domain tag only: it also contains borrowed
         # loads from CPython-backed locals and module globals.  Keep the
@@ -349,9 +351,6 @@ class Layer1InitMixin:
         self._native_module_aliases: dict[str, str] = {}
         self._native_module_constant_bindings: dict[str, dict] = {}
         self._native_module_object_aliases: dict[str, str] = {}
-        self._native_re_compile_aliases: dict = {}
-        self._native_re_compile_local_aliases: dict = {}
-        self._native_re_static_flag_aliases: dict[str, int] = {}
         self._native_extension_module_env: dict[str, ir.GlobalVariable] = {}
         self._native_builtin_module_aliases: dict[str, str] = {}
         self._native_builtin_value_aliases: dict[str, str] = {}

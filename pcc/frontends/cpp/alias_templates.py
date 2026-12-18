@@ -1,0 +1,102 @@
+"""Alias templates, N4659 [temp.alias], [dcl.typedef]/2.
+
+A template-id that names an alias template is equivalent to the type that its
+type-id gives for the arguments. The type-id is kept as tokens and parsed for
+each template-id, with the parameters declared as the argument types and
+constants. It has no name of its own in the type system or in a mangled name.
+
+Lookup in namespaces sees only the declarations that precede the template, as
+for the other retained definitions ([temp.nondep]/1). A type-id that no
+template-id uses is not checked. [temp.res]/8 requires no diagnostic for it.
+
+Only templates of a namespace are implemented. In the signature of a function
+template that keeps its tokens, a template-id can have dependent arguments. Its
+type-id then gives the dependent type that the same type written out gives, also
+in the mangled name. Other dependent template-ids keep their diagnostic.
+"""
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.sema import Symbol, declaration_serial
+
+
+class AliasTemplatePattern:
+    variadic = False
+
+    def __init__(self, name, parameters, scope, coord):
+        self.name, self.parameters, self.scope, self.coord = name, parameters, scope, coord
+        self.type_id, self.definition_serial = (), None
+
+
+def unsupported(coord, message):
+    raise CppDiagnostic("cpp.unsupported.alias-templates", message, coord)
+
+
+def parse_declaration(parser, parameters, parent, member_definition):
+    """`using name = type-id;` after its template-head."""
+    keyword = parser._expect("using")
+    if member_definition is not None or parent.kind != "namespace":
+        unsupported(keyword.coord, "alias templates of a class are not implemented")
+    if any(parameter.default_value is not None for parameter in parameters):
+        unsupported(keyword.coord, "default values of alias template parameters are not implemented")
+    name = parser._identifier()
+    if parser._peek().value in ("[", "__attribute__"):
+        unsupported(name.coord, "attributes of an alias template are not implemented")
+    parser._expect("=")
+    pattern = AliasTemplatePattern(name.value, tuple(parameters), parent, name.coord)
+    start, depth = parser.cursor.position, 0
+    while depth or parser._peek().value != ";":
+        token = parser.cursor.take()
+        if token.kind == "EOF":
+            parser._expect(";")
+        if token.value in ("{", "}"):
+            # [temp.alias]/3: the type-id shall not define a class or an enumeration.
+            raise CppDiagnostic("cpp.invalid-alias", "an alias template cannot define a type", token.coord)
+        depth += {"(": 1, "[": 1, ")": -1, "]": -1}.get(token.value, 0)
+    pattern.type_id = tuple(parser.cursor.tokens[start:parser.cursor.position])
+    if not pattern.type_id:
+        raise CppDiagnostic("cpp.invalid-alias", "an alias template requires a type-id", name.coord)
+    parser._expect(";")
+    pattern.definition_serial = declaration_serial()
+    parent.declare(Symbol(name.value, "alias-template", name.coord, dtype=pattern))
+
+
+def named_type(parser, template, coord):
+    """The type that the template-id at `<` names, as the symbol of a typedef-name."""
+    from pcc.frontends.cpp.class_templates import bind_arguments
+    pattern = template.dtype
+    if parser._peek().value != "<":
+        raise CppDiagnostic("cpp.invalid-template-name",
+                            "alias template '" + pattern.name + "' requires its template arguments", coord)
+    signature = getattr(parser, "function_template_type_patterns", False)
+    arguments = bind_arguments(parser, pattern, allow_function_patterns=signature)
+    return Symbol(pattern.name, "type", coord, dtype=_type_id(
+        parser, pattern, arguments, signature and any(_dependent(argument) for argument in arguments)))
+
+
+def _dependent(argument):
+    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, ValueParameter, dependent
+    return isinstance(argument, ValueParameter) or not isinstance(argument, VALUE_ARGUMENTS) and dependent(argument)
+
+
+def names_alias(parser, token):
+    symbol = parser.scope.lookup(token.value) if token.kind == "ID" else None
+    return symbol is not None and symbol.kind == "alias-template"
+
+
+def _type_id(parser, pattern, arguments, dependent):
+    from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    scope = parameter_scope(pattern.scope, pattern.parameters, arguments)
+    saved = enter(parser, pattern.type_id, scope, scope, pattern.definition_serial)
+    try:
+        parser.class_array_alias = True
+        parser.dependent_member_types = parser.function_template_type_patterns = dependent
+        dtype = parser._type(check_lowering=False)
+        declaration = parser._type_declarator().parse_abstract()
+        dtype = parser._alias_declarator_type(declaration, dtype)
+        if parser._peek().kind != "EOF":
+            unsupported(parser._peek().coord, "this type-id of an alias template is not implemented")
+        return dtype
+    except CppDiagnostic as error:
+        raise CppDiagnostic(error.code, error.message + " (while resolving alias template " + pattern.name + ")",
+                            error.coord)
+    finally:
+        leave(parser, saved)

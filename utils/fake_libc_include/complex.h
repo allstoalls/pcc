@@ -1,9 +1,10 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
-/* C11 7.3.1: spelling and unevaluated builtin type queries. The direct
- * Linux double-complex ABI subset owns these owned double-complex providers;
- * float/long-double complex values and arithmetic remain unsupported. */
+/* C11 7.3. Only functions with a provider on the target are declared:
+ * Linux has pcc's owned double-complex providers, and macOS links libSystem.
+ * The imaginary unit and CMPLX need imaginary constants or a builtin that
+ * pcc does not implement, so they are left undefined. */
 #ifndef __cplusplus
 #ifndef complex
 #define complex _Complex
@@ -18,5 +19,40 @@ double complex ctan(double complex value);
 double complex csinh(double complex value);
 double complex ccosh(double complex value);
 double complex ctanh(double complex value);
+#elif defined(__APPLE__)
+#define __PCC_COMPLEX_TO_REAL(name) \
+    double name(double complex value); \
+    float name##f(float complex value); \
+    long double name##l(long double complex value);
+#define __PCC_COMPLEX_TO_COMPLEX(name) \
+    double complex name(double complex value); \
+    float complex name##f(float complex value); \
+    long double complex name##l(long double complex value);
+__PCC_COMPLEX_TO_REAL(cabs)
+__PCC_COMPLEX_TO_REAL(carg)
+__PCC_COMPLEX_TO_REAL(cimag)
+__PCC_COMPLEX_TO_REAL(creal)
+__PCC_COMPLEX_TO_COMPLEX(cacos)
+__PCC_COMPLEX_TO_COMPLEX(casin)
+__PCC_COMPLEX_TO_COMPLEX(catan)
+__PCC_COMPLEX_TO_COMPLEX(ccos)
+__PCC_COMPLEX_TO_COMPLEX(csin)
+__PCC_COMPLEX_TO_COMPLEX(ctan)
+__PCC_COMPLEX_TO_COMPLEX(cacosh)
+__PCC_COMPLEX_TO_COMPLEX(casinh)
+__PCC_COMPLEX_TO_COMPLEX(catanh)
+__PCC_COMPLEX_TO_COMPLEX(ccosh)
+__PCC_COMPLEX_TO_COMPLEX(csinh)
+__PCC_COMPLEX_TO_COMPLEX(ctanh)
+__PCC_COMPLEX_TO_COMPLEX(cexp)
+__PCC_COMPLEX_TO_COMPLEX(clog)
+__PCC_COMPLEX_TO_COMPLEX(conj)
+__PCC_COMPLEX_TO_COMPLEX(cproj)
+__PCC_COMPLEX_TO_COMPLEX(csqrt)
+#undef __PCC_COMPLEX_TO_REAL
+#undef __PCC_COMPLEX_TO_COMPLEX
+double complex cpow(double complex base, double complex exponent);
+float complex cpowf(float complex base, float complex exponent);
+long double complex cpowl(long double complex base, long double complex exponent);
 #endif
 #endif

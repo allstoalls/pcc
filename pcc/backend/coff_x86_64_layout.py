@@ -233,6 +233,8 @@ def _coff_from_elf(elf, procedures) -> CoffObject:
 
 
 def _append_unwind(sections, symbols, procedures):
+    from .x86_64_symbol_names import object_symbol_name
+
     by_name = {sym.name: (index, sym) for index, sym in enumerate(symbols)}
     xdata = bytearray()
     pdata = bytearray()
@@ -242,7 +244,7 @@ def _append_unwind(sections, symbols, procedures):
                  "rsi": 6, "rdi": 7, "r8": 8, "r9": 9, "r10": 10, "r11": 11,
                  "r12": 12, "r13": 13, "r14": 14, "r15": 15}
     for name, actions, prolog_end, end in procedures:
-        begin_index, begin = by_name[name]
+        begin_index, begin = by_name[object_symbol_name(name)]
         if not prolog_end or not end:
             raise CoffError("incomplete unwind data for " + name)
         prolog_size = by_name[prolog_end][1].value - begin.value

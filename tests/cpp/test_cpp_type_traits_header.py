@@ -44,10 +44,8 @@ using D=typename S<long,long>::type;
      "cpp.redeclaration"),
     ("template<>struct Box<int>{};", "cpp.unsupported.class-templates"),
     ("template<>struct Box{};", "cpp.unsupported.class-templates"),
-    ("template<class T>struct Box{};template<>struct Box<int>{int value;};",
-     "cpp.unsupported.class-templates"),
     ("template<class T>struct Box{};template<>int f<int>(){return 42;}",
-     "cpp.unsupported.templates"),
+     "cpp.invalid-explicit-specialization"),
     ("template<class T,class U> struct S{};template<class T>struct S<T,int>{using type=long;};"
      "template<class U>struct S<int,U>{using type=char;};using A=typename S<int,int>::type;",
      "cpp.unsupported.class-templates"),

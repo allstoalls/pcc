@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+import types
 
 from . import _resolve_name
 from .machinery import ModuleSpec, SourceFileLoader, _decode_utf8_source
@@ -112,9 +113,31 @@ def find_spec(name, package=None):
 
 
 def module_from_spec(spec):
-    raise NotImplementedError(
-        "module_from_spec requires runtime module construction and execution"
-    )
+    """A new module for ``spec``, from its loader or else ``types.ModuleType``,
+    with the attributes the import system sets (importlib._bootstrap)."""
+    module = None
+    if hasattr(spec.loader, "create_module"):
+        module = spec.loader.create_module(spec)
+    elif hasattr(spec.loader, "exec_module"):
+        raise ImportError("loaders that define exec_module() must also define create_module()")
+    if module is None:
+        module = types.ModuleType(spec.name)
+    namespace = module.__dict__
+    if namespace.get("__name__") is None:
+        namespace["__name__"] = spec.name
+    if namespace.get("__loader__") is None:
+        namespace["__loader__"] = spec.loader
+    if namespace.get("__package__") is None:
+        namespace["__package__"] = spec.parent
+    namespace["__spec__"] = spec
+    if spec.submodule_search_locations is not None and namespace.get("__path__") is None:
+        namespace["__path__"] = spec.submodule_search_locations
+    if spec.has_location:
+        if namespace.get("__file__") is None:
+            namespace["__file__"] = spec.origin
+        if spec.cached is not None and namespace.get("__cached__") is None:
+            namespace["__cached__"] = spec.cached
+    return module
 
 
 class LazyLoader:

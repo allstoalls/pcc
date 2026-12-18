@@ -296,6 +296,19 @@ def _emit_owned_import_roots(
         host._cpy_operand_cleanup_block = saved_cpy
 
 
+def _emit_os_path_import_from(host, names, span) -> None:
+    """``from os.path import join``: read each name from ``os``'s ``path``."""
+    host._emit_compiled_module_ensure_initialized("os")
+    _emit_owned_import_roots(
+        host,
+        "py_module_attr_get",
+        (host._pooled_cstr_ptr("os", ".import.os"), host._attr_name_ptr("path")),
+        names=names,
+        span=span,
+        from_module="ntpath" if host._target_sys_platform_text() == "win32" else "posixpath",
+    )
+
+
 def _emit_abc_import(host, span, local_name=None, names=()):
     """Initialize abc through the regular registry without a Python provider.
 
@@ -486,7 +499,6 @@ class ImportLoweringMixin:
             "shlex",
             "math",
             "json",
-            "re",
             "codecs",
             "gc",
             "weakref",
@@ -1363,6 +1375,9 @@ class ImportLoweringMixin:
                     self, "py_sys_modules", (), local_name=as_name or attr_name,
                     span=stmt.span,
                 )
+            return
+        if import_module == "os.path" and "os" in getattr(self, "_sibling_module_inits", ()):
+            _emit_os_path_import_from(self, stmt_names, stmt.span)
             return
         if import_module == "builtins":
             # An import is an executing assignment, not a permanent compiler

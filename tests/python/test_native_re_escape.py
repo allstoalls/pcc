@@ -1,10 +1,8 @@
-"""Native ``re.escape(s)`` in no-libpython mode.
+"""``re.escape(s)`` in no-libpython mode.
 
-``re.escape`` previously fell back to libpython; it now lowers to
-``py_re_escape`` (C runtime + pcc-Python port), escaping the CPython 3.7+
-special-character set (``()[]{}?*+-|^$\\.&~#`` plus whitespace) and leaving
-alphanumerics / ``_`` / ``=`` alone.  Used by package code that builds regexes
-from literal text.
+It escapes the special characters of CPython 3.7 and later
+(``()[]{}?*+-|^$\\.&~#`` and whitespace) and leaves alphanumerics, ``_`` and
+``=`` alone. Package code builds regexes from literal text with it.
 """
 from __future__ import annotations
 

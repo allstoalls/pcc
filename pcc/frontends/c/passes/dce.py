@@ -25,6 +25,7 @@ class _DeadCodeEliminator(ASTTransformer):
         self.ctx = ctx
         self.changed = False
         self._current_func_name = None
+        self._observed_names: set[str] = set()
         self._compound_depth = 0
 
     def _mark(self, action, node):
@@ -131,6 +132,8 @@ class _DeadCodeEliminator(ASTTransformer):
             return node
 
         self._current_func_name = getattr(getattr(node, "decl", None), "name", None)
+        self._observed_names = set()
+        self._collect_observed_names(node, self._observed_names)
         self._visit_children(node)
 
         if not isinstance(node.body, c_ast.Compound) or not node.body.block_items:
@@ -145,6 +148,20 @@ class _DeadCodeEliminator(ASTTransformer):
 
         self._current_func_name = None
         return node
+
+    @staticmethod
+    def _collect_observed_names(node, names: set[str]):
+        """Collect objects whose stores matter after the function returns.
+
+        A static, thread-local or extern object outlives the call, and every
+        access to a volatile object is observable (C11 5.1.2.3p6).
+        """
+        if isinstance(node, c_ast.Decl) and node.name:
+            if set(node.storage or ()) - {"auto", "register"} or "volatile" in (node.quals or ()):
+                names.add(node.name)
+        for _, child in node.children():
+            if isinstance(child, c_ast.Node):
+                _DeadCodeEliminator._collect_observed_names(child, names)
 
     def _remove_dead_stores_within_block(self, items):
         if not items:
@@ -167,7 +184,7 @@ class _DeadCodeEliminator(ASTTransformer):
     def _can_remove_dead_store(self, item, live_names: set[str]) -> bool:
         if not isinstance(item, c_ast.Assignment) or item.op != "=":
             return False
-        if not isinstance(item.lvalue, c_ast.ID):
+        if not isinstance(item.lvalue, c_ast.ID) or item.lvalue.name in self._observed_names:
             return False
         var_info = self._local_var_info(item.lvalue.name)
         if var_info is None:

@@ -760,6 +760,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "socket_setsockopt": TYPE_INT,
     "socket_getsockopt": TYPE_INT,
     "fd_control": TYPE_INT,
+    "terminal_window_size": TYPE_INT,
     "file_flock": TYPE_INT,
     "file_lock_region": TYPE_INT,
     "eventfd_create": TYPE_INT,
@@ -3069,27 +3070,96 @@ def _typeconf_storage_class(ty: Type) -> str:
     return "object"
 
 
-# Indexed iteration can only survive a join if every reaching sequence
-# uses the same representation. A shared object slot alone cannot prove it.
+# One object slot holds any object, so the slot alone does not say what a read
+# after the join finds in it. Methods, operators, subscripts, iteration and
+# ``isinstance`` of a static type use that type's layout without a check: a
+# ``str`` method called on the ``bytes`` of the other arm read past the object.
+# The bits name the kinds of object that can reach a join.
 _JOIN_LIST = 1
 _JOIN_TUPLE = 2
-_JOIN_OTHER_ITERABLE = 4
+_JOIN_DYN = 4
+_JOIN_DICT = 8
+_JOIN_SET = 16
+_JOIN_FROZENSET = 32
+_JOIN_STR = 64
+_JOIN_BYTES = 128
+_JOIN_BYTEARRAY = 256
+_JOIN_COMPLEX = 512
+_JOIN_NONE = 1024
+_JOIN_CLASS = 2048
 
 
-def _typeconf_iteration_layout(ty: Type) -> int:
+def _typeconf_object_kind(ty: Type) -> int:
+    """The kind bit of an object type, or 0 for one no join widens."""
     if isinstance(ty, ListType):
         return _JOIN_LIST
     if isinstance(ty, TupleType):
         return _JOIN_TUPLE
-    if isinstance(ty, DynType) and ty.name == "dyn":
-        return _JOIN_OTHER_ITERABLE
-    if isinstance(ty, (DictType, SetType, StrType, BytesType)):
-        return _JOIN_OTHER_ITERABLE
+    if isinstance(ty, DynType):
+        return _JOIN_DYN if ty.name == "dyn" else 0
+    if isinstance(ty, DictType):
+        return _JOIN_DICT
+    if isinstance(ty, SetType):
+        return _JOIN_FROZENSET if ty.name == "frozenset" else _JOIN_SET
+    if isinstance(ty, StrType):
+        return _JOIN_STR
+    if isinstance(ty, BytesType):
+        return _JOIN_BYTES
+    if isinstance(ty, ByteArrayType):
+        return _JOIN_BYTEARRAY
+    if isinstance(ty, ComplexType):
+        return _JOIN_COMPLEX
+    if isinstance(ty, NoneType):
+        return _JOIN_NONE
+    if isinstance(ty, ClassType) and not isinstance(ty, ValueClassType) and not ty.valueclass:
+        return _JOIN_CLASS
     return 0
 
 
-def _typeconf_mixed_iteration(layouts: int) -> bool:
-    return layouts not in (0, _JOIN_LIST, _JOIN_TUPLE, _JOIN_OTHER_ITERABLE)
+def _typeconf_common_class(a: ClassType, b: ClassType) -> Optional[Type]:
+    """The nearest class both derive from, or None when only ``object`` is."""
+    reachable = {}
+    for cls in _class_mro_list(b):
+        reachable[(_class_type_module(cls), _class_type_name(cls))] = True
+    for cls in _class_mro_list(a):
+        if _class_type_name(cls) == "object":
+            continue
+        if (_class_type_module(cls), _class_type_name(cls)) in reachable:
+            return cls
+    return None
+
+
+def _typeconf_joined_read(candidates: list) -> Optional[Type]:
+    """The type a read after the join may use when all candidates share the
+    object slot and their own types differ; None keeps the type in scope.
+
+    ``None`` beside one class keeps the class: ``x = None`` followed by a
+    conditional ``x = C()`` is read after the program has checked it, and
+    field reads of a class type check their receiver.
+    """
+    kinds: int = 0
+    joined: Optional[Type] = None
+    for candidate in candidates:
+        kind = _typeconf_object_kind(candidate)
+        if kind == 0:
+            continue
+        kinds |= kind
+        if kind == _JOIN_NONE:
+            continue
+        if joined is None or joined is candidate:
+            joined = candidate
+        elif kind == _JOIN_CLASS and isinstance(joined, ClassType):
+            joined = _typeconf_common_class(joined, candidate)
+            if joined is None:
+                return TYPE_DYN
+        elif kind == _JOIN_TUPLE and not type_eq(joined, candidate):
+            # The items of a fixed tuple are read through their own types.
+            return TYPE_DYN
+    if kinds == _JOIN_CLASS or kinds == (_JOIN_CLASS | _JOIN_NONE):
+        return joined
+    if (kinds & (kinds - 1)) != 0:
+        return TYPE_DYN
+    return None
 
 
 def _typeconf_join_type(a: Optional[Type], b: Optional[Type]) -> Optional[Type]:
@@ -3116,58 +3186,6 @@ def _typeconf_join_type(a: Optional[Type], b: Optional[Type]) -> Optional[Type]:
     return TYPE_DYN
 
 
-def _typeconf_collect_arm_assignments(body: tuple, out: dict, annotated: dict) -> None:
-    """Record ``name -> last-assigned type`` for simple locals in one arm.
-
-    Only top-level ``Assign``/``AugAssign`` statements whose target is a plain
-    ``Name`` are considered; the shared slot confusion this guards against only
-    arises for a simple rebindable local. Assignments nested inside further
-    control flow within the arm are intentionally skipped: this pass runs at
-    every ``If`` node, so an inner ``If`` widens its own join before the outer
-    one observes the (already-widened) binding through the scope.
-
-    ``annotated`` collects names carrying an explicit annotation on this arm.
-    An annotated local has a fixed declared type that the store path honours,
-    so it must never be silently force-widened -- an incompatible annotated
-    reassignment is a real type error, not a slot-ABI join to paper over.
-    """
-    for s in body:
-        if isinstance(s, Assign):
-            has_ann = _annotation_or_none(s) is not None
-            for tgt in s.targets:
-                if isinstance(tgt, Name):
-                    ident = _name_ident(tgt)
-                    if ident is not None:
-                        out[ident] = tgt.ty
-                        if has_ann:
-                            annotated[ident] = True
-        elif isinstance(s, AugAssign):
-            tgt = s.target
-            if isinstance(tgt, Name):
-                ident = _name_ident(tgt)
-                if ident is not None:
-                    out[ident] = tgt.ty
-        elif isinstance(s, FuncDef):
-            # A nested def rebinds its name to a function object (an object
-            # slot); the hoist pass emits that store through a dyn binding.
-            out[s.name] = _make_func_type((), TYPE_DYN)
-
-
-def _typeconf_collect_try_candidates(body: tuple, out: dict, annotated: dict) -> None:
-    """Record every type a simple local takes at the top level of ``body``.
-
-    A try body can stop after any statement, so each binding (not only the
-    last) can reach a handler.
-    """
-    for s in body:
-        last: dict = {}
-        _typeconf_collect_arm_assignments((s,), last, annotated)
-        for name in last:
-            if name not in out:
-                out[name] = []
-            out[name].append(last[name])
-
-
 def _typeconf_block_falls_through(block: tuple) -> bool:
     """Conservatively, whether control can leave ``block`` at its end."""
     if not block:
@@ -3175,77 +3193,87 @@ def _typeconf_block_falls_through(block: tuple) -> bool:
     return not isinstance(block[-1], (Return, Raise, Continue, Break))
 
 
-def _typeconf_widen_try_join(
-    scope: _Scope,
-    pre_types: dict,
-    body: tuple,
-    handlers: tuple,
-    else_body: tuple,
-    finally_body: tuple,
-) -> tuple:
-    """Force-widen locals whose ``try`` exits disagree on slot ABI.
-
-    Normal completion carries the last body/``else`` binding. A handler that
-    falls through carries its own last binding, or else the pre-``try`` type or
-    any partial-body binding. A ``finally`` binding replaces every exit.
-    Conflicting locals become ``DynType`` in the shared scope and their
-    top-level assignment targets in every block are retargeted to ``DynType``.
-    """
-    annotated: dict = {}
-    normal: dict = {}
-    _typeconf_collect_arm_assignments(body, normal, annotated)
-    _typeconf_collect_arm_assignments(else_body, normal, annotated)
-    partial: dict = {}
-    _typeconf_collect_try_candidates(body, partial, annotated)
-    handler_exits: list = []
-    for handler in handlers:
-        if _typeconf_block_falls_through(handler.body):
-            last: dict = {}
-            _typeconf_collect_arm_assignments(handler.body, last, annotated)
-            handler_exits.append(last)
-    finally_last: dict = {}
-    _typeconf_collect_arm_assignments(finally_body, finally_last, annotated)
-    names = {}
-    for table in [normal, finally_last] + handler_exits:
-        for name in table:
-            names[name] = True
-    if handler_exits:
-        for name in partial:
-            names[name] = True
-    widen: dict = {}
+def _typeconf_binding_types(scope: _Scope, names: dict) -> dict:
+    """The type each name has now, for those that have one."""
+    types: dict = {}
     for name in names:
-        if annotated.get(name) or name in finally_last:
+        ty = scope.lookup(name)
+        if ty is not None:
+            types[name] = ty
+    return types
+
+
+def _typeconf_store_types(body: tuple, names: dict, out: dict) -> None:
+    """Add to ``out`` every type the stores of ``body`` give each name.
+
+    A ``try`` body can stop after any of its statements, so each of those
+    values can reach a handler, not only the last.
+    """
+    for s in body:
+        if isinstance(s, Assign):
+            for target in s.targets:
+                _typeconf_target_types(target, names, out)
+        elif isinstance(s, AugAssign):
+            _typeconf_target_types(s.target, names, out)
+        elif isinstance(s, FuncDef):
+            if s.name in names:
+                out.setdefault(s.name, []).append(_make_func_type((), TYPE_DYN))
+        elif isinstance(s, For):
+            _typeconf_target_types(s.target, names, out)
+            _typeconf_store_types(s.body, names, out)
+            _typeconf_store_types(s.else_body, names, out)
+        elif isinstance(s, If) or isinstance(s, While):
+            _typeconf_store_types(s.body, names, out)
+            _typeconf_store_types(s.else_body, names, out)
+        elif isinstance(s, With):
+            for _manager, target in s.items:
+                if target is not None:
+                    _typeconf_target_types(target, names, out)
+            _typeconf_store_types(s.body, names, out)
+        elif isinstance(s, Try):
+            _typeconf_store_types(s.body, names, out)
+            for handler in s.handlers:
+                _typeconf_store_types(handler.body, names, out)
+            _typeconf_store_types(s.else_body, names, out)
+            _typeconf_store_types(s.finally_body, names, out)
+
+
+def _typeconf_target_types(target, names: dict, out: dict) -> None:
+    if isinstance(target, Name):
+        ident = _name_ident(target)
+        if ident in names:
+            out.setdefault(ident, []).append(target.ty)
+    elif isinstance(target, TupleExpr):
+        for element in target.elems:
+            _typeconf_target_types(element, names, out)
+
+
+def _typeconf_add_state(candidates: dict, state: dict) -> None:
+    """Add the bindings of one reaching state to the types of each name."""
+    for name in state:
+        candidates.setdefault(name, []).append(state[name])
+
+
+def _typeconf_join_bindings(scope: _Scope, names: dict, candidates: dict, widen: dict) -> None:
+    """Bind each name to a type that holds for all its candidate types.
+
+    A state that lacks a name leaves it unbound there; reading it then raises,
+    so it says nothing about the type. Names whose types need different
+    storage are added to ``widen``.
+    """
+    for name in names:
+        types = candidates.get(name)
+        if not types:
             continue
-        pre_ty = pre_types.get(name)
-        exits: list = []
-        exits.append(normal.get(name, pre_ty))
-        for last in handler_exits:
-            if name in last:
-                exits.append(last[name])
-            else:
-                exits.append(pre_ty)
-                for ty in partial.get(name, ()):
-                    exits.append(ty)
-        types: list = []
-        for ty in exits:
-            if ty is not None:
-                types.append(ty)
-        join = _typeconf_loop_join_kind(types)
-        if join == _LOOP_JOIN_OBJECT_SLOT:
+        if _typeconf_needs_object_slot(types):
             widen[name] = True
-        if join != _LOOP_JOIN_NONE:
             scope.update(name, TYPE_DYN)
-    if not widen:
-        return (body, handlers, else_body, finally_body)
-    new_handlers: list = []
-    for handler in handlers:
-        new_handlers.append(replace(handler, body=_typeconf_retarget_arm(handler.body, widen)))
-    return (
-        _typeconf_retarget_arm(body, widen),
-        tuple(new_handlers),
-        _typeconf_retarget_arm(else_body, widen),
-        _typeconf_retarget_arm(finally_body, widen),
-    )
+            continue
+        joined = _typeconf_joined_read(types)
+        if joined is not None:
+            scope.update(name, joined)
+        elif len(types) == 1 and scope.lookup(name) is not types[0]:
+            scope.update(name, types[0])
 
 
 def _typeconf_retarget_arm(body: tuple, widen: dict) -> tuple:
@@ -3338,64 +3366,38 @@ def _typeconf_retarget_stmt(s, widen: dict):
 
 def _typeconf_widen_if_join(
     scope: _Scope,
-    pre_types: dict,
+    names: dict,
+    then_end: dict,
+    else_end: dict,
     body: tuple,
     else_body: tuple,
 ) -> tuple:
-    """Force-widen shared-scope locals whose two arms disagree on slot ABI.
+    """Join the locals two arms of an ``if`` leave with different types.
 
-    ``pre_types`` is the type each involved local had *before* the ``if`` (used
-    when a name is assigned on only one arm, so the join is arm-type vs the
-    fall-through type). ``body``/``else_body`` are the already-inferred arms.
-
-    Returns the (possibly rewritten) ``(body, else_body)`` arms: the scope
-    binding for each widened local is set to ``DynType`` and its conflicting
-    assignment targets are retargeted to ``DynType`` so the store path builds a
-    single boxed-object slot.
+    ``then_end`` and ``else_end`` are the types at the end of the arms; a
+    missing ``else`` leaves those from before the ``if``. Only an arm that can
+    reach the end of the statement says what a later read finds, while storage
+    is shared by both. Returns the arms with the stores of every local that
+    needs an object slot retargeted to ``DynType``.
     """
-    then_assigned: dict = {}
-    else_assigned: dict = {}
-    annotated: dict = {}
-    _typeconf_collect_arm_assignments(body, then_assigned, annotated)
-    _typeconf_collect_arm_assignments(else_body, else_assigned, annotated)
-
-    names = list(then_assigned)
-    for name in else_assigned:
-        if name not in then_assigned:
-            names.append(name)
-
+    exits: dict = {}
+    if _typeconf_block_falls_through(body):
+        _typeconf_add_state(exits, then_end)
+    if _typeconf_block_falls_through(else_body):
+        _typeconf_add_state(exits, else_end)
     widen: dict = {}
+    _typeconf_join_bindings(scope, names, exits, widen)
     for name in names:
-        if annotated.get(name):
-            # Annotated locals keep their declared slot; a conflicting
-            # annotated reassignment is caught elsewhere as a type error.
+        then_ty = then_end.get(name)
+        else_ty = else_end.get(name)
+        if then_ty is None or else_ty is None or name in widen:
             continue
-        then_ty = then_assigned.get(name)
-        else_ty = else_assigned.get(name)
-        # A name assigned on only one arm joins against its pre-``if`` type on
-        # the fall-through path. If it was undefined before the ``if`` there is
-        # no cross-arm confusion (the other path leaves it unbound), so skip.
-        pre_ty = pre_types.get(name)
-        cand_then = then_ty if then_ty is not None else pre_ty
-        cand_else = else_ty if else_ty is not None else pre_ty
-        if cand_then is None or cand_else is None:
-            continue
-        widened = _typeconf_join_type(cand_then, cand_else)
-        if widened is not None:
-            scope.update(name, widened)
+        if _typeconf_join_type(then_ty, else_ty) is not None:
             widen[name] = True
-        elif cand_then is not cand_else and _typeconf_mixed_iteration(
-            _typeconf_iteration_layout(cand_then) | _typeconf_iteration_layout(cand_else)
-        ):
-            # The stores already use one pointer slot. Change only reads
-            # after the join, keeping each branch's local specialisation.
             scope.update(name, TYPE_DYN)
-
     if not widen:
         return (body, else_body)
-    new_body = _typeconf_retarget_arm(body, widen)
-    new_else = _typeconf_retarget_arm(else_body, widen)
-    return (new_body, new_else)
+    return (_typeconf_retarget_arm(body, widen), _typeconf_retarget_arm(else_body, widen))
 
 
 def _typeconf_collect_target_names(target, names: dict) -> None:
@@ -3437,6 +3439,9 @@ def _typeconf_collect_loop_bindings(body: tuple, names: dict, annotated: dict) -
             _typeconf_collect_loop_bindings(s.body, names, annotated)
             _typeconf_collect_loop_bindings(s.else_body, names, annotated)
         elif isinstance(s, With):
+            for _manager, target in s.items:
+                if target is not None:
+                    _typeconf_collect_target_names(target, names)
             _typeconf_collect_loop_bindings(s.body, names, annotated)
         elif isinstance(s, Try):
             _typeconf_collect_loop_bindings(s.body, names, annotated)
@@ -3446,32 +3451,19 @@ def _typeconf_collect_loop_bindings(body: tuple, names: dict, annotated: dict) -
             _typeconf_collect_loop_bindings(s.finally_body, names, annotated)
 
 
-# Results of joining the types a loop local can carry around the loop.
-_LOOP_JOIN_NONE = 0
-_LOOP_JOIN_READ_DYN = 1
-_LOOP_JOIN_OBJECT_SLOT = 2
-
-
-def _typeconf_loop_join_kind(candidates: list) -> int:
-    """Check storage and iteration layout once per reachable binding.
+def _typeconf_needs_object_slot(candidates: list) -> bool:
+    """Whether the types a local can carry need different storage.
 
     Storage compatibility is transitive, so comparing each candidate to
-    the first is sufficient. Keep the union of observed sequence layouts
-    independently for reads at loop and exception-handler exits.
+    the first is sufficient. A local whose stores record no type has none.
     """
-    if len(candidates) < 2:
-        return _LOOP_JOIN_NONE
+    if not candidates:
+        return False
     first = candidates[0]
-    layouts = _typeconf_iteration_layout(first)
     for candidate in candidates:
-        if candidate is first:
-            continue
-        if _typeconf_join_type(first, candidate) is not None:
-            return _LOOP_JOIN_OBJECT_SLOT
-        layouts |= _typeconf_iteration_layout(candidate)
-    if _typeconf_mixed_iteration(layouts):
-        return _LOOP_JOIN_READ_DYN
-    return _LOOP_JOIN_NONE
+        if candidate is not first and _typeconf_join_type(first, candidate) is not None:
+            return True
+    return False
 
 
 def _record_loop_exit(ctx: "_InferCtx", scope: _Scope) -> None:
@@ -3665,14 +3657,14 @@ def _infer_loop_to_fixed_point(
 
     A local whose candidates need different storage gets one object slot: it
     is ``dyn`` at the loop top and after the loop, and the caller retargets its
-    stores in the loop. A container type meeting an unknown one is read as
-    ``dyn`` without moving storage, as at an ``if`` join. The header and body
-    are inferred again from the widened bindings until nothing new widens;
-    without a conflict the single pass stands.
+    stores in the loop. Object types that differ are read as ``dyn``, or as
+    their common class, without moving storage, as at an ``if`` join. The
+    header and body are inferred again from the widened bindings until nothing
+    new widens; without a conflict the single pass stands.
 
-    Returns ``(header, body, widen, read_dyn)``: the inferred condition (or
+    Returns ``(header, body, widen, reads)``: the inferred condition (or
     ``for`` target), the inferred body, the locals given an object slot and
-    every local read as ``dyn`` at the loop top.
+    the type every joined local is read as at the loop top.
     """
     # A parent loop may retry after widening one of its own variables.
     # Replay a completed child only under identical entry bindings. The
@@ -3697,7 +3689,7 @@ def _infer_loop_to_fixed_point(
     for name in names:
         pre_types[name] = scope.lookup(name)
     widen: dict = {}
-    read_dyn: dict = {}
+    reads: dict = {}
     frame = [names, [], {}]
     while True:
         ctx.loop_exit_frames.append(frame)
@@ -3723,24 +3715,34 @@ def _infer_loop_to_fixed_point(
                 exit_ty = snapshot.get(name)
                 if exit_ty is not None:
                     candidates.append(exit_ty)
-            kind = _typeconf_loop_join_kind(candidates)
-            if kind == _LOOP_JOIN_OBJECT_SLOT:
+            if _typeconf_needs_object_slot(candidates):
                 widen[name] = True
-                read_dyn[name] = True
+                reads[name] = TYPE_DYN
                 grew = True
-            elif kind == _LOOP_JOIN_READ_DYN and not read_dyn.get(name):
-                read_dyn[name] = True
+                continue
+            joined = _typeconf_joined_read(candidates)
+            if joined is None:
+                continue
+            # A second join only moves up: to a wider class, then to dyn.
+            current = reads.get(name)
+            if current is None:
+                # A class read as itself at the top needs no second pass.
+                if pre_ty is None or not type_eq(joined, pre_ty) or not type_eq(joined, end_ty):
+                    reads[name] = joined
+                    grew = True
+            elif not isinstance(current, DynType) and not type_eq(current, joined):
+                reads[name] = joined
                 grew = True
         if not grew:
             break
         frame[1].clear()
         _scope_restore(scope, pre_bindings, pre_class_objects)
-        for name in read_dyn:
-            scope.update(name, TYPE_DYN)
-    for name in read_dyn:
-        scope.update(name, TYPE_DYN)
-    result = (header, body, widen, read_dyn)
-    if parent_frame is not None and parent_frame[2] is not None and read_dyn:
+        for name in reads:
+            scope.update(name, reads[name])
+    for name in reads:
+        scope.update(name, reads[name])
+    result = (header, body, widen, reads)
+    if parent_frame is not None and parent_frame[2] is not None and reads:
         parent_frame[2][id(stmt)] = (
             scope, elem_ty, scope.arm_writes, pre_bindings, pre_class_objects,
             dict(scope.bindings), set(scope.class_objects), result,
@@ -3748,24 +3750,140 @@ def _infer_loop_to_fixed_point(
     return result
 
 
+def _infer_loop_else(ctx: _InferCtx, scope: _Scope, stmt, widen: dict, reads: dict) -> tuple:
+    """Infer a loop's ``else`` clause and join its bindings with the exits.
+
+    The clause runs on the normal exit; a ``break`` skips it, so after the
+    statement its bindings meet the types the loop left.
+    """
+    if not stmt.else_body:
+        return ()
+    names: dict = {}
+    annotated: dict = {}
+    _typeconf_collect_loop_bindings(stmt.else_body, names, annotated)
+    exits: dict = {}
+    for name in names:
+        exits[name] = scope.lookup(name)
+    else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+    for name in names:
+        exit_ty = exits[name]
+        else_ty = scope.lookup(name)
+        if annotated.get(name) or reads.get(name) is not None or exit_ty is None or else_ty is None:
+            continue
+        if _typeconf_needs_object_slot([exit_ty, else_ty]):
+            widen[name] = True
+            reads[name] = TYPE_DYN
+            continue
+        joined = _typeconf_joined_read([exit_ty, else_ty])
+        if joined is not None:
+            reads[name] = joined
+    return else_body
+
+
 def _finish_loop_join(
     scope: _Scope,
     widen: dict,
-    read_dyn: dict,
+    reads: dict,
     body: tuple,
     else_body: tuple,
 ) -> tuple:
-    """Retarget a loop's widened stores and leave its joined locals ``dyn``.
+    """Retarget a loop's widened stores and keep its locals' joined types.
 
     The ``else`` clause runs on the normal exit, which joins with every
-    ``break``; a joined local stays ``dyn`` after the loop whatever it binds.
+    ``break``; a joined local keeps that type after the loop whatever it binds.
     """
     if widen:
         body = _typeconf_retarget_arm(body, widen)
         else_body = _typeconf_retarget_arm(else_body, widen)
-    for name in read_dyn:
-        scope.update(name, TYPE_DYN)
+    for name in reads:
+        scope.update(name, reads[name])
     return (body, else_body)
+
+
+def _infer_try(ctx: _InferCtx, scope: _Scope, stmt: Try) -> Try:
+    """Infer a ``try`` statement along its control-flow edges.
+
+    A handler starts from any point of the body, the ``else`` clause from its
+    end, and ``finally`` from every exit. Each clause sees the types that hold
+    on its own edges, and so does the code after the statement.
+    """
+    names: dict = {}
+    annotated: dict = {}
+    body_names: dict = {}
+    _typeconf_collect_loop_bindings(stmt.body, body_names, annotated)
+    for name in body_names:
+        names[name] = True
+    for handler in stmt.handlers:
+        _typeconf_collect_loop_bindings(handler.body, names, annotated)
+    _typeconf_collect_loop_bindings(stmt.else_body, names, annotated)
+    finally_names: dict = {}
+    _typeconf_collect_loop_bindings(stmt.finally_body, finally_names, annotated)
+    for name in annotated:
+        names.pop(name, None)
+        body_names.pop(name, None)
+    widen: dict = {}
+    before = _typeconf_binding_types(scope, names)
+    body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.body)
+    body_end = _typeconf_binding_types(scope, names)
+    # Where the body can stop: before its first store or after any of them.
+    stopped: dict = {}
+    _typeconf_add_state(stopped, before)
+    _typeconf_store_types(body, body_names, stopped)
+    exits: dict = {}
+    handlers: list = []
+    for handler in stmt.handlers:
+        _typeconf_rebind(scope, names, before)
+        _typeconf_join_bindings(scope, body_names, stopped, widen)
+        typed = _infer_handler(ctx, scope, handler)
+        handlers.append(typed)
+        if _typeconf_block_falls_through(typed.body):
+            _typeconf_add_state(exits, _typeconf_binding_types(scope, names))
+    _typeconf_rebind(scope, names, body_end)
+    else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+    if _typeconf_block_falls_through(body) and _typeconf_block_falls_through(else_body):
+        _typeconf_add_state(exits, _typeconf_binding_types(scope, names))
+    finally_body = ()
+    if stmt.finally_body:
+        # An exception can leave any clause after any of its stores.
+        for clause in handlers:
+            _typeconf_store_types(clause.body, names, stopped)
+        _typeconf_store_types(else_body, names, stopped)
+        _typeconf_join_bindings(scope, names, stopped, widen)
+        finally_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.finally_body)
+        # What ``finally`` binds is its own last store; for every other name
+        # the code after the statement follows a normal exit.
+        for name in finally_names:
+            names.pop(name, None)
+    _typeconf_join_bindings(scope, names, exits, widen)
+    if widen:
+        body = _typeconf_retarget_arm(body, widen)
+        handlers = [
+            replace(handler, body=_typeconf_retarget_arm(handler.body, widen))
+            for handler in handlers
+        ]
+        else_body = _typeconf_retarget_arm(else_body, widen)
+        finally_body = _typeconf_retarget_arm(finally_body, widen)
+        for name in widen:
+            scope.update(name, TYPE_DYN)
+    return replace(
+        stmt,
+        body=body,
+        handlers=tuple(handlers),
+        else_body=else_body,
+        finally_body=finally_body,
+    )
+
+
+def _typeconf_rebind(scope: _Scope, names: dict, state: dict) -> None:
+    """Give every name in ``names`` back the type it has in ``state``."""
+    for name in names:
+        ty = state.get(name)
+        if ty is scope.lookup(name):
+            continue
+        if ty is not None:
+            scope.update(name, ty)
+        else:
+            scope.bindings.pop(name, None)
 
 
 def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
@@ -3816,19 +3934,16 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
     if isinstance(stmt, If):
         cond = _infer_expr(ctx, scope, stmt.cond)
         body_scope = _narrow_scope_for_cond(ctx, scope, cond)
-        # Snapshot the pre-``if`` types of every simple local either arm might
-        # rebind, so a name assigned on only one arm can be joined against its
-        # fall-through type. Captured before inference runs so it reflects the
-        # state both arms actually branch from.
-        pre_types: dict = {}
-        pre_annotated: dict = {}
-        _typeconf_collect_arm_assignments(stmt.body, pre_types, pre_annotated)
-        _typeconf_collect_arm_assignments(stmt.else_body, pre_types, pre_annotated)
-        pre_names: list = []
-        for name in pre_types:
-            pre_names.append(name)
-        for name in pre_names:
-            pre_types[name] = scope.lookup(name)
+        # Every local an arm binds, at any depth: after the statement its type
+        # must hold whichever arm ran. An annotated local keeps its declared
+        # type, and a conflicting store is an error reported elsewhere.
+        names: dict = {}
+        annotated: dict = {}
+        _typeconf_collect_loop_bindings(stmt.body, names, annotated)
+        _typeconf_collect_loop_bindings(stmt.else_body, names, annotated)
+        for name in annotated:
+            names.pop(name, None)
+        else_end = _typeconf_binding_types(scope, names)
         # The else arm starts from the bindings before the ``if``, not from
         # what the then arm left behind; otherwise a read in the else arm
         # takes the then arm's type (``int(r)`` after ``r = 0`` in the then
@@ -3836,6 +3951,7 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         # ``if`` are unchanged: the then arm's changes, then the else arm's.
         if not stmt.else_body:
             body = tuple(_infer_stmt(ctx, body_scope, s) for s in stmt.body)
+            then_end = _typeconf_binding_types(body_scope, names)
             else_body = ()
         else:
             before = {}
@@ -3845,21 +3961,25 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 body = tuple(_infer_stmt(ctx, body_scope, s) for s in stmt.body)
             finally:
                 scope.arm_writes = parent
+            then_end = _typeconf_binding_types(body_scope, names)
             changes = _restore_then_arm(scope, before)
             else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
+            else_end = _typeconf_binding_types(scope, names)
             _merge_then_arm(scope, changes)
         # Forced-object widening (SEC-P1-TYPECONF): if the two arms leave a
         # shared local in incompatible storage slots, rebind it to a boxed
         # object slot so the control-flow join reads a real value, not a
         # type-confused raw payload. Applied to the shared ``scope`` only;
         # the arms were inferred exactly as before this pass existed.
-        body, else_body = _typeconf_widen_if_join(scope, pre_types, body, else_body)
+        body, else_body = _typeconf_widen_if_join(
+            scope, names, then_end, else_end, body, else_body,
+        )
         return replace(stmt, cond=cond, body=body, else_body=else_body)
 
     if isinstance(stmt, While):
-        cond, body, widen, read_dyn = _infer_loop_to_fixed_point(ctx, scope, stmt, None)
-        else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
-        body, else_body = _finish_loop_join(scope, widen, read_dyn, body, else_body)
+        cond, body, widen, reads = _infer_loop_to_fixed_point(ctx, scope, stmt, None)
+        else_body = _infer_loop_else(ctx, scope, stmt, widen, reads)
+        body, else_body = _finish_loop_join(scope, widen, reads, body, else_body)
         return replace(stmt, cond=cond, body=body, else_body=else_body)
 
     if isinstance(stmt, For):
@@ -3890,11 +4010,11 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
             # semantic fact here so an ordinary pre-bound int target keeps
             # the native-i64 loop lane.
             elem_ty = TYPE_INT
-        target, body, widen, read_dyn = _infer_loop_to_fixed_point(
+        target, body, widen, reads = _infer_loop_to_fixed_point(
             ctx, scope, stmt, elem_ty,
         )
-        else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
-        body, else_body = _finish_loop_join(scope, widen, read_dyn, body, else_body)
+        else_body = _infer_loop_else(ctx, scope, stmt, widen, reads)
+        body, else_body = _finish_loop_join(scope, widen, reads, body, else_body)
         return replace(
             stmt,
             target=target,
@@ -3909,34 +4029,7 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         return replace(stmt, exc=exc, cause=cause)
 
     if isinstance(stmt, Try):
-        # Pre-``try`` types of every simple local the statement rebinds, for
-        # the exception edges that leave a body binding unexecuted.
-        pre_types: dict = {}
-        pre_annotated: dict = {}
-        _typeconf_collect_try_candidates(stmt.body, pre_types, pre_annotated)
-        for handler in stmt.handlers:
-            _typeconf_collect_arm_assignments(handler.body, pre_types, pre_annotated)
-        _typeconf_collect_arm_assignments(stmt.else_body, pre_types, pre_annotated)
-        _typeconf_collect_arm_assignments(stmt.finally_body, pre_types, pre_annotated)
-        pre_names: list = []
-        for name in pre_types:
-            pre_names.append(name)
-        for name in pre_names:
-            pre_types[name] = scope.lookup(name)
-        body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.body)
-        handlers = tuple(_infer_handler(ctx, scope, h) for h in stmt.handlers)
-        else_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.else_body)
-        finally_body = tuple(_infer_stmt(ctx, scope, s) for s in stmt.finally_body)
-        body, handlers, else_body, finally_body = _typeconf_widen_try_join(
-            scope, pre_types, body, handlers, else_body, finally_body,
-        )
-        return replace(
-            stmt,
-            body=body,
-            handlers=handlers,
-            else_body=else_body,
-            finally_body=finally_body,
-        )
+        return _infer_try(ctx, scope, stmt)
 
     if isinstance(stmt, With):
         new_items = []
@@ -6181,6 +6274,7 @@ def _llvm_ir_static_fields_for_export(
             ("return_type", ty),
             ("args", _make_tuple_type("tuple_variadic", (ty,))),
             ("var_arg", TYPE_BOOL),
+            ("returns_unsigned", TYPE_BOOL),
         )
     if class_name == "PointerType":
         return (("pointee", ty), ("addrspace", TYPE_INT))
@@ -8796,9 +8890,10 @@ def _infer_funcdef(
     )
     ctx.func_types[fn.name] = ft
     # Also expose the function by name so lookups inside the body find
-    # the binding.  Outer scope (module or enclosing def) keeps a copy
-    # through ``scope.update`` below.
-    param_scope.define(fn.name, ft)
+    # the binding, unless a parameter has the same name.  Outer scope (module
+    # or enclosing def) keeps a copy through ``scope.update`` below.
+    if all(a.name != fn.name for a in new_args):
+        param_scope.define(fn.name, ft)
     scope.update(fn.name, ft)
 
     saved_widen_names = ctx.setdefault_none_widen_names
