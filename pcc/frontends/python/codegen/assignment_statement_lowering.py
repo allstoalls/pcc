@@ -15,6 +15,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_TUPLE,
 )
 
+from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_helper_result_for_managed_target
 import sys
 import os
 from pcc.ir.compat import ir
@@ -744,6 +745,7 @@ class AssignmentStatementLoweringMixin:
                     else:
                         self._emit_expr_stmt(ExprStmt(stmt.span, target.idx))
             return
+        reject_raw_helper_result_for_managed_target(self, stmt)
         unpack_name = ""
         if (
             _assign_is_name(stmt.value)

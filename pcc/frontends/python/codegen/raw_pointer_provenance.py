@@ -223,9 +223,10 @@ def reject_raw_value_for_object_slot(host, expr, what, hint):
     """Fail closed when a proven raw view would become a managed object.
 
     Pointer intrinsics in a runtime port infer as ``dyn`` like Python objects.
-    An unannotated parameter or return is a managed object slot there: the
-    callee roots it in its GC frame and retains it on return, which writes a
-    reference count into foreign memory such as an Objective-C ``isa``.
+    An unannotated return is a managed object slot there: returning a local or
+    parameter retains it, which writes a reference count into foreign memory
+    such as an Objective-C ``isa``. Passing the view as an argument only roots
+    it, and the collector ignores an address it does not own.
     """
     if expr is None or not _managed_runtime_port(host):
         return
@@ -242,4 +243,73 @@ def reject_raw_value_for_object_slot(host, expr, what, hint):
     raise L1CodegenError(
         where + "raw pointer reaches " + what + ", a managed Python object "
         "slot in a runtime port; " + hint
+    )
+
+
+def reject_raw_helper_result_for_managed_target(host, stmt):
+    """Fail closed when a helper's raw result is bound to a managed slot.
+
+    A private helper that returns a raw view (``return int_to_ptr(...)``)
+    without ``-> c_ptr`` gives its caller a ``dyn`` result. A managed caller
+    owns a bound result: its reference-count and release operations then
+    write into the foreign memory the address names. Passing the same result
+    straight to a call is unaffected, as is a binding in a manual-ABI export.
+    """
+    if not _managed_runtime_port(host):
+        return
+    current = getattr(host, "current_function", None)
+    function = host.current_func_def
+    if (current is None or function is None
+            or current.name in host._manual_pointer_abi_functions):
+        return
+    value = getattr(stmt, "value", None)
+    if (not isinstance(value, Call) or not isinstance(value.func, Name)
+            or value.func.ident not in host.functions):
+        return
+    if (isinstance(getattr(value, "ty", None), RawPointerType)
+            or isinstance(getattr(stmt, "annotation", None), RawPointerType)):
+        return
+    if not _helper_returns_raw_view(host, value.func.ident, ()):
+        return
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+    target = stmt.targets[0] if stmt.targets else None
+    label = (repr(target.ident) if isinstance(target, Name) else "an assignment target")
+    span = getattr(stmt, "span", None)
+    where = (span.file + ":" + str(span.line) + ":" + str(span.col) + ": "
+             if span is not None else "")
+    raise L1CodegenError(
+        where + "raw pointer returned by " + repr(value.func.ident) + " reaches "
+        + label + " of " + repr(function.name) + ", a managed Python object slot in a "
+        "runtime port; annotate the return of " + repr(value.func.ident) + " -> c_ptr"
+    )
+
+
+def _returns_parameter(definition, parameter):
+    """Whether an unannotated body returns ``parameter`` itself."""
+    if definition is None or definition.has_return_annotation:
+        return False
+    for ret in _function_returns(definition):
+        value = ret.value
+        branches = (value.then_e, value.else_e) if isinstance(value, IfExpr) else (value,)
+        if any(isinstance(item, Name) and item.ident == parameter for item in branches):
+            return True
+    return False
+
+
+def reject_raw_argument_returned_by_callee(host, expr, symbol, parameter, display):
+    """Fail closed when a raw argument comes back as the callee's result.
+
+    Rooting an argument is inert, but an unannotated helper that returns its
+    parameter retains it: the reference count lands in the foreign memory.
+    """
+    if symbol in host._manual_pointer_abi_functions:
+        return
+    definition = getattr(host, "_native_symbol_funcdefs", {}).get(symbol)
+    if not _returns_parameter(definition, parameter):
+        return
+    reject_raw_value_for_object_slot(
+        host, expr,
+        "object parameter " + repr(parameter) + " of " + repr(display)
+        + " (returned by it)",
+        "annotate the parameter and the return c_ptr",
     )

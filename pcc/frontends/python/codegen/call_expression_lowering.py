@@ -48,7 +48,7 @@ from pcc.frontends.python.py_ast import (
     ValueArrayType,
 )
 from pcc.frontends.python.codegen.bootstrap_trace import bootstrap_trace_enabled
-from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_value_for_object_slot
+from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_argument_returned_by_callee
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_is_gate_free,
@@ -2806,13 +2806,10 @@ class CallExpressionLoweringMixin:
                 )
             if (isinstance(target_ty, DynType)
                     and fn.name not in self._manual_pointer_abi_functions):
-                # A manual-ABI callee takes the raw view below; any other
-                # callee roots an object parameter in its GC frame.
-                reject_raw_value_for_object_slot(
-                    self, ast_arg,
-                    "object parameter " + repr(arg_def.name) + " of "
-                    + repr(name),
-                    "annotate the parameter c_ptr",
+                # A manual-ABI callee takes the raw view below. Any other
+                # callee only roots it, unless it returns the parameter.
+                reject_raw_argument_returned_by_callee(
+                    self, ast_arg, fn.name, arg_def.name, name,
                 )
             if (fn.name in self._manual_pointer_abi_functions
                     and isinstance(ast_arg.ty, RawPointerType)

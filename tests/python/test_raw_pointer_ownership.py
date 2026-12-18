@@ -493,25 +493,42 @@ __pcc_runtime_port__ = True
 
 
 @pytest.mark.parametrize("body,slot", [
-    ("def keep(p):\n    return 1\n\ndef run():\n    block = calloc(1, 8)\n    return keep(block)\n",
-     "object parameter 'p' of 'keep'"),
-    ("def keep(p):\n    return 1\n\ndef run(q: c_ptr):\n    return keep(load_ptr(q, 0))\n",
-     "object parameter 'p' of 'keep'"),
     ("def make():\n    block = calloc(1, 8)\n    return block\n",
      "the unannotated return of 'make'"),
+    ("def touch(p):\n    return p\n\ndef run():\n    return touch(calloc(1, 8))\n",
+     "object parameter 'p' of 'touch' (returned by it)"),
     ("def peek(q: c_ptr, flag: bool):\n    first = load_ptr(q, 0)\n    second = calloc(1, 8)\n"
      "    return first if flag else second\n",
      "the unannotated return of 'peek'"),
     ("def record_at(q: c_ptr, i: int):\n    return load_ptr(q, i * 8)\n\n"
-     "def keep(p):\n    return 1\n\ndef run(q: c_ptr):\n    record = record_at(q, 1)\n    return keep(record)\n",
-     "object parameter 'p' of 'keep'"),
-], ids=["calloc-argument", "load-argument", "local-return", "conditional-return", "helper-return-argument"])
-def test_raw_view_cannot_reach_a_rooted_object_slot(tmp_path, body, slot):
-    # A runtime port infers pointer intrinsics as dyn. An unannotated helper
-    # parameter is rooted in the callee's GC frame and an unannotated return of
-    # a local is retained; both write object metadata into foreign memory.
+     "def run(q: c_ptr):\n    record = record_at(q, 1)\n    return 1\n",
+     "raw pointer returned by 'record_at' reaches 'record' of 'run'"),
+], ids=["local-return", "parameter-return", "conditional-return", "helper-result-local"])
+def test_raw_view_cannot_reach_a_managed_object_slot(tmp_path, body, slot):
+    # A runtime port infers pointer intrinsics as dyn. Returning a local or
+    # parameter retains it, and a managed caller owns a helper result it
+    # binds; both write object metadata into the foreign memory.
     with pytest.raises(Exception, match=re.escape(slot) + ".*annotate"):
         _compile(tmp_path, UNSAFE_HEADER + body)
+
+
+def test_raw_view_may_be_passed_to_an_unannotated_parameter(tmp_path):
+    # Rooting an address the collector does not own is inert, so a raw view
+    # passed as an argument -- directly, from a local, or as a helper's result
+    # -- keeps compiling, as test_raw_addresses_are_ints' sibling port does.
+    _compile(tmp_path, UNSAFE_HEADER + '''
+def record_at(q: c_ptr, i: int):
+    return load_ptr(q, i * 8)
+
+def keep(p):
+    return 1
+
+def run(q: c_ptr):
+    block = calloc(1, 8)
+    keep(block)
+    keep(load_ptr(q, 0))
+    return keep(record_at(q, 1))
+''')
 
 
 def test_raw_view_annotated_or_direct_keeps_no_gc_ownership(tmp_path):
