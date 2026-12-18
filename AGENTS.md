@@ -157,6 +157,15 @@ due and wait for the maintainer.
   [one lock in the main checkout](docs/validation-workflow.md#heavy-builds-timing-and-bootstrap).
   Use frozen inputs, isolated outputs, a process-tree RSS cap and a watchdog.
   Preserve the measured input closure and terminate only your own children.
+- Host vnode exhaustion is a hard stop. On macOS the binding limit is `kern.maxvnodes`, not `kern.maxfiles`
+  or `ulimit -n`. `ENFILE` ("Too many open files in system") and the kernel log line `vnode: table is full`
+  both mean no vnode is free. Before a heavy job, linked worktree, archive build or compiling pytest run,
+  read `sysctl kern.num_vnodes kern.free_vnodes kern.maxvnodes` and start only when vnodes in use
+  (`num_vnodes - free_vnodes`) stay below three quarters of `maxvnodes`. When either symptom appears, stop
+  every heavy job you own and report to the maintainer with the largest holder (for example a container
+  VM). Never retry, create a worktree or checkout, rebuild an archive or scan the host (`find /`, `lsof`
+  without `-p`) to work around it. A full table stops launchd from paging in mapped files and panics the
+  host. Resume only after the maintainer confirms recovery.
 - Run pytest with `-x`. Only complete bounded whole-language enumeration may use `-x --maxfail=0`. Keep the
   default six workers and 90-second/1-GiB language-gate guards. For long runs log each completed node with
   `-v`, retain failures and compare node IDs without xdist's `@group`. Compile each edited runtime module
