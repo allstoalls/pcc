@@ -147,3 +147,40 @@ def raw_abi_expression_provenance(host, expr, visiting=()):
             restype == 'c_ptr' and not host._raw_addresses_are_ints()
         )
     return False
+
+
+def _managed_runtime_port(host):
+    """An application runtime port: pointer-lane inference, managed frames.
+
+    The runtime library and freestanding modules suppress implicit GC roots and
+    borrowed-return retains, so an unannotated pointer there is never managed.
+    """
+    return (getattr(host, "_runtime_port_module", False)
+            and not getattr(host, "_freestanding_module", False)
+            and not getattr(host, "_suppress_implicit_gc_roots", False))
+
+
+def reject_raw_value_for_object_slot(host, expr, what, hint):
+    """Fail closed when a proven raw view would become a managed object.
+
+    Pointer intrinsics in a runtime port infer as ``dyn`` like Python objects.
+    An unannotated parameter or return is a managed object slot there: the
+    callee roots it in its GC frame and retains it on return, which writes a
+    reference count into foreign memory such as an Objective-C ``isa``.
+    """
+    if expr is None or not _managed_runtime_port(host):
+        return
+    if isinstance(getattr(expr, "ty", None), RawPointerType):
+        # A declared raw value already stops at the coercion boundary.
+        return
+    if not raw_abi_expression_provenance(host, expr):
+        return
+    from pcc.frontends.python.codegen.errors import L1CodegenError
+
+    span = getattr(expr, "span", None)
+    where = (span.file + ":" + str(span.line) + ":" + str(span.col) + ": "
+             if span is not None else "")
+    raise L1CodegenError(
+        where + "raw pointer reaches " + what + ", a managed Python object "
+        "slot in a runtime port; " + hint
+    )

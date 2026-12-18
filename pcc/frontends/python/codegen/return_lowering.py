@@ -34,6 +34,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG
 from pcc.frontends.python.codegen.cpy_import_state import live_import_global_slot
+from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_value_for_object_slot
 from pcc.frontends.python.codegen.str_default_cells import funcdef_defined_here
 from pcc.frontends.python.codegen.subscript_lowering import native_owned_getitem_runtime
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -847,6 +848,18 @@ class ReturnLoweringMixin:
 
     def _emit_return_value(self, stmt: Return) -> None:
         self._return_log("begin")
+        fd = self.current_func_def
+        # A direct pointer intrinsic result returns unretained; a raw view
+        # held in a local or parameter is retained as a borrowed object.
+        if (isinstance(stmt.value, (Name, IfExpr)) and fd is not None
+                and not fd.has_return_annotation
+                and self.current_function.name not in self._manual_pointer_abi_functions
+                and not getattr(self, "_generator_ctx_stack", ())):
+            reject_raw_value_for_object_slot(
+                self, stmt.value,
+                "the unannotated return of " + repr(fd.name),
+                "annotate the return -> c_ptr",
+            )
         fn = self.current_function
         ret_ty = fn.function_type.return_type
         if stmt.value is None:

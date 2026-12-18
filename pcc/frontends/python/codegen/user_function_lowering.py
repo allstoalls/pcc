@@ -57,6 +57,7 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     pin_rooted_direct_call_arguments,
 )
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
+from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_value_for_object_slot
 from pcc.frontends.python.codegen.class_body_scope import (
     enter_class_nested_scope,
     leave_class_nested_scope,
@@ -3881,6 +3882,16 @@ class UserFunctionLoweringMixin:
             param_ir_ty = self._function_arg_ir_type_or_none(fn, index, ir_arg)
             if param_ir_ty is None:
                 param_ir_ty = self._abi_ir_type(target_ty, box_int_abi=False)
+            if (isinstance(target_ty, DynType)
+                    and fn.name not in self._manual_pointer_abi_functions):
+                # A manual-ABI callee takes the raw view below; any other
+                # callee roots an object parameter in its GC frame.
+                reject_raw_value_for_object_slot(
+                    self, ast_arg,
+                    "object parameter " + repr(arg_def.name) + " of "
+                    + repr(display_name),
+                    "annotate the parameter c_ptr",
+                )
             if (fn.name in self._manual_pointer_abi_functions
                     and isinstance(ast_arg.ty, RawPointerType)
                     and isinstance(target_ty, DynType)

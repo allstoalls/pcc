@@ -484,3 +484,63 @@ def bad(value) -> c_ptr:
     _, typed_exports, _ = build_closed_world_context([str(provider)], ["manual_provider"])
     assert typed_exports["manual_provider"]["good"]["manual_pointer_abi_symbol"] == "user_manual_provider_good"
     assert typed_exports["manual_provider"]["bad"]["manual_pointer_abi_symbol"] == ""
+
+
+UNSAFE_HEADER = '''from pcc.extern import c_ptr
+from pcc.unsafe import calloc, load_ptr
+__pcc_runtime_port__ = True
+'''
+
+
+@pytest.mark.parametrize("body,slot", [
+    ("def keep(p):\n    return 1\n\ndef run():\n    block = calloc(1, 8)\n    return keep(block)\n",
+     "object parameter 'p' of 'keep'"),
+    ("def keep(p):\n    return 1\n\ndef run(q: c_ptr):\n    return keep(load_ptr(q, 0))\n",
+     "object parameter 'p' of 'keep'"),
+    ("def make():\n    block = calloc(1, 8)\n    return block\n",
+     "the unannotated return of 'make'"),
+    ("def peek(q: c_ptr, flag: bool):\n    first = load_ptr(q, 0)\n    second = calloc(1, 8)\n"
+     "    return first if flag else second\n",
+     "the unannotated return of 'peek'"),
+], ids=["calloc-argument", "load-argument", "local-return", "conditional-return"])
+def test_raw_view_cannot_reach_a_rooted_object_slot(tmp_path, body, slot):
+    # A runtime port infers pointer intrinsics as dyn. An unannotated helper
+    # parameter is rooted in the callee's GC frame and an unannotated return of
+    # a local is retained; both write object metadata into foreign memory.
+    with pytest.raises(Exception, match=re.escape(slot) + ".*annotate"):
+        _compile(tmp_path, UNSAFE_HEADER + body)
+
+
+def test_raw_view_annotated_or_direct_keeps_no_gc_ownership(tmp_path):
+    text = _compile(tmp_path, UNSAFE_HEADER + '''
+def keep(p: c_ptr):
+    return 1
+
+def make() -> c_ptr:
+    block = calloc(1, 8)
+    return block
+
+def direct():
+    return calloc(1, 8)
+
+def run():
+    return keep(make())
+''')
+    for name in ("keep", "make", "direct"):
+        body = _body(text, "user_raw_probe_" + name)
+        assert not re.search(r"call[^\n]*@pcc_gc_(?!safepoint)", body), body
+
+
+def test_runtime_library_keeps_unrooted_pointer_parameters(tmp_path, monkeypatch):
+    # The runtime library suppresses implicit roots, so an unannotated pointer
+    # parameter there is already an unmanaged view and stays accepted.
+    monkeypatch.setattr(pipeline, "_is_py_runtime_library_source", lambda _path: True)
+    text = _compile(tmp_path, UNSAFE_HEADER + '''
+def keep(p):
+    return 1
+
+def run():
+    block = calloc(1, 8)
+    return keep(block)
+''')
+    assert not re.search(r"call[^\n]*@pcc_gc_frame_enter", _body(text, "user_raw_probe_keep"))
