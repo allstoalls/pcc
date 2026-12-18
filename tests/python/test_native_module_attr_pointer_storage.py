@@ -176,10 +176,18 @@ def test_pointer_attribute_real_ir_uses_provider_cell(tmp_path, monkeypatch, sca
     text = output.read_text()
     assert "module.attr.publish" in text
     assert "module.attr.new.take" in text and "module.attr.old.take" in text
-    assert "@pcc_gc_take_pinned_slot(" in text
+    # Nothing is pinned under the one collector: each keeper is taken back
+    # from its temporary root after publication.
+    assert re.search(r"%module\.attr\.new\.take[\w.]* = call ptr \(ptr\) @pcc_gc_take_slot\(", text)
     observer = re.search(r"^define[^\n]*@[^\n(]*storage_observer_read_number\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
     assert observer is not None
-    assert ".modvar.storage_provider.NUMBER" in observer.group(1), observer.group(1)
+    # ``provider`` is a live module-scope import binding, so the read goes
+    # through it and a later rebinding of storage_observer.provider is
+    # honoured; no private copy of the provider's value exists. The native
+    # test checks that the provider's own writes are seen here.
+    body = observer.group(1)
+    assert "@.pcc.module.attr.site.storage_observer.provider" in body, body
+    assert "@.pyattr.NUMBER" in body, body
     assert "strict.nolib.stub" not in text
 
 

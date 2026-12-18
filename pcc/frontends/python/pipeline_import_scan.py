@@ -162,6 +162,16 @@ def _source_uses_typing_runtime(source: str) -> bool:
     return False
 
 
+def _source_calls_sys_audit(source: str) -> bool:
+    """Whether ``source`` calls ``sys.audit`` or ``sys.addaudithook``.
+
+    Such a call runs the function of that name in the owned ``_pcc_audit``
+    module (native_system), which must then be in the program. Any receiver
+    counts, so ``import sys as s; s.audit(...)`` does too.
+    """
+    return ".audit(" in source or ".addaudithook(" in source
+
+
 def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     """Whether ``source`` names one of the builtins ``names``.
 
@@ -190,6 +200,7 @@ def _iter_source_import_specs_with_scope_state(
     """Return module names from simple ``import mod[, other]`` lines,
     ``types`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
+    ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit`` and
     ``_pcc_eval`` for one that names ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
@@ -198,6 +209,8 @@ def _iter_source_import_specs_with_scope_state(
         out.append("types")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
+    if _source_calls_sys_audit(source):
+        out.append("_pcc_audit")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
     if _source_names_builtin(source, ("eval", "exec")) or ".exec_module(" in source:

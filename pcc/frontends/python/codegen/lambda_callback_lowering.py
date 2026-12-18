@@ -6,7 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import DynType, Lambda, Name
+from pcc.frontends.python.py_ast import Call, DynType, Lambda, Name
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 
 _I8 = ir.IntType(8)
@@ -74,6 +74,13 @@ class LambdaCallbackLoweringMixin:
                     if pname:
                         nested_bound.add(pname)
                 collect_free_vars(e.body, nested_bound, acc)
+                return
+            if isinstance(e, Call) and e.builtin_callee:
+                # The lifter names a builtin or a compiler join here (an
+                # f-string field's format, __pcc_fstring_concat): only
+                # the call's operands are the program's names.
+                collect_free_vars(e.args, bound, acc)
+                collect_free_vars(e.kwargs, bound, acc)
                 return
             if isinstance(e, Name):
                 if (

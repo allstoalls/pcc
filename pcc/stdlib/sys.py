@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import sys as _native_sys
 
-from pcc.extern import c_int, c_int64, c_obj, extern
+from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
 
-# libc glue.
-exit_c: "extern" = extern("exit", (c_int,))  # noreturn; treat as void
 _recursion_limit_c: "extern" = extern("py_sys_getrecursionlimit", (), c_int64)
 _recursion_set_c: "extern" = extern("py_sys_setrecursionlimit", (c_int64,), c_int64)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
@@ -26,9 +24,9 @@ _handled_current = extern("py_exc_handled_current", (), c_obj)
 argv = _native_sys.argv
 
 
-def exit(code: int = 0) -> None:
-    """``sys.exit(code)`` — calls ``libc exit(code)``, does not return."""
-    exit_c(code)
+# The builtin function every ``sys.exit`` value is, so ``from sys import
+# exit`` binds the same object: it raises SystemExit as CPython's does.
+exit = _native_sys.exit
 
 
 class _VersionInfo:
@@ -115,6 +113,18 @@ def exc_info():
     if value is None:
         return (None, None, None)
     return (type(value), value, value.__traceback__)
+
+
+def audit(*args, **kwargs):
+    """Raise an audit event to the hooks ``addaudithook`` added. A call
+    through this module object runs the same function as a direct
+    ``sys.audit(...)``: the one in the owned ``_pcc_audit`` module."""
+    return _native_sys.audit(*args, **kwargs)
+
+
+def addaudithook(*args, **kwargs):
+    """Add a hook that ``audit`` calls with each later event."""
+    return _native_sys.addaudithook(*args, **kwargs)
 
 
 def getrecursionlimit() -> int:

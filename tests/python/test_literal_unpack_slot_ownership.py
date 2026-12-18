@@ -29,7 +29,8 @@ def test_subscript_results_are_retained_until_both_rhs_evaluations_finish(prefix
     assert len(target_moves) == 2
     assert result_calls[-1].start() < target_moves[0].start() < target_moves[1].start()
     assert 'left.owned' in text and 'right.owned' in text
-    assert '@pcc_gc_root_copy(' in text
+    # The receiver is copied into its own operand root before each subscript.
+    assert re.search(r'@pcc_gc_root_copy(?:_borrowed|_local)?\(', text)
 
 
 @pytest.mark.parametrize('statement', ['left, right = right, left', 'left, left = right, left'])
@@ -54,7 +55,7 @@ def test_container_target_publishes_rhs_without_address_lease(target):
     assert '%unpack.literal.lease' not in text
     assert '%unpack.literal.current' in text
     assert '%unpack.literal.release' not in text
-    setter = '@py_obj_setitem(' if target.startswith('values') else '@py_obj_setattr('
+    setter = '@py_obj_assign_subscript(' if target.startswith('values') else '@py_obj_setattr('
     assert setter in text
 
 

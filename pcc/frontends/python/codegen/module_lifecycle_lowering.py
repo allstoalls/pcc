@@ -13,6 +13,7 @@ from pcc.backend.precise_stackmap import (
 from pcc.frontends.python.pipeline_dependency_closure import (
     _native_stdlib_root_for_path,
 )
+from pcc.frontends.python.pipeline_import_policy import CPYTHON_CORE_BUILTIN_MODULES
 
 from pcc.frontends.python.py_ast import Call, ExprStmt, Name, Stmt
 from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_yield
@@ -27,6 +28,17 @@ _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _VOID = ir.VoidType()
 _CSTR = _I8.as_pointer()
+
+
+def _is_owned_core_builtin_port(module_name: str, source) -> bool:
+    """Whether the module is pcc's own port of a module CPython links into
+    the interpreter, which has no ``__file__`` there."""
+    if module_name not in CPYTHON_CORE_BUILTIN_MODULES or not source:
+        return False
+    provider_root = _native_stdlib_root_for_path(source)
+    if provider_root is None:
+        return False
+    return os.path.abspath(source) == os.path.join(provider_root, module_name + ".py")
 
 
 class ModuleLifecycleLoweringMixin:
@@ -54,11 +66,10 @@ class ModuleLifecycleLoweringMixin:
             package_name = module_name.rsplit(".", 1)[0]
         else:
             package_name = ""
-        for attr_name, text in (
-            ("__name__", module_name),
-            ("__package__", package_name),
-            ("__file__", source_filename),
-        ):
+        metadata = [("__name__", module_name), ("__package__", package_name)]
+        if not _is_owned_core_builtin_port(storage_module_name, getattr(self, "_module_source_path", "")):
+            metadata.append(("__file__", source_filename))
+        for attr_name, text in metadata:
             value = self._emit_str_literal(text)
             self._publish_module_scope_import_binding(attr_name, value)
             self._gc_release(value)

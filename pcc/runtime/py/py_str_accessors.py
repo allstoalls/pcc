@@ -151,20 +151,91 @@ def _str_alloc(byte_len: int):
     return s
 
 
-def _is_ascii_ws(c: int) -> int:
-    if c == 32:  # ' '
-        return 1
-    if c == 9:  # '\t'
-        return 1
-    if c == 10:  # '\n'
-        return 1
-    if c == 13:  # '\r'
-        return 1
-    if c == 11:  # '\v'
-        return 1
-    if c == 12:  # '\f'
-        return 1
+# str whitespace (str.isspace, str.strip(), str.split()) is every code point
+# whose bidirectional type is WS, B or S or whose category is Zs: the ASCII
+# controls 0x09-0x0D and 0x1C-0x1F, the space, U+0085, U+00A0, U+1680,
+# U+2000-U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. bytes use the
+# ASCII six alone. The helpers below read UTF-8 and give the byte width of
+# the whitespace code point at a position, or 0.
+def _utf8_ws_width(data, i: int, n: int) -> int:
+    """Width of the whitespace code point starting at byte ``i``."""
+    c: int = load_i8(data, i) & 0xFF
+    if c < 0x80:
+        if c == 32 or (c >= 9 and c <= 13) or (c >= 28 and c <= 31):
+            return 1
+        return 0
+    if c == 0xC2:
+        if i + 1 < n:
+            second: int = load_i8(data, i + 1) & 0xFF
+            if second == 0x85 or second == 0xA0:
+                return 2
+        return 0
+    if i + 2 >= n:
+        return 0
+    if c != 0xE1 and c != 0xE2 and c != 0xE3:
+        return 0
+    return _utf8_ws3(c, load_i8(data, i + 1) & 0xFF, load_i8(data, i + 2) & 0xFF)
+
+
+def _utf8_ws3(first: int, second: int, third: int) -> int:
+    # U+1680 E1 9A 80; U+2000-U+200A E2 80 80-8A; U+2028/9 E2 80 A8/A9;
+    # U+202F E2 80 AF; U+205F E2 81 9F; U+3000 E3 80 80.
+    if first == 0xE1:
+        if second == 0x9A and third == 0x80:
+            return 3
+        return 0
+    if first == 0xE3:
+        if second == 0x80 and third == 0x80:
+            return 3
+        return 0
+    if second == 0x80:
+        if (third >= 0x80 and third <= 0x8A) or third == 0xA8 or third == 0xA9 or third == 0xAF:
+            return 3
+        return 0
+    if second == 0x81 and third == 0x9F:
+        return 3
     return 0
+
+
+def _utf8_ws_width_before(data, end: int) -> int:
+    """Width of the whitespace code point ending just before byte ``end``.
+    UTF-8 continuation bytes never start a code point, so a match of a
+    whole encoding is the code point there."""
+    c: int = load_i8(data, end - 1) & 0xFF
+    if c < 0x80:
+        if c == 32 or (c >= 9 and c <= 13) or (c >= 28 and c <= 31):
+            return 1
+        return 0
+    if end >= 2 and (load_i8(data, end - 2) & 0xFF) == 0xC2 and (c == 0x85 or c == 0xA0):
+        return 2
+    if end >= 3:
+        first: int = load_i8(data, end - 3) & 0xFF
+        if first == 0xE1 or first == 0xE2 or first == 0xE3:
+            return _utf8_ws3(first, load_i8(data, end - 2) & 0xFF, c)
+    return 0
+
+
+def _utf8_non_ws_width(data, i: int, n: int) -> int:
+    """Width of the code point at byte ``i`` when it is not whitespace."""
+    c: int = load_i8(data, i) & 0xFF
+    width: int = 1
+    if c >= 0xF0:
+        width = 4
+    elif c >= 0xE0:
+        width = 3
+    elif c >= 0xC0:
+        width = 2
+    if i + width > n:
+        width = n - i
+    return width
+
+
+def _utf8_char_width_before(data, end: int) -> int:
+    """Width of the code point ending just before byte ``end``."""
+    width: int = 1
+    while width < 4 and width < end and (load_i8(data, end - width) & 0xC0) == 0x80:
+        width = width + 1
+    return width
 
 
 # The platform C library's comparison and search, as CPython's own string
@@ -1597,9 +1668,16 @@ def py_str_isspace(s) -> int:
         return 0
     data = _stringlike_data(s)
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            width: int = _utf8_ws_width(data, i, n)
+            if width == 0:
+                return 0
+            i = i + width
+        return 1
     while i < n:
         c: int = load_i8(data, i) & 0xFF
-        # ASCII whitespace: ' ' \t \n \r \v \f
+        # bytes whitespace: ' ' \t \n \r \v \f
         ws: int = 0
         if c == 32:
             ws = 1
@@ -1953,20 +2031,14 @@ def _str_strip_with_receiver(s, receiver):
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     lo: int = 0
     hi: int = n
-    done: int = 0
-    while lo < hi and done == 0:
-        c: int = load_i8(data, lo) & 0xFF
-        if _is_ascii_ws(c) == 0:
-            done = 1
-        else:
-            lo = lo + 1
-    done = 0
-    while hi > lo and done == 0:
-        c: int = load_i8(data, hi - 1) & 0xFF
-        if _is_ascii_ws(c) == 0:
-            done = 1
-        else:
-            hi = hi - 1
+    width: int = 1
+    while lo < hi and width != 0:
+        width = _utf8_ws_width(data, lo, hi)
+        lo = lo + width
+    width = 1
+    while hi > lo and width != 0:
+        width = _utf8_ws_width_before(data, hi)
+        hi = hi - width
     # Exact str.strip() returns the original immutable string when neither
     # boundary changes. A subclass's payload is not the original receiver;
     # keep producing a fresh base str in that case.
@@ -1989,13 +2061,10 @@ def py_str_lstrip(s):
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     lo: int = 0
     hi: int = n
-    done: int = 0
-    while lo < hi and done == 0:
-        c: int = load_i8(data, lo) & 0xFF
-        if _is_ascii_ws(c) == 0:
-            done = 1
-        else:
-            lo = lo + 1
+    width: int = 1
+    while lo < hi and width != 0:
+        width = _utf8_ws_width(data, lo, hi)
+        lo = lo + width
     return py_str_new(ptr_add(data, lo), hi - lo)
 
 
@@ -2007,13 +2076,10 @@ def py_str_rstrip(s):
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     lo: int = 0
     hi: int = n
-    done: int = 0
-    while hi > lo and done == 0:
-        c: int = load_i8(data, hi - 1) & 0xFF
-        if _is_ascii_ws(c) == 0:
-            done = 1
-        else:
-            hi = hi - 1
+    width: int = 1
+    while hi > lo and width != 0:
+        width = _utf8_ws_width_before(data, hi)
+        hi = hi - width
     return py_str_new(ptr_add(data, lo), hi - lo)
 
 
@@ -2813,16 +2879,30 @@ def _str_split_whitespace(s):
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     i: int = 0
     while i < byte_len:
-        while i < byte_len and _is_ascii_ws(load_i8(data, i) & 0xFF) != 0:
-            i = i + 1
+        i = _skip_utf8_ws(data, i, byte_len)
         if i >= byte_len:
             return out
         start: int = i
-        while i < byte_len and _is_ascii_ws(load_i8(data, i) & 0xFF) == 0:
-            i = i + 1
+        i = _skip_utf8_word(data, i, byte_len)
         if _list_append_str_range(out, data, start, i - start) != 0:
             return null()
     return out
+
+
+def _skip_utf8_ws(data, i: int, n: int) -> int:
+    """The first byte at or after ``i`` that does not start whitespace."""
+    width: int = 1
+    while i < n and width != 0:
+        width = _utf8_ws_width(data, i, n)
+        i = i + width
+    return i
+
+
+def _skip_utf8_word(data, i: int, n: int) -> int:
+    """The first byte at or after ``i`` that starts whitespace."""
+    while i < n and _utf8_ws_width(data, i, n) == 0:
+        i = i + _utf8_non_ws_width(data, i, n)
+    return i
 
 
 def _fill_byte_count(pad: int, fillobj) -> int:
@@ -2912,8 +2992,10 @@ def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
     i: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     splits: int = 0
     while i > 0:
-        while i > 0 and _is_ascii_ws(load_i8(data, i - 1) & 0xFF) != 0:
-            i = i - 1
+        width: int = 1
+        while i > 0 and width != 0:
+            width = _utf8_ws_width_before(data, i)
+            i = i - width
         if i > 0:
             if splits >= maxsplit:
                 if _list_append_str_range(out, data, 0, i) != 0:
@@ -2921,8 +3003,8 @@ def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
                 i = 0
             else:
                 end: int = i
-                while i > 0 and _is_ascii_ws(load_i8(data, i - 1) & 0xFF) == 0:
-                    i = i - 1
+                while i > 0 and _utf8_ws_width_before(data, i) == 0:
+                    i = i - _utf8_char_width_before(data, i)
                 if _list_append_str_range(out, data, i, end - i) != 0:
                     return null()
                 splits = splits + 1
@@ -3558,8 +3640,7 @@ def _str_split_whitespace_maxsplit(s, maxsplit: int):
     i: int = 0
     splits: int = 0
     while i < byte_len:
-        while i < byte_len and _is_ascii_ws(load_i8(data, i) & 0xFF) != 0:
-            i = i + 1
+        i = _skip_utf8_ws(data, i, byte_len)
         if i >= byte_len:
             return out
         if splits >= maxsplit:
@@ -3567,8 +3648,7 @@ def _str_split_whitespace_maxsplit(s, maxsplit: int):
                 return null()
             return out
         start: int = i
-        while i < byte_len and _is_ascii_ws(load_i8(data, i) & 0xFF) == 0:
-            i = i + 1
+        i = _skip_utf8_word(data, i, byte_len)
         if _list_append_str_range(out, data, start, i - start) != 0:
             return null()
         splits = splits + 1

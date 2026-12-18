@@ -185,11 +185,13 @@ def test_bootstrap_overrides_inherited_deferred_plans(monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     monkeypatch.setenv("PCC_RUNTIME_DIR", "other-runtime-tree")
-    environment = _stage_environment(4)
+    # A stale collector selection from another task never reaches a stage.
+    monkeypatch.setenv("PCC_GC_BACKEND", "4")
+    environment = _stage_environment(0)
     assert all(environment[key] == "" for key in inherited)
     assert environment["PCC_DIRECT_INDEXED_KERNEL_EMIT"] == "1"
     assert environment["PCC_WITH_THREADS"] == "1"
-    assert environment["PCC_GC_BACKEND"] == "4"
+    assert "PCC_GC_BACKEND" not in environment
     assert environment["PCC_RUNTIME_DIR"] == str(ROOT / "pcc" / "runtime")
     assert os.environ["PCC_RUNTIME_DIR"] == "other-runtime-tree"
     assert {key: os.environ[key] for key in inherited} == inherited

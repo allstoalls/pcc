@@ -433,6 +433,26 @@ def test_native_static_ast_mirrors_keep_initializer_presence():
     assert [item['name'] for item in helper['call_sig']] == ['annotation', 'value', 'has_value']
 
 
+def test_static_parse_node_schemas_match_their_dataclasses():
+    """py_lift's standalone compile reads parse nodes through these schemas;
+    a stale one drops fields such as the source positions."""
+    from pcc.frontends.python import py_parse
+    from pcc.frontends.python.codegen import layer1_support
+    table = layer1_support._PCC_FRONTEND_STATIC_NATIVE_EXPORTS['pcc.frontends.python.py_parse']
+    stale = {}
+    for name in dir(py_parse):
+        value = getattr(py_parse, name)
+        if not (isinstance(value, type) and dataclasses.is_dataclass(value)
+                and len(name) > 1 and name[0] == '_' and name[1].isupper()
+                and value.__name__ == name):
+            continue
+        fields = tuple(field.name for field in dataclasses.fields(value))
+        record = table.get(name)
+        if record is None or record['field_names'] != fields:
+            stale[name] = fields
+    assert stale == {}
+
+
 def test_dataclass_default_values_publish_once_and_capture_class_names(tmp_path):
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.type_infer import infer_module

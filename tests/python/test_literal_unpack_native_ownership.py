@@ -111,7 +111,9 @@ def test_literal_unpack_callback_program_owned_ir():
     text = _emit(PROGRAM)
     assert "unpack.literal.move" in text
     assert "@pcc_gc_root_move(" in text
-    assert "@py_tls_exc_swap_slot(" in text
+    # A finalizer run by an unwinding cleanup must not replace the pending
+    # exception: the runtime cleanup helpers swap it out around the release.
+    assert "_roots_preserving_exception(" in text or "_root_preserving_exception(" in text
     assert "strict.nolib.stub" not in text
 
 

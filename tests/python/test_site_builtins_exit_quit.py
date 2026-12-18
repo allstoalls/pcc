@@ -20,6 +20,7 @@ import pytest
 PROGRAM = textwrap.dedent(
     """
     import sys
+    import sys as system
     from sys import exit as sys_exit
 
 
@@ -72,6 +73,8 @@ PROGRAM = textwrap.dedent(
     print(local_exit(), Holder.exit)
     fs = [sys.exit, exit, sys_exit]
     print(len(fs), fs[0] is sys.exit, fs[1] is exit, fs[2] is sys.exit)
+    aliased = system.exit
+    print(aliased is sys.exit, aliased is sys_exit)
     print(sys.exit.__name__, sys.exit.__module__)
     try:
         exit(8)

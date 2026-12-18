@@ -48,8 +48,8 @@ def _get(m, depth):
               pcc_capi_is_cext_type_tag=lambda tag: False, _is_instance_tag=lambda tag: False,
               py_err_occurred=lambda: m.pending is not None,
               _raise_attribute_error=missing, py_memoryview_exporter=owned_exporter)
-    load_functions(RUNTIME.with_name('py_obj_ops_dispatch.py'), {'py_obj_getattr'}, ns,
-                   local_helpers=False)
+    load_functions(RUNTIME.with_name('py_obj_ops_dispatch.py'),
+                   {'py_obj_getattr', '_py_obj_getattr_impl'}, ns, local_helpers=False)
     return ns['py_obj_getattr'](m.load(m.external, depth * 8), 'obj')
 
 

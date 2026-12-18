@@ -787,7 +787,45 @@ class NativeSystemLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
+    def _emit_native_sys_audit_call(self, expr: Call) -> Optional[ir.Value]:
+        """``sys.audit(...)`` or ``sys.addaudithook(...)``: a call of the
+        function of that name in the owned ``_pcc_audit`` module, which
+        keeps the hooks. The import scan adds that module to the closure of
+        a program whose source makes such a call, and the closure check
+        refuses code that imports it from outside the closure."""
+        func = expr.func
+        if not (isinstance(func, Attr) and func.name in ("audit", "addaudithook")
+                and isinstance(func.obj, Name)
+                and self._native_builtin_module_for_name(func.obj.ident) == "sys"):
+            return None
+        span = getattr(expr, "span", None)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        provider = self._new_slot_call_root("sys.audit.provider")
+        try:
+            self._try_err_block = self._slot_call_cleanup_block((provider,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            # The global the closure scanners read for a compiled-module value.
+            mod_ptr = self._ptr_to_cstr(
+                self._cstr_global("_pcc_audit", ".pcc.compiled.mod._pcc_audit")
+            )
+            self._slot_call_runtime_call(
+                "py_compiled_module_import_by_name", (), result_slot=provider,
+                suffix_args=(mod_ptr,), span=span,
+            )
+            module = self.builder.load(provider, name=self._fresh("sys.audit.module"))
+            result = self._emit_generic_dyn_method_call_on_value(module, func.name, expr)
+            self._release_slot_call_roots((provider,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return result
+
     def _emit_native_sys_exit_call(self, expr: Call) -> Optional[ir.Value]:
+        audit = self._emit_native_sys_audit_call(expr)
+        if audit is not None:
+            return audit
         if expr.kwargs or len(expr.args) > 1:
             return None
         kind = None

@@ -603,6 +603,56 @@ def _declares_raw_module(module: Module) -> bool:
     return False
 
 
+def _sys_aliases(node, aliases: set) -> None:
+    """Add the names ``import sys as name`` binds anywhere in ``node``."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _sys_aliases(item, aliases)
+        return
+    if node is None or isinstance(node, (str, int, float, bool)):
+        return
+    if isinstance(node, Import):
+        for module_name, alias in node.names:
+            if module_name == "sys" and alias:
+                aliases.add(alias)
+        return
+    for field in _py_ast_field_names(node):
+        if field in ("span", "ty"):
+            continue
+        _sys_aliases(_py_ast_field_value(node, field, None), aliases)
+
+
+def _names_attribute_of(node, owners: set, attribute: str) -> bool:
+    """Whether ``node`` contains ``owner.attribute`` for a name in ``owners``."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            if _names_attribute_of(item, owners, attribute):
+                return True
+        return False
+    if node is None or isinstance(node, (str, int, float, bool)):
+        return False
+    if (isinstance(node, Attr) and node.name == attribute
+            and isinstance(node.obj, Name) and node.obj.ident in owners):
+        return True
+    for field in _py_ast_field_names(node):
+        if field in ("span", "ty"):
+            continue
+        if _names_attribute_of(_py_ast_field_value(node, field, None), owners, attribute):
+            return True
+    return False
+
+
+def _reads_aliased_sys_exit(body) -> bool:
+    """Whether ``body`` names ``exit`` of sys imported under another name
+    (``import sys as s; f = s.exit``). A direct call does not need the
+    function value, but injecting it for one is harmless."""
+    aliases: set = set()
+    _sys_aliases(body, aliases)
+    if not aliases:
+        return False
+    return _names_attribute_of(body, aliases, "exit")
+
+
 def inject_builtin_function_values(module: Module) -> Module:
     """Add the wrapper (and helper) definitions ``module`` references."""
     timing = _stream_timing_enabled()
@@ -617,6 +667,8 @@ def inject_builtin_function_values(module: Module) -> Module:
     if timing:
         started = profile_begin(None)
     _referenced_builtin_values(module.body, found)
+    if SYS_EXIT_VALUE not in found and _reads_aliased_sys_exit(module.body):
+        found.add(SYS_EXIT_VALUE)
     # A builtin whose name the module binds is the fallback of every read
     # of that name while the binding is unbound, its calls included.
     for name in module_bound_names(module.body):

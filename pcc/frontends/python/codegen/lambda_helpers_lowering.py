@@ -283,6 +283,13 @@ class LambdaHelperLoweringMixin:
                         nested_bound.add(pname)
                 collect(e.body, nested_bound, acc)
                 return
+            if isinstance(e, Call) and e.builtin_callee:
+                # The lifter names a builtin or a compiler join here (an
+                # f-string field's format, __pcc_fstring_concat): only
+                # the call's operands are the program's names.
+                collect(e.args, bound, acc)
+                collect(e.kwargs, bound, acc)
+                return
             if (
                 isinstance(e, Call)
                 and isinstance(e.func, Name)
@@ -987,6 +994,13 @@ class LambdaHelperLoweringMixin:
                     if pname:
                         nested_bound.add(pname)
                 collect_free_vars(e.body, nested_bound, acc)
+                return
+            if isinstance(e, Call) and e.builtin_callee:
+                # The lifter names a builtin or a compiler join here (an
+                # f-string field's format, __pcc_fstring_concat): only
+                # the call's operands are the program's names.
+                collect_free_vars(e.args, bound, acc)
+                collect_free_vars(e.kwargs, bound, acc)
                 return
             if isinstance(e, Name):
                 if (
