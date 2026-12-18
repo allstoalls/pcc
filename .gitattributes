@@ -1,0 +1,6 @@
+# The pinned third-party projects and the upstream Go and Rust test copies are
+# compiler inputs, not pcc's implementation; keep them out of the repository
+# language statistics.
+projects/** linguist-vendored=true
+tests/go/upstream/** linguist-vendored=true
+tests/rust/upstream/** linguist-vendored=true
