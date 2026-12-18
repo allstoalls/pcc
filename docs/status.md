@@ -143,7 +143,7 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    `pcc-llm` now owns the engine and the external package's Metal checks.
    PCC owns kernel compilation and device execution. The Harness half follows
    M3. Native execution (M2) waits for a current pcc1. The [proof checker](research/agda-class-proof-checker-exploration.md)
-   continues with stage 2. Take a named branch when requested.
+   continues with P2. Take a named branch when requested.
 7. **CPython replacement and standard library.** Advance the obligations in
    allstoalls/pcc issues 157–170 through the tracks above, or take an issue
    directly when requested.
@@ -152,7 +152,7 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    same source, workers and cache state. Target at most 500 seconds per stage,
    including execution checks. Keep the shared 1,800-second integration
    budget and compare Stage2 time and peak RSS against Stage1. GPU M2 and the
-   proof checker's stage 3 depend on current pcc1.
+   proof checker's P3 depend on current pcc1.
    [Self-host](https://github.com/allstoalls/pcc/issues/200) ·
    [CLI parity](https://github.com/allstoalls/pcc/issues/199)
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and

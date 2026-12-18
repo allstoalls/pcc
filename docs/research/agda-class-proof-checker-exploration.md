@@ -329,23 +329,25 @@ generator for differential tests, not as a checker.
 
 ## Recommendation: staged route
 
-Not selected work. Each stage stands on its own.
+Not selected work. Each milestone stands on its own. The milestones are
+numbered P0-P5, apart from the bootstrap stages (Stage1-Stage3) and the
+local-model milestones (M0-M6).
 
-| Stage | Content | Exit |
+| Milestone | Content | Exit |
 | --- | --- | --- |
-| 0 | Executable slice in ordinary Python: terms, substitution, reduction search, machine step, the TM-to-lambda compiler, the demo facts. No checker. | Same output under host CPython and native pcc1 on all five GC backends, compared with the Agda demo's `refl` facts and the C edition's tests |
-| 1 | Checker under host CPython for inductive families, `match` with index unification and coverage, structural termination, `Set`/`Set₁`, implicit arguments | Python counterparts of the de Bruijn, reduction and weak-head modules accepted; four negative controls rejected (ill-typed proof, non-covering `match`, non-terminating recursion, non-positive datatype) |
-| 2 | `with`, `rewrite`, records, `Fin`, `Vec`, `Dec`, prelude lemmas | Lambda meta-theory through confluence and standardization checked, with a proof map to Agda symbols |
-| 3 | The checker compiled by pcc1 | Same accept and reject corpus natively; time and RSS recorded; five GC backends |
-| 4 | Machine side: finite tape machines and the TM-to-lambda equivalence | Decide whether proofs by computation need compiled evaluation; if so, label the compiler as trusted for those proofs |
-| 5 | Optional: Lean replay kernel; automation; compiler use of proofs (range proofs for the "proven-in-range" raw-integer lane of the value model) | separate proposals |
+| P0 | Executable slice in ordinary Python: terms, substitution, reduction search, machine step, the TM-to-lambda compiler, the demo facts. No checker. | Same output under host CPython and native pcc1 on all five GC backends, compared with the Agda demo's `refl` facts and the C edition's tests |
+| P1 | Checker under host CPython for inductive families, `match` with index unification and coverage, structural termination, `Set`/`Set₁`, implicit arguments | Python counterparts of the de Bruijn, reduction and weak-head modules accepted; four negative controls rejected (ill-typed proof, non-covering `match`, non-terminating recursion, non-positive datatype) |
+| P2 | `with`, `rewrite`, records, `Fin`, `Vec`, `Dec`, prelude lemmas | Lambda meta-theory through confluence and standardization checked, with a proof map to Agda symbols |
+| P3 | The checker compiled by pcc1 | Same accept and reject corpus natively; time and RSS recorded; five GC backends |
+| P4 | Machine side: finite tape machines and the TM-to-lambda equivalence | Decide whether proofs by computation need compiled evaluation; if so, label the compiler as trusted for those proofs |
+| P5 | Optional: Lean replay kernel; automation; compiler use of proofs (range proofs for the "proven-in-range" raw-integer lane of the value model) | separate proposals |
 
 Stop signals:
 
-- Stage 1 cannot express index unification for a family like `Step` in valid
+- P1 cannot express index unification for a family like `Step` in valid
   Python without relying on eager-evaluation accidents. Then reconsider the
   surface.
-- Host-CPython checking of the Stage 2 corpus is too slow to iterate. Then go
+- Host-CPython checking of the P2 corpus is too slow to iterate. Then go
   native first.
 - Porting the lemma closure of the standard library dominates the work. Then
   cut the prelude to a monomorphic core.
@@ -355,7 +357,7 @@ order of ten thousand lines of Python plus the prelude. Most of the difficulty
 is in implicit-argument inference and `with`-abstraction, which the corpus
 uses too heavily to skip. The main soundness risk is the size of the trusted
 checker; the arena's reject scores for young kernels show how commonly a new
-checker accepts wrong proofs, so the negative corpus has to exist from Stage 1.
+checker accepts wrong proofs, so the negative corpus has to exist from P1.
 
 ## Decisions that belong to the maintainer
 
@@ -367,7 +369,7 @@ checker accepts wrong proofs, so the negative corpus has to exist from Stage 1.
 4. Trust model: Agda-style trusted pattern matching, or a smaller eliminator
    core underneath.
 5. Location: inside pcc with a public command, or a sibling project that pcc
-   compiles until Stage 3 shows the native checker working.
+   compiles until P3 shows the native checker working.
 
 ## Evidence boundary
 
@@ -380,7 +382,7 @@ checker accepts wrong proofs, so the negative corpus has to exist from Stage 1.
 
 ## Implementation state
 
-Stage 1 of the route above exists, under host CPython. Nothing here has been
+P1 of the route above exists, under host CPython. Nothing here has been
 compiled by pcc1.
 
 Layers in `pcc/proof/`, trusted first:
