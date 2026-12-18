@@ -111,7 +111,7 @@ def test_header_runtime_symbols_are_what_python_h_reaches():
 
 def test_nm_listing_keeps_defined_capi_and_header_runtime_symbols():
     listing = "\n".join([
-        "libpy_runtime.a(first.o):",
+        "libpy_runtime_pcc_py.a(first.o):",
         "0000000000000010 T _PyLong_FromLong",
         "0000000000000020 D _py_None",
         "0000000000000030 T _pcc_capi_type_addr",

@@ -4,6 +4,7 @@ import hashlib
 import io
 import ntpath
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -284,7 +285,9 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
         assert mode == "rb"
         return io.BytesIO(source_bytes(mapped(value)))
 
-    paths.open = read_windows
+    # The provider spells the builtin ``builtins.open`` because ``Path``
+    # defines ``open``; model the Windows read there.
+    paths.builtins = SimpleNamespace(open=read_windows)
     for module, relative in (
         (provenance, r"pcc\tools\runtime_archive_provenance.py"),
         (bootstrap_identity, r"pcc\driver\bootstrap_cache_identity.py"),
