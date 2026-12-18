@@ -300,6 +300,28 @@ def test_smoke_context_is_failure_only_and_cannot_replace_gate(tmp_path, monkeyp
     assert not list(options.out_dir.glob("stage-smoke.*"))
 
 
+def _owned_runtime(monkeypatch, tmp_path, result=None):
+    """Record owned-builder selections; ``result`` is a path or an exception."""
+
+    from pcc.frontends.python import owned_runtime_build
+
+    owned = tmp_path / "pcc" / "runtime" / "build_owned" / "target" / "threads-atomic"
+    owned.mkdir(parents=True)
+    archive = owned / "libpy_runtime_pcc_py.a"
+    archive.write_bytes(b"!<arch>\n")
+    calls = []
+
+    def ensure(runtime_dir, target, **keywords):
+        calls.append((runtime_dir, target, keywords))
+        if isinstance(result, Exception):
+            raise result
+        return str(archive)
+
+    monkeypatch.setattr(owned_runtime_build, "ensure_target_runtime", ensure)
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    return archive, calls
+
+
 def test_smoke_archive_defaults_to_the_repo_runtime_archive(tmp_path, monkeypatch):
     # A fresh checkout has no built archive; give the default one to find.
     monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
@@ -312,6 +334,42 @@ def test_smoke_archive_defaults_to_the_repo_runtime_archive(tmp_path, monkeypatc
     assert bootstrap._smoke_runtime_archive(
         bootstrap.Options({"PCC_RUNTIME_ARCHIVE": ""})
     ) == str(built)
+
+
+def test_owned_runtime_refusal_names_the_explicit_override(tmp_path, monkeypatch):
+    _owned_runtime(monkeypatch, tmp_path, ValueError("runtime directory not found"))
+    with pytest.raises(bootstrap.BootstrapError, match="runtime directory not found.*PCC_RUNTIME_ARCHIVE"):
+        bootstrap.owned_runtime_archive({})
+
+
+def test_stage2_links_the_owned_runtime_archive_without_an_explicit_one(tmp_path, monkeypatch):
+    """A fresh checkout has only the archive Stage1's compile left in build_owned."""
+
+    archive, calls = _owned_runtime(monkeypatch, tmp_path)
+    # The builder no longer writes this layout; a stale copy is never chosen.
+    legacy = tmp_path / "pcc" / "runtime" / "libpy_runtime_pcc_py.a"
+    legacy.write_bytes(b"!<arch>\n")
+    options = _options(tmp_path)
+    options.out_dir.mkdir(parents=True, exist_ok=True)
+    seen = []
+
+    def fake_guarded(target, opts, stage, environment):
+        seen.append(dict(environment))
+        return 127, None
+
+    monkeypatch.setattr(bootstrap, "_run_guarded", fake_guarded)
+    with pytest.raises(bootstrap.BootstrapError):
+        bootstrap.run_stage(2, options.stage_output(2), ["pcc1"], options)
+    assert [call[0] for call in calls] == [str(tmp_path / "pcc" / "runtime")]
+    assert seen[0]["PCC_RUNTIME_ARCHIVE"] == str(archive)
+
+
+def test_stage2_keeps_an_explicit_runtime_archive(tmp_path, monkeypatch):
+    _archive, calls = _owned_runtime(monkeypatch, tmp_path)
+    explicit = tmp_path / "explicit.a"
+    explicit.write_bytes(b"!<arch>\n")
+    assert bootstrap.owned_runtime_archive({"PCC_RUNTIME_ARCHIVE": str(explicit)}) == str(explicit)
+    assert not calls
 
 
 def test_self_stage_runs_through_the_python_native_deferred_wrapper(

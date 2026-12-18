@@ -51,6 +51,7 @@ tests and performance runners must never set that escape hatch.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import contextlib
 from dataclasses import dataclass
 import json
@@ -642,6 +643,33 @@ def _smoke_runtime_archive(options: Options) -> str:
     return ""
 
 
+def owned_runtime_archive(environment: Mapping[str, str]) -> str:
+    """The runtime archive Stage2 links: explicit, else the owned one.
+
+    The owned builder keeps its archive under
+    ``pcc/runtime/build_owned/<target>/<configuration>/`` (or
+    ``PCC_RUNTIME_DIR``) and reuses it only when its sources, codegen,
+    target and configuration match, rebuilding it otherwise.  Stage1's
+    host compile links that same archive.  A ``libpy_runtime_pcc_py.a``
+    directly under ``pcc/runtime`` is an older layout the builder no
+    longer writes.
+    """
+
+    explicit = (environment.get("PCC_RUNTIME_ARCHIVE") or "").strip()
+    if explicit:
+        return explicit
+    from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    try:
+        return ensure_target_runtime(str(ROOT / "pcc" / "runtime"), host_target_triple())
+    except Exception as exc:  # noqa: BLE001 - report the owner's refusal
+        raise BootstrapError(
+            "cannot select the owned runtime archive: " + type(exc).__name__ + ": " + str(exc)
+            + "; set PCC_RUNTIME_ARCHIVE to a verified archive"
+        ) from exc
+
+
 def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
     """Native execution gate: run the built compiler and a smoke program.
 
@@ -1127,10 +1155,7 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         if options.in_process_codegen == "1":
             environment["PCC_PY_FRONTEND_IN_PROCESS_CODEGEN"] = "1"
         if codegen_plan:
-            runtime_archive = environment.get(
-                "PCC_RUNTIME_ARCHIVE",
-                str(ROOT / "pcc" / "runtime" / "libpy_runtime_pcc_py.a"),
-            )
+            runtime_archive = owned_runtime_archive(environment)
             if not Path(runtime_archive).is_file():
                 raise BootstrapError(
                     "native deferred codegen requires a runtime archive before "
