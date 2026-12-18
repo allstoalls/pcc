@@ -20,14 +20,13 @@ static void *worker(void *unused) {
 }
 int main(int argc, char **argv) {
     if(argc!=2)return 1;
-    int backend=atoi(argv[1]);
+    /* One collector, the refcount-cycle collector numbered 0. */
+    if(atoi(argv[1])!=0)return 10;
     values[0]=(PyObject *)&py_none_storage; values[1]=(PyObject *)&py_true_storage;
     values[2]=(PyObject *)&py_false_storage;values[3]=(PyObject *)&py_notimplemented_storage;
     values[4]=(PyObject *)&py_ellipsis_storage;
-    /* The collector is selected before the first managed object and is
-       fixed from then on: one process per collector. */
     {
-        if(pcc_gc_set_backend(backend)!=0)return 10;
+        if(pcc_gc_backend()!=0)return 10;
         for(int i=0;i<5;i++) {
             int64_t count = pcc_gc_metric_pin_balance();
             uint32_t flags=((PyObjectHeader *)values[i])->flags;
@@ -39,19 +38,21 @@ int main(int argc, char **argv) {
             if(pcc_gc_metric_pin_balance()!=count || ((PyObjectHeader *)values[i])->flags!=flags)return 22;
             if(((PyObjectHeader *)values[i])->refcount!=refs)return 23;
         }
-        /* Same IMMORTAL bit on a heap object is deliberately NOT admitted. */
+        /* The collector never moves an object, so nothing reads a pin and
+           pcc drops every pin and unpin call (fused_protocol_pass): a heap
+           object's pin changes neither its flags nor the pin balance, and
+           immortalizing it only sets its IMMORTAL bit. */
         PyObject *heap=(PyObject *)py_list_new(0);if(!heap)return 24;
         permanent=heap;
         int64_t count = pcc_gc_metric_pin_balance();
-        pcc_gc_pin(heap);if(pcc_gc_metric_pin_balance()!=count+1)return 25;
-        if((((PyObjectHeader *)heap)->flags&64)==0)return 26;
+        uint32_t heap_flags=((PyObjectHeader *)heap)->flags;
+        pcc_gc_pin(heap);if(pcc_gc_metric_pin_balance()!=count)return 25;
+        if(((PyObjectHeader *)heap)->flags!=heap_flags)return 26;
         pcc_gc_unpin(heap);if(pcc_gc_metric_pin_balance()!=count)return 27;
-        pcc_gc_immortalize(heap);if(pcc_gc_metric_pin_balance()!=count+1)return 28;
-        pcc_gc_pin(heap);if(pcc_gc_metric_pin_balance()!=count+2)return 29;
-        pcc_gc_unpin(heap);if(pcc_gc_metric_pin_balance()!=count+1)return 30;
+        pcc_gc_immortalize(heap);if(pcc_gc_metric_pin_balance()!=count)return 28;
+        pcc_gc_pin(heap);pcc_gc_unpin(heap);if(pcc_gc_metric_pin_balance()!=count)return 29;
         if((((PyObjectHeader *)heap)->flags&1)==0)return 31;
     }
-    if(pcc_gc_set_backend((backend+1)%5)!=-1 || pcc_gc_backend()!=backend)return 32;
     int64_t count = pcc_gc_metric_pin_balance();
     void *threads[4];
     for(int i=0;i<4;i++)if(pcc_thread_start(&threads[i],worker,0)!=0)return 33;

@@ -10,6 +10,87 @@ from tests.owned_c_execution import compile_owned_c_with_runtime
 REPO = Path(os.environ.get('PCC_DEFAULT_SOURCE_ROOT', str(Path(__file__).resolve().parents[2])))
 
 
+# Values that survive collection, and weakref callbacks, finalizers and
+# resurrection, compared with CPython.
+VALUES = '''import gc
+
+def main():
+    keep = ["retained" + str(index) for index in range(20)]
+    total = 0
+    for batch in range(20):
+        values = {str(index): [index, index * index, 1 << (70 + index)] for index in range(20)}
+        total += values["17"][1]
+        gc.collect()
+        assert values["19"][2] == 1 << 89
+        assert keep[batch] == "retained" + str(batch)
+    print(total, keep[0], keep[-1])
+main()
+'''
+
+LIFECYCLE = '''import gc
+import weakref
+
+events = []
+rescued = []
+class Cycle:
+    def __init__(self, value, resurrect):
+        self.value = value
+        self.resurrect = resurrect
+        self.link = self
+        self.ref = None
+    def __del__(self):
+        events.append("final " + str(self.value))
+        if self.resurrect:
+            rescued.append(self)
+
+def callback(ref):
+    events.append("weak")
+
+def create(value, resurrect):
+    item = Cycle(value, resurrect)
+    return weakref.ref(item, callback)
+
+def collect():
+    for index in range(4):
+        gc.collect()
+
+batch_refs = []
+def batch_callback(ref):
+    gc.collect()
+    print("batch", batch_refs[0]() is None, batch_refs[1]() is None)
+
+def create_batch():
+    item = Cycle(3, False)
+    batch_refs.append(weakref.ref(item, batch_callback))
+    batch_refs.append(weakref.ref(item, batch_callback))
+
+def create_dead_ref():
+    item = Cycle(4, False)
+    item.ref = weakref.ref(item, callback)
+
+def main():
+    first = create(1, False)
+    collect()
+    print(first() is None, events)
+    events.clear()
+    second = create(2, True)
+    collect()
+    print(second() is None, events, rescued[0].value)
+    rescued.clear()
+    collect()
+    print(events)
+    events.clear()
+    create_batch()
+    collect()
+    print(events)
+    events.clear()
+    create_dead_ref()
+    collect()
+    print(events)
+main()
+'''
+
+
 def default_environment(backend):
     env = dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend))
     env.pop('PCC_GC_TRACING_ONLY', None)
@@ -39,13 +120,8 @@ def test_default_collector_owns_expected_header_protocol(default_header_binary, 
 
 @pytest.fixture(scope='module', params=['values', 'lifecycle'])
 def default_lifecycle_program(request, tmp_path_factory, pcc_runtime_archive):
-    import importlib.util
     from pcc.frontends.python.pipeline import compile_python
-    # Reuse the existing semantic scenarios rather than replacing their checks.
-    path = REPO/'tests/python/test_gc4_tracing_only.py'
-    spec = importlib.util.spec_from_file_location('default_gc_scenarios', path)
-    scenarios = importlib.util.module_from_spec(spec); spec.loader.exec_module(scenarios)
-    program = scenarios.VALUES if request.param == 'values' else scenarios.LIFECYCLE
+    program = VALUES if request.param == 'values' else LIFECYCLE
     if request.param == 'values':
         program += '''\ndef identity_and_exception():
     import gc

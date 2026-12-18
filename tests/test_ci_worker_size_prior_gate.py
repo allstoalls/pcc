@@ -2103,7 +2103,6 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         "tests/python/test_pe_host_budget.py",
         "tests/python/test_pe_image_size_limit.py",
         "tests/python/test_recursion_limit_setter_range.py",
-        "tests/test_native_regex_status_mapping.py",
     ]
     assert not any(value in pe_step for value in ("-n0", "--noconftest", "addopts=", "--dist="))
     budget_test = (ROOT / "tests/python/test_pe_host_budget.py").read_text()

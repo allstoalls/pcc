@@ -3893,24 +3893,17 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         src = self._write(
             "gc_telemetry_split_probe.py",
             """
-            from pcc.extern import extern, c_int64, c_void
+            from pcc.extern import extern, c_int64
 
             pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-            pcc_gc_telemetry_reset = extern("pcc_gc_telemetry_reset", (), c_void)
-            pcc_gc_backend2_worker_buffer_score = extern(
-                "pcc_gc_backend2_worker_buffer_score", (), c_int64
-            )
-            pcc_gc_backend2_production_score = extern(
-                "pcc_gc_backend2_production_score", (), c_int64
-            )
 
 
             def main() -> None:
-                pcc_gc_telemetry_reset()
-                print(pcc_gc_telemetry(0))
-                print(pcc_gc_telemetry(29))
-                print(pcc_gc_backend2_worker_buffer_score())
-                print(pcc_gc_backend2_production_score())
+                before = pcc_gc_telemetry(0)
+                values = [str(index) for index in range(3)]
+                print(before > 0)
+                print(pcc_gc_telemetry(0) > before)
+                print(len(values))
                 print(pcc_gc_telemetry(999))
 
 
@@ -3922,7 +3915,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         compile_python(src, exe)
         r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, msg=r.stderr)
-        self.assertEqual(r.stdout, "0\n0\n0\n0\n-1\n")
+        # Metric 0 counts allocations; an unknown metric answers -1.
+        self.assertEqual(r.stdout, "True\nTrue\n3\n-1\n")
 
     def test_py_gc_backend_no_longer_exports_read_telemetry_dispatch(self):
         import pcc
@@ -3946,14 +3940,9 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         with open(telemetry_src, "r", encoding="utf-8") as f:
             telemetry_text = f.read()
 
-        for needle in (
-            '@c_abi_export("pcc_gc_telemetry")',
-            '@c_abi_export("pcc_gc_backend2_worker_buffer_score")',
-            '@c_abi_export("pcc_gc_backend2_production_score")',
-        ):
-            self.assertNotIn(needle, backend_text)
-            self.assertIn(needle, telemetry_text)
-        self.assertIn('@c_abi_export("pcc_gc_telemetry_reset")', backend_text)
+        needle = '@c_abi_export("pcc_gc_telemetry")'
+        self.assertNotIn(needle, backend_text)
+        self.assertIn(needle, telemetry_text)
 
     def test_py_obj_ops_mod_runtime_file_compiles_without_libpython_fallback(self):
         import pcc

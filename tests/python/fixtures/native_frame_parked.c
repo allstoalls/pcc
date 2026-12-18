@@ -100,7 +100,7 @@ static void *worker(void *argument) {
 }
 
 int main(void) {
-    if (pcc_gc_set_backend(0) != 0) return 1;
+    if (pcc_gc_backend() != 0) return 1;
     pcc_current_thread_id();
     if (pcc_thread_conservative_roots_enabled != 0) return 2;
     Shared shared = {0};

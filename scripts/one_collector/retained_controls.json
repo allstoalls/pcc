@@ -1,6 +1,6 @@
 {
   "tests/python/test_deferred_frontend_schedule.py::test_closure_floor_applies_to_gc0_only": {
-    "fingerprint": "cba5761b9387086be752645cabf163488256b8496ed7ad091dbe27f1639e709b",
+    "fingerprint": "49c231691e1e0a0d03ce6cd1e774e67a57f3f882eb9bdc08eecef1a97ba0298f",
     "reason": "Exercises legacy numeric reservation formula of explicit persisted scheduler input, as still implemented by indexed_frontend_floor_bytes; does not select a runtime."
   },
   "tests/python/test_deferred_frontend_schedule.py::test_other_collectors_keep_the_legacy_frontend_reservation": {
@@ -20,8 +20,8 @@
     "reason": "Stale input adversary: parent initializes the fused runtime, then changes the hint; both planned admission and executed child explicitly must identify collector zero."
   },
   "tests/python/test_owned_runtime_module_settings.py::test_runtime_ir_masks_direct_and_deferred_modes_and_restores": {
-    "fingerprint": "c6a1b8e1e20a22d27cbb0ae5471ea88fe0f186de2d08d9af1bec6f8ca6cfb634",
-    "reason": "Checks compiler environment masking/restoration; inherited unrelated options must remain byte-for-byte identical as data."
+    "fingerprint": "edfe49d91f6dd92c1ba97cacccf56df0961c2c867c01c20ae399c4a82e14933c",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is left unchanged across the masked nested runtime IR compile; selects no collector."
   },
   "tests/python/test_package_environment.py::test_runtime_policy_does_not_change_environment_identity": {
     "fingerprint": "aa9d97b0023d237f17b2c8c5f3bd33ae69a13b7b61ab27c4dc4d57801b4a1ed1",
@@ -36,12 +36,12 @@
     "reason": "Package runtime profile input/receipt axis must not alter package environment identity or cause work."
   },
   "tests/python/test_package_runtime_profile_environment.py::test_runtime_profile_reports_declared_axes": {
-    "fingerprint": "bdef5101d3039010cebad8851f2a1cefe501f521406f90277f30426b0e1af63d",
-    "reason": "Package runtime profile input/receipt axis must not alter package environment identity or cause work."
+    "fingerprint": "652eb8c817697edbe806c96dc37992db7bbfa7b4408144c66ce6232f8310179f",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is kept out of the declared runtime profile axes; selects no collector."
   },
   "tests/python/test_pcc_compile_ab_tool.py::test_measurement_environment_drops_ambient_pcc_state": {
-    "fingerprint": "927c1829103ccd97a11673c391b3b5acf84821e681a9f1bd88e0eb5b7a9978a1",
-    "reason": "Requires sanitizing extraneous ambient measurement environment, including historical GC selector."
+    "fingerprint": "c6fc897698f72be85921be4b7e53aff56c8be4ca85a016bb56e9bd40d8d76539",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is dropped from the measurement environment; selects no collector."
   },
   "tests/python/test_pcc_perf.py::test_a_function_self_time_is_split_by_its_callers": {
     "fingerprint": "fd2371b65e9917f45acf24d2740fda232df7d6c2238c9056969f9d64d6b7eb26",
@@ -83,9 +83,21 @@
     "fingerprint": "9ed87fd5f7b9d2e191358405c6cf09bc9591416fdec5ae70ba42a72f7757e9f8",
     "reason": "Frozen admission/environment independence under stale ambient selector, preserving actual one-collector plan and worker resource envelope."
   },
+  "tests/python/test_pipeline_frontend_workers.py::test_summary_plan_uses_the_one_collector_and_measured_driver": {
+    "fingerprint": "21bea45be110822e58ff40c2e25c377bc264574701450fc706125e365e8838e4",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is ignored by the summary plan, which uses collector 0; selects no collector."
+  },
+  "tests/python/test_platform_bootstrap_shared.py::test_build_runtime_and_stage1_once_and_verify_current_collector": {
+    "fingerprint": "d035f8f3a677daeb0d831986f6a79023dff79bfea4e63f0314c1929de53291bc",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is kept out of the runtime and Stage1 build environments; selects no collector."
+  },
   "tests/python/test_py_frontend_compile_cache.py::test_frontend_ir_cache_key_is_gc_invariant_but_codegen_sensitive": {
     "fingerprint": "2f0a2648669e2ab48127768f81aaadbe2c49a6713df484f3772ac8d0525dc075",
     "reason": "Checks cache identity is invariant across legacy environment values."
+  },
+  "tests/python/test_runtime_report.py::test_runtime_report_distinguishes_production_gated_backends": {
+    "fingerprint": "34d8bb8ba43be03dcb4dbca568eb65a5afae7aee47c87c013ad5d445973a5bb0",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is kept out of the runtime report environment; selects no collector."
   },
   "tests/python/test_stage2_from_receipt_tool.py::test_stage2_runner_args_carry_every_resource_envelope_field": {
     "fingerprint": "4ae50357949ac7556e45f8d0f6499ab29eacce1cb014b4672d1a69df122f1532",
@@ -110,5 +122,37 @@
   "tests/test_head_truth_manifest.py::test_self_single_gc_gate_rejects_a_missing_current_backend_success": {
     "fingerprint": "abca672b2794b01e811ad4019d2fcf116228ed201f1f7f2fbf366c74a462d195",
     "reason": "Negative receipt control: a purported old backend1 success cannot satisfy the sole current backend0 gate."
+  },
+  "tests/test_root_join_timing_records.py::test_actual_collector_witness_is_still_required": {
+    "fingerprint": "2b2b174a511d44f87ae8055491dfdb69ba0b66bd6b8e728b0da96180aeaab18b",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_compile_error_is_not_replaced_and_capture_still_runs": {
+    "fingerprint": "9a49bbabcadd4862ab7e6470be15c73ceceb206b7a51528e2619ef57b20b8dfd",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_execution_exception_retains_the_existing_failure_path": {
+    "fingerprint": "8721f7eec4c7077fb74682fe40390d4fcb159872e0a5150a0e527e419dc04738",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_existing_evidence_allowlist_preserves_timing_and_profile": {
+    "fingerprint": "e6abdb97287a8560986d4fb73054de5d1ea22b2b49c9ff1b2348d1830800a474",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_host_profile_and_each_existing_execution_are_recorded": {
+    "fingerprint": "df7d8bb3717c9308d92a3078a4fc420b1e885d5498f20e4d51d6353e66bdf8d8",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_non_host_compilers_receive_only_original_keywords": {
+    "fingerprint": "6a4344e1362a5300603835f3e5cd4f85457397f9d7d89ded8b002e1dc87842e5",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_timeout_returncode_is_preserved_as_failure": {
+    "fingerprint": "21c59d494d672e1cc5f22217abd6172d40b130825c33b65987623fcde75c08c4",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
+  },
+  "tests/test_root_join_timing_records.py::test_unserializable_profile_is_explicit_diagnostic_loss": {
+    "fingerprint": "25bf2b5514f3a2d8b2e7436c973e3e040b878874325d401f9992c18dcee57440",
+    "reason": "Sets a stale PCC_GC_BACKEND to check that it is absent from the simulated root-join compile and execution environments; selects no collector."
   }
 }

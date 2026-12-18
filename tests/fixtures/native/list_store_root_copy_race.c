@@ -6,8 +6,11 @@ extern int64_t pcc_gc_foreign_lease_count_quiescent(void);
 extern int64_t pcc_thread_start(void **, void *(*)(void *), void *);
 extern int64_t pcc_thread_join(void *, void **);
 
-/* GC0 targeted stress. All shared owning slots are traced; the heap source's
- * container and fixed-capacity payload stay leased throughout both workers.
+/* GC0 targeted stress. All shared owning slots are traced. A lease pins
+ * nothing under the one collector, so the reader takes the shared item
+ * through its owner (py_list_get retains it under the list's lock) and
+ * root-copies only from its own root. Two carriers then copy into one
+ * destination: exactly one fills it.
  * No timing sleep is used. This is stress, not a deterministic lock witness. */
 #define CHURN 20000
 #define RACES 2000
@@ -30,7 +33,7 @@ static void fail(void) { __atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED); }
 static void wait_for(int64_t *p, int64_t value) {
     while (__atomic_load_n(p, __ATOMIC_ACQUIRE) < value) pcc_thread_safepoint();
 }
-struct HeapSource { PyObject *container; PyObject **field; };
+struct HeapSource { PyObject *container; };
 static void *replace_heap_source(void *argument) {
     struct HeapSource *context = (struct HeapSource *)argument;
     PyObject *roots[1] = {NULL};
@@ -57,14 +60,17 @@ static void *replace_heap_source(void *argument) {
 }
 static void *copy_heap_source(void *argument) {
     struct HeapSource *context = (struct HeapSource *)argument;
-    PyObject *roots[1] = {NULL};
-    int32_t map = 1;
+    PyObject *roots[2] = {NULL, NULL};
+    int32_t map = 2;
     pcc_gc_frame_enter(&map, roots);
     __atomic_fetch_add(&heap_ready, 1, __ATOMIC_RELEASE);
     wait_for(&start_gate, 1);
     for (int64_t i = 0; i < CHURN; i++) {
-        int64_t token = pcc_gc_root_copy_lease(&roots[0], context->field);
-        if (token != 2 || !roots[0]) { fail(); break; }
+        roots[1] = py_list_get(context->container, 0);
+        if (!roots[1]) { fail(); break; }
+        int64_t token = pcc_gc_root_copy_lease(&roots[0], &roots[1]);
+        if (token != 0 || roots[0] != roots[1]) { fail(); break; }
+        pcc_gc_store_root(&roots[1], NULL);
         if (((PyObjectHeader *)roots[0])->type_tag != PY_TYPE_LIST || refs(roots[0]) < 1) fail();
         int64_t first = py_list_get_i64(roots[0], 0);
         int64_t second = py_list_get_i64(roots[0], 1);
@@ -94,7 +100,7 @@ static void *race_destination(void *argument) {
     return NULL;
 }
 int main(void) {
-    if (pcc_gc_set_backend(0) != 0 || pcc_threads_enabled() == 0) return 1;
+    if (pcc_gc_backend() != 0 || pcc_threads_enabled() == 0) return 1;
     PyObject *roots[4] = {NULL, NULL, NULL, NULL};
     int32_t map = 4;
     pcc_gc_frame_enter(&map, roots);
@@ -107,8 +113,9 @@ int main(void) {
     py_list_append(roots[0], roots[1]);
     pcc_gc_store_root(&roots[1], NULL);
     int64_t container_token = pcc_gc_foreign_lease_acquire(&roots[0]);
-    if (container_token != 2) return 3;
-    struct HeapSource context = {roots[0], *(PyObject ***)((unsigned char *)roots[0] + 32)};
+    /* Every lease is the no-op token (fused_protocol_pass). */
+    if (container_token != 0) return 3;
+    struct HeapSource context = {roots[0]};
     void *writer = NULL;
     void *reader = NULL;
     void *result = NULL;
@@ -119,7 +126,7 @@ int main(void) {
     wait_for(&writer_done, 1);
     wait_for(&reader_done, 1);
     if (pcc_thread_join(writer, &result) != 0 || pcc_thread_join(reader, &result) != 0) return 6;
-    if (failures != 0 || copied != CHURN || active() != baseline + 1) return 7;
+    if (failures != 0 || copied != CHURN || active() != baseline) return 7;
     if (pcc_gc_foreign_lease_release(&roots[0], container_token) != 0) return 8;
     pcc_gc_store_root(&roots[0], NULL);
     if (active() != baseline) return 9;
@@ -137,13 +144,13 @@ int main(void) {
         __atomic_store_n(&race_generation, generation, __ATOMIC_RELEASE);
         wait_for(&one.done, generation);
         wait_for(&two.done, generation);
-        int64_t first_won = one.token == 2 && two.token == -4;
-        int64_t second_won = two.token == 2 && one.token == -4;
+        int64_t first_won = one.token == 0 && two.token == -4;
+        int64_t second_won = two.token == 0 && one.token == -4;
         if (!first_won && !second_won) return 13;
         PyObject *winner = first_won ? roots[0] : roots[1];
         PyObject *loser = first_won ? roots[1] : roots[0];
-        if (roots[2] != winner || refs(winner) != 2 || refs(loser) != 1 || active() != baseline + 1) return 14;
-        if (pcc_gc_foreign_lease_release(&roots[2], 2) != 0) return 15;
+        if (roots[2] != winner || refs(winner) != 2 || refs(loser) != 1 || active() != baseline) return 14;
+        if (pcc_gc_foreign_lease_release(&roots[2], 0) != 0) return 15;
         pcc_gc_store_root(&roots[2], NULL);
         if (refs(roots[0]) != 1 || refs(roots[1]) != 1 || active() != baseline) return 16;
         pcc_gc_store_root(&roots[0], NULL);

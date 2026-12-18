@@ -42,10 +42,8 @@ static void *worker(void *arg) {
 
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
-    int backend = atoi(argv[1]);
-    /* The collector is selected before the first managed allocation and is
-       fixed from then on: one process per collector. */
-    if (pcc_gc_set_backend(backend) != 0) return 10;
+    /* One collector, the refcount-cycle collector numbered 0. */
+    if (atoi(argv[1]) != 0) return 10;
     void *threads[CARRIERS];
     for (int i = 0; i < CARRIERS; i++) {
         if (pcc_thread_start(&threads[i], worker, (void *)(intptr_t)i) != 0) return 11;
@@ -61,7 +59,7 @@ int main(int argc, char **argv) {
         }
     }
     {
-        if (pcc_gc_backend() != backend) return 13;
+        if (pcc_gc_backend() != 0) return 13;
         if (pcc_str_ascii_char(-1) || pcc_str_ascii_char(128)) return 14;
         for (int c = 0; c < ASCII_COUNT; c++) {
             PyObject *p = pcc_str_ascii_char(c);
@@ -77,16 +75,9 @@ int main(int argc, char **argv) {
             void *handle = pcc_gc_scheduler_root_register_handle(&slot);
             if (!handle) return 19;
             int64_t token = pcc_gc_foreign_lease_acquire(&slot);
-            /* GC0-2 never move an object, so the lease is the no-op token
-               and a reset proceeds; a moving collector counts the lease and
-               refuses a reset while it lives. */
-            if (backend <= 2) {
-                if (token != 0) return 20;
-                if (pcc_gc_set_backend(backend) != 0) return 21;
-            } else {
-                if (token != 2) return 20;
-                if (pcc_gc_set_backend(backend) == 0) return 21;
-            }
+            /* The collector never moves an object, so the lease is the
+               no-op token. */
+            if (token != 0) return 20;
             if (pcc_gc_foreign_lease_release(&slot, token) != 0) return 22;
             pcc_gc_scheduler_root_unregister_handle(handle);
             if (slot != p) return 23;

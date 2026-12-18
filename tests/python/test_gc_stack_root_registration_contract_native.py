@@ -1,4 +1,4 @@
-"""Current stack-registration elision contract on all five actual collectors.
+"""Stack and global scheduler-root registration under the one collector.
 
 This does not establish reclamation, a caller boundary, or resurrection safety.
 Null slots exercise real registration/unregistration, without a new root policy.
@@ -25,9 +25,8 @@ def _digest(path: Path) -> str:
 
 
 @pytest.mark.integration
-def test_stack_root_registration_contract_all_five_backends(tmp_path):
-    # Deliberately one test: five fresh processes execute serially even under
-    # the repository's default six pytest workers. Never provision a runtime.
+def test_stack_root_registration_contract(tmp_path):
+    # Never provision a runtime.
     archive = admitted_runtime()
     provenance = Path(str(archive) + ".provenance.json")
     manifest = json.loads(provenance.read_text())
@@ -52,11 +51,8 @@ def test_stack_root_registration_contract_all_five_backends(tmp_path):
         (tmp_path / f"gc{backend}.json").write_text(json.dumps(receipt, indent=2) + "\n")
         assert result.returncode == 0, receipt
         assert result.stderr == "", receipt
-        conservative = int(backend != 0)
         assert result.stdout == (
-            f"stack-root-contract:ok backend={backend} stack={conservative} global=0 "
-            f"native_stack={conservative} native_global=0 "
-            f"frame_stack={conservative} frame_global=0 stack_sentinel={conservative} "
-            "global_sentinel=0 distinct=1\n"
+            f"stack-root-contract:ok backend={backend} native_stack=0 native_global=0 "
+            "stack_sentinel=0 global_sentinel=0 distinct=1\n"
         ), receipt
     assert all(_digest(Path(path)) == digest for path, digest in hashes.items())

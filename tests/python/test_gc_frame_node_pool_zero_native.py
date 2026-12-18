@@ -92,11 +92,9 @@ def test_owned_native_frame_pool_returns_fully_zeroed_reused_nodes(frame_pool_bi
         for key, value in (word.split("=") for word in result.stdout.strip().split()[1:])
     }
     # 17 * (two fresh + eight two-node pops + one post-drain fresh),
-    # two oversize, 1031 capacity allocations, three TLS checks, and
-    # an additional 1024 capacity pops only for the pooled collectors.
+    # two oversize, 1031 capacity allocations and three TLS checks.
     assert fields == {
         "gc": backend, "buckets": 17, "cycles": 8,
         "byte_checks": 1359,
-        "reuse_checks": 0,
         "cached": 0,
     }, receipt

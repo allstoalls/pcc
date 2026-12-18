@@ -30,10 +30,11 @@ static PyObject *completed_captures(PyObject *captures, PyObject *args) {
 
 int main(int argc, char **argv) {
     if (argc != 4) return 90;
-    int backend = atoi(argv[1]);
+    /* One collector, the refcount-cycle collector numbered 0. */
+    if (atoi(argv[1]) != 0) return 91;
     int prior_pin = atoi(argv[2]);
     int factory = atoi(argv[3]);
-    if (pcc_gc_set_backend(backend) != 0) return 91;
+    if (pcc_gc_backend() != 0) return 91;
     PyObject *roots[4] = {NULL, NULL, NULL, NULL};
     pcc_gc_frame_enter(capture_frame_map, roots);
 
@@ -59,7 +60,10 @@ int main(int argc, char **argv) {
     if (factory) {
         ((PyObjectHeader *)roots[2])->flags |= PROBE_CONTINUATION_FACTORY;
     }
-    if (prior_pin) pcc_gc_pin(roots[0]);
+    /* Nothing reads a pin under the one collector and pcc drops every pin
+     * call (fused_protocol_pass), so an already-pinned capture carries the
+     * header bit itself. The call must keep it, and the balance, as found. */
+    if (prior_pin) ((PyObjectHeader *)roots[0])->flags |= PROBE_PINNED;
     int before_pin = ((PyObjectHeader *)roots[0])->flags & PROBE_PINNED;
     int64_t before_metric = pcc_gc_metric_pin_balance();
     value = py_func_call_kwargs(roots[2], roots[1], NULL);
@@ -92,7 +96,7 @@ int main(int argc, char **argv) {
     pcc_gc_store_root(&roots[2], NULL);
     pcc_gc_unpin(roots[1]);
     pcc_gc_store_root(&roots[1], NULL);
-    if (prior_pin) pcc_gc_unpin(roots[0]);
+    if (prior_pin) ((PyObjectHeader *)roots[0])->flags &= ~(uint32_t)PROBE_PINNED;
     pcc_gc_store_root(&roots[0], NULL);
     pcc_gc_frame_leave(roots);
     return rc;

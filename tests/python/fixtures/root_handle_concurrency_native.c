@@ -15,11 +15,9 @@ extern int64_t pcc_threads_enabled(void);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
 extern void pcc_gc_root_registry_note_mutation_locked(void);
-extern int64_t pcc_gc_visit_scheduler_root_slots(int64_t mode, int64_t resolve);
 extern int64_t pcc_gc_root_registry_revision;
 extern int32_t pcc_gc_config_initialized;
 extern int32_t pcc_gc_backend_frozen;
-extern int32_t pcc_gc_backend4_no_refcounts;
 
 enum { THREADS = 4, ROUNDS = 512 };
 static PyObject *slots[THREADS];
@@ -135,8 +133,7 @@ int main(void) {
 
     if (pcc_stop_the_world() != 0) fail(21, "stop_world", 0);
     int64_t registered = pcc_gc_scheduler_root_count();
-    int64_t enumerated = pcc_gc_visit_scheduler_root_slots(0, 0);
-    if (registered != THREADS || enumerated != THREADS) fail(22, "stopped_root_enumeration", enumerated);
+    if (registered != THREADS) fail(22, "stopped_root_enumeration", registered);
     for (int i = 0; i < THREADS; ++i) {
         if (!live_slots[i] || *live_slots[i] != originals[i]) fail(23, "root_changed_before_rewrite", i);
         /* Production root-store replacement under real STW. This does not
@@ -166,9 +163,8 @@ int main(void) {
         py_decref(originals[i]);
     }
     py_decref(replacement);
-    printf("ROOT_HANDLE_NATIVE_OK backend=%lld tracing=%d mutations=%d roots=0 enumerated=%lld\n",
-           (long long)backend, pcc_gc_backend4_no_refcounts != 0,
-           mutations, (long long)enumerated);
+    printf("ROOT_HANDLE_NATIVE_OK backend=%lld mutations=%d roots=0 registered=%lld\n",
+           (long long)backend, mutations, (long long)registered);
     return 0;
 }
 

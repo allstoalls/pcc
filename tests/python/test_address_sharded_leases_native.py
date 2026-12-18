@@ -1,4 +1,4 @@
-"""Native public-token transfer, indexed overlap and reset exclusion gate."""
+"""Native public-token transfer and indexed overlap of address leases."""
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +9,7 @@ from tests.owned_c_execution import compile_owned_c_with_runtime
 
 
 @pytest.mark.integration
-def test_native_address_shards_public_tokens_five_gc(tmp_path, threaded_pcc_runtime_archive):
+def test_native_address_shards_public_tokens(tmp_path, threaded_pcc_runtime_archive):
     source = Path(__file__).resolve().parents[1] / "fixtures/native/address_sharded_leases.c"
     output = tmp_path / "address_sharded_leases"
     compile_owned_c_with_runtime(source, output, runtime_archive=threaded_pcc_runtime_archive)

@@ -84,15 +84,14 @@ def capture_pin_program(tmp_path_factory):
     return binary, environment, identities
 
 
-@pytest.mark.parametrize("backend", (1, 4), ids=("gc1", "gc4"))
 @pytest.mark.parametrize("prior_pin", (0, 1), ids=("unpinned", "already-pinned"))
 @pytest.mark.parametrize("factory", (1, 0), ids=("sync-factory", "ordinary-entry"))
-def test_host_owned_native_capture_pin_is_restored(capture_pin_program, backend, prior_pin, factory):
+def test_host_owned_native_capture_pin_is_restored(capture_pin_program, prior_pin, factory):
     binary, environment, identities = capture_pin_program
     assert all(_sha(path) == digest for path, digest in identities.items())
-    result = _run([str(binary), str(backend), str(prior_pin), str(factory)],
-                  dict(environment, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"), binary.parent,
-                  "execute-" + str(backend) + "-" + str(prior_pin) + "-" + str(factory))
+    result = _run([str(binary), "0", str(prior_pin), str(factory)],
+                  dict(environment, PATH="/nonexistent"), binary.parent,
+                  "execute-" + str(prior_pin) + "-" + str(factory))
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
     expected_pin = 64 if prior_pin else 0
     assert result.stdout == (f"factory={factory} prior={prior_pin} before={expected_pin} "

@@ -29,13 +29,10 @@ def root_handle_binary(tmp_path_factory, pcc_runtime_archive):
 
 @pytest.mark.integration
 @pytest.mark.xdist_group("root_handle_concurrency")
-@pytest.mark.parametrize("backend,tracing", [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (4, 1)])
-def test_native_handle_revision_running_state_and_stw_rewrite(root_handle_binary, backend, tracing):
+def test_native_handle_revision_running_state_and_stw_rewrite(root_handle_binary):
     run = subprocess.run(
         [str(root_handle_binary)], capture_output=True, text=True, timeout=20,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                 PCC_GC4_TRACING_ONLY="0", PCC_GC_TRACING_ONLY=str(tracing)),
+        env=dict(os.environ, PATH="/nonexistent"),
     )
-    expected = (f"ROOT_HANDLE_NATIVE_OK backend={backend} tracing={tracing} "
-                "mutations=6152 roots=0 enumerated=4\n")
-    assert (run.returncode, run.stdout, run.stderr) == (0, expected, ""), (backend, tracing, run)
+    expected = "ROOT_HANDLE_NATIVE_OK backend=0 mutations=6152 roots=0 registered=4\n"
+    assert (run.returncode, run.stdout, run.stderr) == (0, expected, ""), run

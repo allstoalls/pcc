@@ -1212,13 +1212,17 @@ def pcc_gc_root_copy_lease(destination, source) -> int:
     """Retain an authoritative root into an empty root and lease its address.
 
     Destination is an already registered owning root. Source is an owning
-    root, or a traced owning heap slot whose container/payload the caller has
-    already leased. Both addresses remain valid throughout this operation;
-    source is not a raw value copied into an unregistered local. On success
-    the destination owns one extra reference
-    and the returned lease token, which must be released through destination.
-    NULL/tagged values return the ordinary no-op token. No Python exception is
-    changed. A negative result leaves both owners unchanged.
+    root, or a slot no other carrier rebinds during the copy. Both addresses
+    remain valid throughout this operation; source is not a raw value copied
+    into an unregistered local. The one collector's lease pins nothing and
+    keeps no writer out, so a heap slot other carriers rebind is read through
+    its owner instead (py_list_getitem, py_instance_get_field), which retains
+    the value under the owner's lock. On success the destination owns one
+    extra reference and the returned lease token, which must be released
+    through destination. NULL/tagged values return the ordinary no-op token.
+    A destination that is not empty, or that another carrier fills first,
+    answers -4. No Python exception is changed. A negative result leaves both
+    owners unchanged.
     Caller holds no outer graph transaction; use the split form for lookup.
     """
     if ptr_is_null(destination) != 0 or ptr_is_null(source) != 0:
@@ -1255,15 +1259,23 @@ def pcc_gc_root_copy_lease(destination, source) -> int:
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0:
         if load_i32(global_addr("pcc_gc_refcount_atomic"), 0) != 0:
             # Threaded GC0 without the probe. The source owner keeps its
-            # object alive, so one atomic reference and a plain store are the
-            # whole transaction, and no collector below GC4 leases an
-            # address: the token is the no-op one. No graph lock, so
-            # carriers copying their own roots do not serialize.
+            # object alive, so one atomic reference and one compare-and-swap
+            # into the empty destination are the whole transaction, and the
+            # token is the no-op one. The swap gives one of two carriers
+            # copying into the same destination the root; the other undoes
+            # its reference, which the source owner keeps above zero, and
+            # answers -4. No graph lock, so carriers copying their own roots
+            # do not serialize.
             if ptr_is_null(load_ptr(destination, 0)) == 0:
                 return -4
             shared = load_ptr(source, 0)
             if ptr_is_null(shared) != 0 or is_tagged_int(shared) != 0:
-                store_ptr(destination, 0, shared)
+                if ptr_is_null(shared) != 0:
+                    return 0
+                if atomic_cas_i64(
+                    destination, 0, 0, ptr_to_int(shared), "release", "relaxed",
+                ) != 0:
+                    return -4
                 return 0
             shared_tag: int = load_i32(shared, PYOBJECTHEADER_TYPE_TAG_OFFSET)
             if (
@@ -1272,11 +1284,20 @@ def pcc_gc_root_copy_lease(destination, source) -> int:
                 or (shared_tag >= PY_TYPE_USER and shared_tag < PY_TYPE_CEXT_TAG_BASE)
             ):
                 if (load_i32(shared, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
-                    store_ptr(destination, 0, shared)
+                    if atomic_cas_i64(
+                        destination, 0, 0, ptr_to_int(shared), "release", "relaxed",
+                    ) != 0:
+                        return -4
                     return 0
                 if atomic_load_i64(shared, PYOBJECTHEADER_REFCOUNT_OFFSET, "relaxed") >= 0:
                     atomic_rmw_i64("add", shared, PYOBJECTHEADER_REFCOUNT_OFFSET, 1, "relaxed")
-                    store_ptr(destination, 0, shared)
+                    if atomic_cas_i64(
+                        destination, 0, 0, ptr_to_int(shared), "release", "relaxed",
+                    ) != 0:
+                        atomic_rmw_i64(
+                            "add", shared, PYOBJECTHEADER_REFCOUNT_OFFSET, -1, "relaxed",
+                        )
+                        return -4
                     return 0
     _gc_backend_fast()
     pcc_py_gc_minor_graph_lock()

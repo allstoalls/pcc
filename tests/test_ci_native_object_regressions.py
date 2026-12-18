@@ -1037,8 +1037,7 @@ def test_workflow_runs_post_stage1_without_building_or_widening_the_job(tmp_path
                  "tests/python/test_gc_phase_counter_widths.py",
                  "tests/elf_arm_branch_slot_reference.py",
                  "tests/elf_x86_packed_classification_reference.py",
-                 *linux_only, "tests/python/test_freestanding_gc_relocation_copy.py",
-                 "tests/python/test_gc0_cross_thread_last_drop.py"):
+                 *linux_only, "tests/python/test_gc0_cross_thread_last_drop.py"):
         assert text.count('      - "' + path + '"') == 2
     for suffix in ("json", "jsonl", "stdout", "stderr", "tsv", "xml"):
         assert "build/worker-prior-gate/**/*." + suffix in other

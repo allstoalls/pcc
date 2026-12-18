@@ -95,7 +95,7 @@ def test_nonimmortal_or_nonscalar_headers_are_not_admitted(flags, tag):
     assert model.contains(4096) == 0
 
 
-def test_native_static_origins_survive_collection_and_backend_transitions(
+def test_native_static_origins_survive_collection(
     tmp_path, threaded_pcc_runtime_archive,
 ):
     from tests.owned_c_execution import compile_owned_c_with_runtime
@@ -105,12 +105,10 @@ def test_native_static_origins_survive_collection_and_backend_transitions(
         ROOT / "tests/fixtures/native/static_literal_leases.c", binary,
         runtime_archive=Path(threaded_pcc_runtime_archive),
     )
-    # The collector is fixed by the first managed allocation: one run each.
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary), str(backend)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, "STATIC_LITERAL_LEASES_OK\n", "",
-        ), backend
+    result = subprocess.run(
+        [str(binary), "0"], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "STATIC_LITERAL_LEASES_OK\n", "",
+    )

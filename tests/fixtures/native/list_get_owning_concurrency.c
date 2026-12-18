@@ -90,7 +90,7 @@ static void *read_values(void *argument) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && argv[1][0] == '0') raising = 0;
-    if (pcc_gc_set_backend(0) != 0 || pcc_threads_enabled() == 0) return 1;
+    if (pcc_gc_backend() != 0 || pcc_threads_enabled() == 0) return 1;
     PyObject *roots[2] = {NULL, NULL};
     int32_t map = 2;
     pcc_gc_frame_enter(&map, roots);
@@ -103,10 +103,10 @@ int main(int argc, char **argv) {
     py_list_append(roots[0], roots[1]);
     pcc_gc_store_root(&roots[1], NULL);
     int64_t token = pcc_gc_foreign_lease_acquire(&roots[0]);
-    /* GC0 never moves and its collector is fixed: the lease is the no-op
-     * token unless the refcount provenance probe checks it (token 2). */
-    const char *probe = getenv("PCC_GC_REFCOUNT_PROVENANCE_PROBE");
-    if (token != ((probe && probe[0] != '0') ? 2 : 0)) return 3;
+    /* The collector never moves an object, so the lease is the no-op token
+     * whether or not the refcount provenance probe audits (pcc compiles
+     * every lease call to that answer, fused_protocol_pass). */
+    if (token != 0) return 3;
     /* This root/lease protects the outer container for both workers. Its
      * one-element backing array is never resized or removed in the test. */
     struct Context context = {roots[0]};
