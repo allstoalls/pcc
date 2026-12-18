@@ -84,6 +84,8 @@ Every invocation needs `-x`; a timed-out partial run is not green evidence.
 Broad validation begins after focused checks pass, implementation is complete
 and overlapping inputs are stable with identities recorded. Build dependent
 stages in order: pcc0 -> pcc1 -> pcc2 -> pcc3. Stop at the first failed boundary.
+When pcc2 is byte-identical to pcc1, pcc2 already reproduces itself and the
+drivers skip Stage3 ([why](../scripts/bootstrap.py)).
 Do not discover bugs with five cold chains or keep widening timeouts. Diagnose
 one backend/worker, then use normal independent scheduling for final validation.
 

@@ -10,6 +10,8 @@ Usage:
       OUT_DIR/pcc1 and runs only stage2/stage3 + the fixed-point check.
   scripts/bootstrap.py --from-stage 3 --stage 3 --reuse-stage1
       Run only stage3 + the pcc2/pcc3 comparison against an existing pcc2.
+  scripts/bootstrap.py --require-stage3
+      Run stage3 even when pcc2 is byte-identical to pcc1.
   scripts/bootstrap.py --clean
       Remove every stage artifact under the output directory.
 
@@ -33,8 +35,11 @@ previous shell default silently selected the LLVM oracle on anything that was
 not Darwin/arm64, and the oracle route is gone with the llvmlite dependency
 (``--backend llvm`` now fails closed).  The native execution gate (run the
 freshly built compiler, then compile and run a smoke program with it) runs on
-every host, and the pcc2/pcc3 fixed-point check requires byte-identical
-images on every platform and format -- no metadata-normalized acceptance.
+every host, and the fixed-point check requires byte-identical images on
+every platform and format -- no metadata-normalized acceptance.  The fixed
+point is the first native stage whose output equals the compiler that built
+it: pcc2 == pcc1 ends the chain after stage2, otherwise stage3 must give
+pcc3 == pcc2 (``stage2_reproduces_its_compiler`` states why).
 
 The coordinator's Stage2+ auto default keeps the combined codegen pool at
 two workers.  After it exits, deferred frontend-only workers use their
@@ -47,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -177,6 +183,7 @@ class Options:
             env.get("PCC_BOOTSTRAP_KEEP_PROCESS_SAMPLES")
         )
         self.reuse_stage1 = _is_truthy(env.get("PCC_BOOTSTRAP_REUSE_STAGE1", "0"))
+        self.require_stage3 = _is_truthy(env.get("PCC_BOOTSTRAP_REQUIRE_STAGE3", "0"))
         self.backend = "self"
         self.backend_explicit = False
         self.start_stage = 1
@@ -304,6 +311,10 @@ def parse_args(argv: list[str], options: Options) -> Options:
     )
     parser.add_argument("--reuse-stage1", action="store_true")
     parser.add_argument(
+        "--require-stage3", action="store_true",
+        help="run stage3 even when stage2 already reproduced its compiler",
+    )
+    parser.add_argument(
         "--stage1-checkpoint", metavar="DIR",
         help="durably checkpoint host Stage1 objects; resume only an identical build",
     )
@@ -332,6 +343,8 @@ def parse_args(argv: list[str], options: Options) -> Options:
         options.out_dir = Path(args.out_dir)
     if args.reuse_stage1:
         options.reuse_stage1 = True
+    if args.require_stage3:
+        options.require_stage3 = True
     if args.stage1_checkpoint:
         options.stage1_checkpoint = Path(args.stage1_checkpoint)
         if options.reuse_stage1 or options.start_stage != 1 or options.clean:
@@ -1254,6 +1267,146 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         )
 
 
+PAGE_BYTES = 4096
+
+
+@dataclass(frozen=True)
+class ImageComparison:
+    """Exact identity of two compiler images, and where a difference lies.
+
+    The size drift, first differing offset and number of differing 4 KiB
+    pages only diagnose a difference: a stamped header usually changes one
+    page, while drift in code spreads through the image.
+    """
+
+    left_size: int
+    right_size: int
+    first_difference: int | None
+    differing_pages: int
+    total_pages: int
+
+    @property
+    def identical(self) -> bool:
+        return self.first_difference is None
+
+    @property
+    def drift(self) -> str:
+        if self.identical:
+            return "none"
+        if self.left_size != self.right_size:
+            return "size"
+        return "bytes"
+
+    def receipt(self) -> dict[str, object]:
+        return {
+            "identical": self.identical,
+            "drift": self.drift,
+            "left_size": self.left_size,
+            "right_size": self.right_size,
+            "first_difference": self.first_difference,
+            "differing_pages": self.differing_pages,
+            "total_pages": self.total_pages,
+            "page_bytes": PAGE_BYTES,
+        }
+
+    def describe(self) -> str:
+        if self.identical:
+            return f"identical ({self.left_size} bytes)"
+        return (
+            f"{self.drift} drift: sizes {self.left_size} and {self.right_size}, "
+            f"first difference at offset {self.first_difference:#x}, "
+            f"{self.differing_pages} of {self.total_pages} pages differ"
+        )
+
+
+def _page_count(size: int) -> int:
+    return (size + PAGE_BYTES - 1) // PAGE_BYTES
+
+
+def compare_bytes(left: bytes, right: bytes) -> ImageComparison:
+    total_pages = _page_count(max(len(left), len(right)))
+    if left == right:
+        return ImageComparison(len(left), len(right), None, 0, total_pages)
+    first_difference = None
+    differing_pages = 0
+    for start in range(0, max(len(left), len(right)), PAGE_BYTES):
+        end = start + PAGE_BYTES
+        if left[start:end] == right[start:end]:
+            continue
+        differing_pages += 1
+        if first_difference is None:
+            # Past the end of the shorter image a slice is empty, so the end
+            # of an image counts as a differing byte.
+            offset = start
+            while left[offset:offset + 1] == right[offset:offset + 1]:
+                offset += 1
+            first_difference = offset
+    return ImageComparison(len(left), len(right), first_difference, differing_pages, total_pages)
+
+
+def compare_files(left: Path, right: Path, chunk_bytes: int = 256 * PAGE_BYTES) -> ImageComparison:
+    """Compare two images a chunk at a time; ``chunk_bytes`` is whole pages."""
+
+    if chunk_bytes <= 0 or chunk_bytes % PAGE_BYTES:
+        raise ValueError("compare_files reads whole pages")
+    left_size = Path(left).stat().st_size
+    right_size = Path(right).stat().st_size
+    first_difference = None
+    differing_pages = 0
+    with open(left, "rb") as left_stream, open(right, "rb") as right_stream:
+        offset = 0
+        while offset < max(left_size, right_size):
+            left_chunk = left_stream.read(chunk_bytes)
+            right_chunk = right_stream.read(chunk_bytes)
+            if left_chunk != right_chunk:
+                part = compare_bytes(left_chunk, right_chunk)
+                differing_pages += part.differing_pages
+                if first_difference is None:
+                    first_difference = offset + int(part.first_difference or 0)
+            offset += chunk_bytes
+    return ImageComparison(
+        left_size, right_size, first_difference, differing_pages,
+        _page_count(max(left_size, right_size)),
+    )
+
+
+def stage2_reproduces_its_compiler(options: Options) -> bool:
+    """Report whether pcc2 is byte-identical to pcc1, the compiler that built it.
+
+    A native stage reaches the fixed point when its output equals the
+    compiler that ran it.  Stage3 has always checked this for pcc2/pcc3.
+    When pcc2 equals pcc1, pcc2 is the same program as pcc1: building the
+    same source with pcc2 repeats the stage2 build, which produced pcc2, so
+    stage3 can only rebuild those bytes.  This holds wherever pcc1 came
+    from, since the claim is about pcc2 alone.  Both checks assume a
+    deterministic compile whose output does not depend on its path; equal
+    pcc1 and pcc2 images were written under different names, so an embedded
+    path would already show up as a difference.  Equality at stage2 also
+    compares the whole compiler across execution routes: host pcc0 under
+    CPython and native pcc1 wrote the same bytes for the same source.
+    A difference only sends the chain on to stage3.
+    """
+
+    first = options.stage_output(1)
+    second = options.stage_output(2)
+    if not first.is_file() or not second.is_file():
+        return False
+    banner("verify: compare pcc1 pcc2")
+    comparison = compare_files(first, second)
+    print(
+        f"PCC_BOOTSTRAP_STAGE_IDENTITY stage=2 compiler={first.name} "
+        f"output={second.name} identical={int(comparison.identical)} "
+        f"drift={comparison.drift} differing_pages={comparison.differing_pages} "
+        f"total_pages={comparison.total_pages}"
+    )
+    if comparison.identical:
+        print("pcc2 is byte-identical to pcc1, the compiler that built it: "
+              "stage3 would rebuild the same bytes.")
+        return True
+    print(f"pcc1 / pcc2 differ ({comparison.describe()}); stage3 decides the fixed point.")
+    return False
+
+
 def verify_fixed_point(options: Options) -> int:
     """Require pcc2 == pcc3 byte-for-byte, on every platform and image format.
 
@@ -1274,6 +1427,7 @@ def verify_fixed_point(options: Options) -> int:
         return 0
     print(f"pcc2 size: {len(left)}")
     print(f"pcc3 size: {len(right)}")
+    print(f"pcc2 / pcc3: {compare_bytes(left, right).describe()}")
     if len(left) != len(right):
         print(
             "FAIL — pcc2 / pcc3 differ in size: the stages are not "
@@ -1318,6 +1472,11 @@ def _run_locked_chain(options: Options) -> int:
 
     if options.start_stage <= 2 <= options.stage_limit:
         run_stage(2, options.stage_output(2), [str(options.stage_output(1))], options)
+        if options.stage_limit >= 3 and stage2_reproduces_its_compiler(options):
+            if not options.require_stage3:
+                print("OK — Self-host gate passed at stage 2.")
+                return 0
+            print("--require-stage3: building pcc3 anyway.")
 
     if options.start_stage <= 3 <= options.stage_limit:
         run_stage(3, options.stage_output(3), [str(options.stage_output(2))], options)

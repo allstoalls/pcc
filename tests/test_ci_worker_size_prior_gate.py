@@ -1468,7 +1468,10 @@ def test_platform_traceback_is_stage1_only_through_full_chain(
             events.append("runtime")
         elif "-o" in command:
             output = Path(command[command.index("-o") + 1])
-            output.write_bytes(b"\x7fELFsynthetic-same-image")
+            # The host-built pcc1 differs from the native images, so Stage2
+            # does not end the chain and Stage3 is still traced.
+            output.write_bytes(b"\x7fELFsynthetic-host-image" if "-m" in command
+                               else b"\x7fELFsynthetic-same-image")
             if str(tmp_path / "pcc/__main__.py") in command:
                 number = int(output.stem.removeprefix("pcc"))
                 expected = "1" if number == 1 and requested == "1" else inherited

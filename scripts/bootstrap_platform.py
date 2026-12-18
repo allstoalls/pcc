@@ -2,6 +2,10 @@
 
 Runs a full host -> pcc1 -> pcc2 -> pcc3 chain on the single collector. Unlike
 the Darwin reference harness this entry needs neither Bash nor Mach-O tools.
+Each native stage records whether its output is byte-identical to the
+compiler that ran it. When pcc2 equals pcc1 the chain has reached the fixed
+point and stops before stage 3 (scripts/bootstrap.py states why);
+PCC_BOOTSTRAP_REQUIRE_STAGE3=1 runs stage 3 anyway.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.platform_process_watchdog import run
 from scripts import ci_failed_stage_identity
+from scripts.bootstrap import compare_bytes, compare_files
 
 
 def _digest(path):
@@ -477,6 +482,9 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
     configuration = build_configuration(target)
     stage2_worker_cpu_pc = os.environ.get("PCC_BOOTSTRAP_STAGE2_WORKER_CPU_PC", "")
     environment = _stage_environment(gc_backend, jobs, rss_limit)
+    require_stage3 = environment.pop("PCC_BOOTSTRAP_REQUIRE_STAGE3", "").strip().lower() in (
+        "1", "true", "yes", "on")
+    stage2_fixed_point = False
     stage1_worker_traceback = environment.pop("PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK", "") == "1"
     stage1_admission_log = environment.pop("PCC_BOOTSTRAP_STAGE1_ADMISSION_LOG", "")
     environment.pop("PCC_WORKER_ADMISSION_LOG", None)
@@ -547,6 +555,7 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                 if not _runtime_identity_matches(runtime, runtime_identity):
                     raise RuntimeError("runtime archive changed before stage " + str(stage))
                 compiler_digest = _digest(compiler[0])
+                input_compiler = Path(compiler[0])
                 output = out_dir / ("pcc" + str(stage) + suffix)
                 stage_env = _stage_compiler_environment(
                     environment, out_dir, stage, gc_backend,
@@ -690,6 +699,10 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                                     "dependencies": dependency_receipt(executable),
                                     "compile": canary_compile, "run": canary_run,
                                     "output_sha256": _digest(log)}
+                if stage > 1:
+                    # A native stage whose output equals its compiler is the
+                    # fixed point; a difference is kept only for diagnosis.
+                    record["compiler_identity"] = compare_files(input_compiler, output).receipt()
                 if stage == 1 and stage1_function_map:
                     # Only the successful actual stage and native canary own
                     # this optional attestation. Validation failure is not a
@@ -702,13 +715,23 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                 records.append(record)
                 incomplete_stage = None
                 (out_dir / "progress.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+                if (stage == 2 and stage_limit == 3 and not require_stage3
+                        and record["compiler_identity"]["identical"]):
+                    print(f"GC{gc_backend} stage2: pcc2 is byte-identical to the compiler that built it; "
+                          "fixed point reached without stage3", flush=True)
+                    stage2_fixed_point = True
+                    break
             fixed = False
             if stage_limit == 3:
                 second = normalized_image((out_dir / ("pcc2" + suffix)).read_bytes())
-                third = normalized_image((out_dir / ("pcc3" + suffix)).read_bytes())
-                fixed = second == third
-                if not fixed:
-                    raise RuntimeError("pcc2/pcc3 bytes differ; classify drift before qualification")
+                if stage2_fixed_point:
+                    fixed = True
+                else:
+                    third = normalized_image((out_dir / ("pcc3" + suffix)).read_bytes())
+                    fixed = second == third
+                    if not fixed:
+                        raise RuntimeError("pcc2/pcc3 bytes differ (" + compare_bytes(second, third).describe()
+                                           + "); classify drift before qualification")
             receipt = {"schema": "pcc.platform-bootstrap.v1", "target": target, "gc": str(gc_backend),
                        "source": source, "runtime": runtime_identity, "configuration": configuration,
                        "compiler_path": str(out_dir / ("pcc1" + suffix)) if shared is None else shared["compiler_path"],

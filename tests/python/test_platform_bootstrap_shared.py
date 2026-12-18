@@ -34,7 +34,10 @@ def _fake_platform(tmp_path, monkeypatch):
             Path(str(output) + ".provenance.json").write_text('{}')
         elif "-o" in command:
             output = Path(command[command.index("-o") + 1])
-            output.write_bytes(b"\x7fELF immutable compiler")
+            # Host pcc0 and native compilers write different images here, so
+            # the chain runs on to stage3 and its pcc2/pcc3 fixed point.
+            output.write_bytes(b"\x7fELF host-built compiler" if "-m" in command
+                               else b"\x7fELF immutable compiler")
         elif log_path.name.startswith("canary"):
             assert "PCC_GC_BACKEND" not in env
             log_path.write_text("0\n" + str(2 ** 80 + 42) + "\n")
@@ -447,3 +450,82 @@ def test_failed_stage1_canary_preserves_marker_without_qualifying(tmp_path, monk
     diagnostic = json.loads(path.read_text())
     assert diagnostic["diagnostic_only"] and not diagnostic["qualified"] and not diagnostic["admissible"]
     assert any(row["text"] == "Exception: packed failure\n" for row in diagnostic["markers"])
+
+
+def _same_image_from_every_compiler(monkeypatch):
+    original_run = platform.run
+
+    def run(command, **options):
+        result = original_run(command, **options)
+        if "--ir-scaffold=on" in command:
+            Path(command[command.index("-o") + 1]).write_bytes(b"\x7fELF self-reproducing compiler")
+        return result
+
+    monkeypatch.setattr(platform, "run", run)
+
+
+def _compiled_stages(events):
+    return [Path(event[0][event[0].index("-o") + 1]).name for event in _stage_compile_events(events)]
+
+
+def test_native_stages_record_whether_they_reproduce_their_compiler(tmp_path, monkeypatch):
+    events = _fake_platform(tmp_path, monkeypatch)
+    receipt = platform.run_chain("0", tmp_path / "chain", lock_held=True)
+    assert receipt["fixed_point"] and receipt["qualified"]
+    assert _compiled_stages(events) == ["pcc1", "pcc2", "pcc3"]
+    first, second, third = receipt["stages"]
+    assert "compiler_identity" not in first
+    assert second["compiler_identity"]["identical"] is False
+    assert second["compiler_identity"]["drift"] == "size"
+    assert second["compiler_identity"]["first_difference"] == 5
+    assert third["compiler_identity"] == {
+        "identical": True, "drift": "none", "left_size": 23, "right_size": 23,
+        "first_difference": None, "differing_pages": 0, "total_pages": 1, "page_bytes": 4096,
+    }
+
+
+def test_stage2_that_reproduces_pcc1_is_the_fixed_point(tmp_path, monkeypatch):
+    events = _fake_platform(tmp_path, monkeypatch)
+    _same_image_from_every_compiler(monkeypatch)
+    out = tmp_path / "chain"
+    receipt = platform.run_chain("0", out, lock_held=True)
+    assert receipt["fixed_point"] and receipt["qualified"]
+    assert [stage["stage"] for stage in receipt["stages"]] == [1, 2]
+    assert receipt["stages"][1]["compiler_identity"]["identical"] is True
+    assert _compiled_stages(events) == ["pcc1", "pcc2"]
+    assert not (out / "pcc3").exists() and not (out / "stage3.log").exists()
+    assert json.loads((out / "progress.json").read_text()) == receipt["stages"]
+
+
+def test_stage3_still_runs_when_required_or_for_a_stage2_only_chain(tmp_path, monkeypatch):
+    events = _fake_platform(tmp_path, monkeypatch)
+    _same_image_from_every_compiler(monkeypatch)
+    short = platform.run_chain("0", tmp_path / "short", stage_limit=2, lock_held=True)
+    assert [stage["stage"] for stage in short["stages"]] == [1, 2]
+    assert short["fixed_point"] is False and short["qualified"] is False
+    assert short["stages"][1]["compiler_identity"]["identical"] is True
+
+    monkeypatch.setenv("PCC_BOOTSTRAP_REQUIRE_STAGE3", "1")
+    del events[:]
+    receipt = platform.run_chain("0", tmp_path / "required", lock_held=True)
+    assert [stage["stage"] for stage in receipt["stages"]] == [1, 2, 3]
+    assert receipt["fixed_point"] and receipt["qualified"]
+    assert _compiled_stages(events) == ["pcc1", "pcc2", "pcc3"]
+    assert all("PCC_BOOTSTRAP_REQUIRE_STAGE3" not in event[1] for event in events)
+
+
+def test_stage3_drift_is_described_before_it_fails(tmp_path, monkeypatch):
+    _fake_platform(tmp_path, monkeypatch)
+    original_run = platform.run
+
+    def run(command, **options):
+        result = original_run(command, **options)
+        if "--ir-scaffold=on" in command and command[command.index("-o") + 1].endswith("pcc3"):
+            Path(command[command.index("-o") + 1]).write_bytes(b"\x7fELF immutable compilex")
+        return result
+
+    monkeypatch.setattr(platform, "run", run)
+    out = tmp_path / "chain"
+    with pytest.raises(RuntimeError, match=r"bytes drift: .* offset 0x16, 1 of 1 pages differ"):
+        platform.run_chain("0", out, lock_held=True)
+    assert not (out / "receipt.json").exists()

@@ -18,6 +18,13 @@ from __future__ import annotations
 import pytest
 
 from scripts import bootstrap
+from scripts import file_lock
+
+
+def _private_performance_lock(monkeypatch, tmp_path):
+    # Mocked stages take a lock of their own: the shared performance lock
+    # belongs to real heavy jobs and may be held by one right now.
+    monkeypatch.setattr(file_lock, "performance_lock_path", lambda root: tmp_path / "performance.lock")
 
 
 def _options(tmp_path, **environment):
@@ -90,6 +97,7 @@ def test_chain_runs_only_the_requested_stages(tmp_path, monkeypatch):
     options.start_stage = 2
     options.stage_limit = 2
     ran: list[int] = []
+    _private_performance_lock(monkeypatch, tmp_path)
     monkeypatch.setattr(bootstrap, "cache_identity_environment", lambda *a: None)
     monkeypatch.setattr(
         bootstrap, "run_stage", lambda stage, out, cmd, opts: ran.append(stage)
@@ -107,6 +115,7 @@ def test_reuse_stage1_skips_the_host_stage(tmp_path, monkeypatch):
     options.start_stage = 2
     options.stage_limit = 2
     ran: list[int] = []
+    _private_performance_lock(monkeypatch, tmp_path)
     monkeypatch.setattr(bootstrap, "cache_identity_environment", lambda *a: None)
     monkeypatch.setattr(
         bootstrap, "run_stage", lambda stage, out, cmd, opts: ran.append(stage)
@@ -291,18 +300,26 @@ def test_smoke_context_is_failure_only_and_cannot_replace_gate(tmp_path, monkeyp
     assert not list(options.out_dir.glob("stage-smoke.*"))
 
 
-def test_smoke_archive_defaults_to_the_repo_runtime_archive():
+def test_smoke_archive_defaults_to_the_repo_runtime_archive(tmp_path, monkeypatch):
+    # A fresh checkout has no built archive; give the default one to find.
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    assert bootstrap._smoke_runtime_archive(bootstrap.Options({})) == ""
+    built = tmp_path / "pcc" / "runtime" / "libpy_runtime_pcc_py.a"
+    built.parent.mkdir(parents=True)
+    built.write_bytes(b"!<arch>\n")
     archive = bootstrap._smoke_runtime_archive(bootstrap.Options({}))
-    assert archive.endswith("pcc/runtime/libpy_runtime_pcc_py.a")
+    assert archive == str(built)
     assert bootstrap._smoke_runtime_archive(
         bootstrap.Options({"PCC_RUNTIME_ARCHIVE": ""})
-    ).endswith("pcc/runtime/libpy_runtime_pcc_py.a")
+    ) == str(built)
 
 
 def test_self_stage_runs_through_the_python_native_deferred_wrapper(
     tmp_path, monkeypatch
 ):
-    options = _options(tmp_path)
+    archive = tmp_path / "libpy_runtime_pcc_py.a"
+    archive.write_bytes(b"!<arch>\n")
+    options = _options(tmp_path, PCC_RUNTIME_ARCHIVE=str(archive))
     options.out_dir.mkdir(parents=True, exist_ok=True)
     captured: list[list[str]] = []
 
@@ -387,3 +404,80 @@ def test_successful_stage_prints_the_cpu_split_next_to_wall_time(
         "PCC_BOOTSTRAP_STAGE_CPU stage=1 user_ms=900000 sys_ms=60000 "
         "cpu_ms=960000" in out
     )
+
+
+def _chain_writing(tmp_path, monkeypatch, images, **environment):
+    """Run the chain with each stage writing ``images[stage]``."""
+
+    options = _options(tmp_path, **environment)
+    ran: list[int] = []
+
+    def run_stage(stage, out, cmd, opts):
+        ran.append(stage)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(images[stage])
+
+    _private_performance_lock(monkeypatch, tmp_path)
+    monkeypatch.setattr(bootstrap, "cache_identity_environment", lambda *a: None)
+    monkeypatch.setattr(bootstrap, "run_stage", run_stage)
+    return options, ran
+
+
+def test_stage2_that_reproduces_pcc1_ends_the_chain(tmp_path, monkeypatch, capsys):
+    options, ran = _chain_writing(
+        tmp_path, monkeypatch, {1: b"compiler", 2: b"compiler", 3: b"never built"}
+    )
+    assert bootstrap.run_chain(options) == 0
+    assert ran == [1, 2]
+    assert not options.stage_output(3).exists()
+    out = capsys.readouterr().out
+    assert "PCC_BOOTSTRAP_STAGE_IDENTITY stage=2 compiler=pcc1 output=pcc2 identical=1" in out
+    assert "OK — Self-host gate passed at stage 2." in out
+
+
+def test_stage2_drift_sends_the_chain_to_stage3(tmp_path, monkeypatch, capsys):
+    options, ran = _chain_writing(
+        tmp_path, monkeypatch, {1: b"host-built", 2: b"native", 3: b"native"}
+    )
+    assert bootstrap.run_chain(options) == 0
+    assert ran == [1, 2, 3]
+    out = capsys.readouterr().out
+    assert "identical=0 drift=size" in out
+    assert "stage3 decides the fixed point" in out
+    assert "pcc2 and pcc3 are byte-identical" in out
+
+
+def test_stage3_drift_still_fails_after_stage2_drift(tmp_path, monkeypatch, capsys):
+    options, ran = _chain_writing(
+        tmp_path, monkeypatch, {1: b"host-built", 2: b"native-a", 3: b"native-b"}
+    )
+    assert bootstrap.run_chain(options) == 2
+    assert ran == [1, 2, 3]
+    assert "pcc2 / pcc3: bytes drift" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("requirement", ["environment", "argument"])
+def test_required_stage3_runs_after_a_reproducing_stage2(tmp_path, monkeypatch, capsys, requirement):
+    environment = {"PCC_BOOTSTRAP_REQUIRE_STAGE3": "1"} if requirement == "environment" else {}
+    options, ran = _chain_writing(
+        tmp_path, monkeypatch, {1: b"compiler", 2: b"compiler", 3: b"compiler"}, **environment
+    )
+    if requirement == "argument":
+        options = bootstrap.parse_args(["--require-stage3"], options)
+    assert options.require_stage3 is True
+    assert bootstrap.run_chain(options) == 0
+    assert ran == [1, 2, 3]
+    out = capsys.readouterr().out
+    assert "identical=1" in out and "--require-stage3: building pcc3 anyway." in out
+    assert "passed at stage 2" not in out
+
+
+def test_stage2_only_chain_is_unchanged(tmp_path, monkeypatch, capsys):
+    """Measurement runs that stop at stage2 read no stage image after it."""
+
+    options, ran = _chain_writing(tmp_path, monkeypatch, {1: b"compiler", 2: b"compiler"})
+    options.stage_limit = 2
+    monkeypatch.setattr(bootstrap, "compare_files", pytest.fail)
+    assert bootstrap.run_chain(options) == 0
+    assert ran == [1, 2]
+    assert "PCC_BOOTSTRAP_STAGE_IDENTITY" not in capsys.readouterr().out

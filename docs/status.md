@@ -41,6 +41,7 @@ identical compilers. Worker CPU availability varied. In five paired runs on thre
 Stage2 peaked at 5.73 GiB. Linking took 88 s and peaked at 4.72 GiB. At 1 GiB, a 21-module
 [native build](../tests/python/test_deferred_frontend_schedule.py) took 66 s but the host [packed-link test](../tests/python/test_native_object_fastpath.py) timed out at 90 s.
 Defer Stage3 until both stages beat 500 s. Recheck all four targets.
+The bootstrap drivers skip Stage3 when pcc2 is byte-identical to pcc1. Whether pcc1 and pcc2 match is not yet measured.
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)

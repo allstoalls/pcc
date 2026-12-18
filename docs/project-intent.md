@@ -56,6 +56,11 @@ pcc1      -> pcc2     the produced compiler can reproduce the compiler
 pcc2      -> pcc3     stable pcc2/pcc3 == a self-hosted fixed point
 ```
 
+When pcc2 is byte-identical to pcc1, pcc2 already reproduces itself: pcc3
+would repeat the pcc1 -> pcc2 build and rebuild the same bytes. The
+bootstrap drivers then end the chain after pcc2
+([why](../scripts/bootstrap.py)).
+
 **Seven obligations.** Each is operationalized by a track + gates in
 `docs/archive/goal/goal-prompt-through-2026-09-06.md`; the one-line form here is the guardrail, and the
 parenthetical is where it is actually enforced:
