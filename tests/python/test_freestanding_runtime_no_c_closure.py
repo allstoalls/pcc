@@ -1358,6 +1358,16 @@ def test_asyncio_socket_runtime_is_owned_by_pcc_python(
         "py_asyncio_fd_sockname",
         "py_asyncio_fd_peername",
         "py_asyncio_io_waitset_backend",
+        "py_asyncio_tcp_connect_start",
+        "py_asyncio_tcp_connect_finish",
+        "py_asyncio_fd_set_nonblocking",
+        "py_asyncio_fd_writable",
+        "py_asyncio_fd_send_some",
+        "py_asyncio_io_arm",
+        "py_asyncio_io_disarm",
+        "py_asyncio_io_wait",
+        "py_asyncio_io_ready_fd",
+        "py_asyncio_io_ready_events",
     ):
         assert owners[symbol] == expected_owner
 

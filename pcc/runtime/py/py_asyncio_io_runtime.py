@@ -7,6 +7,7 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY
 from pcc.unsafe import (
     cstr,
     define_global_i64,
+    define_global_i64_array,
     free,
     global_addr,
     global_load_ptr,
@@ -113,9 +114,29 @@ pcc_io_waitset_kqueue_available = extern(
 pcc_io_waitset_epoll_available = extern(
     "pcc_io_waitset_epoll_available", (), c_int32
 )
+pcc_io_waitset_init = extern("pcc_io_waitset_init", (c_ptr, c_int64), c_int64)
+pcc_io_waitset_add = extern(
+    "pcc_io_waitset_add", (c_ptr, c_int64, c_int64, c_int64, c_int64), c_int64
+)
+pcc_io_waitset_remove = extern("pcc_io_waitset_remove", (c_ptr, c_int64), c_int64)
+pcc_io_waitset_wait_until = extern(
+    "pcc_io_waitset_wait_until", (c_ptr, c_int64, c_int64, c_ptr), c_int64
+)
+pcc_platform_socket_set_nonblocking = extern(
+    "pcc_platform_socket_set_nonblocking", (c_int64,), c_int64
+)
 
 
 define_global_i64("pcc_asyncio_relay_step_last_progress", 0)
+# The asyncio event loop's readiness notifier: one PccIoWaitSet (88 bytes,
+# laid out as in py_io_waitset.h), its state (0 not yet initialized, 1 live
+# kqueue/epoll, -1 unavailable so the loop keeps its poll scan) and the
+# PccIoWaitResult of the last wait (ready, ready_len, timed_out, timeout_len).
+define_global_i64_array(
+    "pcc_asyncio_waitset_py", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+)
+define_global_i64("pcc_asyncio_waitset_state_py", 0)
+define_global_i64_array("pcc_asyncio_wait_result_py", 0, 0, 0, 0)
 
 
 def _none():
@@ -644,6 +665,191 @@ def py_asyncio_fd_send_all(fd_object, data_object) -> int:
         _raise_oserror(cstr("TCP send failed"))
         return -1
     return sent
+
+
+@c_abi_export("py_asyncio_fd_set_nonblocking")
+def py_asyncio_fd_set_nonblocking(fd_object) -> int:
+    """Make a transport's socket nonblocking, as asyncio transports are."""
+    fd: int = _fd_value(fd_object)
+    if fd < 0 or pcc_platform_socket_set_nonblocking(fd) < 0:
+        _raise_oserror(cstr("cannot make TCP socket nonblocking"))
+        return -1
+    return 0
+
+
+@c_abi_export("py_asyncio_fd_writable")
+def py_asyncio_fd_writable(fd_object) -> int:
+    """1 when a send on the fd returns without waiting, else 0."""
+    fd: int = _fd_value(fd_object)
+    if fd < 0:
+        return 1
+    ready: int = pcc_platform_poll_fd(fd, 4, 0)
+    while ready == -4:
+        ready = pcc_platform_poll_fd(fd, 4, 0)
+    if ready == 0:
+        return 0
+    return 1
+
+
+@c_abi_export("py_asyncio_fd_send_some")
+def py_asyncio_fd_send_some(fd_object, data_object, offset: int) -> int:
+    """Send what the socket accepts now from ``data[offset:]``.
+
+    Returns the byte count, 0 when the send would block, or -1 with OSError
+    raised.  The event loop calls it from write() and from its writer
+    callback, so a full socket buffer parks the bytes instead of the loop.
+    """
+    fd: int = _fd_value(fd_object)
+    data = _bytes_data(data_object)
+    length: int = _bytes_length(data_object)
+    if fd < 0:
+        _raise_oserror(cstr("invalid TCP send fd"))
+        return -1
+    if ptr_is_null(data) != 0 or length < 0 or offset < 0 or offset > length:
+        _raise_oserror(cstr("TCP send expects bytes-like data and a valid offset"))
+        return -1
+    if offset == length:
+        return 0
+    while True:
+        count: int = pcc_platform_socket_send(
+            fd, ptr_add(data, offset), length - offset, 0
+        )
+        if count > 0:
+            return count
+        if count == -4:
+            continue
+        if count == -11 or count == -35:
+            return 0
+        _raise_oserror(cstr("TCP send failed"))
+        return -1
+    return -1
+
+
+@c_abi_export("py_asyncio_tcp_connect_start")
+def py_asyncio_tcp_connect_start(host_object, port_object):
+    """Start a nonblocking TCP connect and return its fd.
+
+    The caller waits for writability on its event loop and then calls
+    py_asyncio_tcp_connect_finish, so a pending connect never blocks the loop.
+    """
+    port = stack_alloc(32)
+    host = _host_cstr(host_object)
+    if ptr_is_null(host) != 0:
+        host = cstr("127.0.0.1")
+    if _port_cstr(port_object, port, 32) < 0:
+        _raise_oserror(cstr("invalid TCP connect port"))
+        return null()
+    output = stack_alloc(8)
+    status: int = pcc_platform_tcp_connect_start(host, port, output)
+    if status < 0:
+        _raise_oserror(cstr("TCP connect failed"))
+        return null()
+    return py_int_from_i64(load_i64(output, 0))
+
+
+@c_abi_export("py_asyncio_tcp_connect_finish")
+def py_asyncio_tcp_connect_finish(fd_object) -> int:
+    """After writability, 1 when connected, 0 when still in progress.
+
+    A failed connect raises OSError; the caller still owns and closes the fd.
+    """
+    fd: int = _fd_value(fd_object)
+    if fd < 0:
+        _raise_oserror(cstr("invalid TCP connect fd"))
+        return -1
+    status: int = pcc_platform_socket_connect_observe(fd, 0)
+    while status == -4:
+        status = pcc_platform_socket_connect_observe(fd, 0)
+    if status == 3:
+        return 1
+    if status == 1:
+        return 0
+    _raise_oserror(cstr("TCP connect failed"))
+    return -1
+
+
+def _asyncio_waitset():
+    state = global_addr("pcc_asyncio_waitset_state_py")
+    current: int = load_i64(state, 0)
+    waitset = global_addr("pcc_asyncio_waitset_py")
+    if current == 1:
+        return waitset
+    if current < 0:
+        return null()
+    backend: int = 0
+    if pcc_io_waitset_epoll_available() != 0:
+        backend = 2
+    elif pcc_io_waitset_kqueue_available() != 0:
+        backend = 1
+    if backend == 0 or pcc_io_waitset_init(waitset, backend) != 0:
+        store_i64(state, 0, -1)
+        return null()
+    store_i64(state, 0, 1)
+    return waitset
+
+
+@c_abi_export("py_asyncio_io_arm")
+def py_asyncio_io_arm(fd_object, interest: int) -> int:
+    """Register or update ``fd`` with POLLIN/POLLOUT ``interest``.
+
+    Returns 1 when armed in the live kqueue/epoll waitset and 0 when this
+    platform has none, so the loop keeps scanning with poll.  A delivered fd is
+    unregistered (one-shot); the loop arms it again while it still waits.
+    """
+    fd: int = _fd_value(fd_object)
+    if fd < 0:
+        _raise_oserror(cstr("invalid asyncio fd"))
+        return -1
+    waitset = _asyncio_waitset()
+    if ptr_is_null(waitset) != 0:
+        return 0
+    if pcc_io_waitset_add(waitset, fd, interest, -1, 0) != 0:
+        _raise_oserror(cstr("asyncio readiness registration failed"))
+        return -1
+    return 1
+
+
+@c_abi_export("py_asyncio_io_disarm")
+def py_asyncio_io_disarm(fd_object) -> int:
+    fd: int = _fd_value(fd_object)
+    waitset = _asyncio_waitset()
+    if fd < 0 or ptr_is_null(waitset) != 0:
+        return 0
+    return pcc_io_waitset_remove(waitset, fd)
+
+
+@c_abi_export("py_asyncio_io_wait")
+def py_asyncio_io_wait(timeout_ms: int) -> int:
+    """Block until an armed fd is ready or ``timeout_ms`` passes (<0: no limit).
+
+    Returns the number of ready events, read with py_asyncio_io_ready_fd and
+    py_asyncio_io_ready_events until the next wait.
+    """
+    waitset = _asyncio_waitset()
+    if ptr_is_null(waitset) != 0:
+        _raise_oserror(cstr("asyncio has no live readiness waitset"))
+        return -1
+    now: int = pcc_runtime_monotonic_us() // 1000
+    deadline: int = -1
+    if timeout_ms >= 0:
+        deadline = now + timeout_ms
+    result = global_addr("pcc_asyncio_wait_result_py")
+    if pcc_io_waitset_wait_until(waitset, now, deadline, result) != 0:
+        _raise_oserror(cstr("asyncio readiness wait failed"))
+        return -1
+    return load_i64(result, 8)
+
+
+@c_abi_export("py_asyncio_io_ready_fd")
+def py_asyncio_io_ready_fd(index: int) -> int:
+    ready = load_ptr(global_addr("pcc_asyncio_wait_result_py"), 0)
+    return load_i64(ready, index * 16)
+
+
+@c_abi_export("py_asyncio_io_ready_events")
+def py_asyncio_io_ready_events(index: int) -> int:
+    ready = load_ptr(global_addr("pcc_asyncio_wait_result_py"), 0)
+    return load_i64(ready, index * 16 + 8)
 
 
 @c_abi_export("py_asyncio_fd_relay")

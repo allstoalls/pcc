@@ -27,16 +27,24 @@ _py_task_new: "extern" = extern("py_task_new", (c_ptr,), c_obj)
 _py_task_step: "extern" = extern("py_task_step", (c_ptr,), c_obj)
 _tcp_listen: "extern" = extern("py_asyncio_tcp_listen", (c_ptr, c_ptr, c_int64), c_obj)
 _tcp_accept: "extern" = extern("py_asyncio_tcp_accept", (c_ptr,), c_obj)
-_tcp_connect: "extern" = extern("py_asyncio_tcp_connect", (c_ptr, c_ptr), c_obj)
 _fd_recv: "extern" = extern("py_asyncio_fd_recv", (c_ptr, c_int64), c_obj)
 _fd_readable: "extern" = extern("py_asyncio_fd_readable", (c_ptr,), c_int64)
-_fd_send_all: "extern" = extern("py_asyncio_fd_send_all", (c_ptr, c_ptr), c_int64)
 _fd_relay: "extern" = extern("py_asyncio_fd_relay", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 _fd_relay_step: "extern" = extern("py_asyncio_fd_relay_step", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_obj)
 _fd_relay_step_last_progress: "extern" = extern("py_asyncio_fd_relay_step_last_progress", (), c_obj)
 _fd_close: "extern" = extern("py_asyncio_fd_close", (c_ptr,), c_int64)
 _fd_sockname: "extern" = extern("py_asyncio_fd_sockname", (c_ptr,), c_obj)
 _fd_peername: "extern" = extern("py_asyncio_fd_peername", (c_ptr,), c_obj)
+_fd_set_nonblocking: "extern" = extern("py_asyncio_fd_set_nonblocking", (c_ptr,), c_int64)
+_fd_writable: "extern" = extern("py_asyncio_fd_writable", (c_ptr,), c_int64)
+_fd_send_some: "extern" = extern("py_asyncio_fd_send_some", (c_ptr, c_ptr, c_int64), c_int64)
+_tcp_connect_start: "extern" = extern("py_asyncio_tcp_connect_start", (c_ptr, c_ptr), c_obj)
+_tcp_connect_finish: "extern" = extern("py_asyncio_tcp_connect_finish", (c_ptr,), c_int64)
+_io_arm: "extern" = extern("py_asyncio_io_arm", (c_ptr, c_int64), c_int64)
+_io_disarm: "extern" = extern("py_asyncio_io_disarm", (c_ptr,), c_int64)
+_io_wait: "extern" = extern("py_asyncio_io_wait", (c_int64,), c_int64)
+_io_ready_fd: "extern" = extern("py_asyncio_io_ready_fd", (c_int64,), c_int64)
+_io_ready_events: "extern" = extern("py_asyncio_io_ready_events", (c_int64,), c_int64)
 _io_waitset_backend: "extern" = extern(
     "py_asyncio_io_waitset_backend", (), c_obj
 )
@@ -101,6 +109,45 @@ def _reader_ready(loop, fd, future):
     loop.remove_reader(fd)
     if not future.done():
         future.set_result(None)
+
+
+def _open_server_count():
+    # Without a live waitset the loop rescans listening servers every 1ms; a
+    # closed server stays in _SERVERS but no longer shortens that sleep.
+    count = 0
+    for server in _SERVERS:
+        if not server._closed:
+            count += 1
+    return count
+
+
+def _writer_ready(loop, fd, future):
+    loop.remove_writer(fd)
+    if not future.done():
+        future.set_result(None)
+
+
+def _current_loop():
+    loop = _RUNNING_LOOP_BOX[0]
+    if loop is None:
+        loop = get_event_loop()
+    return loop
+
+
+# Readiness bits shared with py_io_waitset.h. Errors, hang-ups and invalid
+# fds wake both directions so the next recv or send reports them.
+_IO_IN = 0x0001
+_IO_OUT = 0x0004
+_IO_READ_EVENTS = 0x0001 | 0x0008 | 0x0010 | 0x0020
+_IO_WRITE_EVENTS = 0x0004 | 0x0008 | 0x0010 | 0x0020
+# Upper bound of one blocking readiness wait in milliseconds. The loop has no
+# cross-thread wakeup, so it only bounds an idle wait; one wakeup per second.
+_IO_WAIT_MAX_MS = 1000
+
+# StreamWriter.drain() waits while more than the high-water mark is queued
+# and resumes at the low-water mark, as CPython's flow-control defaults.
+_WRITE_HIGH_WATER = 65536
+_WRITE_LOW_WATER = 16384
 
 
 def _bytes_find(data, needle):
@@ -830,9 +877,15 @@ class StreamReader:
         return self._eof and len(self._buffer) == 0
 
     def _fd(self):
-        if self._transport is None:
+        transport = self._transport
+        if transport is None:
             return None
-        return self._transport._fd
+        if isinstance(transport, _SocketTransport) and transport._socket_closed:
+            # As CPython after connection_lost: a closed transport reads as
+            # end of stream, never through a descriptor number reused since.
+            self._eof = True
+            return None
+        return transport._fd
 
     def _fill_once(self, n=65536):
         fd = self._fd()
@@ -1033,17 +1086,160 @@ class _SocketTransport(Transport):
         )
         self._fd = fd
         self._socket = sock
+        # Bytes the socket has not accepted yet, as chunks; the first chunk's
+        # sent prefix length is _pending_offset.
+        self._pending = []
+        self._pending_offset = 0
+        self._pending_size = 0
+        self._write_error = None
+        self._writer_loop = None
+        self._socket_closed = False
+        self._drain_waiters = []
+        self._close_waiters = []
+        self._high_water = _WRITE_HIGH_WATER
+        self._low_water = _WRITE_LOW_WATER
+        _fd_set_nonblocking(fd)
 
     def close(self):
-        if not self._closed:
-            self._closed = True
-            self._socket.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._pending_size == 0:
+            self._close_socket()
+        # Otherwise the writer callback closes the socket after the flush.
+
+    def abort(self):
+        self._closed = True
+        self._pending = []
+        self._pending_offset = 0
+        self._pending_size = 0
+        self._close_socket()
+
+    def _stop_writing(self):
+        loop = self._writer_loop
+        if loop is not None:
+            self._writer_loop = None
+            loop.remove_writer(self._fd)
+
+    def _close_socket(self):
+        if self._socket_closed:
+            return
+        self._socket_closed = True
+        self._stop_writing()
+        _current_loop()._fd_closing(self._fd)
+        self._socket.close()
+        self._wake_drain_waiters()
+        waiters = self._close_waiters
+        self._close_waiters = []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_result(None)
 
     def write(self, data):
-        if self._closed:
+        if self._closed or self._write_error is not None:
             return None
-        _fd_send_all(self._fd, data)
+        if not isinstance(data, bytes):
+            data = bytes(data)
+        if len(data) == 0:
+            return None
+        if self._pending_size > 0:
+            self._pending.append(data)
+            self._pending_size += len(data)
+            return None
+        try:
+            sent = _fd_send_some(self._fd, data, 0)
+        except OSError as error:
+            self._fail(error)
+            return None
+        if sent == len(data):
+            return None
+        if sent > 0:
+            data = data[sent:]
+        self._pending.append(data)
+        self._pending_size = len(data)
+        loop = _current_loop()
+        self._writer_loop = loop
+        loop.add_writer(self._fd, self._on_writable)
         return None
+
+    def _on_writable(self):
+        while self._pending:
+            chunk = self._pending[0]
+            try:
+                sent = _fd_send_some(self._fd, chunk, self._pending_offset)
+            except OSError as error:
+                self._fail(error)
+                return None
+            if sent == 0:
+                break
+            self._pending_offset += sent
+            self._pending_size -= sent
+            if self._pending_offset == len(chunk):
+                self._pending.pop(0)
+                self._pending_offset = 0
+        if self._pending_size <= self._low_water:
+            self._wake_drain_waiters()
+        if self._pending_size == 0:
+            self._stop_writing()
+            if self._closed:
+                self._close_socket()
+        return None
+
+    def _fail(self, error):
+        self._write_error = error
+        self._pending = []
+        self._pending_offset = 0
+        self._pending_size = 0
+        self._stop_writing()
+        self._wake_drain_waiters()
+        if self._closed:
+            self._close_socket()
+
+    def _wake_drain_waiters(self):
+        waiters = self._drain_waiters
+        self._drain_waiters = []
+        for waiter in waiters:
+            if waiter.done():
+                continue
+            if self._write_error is not None:
+                waiter.set_exception(self._write_error)
+            else:
+                waiter.set_result(None)
+
+    def _drain(self):
+        if self._write_error is not None:
+            raise self._write_error
+        if self._pending_size <= self._high_water:
+            return _completed_future(None)
+        waiter = _current_loop().create_future()
+        self._drain_waiters.append(waiter)
+        return waiter
+
+    def _wait_closed(self):
+        if self._socket_closed or not self._closed:
+            return _completed_future(None)
+        waiter = _current_loop().create_future()
+        self._close_waiters.append(waiter)
+        return waiter
+
+    def get_write_buffer_size(self):
+        return self._pending_size
+
+    def get_write_buffer_limits(self):
+        return (self._low_water, self._high_water)
+
+    def set_write_buffer_limits(self, high=None, low=None):
+        if high is None:
+            if low is None:
+                high = _WRITE_HIGH_WATER
+            else:
+                high = 4 * low
+        if low is None:
+            low = high // 4
+        if not high >= low >= 0:
+            raise ValueError('high (%r) must be >= low (%r) must be >= 0' % (high, low))
+        self._high_water = high
+        self._low_water = low
 
 
 class StreamWriter:
@@ -1052,6 +1248,10 @@ class StreamWriter:
         self._protocol = protocol
         self._reader = reader
         self._loop = loop
+
+    @property
+    def transport(self):
+        return self._transport
 
     def write(self, data):
         return self._transport.write(data)
@@ -1075,9 +1275,15 @@ class StreamWriter:
         return self._transport.close()
 
     def drain(self):
+        transport = self._transport
+        if isinstance(transport, _SocketTransport):
+            return transport._drain()
         return _completed_future(None)
 
     def wait_closed(self):
+        transport = self._transport
+        if isinstance(transport, _SocketTransport):
+            return transport._wait_closed()
         return _completed_future(None)
 
 
@@ -1096,7 +1302,8 @@ def _stream_relay_endpoint(awaitable):
         writer = args[i + 1]
         if isinstance(reader, StreamReader) and isinstance(writer, StreamWriter):
             transport = writer._transport
-            if isinstance(transport, _SocketTransport):
+            if (isinstance(transport, _SocketTransport) and not transport._closed
+                    and transport._pending_size == 0):
                 read_fd = reader._fd()
                 write_fd = transport._fd
                 if not _is_none(read_fd) and not _is_none(write_fd):
@@ -1161,6 +1368,14 @@ def _drive_relays():
         relay = _ACTIVE_RELAYS[i]
         result = _fd_relay_step(relay[2], relay[3], relay[4], relay[5], relay[6])
         if _is_none(result):
+            # The step closed the relay's fds; drop their readiness
+            # registrations before a new socket can reuse the numbers.
+            loop = _RUNNING_LOOP_BOX[0]
+            if loop is not None:
+                loop._disarm(relay[2])
+                loop._disarm(relay[3])
+                loop._disarm(relay[4])
+                loop._disarm(relay[5])
             _mark_task_done(relay[0])
             _mark_task_done(relay[1])
             _ACTIVE_RELAYS.pop(i)
@@ -1295,8 +1510,13 @@ class _Loop:
         self._timer_sequence = 0
         self._exception_handler = None
         self._task_factory = None
-        # fd -> _Handle of add_reader, polled once per loop iteration.
+        # fd -> _Handle of add_reader / add_writer. With a live kqueue/epoll
+        # waitset the loop blocks on readiness; otherwise it polls them.
         self._readers = {}
+        self._writers = {}
+        # fd -> interest currently registered in the waitset. A delivered fd
+        # is unregistered (one-shot) and armed again while it still waits.
+        self._armed = {}
 
     def create_future(self):
         return Future(loop=self)
@@ -1336,25 +1556,33 @@ class _Loop:
         now = self.time()
         while self._timers and self._timers[0][2].cancelled():
             _heappop(self._timers)
-        if not self._ready:
-            delay = 0.001
-            if self._timers:
-                delay = max(0.0, self._timers[0][0] - now)
-                if _SERVERS or _ACTIVE_RELAYS or self._readers:
-                    delay = min(delay, 0.001)
-            if delay > 0:
-                _time.sleep(delay)
-            now = self.time()
+        if not self._wait_io(now):
+            # No live kqueue/epoll waitset (or nothing to wait on): sleep to
+            # the next timer, scanning fds, servers and relays every 1ms.
+            if not self._ready:
+                delay = 0.001
+                if self._timers:
+                    delay = max(0.0, self._timers[0][0] - now)
+                    if (self._readers or self._writers or _ACTIVE_RELAYS
+                            or _open_server_count() > 0):
+                        delay = min(delay, 0.001)
+                if delay > 0:
+                    _time.sleep(delay)
+            # Level-triggered, as a selector loop: a reader whose fd still
+            # has data after its callback is scheduled again next pass.
+            if self._readers:
+                for fd, handle in list(self._readers.items()):
+                    if _fd_readable(fd) != 0:
+                        self._ready.append(handle)
+            if self._writers:
+                for fd, handle in list(self._writers.items()):
+                    if _fd_writable(fd) != 0:
+                        self._ready.append(handle)
+        now = self.time()
         while self._timers and self._timers[0][0] <= now:
             record = _heappop(self._timers)
             if not record[2].cancelled():
                 self._ready.append(record[2])
-        if self._readers:
-            # Level-triggered, as a selector loop: a reader whose fd still
-            # has data after its callback is scheduled again next pass.
-            for fd, handle in list(self._readers.items()):
-                if _fd_readable(fd) != 0:
-                    self._ready.append(handle)
         ready = self._ready
         self._ready = []
         for handle in ready:
@@ -1368,6 +1596,89 @@ class _Loop:
             if not server._closed:
                 server._accept_once()
         _drive_relays()
+
+    def _wait_io(self, now):
+        """Block on the live readiness waitset; False when there is none.
+
+        Waits on readers, writers, listening servers and the read sides of
+        active relays until one is ready, the next timer is due, or at once
+        when callbacks are ready. Delivered readers and writers are scheduled
+        like a level-triggered selector; servers and relays are served by the
+        accept and relay passes that follow every wait.
+        """
+        readers = self._readers
+        writers = self._writers
+        interest = {}
+        for fd in readers:
+            interest[fd] = _IO_IN
+        for fd in writers:
+            interest[fd] = interest.get(fd, 0) | _IO_OUT
+        for server in _SERVERS:
+            if not server._closed:
+                interest[server._fd] = interest.get(server._fd, 0) | _IO_IN
+        for relay in _ACTIVE_RELAYS:
+            if (relay[6] & 1) != 0:
+                interest[relay[2]] = interest.get(relay[2], 0) | _IO_IN
+            if (relay[6] & 2) != 0:
+                interest[relay[4]] = interest.get(relay[4], 0) | _IO_IN
+        if not interest:
+            return False
+        armed = self._armed
+        for fd in list(armed):
+            if fd not in interest:
+                del armed[fd]
+                _io_disarm(fd)
+        for fd, bits in interest.items():
+            if armed.get(fd) != bits:
+                if _io_arm(fd, bits) == 0:
+                    return False
+                armed[fd] = bits
+        timeout_ms = _IO_WAIT_MAX_MS
+        if self._ready:
+            timeout_ms = 0
+        elif self._timers:
+            remaining = max(0.0, self._timers[0][0] - now) * 1000.0
+            timeout_ms = int(remaining)
+            if timeout_ms < remaining:
+                timeout_ms += 1
+            if timeout_ms > _IO_WAIT_MAX_MS:
+                timeout_ms = _IO_WAIT_MAX_MS
+        count = _io_wait(timeout_ms)
+        index = 0
+        while index < count:
+            fd = _io_ready_fd(index)
+            events = _io_ready_events(index)
+            armed.pop(fd, None)
+            handle = readers.get(fd)
+            if handle is not None and (events & _IO_READ_EVENTS) != 0:
+                self._ready.append(handle)
+            handle = writers.get(fd)
+            if handle is not None and (events & _IO_WRITE_EVENTS) != 0:
+                self._ready.append(handle)
+            index += 1
+        return True
+
+    def _forget_fd(self, fd):
+        # Drop the registration once nothing waits on fd; an fd that still
+        # waits in the other direction is armed again before the next wait.
+        if fd not in self._readers and fd not in self._writers:
+            self._disarm(fd)
+
+    def _disarm(self, fd):
+        if fd in self._armed:
+            del self._armed[fd]
+            _io_disarm(fd)
+
+    def _fd_closing(self, fd):
+        # A transport is closing fd: unregister it before the number can be
+        # reused, and let any task waiting on it run and see the closed fd.
+        self._disarm(fd)
+        handle = self._readers.pop(fd, None)
+        if handle is not None:
+            self._ready.append(handle)
+        handle = self._writers.pop(fd, None)
+        if handle is not None:
+            self._ready.append(handle)
 
     def run_forever(self):
         if self._running or self._closed:
@@ -1393,6 +1704,10 @@ class _Loop:
         self._ready = []
         self._timers = []
         self._readers = {}
+        self._writers = {}
+        for fd in list(self._armed):
+            _io_disarm(fd)
+        self._armed = {}
 
     def is_closed(self):
         return self._closed
@@ -1445,7 +1760,23 @@ class _Loop:
     def remove_reader(self, fd):
         if not isinstance(fd, int):
             fd = fd.fileno()
-        return self._readers.pop(fd, None) is not None
+        removed = self._readers.pop(fd, None) is not None
+        self._forget_fd(fd)
+        return removed
+
+    def add_writer(self, fd, callback, *args):
+        if self._closed:
+            raise RuntimeError('event loop is closed')
+        if not isinstance(fd, int):
+            fd = fd.fileno()
+        self._writers[fd] = _Handle(callback, args, None)
+
+    def remove_writer(self, fd):
+        if not isinstance(fd, int):
+            fd = fd.fileno()
+        removed = self._writers.pop(fd, None) is not None
+        self._forget_fd(fd)
+        return removed
 
     def run_in_executor(self, executor, fn, *args):
         raise NotImplementedError('executor integration is not implemented')
@@ -1471,6 +1802,10 @@ class _Server:
     def close(self):
         if not self._closed:
             self._closed = True
+            self._loop._disarm(self._fd)
+            loop = _RUNNING_LOOP_BOX[0]
+            if loop is not None and loop is not self._loop:
+                loop._disarm(self._fd)
             for sock in self.sockets:
                 sock.close()
 
@@ -1692,7 +2027,7 @@ async def gather(*aws, return_exceptions=False):
         raise
 
 
-def open_connection(*args, **kwargs):
+async def open_connection(*args, **kwargs):
     host = None
     port = None
     if len(args) > 0:
@@ -1703,15 +2038,31 @@ def open_connection(*args, **kwargs):
         host = kwargs.get("host")
     if "port" in kwargs:
         port = kwargs.get("port")
-    fd = _tcp_connect(host, port)
+    if kwargs.get("ssl"):
+        raise NotImplementedError("asyncio.open_connection(ssl=...) has no native TLS stream")
+    fd = _tcp_connect_start(host, port)
     if _is_none(fd):
         raise OSError("asyncio.open_connection failed")
+    # A nonblocking connect: the loop serves other tasks until the socket is
+    # writable, then SO_ERROR tells whether the connection succeeded.
+    loop = _current_loop()
+    try:
+        while _tcp_connect_finish(fd) == 0:
+            future = loop.create_future()
+            loop.add_writer(fd, _writer_ready, loop, fd, future)
+            try:
+                await future
+            finally:
+                loop.remove_writer(fd)
+    except BaseException:
+        _fd_close(fd)
+        raise
     sock = _Socket(fd)
     transport = _SocketTransport(fd, sock)
     reader = StreamReader()
     reader.set_transport(transport)
-    writer = StreamWriter(transport, None, reader, get_event_loop())
-    return _completed_future((reader, writer))
+    writer = StreamWriter(transport, None, reader, loop)
+    return (reader, writer)
 
 
 async def open_unix_connection(*args, **kwargs):
@@ -1731,6 +2082,8 @@ def start_server(*args, **kwargs):
         host = args[1]
     if len(args) > 2:
         port = args[2]
+    if kwargs.get("ssl"):
+        raise NotImplementedError("asyncio.start_server(ssl=...) has no native TLS stream")
     reuse_port = 1 if kwargs.get("reuse_port") else 0
     fd = _tcp_listen(host, port, reuse_port)
     if _is_none(fd):
