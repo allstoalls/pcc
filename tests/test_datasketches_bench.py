@@ -100,3 +100,29 @@ def test_all_five_reference_arms_do_equal_work(tmp_path):
     # (at N=20000 it does; at N=10^7 all five agree bit for bit).
     estimates = [summary['theta_lg12']['result'] for summary in result['summary'].values()]
     assert all(math.isclose(value, estimates[0], rel_tol=4 * sys.float_info.epsilon) for value in estimates)
+
+
+def test_reference_launches_are_recorded_commands_not_shell_scripts(tmp_path):
+    launch = bench.write_launch(tmp_path / 'python-ref.json', ['/opt/python', 'workload.py'], {'PYTHONPATH': '/site'})
+    assert bench.launch_command(launch) == (['/opt/python', 'workload.py'], {'PYTHONPATH': '/site'})
+    assert not launch.read_text().startswith('#!')
+    binary = tmp_path / 'cpp-ref'
+    assert bench.launch_command(binary) == ([str(binary)], {})
+
+
+TIME = None if shutil.which('/usr/bin/time') else 'needs /usr/bin/time for the resident-set report'
+
+
+@pytest.mark.pcc_gate(unavailable=TIME)
+def test_measure_runs_a_recorded_launch_with_its_environment(tmp_path):
+    workload = tmp_path / 'workload.py'
+    workload.write_text(
+        'import json, os, sys\n'
+        'n = int(sys.argv[1])\n'
+        'assert os.environ["PCC_BENCH_PROBE"] == "set"\n'
+        'for family in ' + repr(bench.FAMILIES) + ':\n'
+        '    print(json.dumps({"family": family, "n": n, "seconds": 0.5, "result": 1.0}))\n')
+    launch = bench.write_launch(tmp_path / 'probe.json', [sys.executable, str(workload)], {'PCC_BENCH_PROBE': 'set'})
+    rows, rss = bench.measure(launch, 7, 1 << 40)
+    assert tuple(rows) == bench.FAMILIES and all(row['n'] == 7 for row in rows.values())
+    assert rss > 0

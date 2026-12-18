@@ -290,7 +290,7 @@ export PCC_RESEARCH_PYTHON="$PY" PCC_RESEARCH_LOCK="$LOCK"
 # For the source-copy controls in the same invocation:
 export PCC_RESEARCH_SOURCE="$PWD"
 env -u PCC_RESEARCH_BASELINE_SOURCE PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
-  scripts/research/run_bounded_host_pytest.sh -p xdist.plugin -vv --tb=short \
+  scripts/research/run_bounded_host_pytest.py -p xdist.plugin -vv --tb=short \
   tests/research/test_confined_jdk_metadata.py \
   tests/research/test_confined_jdk_policy.py \
   experimental/record_scope_lifetime/test_escape_boundaries.py \

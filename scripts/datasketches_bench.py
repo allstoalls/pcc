@@ -158,9 +158,7 @@ def build_java_reference(build):
     arguments = build / "javac-sources.txt"
     arguments.write_text("\n".join(sources) + "\n")
     run([str(java_home / "bin/javac"), "--release", "25", "-nowarn", "-d", str(classes), f"@{arguments}"], timeout=1800)
-    launcher = build / "java-ref"
-    launcher.write_text("#!/bin/sh\nexec " + str(java_home / "bin/java") + " -cp " + str(classes) + ' Workload "$@"\n')
-    launcher.chmod(0o755)
+    launcher = write_launch(build / "java-ref.json", [str(java_home / "bin/java"), "-cp", str(classes), "Workload"])
     return launcher, {"compiler": installed["versions"]["java"], "flags": "javac --release 25; default JVM flags"}
 
 
@@ -201,12 +199,26 @@ def build_python_reference(build):
     wheel, = wheels.glob("*.whl")
     site = build / "python-site"
     run([uv, "pip", "install", "--python", str(python), "--no-deps", "--target", str(site), str(wheel)], timeout=600)
-    launcher = build / "python-ref"
-    launcher.write_text(f"#!/bin/sh\nPYTHONPATH={site} exec {python} {WORKLOAD / 'workload.py'} \"$@\"\n")
-    launcher.chmod(0o755)
+    launcher = write_launch(build / "python-ref.json", [str(python), str(WORKLOAD / "workload.py")],
+                            {"PYTHONPATH": str(site)})
     return launcher, {"compiler": installed["versions"]["python"] + ", " + ", ".join(installed["python_requirements"]),
                       "flags": "upstream setup.py/CMake Release; ExternalProject redirected to the pinned C++ copy",
                       "wheel": wheel.name, "wheel_sha256": sha256(wheel)}
+
+
+def write_launch(path, argv, environment=None):
+    """Record how to run an arm that is not one executable file, without a shell."""
+    path.write_text(json.dumps({"argv": list(argv), "environment": dict(environment or {})},
+                               indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def launch_command(binary):
+    """The argv prefix and extra environment that run one built arm."""
+    if binary.suffix == ".json":
+        launch = json.loads(binary.read_text())
+        return list(launch["argv"]), dict(launch["environment"])
+    return [str(binary)], {}
 
 
 def unavailable_reference(arm):
@@ -231,11 +243,13 @@ def parse_output(text, n):
 
 def measure(binary, n, rss_cap):
     """One process: workload rows plus its maximum resident set (bytes)."""
+    argv, extra = launch_command(binary)
     if sys.platform == "darwin":
-        command, pattern, scale = ["/usr/bin/time", "-l", str(binary), str(n)], r"(\d+)\s+maximum resident set size", 1
+        command, pattern, scale = ["/usr/bin/time", "-l", *argv, str(n)], r"(\d+)\s+maximum resident set size", 1
     else:
-        command, pattern, scale = ["/usr/bin/time", "-v", str(binary), str(n)], r"Maximum resident set size \(kbytes\): (\d+)", 1024
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=600, start_new_session=True)
+        command, pattern, scale = ["/usr/bin/time", "-v", *argv, str(n)], r"Maximum resident set size \(kbytes\): (\d+)", 1024
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=600, start_new_session=True,
+                               env={**os.environ, **extra} if extra else None)
     if completed.returncode:
         raise RuntimeError(f"{binary.name} exited {completed.returncode}: {completed.stderr[-2000:]}")
     found = re.search(pattern, completed.stderr)
