@@ -4,187 +4,189 @@ Every unfinished row of `docs/goal/task-board.yaml` (status other than DONE_STRO
 
 The human's decision (2026-09-06): the task board, `docs/goal/evidence` (924 files) and the goal machinery are to be retired in favour of issues plus distilled knowledge docs; the recorded session had not performed that deletion. The original session handoff is preserved in the external recovery archive described in [current status](status.md#evidence-and-recovery). This historical decision does not authorize further deletion today.
 
+Rows without a link no longer have an issue: on 2026-12-19 the issues that current documents no longer cited were deleted.
+
 ## allstoalls/pcc (179 issues)
 
-- `ARCH-P0-PROVENANCE-GRANULE-MAP` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/63
-- `ARCH-P1-EXACT-INDEX-ALLOC-ROLLBACK` (P1, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/64
-- `ARCH-P1-MANAGED-POINTER-PROVENANCE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/104
-- `ARCH-P2-C-CODEGEN-DECOMPOSE` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/100
-- `ARCH-P2-PCC1-PYTEST-EXTRACT` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/101
+- `ARCH-P0-PROVENANCE-GRANULE-MAP` (P0, IN_PROGRESS)
+- `ARCH-P1-EXACT-INDEX-ALLOC-ROLLBACK` (P1, TODO_NEEDS_DESIGN)
+- `ARCH-P1-MANAGED-POINTER-PROVENANCE` (P1, DONE_WEAK)
+- `ARCH-P2-C-CODEGEN-DECOMPOSE` (P2, DONE_WEAK)
+- `ARCH-P2-PCC1-PYTEST-EXTRACT` (P2, DONE_WEAK)
 - `ARCH-P2-PIPELINE-DECOMPOSE` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/98
-- `ARCH-P2-PORT-ABI-AUTOGEN` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/103
+- `ARCH-P2-PORT-ABI-AUTOGEN` (P2, DONE_WEAK)
 - `ARCH-P2-SELF-IR-PARSER-STRUCTURE` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/102
-- `AUD-P2-SELF-MODULE-SPECIAL-CASES-IN-CODEGEN` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/67
-- `BACKEND-P1-AARCH64-SIMD-BLOCK-NOT-ENCODABLE` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/58
-- `BUG-P0-NUMPY-IMPORT-SILENT-NULL-CALL-BLOCKS-L4-L5` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/134
-- `BUG-P1-APP-LINK-RUNTIME-REBUILD-FAILS-OPEN` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/132
+- `AUD-P2-SELF-MODULE-SPECIAL-CASES-IN-CODEGEN` (P2, DONE_WEAK)
+- `BACKEND-P1-AARCH64-SIMD-BLOCK-NOT-ENCODABLE` (P1, TODO_READY)
+- `BUG-P0-NUMPY-IMPORT-SILENT-NULL-CALL-BLOCKS-L4-L5` (P0, DONE_WEAK)
+- `BUG-P1-APP-LINK-RUNTIME-REBUILD-FAILS-OPEN` (P1, DONE_WEAK)
 - `BUG-P1-CALL-RET-ROOT-ALLOCA-LOOP-STACK-OVERFLOW` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/152
-- `BUG-P1-DEEP-PY-RECURSION-SIGSEGV-NOT-RECURSIONERROR` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/154
-- `BUG-P1-GETATTR-BUILTIN-RESULT-OWNERSHIP` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/136
-- `BUG-P1-NUMPY-DYN-REACHABILITY-SELFBACKEND-LINK-GAP` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/153
-- `BUG-P1-PCC1-DUPLICATE-DEF-MERGES-INTO-ONE-DEFINE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/131
+- `BUG-P1-DEEP-PY-RECURSION-SIGSEGV-NOT-RECURSIONERROR` (P1, TODO_READY)
+- `BUG-P1-GETATTR-BUILTIN-RESULT-OWNERSHIP` (P1, IN_PROGRESS)
+- `BUG-P1-NUMPY-DYN-REACHABILITY-SELFBACKEND-LINK-GAP` (P1, DONE_WEAK)
+- `BUG-P1-PCC1-DUPLICATE-DEF-MERGES-INTO-ONE-DEFINE` (P1, DONE_WEAK)
 - `BUG-P2-DEFERRED-PLAN-STATE-PERSISTENCE-HYGIENE` (P2, TODO_READY): https://github.com/allstoalls/pcc/issues/137
-- `BUILD-P0-BOOTSTRAP-STDLIB-REACHABILITY-CLOSURE` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/8
-- `BUILD-P0-PCC1-NATIVE-MACHO-LINK-OWNER` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/7
-- `BUILD-P1-BOUNDED-COMPILER-CACHE-RETENTION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/90
-- `BUILD-P1-HATCH-EDITABLE-ISOLATION-IMPORT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/94
+- `BUILD-P0-BOOTSTRAP-STDLIB-REACHABILITY-CLOSURE` (P0, TODO_READY)
+- `BUILD-P0-PCC1-NATIVE-MACHO-LINK-OWNER` (P0, TODO_READY)
+- `BUILD-P1-BOUNDED-COMPILER-CACHE-RETENTION` (P1, DONE_WEAK)
+- `BUILD-P1-HATCH-EDITABLE-ISOLATION-IMPORT` (P1, DONE_WEAK)
 - `BUILD-P1-RUNTIME-ARCHIVE-CONCURRENT-PUBLISH` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/89
 - `CPY-P0-CURRENT-HEAD-RELEASE-FIXED-POINT` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/163
 - `CPY-P0-GENERIC-PACKAGE-ABI` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/166
 - `CPY-P0-HOSTLESS-RUNTIME-BUILD` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/165
 - `CPY-P0-LANGUAGE-SEMANTIC-COMPATIBILITY` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/164
-- `CPY-P0-PCC1-PROFILING-SAMPLING-PARITY` (P0, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/122
+- `CPY-P0-PCC1-PROFILING-SAMPLING-PARITY` (P0, TODO_NEEDS_DESIGN)
 - `CPY-P0-PYTHON-USER-TOOLING` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/167
 - `CPY-P0-TIER1-PURE-PYTHON-SERVICE-REPLACEMENT` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/168
 - `CPY-P0-TIER2-SCIENTIFIC-BUILD-ECOSYSTEM-REPLACEMENT` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/169
 - `CPY-P0-TIER3-PYTHON3-DROPIN-REPLACEMENT` (P0, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/170
-- `DOC-P1-INVESTIGATION-STATUS-SCHEMA-MIGRATION` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/19
-- `DX-P1-RUNTIME-DIAGNOSTIC-FIDELITY` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/130
-- `FE-P0-RAW-POINTER-STATIC-TYPE` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/16
-- `FE-P1-FREESTANDING-INTRINSIC-INT-ANNOTATION-RED` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/52
+- `DOC-P1-INVESTIGATION-STATUS-SCHEMA-MIGRATION` (P1, TODO_READY)
+- `DX-P1-RUNTIME-DIAGNOSTIC-FIDELITY` (P1, DONE_WEAK)
+- `FE-P0-RAW-POINTER-STATIC-TYPE` (P0, IN_PROGRESS)
+- `FE-P1-FREESTANDING-INTRINSIC-INT-ANNOTATION-RED` (P1, TODO_READY)
 - `GATE-P1-QUALIFY-2026-08-08-RUNTIME-AND-FRONTEND-CHANGES` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/133
 - `GC-P0-CONTAINER-CALLBACK-MUTATION-COMMIT` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/45
-- `GC-P0-EXPLICIT-COLLECT-SWEEPS-WITHOUT-MARK-COMPLETE` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/42
-- `GC-P0-FIVE-GC-MATURE-RESOURCE-EFFICIENCY` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/34
+- `GC-P0-EXPLICIT-COLLECT-SWEEPS-WITHOUT-MARK-COMPLETE` (P0, DONE_WEAK)
+- `GC-P0-FIVE-GC-MATURE-RESOURCE-EFFICIENCY` (P0, TODO_READY)
 - `GC-P0-GENERATIONAL-STRICT-HANGS-ON-COLLECT-INSIDE-LIST-OP` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/41
-- `GC-P1-BACKEND1-INCREMENTAL-STEP-COUNT-BOUND` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/62
-- `GC-P1-BACKEND3-CYCLE-COLLECT-UNDERCOUNT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/150
-- `GC-P1-BACKEND4-AGING-MIDSTOP-PROMOTION` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/61
-- `GC-P1-BACKEND4-CONCURRENT-SURVIVOR-FINALIZED` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/44
-- `GC-P1-BACKEND4-FRESH-ALLOC-FILTER-DISAGREEMENT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/57
-- `GC-P1-BACKEND4-RELOCATABLE-TAGS-LACK-FRESH-ALLOC` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/38
+- `GC-P1-BACKEND1-INCREMENTAL-STEP-COUNT-BOUND` (P1, TODO_READY)
+- `GC-P1-BACKEND3-CYCLE-COLLECT-UNDERCOUNT` (P1, DONE_WEAK)
+- `GC-P1-BACKEND4-AGING-MIDSTOP-PROMOTION` (P1, TODO_READY)
+- `GC-P1-BACKEND4-CONCURRENT-SURVIVOR-FINALIZED` (P1, IN_PROGRESS)
+- `GC-P1-BACKEND4-FRESH-ALLOC-FILTER-DISAGREEMENT` (P1, DONE_WEAK)
+- `GC-P1-BACKEND4-RELOCATABLE-TAGS-LACK-FRESH-ALLOC` (P1, DONE_WEAK)
 - `GC-P1-BACKEND4-SUSPENDED-EXECUTION-C-ARM-PUBLICATION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/39
-- `GC-P1-BACKEND4-TRASHCAN-DEL-CHAIN-OVERFLOW` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/149
+- `GC-P1-BACKEND4-TRASHCAN-DEL-CHAIN-OVERFLOW` (P1, DONE_WEAK)
 - `GC-P1-COLLECT-INSIDE-LIST-REMOVE-LEAVES-CYCLE-UNCOLLECTED` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/40
 - `GC-P1-CONCURRENT-TRACER-PROBE-MUST-PROVE-OVERLAP` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/43
-- `GC-P1-PC-INDEXED-PRECISE-STACKMAP-ABI` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/145
-- `GC-P1-PORT-LIST-RELOCATION-REENTRY-REDS` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/37
-- `GC-P1-SHARED-REFCOUNT-CONTENTION-SCALING` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/151
-- `GC-P2-BACKEND4-CONTRACT-REDS-BISECT` (P2, TODO_READY): https://github.com/allstoalls/pcc/issues/48
-- `GOAL-P1-HEAD-TRUTH-FIVE-GC-SELECTION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/93
-- `GPU-P1-TILELANG-STATIC-ROW-REDUCE-SUM` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/66
-- `INFRA-P1-SELF-HOST-ORACLE-WARMUP-BUDGET` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/47
-- `LIBC-P0-RUNTIME-ARCHIVE-BUNDLE-INTEGRITY` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/86
+- `GC-P1-PC-INDEXED-PRECISE-STACKMAP-ABI` (P1, DONE_WEAK)
+- `GC-P1-PORT-LIST-RELOCATION-REENTRY-REDS` (P1, DONE_WEAK)
+- `GC-P1-SHARED-REFCOUNT-CONTENTION-SCALING` (P1, DONE_WEAK)
+- `GC-P2-BACKEND4-CONTRACT-REDS-BISECT` (P2, TODO_READY)
+- `GOAL-P1-HEAD-TRUTH-FIVE-GC-SELECTION` (P1, DONE_WEAK)
+- `GPU-P1-TILELANG-STATIC-ROW-REDUCE-SUM` (P1, DONE_WEAK)
+- `INFRA-P1-SELF-HOST-ORACLE-WARMUP-BUDGET` (P1, DONE_WEAK)
+- `LIBC-P0-RUNTIME-ARCHIVE-BUNDLE-INTEGRITY` (P0, DONE_WEAK)
 - `LIBC-P1-FREESTANDING-NUMERIC-PARITY` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/91
-- `LIBC-P1-FREESTANDING-STDIO-APPEND-POSITION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/92
+- `LIBC-P1-FREESTANDING-STDIO-APPEND-POSITION` (P1, DONE_WEAK)
 - `LIBC-P1-VARIADIC-CALL-ABI-AUDIT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/158
-- `LIBC-P3-FREESTANDING-RUNTIME-CLOSURE` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/79
-- `LINK-P1-MACHO-DEFAULT-LINK-ACCEPTANCE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/72
+- `LIBC-P3-FREESTANDING-RUNTIME-CLOSURE` (P0, DONE_WEAK)
+- `LINK-P1-MACHO-DEFAULT-LINK-ACCEPTANCE` (P1, DONE_WEAK)
 - `LINK-P1-MACHO-LINK-DYLD` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/71
-- `LINK-P1-MACHO-OBJ-FULL` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/69
+- `LINK-P1-MACHO-OBJ-FULL` (P1, DONE_WEAK)
 - `LINK-P1-MACHO-OBJ-RELOC` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/68
-- `LINK-P1-MACHO-OBJ-SWITCH` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/70
-- `LINK-P2-INCREMENTAL` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/74
-- `LINK-P2-NATIVE-OBJ-FASTPATH` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/73
-- `LINK-P3-ELF-LINUX` (P3, DONE_WEAK): https://github.com/allstoalls/pcc/issues/77
-- `LINK-P3-PARALLEL` (P3, DONE_WEAK): https://github.com/allstoalls/pcc/issues/75
-- `LINK-P3-SEMANTIC-LAYOUT` (P3, DONE_WEAK): https://github.com/allstoalls/pcc/issues/76
-- `LLVM-P1-CROSS-TARGET-INLINE-ASM-CONTRACT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/88
-- `LLVMREF-P1-SELF-IR-VERIFIER` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/146
-- `LLVMREF-P2-COMPILER-RT-BUILTINS` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/148
-- `LLVMREF-P2-FILECHECK-ASM-ASSERTS` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/147
-- `M5-SELFHOST-BIG-INT-LITERAL` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/178
+- `LINK-P1-MACHO-OBJ-SWITCH` (P1, DONE_WEAK)
+- `LINK-P2-INCREMENTAL` (P2, DONE_WEAK)
+- `LINK-P2-NATIVE-OBJ-FASTPATH` (P1, DONE_WEAK)
+- `LINK-P3-ELF-LINUX` (P3, DONE_WEAK)
+- `LINK-P3-PARALLEL` (P3, DONE_WEAK)
+- `LINK-P3-SEMANTIC-LAYOUT` (P3, DONE_WEAK)
+- `LLVM-P1-CROSS-TARGET-INLINE-ASM-CONTRACT` (P1, DONE_WEAK)
+- `LLVMREF-P1-SELF-IR-VERIFIER` (P1, DONE_WEAK)
+- `LLVMREF-P2-COMPILER-RT-BUILTINS` (P2, DONE_WEAK)
+- `LLVMREF-P2-FILECHECK-ASM-ASSERTS` (P2, DONE_WEAK)
+- `M5-SELFHOST-BIG-INT-LITERAL` (P0, DONE_WEAK)
 - `M5-SELFHOST-DATACLASS-FROZEN-HASH` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/177
-- `M5-SELFHOST-DATACLASS-TUPLE-EQ` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/176
+- `M5-SELFHOST-DATACLASS-TUPLE-EQ` (P1, DONE_WEAK)
 - `OWN-P0-PCC0-PCC1-COMPILER-CAPABILITY-PARITY` (P0, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/171
-- `PERF-P0-NATIVE-DATA-PLANE-GC1-GC4-TRANSFER` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/17
-- `PERF-P0-NATIVE-DATA-PLANE-OBJECT-PROJECTION-CLOSURE` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/13
+- `PERF-P0-NATIVE-DATA-PLANE-GC1-GC4-TRANSFER` (P0, TODO_READY)
+- `PERF-P0-NATIVE-DATA-PLANE-OBJECT-PROJECTION-CLOSURE` (P0, IN_PROGRESS)
 - `PERF-P0-PCC1-BOOTSTRAP-BEATS-HOST` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/20
-- `PERF-P0-POST-FIVE-GC-STAGE-CONSTRAINT-CONVERGENCE` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/18
-- `PERF-P0-PROVEN-NATIVE-DATA-PLANE-PARALLEL-EMIT` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/12
-- `PERF-P0-STAGE2-COLD-CACHE-REGRESSION` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/33
-- `PERF-P0-STAGE2-COMPLETE-PATH-OWNER-SLICE` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/15
+- `PERF-P0-POST-FIVE-GC-STAGE-CONSTRAINT-CONVERGENCE` (P0, TODO_READY)
+- `PERF-P0-PROVEN-NATIVE-DATA-PLANE-PARALLEL-EMIT` (P0, TODO_READY)
+- `PERF-P0-STAGE2-COLD-CACHE-REGRESSION` (P0, IN_PROGRESS)
+- `PERF-P0-STAGE2-COMPLETE-PATH-OWNER-SLICE` (P0, DONE_WEAK)
 - `PERF-P0-STAGE2-EMIT-WORKER-LIFECYCLE` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/120
 - `PERF-P0-STAGE2-EMIT-WORKER-LIVESET` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/117
 - `PERF-P1-CLASS-NAME-COMPARE-SINGLE-PASS` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/123
 - `PERF-P1-COMPACT-COMPILER-ARENAS` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/141
-- `PERF-P1-FRAME-POOL` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/114
-- `PERF-P1-GC4-FREESTANDING-LONGRUN` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/78
-- `PERF-P1-GUARDED-SPECIALIZATION-LOOP-PLAN` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/142
-- `PERF-P1-IMMORTAL-LITERAL-PIN-ELISION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/138
-- `PERF-P1-INCREMENTAL-MODULE-ACTION-DAG` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/139
-- `PERF-P1-INT-READMIT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/112
+- `PERF-P1-FRAME-POOL` (P1, DONE_WEAK)
+- `PERF-P1-GC4-FREESTANDING-LONGRUN` (P1, DONE_WEAK)
+- `PERF-P1-GUARDED-SPECIALIZATION-LOOP-PLAN` (P1, DONE_WEAK)
+- `PERF-P1-IMMORTAL-LITERAL-PIN-ELISION` (P1, DONE_WEAK)
+- `PERF-P1-INCREMENTAL-MODULE-ACTION-DAG` (P1, DONE_WEAK)
+- `PERF-P1-INT-READMIT` (P1, DONE_WEAK)
 - `PERF-P1-MEM2REG-CANDIDATE-SCAN-QUADRATIC` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/124
-- `PERF-P1-PASS-ANALYSIS-INVALIDATION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/140
-- `PERF-P1-PCC1-PER-OP-GC-TAX` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/126
-- `PERF-P1-REGALLOC` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/105
-- `PERF-P1-RELOCATION-READ-BARRIER-NONMOVING-GATE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/125
+- `PERF-P1-PASS-ANALYSIS-INVALIDATION` (P1, DONE_WEAK)
+- `PERF-P1-PCC1-PER-OP-GC-TAX` (P0, DONE_WEAK)
+- `PERF-P1-REGALLOC` (P1, DONE_WEAK)
+- `PERF-P1-RELOCATION-READ-BARRIER-NONMOVING-GATE` (P1, DONE_WEAK)
 - `PERF-P1-STAGE2-FULL-RUN-GC0-LOCK-PARITY` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/121
-- `PERF-P1-TIERING` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/116
-- `PERF-P2-CODE-IDENTIFIED-PGO` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/144
-- `PERF-P2-COLD-PATHS` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/108
-- `PERF-P2-ESCAPE-SCALAR-MATERIALIZATION` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/143
-- `PERF-P2-LDP-STP` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/106
-- `PERF-P2-MADD-FOLD` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/107
-- `PERF-P2-OVERSIZED-LANE-PAIRING` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/22
-- `PERF-P2-PASS-WIRE` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/110
-- `PERF-P3-BUMP` (P3, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/115
-- `PERF-P3-PASS-CLOSURE` (P3, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/111
-- `PERF-P3-RC-ELISION` (P3, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/113
-- `PERF-P3-SIMD` (P3, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/109
-- `PKG-P0-BUILD-WITHOUT-HOST-PYTHON` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/156
+- `PERF-P1-TIERING` (P1, DONE_WEAK)
+- `PERF-P2-CODE-IDENTIFIED-PGO` (P2, DONE_WEAK)
+- `PERF-P2-COLD-PATHS` (P2, DONE_WEAK)
+- `PERF-P2-ESCAPE-SCALAR-MATERIALIZATION` (P2, DONE_WEAK)
+- `PERF-P2-LDP-STP` (P2, DONE_WEAK)
+- `PERF-P2-MADD-FOLD` (P2, DONE_WEAK)
+- `PERF-P2-OVERSIZED-LANE-PAIRING` (P2, DONE_WEAK)
+- `PERF-P2-PASS-WIRE` (P2, DONE_WEAK)
+- `PERF-P3-BUMP` (P3, TODO_NEEDS_DESIGN)
+- `PERF-P3-PASS-CLOSURE` (P3, TODO_NEEDS_DESIGN)
+- `PERF-P3-RC-ELISION` (P3, TODO_NEEDS_DESIGN)
+- `PERF-P3-SIMD` (P3, TODO_NEEDS_DESIGN)
+- `PKG-P0-BUILD-WITHOUT-HOST-PYTHON` (P0, DONE_WEAK)
 - `PKG-P0-NUMPY-IMPORT-RESTORE-ON-FREESTANDING-CAPI` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/155
-- `PKG-P2-REINSTALL-FASTPATH` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/128
-- `PY-P0-BYTEARRAY-INPLACE-IDENTITY-MUTATION` (P0, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/10
-- `PY-P0-CONSUMER-BOUNDARY-OWNERSHIP-LEDGER` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/60
-- `PY-P0-EXACT-CONTAINER-BIGINT-SUBSCRIPT-SEMANTICS` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/119
-- `PY-P0-EXACT-CONTAINER-SUBSCRIPT-FULL-OWNERSHIP` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/118
-- `PY-P0-HOST-PCC-PCC1-TEST-PARITY` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/85
-- `PY-P0-IEEE-SUBNORMAL-BIT-CONVERSION` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/80
-- `PY-P0-MUTABLE-BUILTIN-HASHABILITY` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/81
+- `PKG-P2-REINSTALL-FASTPATH` (P2, DONE_WEAK)
+- `PY-P0-BYTEARRAY-INPLACE-IDENTITY-MUTATION` (P0, TODO_NEEDS_DESIGN)
+- `PY-P0-CONSUMER-BOUNDARY-OWNERSHIP-LEDGER` (P0, IN_PROGRESS)
+- `PY-P0-EXACT-CONTAINER-BIGINT-SUBSCRIPT-SEMANTICS` (P0, TODO_READY)
+- `PY-P0-EXACT-CONTAINER-SUBSCRIPT-FULL-OWNERSHIP` (P0, IN_PROGRESS)
+- `PY-P0-HOST-PCC-PCC1-TEST-PARITY` (P0, DONE_WEAK)
+- `PY-P0-IEEE-SUBNORMAL-BIT-CONVERSION` (P0, DONE_WEAK)
+- `PY-P0-MUTABLE-BUILTIN-HASHABILITY` (P0, DONE_WEAK)
 - `PY-P0-NESTED-METHOD-FIELD-EXPORT-ORDER` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/181
-- `PY-P0-SET-FROM-MAPPING-EMPTY` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/30
-- `PY-P0-THREADED-EXCEPTION-TLS-ISOLATION` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/95
-- `PY-P0-TYPING-CAST-OWNERSHIP-TRANSPARENCY` (P0, TODO_READY): https://github.com/allstoalls/pcc/issues/127
-- `PY-P1-ATTR-GETATTR-OWNED-VALUE-UNREGISTERED` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/55
-- `PY-P1-BYTES-PADDING-METHODS` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/11
-- `PY-P1-CONTAINER-BUILTIN-EXCEPTION-PATH-OWNERSHIP` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/27
-- `PY-P1-CONTEXTUAL-CLASS-METHOD-ARG-TAGGING` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/97
-- `PY-P1-DEL-ATTR-DOES-NOT-UNBIND` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/59
-- `PY-P1-DIRECT-INDEXED-FENCE-CAPTURE` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/179
+- `PY-P0-SET-FROM-MAPPING-EMPTY` (P0, IN_PROGRESS)
+- `PY-P0-THREADED-EXCEPTION-TLS-ISOLATION` (P0, DONE_WEAK)
+- `PY-P0-TYPING-CAST-OWNERSHIP-TRANSPARENCY` (P0, TODO_READY)
+- `PY-P1-ATTR-GETATTR-OWNED-VALUE-UNREGISTERED` (P1, DONE_WEAK)
+- `PY-P1-BYTES-PADDING-METHODS` (P1, TODO_READY)
+- `PY-P1-CONTAINER-BUILTIN-EXCEPTION-PATH-OWNERSHIP` (P1, DONE_WEAK)
+- `PY-P1-CONTEXTUAL-CLASS-METHOD-ARG-TAGGING` (P1, DONE_WEAK)
+- `PY-P1-DEL-ATTR-DOES-NOT-UNBIND` (P1, TODO_READY)
+- `PY-P1-DIRECT-INDEXED-FENCE-CAPTURE` (P1, TODO_READY)
 - `PY-P1-DYNAMIC-VALUECLASS-RESULT-OWNERSHIP` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/182
 - `PY-P1-FIELD-WALK-STATIC-EXPORT` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/183
-- `PY-P1-FREESTANDING-RAW-INT-CONTRACT` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/172
-- `PY-P1-FRONTEND-TYPE-TAG-AUTOGEN` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/84
-- `PY-P1-FUNCTION-LOCAL-CLASS-EXECUTION-ORDER` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/82
-- `PY-P1-HEAD-SHIPS-THREE-RED-FRONTEND-GATES` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/23
+- `PY-P1-FREESTANDING-RAW-INT-CONTRACT` (P1, DONE_WEAK)
+- `PY-P1-FRONTEND-TYPE-TAG-AUTOGEN` (P1, DONE_WEAK)
+- `PY-P1-FUNCTION-LOCAL-CLASS-EXECUTION-ORDER` (P1, DONE_WEAK)
+- `PY-P1-HEAD-SHIPS-THREE-RED-FRONTEND-GATES` (P1, DONE_WEAK)
 - `PY-P1-METHOD-LITERAL-AGGREGATE-ABI` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/180
-- `PY-P1-NATIVE-JSON-TUPLE-UNSUPPORTED-SEMANTICS` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/9
-- `PY-P1-OWNED-METHOD-CALL-RESULT-LEAK` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/32
-- `PY-P1-SET-FROM-DYN-MAPPING` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/31
-- `PY-P1-STRICT-RAISE-SITE-EXCEPTION-OWNER-PARITY` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/46
-- `PY-P1-TEMP-CONTAINER-ARGUMENT-AND-DEL-TIMING` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/56
+- `PY-P1-NATIVE-JSON-TUPLE-UNSUPPORTED-SEMANTICS` (P1, TODO_READY)
+- `PY-P1-OWNED-METHOD-CALL-RESULT-LEAK` (P1, DONE_WEAK)
+- `PY-P1-SET-FROM-DYN-MAPPING` (P1, TODO_READY)
+- `PY-P1-STRICT-RAISE-SITE-EXCEPTION-OWNER-PARITY` (P0, DONE_WEAK)
+- `PY-P1-TEMP-CONTAINER-ARGUMENT-AND-DEL-TIMING` (P0, DONE_WEAK)
 - `PY-P1-TYPEINFER-LOOP-VAR-SHADOWS-METHOD` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/24
 - `PY-P1-VALUECLASS-FREE-FUNCTION-CALL-SIGNATURE` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/184
 - `PY-P1-VALUECLASS-RENAMED-EXPORT-IDENTITY` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/185
-- `PY-P2-SELF-HOST-INT-STRING-CANONICALIZATION` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/99
-- `REPO-P1-EXTRACT-PCC-GATEWAY-REPO` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/51
+- `PY-P2-SELF-HOST-INT-STRING-CANONICALIZATION` (P2, DONE_WEAK)
+- `REPO-P1-EXTRACT-PCC-GATEWAY-REPO` (P1, TODO_READY)
 - `REPO-P1-EXTRACT-PCC-GUI-REPO` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/50
-- `RT-P0-SET-DROPS-ELEMENT-ON-CYCLING-PROBE` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/28
-- `RT-P1-MAY-PARK-CALLER-SILENT-DEF-RED` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/53
-- `RT-P1-PORT-RAW-TYPE-TAG-RATCHET-RED` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/49
-- `RT-P1-THREADS-OFF-ARCHIVE-REENTRANT-LOCK-PROBE-RED` (P1, TODO_READY): https://github.com/allstoalls/pcc/issues/54
-- `RT-P2-SILENT-NULL-RUNTIME-CONTRACTS` (P2, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/21
+- `RT-P0-SET-DROPS-ELEMENT-ON-CYCLING-PROBE` (P0, IN_PROGRESS)
+- `RT-P1-MAY-PARK-CALLER-SILENT-DEF-RED` (P1, TODO_READY)
+- `RT-P1-PORT-RAW-TYPE-TAG-RATCHET-RED` (P1, TODO_READY)
+- `RT-P1-THREADS-OFF-ARCHIVE-REENTRANT-LOCK-PROBE-RED` (P1, TODO_READY)
+- `RT-P2-SILENT-NULL-RUNTIME-CONTRACTS` (P2, TODO_NEEDS_DESIGN)
 - `RUNTIME-P0-TUPLE-PUBLICATION-NOOP-SCAN` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/14
 - `RUNTIME-P1-GRANULE-KEY-RETIREMENT-SLAB-RECLAIM` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/135
-- `RUNTIME-P1-TOKIO-SEQUENTIAL-CHANNELS` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/174
-- `RUNTIME-P1-TOKIO-SEQUENTIAL-CORE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/173
-- `RUNTIME-P1-TOKIO-SEQUENTIAL-NET` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/175
-- `S-P0-MRO-METHOD-CACHE` (P0, TODO_NEEDS_DESIGN): https://github.com/allstoalls/pcc/issues/35
-- `S-P0-X86-ELF-TLS-LOWERING` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/96
+- `RUNTIME-P1-TOKIO-SEQUENTIAL-CHANNELS` (P1, DONE_WEAK)
+- `RUNTIME-P1-TOKIO-SEQUENTIAL-CORE` (P1, DONE_WEAK)
+- `RUNTIME-P1-TOKIO-SEQUENTIAL-NET` (P1, DONE_WEAK)
+- `S-P0-MRO-METHOD-CACHE` (P0, TODO_NEEDS_DESIGN)
+- `S-P0-X86-ELF-TLS-LOWERING` (P0, DONE_WEAK)
 - `S-P1-ALLOCATION-POINT-ROOT-ELISION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/36
 - `S-P1-EMIT-MANAGED-POINTER-PROBE` (P0, DONE_WEAK): https://github.com/allstoalls/pcc/issues/65
 - `S-P1-SELF-LINK-LINK-ARG-HONESTY` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/87
 - `SELF-P0-STALE-MANAGED-SELF-OUTLIVES-ROOT` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc/issues/29
-- `SELF-P2-EMPTY-PIPELINE-ERROR-TEXT` (P2, TODO_READY): https://github.com/allstoalls/pcc/issues/25
-- `SELF-P2-STACKMAP-DIAGNOSTIC-COVERAGE` (P2, TODO_READY): https://github.com/allstoalls/pcc/issues/26
+- `SELF-P2-EMPTY-PIPELINE-ERROR-TEXT` (P2, TODO_READY)
+- `SELF-P2-STACKMAP-DIAGNOSTIC-COVERAGE` (P2, TODO_READY)
 - `STDLIB-P1-BUILD-TOOL-CLOSURE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/157
 - `STDLIB-P1-COMPRESS-WRITE-STREAMING` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/162
 - `STDLIB-P1-ZLIB-COMPRESSION-CLOSURE` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/159
 - `STDLIB-P2-ARCHIVE-COMPAT-SUITE` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/160
 - `STDLIB-P2-COMPRESS-LARGE-FILE-STREAMING` (P2, DONE_WEAK): https://github.com/allstoalls/pcc/issues/161
-- `TEST-P1-NO-SKIP-DOCTRINE-REMAINING-FAMILIES` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/129
-- `V-P1-VALUECLASS-ARITY-PROJECTION` (P1, DONE_WEAK): https://github.com/allstoalls/pcc/issues/83
+- `TEST-P1-NO-SKIP-DOCTRINE-REMAINING-FAMILIES` (P1, DONE_WEAK)
+- `V-P1-VALUECLASS-ARITY-PROJECTION` (P1, DONE_WEAK)
 
 ## allstoalls/pcc-gui (50 issues)
 
@@ -200,44 +202,44 @@ The human's decision (2026-09-06): the task board, `docs/goal/evidence` (924 fil
 - `HARNESS-P0-GUI-FILLS-AND-CAPTURE-TRUTH` (P0, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/11
 - `HARNESS-P0-GUI-TEXT-INPUT-IME` (P0, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/13
 - `HARNESS-P0-GUI-WINDOW-VIEWPORT` (P0, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/12
-- `HARNESS-P0-NATIVE-GUI-SHELL` (P0, IN_PROGRESS): https://github.com/allstoalls/pcc-gui/issues/10
-- `HARNESS-P1-ACP-HOOKS-AUTOMATION` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/37
-- `HARNESS-P1-API-TYPERT-RPC` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/35
-- `HARNESS-P1-CAPABILITY-SEAMS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/16
-- `HARNESS-P1-CLI-BOOT-EXAMPLES` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/38
-- `HARNESS-P1-CONTEXT-COMPACTION-GUARD` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/25
-- `HARNESS-P1-DEEPSEEK-STREAMING` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/14
-- `HARNESS-P1-DOCS-OPERATIONS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/48
-- `HARNESS-P1-E2B-SANDBOX` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/34
-- `HARNESS-P1-FS-SHELL-SUBPROCESS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/26
-- `HARNESS-P1-FULL-PORT-EXIT` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/49
+- `HARNESS-P0-NATIVE-GUI-SHELL` (P0, IN_PROGRESS)
+- `HARNESS-P1-ACP-HOOKS-AUTOMATION` (P1, TODO_READY)
+- `HARNESS-P1-API-TYPERT-RPC` (P1, TODO_READY)
+- `HARNESS-P1-CAPABILITY-SEAMS` (P1, TODO_READY)
+- `HARNESS-P1-CLI-BOOT-EXAMPLES` (P1, TODO_READY)
+- `HARNESS-P1-CONTEXT-COMPACTION-GUARD` (P1, TODO_READY)
+- `HARNESS-P1-DEEPSEEK-STREAMING` (P1, TODO_READY)
+- `HARNESS-P1-DOCS-OPERATIONS` (P1, TODO_READY)
+- `HARNESS-P1-E2B-SANDBOX` (P1, TODO_READY)
+- `HARNESS-P1-FS-SHELL-SUBPROCESS` (P1, TODO_READY)
+- `HARNESS-P1-FULL-PORT-EXIT` (P1, TODO_READY)
 - `HARNESS-P1-GUI-PAINT-PRIMITIVES` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/39
-- `HARNESS-P1-GUI-SESSIONS-STREAMING` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/41
-- `HARNESS-P1-GUI-SETTINGS-PROFILES` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/43
-- `HARNESS-P1-GUI-TOOLS-APPROVALS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/42
-- `HARNESS-P1-GUI-UPSTREAM-SURFACE-INVENTORY` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/40
-- `HARNESS-P1-INTERACTION-APPROVALS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/31
-- `HARNESS-P1-MODEL-PROVIDER-REGISTRY` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/23
-- `HARNESS-P1-PACKAGING-RELEASE` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/47
-- `HARNESS-P1-PCC-HTTP-VTHREAD` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/24
-- `HARNESS-P1-PCC-SQLITE-DURABILITY` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/20
-- `HARNESS-P1-PLUGIN-EFFECT-KERNEL` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc-gui/issues/18
-- `HARNESS-P1-PRESET-BUNDLE-SELF-MOD` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc-gui/issues/22
-- `HARNESS-P1-PYTHON-SDK-PROTOCOL` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/36
-- `HARNESS-P1-SANDBOX-PERMISSION` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/27
-- `HARNESS-P1-SESSION-COMPOSITION` (P1, IN_PROGRESS): https://github.com/allstoalls/pcc-gui/issues/15
-- `HARNESS-P1-SESSION-EVENT-COMPAT` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/19
-- `HARNESS-P1-SETTINGS-IDENTITY-CREDENTIALS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/21
-- `HARNESS-P1-SKILL-CATALOG` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/30
-- `HARNESS-P1-SNAPSHOT-E2E-CONFORMANCE` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/45
-- `HARNESS-P1-SUBAGENT-WORKFLOW-JOBS` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/33
-- `HARNESS-P1-TERMINAL-LSP` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/28
-- `HARNESS-P1-TODO-PLAN` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/32
-- `HARNESS-P1-UI-PARITY-ACCESSIBILITY` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/44
-- `HARNESS-P1-UPSTREAM-CONVERGENCE` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/17
-- `HARNESS-P1-UPSTREAM-WATCH-AUTOMATION` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/50
-- `HARNESS-P1-WEB-SEARCH-FETCH` (P1, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/29
-- `HARNESS-P2-PERFORMANCE-SOAK` (P2, TODO_READY): https://github.com/allstoalls/pcc-gui/issues/46
+- `HARNESS-P1-GUI-SESSIONS-STREAMING` (P1, TODO_READY)
+- `HARNESS-P1-GUI-SETTINGS-PROFILES` (P1, TODO_READY)
+- `HARNESS-P1-GUI-TOOLS-APPROVALS` (P1, TODO_READY)
+- `HARNESS-P1-GUI-UPSTREAM-SURFACE-INVENTORY` (P1, TODO_READY)
+- `HARNESS-P1-INTERACTION-APPROVALS` (P1, TODO_READY)
+- `HARNESS-P1-MODEL-PROVIDER-REGISTRY` (P1, TODO_READY)
+- `HARNESS-P1-PACKAGING-RELEASE` (P1, TODO_READY)
+- `HARNESS-P1-PCC-HTTP-VTHREAD` (P1, TODO_READY)
+- `HARNESS-P1-PCC-SQLITE-DURABILITY` (P1, TODO_READY)
+- `HARNESS-P1-PLUGIN-EFFECT-KERNEL` (P1, IN_PROGRESS)
+- `HARNESS-P1-PRESET-BUNDLE-SELF-MOD` (P1, IN_PROGRESS)
+- `HARNESS-P1-PYTHON-SDK-PROTOCOL` (P1, TODO_READY)
+- `HARNESS-P1-SANDBOX-PERMISSION` (P1, TODO_READY)
+- `HARNESS-P1-SESSION-COMPOSITION` (P1, IN_PROGRESS)
+- `HARNESS-P1-SESSION-EVENT-COMPAT` (P1, TODO_READY)
+- `HARNESS-P1-SETTINGS-IDENTITY-CREDENTIALS` (P1, TODO_READY)
+- `HARNESS-P1-SKILL-CATALOG` (P1, TODO_READY)
+- `HARNESS-P1-SNAPSHOT-E2E-CONFORMANCE` (P1, TODO_READY)
+- `HARNESS-P1-SUBAGENT-WORKFLOW-JOBS` (P1, TODO_READY)
+- `HARNESS-P1-TERMINAL-LSP` (P1, TODO_READY)
+- `HARNESS-P1-TODO-PLAN` (P1, TODO_READY)
+- `HARNESS-P1-UI-PARITY-ACCESSIBILITY` (P1, TODO_READY)
+- `HARNESS-P1-UPSTREAM-CONVERGENCE` (P1, TODO_READY)
+- `HARNESS-P1-UPSTREAM-WATCH-AUTOMATION` (P1, TODO_READY)
+- `HARNESS-P1-WEB-SEARCH-FETCH` (P1, TODO_READY)
+- `HARNESS-P2-PERFORMANCE-SOAK` (P2, TODO_READY)
 
 ## allstoalls/pcc-gateway (12 issues)
 
