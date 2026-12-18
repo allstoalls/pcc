@@ -93,14 +93,19 @@ def test_live_cpython_native_target_join_remains_fail_closed():
         _for_prepare_owned_object_target(host, "item", object())
 
 
-# ``fnmatch.filter`` is the CPython-domain iterable these cases need: it has
-# no native provider, so its result is a raw libpython object, and its answer
-# is short and deterministic.  A native ``list`` parameter supplies the other
-# domain.
+# These cases need an iterable in the CPython domain. A builtin module used as
+# a value is still a libpython object, so ``module.digits`` (with
+# ``module = string``) is a CPython ``str``, short and deterministic. Without
+# libpython such a function compiles to a stub that raises when called, but
+# the join is checked while its body is lowered. An imported module's
+# functions no longer serve: since 0dba50e0 ``import`` binds pcc's own module,
+# so ``fnmatch.filter`` returns a native list.
+# ``test_join_source_is_in_the_cpython_domain`` checks the source. A native
+# ``list`` parameter supplies the other domain.
 _JOIN_CASES = {
     "cpython_binding_then_native_loop": (
         """
-        token = fnmatch.filter(values, "*.py")
+        token = module.digits
         total = 0
         for token in values:
             total = total + 1
@@ -113,7 +118,7 @@ _JOIN_CASES = {
         total = 0
         for token in values:
             total = total + 1
-        for token in fnmatch.filter(values, "*.py"):
+        for token in module.digits:
             total = total + 1
         return total
         """,
@@ -121,7 +126,7 @@ _JOIN_CASES = {
     ),
     "read_only_before_the_loop": (
         """
-        token = fnmatch.filter(values, "*.py")
+        token = module.digits
         total = len(token)
         for token in values:
             total = total + 1
@@ -131,7 +136,7 @@ _JOIN_CASES = {
     ),
     "read_after_the_loop_is_live": (
         """
-        token = fnmatch.filter(values, "*.py")
+        token = module.digits
         for token in values:
             pass
         return len(token)
@@ -142,7 +147,7 @@ _JOIN_CASES = {
         """
         total = 0
         for token in values:
-            for token in fnmatch.filter(values, "*.py"):
+            for token in module.digits:
                 total = total + 1
         return total
         """,
@@ -158,7 +163,7 @@ _JOIN_CASES = {
         for value in values:
             if any(token == value for token in values):
                 total = total + 1
-            for token in fnmatch.filter(values, "*.py"):
+            for token in module.digits:
                 total = total + 1
         return total
         """,
@@ -168,7 +173,7 @@ _JOIN_CASES = {
         # The outermost iterable is evaluated in the enclosing scope, so it
         # still reads the loop's ``token`` (or its pre-loop value).
         """
-        token = fnmatch.filter(values, "*.py")
+        token = module.digits
         for token in values:
             pass
         return len([token for token in token])
@@ -177,7 +182,7 @@ _JOIN_CASES = {
     ),
     "comprehension_without_the_name_reads_the_enclosing_one": (
         """
-        token = fnmatch.filter(values, "*.py")
+        token = module.digits
         for token in values:
             pass
         return len([value for value in values if value == token])
@@ -186,7 +191,7 @@ _JOIN_CASES = {
     ),
     "read_reachable_through_an_enclosing_back_edge": (
         """
-        token = fnmatch.filter(values, "*.py")
+        token = module.digits
         total = 0
         n = 0
         while n < 2:
@@ -199,6 +204,25 @@ _JOIN_CASES = {
         False,
     ),
 }
+
+
+_JOIN_PRELUDE = (
+    "import string\n\n\ndef probe(values: list) -> int:\n    module = string"
+)
+
+
+def test_join_source_is_in_the_cpython_domain(tmp_path):
+    """The live cases below are refused only if ``module.digits`` is.
+
+    Should pcc bind a builtin module value natively, every live case would
+    compile for that reason alone; this names the cause.
+    """
+    source = _JOIN_PRELUDE + "\n    token = module.digits\n    return len(token)\n"
+    body = _function_body(_compile_to_ll(tmp_path, source, "join_source"), "probe")
+    # Only a function that needs libpython is replaced by the stub.
+    assert body.lstrip().startswith("strict.nolib.stub:"), (
+        "module.digits is no longer a CPython-domain value:\n" + body
+    )
 
 
 @pytest.mark.parametrize("case", sorted(_JOIN_CASES))
@@ -222,7 +246,7 @@ def test_mixed_domain_for_target_joins_only_when_the_pre_value_is_dead(
     clauses binds it.  A comprehension that binds the name is its own scope.
     """
     body, should_compile = _JOIN_CASES[case]
-    source = "import fnmatch\n\n\ndef probe(values: list) -> int:" + textwrap.dedent(
+    source = _JOIN_PRELUDE + textwrap.dedent(
         body
     ).replace("\n", "\n    ")
     if should_compile:
