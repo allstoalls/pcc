@@ -407,5 +407,61 @@ def new(name, data=b"", *, usedforsecurity=True):
     raise ValueError("unsupported hash type: " + name)
 
 
+def _buffer_bytes(value):
+    if isinstance(value, str):
+        raise TypeError("a bytes-like object is required, not 'str'")
+    return bytes(value)
+
+
+def pbkdf2_hmac(hash_name, password, salt, iterations, dklen=None):
+    """PBKDF2 with HMAC-``hash_name`` as the PRF (RFC 8018 section 5.2)."""
+    if not isinstance(hash_name, str):
+        raise TypeError("hash_name must be a str")
+    password = _buffer_bytes(password)
+    salt = _buffer_bytes(salt)
+    if iterations < 1:
+        raise ValueError("iteration value must be greater than 0.")
+    probe = new(hash_name)
+    digest_size = probe.digest_size
+    block_size = probe.block_size
+    if dklen is None:
+        dklen = digest_size
+    if dklen < 1:
+        raise ValueError("key length must be greater than 0.")
+    if len(password) > block_size:
+        password = new(hash_name, password).digest()
+    password = password + b"\x00" * (block_size - len(password))
+    ipad = bytearray()
+    opad = bytearray()
+    i = 0
+    while i < block_size:
+        ipad.append(password[i] ^ 0x36)
+        opad.append(password[i] ^ 0x5C)
+        i += 1
+    inner_start = new(hash_name, bytes(ipad))
+    outer_start = new(hash_name, bytes(opad))
+
+    def prf(message):
+        inner = inner_start.copy()
+        inner.update(message)
+        outer = outer_start.copy()
+        outer.update(inner.digest())
+        return outer.digest()
+
+    derived = b""
+    block_index = 1
+    while len(derived) < dklen:
+        previous = prf(salt + block_index.to_bytes(4, "big"))
+        accumulated = int.from_bytes(previous, "big")
+        round_index = 1
+        while round_index < iterations:
+            previous = prf(previous)
+            accumulated ^= int.from_bytes(previous, "big")
+            round_index += 1
+        derived += accumulated.to_bytes(digest_size, "big")
+        block_index += 1
+    return derived[:dklen]
+
+
 algorithms_guaranteed = {"md5", "sha1", "sha224", "sha256"}
 algorithms_available = algorithms_guaranteed

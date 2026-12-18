@@ -116,7 +116,46 @@ def load(fp):
     return loads(fp.read())
 
 
-def loads(s: str, object_pairs_hook=None):
+def detect_encoding(b):
+    """CPython's encoding detection for JSON bytes (RFC 8259 / RFC 4627)."""
+    if b.startswith(b"\x00\x00\xfe\xff") or b.startswith(b"\xff\xfe\x00\x00"):
+        return "utf-32"
+    if b.startswith(b"\xfe\xff") or b.startswith(b"\xff\xfe"):
+        return "utf-16"
+    if b.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    if len(b) >= 4:
+        if not b[0]:
+            return "utf-16-be" if b[1] else "utf-32-be"
+        if not b[1]:
+            return "utf-16-le" if b[2] or b[3] else "utf-32-le"
+    elif len(b) == 2:
+        if not b[0]:
+            return "utf-16-be"
+        if not b[1]:
+            return "utf-16-le"
+    return "utf-8"
+
+
+def loads(s, object_pairs_hook=None):
+    # The decoder is typed for str; bytes must be decoded first, as in CPython.
+    if isinstance(s, str):
+        if s.startswith("﻿"):
+            raise JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", s, 0)
+        return _loads_str(s, object_pairs_hook)
+    if not isinstance(s, (bytes, bytearray)):
+        raise TypeError("the JSON object must be str, bytes or bytearray, not "
+                        + type(s).__name__)
+    data = bytes(s)
+    encoding = detect_encoding(data)
+    if encoding == "utf-8-sig":
+        text = data[3:].decode("utf-8", "surrogatepass")
+    else:
+        text = data.decode(encoding, "surrogatepass")
+    return _loads_str(text, object_pairs_hook)
+
+
+def _loads_str(s: str, object_pairs_hook=None):
     dec = _Decoder(s)
     dec.object_pairs_hook = object_pairs_hook
     val = dec.parse_value()

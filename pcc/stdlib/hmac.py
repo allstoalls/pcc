@@ -1,7 +1,10 @@
-"""pcc.stdlib.hmac - small HMAC implementation."""
+"""pcc.stdlib.hmac - HMAC (RFC 2104) over pcc's hashlib constructors."""
 from __future__ import annotations
 
 import hashlib
+
+
+digest_size = None
 
 
 def _as_bytes(data):
@@ -16,16 +19,37 @@ def _as_bytes(data):
     return bytes(data)
 
 
+def _hash_factory(digestmod):
+    """Return a callable ``factory(data=b"")`` for ``digestmod``.
+
+    Like CPython, ``digestmod`` is required and may be a hashlib name, a
+    constructor such as ``hashlib.sha256``, or a module exposing ``new``.
+    """
+    if digestmod is None:
+        raise TypeError("Missing required parameter 'digestmod'.")
+    if isinstance(digestmod, str):
+        name = digestmod
+
+        def by_name(data=b""):
+            return hashlib.new(name, data)
+
+        return by_name
+    if callable(digestmod):
+        return digestmod
+    return digestmod.new
+
+
 class HMAC:
     def __init__(self, key, msg=None, digestmod=None):
-        self.digest_name = "sha256" if digestmod is None else "sha1"
-        self.digest_cons = digestmod
-        block_size = 64
+        self._factory = _hash_factory(digestmod)
+        self._inner = self._factory()
+        self.digest_size = self._inner.digest_size
+        self.block_size = self._inner.block_size
         key_b = _as_bytes(key)
-        if len(key_b) > block_size:
-            key_b = self._new_hash(key_b).digest()
-        if len(key_b) < block_size:
-            key_b = key_b + (b"\x00" * (block_size - len(key_b)))
+        if len(key_b) > self.block_size:
+            key_b = self._factory(key_b).digest()
+        if len(key_b) < self.block_size:
+            key_b = key_b + (b"\x00" * (self.block_size - len(key_b)))
         ipad = bytearray()
         opad = bytearray()
         i = 0
@@ -34,22 +58,30 @@ class HMAC:
             ipad.append(b ^ 0x36)
             opad.append(b ^ 0x5C)
             i += 1
-        self.inner = self._new_hash(bytes(ipad))
-        self.outer_key = bytes(opad)
+        self._inner.update(bytes(ipad))
+        self._outer_key = bytes(opad)
         if msg is not None:
             self.update(msg)
 
-    def _new_hash(self, data=b""):
-        if self.digest_name == "sha1":
-            return hashlib.sha1(data)
-        return hashlib.sha256(data)
+    @property
+    def name(self):
+        return "hmac-" + self._inner.name
 
     def update(self, msg):
-        self.inner.update(_as_bytes(msg))
+        self._inner.update(_as_bytes(msg))
+
+    def copy(self):
+        other = HMAC.__new__(HMAC)
+        other._factory = self._factory
+        other._inner = self._inner.copy()
+        other.digest_size = self.digest_size
+        other.block_size = self.block_size
+        other._outer_key = self._outer_key
+        return other
 
     def digest(self):
-        outer = self._new_hash(self.outer_key)
-        outer.update(self.inner.digest())
+        outer = self._factory(self._outer_key)
+        outer.update(self._inner.digest())
         return outer.digest()
 
     def hexdigest(self):
@@ -58,3 +90,34 @@ class HMAC:
 
 def new(key, msg=None, digestmod=None):
     return HMAC(key, msg, digestmod)
+
+
+def digest(key, msg, digest):
+    return HMAC(key, msg, digest).digest()
+
+
+def compare_digest(a, b):
+    """Compare without an early exit on the first differing byte."""
+    if isinstance(a, str) or isinstance(b, str):
+        if not (isinstance(a, str) and isinstance(b, str)):
+            raise TypeError(
+                "unsupported operand types(s) or combination of types: "
+                f"'{type(a).__name__}' and '{type(b).__name__}'")
+        try:
+            left = a.encode("ascii")
+            right = b.encode("ascii")
+        except UnicodeEncodeError:
+            raise TypeError("comparing strings with non-ASCII characters is not supported")
+    else:
+        left = bytes(a)
+        right = bytes(b)
+    result = 0
+    if len(left) != len(right):
+        # Still walk ``right`` so the time depends only on its length.
+        left = right
+        result = 1
+    i = 0
+    while i < len(right):
+        result |= left[i] ^ right[i]
+        i += 1
+    return result == 0
