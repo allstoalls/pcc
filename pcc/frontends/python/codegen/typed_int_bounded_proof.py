@@ -8,6 +8,9 @@ the ordinary arbitrary-precision object projection.
 
 from __future__ import annotations
 
+import importlib
+import os
+
 from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BinOp, BoolExpr, Call, ClassDef, Compare, Delete, DictExpr, Expr, ExprStmt, For, FuncDef, If, IfExpr, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Raise, Return, Slice, Stmt, Subscript, Try, TupleExpr, UnaryOp, While, With
 
 
@@ -645,6 +648,27 @@ def _prove_loop_root(
     return approved
 
 
+def _certificates_required() -> bool:
+    mode = os.environ.get("PCC_PYTHON_BOUNDED_INT_CERTIFICATE", "").strip().lower()
+    return mode in ("1", "on", "true", "kernel")
+
+
+def _kernel_accepts(function: FuncDef, calls: list[Call]) -> bool:
+    """Whether the proof kernel accepts a certificate for this loop.
+
+    The checker runs on the host Python only, so it is loaded here on first
+    use; where it cannot be loaded no loop is certified and every loop keeps
+    the arbitrary-precision ABI.
+    """
+    try:
+        certificates = importlib.import_module(
+            "pcc.frontends.python.codegen.typed_int_bounded_certificate"
+        )
+    except ImportError:
+        return False
+    return certificates.certify_loop(function, calls)
+
+
 def compute_bounded_int_abi_function_names(module: Module) -> list[str]:
     functions = _function_map(module)
     calls, escapes = _direct_call_sites(module, functions)
@@ -671,6 +695,8 @@ def compute_bounded_int_abi_function_names(module: Module) -> list[str]:
                 break
             closure.update(proven)
             proven_calls.append(call)
+        if valid and _certificates_required() and not _kernel_accepts(function, module_sites):
+            valid = False
         if valid:
             approved_roots.append(closure)
             root_calls.extend(proven_calls)
