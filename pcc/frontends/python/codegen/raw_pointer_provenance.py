@@ -2,7 +2,7 @@
 from pcc.frontends.python.py_ast import (
     Assign, Attr, AugAssign, Call, ClassDef, Delete, DynType, ExceptHandler,
     For, FuncDef, Global, IfExpr, Import, ImportFrom, IntType, Lambda, Name, Nonlocal,
-    RawPointerType, TupleExpr, ListExpr, With,
+    Raise, RawPointerType, Return, TupleExpr, ListExpr, With,
 )
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 
@@ -135,7 +135,7 @@ def raw_abi_expression_provenance(host, expr, visiting=()):
         return False
     name = expr.func.ident
     if name in host.functions:
-        return False
+        return _helper_returns_raw_view(host, name, visiting)
     if host._unsafe_intrinsic_for_name(name) in _RAW_VIEW_INTRINSICS:
         return True
     if name in host.env or name in getattr(host, '_module_globals', {}):
@@ -147,6 +147,65 @@ def raw_abi_expression_provenance(host, expr, visiting=()):
             restype == 'c_ptr' and not host._raw_addresses_are_ints()
         )
     return False
+
+
+def _function_returns(function):
+    """Every ``return`` of this body, not of nested definitions."""
+    returns = []
+    pending = list(function.body)
+    while pending:
+        node = pending.pop()
+        if node is None or isinstance(node, (str, int, float, bool, bytes)):
+            continue
+        if isinstance(node, (FuncDef, ClassDef, Lambda)):
+            continue
+        if isinstance(node, Return):
+            returns.append(node)
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        for field in PY_AST_FIELD_NAME_OVERRIDES.get(type(node).__name__, ()):
+            if field not in ('span', 'ty', 'annotation', 'return_ty'):
+                pending.append(getattr(node, field, None))
+    return returns
+
+
+def _helper_returns_raw_view(host, name, visiting):
+    """A private helper whose every return is a proven raw view yields one.
+
+    ``def _record_at(i): return int_to_ptr(base + i * SIZE)`` hands its caller
+    the same unmanaged address as the intrinsic does, but under the ``dyn``
+    type of a Python result. Only an application runtime port's unannotated
+    private helper qualifies: an annotation, a C ABI export, a generator, a
+    bare ``return`` or a path that falls off the end keeps the call opaque.
+    """
+    if not _managed_runtime_port(host):
+        return False
+    function = host.functions.get(name)
+    symbol = getattr(function, "name", None)
+    definition = getattr(host, "_native_symbol_funcdefs", {}).get(symbol)
+    if (definition is None or definition.has_return_annotation
+            or symbol in host._manual_pointer_abi_functions
+            or host._funcdef_has_yield_sentinel(definition)):
+        return False
+    key = "call:" + name
+    if key in visiting:
+        return False
+    # Falling off the end returns None, a Python object.
+    if not definition.body or not isinstance(definition.body[-1], (Return, Raise)):
+        return False
+    returns = _function_returns(definition)
+    if not returns or any(ret.value is None for ret in returns):
+        return False
+    # Names of the caller's locals do not bind in the callee.
+    callee_visiting = tuple(item for item in visiting if item.startswith("call:")) + (key,)
+    saved = host.current_func_def
+    host.current_func_def = definition
+    try:
+        return all(raw_abi_expression_provenance(host, ret.value, callee_visiting)
+                   for ret in returns)
+    finally:
+        host.current_func_def = saved
 
 
 def _managed_runtime_port(host):

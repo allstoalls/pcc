@@ -502,7 +502,10 @@ __pcc_runtime_port__ = True
     ("def peek(q: c_ptr, flag: bool):\n    first = load_ptr(q, 0)\n    second = calloc(1, 8)\n"
      "    return first if flag else second\n",
      "the unannotated return of 'peek'"),
-], ids=["calloc-argument", "load-argument", "local-return", "conditional-return"])
+    ("def record_at(q: c_ptr, i: int):\n    return load_ptr(q, i * 8)\n\n"
+     "def keep(p):\n    return 1\n\ndef run(q: c_ptr):\n    record = record_at(q, 1)\n    return keep(record)\n",
+     "object parameter 'p' of 'keep'"),
+], ids=["calloc-argument", "load-argument", "local-return", "conditional-return", "helper-return-argument"])
 def test_raw_view_cannot_reach_a_rooted_object_slot(tmp_path, body, slot):
     # A runtime port infers pointer intrinsics as dyn. An unannotated helper
     # parameter is rooted in the callee's GC frame and an unannotated return of
@@ -525,6 +528,19 @@ def direct():
 
 def run():
     return keep(make())
+
+def run_direct():
+    return keep(direct())
+
+def maybe(flag: bool):
+    if flag:
+        return calloc(1, 8)
+
+def hold(p):
+    return 1
+
+def run_maybe(flag: bool):
+    return hold(maybe(flag))
 ''')
     for name in ("keep", "make", "direct"):
         body = _body(text, "user_raw_probe_" + name)
