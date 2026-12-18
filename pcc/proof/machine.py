@@ -23,12 +23,14 @@ from pcc.proof.terms import (
     Lam,
     Leaf,
     Meta,
+    NatLit,
     Pi,
     Sort,
     Split,
     VCon,
     VData,
     VLam,
+    VNat,
     VNeutral,
     VPi,
     VSort,
@@ -41,6 +43,23 @@ from pcc.proof.terms import (
 
 class MachineError(Exception):
     """The machine was asked to do something no well-typed term needs."""
+
+
+def _truth(flag):
+    return VCon("true" if flag else "false", ())
+
+
+# What each accelerated function computes on two literals.  The kernel enables
+# an entry only for a function whose case tree is the one it states for that
+# operation, so the result is the one the case tree would reach.
+NATIVE = {
+    "add": lambda a, b: VNat(a + b),
+    "mul": lambda a, b: VNat(a * b),
+    "monus": lambda a, b: VNat(a - b if a > b else 0),
+    "lt": lambda a, b: _truth(a < b),
+    "le": lambda a, b: _truth(a <= b),
+    "nat_eq": lambda a, b: _truth(a == b),
+}
 
 
 class Machine:
@@ -68,6 +87,8 @@ class Machine:
             return VSort(term.level)
         if isinstance(term, Meta):
             return VNeutral(HMeta(term.ident), ())
+        if isinstance(term, NatLit):
+            return VNat(term.value)
         raise MachineError(f"cannot evaluate {term!r}")
 
     def constant(self, name):
@@ -112,7 +133,13 @@ class Machine:
     # -- forcing -------------------------------------------------------------
 
     def force(self, value):
-        """Resolve the head of a value as far as current knowledge allows."""
+        """Resolve the head of a value as far as current knowledge allows.
+
+        A literal comes back as its outermost constructor, ``zero`` or ``suc``
+        of the literal one smaller.
+        """
+        if isinstance(value, VNat):
+            return self.expose(value)
         while isinstance(value, VNeutral):
             head = value.head
             if isinstance(head, HVar):
@@ -130,7 +157,37 @@ class Machine:
                 if unfolded is None:
                     return value
                 value = unfolded
+        if isinstance(value, VNat):
+            return self.expose(value)
         return value
+
+    @staticmethod
+    def expose(value):
+        if value.value == 0:
+            return VCon("zero", ())
+        return VCon("suc", (VNat(value.value - 1),))
+
+    def literal(self, value):
+        """The natural number ``value`` denotes, or ``None`` if it is not closed."""
+        count = 0
+        while True:
+            if isinstance(value, VNat):
+                return count + value.value
+            value = self.force(value)
+            if not isinstance(value, VCon):
+                return None
+            if value.name == "zero" and not value.args:
+                return count
+            if value.name != "suc" or len(value.args) != 1:
+                return None
+            count += 1
+            value = value.args[0]
+
+    def _numeral_value(self, value):
+        """``literal`` for a forced constructor of ``Nat``, else ``None``."""
+        if isinstance(value, VCon) and value.name in ("zero", "suc"):
+            return self.literal(value)
+        return None
 
     def unfold(self, name, spine):
         """Run a function's case tree.  ``None`` when it is stuck."""
@@ -138,6 +195,13 @@ class Machine:
         tree = info.tree
         if tree is None or len(spine) < info.arity:
             return None
+        operation = self.sig.accelerated.get(name)
+        if operation is not None:
+            left = self.literal(spine[0])
+            if left is not None:
+                right = self.literal(spine[1])
+                if right is not None:
+                    return self.apply_spine(NATIVE[operation](left, right), spine[2:])
         env = spine[: info.arity]
         while True:
             if isinstance(tree, Leaf):
@@ -166,7 +230,12 @@ class Machine:
 
     def quote(self, value, depth):
         """The normal form of a value, as a term at ``depth``."""
+        if isinstance(value, VNat):
+            return NatLit(value.value)
         value = self.force(value)
+        number = self._numeral_value(value)
+        if number is not None:
+            return NatLit(number)
         if isinstance(value, VNeutral):
             head = value.head
             if isinstance(head, HVar):
@@ -192,7 +261,12 @@ class Machine:
 
     def quote_renamed(self, value, depth, renaming):
         """Like :meth:`quote`, sending each level in ``renaming`` to its image."""
+        if isinstance(value, VNat):
+            return NatLit(value.value)
         value = self.force(value)
+        number = self._numeral_value(value)
+        if number is not None:
+            return NatLit(number)
         if isinstance(value, VNeutral):
             head = value.head
             if isinstance(head, HVar):
@@ -233,6 +307,11 @@ class Machine:
             return True
         left = self.force(left)
         right = self.force(right)
+        number = self._numeral_value(left)
+        if number is not None:
+            other = self._numeral_value(right)
+            if other is not None:
+                return number == other
         if isinstance(left, VLam) or isinstance(right, VLam):
             if not (self._applicable(left) and self._applicable(right)):
                 return False

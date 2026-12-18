@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pcc.proof.terms import App, Const, Lam, Meta, Pi, Sort, Var, unapply
+from pcc.proof.terms import App, Const, Lam, Meta, NatLit, Pi, Sort, Var, unapply
 
 
 def _short(name):
@@ -13,6 +13,8 @@ def _numeral(term):
     """The natural number a ``suc (suc ... zero)`` chain denotes, if any."""
     count = 0
     while True:
+        if isinstance(term, NatLit):
+            return count + term.value
         if isinstance(term, Const) and term.name == "zero":
             return count
         if isinstance(term, App) and isinstance(term.fn, Const) and term.fn.name == "suc":

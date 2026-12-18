@@ -6,7 +6,7 @@ resolves them, so a test reads like the declaration it states.
 
 from __future__ import annotations
 
-from pcc.proof.terms import App, Const, Lam, Leaf, Pi, Sort, Split, Var, With
+from pcc.proof.terms import App, Const, Lam, Leaf, NatLit, Pi, Sort, Split, Var, With
 
 TYPE = ("sort", 0)
 TYPE1 = ("sort", 1)
@@ -45,6 +45,8 @@ def fn(domain, codomain):
 
 def core(expr, names=()):
     names = list(names)
+    if isinstance(expr, NatLit):
+        return expr
     kind = expr[0]
     if kind == "v":
         for position in range(len(names) - 1, -1, -1):

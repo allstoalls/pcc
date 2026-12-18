@@ -66,7 +66,7 @@ def erased_normal_form(session, module, name):
     Implicit constructor arguments have no run-time counterpart, so they are
     dropped.  The result is rendered like :func:`render_runtime_value`.
     """
-    from pcc.proof.terms import App, Const, unapply
+    from pcc.proof.terms import App, Const, NatLit, unapply
 
     machine = session.kernel.machine(Context())
     term = machine.quote(machine.evaluate(Const(f"{module}.{name}"), ()), 0)
@@ -74,6 +74,8 @@ def erased_normal_form(session, module, name):
     def numeral(node):
         count = 0
         while True:
+            if isinstance(node, NatLit):
+                return count + node.value
             if isinstance(node, Const) and node.name == "zero":
                 return count
             if isinstance(node, App) and isinstance(node.fn, Const) and node.fn.name == "suc":

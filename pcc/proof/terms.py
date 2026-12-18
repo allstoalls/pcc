@@ -50,6 +50,18 @@ class Pi:
 
 
 @dataclass(frozen=True, slots=True)
+class NatLit:
+    """A natural number written in binary: ``suc`` applied ``value`` times to ``zero``.
+
+    A literal is only a compact spelling of that chain.  The machine exposes
+    one ``suc`` at a time when a case tree splits on it, so every rule that
+    holds for the chain holds for the literal.
+    """
+
+    value: int
+
+
+@dataclass(frozen=True, slots=True)
 class Meta:
     """A metavariable.  Elaboration only; the kernel rejects it."""
 
@@ -161,6 +173,13 @@ class VCon:
 
     name: str
     args: tuple
+
+
+@dataclass(frozen=True, slots=True)
+class VNat:
+    """The value of a :class:`NatLit`."""
+
+    value: int
 
 
 @dataclass(frozen=True, slots=True)

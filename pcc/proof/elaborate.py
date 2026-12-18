@@ -60,6 +60,7 @@ from pcc.proof.terms import (
     Lam,
     Leaf,
     Meta,
+    NatLit,
     Pi,
     Sort,
     Split,
@@ -76,9 +77,6 @@ from pcc.proof.terms import (
     free_levels,
     var,
 )
-
-#: Largest literal written as a unary natural.
-MAX_NUMERAL = 4096
 
 #: Prelude functions that give operators their meaning.
 OPERATOR_FUNCTIONS = {
@@ -310,6 +308,12 @@ class Elaborator:
         right = machine.force(right)
         if left is right:
             return True
+        if isinstance(left, VCon) and isinstance(right, VCon):
+            number = machine.literal(left)
+            if number is not None:
+                other = machine.literal(right)
+                if other is not None:
+                    return number == other
         if solve:
             left_meta = self._flexible(left)
             right_meta = self._flexible(right)
@@ -588,12 +592,7 @@ class Elaborator:
         return term, sort.level
 
     def numeral(self, e):
-        if e.value > MAX_NUMERAL:
-            self.fail(e.line, f"numerals above {MAX_NUMERAL} are not supported yet")
-        term = Const("zero")
-        for _ in range(e.value):
-            term = App(Const("suc"), term)
-        return term
+        return NatLit(e.value)
 
     def name(self, local, e):
         entry = local.scope.get(e.name)
@@ -799,6 +798,9 @@ class Elaborator:
             machine = self.machine(local)
             left = self.check(local, e.left, nat)
             value = machine.evaluate(left, local.env)
+            number = machine.literal(value)
+            if number is not None and number >= e.right.value:
+                return NatLit(number - e.right.value), nat
             for _ in range(e.right.value):
                 value = machine.force(value)
                 if not (isinstance(value, VCon) and value.name == "suc" and len(value.args) == 1):
@@ -999,6 +1001,9 @@ class Elaborator:
             if machine.conv(value, target, depth):
                 changed[0] = True
                 return Var(depth - 1 - with_level)
+            number = machine.literal(value) if isinstance(value, VCon) else None
+            if number is not None:
+                return NatLit(number)
             if isinstance(value, VNeutral):
                 head = value.head
                 if isinstance(head, HVar):

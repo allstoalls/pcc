@@ -52,6 +52,16 @@ class Session:
         kernel.add_function("ite", ite_type, 4, ite_tree)
         self.modules[self.builtin_module] = dict(BUILTIN_SCOPE)
 
+    def _accelerate_prelude(self):
+        """Let the kernel run prelude arithmetic on literals natively.
+
+        The kernel accepts each function only if its definition is the
+        reference one, so a prelude that differs just stays unaccelerated.
+        """
+        prefix = self.prelude_module + "."
+        for operation in ("add", "mul", "monus", "lt", "le", "nat_eq"):
+            self.kernel.accelerate(operation, prefix + operation, adder=prefix + "add")
+
     # -- locating modules ----------------------------------------------------
 
     def find(self, module):
@@ -99,12 +109,21 @@ class Session:
             self._check(os.path.abspath(path), module)
         return module
 
+    def check_source(self, module, source, path="<source>"):
+        """Check ``source`` as module ``module``; returns its exported scope."""
+        if module in self.modules or module in self._loading:
+            raise CheckError(path, 0, f"module {module} is already loaded")
+        return self._check_source(path, module, source)
+
     def _check(self, path, module):
         try:
             with open(path, encoding="utf-8") as handle:
                 source = handle.read()
         except OSError as error:
             raise CheckError(path, 0, f"cannot read: {error.strerror}")
+        return self._check_source(path, module, source)
+
+    def _check_source(self, path, module, source):
         try:
             surface = read_module(source, module, path)
         except SurfaceError as error:
@@ -122,6 +141,8 @@ class Session:
                 raise CheckError(path, 0, "internal error: a declaration was left unfinished")
             self.modules[module] = elaborator.scope
             self.reports[module] = (path, list(elaborator.checked))
+            if module == self.prelude_module:
+                self._accelerate_prelude()
         finally:
             self._loading.pop()
         return self.modules[module]

@@ -16,6 +16,12 @@ There is no way to add an axiom.  Every declaration is checked from scratch:
   of the goal type;
 * recursive calls must decrease in a lexicographic order of arguments.
 
+A natural number literal stands for its ``suc`` chain and is typed only while
+``Nat`` has exactly the constructors ``zero`` and ``suc``.  A function may be
+run on machine integers when both arguments are literals, but only after
+:meth:`Kernel.accelerate` has found its case tree equal, term for term, to
+the definition this module states for that operation.
+
 Pattern matching refines context variables by first-order unification of
 indices.  A solved variable keeps its place in the context and gains a
 definition; :class:`Machine` reads values modulo those definitions.  The rules
@@ -35,6 +41,7 @@ from pcc.proof.terms import (
     HVar,
     Lam,
     Leaf,
+    NatLit,
     Pi,
     Sort,
     Split,
@@ -104,6 +111,7 @@ class Signature:
         self.datas = {}
         self.constructors = {}
         self.functions = {}
+        self.accelerated = {}  # function name -> operation in machine.NATIVE
 
     def kind(self, name):
         if name in self.datas:
@@ -122,6 +130,89 @@ class Signature:
         if name in self.functions:
             return self.functions[name].type
         raise KernelError(f"unknown constant {name}")
+
+
+# -- reference arithmetic ----------------------------------------------------
+
+REFERENCE_RESULTS = {
+    "add": "Nat",
+    "mul": "Nat",
+    "monus": "Nat",
+    "lt": "Bool",
+    "le": "Bool",
+    "nat_eq": "Bool",
+}
+
+
+def reference_definition(operation, name, adder=None):
+    """The type and case tree that ``machine.NATIVE[operation]`` stands for.
+
+    Each tree recurses on unary naturals, so reading it is the argument that
+    the native operation agrees with it: ``add`` and ``mul`` recurse on their
+    second argument, ``monus`` is subtraction stopping at zero, and the three
+    comparisons peel one ``suc`` from both sides.  ``n`` is level 0 and ``m``
+    level 1; each split appends the predecessor it binds.
+    """
+    nat = Const("Nat")
+    result = Const(REFERENCE_RESULTS[operation])
+    type_term = Pi("n", nat, Pi("m", nat, result))
+
+    def call(target, left, right):
+        return App(App(Const(target), left), right)
+
+    def suc(term):
+        return App(Const("suc"), term)
+
+    true, false = Const("true"), Const("false")
+    if operation == "add":
+        tree = Split(1, (("zero", Leaf(Var(1))), ("suc", Leaf(suc(call(name, Var(2), Var(0)))))))
+    elif operation == "mul":
+        tree = Split(
+            1,
+            (
+                ("zero", Leaf(NatLit(0))),
+                ("suc", Leaf(call(adder, call(name, Var(2), Var(0)), Var(2)))),
+            ),
+        )
+    elif operation == "monus":
+        tree = Split(
+            1,
+            (
+                ("zero", Leaf(Var(1))),
+                (
+                    "suc",
+                    Split(0, (("zero", Leaf(NatLit(0))), ("suc", Leaf(call(name, Var(0), Var(1)))))),
+                ),
+            ),
+        )
+    elif operation == "lt":
+        tree = Split(
+            1,
+            (
+                ("zero", Leaf(false)),
+                ("suc", Split(0, (("zero", Leaf(true)), ("suc", Leaf(call(name, Var(0), Var(1))))))),
+            ),
+        )
+    elif operation == "le":
+        tree = Split(
+            0,
+            (
+                ("zero", Leaf(true)),
+                ("suc", Split(1, (("zero", Leaf(false)), ("suc", Leaf(call(name, Var(1), Var(0))))))),
+            ),
+        )
+    else:  # nat_eq
+        tree = Split(
+            0,
+            (
+                ("zero", Split(1, (("zero", Leaf(true)), ("suc", Leaf(false))))),
+                (
+                    "suc",
+                    Split(1, (("zero", Leaf(false)), ("suc", Leaf(call(name, Var(1), Var(0)))))),
+                ),
+            ),
+        )
+    return type_term, tree
 
 
 # -- contexts ----------------------------------------------------------------
@@ -201,6 +292,11 @@ class Kernel:
             return VSort(term.level + 1)
         if isinstance(term, Const):
             return machine.evaluate(self.sig.type_of(term.name), ())
+        if isinstance(term, NatLit):
+            if not isinstance(term.value, int) or isinstance(term.value, bool) or term.value < 0:
+                raise KernelError(f"malformed natural literal {term.value!r}")
+            self._require_naturals()
+            return VData("Nat", ())
         if isinstance(term, App):
             fn_type = machine.force(self.infer(ctx, term.fn))
             if not isinstance(fn_type, VPi):
@@ -223,6 +319,26 @@ class Kernel:
             codomain_level = self.sort_of(ctx.extend(term.name, domain), term.codomain)
             return VSort(max(domain_level, codomain_level))
         raise KernelError(f"not a core term: {term!r}")
+
+    def _require_naturals(self):
+        """Literals denote ``suc`` chains only for exactly this ``Nat``."""
+        nat = self.sig.datas.get("Nat")
+        zero = self.sig.constructors.get("zero")
+        suc = self.sig.constructors.get("suc")
+        if not (
+            nat is not None
+            and nat.type == Sort(0)
+            and nat.nparams == 0
+            and nat.nindices == 0
+            and nat.constructors == ("zero", "suc")
+            and zero is not None
+            and zero.type == Const("Nat")
+            and suc is not None
+            and isinstance(suc.type, Pi)
+            and suc.type.domain == Const("Nat")
+            and suc.type.codomain == Const("Nat")
+        ):
+            raise KernelError("natural literals need Nat with constructors zero and suc")
 
     def check(self, ctx, term, expected):
         actual = self.infer(ctx, term)
@@ -427,6 +543,31 @@ class Kernel:
             raise
         info.tree = tree
         self._pending = None
+
+    # -- accelerated arithmetic ----------------------------------------------
+
+    def accelerate(self, operation, name, adder=None):
+        """Run ``name`` on machine integers when both arguments are literals.
+
+        Allowed only when ``name`` is declared with exactly the type and case
+        tree :func:`reference_definition` gives for ``operation``; ``mul``
+        also needs the accelerated ``add`` it calls, named by ``adder``.
+        Returns whether the function was accelerated.
+        """
+        self._require_idle()
+        self._require_naturals()
+        if operation not in REFERENCE_RESULTS:
+            raise KernelError(f"no native definition for {operation}")
+        info = self.sig.functions.get(name)
+        if info is None or info.tree is None:
+            return False
+        if operation == "mul" and self.sig.accelerated.get(adder) != "add":
+            return False
+        expected_type, expected_tree = reference_definition(operation, name, adder)
+        if info.arity != 2 or info.type != expected_type or info.tree != expected_tree:
+            return False
+        self.sig.accelerated[name] = operation
+        return True
 
     def open_data(self, name, type_term):
         """Make a family's name and type visible while its constructors are read.
@@ -636,6 +777,8 @@ class Kernel:
         level = self._flexible(ctx, right)
         if level is not None:
             return self._solve(ctx, level, left)
+        if machine.literal(left) is not None and machine.literal(right) is not None:
+            return CLASH, ctx  # two numbers that conversion found different
         if self._saturated(left) and self._saturated(right):
             if left.name != right.name:
                 return CLASH, ctx
@@ -653,6 +796,11 @@ class Kernel:
             return False
         if left.name != right.name:
             return True
+        number = machine.literal(left)
+        if number is not None:
+            other = machine.literal(right)
+            if other is not None:
+                return number != other
         nparams = self.sig.constructors[left.name].nparams
         for position in range(nparams, len(left.args)):
             if self._conflict(machine, left.args[position], right.args[position]):
@@ -697,6 +845,8 @@ class Kernel:
             and not value.spine
         ):
             return "rigid" if rigid else "flexible"
+        if machine.literal(value) is not None:
+            return "no"
         if self._saturated(value):
             nparams = self.sig.constructors[value.name].nparams
             found = "no"
@@ -781,6 +931,11 @@ class Kernel:
         pattern = machine.force(pattern)
         if not self._saturated(pattern):
             return False
+        bound = machine.literal(pattern)
+        if bound is not None:
+            # A closed chain's strict parts are exactly the smaller numbers.
+            number = machine.literal(candidate)
+            return number is not None and number < bound
         nparams = self.sig.constructors[pattern.name].nparams
         for position in range(nparams, len(pattern.args)):
             part = pattern.args[position]

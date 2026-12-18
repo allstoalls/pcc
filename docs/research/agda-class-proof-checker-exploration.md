@@ -415,9 +415,12 @@ The surface keeps both readings in agreement by rejecting what would diverge:
 calls must pass every parameter, function values are unary, `n - k` is
 accepted only where `n` is known to be at least `k`, and every `match` is
 exhaustive. Known limits: no universe polymorphism, no records with
-projections, no `rewrite`, numerals above 4096, and indices in a constructor's
-base class are evaluated by CPython at class creation, which is harmless only
-because the result is discarded.
+projections, no `rewrite`, and indices in a constructor's base class are
+evaluated by CPython at class creation, which is harmless only because the
+result is discarded. Numerals are native: a literal of any size is one term,
+and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
+machine integers once the kernel has found each definition identical to its
+reference, so a bound such as `2**63 - 1` is decided by computation.
 
 The `match` gap from item 4 of the assessment was confirmed: natively compiled
 `case App(f, a)` on a dataclass raised `TypeError: object of type 'App' has
