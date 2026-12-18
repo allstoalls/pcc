@@ -28,7 +28,10 @@ that a release during a launch on another thread waits for that launch and
 that a released tensor cannot be used. The mapped-file gates (E2b) run the
 same kind of chain over read-only tensors in a mapped file, with no host
 copies, and check that the mapping stays mapped until it and every tensor
-over it are released and no launch uses them.
+over it are released and no launch uses them. The bf16 gate reads every
+bfloat16 value from bytes, a tensor and a file mapped at an offset that is
+not a multiple of 4, and checks each one widened to binary32 bit for bit and
+used in arithmetic against the kernel executed as binary32 Python.
 
 Contract: pcc/gpu.py and docs/design/pcc-local-model-architecture.md, L0/L1.
 MSL semantics: Metal Shading Language specification, kernel functions and
@@ -463,7 +466,8 @@ class _Binary32Python(ast.NodeTransformer):
 def _binary32_kernels(source: str) -> tuple[dict, _PythonGpu]:
     tree = ast.fix_missing_locations(_Binary32Python().visit(ast.parse(
         source.replace("gpu.ptr_f32", "object").replace("gpu.ptr_i32", "object")
-        .replace("gpu.ptr_u32", "object").replace("gpu.u32", "_U32")
+        .replace("gpu.ptr_u32", "object").replace("gpu.ptr_bf16", "object")
+        .replace("gpu.u32", "_U32")
         .replace("gpu.i32", "_I32").replace("gpu.f32", "float")
     )))
     python_gpu = _TypedPythonGpu()
@@ -2520,6 +2524,176 @@ def test_cli_kernel_chain_over_mapped_file_tensors_matches_python(tmp_path, pcc_
     _assert_all_collectors(binary, env, "\n".join(lines))
     # Each run puts the file's bytes back after the write.
     assert weights.read_bytes() == bytes(data)
+
+
+BF16_KERNELS = """\
+@gpu.kernel
+def copy(w: gpu.ptr_bf16, out: gpu.ptr_f32, n: gpu.u32):
+    i = gpu.thread_id_x()
+    if i < n:
+        out[i] = w[i]
+
+
+@gpu.kernel
+def axpy(w: gpu.ptr_bf16, x: gpu.ptr_f32, out: gpu.ptr_f32, n: gpu.u32):
+    i = gpu.thread_id_x()
+    if i < n:
+        out[i] = w[i] * x[i] + w[-1 - int(i)]
+"""
+
+BF16 = """\
+from pcc import gpu
+
+{kernel}
+
+def every_bf16() -> bytes:
+    data = bytearray(131072)
+    h = 0
+    while h < 65536:
+        data[2 * h] = h & 255
+        data[2 * h + 1] = h >> 8
+        h = h + 1
+    return bytes(data)
+
+
+def main():
+    n = {n}
+    w_bytes = {w!r}
+    x = gpu.tensor(gpu.f32, {x!r})
+    every = every_bf16()
+    out_all = bytearray(4 * 65536)
+    gpu.launch(copy, every, out_all, 65536, count=65536)
+    print("copy-all", out_all.hex())
+    out = bytearray(4 * n)
+    gpu.launch(axpy, w_bytes, bytes(x.read()), out, n, count=n)
+    print("bytes", out.hex())
+    t = gpu.tensor(gpu.bf16, w_bytes)
+    print("tensor", len(t), t.dtype, t.read() == w_bytes)
+    y = gpu.zeros(gpu.f32, n)
+    gpu.launch(axpy, t, x, y, n, count=n)
+    print("resident", y.read().hex())
+    m = gpu.map_file({path!r})
+    v = m.tensor(gpu.bf16, {offset}, n)
+    print("view", len(v), v.dtype)
+    z = gpu.zeros(gpu.f32, n)
+    before = _pcc_gpu_host_copy_bytes()
+    gpu.launch(copy, v, z, n, count=n)
+    gpu.launch(axpy, v, x, y, n, count=n)
+    print("mapped-copies", _pcc_gpu_host_copy_bytes() - before)
+    print("mapped-copy", z.read().hex())
+    print("mapped", y.read().hex())
+    zeros = gpu.zeros(gpu.bf16, 3)
+    print("zeros", len(zeros), zeros.dtype, zeros.read().hex())
+    try:
+        m.tensor(gpu.bf16, {offset} + 1, 1)
+    except ValueError as error:
+        print("odd-offset", error)
+    try:
+        m.tensor(gpu.f32, {offset}, 1)
+    except ValueError as error:
+        print("f32-offset", error)
+    try:
+        gpu.launch(axpy, t, t, y, n, count=n)
+    except TypeError as error:
+        print("x-dtype", error)
+    try:
+        gpu.launch(axpy, x, x, y, n, count=n)
+    except TypeError as error:
+        print("w-dtype", error)
+    try:
+        gpu.launch(copy, w_bytes[1:], out, n, count=n)
+    except ValueError as error:
+        print("odd-bytes", error)
+    try:
+        gpu.tensor(gpu.bf16, b"abc")
+    except ValueError as error:
+        print("odd-tensor", error)
+    kept = bytes(out)
+    try:
+        gpu.launch(copy, w_bytes[:4], out, n, count=n)
+    except IndexError as error:
+        print("index", error, bytes(out) == kept)
+
+main()
+"""
+
+
+class _Bf16Buffer:
+    """A ptr_bf16 buffer as the kernel reads it: array.array's index meaning,
+    each element the binary32 value whose high half it is."""
+
+    def __init__(self, data: bytes):
+        self.bits = struct.unpack(f"<{len(data) // 2}H", data)
+
+    def __getitem__(self, index):
+        k = index + len(self.bits) if index < 0 else index
+        if not 0 <= k < len(self.bits):
+            raise IndexError("array index out of range")
+        return struct.unpack("<f", struct.pack("<I", self.bits[k] << 16))[0]
+
+
+def _bf16_operands(generator: random.Random, n: int) -> list[int]:
+    """bf16 bits with no NaN: normal values of moderate size, subnormal ones,
+    both zeros, and one infinity of each sign whose partner w[-1 - i] is
+    finite, so no sum is inf - inf."""
+    bits = []
+    for i in range(n):
+        sign = generator.getrandbits(1) << 15
+        if i % 4 == 1:
+            bits.append(sign | generator.randrange(1, 0x80))
+        else:
+            bits.append(sign | generator.randrange(100, 150) << 7 | generator.getrandbits(7))
+    bits[5], bits[6] = 0x0000, 0x8000
+    bits[3], bits[10] = 0x7F80, 0xFF80
+    return bits
+
+
+def test_cli_kernel_reads_bf16_exactly(tmp_path, pcc_runtime_archive):
+    # B5 prerequisite: bf16 weights used as they are. Every one of the 65536
+    # bf16 values, NaN payloads included, reads as the binary32 value whose
+    # high half it is, bit for bit. Arithmetic over bf16 elements from bytes,
+    # a tensor and a file mapped at an offset that is not a multiple of 4
+    # equals the kernel executed as binary32 Python, with array.array's index
+    # meaning, and the mapped launches copy nothing. A wrong element type, an
+    # odd offset or byte count and an index out of range are refused as the
+    # other element types are.
+    n, offset = 64, 6
+    generator = random.Random(20261218)
+    w_bits = _bf16_operands(generator, n)
+    w = struct.pack(f"<{n}H", *w_bits)
+    x_values = [_f32(generator.choice((-1, 1)) * generator.uniform(0.25, 4.0)) for _ in range(n)]
+    x = struct.pack(f"<{n}f", *x_values)
+    weights = tmp_path / "weights.bf16"
+    weights.write_bytes(bytes(generator.getrandbits(8) for _ in range(offset)) + w + b"\x01\x02\x03")
+    namespace, python_gpu = _binary32_kernels(BF16_KERNELS)
+    out = [0.0] * n
+    outcome = _run_python_launch(namespace, python_gpu, "axpy", [_Bf16Buffer(w), x_values, out, n], n)
+    assert not isinstance(outcome, tuple), outcome
+    expected = _Array("f", outcome[2]).tobytes().hex()
+    assert not any(math.isnan(value) for value in outcome[2])
+    copied = struct.pack(f"<{n}I", *(h << 16 for h in w_bits)).hex()
+    every = struct.pack("<65536I", *(h << 16 for h in range(65536))).hex()
+    lines = [
+        "copy-all " + every,
+        "bytes " + expected,
+        f"tensor {n} bf16 True",
+        "resident " + expected,
+        f"view {n} bf16",
+        "mapped-copies 0",
+        "mapped-copy " + copied,
+        "mapped " + expected,
+        "zeros 3 bf16 000000000000",
+        "odd-offset gpu.map_file tensor: the offset must be a nonnegative multiple of 2",
+        "f32-offset gpu.map_file tensor: the offset must be a nonnegative multiple of 4",
+        "x-dtype gpu.launch: buffer 'x' takes gpu.f32 elements, not gpu.bf16",
+        "w-dtype gpu.launch: buffer 'w' takes gpu.bf16 elements, not gpu.f32",
+        "odd-bytes gpu.launch: buffer 'w' is not a whole number of elements",
+        "odd-tensor gpu.tensor: data is not a whole number of elements",
+        "index array index out of range True",
+    ]
+    text = BF16.format(kernel=BF16_KERNELS, n=n, w=w, x=x, path=str(weights), offset=offset)
+    binary, env = _compile_program(tmp_path, "bf16", text, pcc_runtime_archive)
+    _assert_all_collectors(binary, env, "\n".join(lines))
 
 
 MAPPING_RELEASE = """\

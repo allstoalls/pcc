@@ -162,6 +162,8 @@ def _metal_scalar_type(dtype: str) -> str:
         "f16": "half",
         "f32": "float",
         "f64": "double",
+        # A bf16 element is held as its 16 bits; see pcc_rt::widen_bf16.
+        "bf16": "ushort",
     }
     try:
         return mapping[dtype]
@@ -489,6 +491,9 @@ inline uint mod_u32(uint a, uint b, uint site, thread uint& fault) {{
     if (b == 0u) {{ fault_at(fault, site | {FAULT_ZERO_DIVISION}u); return 0u; }}
     return a % b;
 }}
+// A bf16 element is the high half of a binary32 value, so the value is
+// exact: a subnormal, an infinity and a NaN's payload are kept.
+inline float widen_bf16(ushort h) {{ return as_type<float>(uint(h) << 16); }}
 // array.array's item access: a negative index counts from the end; an index
 // outside the n elements raises IndexError. A launch never has an empty
 // buffer, so the placeholder index 0 is in range.
@@ -730,6 +735,10 @@ def _indexed_expr_to_metal(
             f"({sub(expr.get('left'))} {_COMPARE_SYMBOLS[op]} "
             f"{sub(expr.get('right'))})"
         )
+    if kind == "convert" and expr.get("from") == "bf16":
+        if expr.get("to") != "f32":
+            raise MetalFinalizeError(f"unsupported conversion record {expr!r}")
+        return f"pcc_rt::widen_bf16({sub(expr.get('value'))})"
     if kind == "convert":
         ctype = _CONVERSION_TYPES.get(expr.get("to"))
         if ctype is None:

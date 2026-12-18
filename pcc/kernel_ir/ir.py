@@ -60,6 +60,9 @@ class ScalarType(enum.Enum):
     F16 = "f16"
     F32 = "f32"
     F64 = "f64"
+    # bfloat16, the high half of a binary32 value. Only a buffer element:
+    # such a buffer is read-only, and each element read widens exactly to f32.
+    BF16 = "bf16"
 
 
 class MemoryScope(enum.Enum):
@@ -271,7 +274,7 @@ class KernelModule:
 
 def _validate_param(param: Any, *, func_name: str) -> None:
     if isinstance(param, ScalarParam):
-        if not isinstance(param.dtype, ScalarType):
+        if not isinstance(param.dtype, ScalarType) or param.dtype is ScalarType.BF16:
             raise KernelIRError(
                 f"kernel {func_name!r} param {param.name!r}: bad scalar dtype {param.dtype!r}"
             )
@@ -322,7 +325,7 @@ def _validate_local(local: Any, *, func_name: str) -> None:
             f"kernel {func_name!r}: local {local!r} is a host escape ({kind}); "
             "device locals must be LocalBuffer records"
         )
-    if not isinstance(local.dtype, ScalarType):
+    if not isinstance(local.dtype, ScalarType) or local.dtype is ScalarType.BF16:
         raise KernelIRError(
             f"kernel {func_name!r} local {local.name!r}: bad dtype {local.dtype!r}"
         )
@@ -384,6 +387,8 @@ _INDEXED_COMPARE_OPS = frozenset({"lt", "le", "gt", "ge", "eq", "ne"})
 _CONVERSIONS = frozenset({
     ("i32", "f32"), ("u32", "f32"), ("bool", "f32"), ("bool", "i32"),
     ("bool", "u32"), ("i32", "i64"), ("u32", "i64"),
+    # A bf16 element read from its buffer; see _check_bf16_buffers.
+    ("bf16", "f32"),
 })
 # Operations that can raise, by op: the operand types they accept.
 _CHECKED_BINARY = {
@@ -855,6 +860,48 @@ def _validate_indexed_op(
     return updated, None
 
 
+def _check_bf16_buffers(func: "KernelFunc") -> None:
+    """A bf16 buffer is only read, and each read is widened to f32 at once:
+    every load of it is the value of a bf16 -> f32 conversion, and that
+    conversion reads nothing else."""
+    bf16 = {
+        param.name for param in func.params
+        if isinstance(param, BufferParam) and param.dtype is ScalarType.BF16
+    }
+
+    def walk(record: Any) -> None:
+        if isinstance(record, (list, tuple)):
+            for item in record:
+                walk(item)
+            return
+        if not isinstance(record, dict):
+            return
+        kind = record.get("kind")
+        if kind == "convert" and record.get("from") == ScalarType.BF16.value:
+            value = record.get("value")
+            if not (
+                isinstance(value, dict) and value.get("kind") == "load"
+                and value.get("buffer") in bf16
+            ):
+                raise KernelIRError(
+                    f"kernel {func.name!r}: a bf16 conversion must read a bf16 buffer"
+                )
+            walk(value.get("index"))
+            return
+        if kind == "load" and record.get("buffer") in bf16:
+            raise KernelIRError(
+                f"kernel {func.name!r}: bf16 buffer {record.get('buffer')!r} is read "
+                "only through a conversion to f32"
+            )
+        for item in record.values():
+            walk(item)
+
+    for op in func.body:
+        if op.op == "indexed_store" and op.args and op.args[0] in bf16:
+            raise KernelIRError(f"kernel {func.name!r}: bf16 buffer {op.args[0]!r} is read-only")
+        walk(op.attrs)
+
+
 def validate_kernel(module: KernelModule) -> KernelModule:
     """Validate that *module* stays inside the kernel-only boundary.
 
@@ -1056,6 +1103,7 @@ def validate_kernel(module: KernelModule) -> KernelModule:
             raise KernelIRError(
                 f"kernel {func.name!r}: unterminated {control_stack[-1][0]}_begin marker"
             )
+        _check_bf16_buffers(func)
     return module
 
 

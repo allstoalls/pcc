@@ -60,16 +60,20 @@ _TYPE_MAP = {
     "ptr_f32": "ptr_f32",
     "ptr_i32": "ptr_i32",
     "ptr_u32": "ptr_u32",
+    "ptr_bf16": "ptr_bf16",
     "i32": "i32",
     "u32": "u32",
     "f32": "f32",
+    "bf16": "bf16",
 }
 # A buffer parameter holds elements of one type, as array.array('f'), ('i')
-# and ('I') do.
+# and ('I') do. A bf16 buffer is read-only, and each element reads as the
+# binary32 value whose high half it is.
 _BUFFER_ANNOTATIONS = {
     "ptr_f32": ScalarType.F32,
     "ptr_i32": ScalarType.I32,
     "ptr_u32": ScalarType.U32,
+    "ptr_bf16": ScalarType.BF16,
 }
 _SCALAR_ANNOTATIONS = {
     "i32": ScalarType.I32,
@@ -438,8 +442,8 @@ def rewrite_gpu_host_launch_calls(
     after the module's docstring and ``from __future__`` imports, so the
     result is still a single module. ``gpu.tensor`` and ``gpu.zeros``
     become the resident runtime's helpers, which the prelude then includes,
-    and ``gpu.f32``, ``gpu.i32`` and ``gpu.u32`` in host code become their
-    names.
+    and ``gpu.f32``, ``gpu.i32``, ``gpu.u32`` and ``gpu.bf16`` in host code
+    become their names.
     """
     uses_demo = _DEMO_MARKER in source
     tree = ast.parse(source)
@@ -451,7 +455,7 @@ def rewrite_gpu_host_launch_calls(
         node for node in ast.walk(tree)
         if isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name) and node.value.id == "gpu"
-        and (node.attr in TENSOR_CALLS or node.attr in ("f32", "i32", "u32"))
+        and (node.attr in TENSOR_CALLS or node.attr in ("f32", "i32", "u32", "bf16"))
     ]
     resident = any(node.attr in TENSOR_CALLS for node in names)
     if not calls and not uses_demo and not resident:
@@ -564,6 +568,11 @@ def _lower_kernel(fn: ast.FunctionDef) -> tuple[KernelModule, dict[str, str]]:
         elif kind in _SCALAR_ANNOTATIONS:
             params.append(ScalarParam(name, _SCALAR_ANNOTATIONS[kind]))
             symbol_types[name] = _SCALAR_ANNOTATIONS[kind]
+        elif kind == "bf16":
+            raise GpuKernelError(
+                f"{fn.name}: parameter {name!r}: a bf16 value is only an element of "
+                "a gpu.ptr_bf16 buffer"
+            )
         else:
             raise GpuKernelError(f"{fn.name}: unsupported gpu annotation {kind!r}")
 
@@ -1417,15 +1426,19 @@ def _expr_record(
             raise GpuKernelError(
                 f"{function_name}: GPU buffer index must be i32/u32"
             )
-        return (
-            {
-                "kind": "load",
-                "buffer": buffer,
-                "index": _checked_index(buffer, index, store=False),
-            },
-            dtype,
-            {buffer} | index_refs,
-        )
+        load = {
+            "kind": "load",
+            "buffer": buffer,
+            "index": _checked_index(buffer, index, store=False),
+        }
+        if dtype is ScalarType.BF16:
+            # The element is the high half of a binary32 value: exact.
+            return (
+                {"kind": "convert", "from": "bf16", "to": "f32", "value": load},
+                ScalarType.F32,
+                {buffer} | index_refs,
+            )
+        return (load, dtype, {buffer} | index_refs)
     raise GpuKernelError(
         f"{function_name}: unsupported GPU expression {expr.__class__.__name__}; "
         "no direct Metal fallback exists"
@@ -1644,6 +1657,10 @@ def _store_target_record(
     if buffer not in buffer_types:
         raise GpuKernelError(
             f"{function_name}: GPU store target {buffer!r} is not a buffer param"
+        )
+    if buffer_types[buffer] is ScalarType.BF16:
+        raise GpuKernelError(
+            f"{function_name}: gpu.ptr_bf16 buffer {buffer!r} is read-only"
         )
     index, index_type, refs = _expr_record(
         target.slice,

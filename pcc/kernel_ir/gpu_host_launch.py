@@ -77,7 +77,7 @@ class GpuKernelLaunch:
     the SIMD width."""
 
 
-_ELEMENT_BYTES = {"f32": 4, "i32": 4, "u32": 4}
+_ELEMENT_BYTES = {"f32": 4, "i32": 4, "u32": 4, "bf16": 2}
 _SCALAR_PACKERS = {
     "f32": "_pcc_gpu_f32_bytes",
     "i32": "_pcc_gpu_i32_bytes",
@@ -707,8 +707,16 @@ def _pcc_gpu_host_copy_bytes() -> int:
 
 
 def _pcc_gpu_element_type(dtype, what: str) -> None:
-    if dtype != "f32" and dtype != "i32" and dtype != "u32":
-        raise TypeError(what + ": the element type must be gpu.f32, gpu.i32 or gpu.u32")
+    if dtype != "f32" and dtype != "i32" and dtype != "u32" and dtype != "bf16":
+        raise TypeError(
+            what + ": the element type must be gpu.f32, gpu.i32, gpu.u32 or gpu.bf16"
+        )
+
+
+def _pcc_gpu_element_bytes(dtype) -> int:
+    if dtype == "bf16":
+        return 2
+    return 4
 
 
 def _pcc_gpu_temp_buffer(context: int, nbytes: int) -> int:
@@ -732,7 +740,7 @@ def _pcc_gpu_contents(context: int, buffer: int):
 
 def _pcc_gpu_new_tensor(dtype, count: int):
     context: int = _pcc_gpu_context()
-    buffer: int = _pcc_gpu_temp_buffer(context, count * 4)
+    buffer: int = _pcc_gpu_temp_buffer(context, count * _pcc_gpu_element_bytes(dtype))
     resource: int = _pcc_gpu_resource_register(
         @RESOURCE_KIND_BUFFER@, buffer, _pcc_gpu_release_function(),
         int_to_ptr(context), int_to_ptr(0),
@@ -749,13 +757,14 @@ def _pcc_gpu_tensor(dtype, data):
         raise TypeError("gpu.tensor: data must be bytes or bytearray")
     copy = bytes(data)
     size: int = len(copy)
+    element: int = _pcc_gpu_element_bytes(dtype)
     if size == 0:
         raise ValueError("gpu.tensor: data is empty")
-    if size % 4 != 0:
+    if size % element != 0:
         raise ValueError("gpu.tensor: data is not a whole number of elements")
-    if size // 4 > 4294967295:
+    if size // element > 4294967295:
         raise ValueError("gpu.tensor: a tensor has at most 4294967295 elements")
-    tensor = _pcc_gpu_new_tensor(dtype, size // 4)
+    tensor = _pcc_gpu_new_tensor(dtype, size // element)
     memcpy(_pcc_gpu_contents(_pcc_gpu_context(), tensor._buffer), ptr_add(copy, 24), size)
     _pcc_gpu_copied(size)
     return tensor
@@ -771,7 +780,10 @@ def _pcc_gpu_zeros(dtype, count):
     if number > 4294967295:
         raise ValueError("gpu.zeros: a tensor has at most 4294967295 elements")
     tensor = _pcc_gpu_new_tensor(dtype, number)
-    memset(_pcc_gpu_contents(_pcc_gpu_context(), tensor._buffer), 0, number * 4)
+    memset(
+        _pcc_gpu_contents(_pcc_gpu_context(), tensor._buffer), 0,
+        number * _pcc_gpu_element_bytes(dtype),
+    )
     return tensor
 
 
@@ -798,7 +810,7 @@ def _pcc_gpu_tensor_release(tensor) -> None:
 
 def _pcc_gpu_tensor_read(tensor):
     _pcc_gpu_hold(tensor, "gpu tensor is released")
-    nbytes: int = tensor._count * 4
+    nbytes: int = tensor._count * _pcc_gpu_element_bytes(tensor.dtype)
     data = _pcc_gpu_bytes_new(
         ptr_add(_pcc_gpu_contents(_pcc_gpu_context(), tensor._buffer), tensor._offset),
         nbytes,
@@ -885,11 +897,15 @@ def _pcc_gpu_mapping_tensor(mapping, dtype, offset, count):
     _pcc_gpu_element_type(dtype, "gpu.map_file tensor")
     if not isinstance(offset, int) or not isinstance(count, int):
         raise TypeError("gpu.map_file tensor: offset and count must be integers")
-    if offset < 0 or offset % 4 != 0:
-        raise ValueError("gpu.map_file tensor: the offset must be a nonnegative multiple of 4")
+    element: int = _pcc_gpu_element_bytes(dtype)
+    if offset < 0 or offset % element != 0:
+        raise ValueError(
+            "gpu.map_file tensor: the offset must be a nonnegative multiple of "
+            + str(element)
+        )
     if count < 1:
         raise ValueError("gpu.map_file tensor: count must be at least 1")
-    nbytes: int = count * 4
+    nbytes: int = count * element
     if offset + nbytes > mapping._size:
         raise ValueError(
             "gpu.map_file tensor: " + str(nbytes) + " bytes at offset " + str(offset)
@@ -954,7 +970,7 @@ def _pcc_gpu_buffer_value(value, dtype: str, name: str, kernel: str, written: in
         raise TypeError(
             "gpu.launch: buffer '" + name + "' must be bytes, bytearray or a gpu tensor"
         )
-    return _pcc_gpu_buffer_bytes(value, 4, name)
+    return _pcc_gpu_buffer_bytes(value, _pcc_gpu_element_bytes(dtype), name)
 
 
 def _pcc_gpu_length(value, element: int) -> int:
@@ -1151,12 +1167,13 @@ def _pcc_gpu_resident_run(
                         if buffer == value._buffer:
                             known = True
                     if not known:
-                        backup: int = _pcc_gpu_temp_buffer(context, len(value) * 4)
+                        backup_bytes: int = len(value) * _pcc_gpu_element_bytes(value.dtype)
+                        backup: int = _pcc_gpu_temp_buffer(context, backup_bytes)
                         temps.append(backup)
-                        _pcc_gpu_copy(context, value._buffer, backup, len(value) * 4)
+                        _pcc_gpu_copy(context, value._buffer, backup, backup_bytes)
                         saved_from.append(value._buffer)
                         saved_to.append(backup)
-                        saved_bytes.append(len(value) * 4)
+                        saved_bytes.append(backup_bytes)
                 index = index + 1
         grid = int_to_ptr(extents)
         grouped: bool = len(shape) == 6

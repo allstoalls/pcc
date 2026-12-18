@@ -316,8 +316,16 @@ raises CPython's `OverflowError` ("can't convert negative value to unsigned
 int", "signed integer is greater than maximum"). Storing a binary32 value
 into an integer buffer, or a literal outside the element type, is refused.
 
+A `gpu.ptr_bf16` buffer holds bfloat16 elements and is read-only: a
+kernel that stores into one is refused when it is compiled, and the
+validator refuses a bf16 store or a bf16 load that is not converted to
+f32 at once. Its element count and index meaning are the other buffers'.
+An element reads as the binary32 value whose high half it is, exactly, so
+subnormal values, infinities and NaN payloads are kept. The device holds
+the element as a `ushort` and moves it to the high half.
+
 The current pointer surface accepts `bytes` and `bytearray` containing f32,
-i32 or u32 values; writes require `bytearray`. A synchronous launch copies buffers into
+i32, u32 or bf16 values; writes require `bytearray`. A synchronous launch copies buffers into
 and out of Metal storage. The same buffer may be passed to multiple read-only
 bindings, but any writable alias is rejected: this packet does not yet contain
 an alias-preserving buffer table. These are not no-copy tensor handles.
@@ -950,10 +958,24 @@ The steps:
      keys, a vocabulary of 32256 and a window of 16384. Its RoPE theta is
      100000 with linear scaling by 4. Its weights are bf16 with an untied
      classifier.
-   - `@gpu.kernel` reads only `f32`, `i32` and `u32`, and bf16 belongs to
-     pcc. Until pcc reads bf16, a prepared f32 copy of about 5.4 GB works
-     around it. The pcc-llm README records the workaround with the pcc
-     change that removes it.
+   - pcc reads bf16 (branch `gpu-bf16-reads`, not yet on `main`). A
+     `gpu.ptr_bf16` buffer is read-only, and each element reads as the
+     binary32 value whose high half it is. `gpu.tensor(gpu.bf16, data)` and
+     a mapped file's `tensor(gpu.bf16, offset, count)` at an even offset hold
+     the weights as they are, with no f32 copy.
+     - Gate (host pcc0, local Apple silicon, 2026-12-18): every one of the
+       65536 bf16 values, NaN payloads included, reads bit for bit.
+       Arithmetic over bf16 elements from bytes, a tensor and a file mapped
+       at offset 6 equals the kernel executed as binary32 Python, with
+       `array.array`'s index meaning, and the mapped launches copy nothing.
+       A wrong element type, an odd offset or byte count and an index out of
+       range are refused as for the other element types.
+     - Each of nine mutants fails a gate: the low half, an f16 or integer
+       reading, a canonicalized NaN, a dropped mapping offset, four-byte
+       elements on the host or in the launcher, and a store accepted by the
+       frontend or by the validator.
+     - Kernels do not write bf16, so the KV cache stays f32.
+     - Not yet run: pcc1, other platforms.
    - pcc-llm adds a safetensors reader with no-copy mapping. It computes the
      RoPE tables at open, rounded as the oracle rounds them, and it handles
      the untied classifier.
@@ -965,9 +987,10 @@ The steps:
      exact with the `LANES` oracle. On the full model, the top-1 tokens and
      a logit tolerance are checked against a labeled float32 external
      reference.
-   - On a 16 GB machine, f32 weights take 5.4 GB and the f32 KV cache takes
-     393 KB per position. The window is limited to 4096 positions until bf16
-     is supported.
+   - On a 16 GB machine, bf16 weights take about 2.7 GB (5.4 GB as f32) and
+     the f32 KV cache takes 393 KB per position. The window of 4096
+     positions set for f32 weights is to be measured again with bf16
+     weights.
    - Gate: a prompt is tokenized, prefilled and decoded into a constrained
      tool call, and the speed is recorded.
    - Its window cannot hold the upstream Harness's fixed prompt of about 29K

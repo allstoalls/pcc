@@ -29,6 +29,12 @@ parameters is written: the current copy-based launch packet cannot preserve
 writable aliases. Reusing a buffer for read-only parameters is allowed.
 Exactly ``count`` threads run, with thread ids 0 to ``count - 1``.
 
+A ``ptr_bf16`` argument holds little-endian bfloat16 elements, two bytes
+each, and is read-only: a kernel that stores into one is refused when it is
+compiled. Reading an element gives the binary32 value whose high 16 bits it
+is, exactly, so a subnormal value, an infinity and a NaN's payload are kept.
+Model weights stored as bf16 are used as they are, with no f32 copy.
+
 Arithmetic has Python's meaning, with binary32 floats (subnormal values
 included, although the device's own float arithmetic flushes them) and
 i32/u32 integers of a fixed type. An operation for which Python raises (a
@@ -51,7 +57,8 @@ the host and the device for it, and the same tensor may be passed for more
 than one parameter, written ones included; a thread that reads an element
 another thread of the same launch writes may see either value. ``len()`` of
 a tensor is its number of elements, and a tensor of one element type cannot
-be passed for a buffer of another. Buffers and tensors may be mixed in one
+be passed for a buffer of another. ``gpu.bf16`` tensors hold bfloat16
+elements for ``ptr_bf16`` parameters. Buffers and tensors may be mixed in one
 launch. When a thread raises, the tensors the kernel writes are left as they
 were before the launch, as buffers are. ``release()`` gives the device memory
 back once no launch or read that uses the tensor is still running; afterwards
@@ -70,8 +77,8 @@ exceptions, and maps the whole file read-only and shared: the device reads
 the file's own pages, so a later write to the file is what the next launch or
 ``read()`` sees. The file must not shrink while it is mapped. ``len()`` of the
 mapping is the file's size. A tensor over the file starts at a byte offset
-that is a multiple of 4 and is read-only: a launch whose kernel writes it
-raises ``TypeError``. The mapping is covered by device buffers of at most
+that is a multiple of its element's size (2 for ``gpu.bf16``, else 4) and is
+read-only: a launch whose kernel writes it raises ``TypeError``. The mapping is covered by device buffers of at most
 ``chunk_bytes`` bytes (by default the device's largest buffer), consecutive
 ones sharing half of that, in whole pages; a tensor of at most that half
 always lies in one of them, and a larger one that does not raises
@@ -162,9 +169,11 @@ class _GpuType:
 ptr_f32 = _GpuType("ptr_f32")
 ptr_i32 = _GpuType("ptr_i32")
 ptr_u32 = _GpuType("ptr_u32")
+ptr_bf16 = _GpuType("ptr_bf16")
 i32 = _GpuType("i32")
 u32 = _GpuType("u32")
 f32 = _GpuType("f32")
+bf16 = _GpuType("bf16")
 
 
 def kernel(fn):
