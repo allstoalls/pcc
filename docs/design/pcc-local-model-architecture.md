@@ -951,8 +951,8 @@ The steps:
    OpenAI's `response_format` of type `json_schema` decodes with B2. A
    schema outside the subset is a typed error, never unconstrained output.
    Each response names the engine identity (B3). B4 has three units:
-   - **U1, the protocol.** Done 2026-12-17 in pcc-llm commit b1bd899
-     (branch `chat-protocol`), host pcc0, PCC 0dba50e0f, Apple M1 Pro.
+   - **U1, the protocol.** Done 2026-12-17 in pcc-llm commit b1bd899,
+     host pcc0, PCC 0dba50e0f, Apple M1 Pro.
      - `pcc_llm/chat.py` holds the subset of OpenAI's chat completions that
        the engine serves, without the HTTP server.
      - `GET /v1/models` reports the window, the output budget and the
@@ -988,10 +988,26 @@ The steps:
      - A client that disconnects cancels its stream.
      - Gate: a client over loopback gets U1's bytes, and a second request
        during a stream is refused, since the engine has one slot.
+     - Blocked by pcc (host pcc0 at `main` b466088c, pcc-gateway
+       dd6d4c4, Darwin arm64, 2026-12-18). A server on one
+       carrier streamed a generator whose items an OS thread hands over
+       through a `threading.Event`, while a second client asked for a
+       health route. A handler that parks with `sleep_current` leaves the
+       carrier free, and the health answer takes 11 ms. Two faults remain:
+       - Calling a generator whose body parks gives `None`, so the
+         streamed response sends nothing, not even its status line.
+       - `Event.wait()` through an attribute (`feed.ready.wait()`) or
+         through `self` in a method holds the carrier: the health answer
+         waits for the stream. Only a local or module-level Event parks,
+         and an OS thread's `set` wakes it.
+     - pcc commit e380ad47 records both as strict
+       expected failures beside the working local Event. U2 waits for pcc
+       to park inside a generator's resumption, including through `next()`
+       on a dynamic iterator, which is how pcc-gateway reads a streamed
+       body. The handler's own waits can use a local Event meanwhile.
    - **U3, the Harness route.** Owner: harness, in the handwritten
      `model_runtime`. The route is in harness commit 6dbb847 and its
-     transport in dc55c36 (branch `local-route`). Both depend on the two
-     commits below, which are not yet on `main`.
+     transport in dc55c36. Both use the gateway client below.
      - `LocalEngineProvider` accepts only `http` on a loopback host. It
        reads `/v1/models` for the window, the budget and the identity, and
        it refuses a response from another engine.
@@ -1008,24 +1024,26 @@ The steps:
        and the agent request give U1's gate prompts and budgets.
      - Each of eight mutants fails the host gate. Among them are a cloud
        fallback, an unmapped refusal and a stream left open on cancel.
-     - The transport is pcc-gateway's `Http1Client` (commit dd6d4c4,
-       branch `http1-client`). It sends one request per connection to a
-       numeric address on the platform sockets and streams the body
+     - The transport is pcc-gateway's `Http1Client` (commit dd6d4c4). It
+       sends one request per connection to a numeric address on the
+       platform sockets and streams the body
        through the reverse proxy's HTTP/1 codec. A refused, lost or cut
        connection raises `HttpClientUnavailable`, and cancellation is
        checked between 50 ms waits. Its native gate compiles it with host
        pcc0 and checks a stream, a 400 body, a refused port, a cut stream
        and cancellation. The Harness's `GatewayEngineTransport` maps these
        to the provider's transport errors.
-     - The compiler fault is fixed in pcc b019c3c9 (branch
-       `isinstance-optional-container`). A local assigned a `dict` on one
-       path and `None` on another shares one object slot. The read after
-       the join kept the last arm's type, and `isinstance` folded to a
-       constant from it. Reads after if, try and loop joins whose arms
-       differ in builtin class are now dynamic. The CPython alignment
-       suite passes natively.
-     - Native gate (host pcc0 at b019c3c9, Darwin arm64, 2026-12-17): the
-       route and the gateway client compile together and run against a
+     - The compiler fault is fixed on pcc `main` (b466088c). A local
+       assigned a `dict` on one path and `None` on another shares one
+       object slot. The read after the join kept the last arm's type, and
+       `isinstance` folded to a constant from it. A read after a join whose
+       reaching values differ in kind is now dynamic. Commit b36553da
+       adds regression tests for if, try and loop joins in both arm
+       orders. It also repairs the
+       optional managed-local test, which fails on `main` since the read
+       became dynamic.
+     - Native gate (host pcc0 at pcc b466088c, Darwin arm64, 2026-12-18):
+       the route and the gateway client compile together and run against a
        loopback replay server. A story gives the recorded text, usage and
        identity. An agent request that does not fit gives
        `context-exceeded` with the engine's message, and a temperature of
@@ -1045,7 +1063,7 @@ The steps:
      keys, a vocabulary of 32256 and a window of 16384. Its RoPE theta is
      100000 with linear scaling by 4. Its weights are bf16 with an untied
      classifier.
-   - pcc reads bf16 (branch `gpu-bf16-reads`, not yet on `main`). A
+   - pcc reads bf16 since commit 13d74280. A
      `gpu.ptr_bf16` buffer is read-only, and each element reads as the
      binary32 value whose high half it is. `gpu.tensor(gpu.bf16, data)` and
      a mapped file's `tensor(gpu.bf16, offset, count)` at an even offset hold
