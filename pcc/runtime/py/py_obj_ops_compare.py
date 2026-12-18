@@ -656,6 +656,41 @@ def py_obj_eq(a, b) -> int:
     return py_obj_eq_value(a, b)
 
 
+@c_abi_export("py_obj_ne_value")
+def py_obj_ne_value(a, b) -> int:
+    """``a != b`` in a boolean context: 0 or 1, 0 with an error raised.
+
+    The selected ``__ne__`` answers, so a class that inherits str's while
+    defining only ``__eq__`` compares by str's. Without one, ``object``'s
+    ``__ne__`` inverts ``__eq__``, which is ``py_obj_eq_value``'s protocol.
+    """
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
+        ta: int = _type_of(a)
+        tb: int = _type_of(b)
+        if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START
+                or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START):
+            if (pcc_capi_is_cext_type_tag(ta) == 0
+                    and pcc_capi_is_cext_type_tag(tb) == 0
+                    and _slice_pair(a, b) == 0):
+                selected = stack_alloc(8)
+                store_i64(selected, 0, 0)
+                result = py_user_richcompare_dispatch(a, b, 3, selected)
+                if load_i64(selected, 0) == 1:
+                    if ptr_is_null(result) != 0:
+                        return 0
+                    truth: int = py_obj_truthy(result)
+                    py_decref(result)
+                    if truth < 0:
+                        return 0
+                    return 1 if truth != 0 else 0
+                if py_err_occurred() != 0:
+                    return 0
+    equal: int = py_obj_eq_value(a, b)
+    if py_err_occurred() != 0:
+        return 0
+    return 1 if equal == 0 else 0
+
+
 @c_abi_export("py_obj_eq_value")
 def py_obj_eq_value(a, b) -> int:
     if ptr_is_null(a) != 0:
@@ -1264,6 +1299,44 @@ def py_obj_le(a, b) -> int:
     return _obj_order(a, b, _ORDER_LE)
 
 
+def _exact_int_operand(o) -> int:
+    if ptr_is_null(o) != 0:
+        return 1
+    tag: int = _type_of(o)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        return 1
+    return 0
+
+
+@c_abi_export("py_int_compare")
+def py_int_compare(a, b, op: int) -> int:
+    """``a <op> b`` as 0 or 1 where an ``int`` annotation holds the values;
+    op 0..5 is < <= == != > >= (Py_LT..Py_GE).
+
+    Exact ints and bools compare by value. The annotation admits instances
+    of int subclasses (docs/python-howto.md), whose class's rich comparison
+    answers and whose result's truth counts. 0 with an error raised.
+    """
+    if _exact_int_operand(a) != 0 and _exact_int_operand(b) != 0:
+        sign: int = py_int_cmp(a, b)
+        if op == 0:
+            return 1 if sign < 0 else 0
+        if op == 1:
+            return 1 if sign <= 0 else 0
+        if op == 2:
+            return 1 if sign == 0 else 0
+        if op == 3:
+            return 1 if sign != 0 else 0
+        if op == 4:
+            return 1 if sign > 0 else 0
+        return 1 if sign >= 0 else 0
+    if op == 2:
+        return py_obj_eq_value(a, b)
+    if op == 3:
+        return py_obj_ne_value(a, b)
+    return _obj_order(a, b, op)
+
+
 @c_abi_export("py_obj_gt")
 def py_obj_gt(a, b) -> int:
     return _obj_order(a, b, _ORDER_GT)
@@ -1358,9 +1431,12 @@ def py_obj_compare_builtin_rooted(left_slot, right_slot, op: int) -> int:
             or pcc_capi_is_cext_type_tag(right_type) != 0):
         return -1
     # Use the existing comparison owners, including exact int/float order
-    # and NaN handling. Py_EQ is 2; != is normalized by the caller.
+    # and NaN handling. Py_EQ is 2 and Py_NE 3: for these builtin pairs
+    # != is exactly the negation.
     if op == 2:
         return py_obj_eq_value(left, right)
+    if op == 3:
+        return 1 - py_obj_eq_value(left, right)
     if op == _ORDER_LT or op == _ORDER_LE or op == _ORDER_GT or op == _ORDER_GE:
         return _obj_order(left, right, op)
     return -1

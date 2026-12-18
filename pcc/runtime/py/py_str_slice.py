@@ -29,6 +29,7 @@ from pcc.unsafe import (
 
 pcc_str_ascii_char = extern("pcc_str_ascii_char", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
@@ -155,6 +156,9 @@ def _int_or_default(obj, default_value: int) -> int:
 def py_str_slice(s, lo, hi, step):
     if ptr_is_null(s) != 0:
         return null()
+    if _type_of(s) != PY_TYPE_STR:
+        # A subclass instance slices through its class's __getitem__.
+        return py_obj_slice(s, lo, hi, step)
     cp_len: int = _str_cp_len(s)
     step_v: int = 1
     if _is_none_or_null(step) == 0:

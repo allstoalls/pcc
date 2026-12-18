@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     ClassType,
     Compare,
     ComplexType,
+    DictExpr,
     DictType,
     DynType,
     Expr,
@@ -24,6 +25,7 @@ from pcc.frontends.python.py_ast import (
     FloatType,
     IntLit,
     IntType,
+    ListExpr,
     ListType,
     MemoryViewType,
     Name,
@@ -54,6 +56,7 @@ from pcc.frontends.python.codegen.unary_call_lowering import (
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
+from pcc.frontends.python.codegen.param_contract_lowering import emit_exact_type_test
 
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
@@ -175,7 +178,7 @@ class CompareMembershipLoweringMixin:
         """
         runtime_name = {
             "==": "py_obj_eq_value",
-            "!=": "py_obj_eq_value",
+            "!=": "py_obj_ne_value",
             "<": "py_obj_lt",
             "<=": "py_obj_le",
             ">": "py_obj_gt",
@@ -219,7 +222,7 @@ class CompareMembershipLoweringMixin:
             # Exact primitive pairs need no temporary owner/address lease.
             # A negative probe result keeps the general counted-lease path,
             # including its exception-preserving cleanup around callbacks.
-            operation = {"<": 0, "<=": 1, "==": 2, "!=": 2, ">": 4, ">=": 5}[expr.op]
+            operation = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}[expr.op]
             primitive = self.builder.call(
                 self.runtime["py_obj_compare_builtin_rooted"],
                 [self._as_gc_ptr(roots[0]), self._as_gc_ptr(roots[1]), ir.Constant(_I64, operation)],
@@ -257,11 +260,6 @@ class CompareMembershipLoweringMixin:
             ir.Constant(compared.type, 0),
             name=self._fresh(name_prefix + ".cmp.i1"),
         )
-        if expr.op == "!=":
-            result = self.builder.not_(
-                result,
-                name=self._fresh(name_prefix + ".ne"),
-            )
         slow_end = self.builder.block
         self.builder.branch(done_block)
         self.builder.position_at_end(done_block)
@@ -269,6 +267,22 @@ class CompareMembershipLoweringMixin:
         joined.add_incoming(fast, fast_end)
         joined.add_incoming(result, slow_end)
         return joined
+
+    def _emit_object_equality_bit(self, expr, lhs_obj, rhs_obj, label):
+        """``lhs == rhs`` or ``!=`` as a bit, by the objects' own protocol.
+
+        ``!=`` selects ``__ne__`` (``py_obj_ne_value``): negating ``__eq__``
+        is only ``object``'s default, and a str subclass that defines just
+        ``__eq__`` still compares by str's ``__ne__``. Either may raise.
+        """
+        symbol = "py_obj_ne_value" if expr.op == "!=" else "py_obj_eq_value"
+        status = self.builder.call(
+            self.runtime[symbol], [lhs_obj, rhs_obj], name=self._fresh(label + ".eq"),
+        )
+        self._emit_post_call_err_check(self._expr_span_or_none(expr))
+        return self.builder.icmp_signed(
+            "!=", status, ir.Constant(status.type, 0), name=self._fresh(label + ".eq.i1"),
+        )
 
     def _str_char_subscript_operand(self, operand: Expr) -> Optional[Subscript]:
         """``operand`` when it is ``s[i]`` on a ``str`` with an ``int`` index."""
@@ -312,6 +326,17 @@ class CompareMembershipLoweringMixin:
             return None
         obj = self._emit_expr(subscript.obj)
         index = self._emit_expr_as_i64(subscript.idx)
+        obj_owned = self._owned_release_needed(obj, subscript.obj)
+        # A str annotation admits a subclass instance, whose __getitem__
+        # answers ``s[i]``; only an exact str is projected to a code point.
+        fn = self.current_function
+        exact = emit_exact_type_test(self, obj, PY_TYPE_STR, "str.char")
+        exact_bb = fn.append_basic_block(self._fresh("str.char.projected"))
+        subclass_bb = fn.append_basic_block(self._fresh("str.char.subscript"))
+        done_bb = fn.append_basic_block(self._fresh("str.char.done"))
+        self.builder.cbranch(exact, exact_bb, subclass_bb)
+
+        self.builder.position_at_end(exact_bb)
         code = self.builder.call(
             self.runtime["py_str_codepoint_at"],
             [obj, index],
@@ -329,16 +354,64 @@ class CompareMembershipLoweringMixin:
         else:
             # ``s[i] in t`` for any str ``t`` (a module-level character set,
             # a parameter): its current value, scanned for the code point.
+            # A subclass ``t`` answers through its __contains__ and may raise.
             haystack = self._emit_expr(literal)
             found = self.builder.call(
                 self.runtime["py_str_contains_codepoint"],
                 [haystack, code],
                 name=self._fresh("str.char.found"),
             )
+            haystack_owned = self._owned_release_needed(haystack, literal)
+            self._emit_post_call_err_check(
+                getattr(expr, "span", None),
+                pinned_release_on_error=((haystack, True),) if haystack_owned else (),
+            )
             self._gc_release_if_owned(haystack, literal)
             hit = self.builder.icmp_signed(
                 "!=", found, ir.Constant(_I64, 0), name=self._fresh("str.char.hit")
             )
+        exact_end = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(subclass_bb)
+        position = self.builder.call(
+            self.runtime["py_int_from_i64"], [index], name=self._fresh("str.char.index"),
+        )
+        item = self.builder.call(
+            self.runtime["py_obj_getitem"], [obj, position], name=self._fresh("str.char.item"),
+        )
+        self._gc_release(position)
+        self._emit_post_call_err_check(
+            getattr(subscript, "span", None),
+            pinned_release_on_error=((obj, True),) if obj_owned else (),
+            error_value=item,
+        )
+        self._gc_release_if_owned(obj, subscript.obj)
+        other = self._emit_expr(literal)
+        other_owned = self._owned_release_needed(other, literal)
+        if expr.op in ("==", "!="):
+            status = self.builder.call(
+                self.runtime["py_obj_eq_value"], [item, other], name=self._fresh("str.char.eq"),
+            )
+        else:
+            status = self.builder.call(
+                self.runtime["py_obj_contains"], [other, item], name=self._fresh("str.char.in"),
+            )
+        cleanup = ((item, True),) + (((other, True),) if other_owned else ())
+        self._emit_post_call_err_check(getattr(expr, "span", None), pinned_release_on_error=cleanup)
+        self._gc_release(item)
+        self._gc_release_if_owned(other, literal)
+        generic_hit = self.builder.icmp_signed(
+            "!=", status, ir.Constant(status.type, 0), name=self._fresh("str.char.generic"),
+        )
+        subclass_end = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(done_bb)
+        joined = self.builder.phi(_I1, name=self._fresh("str.char.hit"))
+        joined.add_incoming(hit, exact_end)
+        joined.add_incoming(generic_hit, subclass_end)
+        hit = joined
         if expr.op in ("!=", "not in"):
             hit = self.builder.xor(hit, ir.Constant(_I1, 1), name=self._fresh("str.char.miss"))
         return hit
@@ -569,15 +642,24 @@ class CompareMembershipLoweringMixin:
                 rhs,
                 expr.rhs.ty,
             )
-            cmp_i32 = self.builder.call(
-                self.runtime["py_int_cmp"],
-                [lhs_obj, rhs_obj],
+            # An int annotation admits subclass instances, whose rich
+            # comparison answers and may raise (docs/python-howto.md).
+            compared = self.builder.call(
+                self.runtime["py_int_compare"],
+                [lhs_obj, rhs_obj, ir.Constant(
+                    _I64, {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}[expr.op])],
                 name=self._fresh("int.obj.cmp"),
             )
+            self._emit_post_call_err_check(
+                self._expr_span_or_none(expr),
+                pinned_release_on_error=tuple(
+                    (value, True) for value, owned in ((lhs, lhs_owned), (rhs, rhs_owned)) if owned
+                ),
+            )
             result = self.builder.icmp_signed(
-                expr.op,
-                cmp_i32,
-                ir.Constant(_I32, 0),
+                "!=",
+                compared,
+                ir.Constant(_I64, 0),
                 name=self._fresh("int.obj.cmp.i1"),
             )
             if lhs_owned:
@@ -600,23 +682,7 @@ class CompareMembershipLoweringMixin:
             # pairs were handled by the payload fast path above.
             lhs_obj = self._emit_expr_as_pcc_object(expr.lhs)
             rhs_obj = self._emit_expr_as_pcc_object(expr.rhs)
-            eq = self.builder.call(
-                self.runtime["py_obj_eq_value"],
-                [lhs_obj, rhs_obj],
-                name=self._fresh("value.mixed.eq"),
-            )
-            eq_i1 = self.builder.icmp_signed(
-                "!=",
-                eq,
-                ir.Constant(_I32, 0),
-                name=self._fresh("value.mixed.eq.i1"),
-            )
-            if expr.op == "!=":
-                return self.builder.not_(
-                    eq_i1,
-                    name=self._fresh("value.mixed.ne"),
-                )
-            return eq_i1
+            return self._emit_object_equality_bit(expr, lhs_obj, rhs_obj, "value.mixed")
 
         # Class-based comparison dunder fast path.
         cmp_dunder = {
@@ -924,22 +990,12 @@ class CompareMembershipLoweringMixin:
                         self.builder.cbranch(tagged, fast_block, slow_block)
                         self.builder.position_at_end(fast_block)
                         fast_eq = self.builder.icmp_unsigned(
-                            "==", lhs_bits, rhs_bits, name=self._fresh("obj.scalar.fast"))
+                            expr.op, lhs_bits, rhs_bits, name=self._fresh("obj.scalar.fast"))
                         fast_end = self.builder.block
                         self.builder.branch(done_block)
                         self.builder.position_at_end(slow_block)
                         tagged_pair = (fast_eq, fast_end, done_block)
-                    eq = self.builder.call(
-                        self.runtime["py_obj_eq_value"],
-                        [lhs_obj, rhs_obj],
-                        name=self._fresh("obj.scalar.eq"),
-                    )
-                    eq_i1 = self.builder.icmp_signed(
-                        "!=",
-                        eq,
-                        ir.Constant(_I32, 0),
-                        name=self._fresh("obj.scalar.eq.i1"),
-                    )
+                    eq_i1 = self._emit_object_equality_bit(expr, lhs_obj, rhs_obj, "obj.scalar")
                     if tagged_pair is not None:
                         fast_eq, fast_end, done_block = tagged_pair
                         slow_end = self.builder.block
@@ -949,11 +1005,6 @@ class CompareMembershipLoweringMixin:
                         joined.add_incoming(fast_eq, fast_end)
                         joined.add_incoming(eq_i1, slow_end)
                         eq_i1 = joined
-                    if expr.op == "!=":
-                        return self.builder.not_(
-                            eq_i1,
-                            name=self._fresh("obj.scalar.ne"),
-                        )
                     return eq_i1
                 if isinstance(lhs_ty, FloatType) or isinstance(rhs_ty, FloatType):
                     return self._emit_float_scalar_compare(
@@ -973,13 +1024,23 @@ class CompareMembershipLoweringMixin:
             return dyn_str_eq
 
         # String equality → runtime py_str_eq fast path. Relational str
-        # ops fall through to the generic object compare helpers.
+        # ops fall through to the generic object compare helpers. A str
+        # annotation admits a subclass instance, whose __eq__ answers (or
+        # whose value py_str_eq cannot read): a non-literal operand compares
+        # by value only once its run-time type is exactly str.
         if (
             isinstance(lhs_ty, StrType)
             and isinstance(rhs_ty, StrType)
             and expr.op in ("==", "!=")
         ):
-            return self._emit_owned_string_predicate(expr, False)
+            lhs_exact = isinstance(expr.lhs, StrLit)
+            rhs_exact = isinstance(expr.rhs, StrLit)
+            if lhs_exact and rhs_exact:
+                return self._emit_owned_string_predicate(expr, False)
+            dynamic_operand = "rhs" if lhs_exact else ("lhs" if rhs_exact else "both")
+            return self._emit_owned_string_predicate(
+                expr, False, object_compare=True, dynamic_operand=dynamic_operand,
+            )
 
         if expr.op in ("==", "!=") and (
             isinstance(lhs_ty, StrType) or isinstance(rhs_ty, StrType)
@@ -1002,23 +1063,7 @@ class CompareMembershipLoweringMixin:
                     rhs,
                     rhs_ty,
                 )
-            eq = self.builder.call(
-                self.runtime["py_obj_eq_value"],
-                [lhs, rhs],
-                name=self._fresh("obj.str.eq"),
-            )
-            eq_i1 = self.builder.icmp_signed(
-                "!=",
-                eq,
-                ir.Constant(_I32, 0),
-                name=self._fresh("obj.str.eq.i1"),
-            )
-            if expr.op == "!=":
-                return self.builder.not_(
-                    eq_i1,
-                    name=self._fresh("obj.str.ne"),
-                )
-            return eq_i1
+            return self._emit_object_equality_bit(expr, lhs, rhs, "obj.str")
 
         # Object-vs-object equality (for two boxed operands): delegate.
         if self._is_object(lhs_ty) and self._is_object(rhs_ty):
@@ -1228,24 +1273,30 @@ class CompareMembershipLoweringMixin:
         expr: Compare,
         lhs: ir.Value,
         rhs: ir.Value,
-        dynamic: ir.Value,
+        dynamic: tuple,
         cleanup,
     ) -> ir.Value:
-        """``==``/``!=`` between a str and a dynamic object.
+        """``==``/``!=`` between a str and operands that may be anything.
 
-        A dynamic operand whose exact tag is ``str`` compares by value with
-        ``py_str_eq``, which neither raises nor runs user code.  Anything
-        else (a str subclass, an object defining ``__eq__``) takes the
-        generic runtime comparison with its raising edge.
+        When every operand in ``dynamic`` has the exact tag ``str`` they
+        compare by value with ``py_str_eq``, which neither raises nor runs
+        user code.  Anything else (a str subclass, an object defining
+        ``__eq__``) takes the generic runtime comparison with its raising
+        edge.
         """
-        tag = self.builder.call(
-            self.runtime["py_obj_type_tag"], [dynamic],
-            name=self._fresh("str.predicate.tag"),
-        )
-        is_str = self.builder.icmp_signed(
-            "==", tag, ir.Constant(tag.type, PY_TYPE_STR),
-            name=self._fresh("str.predicate.is_str"),
-        )
+        is_str = None
+        for operand in dynamic:
+            tag = self.builder.call(
+                self.runtime["py_obj_type_tag"], [operand],
+                name=self._fresh("str.predicate.tag"),
+            )
+            operand_is_str = self.builder.icmp_signed(
+                "==", tag, ir.Constant(tag.type, PY_TYPE_STR),
+                name=self._fresh("str.predicate.is_str"),
+            )
+            is_str = operand_is_str if is_str is None else self.builder.and_(
+                is_str, operand_is_str, name=self._fresh("str.predicate.both_str"),
+            )
         fn = self.current_function
         exact_bb = fn.append_basic_block(name=self._fresh("str.predicate.exact"))
         generic_bb = fn.append_basic_block(name=self._fresh("str.predicate.generic"))
@@ -1288,8 +1339,8 @@ class CompareMembershipLoweringMixin:
     ) -> ir.Value:
         """Consume transient strings and preserve the LHS through RHS effects.
 
-        ``dynamic_operand`` ("lhs"/"rhs") names the dynamic side of an object
-        comparison whose other side is statically a str.
+        ``dynamic_operand`` ("lhs"/"rhs"/"both") names the operands of an
+        object comparison that may not be exact strs; any other is one.
         """
         if not contains:
             rooted = self._emit_frame_rooted_object_compare(expr)
@@ -1314,7 +1365,9 @@ class CompareMembershipLoweringMixin:
             # One owner for runtime object comparison (symbol, raising edge,
             # bool normalization and ``!=``); this path only adds ownership.
             if dynamic_operand:
-                dynamic = lhs if dynamic_operand == "lhs" else rhs
+                dynamic = {
+                    "lhs": (lhs,), "rhs": (rhs,), "both": (lhs, rhs),
+                }[dynamic_operand]
                 result = self._emit_str_tag_fast_compare(
                     expr, lhs, rhs, dynamic, cleanup,
                 )
@@ -1830,19 +1883,17 @@ class CompareMembershipLoweringMixin:
         weak_dict_kind = self._weak_dict_kind_for_expr(expr.rhs)
         if weak_dict_kind == "value":
             frame_helper = "py_weak_value_dict_contains"
-        elif isinstance(container_ty, ListType):
-            frame_helper = "py_list_contains"
-        elif isinstance(container_ty, DictType):
-            frame_helper = "py_dict_contains"
         else:
+            # A list or dict annotation admits a subclass instance, whose
+            # __contains__ answers; py_obj_contains reaches the exact
+            # container's own search after one type check.
             frame_helper = "py_obj_contains"
         rooted = self._emit_frame_rooted_membership(expr, frame_helper)
         if rooted is not None:
             return rooted
         if (
-            isinstance(container_ty, StrType)
-            and isinstance(expr.lhs.ty, StrType)
-            and not self._expr_looks_cpython(expr.lhs)
+            isinstance(expr.rhs, StrLit)
+            and isinstance(expr.lhs, StrLit)
         ):
             return self._emit_owned_string_predicate(expr, True)
 
@@ -1946,14 +1997,16 @@ class CompareMembershipLoweringMixin:
                 )
             if weak_dict_kind == "value":
                 helper = "py_weak_value_dict_contains"
-            elif isinstance(container_ty, StrType):
+            elif isinstance(container_ty, StrType) and isinstance(expr.rhs, StrLit):
                 # The needle's type is not known to be str here: the checked
                 # search reads a str subclass by its value and raises
-                # PyUnicode_Contains's TypeError for anything else.
+                # PyUnicode_Contains's TypeError for anything else. Any other
+                # typed container may be a subclass instance with its own
+                # __contains__: py_obj_contains below.
                 helper = "py_str_contains_item"
-            elif isinstance(container_ty, ListType):
+            elif isinstance(container_ty, ListType) and isinstance(expr.rhs, ListExpr):
                 helper = "py_list_contains"
-            elif isinstance(container_ty, DictType):
+            elif isinstance(container_ty, DictType) and isinstance(expr.rhs, DictExpr):
                 helper = "py_dict_contains"
             else:
                 # Tuple literals have already been evaluated, including all

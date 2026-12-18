@@ -31,6 +31,36 @@ def main() -> None:
 main()
 ```
 
+Annotations are contracts. A parameter annotated with exactly one builtin
+type — `str`, `int`, `bytes`, `bytearray`, `list`, `dict`, `tuple` or `set`,
+with or without element types, and the `typing` names `List`, `Dict`, `Tuple`
+and `Set` — is checked when the function is entered. An instance of that type
+or of a subclass passes. None passes when the default is None, and
+`Optional[str]` or `str | None` admits None. Any other value raises
+TypeError, where CPython would run the body with it:
+
+```python
+def shout(text: str) -> str:
+    return text.upper()
+
+
+shout(5)  # TypeError: shout() argument 'text' must be str, not int
+```
+
+An instance of a `str` or `int` subclass keeps its class's behavior in the
+body: its methods and operators answer, as in CPython. Where the body expects
+the builtin's result, an override's result is converted: a comparison or a
+predicate such as `startswith` gives the result's truth, and an `int` operation
+or count gives its `__index__`, which raises TypeError for anything else. A
+`list`, `dict`, `tuple`, `set`, `bytes` or `bytearray` subclass instance passes
+the check, but the body does not yet call its overrides.
+
+A float argument of an `int` parameter raises the same TypeError at the call
+instead of being truncated. An `int` argument of a `float` parameter becomes a
+float, so `type(x)` in the body is `float` where CPython reports `int`.
+`float`, `bool` and `frozenset` parameters and the fields a dataclass
+`__init__` takes are not checked yet.
+
 ---
 
 ## 2. Read a stdlib value

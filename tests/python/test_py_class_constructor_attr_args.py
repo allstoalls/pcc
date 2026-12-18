@@ -7,7 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).absolute().parents[2]
 
 
-def test_class_instance_is_pinned_across_init(tmp_path):
+def test_class_instance_is_owned_across_init(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "constructor_root.py"
@@ -35,11 +35,16 @@ def test_class_instance_is_pinned_across_init(tmp_path):
     text = out.read_text(encoding="utf-8")
     body = text.split("define external ptr @user_constructor_root_make", 1)[1]
     body = body.split("\n}", 1)[0]
-    new_pos = body.index("@py_instance_new")
-    pin_pos = body.index("@pcc_gc_pin", new_pos)
-    init_pos = body.index("@user_constructor_root_Holder___init__", pin_pos)
-    unpin_pos = body.index("@pcc_gc_unpin", init_pos)
-    assert new_pos < pin_pos < init_pos < unpin_pos
+    # The new instance is an owned (counted) reference across __init__:
+    # __init__ borrows it, a raising __init__ releases it, and a returning
+    # one publishes it to the return root.
+    new = re.search(r"(%[\w.]+) = call ptr \(ptr\) @py_instance_new\(", body)
+    assert new is not None, body
+    instance = re.escape(new.group(1))
+    init = re.search(r"@user_constructor_root_Holder___init__\(ptr " + instance + r"[,)]", body)
+    assert init is not None and new.end() < init.start(), body
+    assert re.search(r"@pcc_gc_release\(ptr " + instance + r"\)", body), body
+    assert re.search(r"@pcc_gc_store_return_root\(ptr [^,]+, ptr " + instance + r"\)", body), body
 
 
 def test_classgen_typed_null_bool_literal_arg_uses_bool_fallback():
@@ -83,21 +88,26 @@ def test_classgen_typed_null_i1_ref_text_is_false():
 
 
 def test_dataclass_constructor_attr_args_do_not_lower_to_null(tmp_path, monkeypatch):
-    from pcc.frontends.python.pipeline import compile_python
+    from pcc.frontends.python.pipeline import compile_python_multi
 
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     out = tmp_path / "py_parse.ll"
+    frontend = REPO_ROOT / "pcc" / "frontends" / "python"
 
-    compile_python(
-        str(REPO_ROOT / "pcc" / "frontends" / "python" / "py_parse.py"),
+    # py_parse imports the compiled py_lex; the closure must hold both.
+    compile_python_multi(
+        [str(frontend / "py_parse.py"), str(frontend / "py_lex.py")],
         str(out),
+        module_names=["pcc.frontends.python.py_parse", "pcc.frontends.python.py_lex"],
+        entry_module="pcc.frontends.python.py_parse",
         emit_llvm_only=True,
         ir_scaffold_mode="on",
         backend="self",
     )
 
     text = out.read_text(encoding="utf-8")
-    bad_name_ctor = re.compile(
-        r"@user_pcc_frontends_python_py_parse__Name___init__" r"\(ptr [^,]+, ptr null, i64 null\)"
-    )
-    assert bad_name_ctor.search(text) is None
+    calls = re.findall(r"\bcall\b[^\n]*@user_pcc_frontends_python_py_parse__Name___init__\(([^)]*)\)", text)
+    assert calls, "Name's constructor is never called"
+    for arguments in calls:
+        # Every field argument after the instance is a real value.
+        assert "null" not in arguments.split(",", 1)[1], arguments

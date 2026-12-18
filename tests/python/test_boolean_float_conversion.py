@@ -72,6 +72,7 @@ class NumericMemory:
         functions(RUNTIME / 'py_obj_ops_dispatch.py', {'_type_of', 'py_obj_truediv'}, self.environment)
         functions(RUNTIME / 'py_int_ops.py', {
             '_int_to_double', '_int_shift_sign', 'py_int_truediv', 'py_int_pow',
+            '_exact_int', '_exact_pair', '_zero_division',
         }, self.environment)
 
     def integer(self, value):
@@ -159,8 +160,8 @@ def test_integer_division_bool_guard_does_not_read_bigint_sign(numerator, denomi
     right = memory.true if denominator else memory.false
     result = memory.environment['py_int_truediv'](left, right)
     assert result == (float(numerator) if denominator else None)
-    # Preserve the existing py_int_truediv NULL-on-zero caller contract.
-    assert memory.pending is None
+    # A zero divisor raises in py_int_truediv itself.
+    assert memory.pending == (None if denominator else (9, 'division by zero'))
 
 
 @pytest.mark.parametrize('base,exponent,expected', ((False, True, 0), (True, False, 1), (2, False, 1), (True, -1, 1.0)))

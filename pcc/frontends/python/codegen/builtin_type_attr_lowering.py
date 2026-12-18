@@ -5,14 +5,21 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
-from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_DICT,
+    PY_TYPE_LIST,
+    PY_TYPE_STR,
+    PY_TYPE_TUPLE,
+)
 
 from pcc.frontends.python.py_ast import (
     Attr,
     Call,
+    DictExpr,
     DictType,
     DynType,
     Expr,
+    ListExpr,
     ListType,
     Name,
     StrLit,
@@ -449,18 +456,22 @@ class BuiltinTypeAttrLoweringMixin:
         # evaluation -- ``len(f(i))`` with an exact-list ``f`` retained 116 MB
         # over 300k calls (tests/python/test_ownership_str_iadd_and_len_call_result.py).
         typed_len = {
-            ListType: "py_list_len",
-            StrType: "py_str_len",
-            DictType: "py_dict_len",
-            TupleType: "py_tuple_len",
+            ListType: ("py_list_len", PY_TYPE_LIST, ListExpr),
+            StrType: ("py_str_len", PY_TYPE_STR, StrLit),
+            DictType: ("py_dict_len", PY_TYPE_DICT, DictExpr),
+            TupleType: ("py_tuple_len", PY_TYPE_TUPLE, TupleExpr),
         }
-        for len_ty, helper in typed_len.items():
+        for len_ty, (helper, type_tag, display) in typed_len.items():
             if isinstance(aty, len_ty):
-                result = self.builder.call(
-                    self.runtime[helper], [obj], name=self._fresh(helper[3:])
+                if isinstance(arg, display):
+                    result = self.builder.call(
+                        self.runtime[helper], [obj], name=self._fresh(helper[3:])
+                    )
+                    self._gc_release_if_owned(obj, arg)
+                    return result
+                return self._emit_typed_len_with_type_guard(
+                    expr, arg, obj, helper, type_tag,
                 )
-                self._gc_release_if_owned(obj, arg)
-                return result
         # Fallback through the builtin's runtime: an object with __len__
         # answers it; an unsized object raises CPython's TypeError (the
         # internal py_obj_len would silently answer 0).
@@ -472,6 +483,49 @@ class BuiltinTypeAttrLoweringMixin:
         )
         self._gc_release_if_owned(boxed, arg)
         self._emit_post_call_err_check(self._expr_span_or_none(expr))
+        return result
+
+    def _emit_typed_len_with_type_guard(self, expr, arg, obj, helper, type_tag):
+        """``len`` of a typed container that may be a subclass instance.
+
+        A builtin annotation admits subclass instances (docs/python-howto.md),
+        whose class may define ``__len__`` and whose value the native helper
+        cannot read. An exact object takes ``helper``; any other answers
+        through the builtin, which runs ``__len__`` and may raise.
+        """
+        tag = self.builder.call(
+            self.runtime["py_obj_type_tag"], [obj], name=self._fresh("len.tag"),
+        )
+        exact = self.builder.icmp_signed(
+            "==", tag, ir.Constant(_I64, type_tag), name=self._fresh("len.exact"),
+        )
+        fn = self.current_function
+        exact_bb = fn.append_basic_block(name=self._fresh("len.exact"))
+        generic_bb = fn.append_basic_block(name=self._fresh("len.subclass"))
+        done_bb = fn.append_basic_block(name=self._fresh("len.done"))
+        self.builder.cbranch(exact, exact_bb, generic_bb)
+        self.builder.position_at_end(exact_bb)
+        native = self.builder.call(
+            self.runtime[helper], [obj], name=self._fresh(helper[3:])
+        )
+        native_exit = self.builder.block
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(generic_bb)
+        generic = self.builder.call(
+            self.runtime["py_builtin_len"], [obj], name=self._fresh("len.generic")
+        )
+        owned = self._owned_release_needed(obj, arg)
+        self._emit_post_call_err_check(
+            self._expr_span_or_none(expr),
+            pinned_release_on_error=((obj, True),) if owned else (),
+        )
+        generic_exit = self.builder.block
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(done_bb)
+        result = self.builder.phi(native.type, name=self._fresh("len.result"))
+        result.add_incoming(native, native_exit)
+        result.add_incoming(generic, generic_exit)
+        self._gc_release_if_owned(obj, arg)
         return result
 
     def _emit_str_builtin(self, expr: Call) -> ir.Value:

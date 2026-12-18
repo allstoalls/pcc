@@ -15,6 +15,7 @@ pcc_gc_pointer_register = extern(
     "pcc_gc_pointer_register", (c_ptr,), c_int64
 )
 pcc_gc_config_ensure = extern("pcc_gc_config_ensure", (), c_int64)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 from pcc.unsafe import (
     free,
     global_addr,
@@ -38,6 +39,23 @@ def _load_u32(obj, offset: int) -> int:
     if v < 0:
         v = v + 4294967296
     return v
+
+
+def _int_subclass_value(o):
+    """The int an int subclass instance holds, borrowed; NULL otherwise.
+
+    An ``int`` annotation admits subclass instances (docs/python-howto.md),
+    which keep their value in a payload slot. Value reads such as
+    bit_length and the bignum conversions use that int.
+    """
+    payload = py_number_payload(o)
+    if ptr_is_null(payload) != 0:
+        return null()
+    if is_tagged_int(payload):
+        return payload
+    if load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_INT:
+        return payload
+    return null()
 
 
 def _store_u32(obj, offset: int, value: int) -> None:
@@ -122,6 +140,12 @@ def py_int_bit_length(n) -> int:
             a = a >> 1
         return bits
     tag: int = load_i32(n, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_BOOL:
+        return 1 if ptr_eq(n, global_load_ptr("py_True")) != 0 else 0
+    if tag != PY_TYPE_INT:
+        value = _int_subclass_value(n)
+        if ptr_is_null(value) == 0:
+            return py_int_bit_length(value)
     if tag == PY_TYPE_INT:                            # PY_TYPE_INT bignum
         ndigits: int = load_i32(n, PYINTOBJECT_NDIGITS_OFFSET)
         if ndigits <= 0:
@@ -154,6 +178,12 @@ def py_int_bit_count(n) -> int:
             a = a >> 1
         return bits
     tag: int = load_i32(n, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_BOOL:
+        return 1 if ptr_eq(n, global_load_ptr("py_True")) != 0 else 0
+    if tag != PY_TYPE_INT:
+        value = _int_subclass_value(n)
+        if ptr_is_null(value) == 0:
+            return py_int_bit_count(value)
     if tag == PY_TYPE_INT:                            # PY_TYPE_INT bignum
         ndigits: int = load_i32(n, PYINTOBJECT_NDIGITS_OFFSET)
         total: int = 0
@@ -345,7 +375,10 @@ def py_bigint_from_any(o):
             return py_bigint_from_i64(1)
         return py_bigint_from_i64(0)
     if tag != PY_TYPE_INT:
-        return null()
+        value = _int_subclass_value(o)
+        if ptr_is_null(value) != 0:
+            return null()
+        return py_bigint_from_any(value)
     return _bigint_copy(o)
 
 
@@ -361,6 +394,12 @@ def py_int_new_heap(v: int):
 def py_int_value_i64(o) -> int:
     if is_tagged_int(o):
         return untag_int(o)
+    if ptr_is_null(o) == 0:
+        tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
+            value = _int_subclass_value(o)
+            if ptr_is_null(value) == 0:
+                return py_int_value_i64(value)
     return _bigint_i64_clamped(o)
 
 

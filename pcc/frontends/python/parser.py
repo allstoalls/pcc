@@ -46,6 +46,27 @@ def parse(src: str, filename: str) -> pa.Module:
     return lifter.lift_module(tree, module_name=_module_name_from_filename(filename))
 
 
+# Annotations that name exactly one builtin type whose values are objects;
+# py_lift keeps the same sets for the owned parser.
+_CONTRACT_BUILTIN_NAMES = frozenset((
+    "int", "str", "bytes", "bytearray", "list", "dict", "tuple", "set",
+    "frozenset", "List", "Dict", "Tuple", "Set", "FrozenSet",
+))
+_CONTRACT_BUILTIN_GENERICS = frozenset((
+    "list", "dict", "tuple", "set", "frozenset",
+    "List", "Dict", "Tuple", "Set", "FrozenSet",
+))
+
+
+def _annotation_is_builtin_contract(node) -> bool:
+    """Whether a parameter annotation names exactly one builtin type."""
+    if isinstance(node, _py_ast.Name):
+        return node.id in _CONTRACT_BUILTIN_NAMES
+    if isinstance(node, _py_ast.Subscript) and isinstance(node.value, _py_ast.Name):
+        return node.value.id in _CONTRACT_BUILTIN_GENERICS
+    return False
+
+
 def _module_name_from_filename(filename: str) -> str:
     """Derive a module name from a filename (drop extension + directories)."""
     base = filename.rsplit("/", 1)[-1]
@@ -981,6 +1002,7 @@ class _Lifter:
                     default=default_expr,
                     kind="pos_only",
                     has_default=idx_in_all >= default_offset,
+                    annotation_contract=_annotation_is_builtin_contract(a.annotation),
                 )
             )
 
@@ -1000,6 +1022,7 @@ class _Lifter:
                     default=default_expr,
                     kind="pos",
                     has_default=idx_in_all >= default_offset,
+                    annotation_contract=_annotation_is_builtin_contract(a.annotation),
                 )
             )
 
@@ -1030,6 +1053,7 @@ class _Lifter:
                     default=default_expr,
                     kind="kw_only",
                     has_default=default_node is not None,
+                    annotation_contract=_annotation_is_builtin_contract(a.annotation),
                 )
             )
 

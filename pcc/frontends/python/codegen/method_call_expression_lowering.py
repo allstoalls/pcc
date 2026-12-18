@@ -48,6 +48,31 @@ from pcc.frontends.python.codegen.text_method_contract import (
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 
+
+_NUMERIC_BUILTIN_BASES = frozenset(("int", "float", "bool", "complex"))
+
+
+def _class_derives_from_builtin(classes, info, names) -> bool:
+    """Whether a compiled class has one of the builtins ``names`` among its
+    ancestors, following the bases this compile resolves to classes."""
+    pending = [info]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        for base in current.bases_ast:
+            ident = getattr(base, "ident", None)
+            if ident is None:
+                continue
+            base_info = classes.get(ident)
+            if base_info is not None and base_info is not current:
+                pending.append(base_info)
+            elif ident in names:
+                return True
+    return False
+
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
@@ -2453,7 +2478,19 @@ class MethodCallExpressionLoweringMixin:
                         candidate_count += 1
                         if candidate_count > 1:
                             break
-                if candidate_count > 1:
+                if candidate_count > 1 or (
+                    candidate_info is not None
+                    and isinstance(attr.obj.ty, (IntType, FloatType, BoolType))
+                    and _class_derives_from_builtin(
+                        self.class_lowering.classes,
+                        candidate_info,
+                        _NUMERIC_BUILTIN_BASES,
+                    )
+                ):
+                    # An int or float receiver is an instance of a numeric
+                    # subclass only when its run-time type says so: an exact
+                    # 3 answers ``bit_length`` from int, not from the one
+                    # subclass that redefines it.
                     return self._emit_callable_attribute_call(
                         attr.obj,
                         attr.name,

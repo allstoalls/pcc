@@ -7708,6 +7708,85 @@ def _builtin_subclass_instance(o, cls, tag: int) -> int:
     return 0
 
 
+@c_abi_export("py_param_annotation_check")
+def py_param_annotation_check(value, expected: int, allow_none: int, function_name, param_name):
+    """The contract of a parameter annotated with a builtin type.
+
+    Compiled code calls this when its inline exact-tag test fails. The value
+    passes as an instance of the builtin type with tag ``expected`` or of a
+    subclass (bool for int, a C extension subclass too), or as None when the
+    parameter's default is None. Returns a non-NULL marker; NULL with
+    ``f() argument 'x' must be str, not int`` raised as TypeError.
+    """
+    marker = global_load_ptr("py_None")
+    if ptr_is_null(value) != 0:
+        # Runtime-internal NULL arguments keep their established meaning.
+        return marker
+    tag: int = _type_of(value)
+    if tag == expected:
+        return marker
+    if expected == PY_TYPE_INT and tag == PY_TYPE_BOOL:
+        return marker
+    if allow_none != 0 and ptr_eq(value, marker) != 0:
+        return marker
+    cls = _builtin_type_class_for_tag(expected)
+    if ptr_is_null(cls) == 0:
+        matched: int = _obj_isinstance(value, cls, 0)
+        py_decref(cls)
+        if matched < 0:
+            return null()
+        if matched != 0:
+            return marker
+    message = stack_alloc(400)
+    at: int = _cstr_append_limited(message, 0, function_name, 120)
+    at = _cstr_append(message, at, cstr("() argument '"))
+    at = _cstr_append_limited(message, at, param_name, 80)
+    at = _cstr_append(message, at, cstr("' must be "))
+    at = _cstr_append(message, at, _builtin_type_name_for_tag(expected))
+    at = _cstr_append(message, at, cstr(", not "))
+    at = _constructor_append_type_name(message, at, value)
+    store_i8(message, at, 0)
+    py_raise_owned(py_exc_new(3, message))
+    return null()
+
+
+def _cstr_append_limited(buf, at: int, text, limit: int) -> int:
+    """``_cstr_append`` of at most ``limit`` bytes of ``text``."""
+    index: int = 0
+    while index < limit:
+        ch: int = load_i8(text, index)
+        if ch == 0:
+            return at
+        store_i8(buf, at, ch)
+        at = at + 1
+        index = index + 1
+    return at
+
+
+def _builtin_type_name_for_tag(tag: int):
+    if tag == PY_TYPE_INT:
+        return cstr("int")
+    if tag == PY_TYPE_FLOAT:
+        return cstr("float")
+    if tag == PY_TYPE_STR:
+        return cstr("str")
+    if tag == PY_TYPE_LIST:
+        return cstr("list")
+    if tag == PY_TYPE_DICT:
+        return cstr("dict")
+    if tag == PY_TYPE_TUPLE:
+        return cstr("tuple")
+    if tag == PY_TYPE_SET:
+        return cstr("set")
+    if tag == PY_TYPE_BYTES:
+        return cstr("bytes")
+    if tag == PY_TYPE_BYTEARRAY:
+        return cstr("bytearray")
+    if tag == PY_TYPE_BOOL:
+        return cstr("bool")
+    return cstr("object")
+
+
 def _instance_special_check(checker, obj, name) -> int:
     """isinstance's ``__instancecheck__`` and issubclass's ``__subclasscheck__``
     of a classinfo that is an instance, or a class whose metaclass is not

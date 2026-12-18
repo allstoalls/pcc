@@ -153,10 +153,13 @@ def test_floor_numeric_routes_return_new_after_raw_scratch_cleanup(left, right):
 
 
 @pytest.mark.parametrize('zero', (0, False, 0.0))
-def test_floor_zero_keeps_the_existing_integer_null_and_float_tls_abis(zero):
+def test_floor_zero_raises_zero_division_for_every_kind(zero):
+    # py_int_floordiv raises for an integer zero itself: a zero int
+    # subclass divisor reaches it through int's own slot, past the
+    # callers' zero checks.
     memory = FloorMemory()
     assert memory.floor(7, zero) is None
-    assert memory.pending == ((9, 'division by zero') if type(zero) is float else None)
+    assert memory.pending == (9, 'division by zero')
     assert not memory.live_scratch
 
 

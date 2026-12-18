@@ -1461,18 +1461,27 @@ class ComprehensionLoweringMixin:
         target without a registered root for calls on it.
         """
         fn = self.current_function
-        source_owned = self._owned_release_needed(iter_val, generators[idx][1])
+        # py_str_loop_source: the exact str walked by byte offset, or the
+        # iterator of a str subclass instance (see _emit_for_str_chars).
+        iter_owned = self._owned_release_needed(iter_val, generators[idx][1])
+        source = self.builder.call(
+            self.runtime["py_str_loop_source"], [iter_val],
+            name=self._fresh("comp.str.source.walk"),
+        )
+        self._emit_post_call_err_check(
+            getattr(generators[idx][1], "span", None),
+            pinned_release_on_error=((iter_val, True),) if iter_owned else (),
+        )
+        if iter_owned:
+            self._gc_release(iter_val)
+        iter_val = source
+        source_owned = True
         source_root = self._enter_container_temp_root(iter_val, self._fresh("comp.str.source"))
         outer_error = self._current_try_err_block()
         outer_cpy_error = getattr(self, "_cpy_operand_cleanup_block", None)
         cleanup_bb = fn.append_basic_block(self._fresh("comp.str.error"))
         self._try_err_block = cleanup_bb
         self._cpy_operand_cleanup_block = cleanup_bb
-        n_val = self.builder.call(
-            self.runtime["py_str_byte_len"],
-            [iter_val],
-            name=self._fresh("comp.str.len"),
-        )
         idx_slot = self._alloca_in_entry(_I64, name="comp.str.idx.addr")
         self.builder.store(ir.Constant(_I64, 0), idx_slot)
         target_ident = target.ident
@@ -1480,28 +1489,28 @@ class ComprehensionLoweringMixin:
         alloca = target_slot[0]
 
         cond_bb = fn.append_basic_block(name=self._fresh("comp.str.cond"))
+        exhausted_bb = fn.append_basic_block(name=self._fresh("comp.str.exhausted"))
         body_bb = fn.append_basic_block(name=self._fresh("comp.str.body"))
         step_bb = fn.append_basic_block(name=self._fresh("comp.str.step_bb"))
         end_bb = fn.append_basic_block(name=self._fresh("comp.str.end"))
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(cond_bb)
-        cur = self.builder.load(idx_slot, name=self._fresh("comp.str.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh("comp.str.cond.i1"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
-
-        self.builder.position_at_end(body_bb)
         ch = self.builder.call(
-            self.runtime["py_str_char_at_byte"],
-            [iter_val, cur],
+            self.runtime["py_str_loop_next"],
+            [iter_val, self.builder.bitcast(idx_slot, _CSTR, name=self._fresh("comp.str.cursor"))],
             name=self._fresh("comp.str.ch"),
         )
+        done = self.builder.icmp_unsigned(
+            "==", ch, ir.Constant(ch.type, None), name=self._fresh("comp.str.done"),
+        )
+        self.builder.cbranch(done, exhausted_bb, body_bb)
+
+        self.builder.position_at_end(exhausted_bb)
         self._emit_post_call_err_check(None)
+        self.builder.branch(end_bb)
+
+        self.builder.position_at_end(body_bb)
         _for_store_owned_target(self, target_ident, target_slot, ch)
         self._emit_comprehension_after_bind(
             kind,
@@ -1517,18 +1526,6 @@ class ComprehensionLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
-        cur2 = self.builder.load(idx_slot, name=self._fresh("comp.str.idx2"))
-        width = self.builder.call(
-            self.runtime["py_str_codepoint_byte_len"],
-            [iter_val, cur2],
-            name=self._fresh("comp.str.width"),
-        )
-        nxt = self.builder.add(
-            cur2,
-            width,
-            name=self._fresh("comp.str.next"),
-        )
-        self.builder.store(nxt, idx_slot)
         self.builder.branch(cond_bb)
         self._try_err_block = outer_error
         self._cpy_operand_cleanup_block = outer_cpy_error

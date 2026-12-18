@@ -9,10 +9,12 @@ import re
 
 import pytest
 
-OPS = (("eq", "==", "py_obj_eq_value"), ("ne", "!=", "py_obj_eq_value"),
+OPS = (("eq", "==", "py_obj_eq_value"), ("ne", "!=", "py_obj_ne_value"),
        ("lt", "<", "py_obj_lt"), ("le", "<=", "py_obj_le"),
        ("gt", ">", "py_obj_gt"), ("ge", ">=", "py_obj_ge"))
 FORMS = ("literal_power", "dynamic_power", "builtin_power")
+# A dynamic peer takes the rich-compare protocol with CPython's operation code.
+RICH_OPS = {"lt": 0, "le": 1, "eq": 2, "ne": 3, "gt": 4, "ge": 5}
 
 
 def matrix_source(form):
@@ -156,7 +158,11 @@ def test_dynamic_power_comparison_owned_ir(tmp_path, monkeypatch, form):
             for name, _symbol, helper in OPS:
                 body = function(text, f"{form}_{peer}_{order}_{name}")
                 assert_rooted_power(body)
-                assert re.search(r"\bcall\b[^\n]*@" + helper + r"\(", body)
+                if peer == "dyn":
+                    assert re.search(r"\bcall\b[^\n]*@py_obj_richcompare\([^\n]*, i64 "
+                                     + str(RICH_OPS[name]) + r"\)", body)
+                else:
+                    assert re.search(r"\bcall\b[^\n]*@" + helper + r"\(", body)
 
 
 def test_dynamic_power_source_order_and_error_cleanup_ir(tmp_path, monkeypatch):

@@ -21,6 +21,8 @@ from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
+# py_int_compare's operation codes: Py_LT..Py_GE.
+_INT_COMPARE_OPS = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}
 _CSTR = ir.IntType(8).as_pointer()
 
 
@@ -919,8 +921,8 @@ class ExactIntLoweringMixin:
                 pinned_release_on_error=operand_cleanup,
             )
             if expr.op == "//" or expr.op == "%":
-                # py_int_floordiv / py_int_mod return NULL (no exception) on a
-                # zero divisor; surface ZeroDivisionError so it is catchable.
+                # py_int_floordiv / py_int_mod raise ZeroDivisionError for a
+                # zero divisor; a NULL past the error check is reported as one.
                 self._emit_zero_division_if_null(
                     result,
                     "division by zero",
@@ -1397,6 +1399,10 @@ class ExactIntLoweringMixin:
             lhs,
             rhs,
             slow_pins=slow_pins,
+            slow_err_cleanup=tuple(
+                (value, True) for value, owned in ((lhs, lhs_owned), (rhs, rhs_owned)) if owned
+            ),
+            span=getattr(expr, "span", None),
         )
         if lhs_owned:
             self._gc_release(lhs)
@@ -1469,9 +1475,13 @@ class ExactIntLoweringMixin:
         rhs: ir.Value,
         *,
         slow_pins: tuple[ir.Value, ...] = (),
+        slow_err_cleanup: tuple = (),
+        span=None,
     ) -> ir.Value:
-        """``lhs <pred> rhs`` on exact ints: compare tagged bits inline, else
-        pin the operands around ``py_int_cmp`` (which cannot raise)."""
+        """``lhs <pred> rhs`` on int values: compare tagged bits inline, else
+        call ``py_int_compare``. An int annotation admits subclass
+        instances, whose rich comparison runs there and may raise; the
+        caller's ``slow_err_cleanup`` releases its owned operands then."""
         fn = self.current_function
         ptr_one = ir.Constant(_I64, 1)
         lhs_bits = self.builder.ptrtoint(lhs, _I64, name=self._fresh("cmp.l.bits"))
@@ -1504,15 +1514,16 @@ class ExactIntLoweringMixin:
         self.builder.branch(join_bb)
 
         self.builder.position_at_end(slow_bb)
-        cmp_i32 = self.builder.call(
-            self.runtime["py_int_cmp"],
-            [lhs, rhs],
+        compared = self.builder.call(
+            self.runtime["py_int_compare"],
+            [lhs, rhs, ir.Constant(_I64, _INT_COMPARE_OPS[pred])],
             name=self._fresh("exact.int.cmp"),
         )
+        self._emit_post_call_err_check(span, pinned_release_on_error=slow_err_cleanup)
         slow = self.builder.icmp_signed(
-            pred,
-            cmp_i32,
-            ir.Constant(_I32, 0),
+            "!=",
+            compared,
+            ir.Constant(_I64, 0),
             name=self._fresh("exact.int.cmp.i1"),
         )
         slow_exit = self.builder._block

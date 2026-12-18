@@ -129,7 +129,11 @@ def test_scaffold_constant_adapts_raw_value_with_imprecise_semantic_type_once(tm
     body = re.search(r'^define [^\n]*@user_probe_probe\([^\n]*\{\n([\s\S]*?)^\}', text, re.M).group(1)
     lengths = re.findall(r'(%[^\s=]+) = call [^\n]*@py_list_len\(', body)
     assert len(lengths) == 1, body
-    boxes = re.findall(r'(%[^\s=]+) = call [^\n]*@py_int_from_i64\(i64 ' + re.escape(lengths[0]) + r'\)', body)
+    # ``values: list[int]`` admits a list subclass instance, whose own
+    # __len__ answers on the other edge; the two counts join in one phi.
+    joined = re.findall(r'(%[^\s=]+) = phi i64 [^\n]*' + re.escape(lengths[0]) + r'\b', body)
+    assert len(joined) == 1, body
+    boxes = re.findall(r'(%[^\s=]+) = call [^\n]*@py_int_from_i64\(i64 ' + re.escape(joined[0]) + r'\)', body)
     assert len(boxes) == 1, body
     assert re.search(r'@user_pcc_ir_ir_scaffold_Constant_i64\(ptr [^,]+, ptr ' + re.escape(boxes[0]) + r'\)', body), body
 

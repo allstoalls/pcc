@@ -314,7 +314,7 @@ def _build_py_ast_static_class_fields():
         "Global": ("span", "names"),
         "Nonlocal": ("span", "names"),
         "Delete": ("span", "targets"),
-        "Arg": ("name", "annotation", "default", "kind", "has_default"),
+        "Arg": ("name", "annotation", "default", "kind", "has_default", "annotation_contract"),
         "FuncDef": (
             "span",
             "name",

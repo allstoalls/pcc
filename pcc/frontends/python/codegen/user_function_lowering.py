@@ -1041,6 +1041,7 @@ def _replace_arg_with_none_default(arg):
         ),
         kind=arg.kind,
         has_default=True,
+        annotation_contract=arg.annotation_contract,
     )
 
 
@@ -1514,6 +1515,19 @@ class UserFunctionLoweringMixin:
             )
             if auto_root_borrowed_params:
                 begin_function_root_groups(self, runtime_arg_count)
+            from pcc.frontends.python.codegen.param_contract_lowering import (
+                emit_parameter_contract_checks,
+                parameter_contract_tag,
+            )
+            # Program functions check builtin-annotated parameters at entry;
+            # runtime ports, C ABI exports and freestanding code trust them.
+            check_contracts = (
+                c_abi_sym is None
+                and not getattr(self, "_runtime_port_module", False)
+                and not getattr(self, "_freestanding_module", False)
+                and fn.name not in getattr(self, "_manual_pointer_abi_functions", ())
+            )
+            contract_checks = []
             if debug_codegen:
                 _func_codegen_log(
                     self,
@@ -1574,6 +1588,12 @@ class UserFunctionLoweringMixin:
                     if auto_root_borrowed_params:
                         self._ensure_borrowed_local_gc_root(ast_arg.name, slot, _CSTR)
                     continue
+                contract_tag = (
+                    parameter_contract_tag(ast_arg, bind_ty, ir_ty)
+                    if check_contracts else None
+                )
+                if contract_tag is not None:
+                    contract_checks.append((ir_arg, ast_arg, contract_tag))
                 if bind_forced_exact_int_parameter(
                     self,
                     ast_arg,
@@ -1658,6 +1678,8 @@ class UserFunctionLoweringMixin:
             if (not getattr(self, "_runtime_port_module", False)
                     or self.current_function.name in _ENTRY_POLL_RUNTIME_FUNCTIONS):
                 self._emit_application_safepoint()
+            emit_parameter_contract_checks(self, fd, contract_checks)
+            contract_checks = None
 
             # Emit body.
             # A leading string expression is function metadata, not an
@@ -3904,6 +3926,7 @@ class UserFunctionLoweringMixin:
                 target_ty,
                 param_ir_ty,
                 tuple(pinned_arg_temps),
+                (str(display_name).rsplit(".", 1)[-1], arg_def.name),
             )
             if direct_call_argument_is_managed(self, ast_arg, v, target_ty):
                 owned = getattr(self, "_last_call_arg_owned_temp", False)

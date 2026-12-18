@@ -4513,6 +4513,7 @@ class ClassLowering:
                     default=default,
                     kind=arg.kind,
                     has_default=arg.has_default,
+                    annotation_contract=arg.annotation_contract,
                 )
             )
         if not changed:
@@ -5453,6 +5454,16 @@ class ClassLowering:
                 False,
             )
 
+            from pcc.frontends.python.codegen.param_contract_lowering import (
+                emit_parameter_contract_checks,
+                parameter_contract_tag,
+            )
+            check_contracts = (
+                parent._func_c_abi_export_symbol(fd) is None
+                and not getattr(parent, "_runtime_port_module", False)
+                and not getattr(parent, "_freestanding_module", False)
+            )
+            contract_checks = []
             if kind == "static":
                 # No implicit receiver. Walk declared args directly.
                 parent._current_param_names = {a.name for a in runtime_args}
@@ -5469,6 +5480,12 @@ class ClassLowering:
                         owner_name=f"{cd.name}.{fd.name}",
                         box_int_params=box_int_abi,
                     )
+                    contract_tag = (
+                        parameter_contract_tag(ast_arg, bind_ty, ir_ty)
+                        if check_contracts else None
+                    )
+                    if contract_tag is not None:
+                        contract_checks.append((ir_arg, ast_arg, contract_tag))
                     if _classgen_bind_method_arg(
                         parent, boxed_param_names, auto_root_borrowed_params,
                         ir_arg, ast_arg, ir_ty, bind_ty,
@@ -5580,6 +5597,12 @@ class ClassLowering:
                         owner_name=f"{cd.name}.{fd.name}",
                         box_int_params=box_int_abi,
                     )
+                    contract_tag = (
+                        parameter_contract_tag(ast_arg, bind_ty, ir_ty)
+                        if check_contracts else None
+                    )
+                    if contract_tag is not None:
+                        contract_checks.append((ir_arg, ast_arg, contract_tag))
                     if _classgen_bind_method_arg(
                         parent, boxed_param_names, auto_root_borrowed_params,
                         ir_arg, ast_arg, ir_ty, bind_ty,
@@ -5634,6 +5657,8 @@ class ClassLowering:
             prepare_local_boundness(parent, fd, binding_plan)
             binding_plan = None
             parent._emit_application_safepoint()
+            emit_parameter_contract_checks(parent, fd, contract_checks)
+            contract_checks = None
             if timed:
                 boundness_end = time.monotonic()
                 if detail:

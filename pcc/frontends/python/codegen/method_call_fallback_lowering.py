@@ -730,36 +730,31 @@ class MethodCallFallbackLoweringMixin:
             )
         if (
             isinstance(obj_ty, IntType)
-            and attr.name == "bit_length"
+            and attr.name in ("bit_length", "bit_count")
             and not expr.args
             and not expr.kwargs
         ):
-            # Native int.bit_length() — avoid the libpython fallback so it works
-            # under --python-libpython=off. Returns the bit count as an int (i64),
-            # exact for bignums (py_int_bit_length). Dynamic receivers use the
-            # guarded branch above.
+            # Native int.bit_length() and int.bit_count(): no libpython
+            # fallback, so they work under --python-libpython=off. Each
+            # returns its count as an i64, exact for bignums. Dynamic
+            # receivers use the guarded branch above. An int annotation
+            # admits subclass instances, so only an exact int or bool takes
+            # the helper; another receiver calls its own method.
             obj = self._emit_as_object(attr.obj)
-            return self.builder.call(
-                self.runtime["py_int_bit_length"],
-                [obj],
-                name=self._fresh("int.bit_length"),
-            )
-        if (
-            isinstance(obj_ty, IntType)
-            and attr.name == "bit_count"
-            and not expr.args
-            and not expr.kwargs
-        ):
-            # Native int.bit_count() — sibling of bit_length; avoid the libpython
-            # fallback so it works under --python-libpython=off. Returns the
-            # population count (set bits of abs(value)) as an int (i64), exact
-            # for bignums (py_int_bit_count popcounts each limb). Dynamic
-            # receivers use the guarded branch above.
-            obj = self._emit_as_object(attr.obj)
-            return self.builder.call(
-                self.runtime["py_int_bit_count"],
-                [obj],
-                name=self._fresh("int.bit_count"),
+            helper = "py_int_" + attr.name
+
+            def native(value):
+                count = self.builder.call(
+                    self.runtime[helper], [value], name=self._fresh("int." + attr.name),
+                )
+                if self._owned_release_needed(value, attr.obj):
+                    self._gc_release(value)
+                return count
+
+            if isinstance(attr.obj, IntLit):
+                return native(obj)
+            return self._emit_typed_method_with_receiver_guard(
+                expr, obj, (PY_TYPE_INT, PY_TYPE_BOOL), native, "int." + attr.name,
             )
         if (
             isinstance(obj_ty, FloatType)

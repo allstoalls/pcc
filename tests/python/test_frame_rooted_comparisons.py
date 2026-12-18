@@ -115,17 +115,27 @@ def test_extension_tag_overrides_and_unknown_operations_do_not_enter_the_primiti
 
 
 def test_local_comparisons_reuse_frame_slots_on_the_slow_path(tmp_path):
+    # A branch needs only the comparison's truth. A returned comparison is
+    # the dunder's own result object and takes the rich-compare protocol.
     text = _ir(tmp_path, '''
 def equal(left, right):
-    return left == right
+    if left == right:
+        return True
+    return False
 def less(left, right):
-    return left < right
+    if left < right:
+        return True
+    return False
 def strings(left: str, right: str):
-    return left == right
+    if left == right:
+        return True
+    return False
 def owned(left, right):
     first = [left]
     second = [right]
-    return first == second
+    if first == second:
+        return True
+    return False
 print(equal(1, 2), less(1, 2), strings("a", "b"), owned(1, 2))
 ''')
     for name, runtime_name, lhs, rhs in (

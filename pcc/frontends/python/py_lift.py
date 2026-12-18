@@ -502,6 +502,7 @@ class _Lifter:
             default_expr,
             kmap.get(kind, "pos"),
             default is not None,
+            ann is not None and _annotation_is_builtin_contract(ann),
         )
 
     def _s_ClassDef(self, s: pp._ClassDef) -> pa.ClassDef:
@@ -1290,6 +1291,27 @@ _TYPE_NAME_MAP = {
     "set": pa.SetType("set", _DYN),
     "frozenset": pa.SetType("frozenset", _DYN),
 }
+
+
+# Annotations that name exactly one builtin type whose values are objects.
+# ``float`` and ``bool`` parameters take native values; ``Optional[T]`` and
+# ``T | None`` lift to the same type as ``T`` and are not contracts.
+_CONTRACT_BUILTIN_NAMES = frozenset((
+    "int", "str", "bytes", "bytearray", "list", "dict", "tuple", "set",
+    "frozenset", "List", "Dict", "Tuple", "Set", "FrozenSet",
+))
+_CONTRACT_BUILTIN_GENERICS = frozenset((
+    "list", "dict", "tuple", "set", "frozenset",
+    "List", "Dict", "Tuple", "Set", "FrozenSet",
+))
+
+
+def _annotation_is_builtin_contract(node) -> bool:
+    if isinstance(node, pp._Name):
+        return _node_ident(node) in _CONTRACT_BUILTIN_NAMES
+    if isinstance(node, pp._Subscript) and isinstance(node.obj, pp._Name):
+        return _node_ident(node.obj) in _CONTRACT_BUILTIN_GENERICS
+    return False
 
 
 def _lookup_type_name(name: str) -> pa.Type | None:

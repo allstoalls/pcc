@@ -61,6 +61,22 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 pow_c = extern("pow", (c_double, c_double), c_double)
 py_float_pow = extern("py_float_pow", (c_ptr, c_ptr), c_ptr)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
+py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
+py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
+py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
+py_obj_floordiv = extern("py_obj_floordiv", (c_ptr, c_ptr), c_ptr)
+py_obj_mod = extern("py_obj_mod", (c_ptr, c_ptr), c_ptr)
+py_obj_truediv = extern("py_obj_truediv", (c_ptr, c_ptr), c_ptr)
+py_obj_pow = extern("py_obj_pow", (c_ptr, c_ptr), c_ptr)
+py_obj_and = extern("py_obj_and", (c_ptr, c_ptr), c_ptr)
+py_obj_or = extern("py_obj_or", (c_ptr, c_ptr), c_ptr)
+py_obj_xor = extern("py_obj_xor", (c_ptr, c_ptr), c_ptr)
+py_obj_lshift = extern("py_obj_lshift", (c_ptr, c_ptr), c_ptr)
+py_obj_rshift = extern("py_obj_rshift", (c_ptr, c_ptr), c_ptr)
+py_obj_neg = extern("py_obj_neg", (c_ptr,), c_ptr)
+py_float_to_f64_checked = extern("py_float_to_f64_checked", (c_ptr,), c_double)
 
 
 def _load_u32(obj, offset: int) -> int:
@@ -72,6 +88,65 @@ def _load_u32(obj, offset: int) -> int:
 
 def _both_tagged(a, b) -> bool:
     return is_tagged_int(a) and is_tagged_int(b)
+
+
+def _exact_int(o) -> bool:
+    """``o`` is an int or a bool itself, not an instance of a subclass."""
+    if is_tagged_int(o) or ptr_is_null(o):
+        return True
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    return tag == PY_TYPE_INT or tag == PY_TYPE_BOOL
+
+
+def _exact_pair(a, b) -> bool:
+    return _exact_int(a) and _exact_int(b)
+
+
+def _zero_division():
+    # CPython 3.15 words int //, % and / by zero alike.
+    py_raise_owned(py_exc_new(9, cstr("division by zero")))
+    return null()
+
+
+def _int_operator_result(result):
+    """The result of an int subclass's operator, held where an int is.
+
+    An ``int`` annotation admits subclass instances, and their class's
+    operators answer (docs/python-howto.md). Compiled code keeps the
+    result as an int: an int or an instance of an int subclass passes, and
+    any other object converts through ``__index__``, raising TypeError
+    when it cannot, as a method override's result does.
+    """
+    if ptr_is_null(result) or _exact_int(result):
+        return result
+    payload = py_number_payload(result)
+    if ptr_is_null(payload) == 0:
+        if is_tagged_int(payload):
+            return result
+        if load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_INT:
+            return result
+    converted = py_obj_index(result)
+    py_decref(result)
+    return converted
+
+
+def _float_operator_result(result):
+    """As _int_operator_result, for ``/``: a float or float subclass passes,
+    and any other object converts as ``float()`` reads a real number."""
+    if ptr_is_null(result):
+        return result
+    if not is_tagged_int(result):
+        if load_i32(result, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FLOAT:
+            return result
+        payload = py_number_payload(result)
+        if ptr_is_null(payload) == 0 and not is_tagged_int(payload):
+            if load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FLOAT:
+                return result
+    value: float = py_float_to_f64_checked(result)
+    py_decref(result)
+    if py_err_occurred() != 0:
+        return null()
+    return _float_new(value)
 
 
 def _wrap_bigint(b):
@@ -179,6 +254,8 @@ def _float_new(v: float):
 def py_int_add(a, b):
     if _both_tagged(a, b):
         return py_int_from_i64(untag_int(a) + untag_int(b))
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_add(a, b))
     return _binary_bigint(a, b, 0)
 
 
@@ -186,6 +263,8 @@ def py_int_add(a, b):
 def py_int_sub(a, b):
     if _both_tagged(a, b):
         return py_int_from_i64(untag_int(a) - untag_int(b))
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_sub(a, b))
     return _binary_bigint(a, b, 1)
 
 
@@ -197,6 +276,8 @@ def py_int_mul(a, b):
         if av >= -3037000499 and av <= 3037000499:
             if bv >= -3037000499 and bv <= 3037000499:
                 return py_int_from_i64(av * bv)
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_mul(a, b))
     return _binary_bigint(a, b, 2)
 
 
@@ -204,6 +285,8 @@ def py_int_mul(a, b):
 def py_int_neg(a):
     if is_tagged_int(a):
         return py_int_from_i64(0 - untag_int(a))
+    if not _exact_int(a):
+        return _int_operator_result(py_obj_neg(a))
     ba = py_bigint_from_any(a)
     if ptr_is_null(ba):
         return null()
@@ -218,10 +301,14 @@ def py_int_floordiv(a, b):
         av: int = untag_int(a)
         bv: int = untag_int(b)
         if bv == 0:
-            return null()
+            return _zero_division()
         # Tagged-int fast path. ``av`` and ``bv`` are in [-2^62, 2^62-1]
         # so ``av // bv`` cannot overflow i64.
         return py_int_from_i64(av // bv)
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_floordiv(a, b))
+    if _int_shift_sign(b) == 0:
+        return _zero_division()
     ba = py_bigint_from_any(a)
     bb = py_bigint_from_any(b)
     if ptr_is_null(ba) or ptr_is_null(bb):
@@ -257,12 +344,16 @@ def py_int_mod(a, b):
         av: int = untag_int(a)
         bv: int = untag_int(b)
         if bv == 0:
-            return null()
+            return _zero_division()
         # Tagged-int fast path. ``a % b`` in pcc-Python under
         # ``pcc.unsafe`` lowers to a Python-semantics modulo (srem +
         # sign correction in codegen), so we get Python mod sign
         # convention directly.
         return py_int_from_i64(av % bv)
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_mod(a, b))
+    if _int_shift_sign(b) == 0:
+        return _zero_division()
     ba = py_bigint_from_any(a)
     bb = py_bigint_from_any(b)
     if ptr_is_null(ba) or ptr_is_null(bb):
@@ -294,14 +385,16 @@ def py_int_mod(a, b):
 
 @c_abi_export("py_int_truediv")
 def py_int_truediv(a, b):
+    if not _exact_pair(a, b):
+        return _float_operator_result(py_obj_truediv(a, b))
     if is_tagged_int(b):
         if untag_int(b) == 0:
-            return null()
+            return _zero_division()
     elif load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BOOL:
         if ptr_eq(b, global_load_ptr("py_False")) != 0:
-            return null()
+            return _zero_division()
     elif load_i32(b, PYINTOBJECT_SIGN_OFFSET) == 0:
-        return null()
+        return _zero_division()
     return _float_new(_int_to_double(a) / _int_to_double(b))
 
 
@@ -309,6 +402,9 @@ def py_int_truediv(a, b):
 def py_int_pow(a, b):
     # CPython's int_pow hands a negative exponent to float_pow, which owns
     # the zero-to-a-negative-power error, the sign rules and overflow.
+    if not _exact_pair(a, b):
+        # A subclass's __pow__ answers; a negative power is a float.
+        return py_obj_pow(a, b)
     if _int_shift_sign(b) < 0:
         return py_float_pow(a, b)
 
@@ -328,6 +424,8 @@ def py_int_pow(a, b):
 def py_int_and(a, b):
     if _both_tagged(a, b):
         return py_int_from_i64(untag_int(a) & untag_int(b))
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_and(a, b))
     return _binary_bigint(a, b, 3)
 
 
@@ -335,6 +433,8 @@ def py_int_and(a, b):
 def py_int_or(a, b):
     if _both_tagged(a, b):
         return py_int_from_i64(untag_int(a) | untag_int(b))
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_or(a, b))
     return _binary_bigint(a, b, 4)
 
 
@@ -342,6 +442,8 @@ def py_int_or(a, b):
 def py_int_xor(a, b):
     if _both_tagged(a, b):
         return py_int_from_i64(untag_int(a) ^ untag_int(b))
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_xor(a, b))
     return _binary_bigint(a, b, 5)
 
 
@@ -396,6 +498,8 @@ def _int_shift_allocation_failed():
 
 @c_abi_export("py_int_shl")
 def py_int_shl(a, b):
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_lshift(a, b))
     n: int = _int_shift_count(b)
     if n < 0:
         return null()
@@ -452,6 +556,8 @@ def py_int_shl(a, b):
 
 @c_abi_export("py_int_shr")
 def py_int_shr(a, b):
+    if not _exact_pair(a, b):
+        return _int_operator_result(py_obj_rshift(a, b))
     n: int = _int_shift_count(b)
     if n < 0:
         return null()

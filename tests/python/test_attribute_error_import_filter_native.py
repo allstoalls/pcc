@@ -5,6 +5,11 @@ String comparisons and membership follow Python Language Reference 6.10 and
 emitted program includes the actual helper source, not a rewritten model.
 It runs unchanged on both full-scanner baseline and shortcut candidate.
 Allocation reuse and Stage2 performance require separate candidate evidence.
+
+The helper's ``source: str`` annotation is a contract in compiled code: a str
+subclass keeps its own splitlines, and an object that is not a str raises
+TypeError at the call (docs/python-howto.md). CPython only runs the program's
+str and str-subclass inputs; the native build also checks the TypeError.
 """
 
 import inspect
@@ -29,32 +34,11 @@ class CustomText(str):
         events.append("subclass splitlines")
         return ["except AttributeError:\n", "    import legacy\n", "import current\n"]
 
-class CustomSource:
-    def __contains__(self, item):
-        raise AssertionError("duck containment must not run")
-
-    def splitlines(self, keepends=False):
-        assert keepends is True
-        events.append("duck splitlines")
-        return ["except AttributeError:\n", "    import legacy\n", "import current"]
-
 class FailingText(str):
     def splitlines(self, keepends=False):
         assert keepends is True
         events.append("failing splitlines")
         raise ValueError("source split failure")
-
-class FailingSource:
-    def __contains__(self, item):
-        raise AssertionError("failing duck containment must not run")
-
-    def splitlines(self, keepends=False):
-        assert keepends is True
-        events.append("failing duck splitlines")
-        raise ValueError("duck source split failure")
-
-class MissingSource:
-    pass
 
 def main():
     ordinary = "from .current import VALUE\r\ntext = '中文'\n"
@@ -82,9 +66,6 @@ def main():
     assert _without_attribute_error_handler_imports(custom) == (
         "except AttributeError:\n\nimport current\n"
     )
-    assert _without_attribute_error_handler_imports(CustomSource()) == (
-        "except AttributeError:\n\nimport current"
-    )
     caught = False
     try:
         _without_attribute_error_handler_imports(FailingText("import ordinary\n"))
@@ -92,30 +73,35 @@ def main():
         assert str(error) == "source split failure"
         caught = True
     assert caught
-    caught = False
-    try:
-        _without_attribute_error_handler_imports(FailingSource())
-    except ValueError as error:
-        assert str(error) == "duck source split failure"
-        caught = True
-    assert caught
-    caught = False
-    try:
-        _without_attribute_error_handler_imports(MissingSource())
-    except AttributeError as error:
-        assert "splitlines" in str(error)
-        caught = True
-    assert caught
-    assert events == [
-        "subclass splitlines", "duck splitlines", "failing splitlines",
-        "failing duck splitlines",
-    ]
+    assert events == ["subclass splitlines", "failing splitlines"]
     print("attribute-error-import-filter-ok")
 
 main()
 '''
 
 EXPECTED = "attribute-error-import-filter-ok\n"
+
+# Native only: CPython would call these objects' own splitlines.
+CONTRACT_CHECK = '''
+class LinesSource:
+    def splitlines(self, keepends=False):
+        return ["import current"]
+
+class MissingSource:
+    pass
+
+for value in (LinesSource(), MissingSource(), b"import current", None):
+    try:
+        _without_attribute_error_handler_imports(value)
+    except TypeError as error:
+        print("TypeError", error)
+'''
+
+CONTRACT_EXPECTED = "".join(
+    "TypeError _without_attribute_error_handler_imports() argument 'source' "
+    "must be str, not " + name + "\n"
+    for name in ("LinesSource", "MissingSource", "bytes", "NoneType")
+)
 
 GC_REPORT = '''
 from pcc.extern import c_int64, extern
@@ -130,7 +116,7 @@ def _write_program(tmp_path, *, native=False):
     )
     source = tmp_path / "attribute_error_filter.py"
     source.write_text(
-        helper + "\n" + PROGRAM + (GC_REPORT if native else ""),
+        helper + "\n" + PROGRAM + (CONTRACT_CHECK + GC_REPORT if native else ""),
         encoding="utf-8",
     )
     return source
@@ -162,5 +148,5 @@ def test_attribute_error_filter_native(
             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
         )
         assert (result.returncode, result.stdout, result.stderr) == (
-            0, EXPECTED + f"GC {backend}\n", "",
+            0, EXPECTED + CONTRACT_EXPECTED + f"GC {backend}\n", "",
         ), backend

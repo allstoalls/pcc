@@ -38,6 +38,16 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 
+
+def str_receiver_proven_exact(expr) -> bool:
+    """Whether ``expr`` is certainly an exact ``str``, not a subclass instance.
+
+    A ``str`` annotation admits subclass instances (docs/python-howto.md), so
+    a statically typed receiver takes its native route only after a run-time
+    type check. A literal needs none.
+    """
+    return isinstance(expr, StrLit)
+
 _STR_METHOD_NATIVE = frozenset(
     {
         "upper",
@@ -475,7 +485,7 @@ class StringMethodLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             guard = None
-            if not binary and not isinstance(expr.func.obj.ty, StrType):
+            if not binary and not str_receiver_proven_exact(expr.func.obj):
                 guard = self._slot_call_receiver_guard(
                     separator, (PY_TYPE_STR,), label, expr.span,
                 )
@@ -578,7 +588,7 @@ class StringMethodLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             guard = None
-            if not isinstance(expr.func.obj.ty, StrType):
+            if not str_receiver_proven_exact(expr.func.obj):
                 guard = self._slot_call_receiver_guard(
                     receiver, (PY_TYPE_STR,), "str.splitlines", expr.span,
                 )
@@ -661,7 +671,11 @@ class StringMethodLoweringMixin:
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            dynamic = isinstance(attr.obj.ty, DynType)
+            # A str annotation admits a subclass instance, which binds its
+            # own member like any non-text receiver.
+            dynamic = isinstance(attr.obj.ty, DynType) or (
+                isinstance(attr.obj.ty, StrType) and not str_receiver_proven_exact(attr.obj)
+            )
             generic_block = None
             done_block = None
             byte_family = isinstance(attr.obj.ty, (BytesType, ByteArrayType))
@@ -781,7 +795,9 @@ class StringMethodLoweringMixin:
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            dynamic = isinstance(attr.obj.ty, DynType)
+            dynamic = isinstance(attr.obj.ty, DynType) or (
+                isinstance(attr.obj.ty, StrType) and not str_receiver_proven_exact(attr.obj)
+            )
             generic_block = None
             done_block = None
             byte_family = isinstance(attr.obj.ty, (BytesType, ByteArrayType))
@@ -962,7 +978,7 @@ class StringMethodLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             guard = None
-            if not isinstance(attr.obj.ty, StrType):
+            if not str_receiver_proven_exact(attr.obj):
                 guard = self._slot_call_receiver_guard(
                     receiver, (PY_TYPE_STR,), "str.method", expr.span,
                 )
@@ -1156,7 +1172,13 @@ class StringMethodLoweringMixin:
             )
 
         if isinstance(attr.obj.ty, StrType):
-            return self._emit_str_method_with_receiver(expr, recv, True)
+            if str_receiver_proven_exact(attr.obj):
+                return self._emit_str_method_with_receiver(expr, recv, True)
+            return self._emit_typed_method_with_receiver_guard(
+                expr, recv, (PY_TYPE_STR,),
+                lambda value: self._emit_str_method_with_receiver(expr, value, True, True),
+                "str." + name,
+            )
         receiver_tags = (PY_TYPE_STR,)
         if name in _STRINGLIKE_PREDICATES and not expr.args:
             # These runtime helpers read bytes and bytearray payloads too.
@@ -1719,7 +1741,13 @@ class StringMethodLoweringMixin:
                 attr.obj.ty,
             )
 
-        return self._emit_str_method_with_receiver(expr, recv, False)
+        if str_receiver_proven_exact(attr.obj):
+            return self._emit_str_method_with_receiver(expr, recv, False)
+        return self._emit_typed_method_with_receiver_guard(
+            expr, recv, (PY_TYPE_STR,),
+            lambda value: self._emit_str_method_with_receiver(expr, value, False, True),
+            "str." + name,
+        )
 
     def _emit_str_method_body(self, expr: Call, recv: ir.Value):
         attr = expr.func

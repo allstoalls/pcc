@@ -106,6 +106,14 @@ call them out if you hit one:
   code: pcc's phase-2 tagged-int fallback hits overflow and promotes
   to heap bignum correctly, but `python -c 'print(10**40)'` through
   pcc hasn't been formally verified yet.
+- Builtin parameter annotations are contracts (see
+  [the how-to](python-howto.md#1-run-a-typed-function-fast)): a value that
+  is not an instance of the annotated builtin type raises TypeError when the
+  function is entered, and an `int` passed to a `float` parameter becomes a
+  float. CPython runs both calls unchanged. An override on a `str` or `int`
+  subclass whose result is not the builtin's kind (a `__lt__` returning a
+  string) is converted to it, and overrides on container subclasses are not
+  called yet.
 - `print(f)` on a CPython float may format differently than
   CPython's `print()` — pcc goes through `py_cpy_to_pcc_str` which
   uses `PyObject_Str`, so output matches CPython for supported types.

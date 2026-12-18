@@ -73,7 +73,7 @@ PY_AST_FIELD_NAME_OVERRIDES = {
     "Global": ("span", "names"),
     "Nonlocal": ("span", "names"),
     "Delete": ("span", "targets"),
-    "Arg": ("name", "annotation", "default", "kind", "has_default"),
+    "Arg": ("name", "annotation", "default", "kind", "has_default", "annotation_contract"),
     "FuncDef": (
         "span",
         "name",

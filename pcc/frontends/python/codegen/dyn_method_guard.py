@@ -24,6 +24,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     Attr,
     BoolLit,
+    BoolType,
     Call,
     IntLit,
     NoneLit,
@@ -255,6 +256,125 @@ class DynMethodGuardMixin:
         result.add_incoming(generic_result, generic_exit)
         self._note_owned_object_value(result)
         return result
+
+    def _emit_typed_method_with_receiver_guard(
+        self,
+        expr: Call,
+        recv: ir.Value,
+        type_tags: Sequence[int],
+        emit_native: Callable[[ir.Value], Optional[ir.Value]],
+        label: str,
+    ) -> ir.Value:
+        """Run a statically typed receiver's native route on an exact instance.
+
+        A builtin annotation admits subclass instances (docs/python-howto.md):
+        a ``str`` receiver may belong to a class that overrides the method, and
+        its value then sits in a payload slot the native helper cannot read.
+        An exact receiver keeps the native route and its result's IR type (a
+        bit, an i64 position, an object). Any other receiver calls its own
+        attribute, and the object that returns is converted to that IR type.
+        ``emit_native`` consumes ``recv`` as in
+        ``_emit_dyn_method_with_receiver_guard``; when it declines, both
+        edges call the attribute and join as one owned object.
+        """
+        attr = expr.func
+        assert isinstance(attr, Attr)
+        tag = self.builder.call(
+            self.runtime["py_obj_type_tag"],
+            [recv],
+            name=self._fresh(f"{label}.recv.tag"),
+        )
+        matches = None
+        for type_tag in type_tags:
+            is_tag = self.builder.icmp_signed(
+                "==", tag, ir.Constant(_I64, type_tag),
+                name=self._fresh(f"{label}.recv.is{type_tag}"),
+            )
+            matches = is_tag if matches is None else self.builder.or_(
+                matches, is_tag, name=self._fresh(f"{label}.recv.any"),
+            )
+        assert matches is not None
+        fn = self.current_function
+        native_bb = fn.append_basic_block(name=self._fresh(f"{label}.exact"))
+        generic_bb = fn.append_basic_block(name=self._fresh(f"{label}.subclass"))
+        done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
+        self.builder.cbranch(matches, native_bb, generic_bb)
+
+        self.builder.position_at_end(native_bb)
+        native_result = emit_native(recv)
+        if native_result is None:
+            native_result = self._emit_generic_method_call_holding_receiver(
+                recv, expr, label,
+            )
+        elif (isinstance(native_result.type, ir.PointerType)
+              and not self._owned_release_needed(native_result, expr)):
+            native_result = self._gc_retain(
+                native_result, name=self._fresh(f"{label}.native.owned"),
+            )
+        native_exit = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(generic_bb)
+        generic_result = self._emit_generic_method_call_holding_receiver(
+            recv, expr, label,
+        )
+        if not isinstance(native_result.type, ir.PointerType):
+            generic_result = self._guarded_method_result_as(
+                generic_result, native_result.type, expr, label,
+            )
+        generic_exit = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(done_bb)
+        result = self.builder.phi(native_result.type, name=self._fresh(f"{label}.result"))
+        result.add_incoming(native_result, native_exit)
+        result.add_incoming(generic_result, generic_exit)
+        if isinstance(result.type, ir.PointerType):
+            self._note_owned_object_value(result)
+        return result
+
+    def _guarded_method_result_as(self, value, ir_type, expr, label):
+        """Convert an overriding method's owned result to the native IR type.
+
+        A bit (``startswith``, or a predicate the helper answers as an i64)
+        is the result's truth; a number is its ``__index__``, which raises
+        TypeError for anything that is not an int. ``value`` is released.
+        """
+        span = getattr(expr, "span", None)
+        if ir_type == _I1 or (
+            isinstance(ir_type, ir.IntType) and isinstance(expr.ty, BoolType)
+        ):
+            truth = self.builder.call(
+                self.runtime["py_obj_truthy"], [value],
+                name=self._fresh(f"{label}.truth"),
+            )
+            self._emit_post_call_err_check(span, pinned_release_on_error=((value, True),))
+            converted = self.builder.icmp_signed(
+                "!=", truth, ir.Constant(truth.type, 0),
+                name=self._fresh(f"{label}.bit"),
+            )
+            if ir_type != _I1:
+                converted = self.builder.zext(converted, ir_type, name=self._fresh(f"{label}.widen"))
+        elif isinstance(ir_type, ir.IntType):
+            converted = self.builder.call(
+                self.runtime["py_index_i64_checked"], [value],
+                name=self._fresh(f"{label}.index"),
+            )
+            self._emit_post_call_err_check(span, pinned_release_on_error=((value, True),))
+            if ir_type.width < 64:
+                converted = self.builder.trunc(converted, ir_type, name=self._fresh(f"{label}.narrow"))
+        elif isinstance(ir_type, ir.DoubleType):
+            converted = self.builder.call(
+                self.runtime["py_float_to_f64_checked"], [value],
+                name=self._fresh(f"{label}.float"),
+            )
+            self._emit_post_call_err_check(span, pinned_release_on_error=((value, True),))
+        else:
+            raise NotImplementedError(
+                f"guarded method {label} returns {ir_type}"
+            )
+        self._gc_release(value)
+        return converted
 
     def _emit_generic_method_call_holding_receiver(self, recv, expr, label):
         """``recv.name(args)`` by attribute lookup; consumes an owned ``recv``.

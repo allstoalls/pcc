@@ -30,8 +30,10 @@ from pcc.frontends.python.py_ast import (
     UnaryOp,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_INT
 
 _DOUBLE = ir.DoubleType()
+_I64 = ir.IntType(64)
 # The methods the tuple type object's own namespace holds.
 _TUPLE_NAMESPACE_METHODS = frozenset(
     {
@@ -623,13 +625,55 @@ class UnaryCallLoweringMixin:
             return self._load_valueclass_payload(aggregate_output, aggregate_result_ty)
         return result
 
+    def _emit_float_argument_for_int_parameter(
+        self,
+        ast_arg: Expr,
+        param_ir_ty: ir.Type,
+        contract_names,
+    ) -> ir.Value:
+        """A float argument of an ``int`` parameter breaks its contract.
+
+        The call raises TypeError ("f() argument 'x' must be int, not
+        float") instead of truncating the value. The value returned keeps
+        the parameter's ABI shape on the edge the raise never takes.
+        """
+        raw = self._emit_expr(ast_arg)
+        boxed = raw
+        if not isinstance(raw.type, ir.PointerType):
+            boxed = marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, raw, ast_arg.ty,
+            )
+        function_name, param_name = contract_names or ("function", "argument")
+        marker = self.builder.call(
+            self.runtime["py_param_annotation_check"],
+            [
+                boxed,
+                ir.Constant(_I64, PY_TYPE_INT),
+                ir.Constant(_I64, 0),
+                self._pooled_cstr_ptr(function_name, ".param.contract.function"),
+                self._pooled_cstr_ptr(param_name, ".param.contract.name"),
+            ],
+            name=self._fresh("param.contract.float"),
+        )
+        self._emit_post_call_err_check(ast_arg.span, error_value=marker)
+        if isinstance(param_ir_ty, ir.PointerType):
+            return boxed
+        return ir.Constant(param_ir_ty, 0)
+
     def _emit_arg_for_abi_param(
         self,
         ast_arg: Expr,
         target_ty: Type,
         param_ir_ty: ir.Type,
+        contract_names=None,
     ) -> ir.Value:
         self._last_call_arg_owned_temp = False
+        if (isinstance(target_ty, IntType) and target_ty.name == "int"
+                and isinstance(ast_arg.ty, FloatType)
+                and isinstance(param_ir_ty, (ir.PointerType, ir.IntType))):
+            return self._emit_float_argument_for_int_parameter(
+                ast_arg, param_ir_ty, contract_names,
+            )
         if isinstance(target_ty, IntType):
             if isinstance(param_ir_ty, ir.PointerType):
                 raw = None
@@ -782,10 +826,13 @@ class UnaryCallLoweringMixin:
         target_ty: Type,
         param_ir_ty: ir.Type,
         pinned_pcc: tuple[tuple[ir.Value, bool], ...],
+        contract_names=None,
     ) -> ir.Value:
         """Evaluate one ABI argument while unwinding earlier pointer args."""
         if not pinned_pcc:
-            return self._emit_arg_for_abi_param(ast_arg, target_ty, param_ir_ty)
+            return self._emit_arg_for_abi_param(
+                ast_arg, target_ty, param_ir_ty, contract_names,
+            )
         previous_cpy_cleanup = getattr(
             self,
             "_cpy_operand_cleanup_block",
@@ -822,6 +869,7 @@ class UnaryCallLoweringMixin:
                 ast_arg,
                 target_ty,
                 param_ir_ty,
+                contract_names,
             )
         finally:
             self._try_err_block = previous_pcc_target

@@ -1421,8 +1421,12 @@ int64_t py_obj_mul_slots(PyObject **left_owner, PyObject **right_owner,
 /* int64_t returns for pcc-Python ABI parity (default-int lowering). */
 int64_t   py_obj_truthy(PyObject *o);                /* 0 or 1 */
 int64_t   py_obj_type_tag(PyObject *o);
+PyObject *py_param_annotation_check(PyObject *value, int64_t expected, int64_t allow_none,
+                                    const char *function_name, const char *param_name);
 int64_t   py_obj_eq(PyObject *a, PyObject *b);       /* identity-or-equality for containers */
 int64_t   py_obj_eq_value(PyObject *a, PyObject *b); /* direct Python value equality */
+int64_t   py_obj_ne_value(PyObject *a, PyObject *b); /* != by the selected __ne__ */
+int64_t   py_int_compare(PyObject *a, PyObject *b, int64_t op); /* int-annotated a <op> b */
 /* Traced private input slots; 0/1 for exact primitives, -1 requires leases.
  * op uses rich-compare codes (0,1,2,4,5); != negates the equality result. */
 int64_t   py_obj_compare_builtin_rooted(PyObject **left, PyObject **right, int64_t op);

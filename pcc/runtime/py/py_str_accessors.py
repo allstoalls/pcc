@@ -115,6 +115,8 @@ py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
+py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
+py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
@@ -2574,6 +2576,10 @@ def _ascii_char_str(c: int):
 def py_str_index(s, idx_obj):
     if ptr_is_null(s) != 0:
         return null()
+    if _type_of(s) != PY_TYPE_STR:
+        # A str annotation admits a subclass instance: its class's
+        # __getitem__ answers, and str's own reads the value it holds.
+        return py_obj_getitem(s, idx_obj)
     idx: int = 0
     if is_tagged_int(idx_obj) != 0:
         idx = py_int_value_i64(idx_obj)
@@ -2651,6 +2657,15 @@ def py_str_contains_codepoint(t, cp: int) -> int:
     """
     if ptr_is_null(t) != 0 or cp < 0:
         return 0
+    if _type_of(t) != PY_TYPE_STR:
+        # A str annotation admits a subclass instance: its __contains__
+        # answers, and may raise (0 with the error set).
+        item = py_chr_from_i64(cp)
+        if ptr_is_null(item) != 0:
+            return 0
+        found: int = py_obj_contains(t, item)
+        py_decref(item)
+        return 1 if found > 0 else 0
     n: int = load_i64(t, PYSTROBJECT_BYTE_LEN_OFFSET)
     data = ptr_add(t, PYSTROBJECT_DATA_OFFSET)
     i: int = 0
@@ -4166,6 +4181,7 @@ py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_str_format_call = extern("py_str_format_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_format_map_call = extern("py_str_format_map_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
@@ -4218,6 +4234,48 @@ def py_str_contains_item(text, item) -> int:
         py_raise_type_named_error(cstr("'in <string>' requires string as left operand, not "), item, cstr(""))
         return -1
     return 1 if py_str_contains(text, needle) != 0 else 0
+
+
+@c_abi_export("py_str_loop_source")
+def py_str_loop_source(s):
+    """What ``for ch in s`` walks for a str-typed ``s``: a new reference.
+
+    An exact str is walked by byte offset in ``py_str_loop_next``. A str
+    annotation admits a subclass instance, whose class may define its own
+    ``__iter__``: any other value walks the iterator ``iter(s)`` returns.
+    NULL with the error ``iter`` raised.
+    """
+    if ptr_is_null(s) != 0:
+        return null()
+    if _type_of(s) == PY_TYPE_STR:
+        py_incref(s)
+        return s
+    return py_obj_iter(s)
+
+
+@c_abi_export("py_str_loop_next")
+def py_str_loop_next(source, cursor: c_ptr):
+    """The next character of a ``py_str_loop_source`` walk, or NULL.
+
+    ``cursor`` holds the byte offset of an exact str walk and advances past
+    the character returned. An iterator's StopIteration ends the walk like
+    exhaustion; NULL with any other error set is that error.
+    """
+    if ptr_is_null(source) != 0:
+        return null()
+    if _type_of(source) == PY_TYPE_STR:
+        offset: int = load_i64(cursor, 0)
+        if offset >= load_i64(source, PYSTROBJECT_BYTE_LEN_OFFSET):
+            return null()
+        store_i64(cursor, 0, offset + _utf8_codepoint_byte_len(source, offset))
+        return py_str_char_at_byte(source, offset)
+    item = py_obj_iter_next(source)
+    if ptr_is_null(item) != 0:
+        current = py_current_exception()
+        if ptr_is_null(current) == 0:
+            if py_exc_matches(current, py_exc_builtin_class(8)) != 0:  # StopIteration
+                py_clear_exception()
+    return item
 
 
 @c_abi_export("py_str_member_name")

@@ -236,6 +236,10 @@ def _method_emit_ast_args(
             target_ty,
             param_ir_ty,
             _method_pinned_arg_cleanup(tuple(provenance)),
+            (
+                str(label).rsplit(".", 1)[-1],
+                declared[index].name if index < len(declared) else "argument",
+            ),
         )
         if not _method_abi_type_matches(host, value.type, param_ir_ty):
             raise L1CodegenError(

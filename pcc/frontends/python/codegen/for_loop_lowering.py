@@ -2080,26 +2080,32 @@ class ForLoopLoweringMixin:
     def _emit_for_str_chars(self, stmt: For, iter_val: ir.Value) -> None:
         """StrType for-loop over codepoints with a byte cursor.
 
-        The loop index is the byte offset of the next character: the target
-        binds ``py_str_char_at_byte(s, offset)`` and the step adds that
-        character's UTF-8 width.  Slicing by codepoint index rescanned a
+        ``py_str_loop_source`` gives the walk's source: an exact str, whose
+        loop index is the byte offset of the next character, or, for a str
+        subclass instance (a str annotation admits one, and its class may
+        define ``__iter__``), the iterator ``iter(s)`` returns. Each step is
+        one ``py_str_loop_next``.  Slicing by codepoint index rescanned a
         non-ASCII string from its first byte on every iteration.
         """
         fn = self.current_function
         source_owned = self._owned_release_needed(iter_val, stmt.iter)
-        if not source_owned:
-            iter_val = self._gc_retain(iter_val, name=self._fresh("for.str.source.retain"))
+        source = self.builder.call(
+            self.runtime["py_str_loop_source"], [iter_val],
+            name=self._fresh("for.str.source.walk"),
+        )
+        self._emit_post_call_err_check(
+            getattr(stmt.iter, "span", None) or stmt.span,
+            pinned_release_on_error=((iter_val, True),) if source_owned else (),
+        )
+        if source_owned:
+            self._gc_release(iter_val)
+        iter_val = source
         source_name = self._fresh("for.str.source")
         source_slot = _for_prepare_owned_object_target(self, source_name, stmt.iter.ty)
         _for_store_owned_target(self, source_name, source_slot, iter_val)
         outer_err = getattr(self, "_try_err_block", None)
         source_err = fn.append_basic_block(name=self._fresh("for.str.source.error"))
         self._try_err_block = source_err
-        n_val = self.builder.call(
-            self.runtime["py_str_byte_len"],
-            [iter_val],
-            name=self._fresh("for.str.len"),
-        )
         idx_slot = self._alloca_in_entry(_I64, name="for.str.idx.addr")
         self.builder.store(ir.Constant(_I64, 0), idx_slot)
 
@@ -2111,28 +2117,31 @@ class ForLoopLoweringMixin:
         )
 
         cond_bb = fn.append_basic_block(name=self._fresh("for.str.cond"))
+        exhausted_bb = fn.append_basic_block(name=self._fresh("for.str.exhausted"))
         body_bb = fn.append_basic_block(name=self._fresh("for.str.body"))
         step_bb = fn.append_basic_block(name=self._fresh("for.str.step_bb"))
         end_bb = fn.append_basic_block(name=self._fresh("for.str.end"))
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(cond_bb)
-        cur = self.builder.load(idx_slot, name=self._fresh("for.str.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh("for.str.cond.i1"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
-
-        self.builder.position_at_end(body_bb)
         ch = self.builder.call(
-            self.runtime["py_str_char_at_byte"],
-            [self.builder.load(source_slot[0], name=self._fresh("for.str.source.current")), cur],
+            self.runtime["py_str_loop_next"],
+            [
+                self.builder.load(source_slot[0], name=self._fresh("for.str.source.current")),
+                self.builder.bitcast(idx_slot, _CSTR, name=self._fresh("for.str.cursor")),
+            ],
             name=self._fresh("for.str.ch"),
         )
+        done = self.builder.icmp_unsigned(
+            "==", ch, ir.Constant(ch.type, None), name=self._fresh("for.str.done"),
+        )
+        self.builder.cbranch(done, exhausted_bb, body_bb)
+
+        self.builder.position_at_end(exhausted_bb)
         self._emit_post_call_err_check(stmt.span)
+        self.builder.branch(end_bb)
+
+        self.builder.position_at_end(body_bb)
         _for_store_owned_target(self, target_ident, slot, ch)
         self.loop_stack.append((step_bb, end_bb, self._loop_finally_base()))
         mark_bound_target(self, stmt.target)
@@ -2142,18 +2151,6 @@ class ForLoopLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
-        cur2 = self.builder.load(idx_slot, name=self._fresh("for.str.idx2"))
-        width = self.builder.call(
-            self.runtime["py_str_codepoint_byte_len"],
-            [self.builder.load(source_slot[0], name=self._fresh("for.str.source.step")), cur2],
-            name=self._fresh("for.str.width"),
-        )
-        nxt = self.builder.add(
-            cur2,
-            width,
-            name=self._fresh("for.str.next"),
-        )
-        self.builder.store(nxt, idx_slot)
         self._emit_application_safepoint()
         self.builder.branch(cond_bb)
 

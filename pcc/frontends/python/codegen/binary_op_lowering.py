@@ -1057,11 +1057,9 @@ class BinaryOpLoweringMixin:
                 self.builder, self.module, self.runtime, rhs, rhs_ty
             )
             fdiv_res = self._emit_object_binop_call("py_obj_floordiv", lhs_obj, rhs_obj, "obj.floordiv")
-            # py_obj_floordiv raises (TypeError / user dunder errors) for most
-            # error cases, but INT // INT delegates to py_int_floordiv, which
-            # returns NULL *without* raising on a zero divisor (the raise is
-            # deferred to the caller, as for py_obj_mod). So a surviving NULL
-            # after the error check is a zero divisor → ZeroDivisionError.
+            # py_obj_floordiv raises for every error, a zero divisor
+            # included (py_int_floordiv raises ZeroDivisionError). A NULL
+            # that survives the error check is still reported as one.
             self._emit_post_call_err_check(None)
             self._emit_zero_division_if_null(fdiv_res, "division by zero")
             return fdiv_res
@@ -1547,8 +1545,8 @@ class BinaryOpLoweringMixin:
             pinned_release_on_error=pinned_pcc_on_error,
         )
         if op == "//" or op == "%":
-            # py_int_floordiv / py_int_mod return NULL (no exception) on a zero
-            # divisor; surface ZeroDivisionError so user try/except can catch it.
+            # py_int_floordiv / py_int_mod raise ZeroDivisionError for a
+            # zero divisor; a NULL past the error check is reported as one.
             self._emit_zero_division_if_null(
                 result,
                 "division by zero",
@@ -1645,11 +1643,10 @@ class BinaryOpLoweringMixin:
         """Raise ZeroDivisionError when a boxed ``//``/``%`` result is NULL.
 
         ``py_int_mod`` / ``py_int_floordiv`` (and ``py_obj_mod`` which delegates
-        to them) return NULL *without* setting an exception when the divisor is
-        zero — the runtime comment defers the raise to the caller. So after the
-        usual ``py_err_occurred`` check has filtered out the genuinely-raised
-        cases (TypeError on bad operands, etc.), a remaining NULL reliably means
-        integer division/modulo by zero.
+        to them) raise ZeroDivisionError themselves, so the usual
+        ``py_err_occurred`` check before this one sees every raised case. A
+        NULL that still reaches here has no pending exception, and the
+        operation's only such outcome was a zero divisor.
         """
         is_null = self.builder.icmp_signed(
             "==",

@@ -325,7 +325,7 @@ def test_boxed_method_int_parameter_roots_before_raw_branch_rebind(tmp_path):
     assert body is not None, ir_text
     retain = body.index("@pcc_gc_retain(ptr %event_count)")
     root = body.index("%event_count.addr", retain)
-    compare = body.index("@py_int_cmp", root)
+    compare = body.index("@py_int_compare", root)
     assert retain < root < compare, body
     assert "store ptr %event_count, ptr %event_count.addr" not in body, body
 
@@ -473,7 +473,7 @@ def test_exact_int_branch_comparison_uses_object_comparator(tmp_path):
     )
     body = _fn_body(ir_text, "pcc_test_exact_compare")
     assert body is not None, ir_text
-    assert "@py_int_cmp" in body, body
+    assert "@py_int_compare" in body, body
     assert "@py_int_shl" in body, body
 
 
@@ -1079,7 +1079,7 @@ def test_typed_int_abi_off_matches_boxed_tagged_shape(tmp_path, monkeypatch):
     assert body is not None, ir_text
     assert "int.tag.fast" in body, body
     assert "tag.add" in body, body
-    assert "@py_int_cmp" in body, body
+    assert "@py_int_compare" in body, body
     assert "@py_int_mod" in body, body
     assert "@py_int_floordiv" in body, body
     _assert_no_class_or_valuebox_allocation(body)

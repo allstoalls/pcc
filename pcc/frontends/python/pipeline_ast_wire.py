@@ -346,6 +346,7 @@ _PY_AST_FIELD_TYPE_OVERRIDES = {
         "default": "Expr",
         "kind": "str",
         "has_default": "bool",
+        "annotation_contract": "bool",
     },
     "FuncDef": {
         "span": "SourceSpan",
@@ -398,6 +399,7 @@ def _py_ast_field_type_override(class_name: str, field_name: str):
             ("default", "Expr"),
             ("kind", "str"),
             ("has_default", "bool"),
+            ("annotation_contract", "bool"),
         )
     elif class_name == "FuncDef":
         pairs = (
@@ -966,6 +968,7 @@ def _py_ast_node_from_wire(kind: str, fields, positional: bool = False):
             (fields[3] if positional else _py_ast_wire_field(fields, "default")),
             (fields[4] if positional else _py_ast_wire_field(fields, "kind", "pos")),
             (fields[5] if positional else _py_ast_wire_field(fields, "has_default", False)),
+            (fields[6] if positional else _py_ast_wire_field(fields, "annotation_contract", False)),
         )
     if kind == "FuncDef":
         return _pa.FuncDef(
@@ -1112,7 +1115,7 @@ _PY_AST_V2_CANONICAL_LAYOUT = (
     "6:Global2:4:span5:names"
     "8:Nonlocal2:4:span5:names"
     "6:Delete2:4:span7:targets"
-    "3:Arg5:4:name10:annotation7:default4:kind11:has_default"
+    "3:Arg6:4:name10:annotation7:default4:kind11:has_default19:annotation_contract"
     "7:FuncDef11:4:span4:name4:args9:return_ty4:body10:decorators9:is_method8:is_async21:has_return_annotation18:manual_pointer_abi11:source_name"
     "8:ClassDef7:4:span4:name5:bases8:keywords4:body10:decorators11:source_name"
     "6:Module3:4:name4:body9:docstring"

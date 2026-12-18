@@ -297,16 +297,26 @@ def test_dynamic_divmod_owner_is_consumed_on_delete_rebind_and_discard(tmp_path,
             # ``del`` adds one release before the function-exit cleanup.
             assert len(releases) >= 2, function
         else:
+            # The rebind either clears the slot before a plain store, or
+            # replaces the slot's root in one take, which retires the owner.
+            taken = re.search(r'@pcc_gc_store_root_take\(ptr %answer\.addr[^,]*, ptr %none', after_owner)
             rebind = re.search(r'store ptr %none[^,]*, ptr %answer\.addr', after_owner)
-            assert rebind is not None and releases and releases[0].start() < rebind.start(), function
+            assert taken is not None or (
+                rebind is not None and releases and releases[0].start() < rebind.start()
+            ), function
     discard = re.search(r'^define[^\n]*@user_divmod_owner_discarded\([^\n]*\{\n(.*?)^\}',
                         text, re.M | re.S)
     assert discard is not None
     # The protocol result is published into its owned output root; the
-    # discarded statement takes that owner and releases it.
+    # discarded statement takes that owner and releases it, or clears the
+    # output root that holds it.
     call = re.search(r'@py_obj_divmod\(', discard[1])
     assert call is not None
-    released_result = re.search(r'@pcc_gc_release(?:_known)?\(ptr %call\.slot\.take\.', discard[1][call.end():])
+    released_result = re.search(
+        r'@pcc_gc_release(?:_known)?\(ptr %call\.slot\.take\.|'
+        r'@pcc_gc_store_root\(ptr %py_obj_divmod\.result\.operand[^,]*, ptr null\)',
+        discard[1][call.end():],
+    )
     assert released_result is not None
     data = emit_owned_object(text, "arm64-apple-darwin23.6.0")
     assert data[:4] == b"\xcf\xfa\xed\xfe"

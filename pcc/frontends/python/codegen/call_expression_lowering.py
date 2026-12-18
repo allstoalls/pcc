@@ -337,6 +337,7 @@ def _replace_arg_with_none_default(arg):
         ),
         kind=arg.kind,
         has_default=True,
+        annotation_contract=arg.annotation_contract,
     )
 
 
@@ -2826,6 +2827,7 @@ class CallExpressionLoweringMixin:
                 target_ty,
                 param_ir_ty,
                 tuple(pinned_arg_temps),
+                (str(name).rsplit(".", 1)[-1], arg_def.name),
             )
             if direct_call_argument_is_managed(self, ast_arg, v, target_ty):
                 owned = getattr(self, "_last_call_arg_owned_temp", False)

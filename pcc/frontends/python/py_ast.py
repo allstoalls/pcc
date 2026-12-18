@@ -455,6 +455,11 @@ class Arg:
     default: Optional[Expr]
     kind: str  # "pos", "kw_only", "pos_only", "*args", "**kwargs"
     has_default: bool = False
+    # The source annotation names exactly one builtin type (``str``,
+    # ``list[int]``), not ``Optional[str]`` or ``str | None``, which lift to
+    # the same type. Compiled code checks such a parameter's argument at
+    # entry; parameters the compiler synthesizes are never checked.
+    annotation_contract: bool = False
 
 
 @dataclass(frozen=True)

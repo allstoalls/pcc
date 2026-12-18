@@ -11,7 +11,9 @@ PERF-P0-PCC1-WORKER-OBJECT-PROTOCOL-TAX/001).  Root causes fixed here:
   reach the runtime (nothing can collect in between);
 - operand pins and the error check were emitted around the inline
   tagged fast path instead of only around the slow ``py_int_*`` call;
-- ``i < n`` always called ``py_int_cmp`` instead of comparing tagged bits.
+- ``i < n`` always called the runtime comparator instead of comparing
+  tagged bits; it now does so only on the slow path (``py_int_compare``,
+  which also serves an int subclass operand's own comparison).
 
 The IR ratchet pins the shape; the run test pins semantics on every GC
 backend including tagged -> bignum promotion through the slow path.
@@ -92,7 +94,7 @@ def test_exact_int_loop_protocol_ratchet(tmp_path):
         for name in (
             "pcc_gc_load_ptr", "pcc_gc_pin", "pcc_gc_unpin", "pcc_gc_store_root",
             "pcc_gc_store_root_take", "pcc_gc_release",
-            "pcc_gc_frame_enter_lifo", "py_err_occurred", "py_int_cmp", "py_int_add",
+            "pcc_gc_frame_enter_lifo", "py_err_occurred", "py_int_compare", "py_int_add",
         )
     }
     # Before: load_ptr 24 / pin 10 / unpin 19 / store_root 13 / lifo 3.
@@ -143,12 +145,12 @@ def test_exact_int_loop_protocol_ratchet(tmp_path):
     assert counts["pcc_gc_unpin"] <= 11, counts
     assert counts["pcc_gc_release"] <= 5, counts
     assert counts["py_int_add"] == 2, counts
-    assert counts["py_int_cmp"] == 1, counts
+    assert counts["py_int_compare"] == 1, counts
     # Every error check must sit in a block that also holds the slow runtime
     # call it guards; the inline tagged fast path cannot raise.
     for block in _blocks(body):
         if "@py_err_occurred(" in block:
-            assert "@py_int_add(" in block or "@py_int_cmp(" in block, block[:400]
+            assert "@py_int_add(" in block or "@py_int_compare(" in block, block[:400]
 
 
 def test_exact_int_loop_and_promotion_match_cpython_on_every_backend(tmp_path):
