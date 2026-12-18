@@ -353,6 +353,13 @@ class CompareMembershipLoweringMixin:
         runtime result goes straight to the output root (the caller's slot
         when it sinks one), so every callback sees rooted inputs.
         """
+        if isinstance(expr.lhs.ty, RawPointerType) or isinstance(expr.rhs.ty, RawPointerType):
+            # A raw address is not an object, so this is a pointer comparison
+            # with a bool answer; _emit_compare rejects incompatible views.
+            truth = self._emit_compare(expr)
+            return marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, truth, BoolType(name="bool"),
+            )
         operation = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}[expr.op]
         dunder = {
             "==": "__eq__", "!=": "__ne__", "<": "__lt__",
