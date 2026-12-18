@@ -53,7 +53,9 @@ refuses to replace an
 existing entry. Use `--stage-only` to prepare a later candidate. The same tool's
 `--qualify`, `--promote` and `--rollback` commands bind validation receipts to a
 versioned installation and preserve the previous version during atomic
-switching; `--help` documents the receipt protocol. Qualification requires the
+switching. `--activate` makes a staged, verified baseline the default command
+without those gates, so `pcc1` on PATH stays current; it records no
+qualification claim and `--rollback` reverses it; `--help` documents the receipt protocol. Qualification requires the
 default and integration suites, fresh pcc1/bootstrap checks and clean package
 installation. New application features may need that newer compiler.
 

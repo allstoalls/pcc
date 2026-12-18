@@ -28,6 +28,9 @@ import tomllib
 import uuid
 
 REPO = Path(__file__).resolve().parents[1]
+# Cold macOS arm64 source builds measured 701/862 s (Stage1/Stage2) and up to
+# 1297/1532 s under load; the old 480/600 s budgets timed out before either.
+STAGE_BUILD_SECONDS = 2400
 QUALIFICATION_GATES = frozenset(
     {"default", "integration", "bootstrap", "installed_packages"}
 )
@@ -65,6 +68,13 @@ Qualification protocol (toolchain selection only; no package release claim):
   --promote CANDIDATE --qualification QUALIFICATION.json atomically replaces
   only a verified managed symlink under --bin-dir, using versions under --root.
   --rollback TRANSACTION restores that promotion's unchanged predecessor.
+
+  --activate CANDIDATE makes a managed VERIFIED_BASELINE installation (matching
+  Stage1/Stage2 receipts, copied source and runtime, and an installed native
+  canary) the default command without the four qualification gates, so a
+  current compiler is always installed. It records no release or qualification
+  claim, refuses unmanaged commands, journals the switch like --promote, and
+  --rollback TRANSACTION restores the predecessor.
   .pcc1-activation/*.prepare.json records intent before replacement;
   *.commit.json records completion. Rollback also handles a missing commit
   after a crash by checking the actual symlink and both recorded identities.
@@ -219,7 +229,9 @@ def build_from_source(source_root: Path):
             cwd=frozen,
             env=env,
             performance_lock=performance_lock,
-            max_tree_rss_bytes=8589934592 if name == "stage1" else 0,
+            # Stage1 refuses an explicit budget that differs from the guard
+            # cap it runs under, so both use the same admission budget.
+            max_tree_rss_bytes=host_budget if name == "stage1" else 0,
         )
 
     run(
@@ -234,7 +246,7 @@ def build_from_source(source_root: Path):
             "PCC_REPO_ROOT=" + str(frozen),
             "libpy_runtime_pcc_py.a",
         ],
-        600,
+        1200,
         performance_lock=True,
     )
     first = work / "stage1"
@@ -252,7 +264,7 @@ def build_from_source(source_root: Path):
             "--output-dir",
             str(first),
             "--timeout",
-            "480",
+            str(STAGE_BUILD_SECONDS),
             "--smoke-timeout",
             "60",
             "--memory-budget-bytes",
@@ -261,7 +273,7 @@ def build_from_source(source_root: Path):
             "2",
             "--direct-indexed-emit",
         ],
-        600,
+        STAGE_BUILD_SECONDS + 300,
         performance_lock=False,
     )
     second = work / "stage2"
@@ -275,13 +287,13 @@ def build_from_source(source_root: Path):
             "--output-dir",
             str(second),
             "--stage2-timeout",
-            "600",
+            str(STAGE_BUILD_SECONDS),
             "--smoke-timeout",
             "60",
             "--self-backend-jobs",
             "2",
         ],
-        720,
+        STAGE_BUILD_SECONDS + 300,
         performance_lock=False,
     )
     return first, second, "source-" + metadata["project"]["version"]
@@ -968,6 +980,32 @@ def promote(root: Path, qualification: Path, bin_dir: Path, store: Path):
         )
 
 
+def activate(root: Path, bin_dir: Path, store: Path):
+    """Make a verified managed baseline the default command, journaled."""
+    _require_activation_platform("activate")
+    identity = managed_identity(root, store)
+    with activation_lock(bin_dir) as state:
+        entry = bin_dir / "pcc1"
+        if not os.path.lexists(entry):
+            # symlink creation is atomic and fails with EEXIST if one appears.
+            entry.symlink_to(Path(identity["root"]) / "bin/pcc1")
+            sync_directory(bin_dir)
+            return {
+                "operation": "activate",
+                "entry": str(entry),
+                "installation": identity["root"],
+                "transaction": None,
+            }
+        before = current_managed_entry(bin_dir, store)
+        if before["root"] == identity["root"]:
+            raise ValueError("candidate is already the stable installation")
+        if managed_identity(Path(identity["root"]), store) != identity:
+            raise ValueError("candidate changed before activation")
+        return replace_managed_entry(
+            bin_dir, state, before, identity, operation="activate"
+        )
+
+
 def rollback(transaction: str, bin_dir: Path, store: Path):
     _require_activation_platform("rollback")
     if len(transaction) != 32 or any(
@@ -979,7 +1017,7 @@ def rollback(transaction: str, bin_dir: Path, store: Path):
         if (
             history.get("schema") != "pcc.toolchain-activation.v1"
             or history.get("transaction") != transaction
-            or history.get("operation") != "promote"
+            or history.get("operation") not in ("promote", "activate")
         ):
             raise ValueError("rollback transaction is not a managed promotion")
         commit = state / (transaction + ".commit.json")
@@ -1179,6 +1217,11 @@ def main():
         help="Atomically select a managed candidate with --qualification",
     )
     actions.add_argument(
+        "--activate",
+        type=Path,
+        help="Make a verified managed baseline the default command (no qualification claim)",
+    )
+    actions.add_argument(
         "--rollback",
         help="Restore the intact predecessor recorded by this promotion transaction",
     )
@@ -1196,7 +1239,7 @@ def main():
     parser.add_argument("--gate", action="append", default=[])
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.promote or args.rollback or args.record_gate or args.qualify:
+    if args.promote or args.activate or args.rollback or args.record_gate or args.qualify:
         if args.from_source or args.stage1_dir or args.stage2_dir or args.name:
             parser.error(
                 "activation/evidence commands cannot be mixed with build inputs"
@@ -1211,6 +1254,12 @@ def main():
                 args.qualification,
                 args.bin_dir.expanduser(),
                 args.root.expanduser(),
+            )
+        elif args.activate:
+            if args.qualification or args.output or args.gate:
+                parser.error("--activate takes a candidate and installation paths")
+            result = activate(
+                args.activate, args.bin_dir.expanduser(), args.root.expanduser()
             )
         elif args.rollback:
             if args.qualification or args.output or args.gate:

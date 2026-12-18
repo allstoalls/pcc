@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 OPERATIONS = (
     "run_logged", "build_from_source", "record_gate", "qualify",
     "sync_directory", "write_history", "activation_lock",
-    "replace_managed_entry", "promote", "rollback", "activate_initial", "install",
+    "replace_managed_entry", "promote", "activate", "rollback", "activate_initial", "install",
 )
-ACTIVATION = ("activation_lock", "replace_managed_entry", "promote", "rollback", "activate_initial")
+ACTIVATION = ("activation_lock", "replace_managed_entry", "promote", "activate", "rollback", "activate_initial")
 
 
 def _load(path, name):
@@ -65,7 +65,8 @@ def _invoke(module, name):
         "qualify": (path, {}, path, path), "sync_directory": (path,),
         "write_history": (path, {}), "activation_lock": (path,),
         "replace_managed_entry": (path, path, {}, {}),
-        "promote": (path, path, path, path), "rollback": ("0" * 32, path, path),
+        "promote": (path, path, path, path), "activate": (path, path, path),
+        "rollback": ("0" * 32, path, path),
         "activate_initial": (path, path), "install": (path,),
     }
     kwargs = {"operation": "promote"} if name == "replace_managed_entry" else {}
@@ -97,7 +98,7 @@ def test_original_oracle_module_imports_without_fcntl(monkeypatch):
     assert original.activate_initial is module.activate_initial
     assert original.installer is module
     assert len([name for name, value in vars(original).items()
-                if name.startswith("test_") and callable(value)]) == 34
+                if name.startswith("test_") and callable(value)]) == 39
 
 
 def test_portable_digest_copy_and_receipt_verification_remain_real(monkeypatch, tmp_path):

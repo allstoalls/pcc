@@ -92,6 +92,34 @@ def test_first_install_command_never_builds_over_an_existing_entry(
     assert entry.read_text() == "existing compiler"
 
 
+def test_source_build_runs_stage1_under_its_own_memory_budget(tmp_path, monkeypatch):
+    from scripts import run_pcc_stage1_build as stage1
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "pyproject.toml").write_text('[project]\nversion = "9.9.9"\n')
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(stage1, "_load_ab_tool", lambda: None)
+    monkeypatch.setattr(stage1, "source_manifest", lambda root, ab: {"files": {}})
+    monkeypatch.setattr(stage1, "_snapshot_sources", lambda root, manifest, frozen, ab: frozen.mkdir())
+    monkeypatch.setattr(stage1, "_host_memory_budget_bytes", lambda reserve: 12 * 1024**3)
+    monkeypatch.setattr(installer, "prepare_runtime_source", lambda frozen, work: work / "runtime")
+    calls = {}
+
+    def record(evidence, name, command, timeout, **options):
+        calls[name] = (command, timeout, options)
+
+    monkeypatch.setattr(installer, "run_logged", record)
+    installer.build_from_source(source)
+    command, timeout, options = calls["stage1"]
+    budget = int(command[command.index("--memory-budget-bytes") + 1])
+    assert budget == 12 * 1024**3
+    assert options["max_tree_rss_bytes"] == budget
+    assert int(command[command.index("--timeout") + 1]) < timeout
+    stage2, stage2_timeout, _ = calls["stage2"]
+    assert int(stage2[stage2.index("--stage2-timeout") + 1]) < stage2_timeout
+
+
 def test_copied_runtime_preserves_static_abi_exports(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
@@ -624,6 +652,68 @@ def test_qualified_promotion_and_verified_rollback_preserve_both_versions(tmp_pa
     installer.rollback(result["transaction"], bin_dir, old.parent)
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
     assert installer.verify_installation(new)
+
+
+def test_verified_baseline_activation_switches_default_and_rolls_back(tmp_path):
+    old = managed_candidate(tmp_path, "old")
+    new = managed_candidate(tmp_path, "new")
+    before = installer.installation_identity(old)
+    bin_dir = tmp_path / "bin"
+    installer.activate_initial(old, bin_dir)
+    result = installer.activate(new, bin_dir, old.parent)
+    assert result["operation"] == "activate"
+    assert (bin_dir / "pcc1").resolve() == new / "bin/pcc1"
+    state = bin_dir / ".pcc1-activation"
+    prepared = json.loads((state / (result["transaction"] + ".prepare.json")).read_text())
+    assert prepared["operation"] == "activate" and prepared["qualification"] is None
+    assert (state / (result["transaction"] + ".commit.json")).exists()
+    assert installer.installation_identity(old) == before
+    with pytest.raises(ValueError, match="already the stable"):
+        installer.activate(new, bin_dir, old.parent)
+    installer.rollback(result["transaction"], bin_dir, old.parent)
+    assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
+
+
+def test_verified_baseline_activation_creates_a_missing_default(tmp_path):
+    new = managed_candidate(tmp_path, "new")
+    bin_dir = tmp_path / "bin"
+    result = installer.activate(new, bin_dir, new.parent)
+    assert result["transaction"] is None
+    assert (bin_dir / "pcc1").resolve() == new / "bin/pcc1"
+
+
+def test_activation_refuses_a_changed_candidate(tmp_path):
+    old = managed_candidate(tmp_path, "old")
+    new = managed_candidate(tmp_path, "new")
+    bin_dir = tmp_path / "bin"
+    installer.activate_initial(old, bin_dir)
+    compiler = new / "libexec/pcc1"
+    compiler.chmod(0o755)
+    compiler.write_text("changed candidate")
+    with pytest.raises(ValueError, match="identity mismatch"):
+        installer.activate(new, bin_dir, old.parent)
+    assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
+
+
+@pytest.mark.parametrize("kind", ["regular", "dangling", "unmanaged"])
+def test_activation_never_replaces_an_unmanaged_command(tmp_path, kind):
+    new = managed_candidate(tmp_path, "new")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    entry = bin_dir / "pcc1"
+    if kind == "regular":
+        entry.write_text("user command")
+    elif kind == "dangling":
+        entry.symlink_to(tmp_path / "missing")
+    else:
+        external = tmp_path / "external/bin/pcc1"
+        external.parent.mkdir(parents=True)
+        external.write_text("external command")
+        entry.symlink_to(external)
+    previous = entry.readlink() if entry.is_symlink() else entry.read_bytes()
+    with pytest.raises(ValueError, match="managed"):
+        installer.activate(new, bin_dir, new.parent)
+    assert (entry.readlink() if entry.is_symlink() else entry.read_bytes()) == previous
 
 
 @pytest.mark.parametrize("kind", ["regular", "dangling", "unmanaged"])
