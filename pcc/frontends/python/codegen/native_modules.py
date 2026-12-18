@@ -2663,6 +2663,27 @@ class NativeModuleAliasMixin:
             return None
         return module_name, info
 
+    def _raw_pointer_module_function_export(self, attr: Attr) -> Optional[tuple[str, dict]]:
+        """Export of ``m.f`` when ``f``'s native signature carries a raw pointer.
+
+        A raw address is not an object, so neither the live binding's guarded
+        call nor the generic object call can pass or return one. As for
+        ``from m import f`` (_import_call_uses_raw_pointer_abi), the provider's
+        native symbol is the only callee and is called directly.
+        """
+        export = self._native_module_expr_export_info(attr.obj, attr.name, True)
+        if export is None:
+            return None
+        _module_name, info = export
+        if info.get("kind") != "function" or info.get("semantic_decorator"):
+            return None
+        if info.get("manual_pointer_abi"):
+            return export
+        fd = self._extern_info_to_funcdef(attr.name, info)
+        if fd is None or not self._provider_function_uses_raw_pointer_abi(None, fd):
+            return None
+        return export
+
     def _native_module_expr_export_info(
         self,
         module_expr: Expr,
@@ -3735,7 +3756,10 @@ class NativeModuleAliasMixin:
                     owned = self._emit_native_shutil_call(expr)
                 if owned is not None:
                     return owned
+        raw_export = None
         if live_import_expr_binding(self, attr.obj):
+            raw_export = self._raw_pointer_module_function_export(attr)
+        if raw_export is None and live_import_expr_binding(self, attr.obj):
             # Historical export metadata identifies a candidate, never the
             # callable. Evaluate normal attribute lookup and arguments first;
             # only an exact unbound native entry may bypass argument packing.
@@ -3811,7 +3835,9 @@ class NativeModuleAliasMixin:
             return self._dynamic_export_call_value(
                 expr, self._emit_slot_call_object(expr, "import.method." + attr.name),
             )
-        export = self._native_module_expr_export_info(attr.obj, attr.name)
+        export = raw_export
+        if export is None:
+            export = self._native_module_expr_export_info(attr.obj, attr.name)
         if export is None:
             module_name = None
             if isinstance(attr.obj, Name):

@@ -6485,12 +6485,75 @@ def _bind_external_module_exports(
             if is_str:
                 ctx.module_attr_types[local_name + "." + export_name] = TYPE_STR
             continue
+        if kind == "function":
+            ft = _external_function_type(
+                ctx, module_name, export_name, info, module_exports, memo,
+            )
+            if _external_function_has_raw_pointer_abi(info, ft):
+                ctx.module_attr_types[local_name + "." + export_name] = ft
+            continue
         if kind != "class":
             continue
         cls_ty = _class_type_from_export(ctx, module_name, info, module_exports, memo)
         # Re-exports can rename a class; the visible key and canonical
         # class_name serve different purposes and must both be preserved.
         ctx.class_types[local_name + "." + export_name] = cls_ty
+
+
+def _external_function_type(
+    ctx: _InferCtx,
+    module_name: str,
+    attr_name: str,
+    info: dict,
+    module_exports: dict,
+    memo: dict,
+) -> FuncType:
+    """The published signature of a provider function."""
+    owning_module = info.get("owning_module", module_name) or module_name
+    owner_exports = ctx.external_exports.get(owning_module, module_exports)
+    param_tys = tuple(
+        _resolve_export_type_refs(
+            ctx,
+            owning_module,
+            owner_exports,
+            memo,
+            _annotation_to_type(decode_type(t)),
+        )
+        for t in info["param_types"]
+    )
+    intrinsic_ret_ty = None
+    if module_name == "pcc.unsafe":
+        intrinsic_ret_ty = _unsafe_intrinsic_return_type(ctx, attr_name)
+    if intrinsic_ret_ty is not None:
+        # ``pcc.unsafe`` functions are CPython fail-loud stubs whose
+        # source annotations intentionally use ``Any``.  The compiler
+        # intrinsic table owns their real native projection; a
+        # closed-world export must not overwrite it with ``DynType``.
+        ret_ty = intrinsic_ret_ty
+    else:
+        ret_ty = _resolve_export_type_refs(
+            ctx,
+            owning_module,
+            owner_exports,
+            memo,
+            _annotation_to_type(decode_type(info["return_ty"])),
+        )
+    return _make_func_type(param_tys, ret_ty)
+
+
+def _external_function_has_raw_pointer_abi(info: dict, ft: FuncType) -> bool:
+    """Whether a provider function has no Python callable form.
+
+    Codegen calls such a function natively through ``m.f`` as through
+    ``from m import f`` (_raw_pointer_module_function_export), so both
+    spellings take its published signature.
+    """
+    if info.get("semantic_decorator"):
+        return False
+    if info.get("manual_pointer_abi"):
+        return True
+    return (isinstance(ft.ret, RawPointerType)
+            or any(isinstance(param, RawPointerType) for param in ft.params))
 
 
 def _import_names_not_shadowed(ctx: _InferCtx, stmt: ImportFrom) -> tuple:
@@ -6555,36 +6618,9 @@ def _bind_external_import_exports(
             )
             continue
         if info["kind"] == "function":
-            owning_module = info.get("owning_module", resolved_module) or resolved_module
-            owner_exports = ctx.external_exports.get(owning_module, module_exports)
-            param_tys = tuple(
-                _resolve_export_type_refs(
-                    ctx,
-                    owning_module,
-                    owner_exports,
-                    memo,
-                    _annotation_to_type(decode_type(t)),
-                )
-                for t in info["param_types"]
+            ft = _external_function_type(
+                ctx, resolved_module, attr_name, info, module_exports, memo,
             )
-            intrinsic_ret_ty = None
-            if resolved_module == "pcc.unsafe":
-                intrinsic_ret_ty = _unsafe_intrinsic_return_type(ctx, attr_name)
-            if intrinsic_ret_ty is not None:
-                # ``pcc.unsafe`` functions are CPython fail-loud stubs whose
-                # source annotations intentionally use ``Any``.  The compiler
-                # intrinsic table owns their real native projection; a
-                # closed-world export must not overwrite it with ``DynType``.
-                ret_ty = intrinsic_ret_ty
-            else:
-                ret_ty = _resolve_export_type_refs(
-                    ctx,
-                    owning_module,
-                    owner_exports,
-                    memo,
-                    _annotation_to_type(decode_type(info["return_ty"])),
-                )
-            ft = _make_func_type(param_tys, ret_ty)
             scope.update(local_name, ft)
             ctx.func_types[local_name] = ft
         elif info["kind"] == "class":

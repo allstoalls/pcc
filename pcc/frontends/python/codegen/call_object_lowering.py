@@ -2881,6 +2881,29 @@ class CallObjectLoweringMixin:
         self._emit_post_call_err_check(span)
         self._release_slot_call_roots((args, kwargs))
 
+    def _reject_raw_operand_for_import_binding(self, expr, name, fd) -> None:
+        """Name the parameter when a raw pointer meets an object parameter.
+
+        Only providers without a raw-pointer signature reach the guarded
+        call, and its operands may become the argument tuple of an ordinary
+        call. A raw address is not an object, so it cannot be one of them.
+        """
+        named = [(index, None, argument) for index, argument in enumerate(expr.args)]
+        named.extend((None, keyword, argument) for keyword, argument in expr.kwargs)
+        for index, keyword, argument in named:
+            if not self._expr_returns_unsafe_raw_pointer(argument):
+                continue
+            parameter = keyword
+            if parameter is None:
+                parameter = fd.args[index].name if index < len(fd.args) else "#" + str(index)
+            span = argument.span
+            raise L1CodegenError(
+                span.file + ":" + str(span.line) + ":" + str(span.col)
+                + ": raw pointer passed to object parameter '" + str(parameter)
+                + "' of '" + name + "' through its import binding; annotate the"
+                " parameter c_ptr so the provider is called natively"
+            )
+
     def _import_call_uses_raw_pointer_abi(self, name) -> bool:
         """Whether ``from m import f`` names a provider function whose native
         signature carries a raw pointer.
@@ -2894,7 +2917,14 @@ class CallObjectLoweringMixin:
         fn = self.functions.get(name)
         if fd is None or not isinstance(fn, ir.Function):
             return False
-        if fd.manual_pointer_abi or fn.name in self._manual_pointer_abi_functions:
+        return self._provider_function_uses_raw_pointer_abi(fn, fd)
+
+    def _provider_function_uses_raw_pointer_abi(self, fn, fd) -> bool:
+        """Whether a provider function's native signature carries a raw
+        pointer, however the caller reaches it (``from m import f`` or
+        ``m.f``)."""
+        if fd.manual_pointer_abi or (
+                fn is not None and fn.name in self._manual_pointer_abi_functions):
             return True
         if isinstance(fd.return_ty, RawPointerType):
             return True
@@ -2928,6 +2958,7 @@ class CallObjectLoweringMixin:
         """
         if adapter_name is None or not isinstance(fn, ir.Function) or fd is None:
             return None
+        self._reject_raw_operand_for_import_binding(expr, name, fd)
         if (self._has_unpacked_operands(expr.args, expr.kwargs)
                 or fd.is_async
                 or isinstance(fd.return_ty, RawPointerType)
