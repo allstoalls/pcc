@@ -1904,13 +1904,15 @@ class ForLoopLoweringMixin:
             )
         iter_slot = None
         owned_iter_name = None
+        generator_iter_slot = None
         if len(self._generator_ctx_stack) > 0:
             hidden = self._generator_for_iter_name(stmt)
             frame_entry = self._generator_ctx_stack[-1]["frame_slots"].get(hidden)
             if frame_entry is None:
                 raise L1CodegenError("generator for-loop missing iterator frame slot")
             iter_slot = frame_entry[1]
-            self.builder.store(iterator, iter_slot)
+            generator_iter_slot = iter_slot
+            self._bind_generator_for_iterator(iter_slot, iterator)
         else:
             # py_obj_iter returns an owned GC object.  A plain function used
             # to keep it only in an SSA value, so a tracing step during a
@@ -2059,6 +2061,8 @@ class ForLoopLoweringMixin:
                 owned_iter_name,
                 iter_slot,
             )
+        if generator_iter_slot is not None:
+            self._clear_generator_for_iterator(generator_iter_slot)
         err_target = getattr(self, "_try_err_block", None)
         if err_target is None:
             err_target = self._ensure_fn_err_exit()
@@ -2070,6 +2074,8 @@ class ForLoopLoweringMixin:
                 owned_iter_name,
                 iter_slot,
             )
+        if generator_iter_slot is not None:
+            self._clear_generator_for_iterator(generator_iter_slot)
 
     def _emit_for_str_chars(self, stmt: For, iter_val: ir.Value) -> None:
         """StrType for-loop over codepoints with a byte cursor.
@@ -2222,13 +2228,15 @@ class ForLoopLoweringMixin:
         # must keep the iterator GC-visible across resumes.
         iter_slot = None
         owned_iter_name = None
+        generator_iter_slot = None
         if len(self._generator_ctx_stack) > 0:
             hidden = self._generator_for_iter_name(stmt)
             frame_entry = self._generator_ctx_stack[-1]["frame_slots"].get(hidden)
             if frame_entry is None:
                 raise L1CodegenError("generator for-loop missing iterator frame slot")
             iter_slot = frame_entry[1]
-            self.builder.store(iterator, iter_slot)
+            generator_iter_slot = iter_slot
+            self._bind_generator_for_iterator(iter_slot, iterator)
         else:
             owned_iter_name = self._fresh("for.iter.owner")
             iterator_slot = _for_prepare_owned_object_target(
@@ -2386,6 +2394,33 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(after_bb)
         if owned_iter_name is not None:
             self._emit_release_owned_local_if_flagged(owned_iter_name, iter_slot)
+        if generator_iter_slot is not None:
+            self._clear_generator_for_iterator(generator_iter_slot)
+
+    def _bind_generator_for_iterator(self, iter_slot, iterator) -> None:
+        """Move a new owned iterator into a generator's hidden loop slot.
+
+        The slot is a rooted local saved with the frame. Each entry of the
+        loop statement creates a new iterator, and the slot can still hold
+        the previous one (a loop left by an exception the generator caught),
+        so the store releases the old owner instead of overwriting it.
+        """
+        self.builder.call(
+            self.runtime["pcc_gc_store_root_take"],
+            [iter_slot, iterator],
+        )
+
+    def _clear_generator_for_iterator(self, iter_slot) -> None:
+        """Release a generator loop's iterator when the loop exits.
+
+        CPython drops the iterator at exhaustion, ``break`` or an error from
+        ``next``; the suspended frame must not keep it (and its source)
+        alive until the generator finishes.
+        """
+        self.builder.call(
+            self.runtime["pcc_gc_store_root"],
+            [iter_slot, ir.Constant(_CSTR, None)],
+        )
 
     def _emit_async_for(self, stmt: For) -> None:
         if isinstance(stmt.target, TupleExpr):
@@ -2415,13 +2450,15 @@ class ForLoopLoweringMixin:
             (),
         )
         owner_name = None
+        generator_iter_slot = None
         if self._generator_ctx_stack:
             hidden = self._generator_for_iter_name(stmt)
             frame_entry = self._generator_ctx_stack[-1]["frame_slots"].get(hidden)
             if frame_entry is None:
                 raise L1CodegenError("generator async for-loop missing iterator frame slot")
             iterator_slot = frame_entry[1]
-            self.builder.store(iterator, iterator_slot)
+            generator_iter_slot = iterator_slot
+            self._bind_generator_for_iterator(iterator_slot, iterator)
         else:
             owner_name = self._fresh("async.for.iterator.owner")
             owner_slot = _for_prepare_owned_object_target(self, owner_name, DynType(name="dyn"))
@@ -2532,10 +2569,14 @@ class ForLoopLoweringMixin:
         self._try_err_block = outer_err
         if owner_name is not None:
             self._emit_release_owned_local_if_flagged(owner_name, iterator_slot)
+        if generator_iter_slot is not None:
+            self._clear_generator_for_iterator(generator_iter_slot)
         owner_cont = self.builder.block
         self.builder.position_at_end(owner_err)
         if owner_name is not None:
             self._emit_release_owned_local_if_flagged(owner_name, iterator_slot)
+        if generator_iter_slot is not None:
+            self._clear_generator_for_iterator(generator_iter_slot)
         self.builder.branch(outer_err if outer_err is not None else self._ensure_fn_err_exit())
         self.builder.position_at_end(owner_cont)
 
