@@ -993,18 +993,20 @@ The steps:
        carrier streamed a generator whose items an OS thread hands over
        through a `threading.Event`, while a second client asked for a
        health route. A handler that parks with `sleep_current` leaves the
-       carrier free, and the health answer takes 11 ms. Two faults remain:
+       carrier free, and the health answer takes 11 ms. One fault remains:
        - Calling a generator whose body parks gives `None`, so the
          streamed response sends nothing, not even its status line.
-       - `Event.wait()` through an attribute (`feed.ready.wait()`) or
-         through `self` in a method holds the carrier: the health answer
-         waits for the stream. Only a local or module-level Event parks,
-         and an OS thread's `set` wakes it.
-     - pcc commit e380ad47 records both as strict
-       expected failures beside the working local Event. U2 waits for pcc
-       to park inside a generator's resumption, including through `next()`
-       on a dynamic iterator, which is how pcc-gateway reads a streamed
-       body. The handler's own waits can use a local Event meanwhile.
+     - pcc commit e380ad47 recorded it as a strict expected failure, with
+       a second fault: `Event.wait()` through an attribute
+       (`feed.ready.wait()`) or through `self` in a method held the
+       carrier. That one is fixed: a call of `threading.Event()` now has
+       the type its annotation names, so a field assigned one parks on
+       `wait()`. In the same experiment the health answer during a
+       handler's attribute Event wait took 11 ms instead of 940 ms.
+     - U2 waits for pcc to park inside a generator's resumption, including
+       through `next()` on a dynamic iterator, which is how pcc-gateway
+       reads a streamed body. A park and a yielded value are both `None`
+       today, so the consumer needs a distinct park signal first.
    - **U3, the Harness route.** Owner: harness, in the handwritten
      `model_runtime`. The route is in harness commit 6dbb847 and its
      transport in dc55c36. Both use the gateway client below.

@@ -5391,6 +5391,17 @@ def _init_field_rhs_type(ctx: _InferCtx, scope: _Scope, value: Expr) -> Optional
             )
         ):
             return ctx.resolve_type_refs(_infer_expr(ctx, scope, value).ty)
+    if (
+        isinstance(value, Call)
+        and isinstance(value.func, Attr)
+        and isinstance(value.func.obj, Name)
+        and value.func.name in _NATIVE_THREADING_WAIT_CLASSES
+    ):
+        # ``self.ready = threading.Event()``: a native wait object, typed as
+        # its annotation would be. Other module classes keep dynamic fields.
+        ty = ctx.class_types.get((_name_ident(value.func.obj) or "") + "." + value.func.name)
+        if isinstance(ty, ClassType) and ty.module == "threading":
+            return ty
     return None
 
 
@@ -6375,6 +6386,31 @@ def _resolve_export_type_refs(
     return ty
 
 
+# The native threading classes whose waits can park a virtual thread. Their
+# constructors build native objects (native_threading lowers the calls), and
+# the annotation ``threading.Event`` already names this nominal type. A call
+# gets the same type, so a local or field assigned one is known to hold one:
+# its ``wait`` or ``acquire`` then takes the parking path in a resumable
+# function, as effect analysis expects, instead of holding the carrier.
+_NATIVE_THREADING_WAIT_CLASSES = ("Event", "Condition", "Semaphore", "BoundedSemaphore")
+
+
+def _native_threading_class_type(name: str) -> ClassType:
+    return ClassType(name, "threading", (), ())
+
+
+def _module_imports_native_threading(module: Module) -> bool:
+    for stmt in module.body:
+        if isinstance(stmt, Import):
+            for module_name, _alias in stmt.names:
+                if module_name == "threading":
+                    return True
+        elif isinstance(stmt, ImportFrom) and _import_from_level_or_zero(stmt) == 0:
+            if _import_from_module_or_empty(stmt) == "threading":
+                return True
+    return False
+
+
 def _bind_external_module_exports(
     ctx: _InferCtx,
     module_name: str,
@@ -6383,6 +6419,9 @@ def _bind_external_module_exports(
     """Bind qualified class spellings without introducing bare leaf names."""
     module_exports = ctx.external_exports.get(module_name)
     if module_exports is None:
+        if module_name == "threading":
+            for name in _NATIVE_THREADING_WAIT_CLASSES:
+                ctx.class_types[local_name + "." + name] = _native_threading_class_type(name)
         return
     memo: dict[tuple[str, str], ClassType] = {}
     for export_name, info in module_exports.items():
@@ -6450,6 +6489,16 @@ def _bind_external_import_exports(
     for attr_name, as_name in names:
         local_name = as_name or attr_name
         info = module_exports.get(attr_name)
+        if (
+            info is None
+            and resolved_module == "threading"
+            and "threading" not in ctx.external_exports
+            and attr_name in _NATIVE_THREADING_WAIT_CLASSES
+        ):
+            cls_ty = _native_threading_class_type(attr_name)
+            ctx.class_types[local_name] = cls_ty
+            scope.update(local_name, cls_ty)
+            continue
         if info is None:
             # ``from package import child as alias`` also works when only
             # the child module, rather than its package, is in the closure.
@@ -9390,6 +9439,17 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
                 )
                 _bind_ir_compat_module_alias(ctx, ctx.globals, resolved, stmt.names)
                 _bind_external_import_exports(ctx, ctx.globals, resolved, stmt.names)
+    elif _module_imports_native_threading(module):
+        # The native threading classes need no closure; their spellings are
+        # bound before class fields are typed.
+        for stmt in module.body:
+            if isinstance(stmt, Import):
+                for module_name, alias in stmt.names:
+                    if module_name == "threading":
+                        _bind_external_module_exports(ctx, module_name, alias or module_name)
+            elif isinstance(stmt, ImportFrom) and _import_from_level_or_zero(stmt) == 0:
+                if _import_from_module_or_empty(stmt) == "threading":
+                    _bind_external_import_exports(ctx, ctx.globals, "threading", stmt.names)
 
     for stmt in module.body:
         if isinstance(stmt, ClassDef):

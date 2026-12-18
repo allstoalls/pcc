@@ -12,10 +12,18 @@ that holds the carrier sees no tick at all.
 
 - A local ``threading.Event`` set by an OS thread parks and is woken.
 - An Event read through an attribute (``feed.ready.wait()``), or through
-  ``self`` in a method, holds the carrier: it is lowered to the blocking wait,
-  although the method is analysed as one that may park.
-- A generator whose body parks cannot be iterated: calling it gives ``None``
-  (``TypeError: 'NoneType' object is not iterable``).
+  ``self`` in a method, parks too, also when the class was imported with
+  ``from threading import Event``. A call of ``threading.Event()`` has the
+  type its annotation names, so a field assigned one is known to hold one.
+  Before, the field was dynamic and the wait held the carrier, although
+  effect analysis treated the method as one that may park. A quick check
+  reads the generated code for the same program: every Event wait in it is
+  the parking one.
+- A generator whose body parks cannot be iterated yet: calling it gives
+  ``None`` (``TypeError: 'NoneType' object is not iterable``). A call of a
+  may-park function is driven to its end as a parking child, and a source
+  generator is driven the same way. Its parks also yield ``None``, as its
+  values do, so a consumer could not tell them apart.
 
 CPython has no virtual threads, so the expected output is the program's own.
 """
@@ -23,19 +31,18 @@ CPython has no virtual threads, so the expected output is the program's own.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
 from tests.python.pcc1_gate import repo_root
 
-pytestmark = pytest.mark.integration
-
 PROGRAM = '''\
 import threading
 import time
+from threading import Event as Signal
 
 import pcc.virtual_thread as vt
 
@@ -48,6 +55,14 @@ class Feed:
         self.ready.wait()
 
 
+class Gate:
+    def __init__(self) -> None:
+        self.open = Signal()
+
+    def wait_open(self) -> None:
+        self.open.wait()
+
+
 def set_later(event) -> None:
     time.sleep(0.3)
     event.set()
@@ -56,6 +71,11 @@ def set_later(event) -> None:
 def set_feed_later(feed: Feed) -> None:
     time.sleep(0.3)
     feed.ready.set()
+
+
+def set_gate_later(gate: Gate) -> None:
+    time.sleep(0.3)
+    gate.open.set()
 
 
 ticks = [0]
@@ -97,6 +117,15 @@ def method_event():
     return ticks[0] > before
 
 
+def imported_event():
+    gate = Gate()
+    worker = threading.Thread(target=set_gate_later, args=(gate,))
+    worker.start()
+    before = ticks[0]
+    gate.wait_open()
+    return ticks[0] > before
+
+
 def parking_values():
     i = 0
     while i < 3:
@@ -123,7 +152,8 @@ def report(name, worker) -> None:
 
 # ``run`` returns when only timers remain, so each case drives it until its
 # worker has an outcome.
-for _name in ("local_event", "attribute_event", "method_event", "parking_generator"):
+for _name in ("local_event", "attribute_event", "method_event", "imported_event",
+              "parking_generator"):
     PROGRAM += f'''
 started = time.time()
 worker = vt.spawn({_name})
@@ -132,6 +162,30 @@ while vt.outcome(worker) == 0 and time.time() - started < 10.0:
     vt.run(1, 1000000)
 report("{_name}", worker)
 '''
+
+
+# The resumable bodies that wait on an Event. Each must call only the parking
+# wait; the blocking one would hold the carrier.
+WAITING_BODIES = (
+    "local_event", "attribute_event", "Feed_wait_ready", "Gate_wait_open",
+)
+
+
+def test_every_event_wait_in_a_resumable_function_parks(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "park.py"
+    source.write_text(PROGRAM, encoding="utf-8")
+    llvm = tmp_path / "park.ll"
+    compile_python(str(source), str(llvm), emit_llvm_only=True)
+    text = llvm.read_text(encoding="utf-8")
+    waits = {}
+    for match in re.finditer(r"^define [^\n]*@user_park_(\w+?)__gen_resume\(.*?^}", text, re.M | re.S):
+        calls = set(re.findall(r"@(py_threading_event_wait\w*)\(", match.group(0)))
+        if calls:
+            waits[match.group(1)] = calls
+    assert waits == {name: {"py_threading_event_wait_vthread"} for name in WAITING_BODIES}
+    assert "@py_threading_event_wait(" not in text.split("\ndefine ", 1)[1]
 
 
 @pytest.fixture(scope="module")
@@ -156,20 +210,27 @@ def outcomes(tmp_path_factory) -> dict:
     return lines
 
 
+@pytest.mark.integration
 def test_a_local_event_set_by_an_os_thread_parks_its_waiter(outcomes):
     assert outcomes["local_event"] == "returned True"
 
 
-@pytest.mark.xfail(strict=True, reason="an Event read through an attribute is waited on with the carrier held")
+@pytest.mark.integration
 def test_an_event_read_through_an_attribute_parks_its_waiter(outcomes):
     assert outcomes["attribute_event"] == "returned True"
 
 
-@pytest.mark.xfail(strict=True, reason="self.<event>.wait() in a method is lowered to the blocking wait")
+@pytest.mark.integration
 def test_an_event_field_waited_on_in_a_method_parks_its_waiter(outcomes):
     assert outcomes["method_event"] == "returned True"
 
 
+@pytest.mark.integration
+def test_an_event_imported_by_name_parks_its_waiter(outcomes):
+    assert outcomes["imported_event"] == "returned True"
+
+
+@pytest.mark.integration
 @pytest.mark.xfail(strict=True, reason="calling a generator whose body parks gives None")
 def test_a_generator_whose_body_parks_yields_its_items(outcomes):
     assert outcomes["parking_generator"] == "returned 6"
