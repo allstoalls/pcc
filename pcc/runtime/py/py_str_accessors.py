@@ -2902,44 +2902,6 @@ def py_str_ljust(s, width: int, fillobj):
     return out
 
 
-def _re_escape_is_special(c: int) -> int:
-    # CPython 3.7+ re.escape set: ()[]{}?*+-|^$\.&~# plus whitespace.
-    if c == 40 or c == 41 or c == 91 or c == 93 or c == 123 or c == 125:
-        return 1
-    if c == 63 or c == 42 or c == 43 or c == 45 or c == 124 or c == 94:
-        return 1
-    if c == 36 or c == 92 or c == 46 or c == 38 or c == 126 or c == 35:
-        return 1
-    if c == 32 or c == 9 or c == 10 or c == 13 or c == 11 or c == 12:
-        return 1
-    return 0
-
-
-@c_abi_export("py_re_escape")
-def py_re_escape(s):
-    if ptr_is_null(s) != 0:
-        return null()
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    buf = py_mem_alloc(byte_len * 2 + 1)
-    if ptr_is_null(buf) != 0:
-        return null()
-    pos: int = 0
-    i: int = 0
-    while i < byte_len:
-        c: int = load_i8(data, i) & 0xFF
-        if _re_escape_is_special(c) != 0:
-            store_i8(buf, pos, 92)  # backslash
-            pos = pos + 1
-        store_i8(buf, pos, c)
-        pos = pos + 1
-        i = i + 1
-    store_i8(buf, pos, 0)
-    out = py_str_new(buf, pos)
-    py_mem_free(buf)
-    return out
-
-
 def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
     # Words separated by whitespace runs, split from the right. The leftmost
     # remainder keeps its leading whitespace, as in CPython.

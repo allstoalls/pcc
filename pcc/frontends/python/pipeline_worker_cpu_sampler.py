@@ -44,7 +44,6 @@ def prepare_request(manifest_path, manifest, *, native, ordinary, timing, handof
             or target not in ('x86_64-unknown-linux-gnu', 'amd64-linux-gnu')
             or manifest.get('job_kind') != 'codegen'
             or manifest.get('checkpoint_root')
-            or manifest.get('closed_young_proof') is not None
             or manifest.get('ir_scaffold_mode') != 'on'):
         return None
     indices = manifest['assigned_indices']

@@ -3,6 +3,7 @@
 open(file, mode, buffering, encoding, errors, newline, closefd, opener) by
 position or keyword, through ``builtins.open`` or a name bound to it: line
 buffering, unbuffered binary files, descriptors with and without closefd,
+openers, which get the path and the os.open flags and return the descriptor,
 CPython's errors for wrong arguments, ``name``, ``mode``, ``encoding`` and
 ``errors`` of files and of sys.stdin/stdout/stderr, and utf-8-sig files that
 write and skip the signature. Each program prints the same in CPython and
@@ -139,6 +140,54 @@ with open(P()) as f: print(f.name == p, type(f.name).__name__)
 for a in ("nope",):
     try: getattr(f, a); print("has", a)
     except AttributeError as e: print(a)
+''',
+    'openers': r'''
+import os
+seen = []
+def opener(path, flags):
+    seen.append((type(path).__name__, path, flags))
+    return os.open(path, flags, 0o666)
+with open("op.txt", "w", opener=opener) as f:
+    f.write("abc\n"); print(f.name, f.mode, f.closed)
+print(f.closed)
+for m in ("r", "a", "r+", "w+", "a+", "rb", "ab", "r+b"):
+    with open("op.txt", m, opener=opener) as f: print(m, f.name, f.mode)
+    if m == "w+": open("op.txt", "w").write("abc\n")
+with open("op.txt", opener=opener) as f: print(repr(f.read()))
+with open("opx.txt", "x", opener=opener) as f: print(f.name, f.mode)
+class P:
+    def __fspath__(self): return "op.txt"
+with open(P(), opener=opener) as f: print(f.name, f.read())
+with open(b"op.txt", "rb", opener=opener) as f: print(f.name, f.read())
+with open("op.txt", "rb", buffering=0, opener=opener) as f: print(f.name, f.mode, f.read())
+print(seen)
+for bad in (lambda p, f: -1, lambda p, f: -17, lambda p, f: "3", lambda p, f: 2 ** 40):
+    try: open("op.txt", opener=bad); print("opened")
+    except (ValueError, TypeError, OverflowError) as e: print(type(e).__name__, e)
+calls = []
+def recording(p, f):
+    calls.append(p)
+    return os.open(p, f)
+for m in ("q", "rr", "rw", "rbt", "", "b", "+", "r++", "bb", "U", "wx", "b+"):
+    try: open("op.txt", m, opener=recording)
+    except ValueError as e: print(repr(m), e)
+try: open("op.txt", "b", encoding="utf-8", opener=recording)
+except ValueError as e: print(e)
+try: open("op.txt", "rb", -1, "utf-8", opener=recording)
+except ValueError as e: print(e)
+try: open("op.txt", "r", 0, opener=recording)
+except ValueError as e: print(e)
+try: open("op.txt", closefd=False, opener=recording)
+except ValueError as e: print(e)
+print(calls)
+fd = os.open("op.txt", os.O_RDONLY)
+with open(fd, opener=lambda p, f: 1 / 0) as f: print(f.name == fd, f.read())
+fd = os.open("op.txt", os.O_RDONLY)
+with os.fdopen(fd, opener=lambda p, f: 1 / 0) as f: print(f.name == fd, f.read())
+def failing(p, f): raise OSError(5, "no")
+try: open("op.txt", opener=failing)
+except OSError as e: print(e.errno, e.strerror)
+os.remove("op.txt"); os.remove("opx.txt")
 ''',
 }
 

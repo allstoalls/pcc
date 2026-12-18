@@ -144,7 +144,6 @@ def gate_specs(repo_root: Path) -> tuple[GateSpec, ...]:
                 "pytest",
                 "-q",
                 "-n0",
-                "tests/test_goal_state.py",
                 "tests/test_head_truth_manifest.py",
                 "tests/test_head_truth_workflows.py",
                 "tests/test_numpy_head_gate.py",

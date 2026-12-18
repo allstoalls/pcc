@@ -30,7 +30,7 @@ class Arena:
         for owner, record in self.records.items():
             self.write(record, 8, owner)
         self.globals['pcc_thread_records_head_py'] = self.records[1]
-        self.globals.update(pcc_gc_config_initialized=1, pcc_gc_backend_selected=4,
+        self.globals.update(pcc_gc_config_initialized=1, pcc_gc_backend_selected=0,
                             pcc_gc_backend0_frame_roots_enabled=0)
         self.ns = dict(i64=int, c_ptr=int, null=lambda: 0,
             ptr_is_null=lambda value: int(value == 0), ptr_eq=lambda a,b: int(a == b),
@@ -123,114 +123,35 @@ class Arena:
         return result
 
 
-def test_local_duplicates_and_non_lifo_removal_preserve_kinds():
-    memory=Arena(); left=memory.slots(11,12); right=memory.slots(13)
-    memory.enter(left,1); memory.enter(right,-1); memory.enter(left,2)
-    memory.enter(left,-1,2)
-    assert [row[2:] for row in memory.active()]==[(-1,2),(2,0),(-1,0),(1,0)]
-    memory.call('pcc_gc_frame_leave_local',left)
-    assert [row[2:] for row in memory.active()]==[(-1,2),(-1,0),(1,0)]
-    memory.call('pcc_gc_frame_leave_local',right)
-    memory.call('pcc_gc_frame_leave_lifo_local',left)
-    assert memory.active()[0][2:]==(1,0)
-    memory.call('pcc_gc_frame_leave_local',left)
-    assert memory.active()==[]
-
-
-def test_chunks_reuse_and_checked_duplicate_failure_are_local():
-    memory=Arena(); cells=[memory.slots(index) for index in range(257)]
-    for cell in cells:memory.enter(cell)
-    assert memory.allocations==3  # arena plus two256-entry chunks
-    memory.depth=1
-    assert memory.call('pcc_gc_note_frame_enter_local_checked',memory.map(1),cells[0])==0
-    assert len(memory.active())==257
-    memory.depth=0
-    for cell in cells:memory.call('pcc_gc_frame_leave_local',cell)
-    allocations=memory.allocations
-    for cell in cells:memory.enter(cell)
-    assert memory.allocations==allocations
-
-
-@pytest.mark.parametrize('failure',(1,2))
-def test_first_arena_allocation_failure_publishes_nothing(failure):
-    memory=Arena();memory.depth=1;memory.fail_at=failure
-    assert memory.call('pcc_gc_note_frame_enter_local_checked',memory.map(1),memory.slots(11))==0
-    assert memory.arena()==0 and memory.depth==1
-    assert len(memory.freed)==(1 if failure==2 else 0)
-
-
-def test_gc0_disabled_entry_stays_allocation_and_guard_free():
-    memory=Arena();memory.globals['pcc_gc_backend_selected']=0
-    slots=memory.slots(11)
-    for kind in (0,2):
+def test_local_entry_publishes_nothing_under_the_single_collector():
+    # The collector tracks no frame roots once configured: entry and leave
+    # allocate no arena, publish no slot and leave the no-park depth as it was.
+    memory=Arena();slots=memory.slots(11)
+    for kind in (0,2,-1):
         memory.enter(slots,1,kind)
         memory.call('pcc_gc_frame_leave_local_mode',slots,kind)
+    memory.call('pcc_gc_frame_enter_local',memory.map(1),slots)
+    memory.call('pcc_gc_frame_leave_local',slots)
     assert memory.arena()==memory.allocations==memory.depth==0
+    assert memory.visit(lambda frame,context:pytest.fail('no frame is published'))==0
 
 
-def test_stopped_visitor_rewrites_other_parked_owner_exact_cells():
-    memory=Arena();first=memory.slots(11);memory.enter(first)
-    memory.thread=2;second=memory.slots(12,13);memory.enter(second,-2)
-    memory.write(memory.records[2],16,2);memory.thread=1
-    seen=[]
-    def rewrite(frame, context):
-        ranges=memory.read(frame,8);slots=memory.read(ranges);count=abs(memory.read(ranges,8))
-        for index in range(count):
-            seen.append(slots+8*index);memory.write(slots,index*8,memory.read(slots,index*8)+100)
-    assert memory.visit(rewrite)==2
-    assert set(seen)=={first,second,second+8}
-    assert [memory.read(slot) for slot in (first,second,second+8)]==[111,112,113]
-
-
-def test_visitor_defers_reuse_of_non_lifo_retired_next_entry():
-    memory=Arena();old=memory.slots(11);top=memory.slots(12);fresh=memory.slots(13)
-    memory.enter(old); old_entry=memory.active()[0][0];memory.enter(top)
-    seen=[]
-    def mutate(frame, context):
-        seen.append(memory.read(frame,40))
-        if memory.read(frame,40)==top:
-            memory.call('pcc_gc_frame_leave_local',old)
-            memory.enter(fresh)
-            assert memory.active()[0][0]!=old_entry
-            memory.call('pcc_gc_frame_leave_local',fresh)
-    memory.visit(mutate)
-    assert seen==[top]
-    assert memory.read(memory.arena(),32)==0 and memory.read(memory.arena(),40)==0
-
-
-def test_gc3_same_cell_owned_role_precedes_borrowed_healing():
+def test_checked_local_entry_keeps_its_return_contract_without_publishing():
     memory=Arena()
-    source=memory.slots(2,0,0); target=memory.slots(1,0,0)
-    memory.write(source,12,128); memory.write(target,12,256)
-    cell=memory.slots(source)
-    memory.enter(cell,1);memory.enter(cell,-1)
-    memory.ns.update({
-        'pcc_gc_generational_pointer_can_have_header':lambda value:int(value in (source,target)),
-        'pcc_gc_object_is_known_no_lock':lambda value:int(value in (source,target)),
-        'pcc_gc_forwarding_find':lambda value:0,
-        'pcc_gc_generational_oldify_copy':lambda value:target if value==source else 0,
-        'pcc_gc_trace_referents_for_promotion':lambda value:None,
-        'py_incref':lambda value:memory.write(value,0,memory.read(value)+1),
-        'py_decref':lambda value:memory.write(value,0,memory.read(value)-1),
-    })
-    memory.load('freestanding_gc_generational_promotion.py',{'pcc_gc_generational_promote_owned_slot_mode','pcc_gc_generational_promote_borrowed_slot_mode','pcc_gc_promote_cached_frame_slot'})
-    memory.load('freestanding_gc_mapped_roots.py',{'pcc_gc_visit_mapped_root_slot','pcc_gc_visit_mapped_root_slots','pcc_gc_visit_one_native_root_frame'})
-    # Constants for the same40-byte descriptor and24-byte visit context.
-    memory.ns.update(_NATIVE_FRAME_RANGES=8,_NATIVE_FRAME_USED=16,_NATIVE_RANGE_BYTES=16,
-                     _NATIVE_VISIT_MODE=0,_NATIVE_VISIT_RESOLVE=8,_NATIVE_VISIT_RESULT=16)
-    context=memory.slots(2,0,0)
-    memory.visit(lambda frame,_context:memory.call('pcc_gc_visit_one_native_root_frame',frame,context))
-    assert memory.read(cell)==target and memory.read(source)==1 and memory.read(target)==2
+    # Outside a no-park scope the caller broke the activation contract.
+    assert memory.call('pcc_gc_note_frame_enter_local_checked',memory.map(1),memory.slots(11))==-1
+    memory.depth=1
+    assert memory.call('pcc_gc_note_frame_enter_local_checked',0,memory.slots(11))==0
+    assert memory.call('pcc_gc_note_frame_enter_local_checked',memory.map(0),memory.slots(11))==0
+    assert memory.call('pcc_gc_note_frame_enter_local_checked',memory.map(1),memory.slots(11))==1
+    assert memory.arena()==memory.allocations==0 and memory.depth==1
 
 
-def test_thread_exit_rejects_live_private_roots_and_frees_empty_arena():
-    memory=Arena();cell=memory.slots(11);memory.enter(cell)
-    with pytest.raises(RuntimeError,match='abort'):memory.call('_thread_record_unlink')
-    assert memory.arena()!=0
-    memory.call('pcc_gc_frame_leave_local',cell)
-    arena=memory.arena();chunk=memory.read(arena)
+def test_thread_exit_without_an_arena_frees_only_its_record():
+    memory=Arena();memory.enter(memory.slots(11))
     memory.call('_thread_record_unlink')
-    assert {arena,chunk,memory.records[1]}<=set(memory.freed)
+    # free(NULL) for the absent arena is a no-op.
+    assert memory.arena()==0 and [block for block in memory.freed if block]==[memory.records[1]]
 
 
 def test_unchecked_legacy_bodies_keep_their_global_index_contract():

@@ -854,11 +854,6 @@ class ImportLoweringMixin:
         local_name: str,
         extension_path: str,
     ) -> None:
-        if self._closed_young_imports_proved:
-            # Source and extension providers can change between filesystem
-            # proof and lowering. Never publish an enabled main alongside a
-            # foreign provider selected inside any certified sibling.
-            raise RuntimeError("closed young source proof selected a native extension")
         mod_ptr = self._ptr_to_cstr(
             self._cstr_global(module_name, f".pcc.ext.mod.{module_name}")
         )
@@ -981,11 +976,6 @@ class ImportLoweringMixin:
         names: list[tuple[str, Optional[str]]],
         span=None,
     ) -> None:
-        if self._closed_young_imports_proved:
-            # Source and extension providers can change between filesystem
-            # proof and lowering. Never publish an enabled main alongside a
-            # foreign provider selected inside any certified sibling.
-            raise RuntimeError("closed young source proof selected a native extension")
         mod_ptr = self._ptr_to_cstr(
             self._cstr_global(module_name, f".pcc.ext.from.mod.{module_name}")
         )
@@ -1089,8 +1079,10 @@ class ImportLoweringMixin:
             if m == "typing":
                 self._register_native_builtin_module_alias(a or m, "typing")
                 continue
+            # ``import __future__`` binds the real module; only its
+            # from-imports are directives.
             if (
-                m.split(".")[0] in ("__future__", "typing", "click")
+                m.split(".")[0] in ("typing", "click")
                 or m == "pcc.extern"
             ):
                 continue

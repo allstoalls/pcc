@@ -10,6 +10,8 @@ import time
 from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
+from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_scalar_globals as _publish_assigned_scalar_globals
+from pcc.frontends.python.pipeline_closed_world import _read_scalar_global_writes_wire
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
 from pcc.frontends.python.pipeline_frontend_workers import (
@@ -569,6 +571,8 @@ def build_shared_exports(
     results_started = _phase_begin(profile)
     native_exports = {}
     reexport_edges = []
+    scalar_global_writes = []
+    assignable_scalar_globals = {}
     worker_module_dependencies = {}
     function_object_uses = []
     export_worker_sum_ms = 0
@@ -597,6 +601,10 @@ def build_shared_exports(
                 include_module_dependencies=True,
             )
             reexport_edges.extend(shard_edges)
+            shard_writes, shard_assignable = _read_scalar_global_writes_wire(parts[2])
+            scalar_global_writes.extend(shard_writes)
+            for assignable_module, assignable_names in shard_assignable.items():
+                assignable_scalar_globals[assignable_module] = assignable_names
             for dependency_row in shard_dependencies:
                 if (
                     not isinstance(dependency_row, tuple)
@@ -626,6 +634,11 @@ def build_shared_exports(
 
     _phase_end(profile, "multi_frontend_export_results_read", results_started)
     merge_started = _phase_begin(profile)
+    # A shard saw only its own modules' writes; join them with every
+    # provider before re-exporters copy its entries.
+    _publish_assigned_scalar_globals(
+        native_exports, scalar_global_writes, assignable_scalar_globals,
+    )
     merge_reexport_edges(module_names, native_exports, reexport_edges)
     flatten_class_export_fields(native_exports)
     repair_default_global_owners(native_exports)
@@ -949,7 +962,6 @@ def compile_parallel(
     profile: Optional[dict] = None,
     artifact_dir: str = "",
     coordinator_timing=None,
-    closed_young_proof=None,
     can_spawn_worker,
     worker_command_prefix,
     compile_uncached,
@@ -966,18 +978,6 @@ def compile_parallel(
     profile_counter,
 ):
     """Run parallel frontend codegen with a pre-pass content cache."""
-    if closed_young_proof is not None:
-        # A proof is not a cache hint. Until both batch and per-module action
-        # caches bind its full source/terminal-link identity, keep these arms
-        # entirely separate from proofless cached IR and checkpoint artifacts.
-        profile_counter(profile, "gc3_closed_young_cache_bypasses", 1)
-        return compile_uncached(
-            src_paths, module_names, jobs=jobs, entry_module=entry_module,
-            sibling_inits=sibling_inits, ir_scaffold_mode=ir_scaffold_mode,
-            verbose=verbose, profile=profile, action_cache_plan=None,
-            artifact_dir=artifact_dir, coordinator_timing=coordinator_timing,
-            closed_young_proof=closed_young_proof,
-        )
     direct_assembly = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
     ).strip().lower() in ("1", "true", "yes", "on")
@@ -1114,7 +1114,6 @@ def compile_parallel_uncached(
     action_cache_plan=None,
     artifact_dir: str = "",
     coordinator_timing=None,
-    closed_young_proof=None,
     can_spawn_worker,
     worker_command_prefix,
     chunk_count_for_workers,
@@ -1138,16 +1137,6 @@ def compile_parallel_uncached(
     auto_source_lanes: bool = True,
     run_worker_manifest_in_process=None,
 ):
-    if closed_young_proof is not None:
-        if action_cache_plan is not None:
-            raise pipeline_error("closed young source proof cannot reuse action cache")
-        for override in (
-            "PCC_STAGE1_CHECKPOINT_DIR", "PCC_STAGE2_CHECKPOINT_DIR", "PCC_DEFER_FRONTEND_CODEGEN_PLAN",
-            "PCC_DEFER_SELF_LINK_PLAN", "PCC_INDEXED_HANDOFF_REQUEST",
-            "PCC_HOST_INDEXED_PROCESS_SPLIT",
-        ):
-            if str(os.environ.get(override, "") or "").strip():
-                raise pipeline_error("closed young proof cannot cross " + override)
     checkpoint_root = str(
         os.environ.get("PCC_STAGE1_CHECKPOINT_DIR", "") or ""
     )
@@ -1623,7 +1612,6 @@ def compile_parallel_uncached(
                     checkpoint_skip_masks[worker_index]
                     if checkpoint_root else ()
                 ),
-                closed_young_proof=closed_young_proof,
             )
             if input_receipt_invocation is not None:
                 from pcc.backend.indexed_input_receipts import attach_manifest

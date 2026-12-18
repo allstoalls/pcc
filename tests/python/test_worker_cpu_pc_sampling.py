@@ -53,7 +53,7 @@ def test_default_off_never_requests_or_reads_manifest(tmp_path, monkeypatch):
     assert list(out.iterdir())==[]
 
 
-@pytest.mark.parametrize('bad',['native','ordinary','timing','handoff','target','module','index','manifest','digest','version','multiple','closed','checkpoint','scaffold'])
+@pytest.mark.parametrize('bad',['native','ordinary','timing','handoff','target','module','index','manifest','digest','version','multiple','checkpoint','scaffold'])
 def test_request_fail_closed(tmp_path,monkeypatch,bad):
     path,manifest,out=fixture(tmp_path,monkeypatch); change={}
     if bad in ('native','ordinary','timing'): change[bad]=False
@@ -65,7 +65,6 @@ def test_request_fail_closed(tmp_path,monkeypatch,bad):
     elif bad=='digest':monkeypatch.setenv('PCC_PROFILE_WORKER_CPU_PC_IMAGE_SHA256','z'*64)
     elif bad=='version':path.write_text('pcc.frontends.python.codegen_worker.v5\n')
     elif bad=='multiple':manifest['assigned_indices']=[0,1]
-    elif bad=='closed':manifest['closed_young_proof']={}
     elif bad=='checkpoint':manifest['checkpoint_root']='other'
     elif bad=='scaffold':manifest['ir_scaffold_mode']='off'
     assert request(owner(),path,manifest,**change) is None

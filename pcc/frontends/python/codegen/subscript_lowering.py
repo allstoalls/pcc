@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListExpr, ListType, MemoryViewType, Name, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
+from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListExpr, ListType, MemoryViewType, Name, NoneType, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
@@ -424,7 +424,9 @@ class SubscriptLoweringMixin:
                     store = "py_list_set_slice"
                 elif isinstance(obj_ty, ByteArrayType):
                     store = "py_bytearray_set_slice"
-                elif isinstance(obj_ty, (ClassType, DynType)):
+                elif isinstance(obj_ty, (ClassType, DynType, NoneType)):
+                    # A NoneType operand is a field that starts as None;
+                    # what it holds now answers at run time.
                     store = "py_obj_set_slice"
                 else:
                     raise NotImplementedError(
@@ -749,9 +751,11 @@ class SubscriptLoweringMixin:
             helper = "py_str_slice"
         elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
             helper = "py_bytes_slice"
-        elif isinstance(obj_ty, (DynType, ClassType)):
+        elif isinstance(obj_ty, (DynType, ClassType, NoneType)):
             # py_obj_slice dispatches __getitem__(slice(...)) for user
-            # instances (ClassType / dyn instance).
+            # instances (ClassType / dyn instance). A NoneType operand is a
+            # field that starts as None and may since hold a list; a real
+            # None raises TypeError there, as in CPython.
             helper = "py_obj_slice"
         else:
             raise NotImplementedError(

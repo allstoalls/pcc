@@ -29,7 +29,7 @@ from pcc.frontends.python.pipeline_freestanding import (
     source_declares_runtime_port_module,
 )
 from pcc.frontends.python.pipeline_ast_wire import _PY_AST_BASE_NAME_OVERRIDES, _PY_AST_FIELD_NAME_OVERRIDES, _py_ast_field_type_override
-from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners
+from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_assignable_scalar_globals, _closed_world_publish_assigned_scalar_globals, _closed_world_raw_module_attribute_writes, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
 from pcc.frontends.python.pipeline_exports import (
     export_dataclass_factory_default,
@@ -57,6 +57,7 @@ def build_closed_world_context(
     lift_indices=None,
     merge_exports: bool = True,
     allow_local_int_abi_proofs: bool | None = None,
+    scalar_global_writes_out: Optional[dict] = None,
 ):
     """Build the class/export context for closed-world Python compiles.
 
@@ -66,6 +67,10 @@ def build_closed_world_context(
     This helper returns the parsed modules, native export table, and
     inverse base-to-derived map required to run that inference model
     outside ``compile_python_multi``.
+
+    ``scalar_global_writes_out``, when given, receives ``writes`` and
+    ``assignable`` (see ``_closed_world_publish_assigned_scalar_globals``)
+    for a caller that joins them with other modules' exports.
     """
     _profile_counter(profile, "build_closed_world_context_entered", len(src_paths))
     import_t = _profile_begin(profile)
@@ -157,6 +162,9 @@ def build_closed_world_context(
 
     parsed_modules = []
     native_exports = {}
+    module_attribute_writes = []
+    annotated_globals = {}
+    boxed_int_modules = set()
     module_index = 0
     for src, mod_name in zip(src_paths, module_names):
         module_t = _profile_begin(profile)
@@ -179,6 +187,9 @@ def build_closed_world_context(
                 + str(ex)
             )
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
+        module_attribute_writes.extend(_closed_world_raw_module_attribute_writes(
+            raw_mod, mod_name, os.path.basename(src) == "__init__.py",
+        ))
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if lift_index_set is None or module_index in lift_index_set:
@@ -197,6 +208,7 @@ def build_closed_world_context(
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
         exports = {}
+        module_annotated_globals = set()
         known_scalar_names = {}
         class_field_defs = {}
         class_field_names = {}
@@ -518,6 +530,8 @@ def build_closed_world_context(
                 if scalar_kind:
                     known_scalar_names[target_name] = scalar_kind
                 annotation = _py_ast_field_value(stmt, "annotation", None)
+                if annotation is not None:
+                    module_annotated_globals.add(target_name)
                 annotation_name = _py_ast_field_value(annotation, "name", "")
                 if typing_metadata_bindings.get(
                     annotation_name
@@ -1190,8 +1204,23 @@ def build_closed_world_context(
                 _qualify_export_annotation_refs(exported, annotation_modules)
         _expand_local_valueclass_export_refs(mod_name, exports)
         native_exports[mod_name] = exports
+        annotated_globals[mod_name] = module_annotated_globals
+        if module_box_int_abi:
+            boxed_int_modules.add(mod_name)
         _profile_end(profile, "build_closed_world_context_module", module_t, mod_name)
         module_index += 1
+
+    # Before re-exporters copy a provider's entries: another module's
+    # ``Options.flag = value`` needs the provider's global in object storage.
+    assignable_scalar_globals = _closed_world_assignable_scalar_globals(
+        native_exports, annotated_globals, boxed_int_modules,
+    )
+    if scalar_global_writes_out is not None:
+        scalar_global_writes_out["writes"] = list(module_attribute_writes)
+        scalar_global_writes_out["assignable"] = assignable_scalar_globals
+    _closed_world_publish_assigned_scalar_globals(
+        native_exports, module_attribute_writes, assignable_scalar_globals,
+    )
 
     if merge_exports:
         _merge_closed_world_reexports(

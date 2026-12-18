@@ -54,7 +54,6 @@ _D2_D6 = (
     "tests/python/test_format_protocol.py",
 )
 _FINAL_LANGUAGE = (
-    "tests/python/test_dynamic_import.py",
     "tests/python/test_inspect_protocol.py",
     "tests/python/test_pickle_copy.py",
     "tests/python/test_dataclasses_full.py",

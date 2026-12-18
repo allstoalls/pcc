@@ -43,8 +43,7 @@ def _worker_spec(argv):
                 and len(manifest.get("assigned_indices", ())) == 1
                 and bool(manifest.get("exports_path"))
                 and bool(manifest.get("ast_dir"))
-                and not manifest.get("checkpoint_root")
-                and not manifest.get("closed_young_proof"))
+                and not manifest.get("checkpoint_root"))
     except (OSError, ValueError):
         return False
 

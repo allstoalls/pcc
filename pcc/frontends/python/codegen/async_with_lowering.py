@@ -291,6 +291,17 @@ class AsyncWithLoweringMixin:
                 )
             finally:
                 _expr, _root, published = self._slot_call_result_sinks.pop()
+            if not published and isinstance(enter_fn.function_type.return_type, ir.VoidType):
+                # ``def __enter__(self) -> None`` returns nothing natively;
+                # its value, the one an ``as`` target binds, is None.
+                none_gv = declare_runtime_global(self.module, "py_None")
+                self.builder.call(
+                    self.runtime["py_incref"],
+                    [self._as_gc_ptr(self.builder.load(none_gv, name=self._fresh("with.enter.none.ref")))],
+                )
+                none = self.builder.load(none_gv, name=self._fresh("with.enter.none"))
+                self._publish_slot_call_owned(enter_root, none, label="__enter__ None")
+                published = True
             if not published:
                 raise L1CodegenError("native __enter__ producer requires an output-slot handoff")
             # One collector: an address lease is token 0 and its release answers 0.

@@ -20,8 +20,7 @@ __pcc_freestanding__ = True
 
 # Raw library functions require explicit C-ABI declarations, including helpers.
 # The current decorator emits external linkage, so implementation-only helpers
-# use the pcc_linux_elf_image__ namespace, like freestanding_re_engine's core
-# helpers. These are not additional caller-facing image operations or host-table
+# use the pcc_linux_elf_image__ namespace. These are not additional caller-facing image operations or host-table
 # exports: callers use only pcc_linux_elf_image_{open,symbol,close} below.
 
 # Private image record. All addresses refer to raw owned storage, never to a

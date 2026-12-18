@@ -257,7 +257,8 @@ def run_gate(
         raise VThreadRuntimeGateError(
             f"invalid workload n={n} timer_n={timer_n} io_n={io_n}"
         )
-    if not backends or any(backend < 0 or backend > 4 for backend in backends):
+    # pcc has one collector, numbered 0.
+    if tuple(backends) != (0,):
         raise VThreadRuntimeGateError(f"invalid backend set: {backends}")
 
     executable, archive, digest = build_benchmark(timeout=build_timeout)
@@ -308,7 +309,7 @@ def _parse_backends(value: str) -> tuple[int, ...]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n", type=int, default=DEFAULT_N)
-    parser.add_argument("--backends", type=_parse_backends, default=(0, 1, 2, 3, 4))
+    parser.add_argument("--backends", type=_parse_backends, default=(0,))
     parser.add_argument("--timer-n", type=int)
     parser.add_argument("--io-n", type=int)
     parser.add_argument("--build-timeout", type=int, default=1800)

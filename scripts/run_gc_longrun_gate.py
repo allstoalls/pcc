@@ -35,7 +35,6 @@ MAX_STEADY_DRIFT_BYTES_PER_MILLION_OPS = 65_536
 MAX_CPU_US_PER_MILLION_OPS = 5_000_000
 MAX_ALLOCATOR_FRAGMENTATION_BYTES = 10_000_000
 MAX_PAUSE_US = 10_000
-GC4_RETAINED_ZPAGE_GAP_LIMIT = 504_992
 FIELD_NAMES = (
     "elapsed_ms",
     "rss_bytes",
@@ -50,10 +49,6 @@ FIELD_NAMES = (
     "ops",
     "heap_in_use_bytes",
     "heap_capacity_bytes",
-    "zpage_capacity_bytes",
-    "zpage_used_bytes",
-    "zpage_span_bytes",
-    "zpage_free_capacity_bytes",
 )
 
 
@@ -184,8 +179,6 @@ def parse_samples(stdout: str, *, backend: int) -> tuple[list[dict[str, int]], i
             raise GCLongrunGateError(f"backend {backend} missing RSS")
         if sample["heap_capacity_bytes"] < sample["heap_in_use_bytes"]:
             raise GCLongrunGateError(f"backend {backend} invalid heap capacity")
-        if sample["zpage_span_bytes"] < sample["zpage_used_bytes"]:
-            raise GCLongrunGateError(f"backend {backend} invalid zpage span")
         samples.append(sample)
     if len(samples) < 3:
         raise GCLongrunGateError(f"backend {backend} emitted only {len(samples)} samples")
@@ -202,7 +195,6 @@ def _summarize(samples: list[dict[str, int]], completed_ops: int) -> dict[str, A
     tail = samples[-tail_count:]
     elapsed_ms = max(1, final["elapsed_ms"])
     allocator_gap = final["heap_capacity_bytes"] - final["heap_in_use_bytes"]
-    zpage_gap = final["zpage_span_bytes"] - final["zpage_used_bytes"]
     tail_ops = max(1, tail[-1]["ops"] - tail[0]["ops"])
     return {
         "completed_ops": completed_ops,
@@ -233,11 +225,6 @@ def _summarize(samples: list[dict[str, int]], completed_ops: int) -> dict[str, A
         "allocator_fragmentation_per_mille": (
             allocator_gap * 1000 // max(1, final["heap_capacity_bytes"])
         ),
-        "zpage_capacity_bytes": final["zpage_capacity_bytes"],
-        "zpage_used_bytes": final["zpage_used_bytes"],
-        "zpage_span_bytes": final["zpage_span_bytes"],
-        "zpage_retained_gap_bytes": zpage_gap,
-        "zpage_free_capacity_bytes": final["zpage_free_capacity_bytes"],
     }
 
 
@@ -344,9 +331,6 @@ def _aggregate_results(
                 "max_allocator_fragmentation_bytes": max(
                     row["allocator_fragmentation_bytes"] for row in rows
                 ),
-                "max_zpage_retained_gap_bytes": max(
-                    row["zpage_retained_gap_bytes"] for row in rows
-                ),
             }
         )
     return aggregates
@@ -384,15 +368,6 @@ def evaluate_resource_budget(
         for metric, passed in checks:
             if not passed:
                 violations.append(f"gc{backend}:{metric}={row[metric]}")
-        if (
-            backend == 4
-            and row["max_zpage_retained_gap_bytes"]
-            > GC4_RETAINED_ZPAGE_GAP_LIMIT
-        ):
-            violations.append(
-                "gc4:max_zpage_retained_gap_bytes="
-                + str(row["max_zpage_retained_gap_bytes"])
-            )
     return {
         "status": "PASS" if not violations else "FAIL",
         "violations": violations,
@@ -407,7 +382,6 @@ def evaluate_resource_budget(
                 MAX_ALLOCATOR_FRAGMENTATION_BYTES
             ),
             "max_pause_us_exclusive": MAX_PAUSE_US,
-            "gc4_max_zpage_retained_gap_bytes": GC4_RETAINED_ZPAGE_GAP_LIMIT,
         },
     }
 
@@ -462,8 +436,8 @@ def run_gate(
         "claim_boundary": (
             "Current-machine, source-bound, strict no-libpython/self-backend "
             "steady-live-set churn profile. Pause buckets are runtime telemetry; "
-            "RSS is sampled in process; malloc and zpage fragmentation axes are "
-            "reported separately. This is a profile, not a collector ranking."
+            "RSS is sampled in process; malloc fragmentation is reported "
+            "separately. This is a profile, not a collector ranking."
         ),
     }
 

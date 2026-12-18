@@ -308,8 +308,7 @@ class ModuleGlobalLoweringMixin:
                     if self._is_test_facade_import_module(mod_name):
                         continue
                     if (
-                        mod_name.split(".")[0]
-                        in ("__future__", "typing", "abc", "click")
+                        mod_name.split(".")[0] in ("typing", "abc", "click")
                         or mod_name == "pcc.extern"
                     ):
                         continue
@@ -405,7 +404,8 @@ class ModuleGlobalLoweringMixin:
                     for module_name, alias in _import_names_from_stmt(s):
                         # Statement lowering executes no compile-time-only
                         # import, so a live slot for one would stay unbound.
-                        if module_name.split(".", 1)[0] in ("__future__", "typing", "abc", "click"):
+                        # ``import __future__`` does bind its module.
+                        if module_name.split(".", 1)[0] in ("typing", "abc", "click"):
                             continue
                         if self._imports_own_native_builtin(module_name):
                             continue

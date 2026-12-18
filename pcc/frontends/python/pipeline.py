@@ -74,11 +74,6 @@ from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_dependency_closure as _pipeline_dependency_closure
 from pcc.frontends.python import pipeline_context as _pipeline_context
 from pcc.frontends.python import module_action_dag as _module_action_dag
-from pcc.frontends.python.closed_young_domain import (
-    closed_young_module_denial,
-    closed_young_request_denial,
-    closed_young_terminal_request_denial,
-)
 
 _bootstrap_append_install_prefix_candidates = (
     _pipeline_paths.bootstrap_append_install_prefix_candidates
@@ -3037,21 +3032,6 @@ def _compile_python_routed(
         codegen.module.triple = target_triple
     codegen._freestanding_module = freestanding_module
     codegen._runtime_port_module = runtime_port_module
-    closed_young_denial = closed_young_request_denial(
-        len(auto_srcs), emit_llvm_only, python_library,
-        _normalize_native_backend_name(backend), gpu_backend_kind,
-        runtime_archive, object_inputs, link_args, os.environ,
-        target_triple or _pipeline_targets.host_target_triple(),
-    )
-    if not closed_young_denial:
-        closed_young_denial = closed_young_module_denial(typed_mod)
-    if not closed_young_denial:
-        codegen._closed_young_domain_input = typed_mod
-    _profile_counter(
-        profile, "gc3_closed_young_domain_admitted", 0 if closed_young_denial else 1,
-    )
-    if closed_young_denial:
-        _log(verbose, "GC3 closed young domain denied: " + closed_young_denial)
     if runtime_port_abi_exports is not None:
         codegen._native_module_exports = runtime_port_abi_exports
     if freestanding_module:
@@ -3334,7 +3314,6 @@ def _write_python_frontend_worker_manifest(
     checkpoint_build_digest: str = "",
     checkpoint_graph_digest: str = "",
     checkpoint_skip_indices=(),
-    closed_young_proof=None,
 ) -> None:
     _pipeline_frontend_workers.write_worker_manifest(
         path,
@@ -3354,7 +3333,6 @@ def _write_python_frontend_worker_manifest(
         checkpoint_build_digest=checkpoint_build_digest,
         checkpoint_graph_digest=checkpoint_graph_digest,
         checkpoint_skip_indices=checkpoint_skip_indices,
-        closed_young_proof=closed_young_proof,
     )
 
 
@@ -3757,7 +3735,6 @@ def _compile_python_multi_codegen_parallel(
     profile: Optional[dict] = None,
     artifact_dir: str = "",
     coordinator_timing=None,
-    closed_young_proof=None,
 ) -> Optional[
     tuple[
         list[tuple[str, str]],
@@ -3779,7 +3756,6 @@ def _compile_python_multi_codegen_parallel(
             verbose=verbose,
             profile=profile,
             artifact_dir=artifact_dir,
-            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             compile_uncached=_compile_python_multi_codegen_parallel_uncached,
@@ -3806,7 +3782,6 @@ def _compile_python_multi_codegen_parallel(
             verbose=verbose,
             profile=profile,
             artifact_dir=artifact_dir,
-            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             compile_uncached=_compile_python_multi_codegen_parallel_uncached,
@@ -3944,7 +3919,6 @@ def _compile_python_multi_codegen_parallel_uncached(
     action_cache_plan=None,
     artifact_dir: str = "",
     coordinator_timing=None,
-    closed_young_proof=None,
 ) -> Optional[
     tuple[
         list[tuple[str, str]],
@@ -3984,7 +3958,6 @@ def _compile_python_multi_codegen_parallel_uncached(
             profile=profile,
             action_cache_plan=action_cache_plan,
             artifact_dir=artifact_dir,
-            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             chunk_count_for_workers=_python_frontend_codegen_chunk_count,
@@ -4022,7 +3995,6 @@ def _compile_python_multi_codegen_parallel_uncached(
             profile=profile,
             action_cache_plan=action_cache_plan,
             artifact_dir=artifact_dir,
-            closed_young_proof=closed_young_proof,
             can_spawn_worker=_can_spawn_python_frontend_worker,
             worker_command_prefix=_python_frontend_worker_command_prefix,
             chunk_count_for_workers=_python_frontend_codegen_chunk_count,
@@ -4227,37 +4199,6 @@ def compile_python_multi(
         raise PyPipelineError(
             f"entry_module {entry_module!r} not among module_names " f"{module_names!r}"
         )
-    from pcc.frontends.python.closed_young_closure import (
-        prepare_closed_young_closure,
-        validate_closed_young_closure,
-        closed_young_untyped_module_denial,
-        closed_young_typed_module_denial,
-    )
-
-    closed_young_started = _profile_begin(profile)
-    closed_young_proof = None
-    closed_young_denial = closed_young_terminal_request_denial(
-        emit_llvm_only, False, _normalize_native_backend_name(backend), "none",
-        runtime_archive, object_inputs, link_args, os.environ,
-        target_triple or _pipeline_targets.host_target_triple(),
-    )
-    if not closed_young_denial:
-        for override in (
-            "PCC_STAGE1_CHECKPOINT_DIR", "PCC_DEFER_FRONTEND_CODEGEN_PLAN",
-            "PCC_INDEXED_HANDOFF_REQUEST", "PCC_DIRECT_INDEXED_SIDECAR",
-            "PCC_HOST_INDEXED_PROCESS_SPLIT",
-        ):
-            if str(os.environ.get(override, "") or "").strip():
-                closed_young_denial = "unverified artifact override: " + override
-                break
-    if not closed_young_denial:
-        closed_young_proof, closed_young_denial = prepare_closed_young_closure(
-            src_paths, module_names, entry_module,
-        )
-    _profile_end(profile, "prepare_closed_young_closure", closed_young_started)
-    _profile_counter(profile, "gc3_closed_young_domain_admitted", int(closed_young_proof is not None))
-    if closed_young_denial:
-        _log(verbose, "GC3 closed young domain denied: " + closed_young_denial)
     # Sibling modules whose top-level code the entry must run before
     # its own body. Use dependency order instead of caller order so a
     # child module never initializes before its imported base module.
@@ -4331,7 +4272,6 @@ def compile_python_multi(
                     verbose=verbose,
                     profile=profile,
                     artifact_dir=direct_native_object_dir,
-                    closed_young_proof=closed_young_proof,
                 )
             else:
                 parallel_codegen_result = _compile_python_multi_codegen_parallel(
@@ -4344,7 +4284,6 @@ def compile_python_multi(
                     verbose=verbose,
                     profile=profile,
                     artifact_dir=direct_native_object_dir,
-                    closed_young_proof=closed_young_proof,
                     coordinator_timing=coordinator_timing,
                 )
         except Exception:
@@ -4425,12 +4364,6 @@ def compile_python_multi(
                     source = f.read()
                 ast_mod = _parse_and_lift(source, src, mod_name)
                 _profile_end(profile, "multi_parse_and_lift", t, mod_name)
-            if closed_young_proof is not None:
-                denial = closed_young_untyped_module_denial(
-                    closed_young_proof, ast_mod, src,
-                )
-                if denial:
-                    raise PyPipelineError("closed young untyped module changed: " + denial)
             if _module_imports_pcc_native_extension(
                 ast_mod,
                 native_modules=module_names,
@@ -4486,15 +4419,6 @@ def compile_python_multi(
                 prep_step = "sibling_module_inits"
                 codegen._sibling_module_inits = sibling_inits
                 codegen._program_module_names = set(module_names)
-                if closed_young_proof is not None:
-                    denial = closed_young_typed_module_denial(
-                        closed_young_proof, typed_mod, src,
-                    )
-                    if denial:
-                        raise PyPipelineError("closed young typed module changed: " + denial)
-                    codegen._closed_young_closure = closed_young_proof
-                    if is_entry:
-                        codegen._closed_young_domain_input = typed_mod
                 # Preserve the baseline native export registry and add cross-module
                 # exports from other files, excluding this module to avoid
                 # sibling self-reference during multi-file inference/linking.
@@ -4548,13 +4472,6 @@ def compile_python_multi(
             )
             total_ir_bytes_before_passes += len(ir_text)
             module_ir_texts.append((mod_name, ir_text))
-    if closed_young_proof is not None:
-        denial = validate_closed_young_closure(
-            closed_young_proof, src_paths, module_names, entry_module,
-        )
-        if denial:
-            _remove_direct_native_object_dir(direct_native_object_dir)
-            raise PyPipelineError("closed young source closure changed before link: " + denial)
     if module_direct_artifacts is None and module_native_object_paths is None:
         _remove_direct_native_object_dir(direct_native_object_dir)
         direct_native_object_dir = ""

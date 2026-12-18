@@ -2121,7 +2121,9 @@ class CallExpressionLoweringMixin:
             constructor_kw_unpack = self._split_starstar_kwargs_unpack(expr.args)
             # A closure method of a function-local class (its __init__ among
             # them) takes its captures from the function object the class
-            # statement published, so construction goes through the class.
+            # statement published, so construction goes through the class,
+            # as it does when the class body binds __init__ or __new__ by
+            # assignment or through a decorator.
             # BaseException.__new__ keeps the positional arguments as ``args``
             # before __init__ runs, so an __init__ that never calls
             # super().__init__ still leaves them; the runtime class call owns
@@ -2142,6 +2144,8 @@ class CallExpressionLoweringMixin:
                 or (class_info is not None
                     and self.class_lowering._class_subclasses_exception(class_info))
                 or getattr(class_info, "dynamic_layout", False)
+                # __init__ or __new__ is whatever the class statement bound.
+                or self.class_lowering.class_binds_constructor_attribute(class_name)
                 # An instance allocated here would hold no value.
                 or (class_info is not None
                     and self.class_lowering.class_holds_builtin_value(class_info))
@@ -2422,6 +2426,15 @@ class CallExpressionLoweringMixin:
             if hint is not None:
                 info = self._resolve_method_mro(hint, "__call__")
                 if info is not None:
+                    # An object operand's consumer takes the result in its own
+                    # root; only a direct method ABI that publishes there may
+                    # bypass the runtime call (functools.partial's
+                    # ``__call__(self, *args, **keywords)`` does not).
+                    if (self._slot_call_result_sink(expr) is not None
+                            and self._direct_method_result_slot(info, "__call__", expr) is None):
+                        result = self._emit_slot_call_object(expr, name + ".__call__")
+                        self._note_owned_dynamic_call_value(result)
+                        return result
                     receiver = Name(span=self._expr_span_or_none(expr), ty=DynType(name="dyn"), ident=name)
                     obj_val = self._emit_direct_method_receiver(receiver, info, "__call__")
                     method_fn = info.methods["__call__"]
@@ -2432,6 +2445,7 @@ class CallExpressionLoweringMixin:
                         "__call__",
                         expr.args,
                         kwargs=expr.kwargs,
+                        park_expr=expr,
                     )
 
         # Runtime bindings shadow same-named FuncDefs. This matters for

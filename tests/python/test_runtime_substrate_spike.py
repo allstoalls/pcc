@@ -962,9 +962,9 @@ def test_pcc_python_archive_uses_python_py_func_object(tmp_path, pcc_runtime_arc
     assert "_py_dealloc_func" in out
 
 
-def test_pcc_python_archive_uses_python_py_re_object(tmp_path, pcc_runtime_archive):
-    out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_re", tmp_path)
-    assert "_py_re_match" in out
+def test_pcc_python_archive_uses_python_sre_runtime(tmp_path, pcc_runtime_archive):
+    out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_sre_runtime", tmp_path)
+    assert "_pcc_sre_run" in out
 
 
 def test_pcc_python_archive_uses_python_py_dunder_object(tmp_path, pcc_runtime_archive):

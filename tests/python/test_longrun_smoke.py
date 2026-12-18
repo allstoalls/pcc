@@ -1,12 +1,12 @@
 """G-P3-LONGRUN slice 3: bounded smoke tier for the churn workload.
 
-Compiles `benchmarks/python/longrun_churn.py` once (strict
-no-libpython self-backend) and runs a SHORT bounded window on every
-GC backend (0..4), asserting clean exit, well-formed CSV samples,
-non-negative telemetry, live RSS, and no corruption sentinel. The
-minutes-scale tier is manual (scripts/run_test_gates.py --gate gc-longrun, future) — never
-default pytest. No cross-backend performance assertions here: smoke
-checks the MEASUREMENT SURFACE, not collector behavior.
+Compiles each `benchmarks/python/longrun_*.py` workload once (strict
+no-libpython self-backend) and runs a SHORT bounded window under the
+collector, asserting clean exit, well-formed CSV samples, non-negative
+telemetry, live RSS, and no corruption sentinel. The minutes-scale tier
+is manual (scripts/run_test_gates.py --gate gc-longrun) — never default
+pytest. No performance assertions here: smoke checks the MEASUREMENT
+SURFACE, not collector behavior.
 """
 from __future__ import annotations
 
@@ -53,11 +53,10 @@ def longrun_binaries(tmp_path_factory):
 
 
 @pytest.mark.parametrize("workload", ["churn", "growshrink", "finalizers", "pointer_mutator"])
-@pytest.mark.parametrize("backend", ["0", "1", "2", "3", "4"])
-def test_longrun_smoke_all_backends(longrun_binaries, backend, workload):
+def test_longrun_smoke(longrun_binaries, workload):
     binary, bound = longrun_binaries[workload]
     env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = backend
+    env.pop("PCC_GC_BACKEND", None)
     result = subprocess.run(
         [str(binary), bound],
         capture_output=True,
@@ -74,7 +73,7 @@ def test_longrun_smoke_all_backends(longrun_binaries, backend, workload):
     for line in samples:
         parts = line.split(",")
         if workload == "churn":
-            assert len(parts) == 17, line
+            assert len(parts) == 13, line
             elapsed, rss, peak, p_n, p_sum, p_max = (
                 int(x) for x in parts[:6]
             )
@@ -82,13 +81,7 @@ def test_longrun_smoke_all_backends(longrun_binaries, backend, workload):
             ops = int(parts[10])
             heap_in_use = int(parts[11])
             heap_capacity = int(parts[12])
-            zpage_capacity, zpage_used, zpage_span, zpage_free_capacity = (
-                int(x) for x in parts[13:17]
-            )
             assert sum(pause_hist) == p_n, line
-            assert zpage_capacity >= 0 and zpage_used >= 0, line
-            assert zpage_span >= zpage_used, line
-            assert zpage_free_capacity >= 0, line
         else:
             assert len(parts) in (9, 10), line
             elapsed, rss, peak, p_n, p_sum, p_max, ops = (
@@ -105,8 +98,8 @@ def test_longrun_smoke_all_backends(longrun_binaries, backend, workload):
         assert peak >= 0
         assert p_n >= 0 and p_sum >= 0 and p_max >= 0
         assert ops > 0
-        # fragmentation surface (backends 0-3 axis): allocator-held
-        # bytes bound the in-use bytes from above
+        # fragmentation surface: allocator-held bytes bound the in-use
+        # bytes from above
         assert heap_in_use > 0, line
         assert heap_capacity >= heap_in_use, line
     # ops strictly increase across samples

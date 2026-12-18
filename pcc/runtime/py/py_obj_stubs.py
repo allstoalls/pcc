@@ -135,6 +135,7 @@ py_obj_id = extern("py_obj_id", (c_ptr,), c_int64)
 py_func_display_name = extern("py_func_display_name", (c_ptr,), c_ptr)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -1396,6 +1397,10 @@ def _bytes_data(obj):
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(obj, ptr_add(obj, 16))
         return _bytes_data(base)
+    # A bytes subclass instance exports the buffer of the bytes it holds.
+    payload = py_bytes_payload(obj)
+    if ptr_is_null(payload) == 0:
+        return ptr_add(payload, PYBYTESOBJECT_DATA_OFFSET)
     return null()
 
 
@@ -1841,6 +1846,9 @@ def py_bytes_len(o) -> int:
         return _bytearray_length_exact(o)
     if tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_len(load_ptr(o, 16))
+    payload = py_bytes_payload(o)
+    if ptr_is_null(payload) == 0:
+        return load_i64(payload, PYBYTESOBJECT_BYTE_LEN_OFFSET)
     return 0
 
 
@@ -2910,6 +2918,13 @@ def py_memoryview_new(o):
     if not ptr_is_null(o):
         tag: int = _type_of(o)
         if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
+            # A bytes subclass instance exports the buffer of the exact bytes
+            # it holds. The view's base is that bytes, so every view reader
+            # sees an exact leaf; its .obj is the held bytes, not the
+            # instance CPython gives. The caller's instance keeps it alive.
+            held = py_bytes_payload(o)
+            if ptr_is_null(held) == 0:
+                return _buffer_convert_owned(held, 2)
             py_raise_type_named_error(
                 cstr("memoryview: a bytes-like object is required, not '"), o, cstr("'"))
             return null()

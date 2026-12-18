@@ -1,10 +1,11 @@
-"""Classes deriving from builtin frozenset, bytes and bytearray.
+"""Classes deriving from builtin frozenset and bytearray.
 
 Python Language Reference 8.8 (class definitions) and the Data model: a
 class may derive from a builtin container, and its instances are containers
 of that type. Native pcc classes keep list and set storage for subclasses of
 those builtins (tests/python/test_native_list_set_subclasses.py), dict item
-storage, and str and tuple payload views; no layout carries frozenset, bytes
+storage, and str, tuple and bytes payload views
+(tests/python/test_native_bytes_subclasses.py); no layout carries frozenset
 or bytearray storage. Such a base was dropped like a foreign one, so the
 instances were empty plain objects and builtin methods failed later or gave
 wrong answers. Lowering now rejects it with a stable diagnostic
@@ -26,7 +27,7 @@ def _generate(source):
     return str(codegen.generate(module))
 
 
-@pytest.mark.parametrize("base", ["frozenset", "bytes", "bytearray"])
+@pytest.mark.parametrize("base", ["frozenset", "bytearray"])
 def test_builtin_container_base_is_rejected_explicitly(base):
     from pcc.frontends.python.codegen.class_gen import ClassLoweringError
 

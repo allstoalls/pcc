@@ -1160,7 +1160,6 @@ int64_t   py_str_startswith(PyObject *s, PyObject *prefix);
 int64_t   py_str_endswith(PyObject *s, PyObject *suffix);
 int64_t   py_str_tailmatch_range(PyObject *s, PyObject *needle,
                                 int64_t start, int64_t end, int64_t suffix);
-PyObject *py_re_finditer_flags(PyObject *pattern, PyObject *text, int64_t flags);
 PyObject *py_chr_from_i64(int64_t codepoint);
 PyObject *py_json_loads(PyObject *text);
 /* Private AST sidecar parser: NEW dict / NEW None (unsupported) / NULL + error. */
@@ -2032,14 +2031,6 @@ PyObject *py_tempdir_type(void);
 PyObject *py_tempfile_mkdtemp_function(void);
 PyObject *py_tempdir_new(PyObject *prefix);
 void py_tempdir_cleanup(PyObject *path);
-PyObject *py_re_match(PyObject *pattern, PyObject *text);
-PyObject *py_re_match_flags(PyObject *pattern, PyObject *text, int64_t flags);
-PyObject *py_re_fullmatch(PyObject *pattern, PyObject *text);
-PyObject *py_re_fullmatch_flags(PyObject *pattern, PyObject *text, int64_t flags);
-PyObject *py_re_search(PyObject *pattern, PyObject *text);
-PyObject *py_re_search_flags(PyObject *pattern, PyObject *text, int64_t flags);
-PyObject *py_re_findall_flags(PyObject *pattern, PyObject *text, int64_t flags);
-PyObject *py_re_compile_method(PyObject *pattern, int64_t flags, int64_t method_kind);
 PyObject *py_time_monotonic(void);
 PyObject *py_time_perf_counter(void);
 PyObject *py_time_time(void);

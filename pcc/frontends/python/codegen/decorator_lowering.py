@@ -241,6 +241,29 @@ class DecoratorLoweringMixin:
             and dec.func.ident in self.functions
         )
 
+    def _decorator_is_runtime_value(self, dec) -> bool:
+        """Any other decorator expression of a module-level def.
+
+        ``@cython.cfunc``, ``@registry.add``, ``@Table().column`` or an
+        imported callable object: as in CPython, the definition evaluates the
+        expression, calls the result with the function and binds what that
+        returns. A module function named by a bare name is called directly,
+        and the compile-time markers (C-ABI exports, the no-op list) are not
+        applied.
+        """
+        if self._decorator_c_abi_export_symbol(dec) is not None:
+            return False
+        if self._decorator_is_noop_whitelist(dec):
+            return False
+        if isinstance(dec, Name) and dec.ident in self.functions:
+            return False
+        return not (
+            self._decorator_is_runtime_partial_factory(dec)
+            or self._decorator_is_user_factory_call(dec)
+            or self._decorator_is_functools_applied(dec)
+            or self._decorator_reads_decorated_binding(dec)
+        )
+
     def _decorator_reads_decorated_binding(self, dec) -> bool:
         """``@show.register(int)`` or ``@show.register``: an attribute of a
         module-level def that binds its decorators' result (a singledispatch

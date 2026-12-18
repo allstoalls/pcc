@@ -1277,7 +1277,16 @@ class Parser:
         ):
             op_tok = self._advance()
             op = op_tok.text
-            value = self._parse_expr()
+            # ``t += a, *b``: the right side is a star_expressions tuple.
+            value_start = self.pos
+            value = self._parse_list_item()
+            if self._peek().kind == TK_OP and self._peek().text == ",":
+                elems = [value]
+                while self._accept(TK_OP, ","):
+                    if self._peek().kind == TK_NEWLINE:
+                        break
+                    elems.append(self._parse_list_item())
+                value = self._pos(_Tuple(elems=elems, line=t.line), value_start)
             self._expect(TK_NEWLINE)
             return _AugAssign(target=lhs, op=op, value=value, line=t.line)
         # Plain expression statement.

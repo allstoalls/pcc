@@ -110,6 +110,7 @@ def _run_export_worker(
     for index in assigned_indices:
         subset_srcs.append(src_paths[index])
         subset_names.append(module_names[index])
+    scalar_global_writes = {}
     parsed_modules, native_exports, _derived_class_map = build_closed_world_context(
         subset_srcs,
         subset_names,
@@ -117,6 +118,7 @@ def _run_export_worker(
         lift_indices=None,
         merge_exports=False,
         allow_local_int_abi_proofs=len(module_names) == 1,
+        scalar_global_writes_out=scalar_global_writes,
     )
     if ast_dir:
         if worker_timing:
@@ -192,6 +194,7 @@ def _run_export_worker(
         edges_path,
         edges,
         module_dependencies=module_dependencies,
+        scalar_global_writes=scalar_global_writes,
     )
     if worker_timing:
         profile_end(None, "export_worker_reexport_wire", phase_started)

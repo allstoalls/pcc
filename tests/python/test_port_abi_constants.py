@@ -554,10 +554,6 @@ class _RawPublicTagVisitor(ast.NodeVisitor):
                 )
                 and isinstance(node.args[2], ast.Constant)
                 and node.args[2].value in PUBLIC_TYPE_TAG_VALUES
-                and (self.path.name, self.function)
-                not in {
-                    ("freestanding_re_engine.py", "_compile"),
-                }
             ):
                 self._record(node.args[2], node.args[2].value)
             if (
@@ -663,7 +659,6 @@ def test_generated_type_tags_are_not_used_as_offsets_or_private_enum_values():
         "freestanding_gc_backend0_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
         "freestanding_gc_generational_promotion.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
         "freestanding_gc_sweep_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
-        "freestanding_re_engine.py": ("guard >= PY_TYPE_",),
         "py_capi_cext_runtime.py": ("member_type == PY_TYPE_",),
     }
     for filename, forbidden in private_domain_sources.items():

@@ -1352,12 +1352,14 @@ class _InferCtx:
                         return found
                     ty_module = bound_module
                     qualifier_bound = True
+                if _annotation_names_module_value(self, ty_module, ty.name):
+                    return TYPE_DYN
             else:
                 # A qualified annotation identifies its owner. A missing
                 # module alias cannot be repaired by an unrelated local or
                 # uniquely preloaded class with the same leaf name.
                 found = self.class_types.get(ty.name)
-                if found is not None:
+                if found is not None and not _module_alias_hides_class(self, ty.name, found):
                     return found
             if not ty_module and not ty_fields and not ty_bases:
                 alias = self.type_aliases.get(ty.name)
@@ -1435,6 +1437,52 @@ def _name_ident(node: object) -> Optional[str]:
     if ident is None:
         ident = getattr(node, "id", None)
     return ident
+
+
+def _annotation_names_module_value(ctx: _InferCtx, module: str, name: str) -> bool:
+    """Whether ``module.name`` in an annotation is a module variable, not a class.
+
+    Python never evaluates a function's local annotations, and an evaluated
+    one is the variable's value: Cython's ``cython.Py_ssize_t`` is a typedef
+    object its Shadow module stores through ``globals()``, and ``cython.long``
+    is stored only that way. When this compile reads the module's exports and
+    they hold no class of that name, the annotation names no class and gives
+    the annotated variable no static type.
+    """
+    exported = (ctx.external_exports or {}).get(module)
+    if not isinstance(exported, dict):
+        return False
+    info = exported.get(name)
+    if info is None:
+        return True
+    return isinstance(info, dict) and info.get("kind") in ("module_global", "constant")
+
+
+def _is_type_variable_call(value) -> bool:
+    """``TypeVar(...)``, ``ParamSpec(...)`` or ``TypeVarTuple(...)``, bare or
+    through a module (``typing.TypeVar``)."""
+    if not isinstance(value, Call):
+        return False
+    func = value.func
+    if isinstance(func, Name):
+        name = func.ident
+    elif isinstance(func, Attr) and isinstance(func.obj, Name):
+        name = func.name
+    else:
+        return False
+    return name in ("TypeVar", "ParamSpec", "TypeVarTuple")
+
+
+def _module_alias_hides_class(ctx: _InferCtx, name: str, found: ClassType) -> bool:
+    """Whether this module's type alias ``name`` hides another module's class.
+
+    An annotation name means the module's own global. ``State = dict[...]`` in
+    one module is that module's ``State`` even when the class preload has bound
+    a class named ``State`` from another module, such as ``re._parser``'s.
+    """
+    if name not in ctx.type_aliases:
+        return False
+    return _class_type_module(found) != _ctx_module_name(ctx)
 
 
 def _ctx_module_name(ctx: _InferCtx) -> str:
@@ -6681,6 +6729,10 @@ def _resolve_preload_type_refs(self, ty: Type, replay_step=None, sparse_state=No
                         return found
                     ty_module = bound_module
                     qualifier_bound = True
+            if replay_step is not None:
+                replay_step.modules.add(ty_module)
+            if _annotation_names_module_value(self, ty_module, ty.name):
+                return TYPE_DYN
         else:
             # A qualified annotation identifies its owner. A missing
             # module alias cannot be repaired by an unrelated local or
@@ -6688,7 +6740,7 @@ def _resolve_preload_type_refs(self, ty: Type, replay_step=None, sparse_state=No
             found = _preload_class_get(self, ty.name, sparse_state)
             if replay_step is not None:
                 replay_step.read_class(ty.name, found)
-            if found is not None:
+            if found is not None and not _module_alias_hides_class(self, ty.name, found):
                 return found
         if not ty_module and not ty_fields and not ty_bases:
             alias = self.type_aliases.get(ty.name)
@@ -9115,6 +9167,13 @@ def _is_assignable(declared: Type, got: Type) -> bool:
         return True
     if _builtin_container_name_assignable(declared, got):
         return True
+    if isinstance(declared, FuncType) and isinstance(got, (FuncType, ClassType)):
+        # ``Callable[...]`` is satisfied by any callable object: a function
+        # over other parameter types (Python checks none), a class, or an
+        # instance whose class or a subclass defines __call__. A callable
+        # value is an object reference either way, called through the
+        # runtime.
+        return True
     if isinstance(declared, ClassType):
         if _runtime_type_object_assignable(declared, got):
             return True
@@ -9499,6 +9558,11 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
         # owned linker rejected its own archive members under self-host.
         # Inline `value: bytes | X` already resolves, so only the alias form
         # was missing.
+        if _is_type_variable_call(stmt.value):
+            # ``T = TypeVar("T", bound=...)`` stands for any type in an
+            # annotation: no class, and no static type for what it annotates.
+            ctx.type_aliases[target.ident] = TYPE_DYN
+            continue
         is_union = isinstance(stmt.value, BinOp) and stmt.value.op == "|"
         if not isinstance(stmt.value, Subscript) and not is_union:
             continue

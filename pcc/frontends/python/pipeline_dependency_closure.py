@@ -54,6 +54,9 @@ _OWNED_LITERAL_RESOURCE_READER = _iter_source_importlib_resource_literal_specs
 _COMPILE_TIME_ONLY_IMPORT_FROMS = _pipeline_import_policy.COMPILE_TIME_ONLY_IMPORT_FROMS
 _COMPILE_TIME_ONLY_IMPORT_MODULES = _pipeline_import_policy.COMPILE_TIME_ONLY_IMPORT_MODULES
 _UNLINKED_COMPILE_TIME_PROVIDERS = _pipeline_import_policy.UNLINKED_COMPILE_TIME_PROVIDERS
+_RUNTIME_IMPORTED_DIRECTIVE_MODULES = (
+    _pipeline_import_policy.RUNTIME_IMPORTED_DIRECTIVE_MODULES
+)
 _TEST_FACADE_IMPORT_MODULES = _pipeline_import_policy.TEST_FACADE_IMPORT_MODULES
 _NATIVE_BUILTIN_IMPORTS = _pipeline_import_policy.NATIVE_BUILTIN_IMPORTS
 _NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = _pipeline_import_policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
@@ -456,6 +459,13 @@ def _collect_relative_module_closure(
         ordered_mods = [entry_mod]
         seen = {entry_mod: entry_src}
         queue = [(entry_src, entry_mod)]
+        # Whether a module of the closure (the entry included) imports the
+        # entry script by its own name. CPython runs the script as
+        # ``__main__``; that import finds no ``sys.modules`` entry under the
+        # script's name, so it executes the same file again as a second,
+        # separate module named after the file (Cython's ``cython.py`` and
+        # its ``Cython.Utils``'s ``import cython``).
+        entry_imported = False
         while queue:
             src_path, mod_name = queue.pop(0)
             with open(src_path, "r", encoding="utf-8") as f:
@@ -482,6 +492,8 @@ def _collect_relative_module_closure(
                 top_level_only=not is_entry,
                 consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
             ):
+                if target_mod == entry_mod and entry_mod != "__main__":
+                    entry_imported = True
                 if target_mod in seen:
                     continue
                 target_src = str(os.path.abspath(target_src))
@@ -499,6 +511,8 @@ def _collect_relative_module_closure(
                 include_same_package_absolute=True,
                 consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
             ):
+                if target_mod == entry_mod and entry_mod != "__main__":
+                    entry_imported = True
                 if target_mod in seen:
                     continue
                 target_src = str(os.path.abspath(target_src))
@@ -506,6 +520,15 @@ def _collect_relative_module_closure(
                 ordered_srcs.append(target_src)
                 ordered_mods.append(target_mod)
                 queue.append((target_src, target_mod))
+        if entry_imported:
+            # The program's entry becomes ``__main__``, as a script beside a
+            # package of its name does (entry_module_name_from_src), and the
+            # file is compiled once more under its own name for the import.
+            # That copy's imports are a subset of the entry's (which were
+            # scanned at every indentation), so the closure is complete.
+            ordered_mods[0] = "__main__"
+            ordered_srcs.append(entry_src)
+            ordered_mods.append(entry_mod)
         return ordered_srcs, ordered_mods
 
     root_dir = _module_root_from_src(entry_src, entry_mod)
@@ -1485,6 +1508,9 @@ def _source_absolute_imports_for_discovery_with_field_state(
         scan_source,
         top_level_only=False,
     ):
+        if mod_name in _RUNTIME_IMPORTED_DIRECTIVE_MODULES:
+            # A directive; only ``import __future__`` needs the provider.
+            continue
         compile_only = _COMPILE_TIME_ONLY_IMPORT_FROMS.get(mod_name)
         if compile_only is not None and imported_names:
             compile_only_only = True
@@ -2187,7 +2213,10 @@ def _expand_recursive_stdlib(
                 import_name in seen
                 or import_name in failures
                 or import_name in _TEST_FACADE_IMPORT_MODULES
-                or top in _COMPILE_TIME_ONLY_IMPORT_MODULES
+                or (
+                    top in _COMPILE_TIME_ONLY_IMPORT_MODULES
+                    and import_name not in _RUNTIME_IMPORTED_DIRECTIVE_MODULES
+                )
                 or (
                     top in _NATIVE_BUILTIN_IMPORTS
                     and import_name

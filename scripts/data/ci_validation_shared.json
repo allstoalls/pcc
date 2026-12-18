@@ -231,8 +231,7 @@
       "tests/runtime_shared/test_go_ordinary_managed_slice.py",
       "tests/runtime_shared/test_go_scalar_slice_owner_group.py",
       "tests/runtime_shared/test_java_reference_abi.py",
-      "tests/test_elf_image_raw_abi_fixture.py",
-      "tests/test_regex_public_abi.py"
+      "tests/test_elf_image_raw_abi_fixture.py"
     ],
     "errno": [
       "tests/c/test_errno_enotty_header.py",

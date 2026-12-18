@@ -55,7 +55,7 @@ _CSTR = ir.IntType(8).as_pointer()
 _PYOBJ = ir.IntType(8).as_pointer()
 _PY_EXC_RUNTIMEERROR = 7
 # Builtin bases whose __new__ the run-time super() allocator lookup reaches.
-_RUNTIME_NEW_BASES = frozenset(("builtins.tuple", "builtins.int", "builtins.float"))
+_RUNTIME_NEW_BASES = frozenset(("builtins.tuple", "builtins.int", "builtins.float", "builtins.bytes"))
 _DYN_LIST_METHOD_NATIVE = frozenset(
     {
         "append",
@@ -1586,15 +1586,7 @@ class MethodCallExpressionLoweringMixin:
                     # resolve a callable and historically returned NULL. Use
                     # the same native allocator as normal class construction,
                     # preserving the runtime class argument for subclasses.
-                    cls_obj = self._emit_as_object(expr.args[0])
-                    result = self.builder.call(
-                        self.runtime["py_instance_new"],
-                        [cls_obj],
-                        name=self._fresh("super.object.new"),
-                    )
-                    self._emit_post_call_err_check(self._expr_span_or_none(expr))
-                    self._note_owned_object_value(result)
-                    return result
+                    return self._emit_super_object_new(expr)
             if from_class is not None and attr.name == "__init__":
                 declared_bases = self.class_lowering._class_declared_base_names(from_class)
                 if len(declared_bases) > 1 and any(
@@ -2647,6 +2639,40 @@ class MethodCallExpressionLoweringMixin:
                        Name(span=expr.span, ty=DynType(name="dyn"), ident=receiver_param.name))
         return self._emit_owned_operand_runtime_call(expr, "py_super_new", 2, operand_exprs=sources)
 
+    def _emit_super_object_new(self, expr):
+        """``super().__new__(cls)`` that reaches ``object.__new__``.
+
+        The instance is published into the output root before the exception
+        check, as any owned call result is, so a caller such as a class
+        attribute store takes it through the slot-call handoff.
+        """
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("super.object.new.result")
+            roots.append(output)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            cls = self._emit_slot_call_operand(expr.args[0], "super.object.new.class")
+            roots.append(cls)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call(
+                "py_instance_new", (cls,), result_slot=output, span=expr.span,
+            )
+            self._release_slot_call_roots((cls,))
+            if sink is None:
+                return self._take_slot_call_root(output, source_expr=expr)
+            return self.builder.load(output, name=self._fresh("super.object.new.current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
     def _emit_super_bound_attribute(self, super_args, attr_name, from_class, span):
         """``super(...).name``: CPython's super lookup and binding, a NEW ref.
 
@@ -2670,9 +2696,12 @@ class MethodCallExpressionLoweringMixin:
                 )
             recv_val = self._emit_name(Name(span=span, ty=DynType(name="dyn"), ident=receiver_param.name))
             from_val, owned_from = self.class_lowering.emit_defining_class(from_class, span)
+            # A module-scope class's cell is borrowed: releasing it here
+            # dropped the class once per super() call until it was freed.
+            operands = ()
             if owned_from:
                 self._note_owned_object_value(from_val)
-            operands = ((from_val, None),)
+                operands = ((from_val, None),)
         runtime_name = attr_name
         if self.current_class is not None:
             runtime_name = self.class_lowering.mangle_private_attr_name(self.current_class, attr_name)
@@ -2824,8 +2853,8 @@ class MethodCallExpressionLoweringMixin:
 
 
     def _class_has_runtime_new_base(self, info):
-        """Whether ``info`` derives from builtin tuple, int or float, whose
-        type objects carry a native ``__new__`` the run-time MRO finds, or
+        """Whether ``info`` derives from builtin tuple, int, float or bytes,
+        whose type objects carry a native ``__new__`` the run-time MRO finds, or
         from bases that only its class statement's execution knows."""
         if info.dynamic_layout:
             return True

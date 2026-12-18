@@ -747,7 +747,7 @@ class ExceptionLoweringMixin:
                 continue
             if (
                 mod_name == "typing"
-                or mod_name.split(".")[0] in ("__future__", "typing", "abc", "click")
+                or mod_name.split(".")[0] in ("typing", "abc", "click")
                 or mod_name == "pcc.extern"
             ):
                 return False

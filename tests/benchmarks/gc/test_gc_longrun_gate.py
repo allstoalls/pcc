@@ -18,8 +18,6 @@ from scripts.run_gc_longrun_gate import (
 )
 
 
-GC4_RETAINED_ZPAGE_GAP_LIMIT = 504_992
-
 
 def test_production_rounds_require_explicit_manual_gate(monkeypatch):
     monkeypatch.delenv("PCC_GC_LONGRUN", raising=False)
@@ -71,8 +69,6 @@ def test_small_source_bound_collector_manifest(tmp_path, monkeypatch):
         assert result["samples_persisted"] == 3
         assert len(result["samples"]) == 3
 
-    assert manifest["results"][0]["summary"]["zpage_retained_gap_bytes"] <= GC4_RETAINED_ZPAGE_GAP_LIMIT
-
 
 @pytest.mark.parametrize("backends", [(1,), (0, 2), (0, 0), (4,)])
 def test_retired_or_duplicate_collectors_rejected_before_build(backends, monkeypatch):
@@ -91,36 +87,15 @@ def test_resource_budget_reports_the_exact_backend_and_metric() -> None:
         "max_positive_steady_rss_drift_bytes_per_million_ops": 0,
         "max_pause_us": 9_000,
         "max_allocator_fragmentation_bytes": 1_000_000,
-        "max_zpage_retained_gap_bytes": 0,
     }
     assert evaluate_resource_budget([healthy])["status"] == "PASS"
 
     over_cpu = dict(healthy)
-    over_cpu["backend"] = 3
     over_cpu["median_cpu_us_per_million_ops"] = 5_000_001
-    verdict = evaluate_resource_budget([healthy, over_cpu])
+    verdict = evaluate_resource_budget([over_cpu])
     assert verdict["status"] == "FAIL"
     assert verdict["violations"] == [
-        "gc3:median_cpu_us_per_million_ops=5000001"
-    ]
-
-
-def test_resource_budget_keeps_the_gc4_retained_gap_byte_pinned() -> None:
-    gc4 = {
-        "backend": 4,
-        "repeats": 3,
-        "median_throughput_ops_per_sec": 300_000,
-        "median_cpu_us_per_million_ops": 4_000_000,
-        "max_peak_rss_bytes": 9_000_000,
-        "max_positive_steady_rss_drift_bytes_per_million_ops": 0,
-        "max_pause_us": 9_000,
-        "max_allocator_fragmentation_bytes": 1_000_000,
-        "max_zpage_retained_gap_bytes": GC4_RETAINED_ZPAGE_GAP_LIMIT + 1,
-    }
-    verdict = evaluate_resource_budget([gc4])
-    assert verdict["status"] == "FAIL"
-    assert verdict["violations"] == [
-        "gc4:max_zpage_retained_gap_bytes=504993"
+        "gc0:median_cpu_us_per_million_ops=5000001"
     ]
 
 
@@ -154,7 +129,6 @@ def test_run_gate_executes_repeats_and_aggregates(monkeypatch) -> None:
                 "steady_rss_drift_bytes_per_million_ops": 0,
                 "pause_max_us": 9_000,
                 "allocator_fragmentation_bytes": 1_000_000,
-                "zpage_retained_gap_bytes": 0,
             },
             "samples_total": 3,
             "samples_persisted": 3,

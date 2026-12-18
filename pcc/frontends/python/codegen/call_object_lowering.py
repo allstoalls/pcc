@@ -543,6 +543,27 @@ class CallObjectLoweringMixin:
                 return self.ast_module.name or "__main__", name
         return None
 
+    def _slot_call_default_global_ref(self, expr):
+        """The owner and name of another module's variable a default names.
+
+        ``def reduce(function, iterable, initial=_REDUCE_NO_INITIAL)`` in
+        functools, made a function object in an importing module, carries
+        its default as ``__pcc_native_default_global_ref__("functools",
+        "_REDUCE_NO_INITIAL")``. Its value is that module's attribute.
+        """
+        if not (isinstance(expr, Call) and isinstance(expr.func, Name)
+                and expr.func.ident == "__pcc_native_default_global_ref__"
+                and len(expr.args) == 2 and not expr.kwargs
+                and isinstance(expr.args[0], StrLit) and isinstance(expr.args[1], StrLit)):
+            return None
+        module_name = expr.args[0].value
+        attr_name = expr.args[1].value
+        exports = (self._native_module_exports or {}).get(module_name)
+        info = exports.get(attr_name) if isinstance(exports, dict) else None
+        if not isinstance(info, dict) or info.get("kind") != "module_global":
+            return None
+        return module_name, attr_name
+
     def _emit_slot_call_module_value(self, module_name, attr_name, span, label, name_expr=None):
         """Publish the lookup's new owner before null checks or cleanup.
 
@@ -1297,6 +1318,11 @@ class CallObjectLoweringMixin:
             return adapter_value
         if isinstance(expr, BoolExpr):
             return self._emit_slot_call_short_circuit(expr, label)[0]
+        default_global = self._slot_call_default_global_ref(expr)
+        if default_global is not None:
+            return self._emit_slot_call_module_value(
+                default_global[0], default_global[1], expr.span, label,
+            )
         published = self._slot_call_published_module_ref(expr)
         if published is not None:
             own_def = (

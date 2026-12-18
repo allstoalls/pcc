@@ -82,8 +82,7 @@ def prepare(tasks, specs, *, native):
             if (manifest['job_kind'] != 'codegen' or len(assigned) != 1
                     or assigned != task.get('diagnostic_indices')
                     or manifest['ir_scaffold_mode'] != 'on'
-                    or manifest.get('checkpoint_root')
-                    or manifest.get('closed_young_proof') is not None):
+                    or manifest.get('checkpoint_root')):
                 return None
             index = assigned[0]
             if index < 0 or index >= len(manifest['module_names']) or manifest['module_names'][index] != _MODULE:

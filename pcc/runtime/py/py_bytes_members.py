@@ -12,6 +12,13 @@ truthiness) happens before the receiver's payload is read.
 
 ``find`` and bytearray's other mutators keep their bound-method operations
 in py_obj_ops_dispatch.
+
+The special methods of ``vars(bytes)`` (41-60) and ``find`` (61) are bytes
+members only: an exact bytes reaches ``find`` through py_obj_ops_dispatch
+too. A bytes subclass reaches them through its MRO; py_class passes the exact
+bytes its instance holds (py_bytes_payload) as the receiver, and the bound
+``self`` (argument 0) stays the instance for the messages that name its
+type.
 """
 
 __pcc_runtime_port__ = True
@@ -45,6 +52,24 @@ from pcc.unsafe import (
 )
 
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+py_bytes_concat = extern("py_bytes_concat", (c_ptr, c_ptr), c_ptr)
+py_bytes_repeat = extern("py_bytes_repeat", (c_ptr, c_int64), c_ptr)
+py_bytes_mod = extern("py_bytes_mod", (c_ptr, c_ptr), c_ptr)
+py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
+py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
+py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
+py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
+py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
+py_obj_ge = extern("py_obj_ge", (c_ptr, c_ptr), c_int64)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytes_family_new = extern("py_bytes_family_new", (c_ptr, c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
@@ -144,6 +169,29 @@ _BYTES_MEMBER_TRANSLATE = 37
 _BYTES_MEMBER_UPPER = 38
 _BYTES_MEMBER_ZFILL = 39
 _BYTES_MEMBER_TAKE_BYTES = 40  # bytearray only
+# 41-58 are slot wrappers in CPython (bytes.__add__ "requires a 'bytes'
+# object"), 59-60 method descriptors (bytes.__bytes__ "doesn't apply to").
+_BYTES_MEMBER_LEN = 41
+_BYTES_MEMBER_ADD = 42
+_BYTES_MEMBER_MUL = 43
+_BYTES_MEMBER_RMUL = 44
+_BYTES_MEMBER_MOD = 45
+_BYTES_MEMBER_RMOD = 46
+_BYTES_MEMBER_EQ = 47
+_BYTES_MEMBER_NE = 48
+_BYTES_MEMBER_LT = 49
+_BYTES_MEMBER_LE = 50
+_BYTES_MEMBER_GT = 51
+_BYTES_MEMBER_GE = 52
+_BYTES_MEMBER_CONTAINS = 53
+_BYTES_MEMBER_GETITEM = 54
+_BYTES_MEMBER_HASH = 55
+_BYTES_MEMBER_REPR = 56
+_BYTES_MEMBER_STR = 57
+_BYTES_MEMBER_ITER = 58
+_BYTES_MEMBER_GETNEWARGS = 59
+_BYTES_MEMBER_BYTES = 60
+_BYTES_MEMBER_FIND = 61
 
 # bytes.hex's ``sep`` has no representable default: an omitted separator
 # differs from every passed value, None included (which has no len()). The
@@ -232,12 +280,17 @@ def py_bytes_member_name(operation: int):
         return cstr("upper")
     if operation == _BYTES_MEMBER_TAKE_BYTES:
         return cstr("take_bytes")
+    if operation == _BYTES_MEMBER_FIND:
+        return cstr("find")
+    if operation >= _BYTES_MEMBER_LEN:
+        return _special_member_name(operation)
     return cstr("zfill")
 
 
 def _is_search(operation: int) -> int:
     if (operation == _BYTES_MEMBER_COUNT or operation == _BYTES_MEMBER_INDEX
-            or operation == _BYTES_MEMBER_RFIND or operation == _BYTES_MEMBER_RINDEX):
+            or operation == _BYTES_MEMBER_RFIND or operation == _BYTES_MEMBER_RINDEX
+            or operation == _BYTES_MEMBER_FIND):
         return 1
     return 0
 
@@ -262,9 +315,64 @@ def _is_justify(operation: int) -> int:
     return 0
 
 
+def _special_member_name(operation: int):
+    if operation == _BYTES_MEMBER_LEN:
+        return cstr("__len__")
+    if operation == _BYTES_MEMBER_ADD:
+        return cstr("__add__")
+    if operation == _BYTES_MEMBER_MUL:
+        return cstr("__mul__")
+    if operation == _BYTES_MEMBER_RMUL:
+        return cstr("__rmul__")
+    if operation == _BYTES_MEMBER_MOD:
+        return cstr("__mod__")
+    if operation == _BYTES_MEMBER_RMOD:
+        return cstr("__rmod__")
+    if operation == _BYTES_MEMBER_EQ:
+        return cstr("__eq__")
+    if operation == _BYTES_MEMBER_NE:
+        return cstr("__ne__")
+    if operation == _BYTES_MEMBER_LT:
+        return cstr("__lt__")
+    if operation == _BYTES_MEMBER_LE:
+        return cstr("__le__")
+    if operation == _BYTES_MEMBER_GT:
+        return cstr("__gt__")
+    if operation == _BYTES_MEMBER_GE:
+        return cstr("__ge__")
+    if operation == _BYTES_MEMBER_CONTAINS:
+        return cstr("__contains__")
+    if operation == _BYTES_MEMBER_GETITEM:
+        return cstr("__getitem__")
+    if operation == _BYTES_MEMBER_HASH:
+        return cstr("__hash__")
+    if operation == _BYTES_MEMBER_REPR:
+        return cstr("__repr__")
+    if operation == _BYTES_MEMBER_STR:
+        return cstr("__str__")
+    if operation == _BYTES_MEMBER_ITER:
+        return cstr("__iter__")
+    if operation == _BYTES_MEMBER_GETNEWARGS:
+        return cstr("__getnewargs__")
+    return cstr("__bytes__")
+
+
+@c_abi_export("py_bytes_member_is_slot")
+def py_bytes_member_is_slot(operation: int) -> int:
+    """1 for a bytes member CPython implements as a slot wrapper."""
+    return 1 if operation >= _BYTES_MEMBER_LEN and operation <= _BYTES_MEMBER_ITER else 0
+
+
+def _special_member_binary(operation: int) -> int:
+    """1 for a special member taking one operand after ``self``."""
+    return 1 if operation >= _BYTES_MEMBER_ADD and operation <= _BYTES_MEMBER_GETITEM else 0
+
+
 def _member_formal_count(operation: int) -> int:
     if _is_search(operation) != 0 or _is_affix_test(operation) != 0:
         return 4
+    if operation >= _BYTES_MEMBER_LEN:
+        return 2 if _special_member_binary(operation) != 0 else 1
     if operation == _BYTES_MEMBER_REPLACE:
         return 4
     if (_is_justify(operation) != 0 or operation == _BYTES_MEMBER_DECODE
@@ -380,6 +488,10 @@ def py_bytes_member_signature(operation: int):
                                            global_load_ptr("py_False"))
     elif operation == _BYTES_MEMBER_TAKE_BYTES:
         status = status | py_member_formal(signature, 1, cstr("n"), _SIG_POSITIONAL_ONLY, none)
+    elif operation == _BYTES_MEMBER_CONTAINS or operation == _BYTES_MEMBER_GETITEM:
+        status = status | py_member_formal(signature, 1, cstr("key"), _SIG_POSITIONAL_ONLY, null())
+    elif _special_member_binary(operation) != 0:
+        status = status | py_member_formal(signature, 1, cstr("value"), _SIG_POSITIONAL_ONLY, null())
     if status != 0:
         py_decref(signature)
         return null()
@@ -1282,4 +1394,147 @@ def py_bytes_member_call(operation: int, receiver, args):
         return _decode_member(receiver, args)
     if operation == _BYTES_MEMBER_TAKE_BYTES:
         return _take_bytes_member(receiver, args)
+    if operation >= _BYTES_MEMBER_LEN and operation <= _BYTES_MEMBER_BYTES:
+        return _special_member(operation, receiver, args)
     return _raise(_EXC_TYPE_ERROR, cstr("unknown bytes member"))
+
+
+# ---- special methods ---------------------------------------------------------
+
+
+def _exact_bytes(value):
+    """The exact bytes ``value`` is or, for a bytes subclass instance, holds
+    (borrowed); NULL for anything else, bytearray included (PyBytes_Check)."""
+    if _tag(value) == PY_TYPE_BYTES:
+        return value
+    return py_bytes_payload(value)
+
+
+def _not_implemented():
+    result = global_load_ptr("py_NotImplemented")
+    py_incref(result)
+    return result
+
+
+def _compare_member(operation: int, receiver, value):
+    """bytes_richcompare: a bool, or NotImplemented for another type."""
+    other = _exact_bytes(value)
+    if ptr_is_null(other) != 0:
+        return _not_implemented()
+    bit: int = 0
+    if operation == _BYTES_MEMBER_EQ or operation == _BYTES_MEMBER_NE:
+        bit = py_obj_eq(receiver, other)
+        if operation == _BYTES_MEMBER_NE:
+            bit = 1 if bit == 0 else 0
+    elif operation == _BYTES_MEMBER_LT:
+        bit = py_obj_lt(receiver, other)
+    elif operation == _BYTES_MEMBER_LE:
+        bit = py_obj_le(receiver, other)
+    elif operation == _BYTES_MEMBER_GT:
+        bit = py_obj_gt(receiver, other)
+    else:
+        bit = py_obj_ge(receiver, other)
+    if py_err_occurred() != 0:
+        return null()
+    return _bool(1 if bit != 0 else 0)
+
+
+def _concat_error(value, owner):
+    """CPython's "can't concat X to Y", Y naming the bound receiver's type."""
+    name = py_obj_type_name(owner)
+    if ptr_is_null(name) != 0:
+        return null()
+    count: int = py_str_byte_len(name)
+    if count > 200:
+        count = 200
+    suffix = stack_alloc(208)
+    store_i8(suffix, 0, 32)   # " to "
+    store_i8(suffix, 1, 116)
+    store_i8(suffix, 2, 111)
+    store_i8(suffix, 3, 32)
+    text = py_str_utf8(name)
+    index: int = 0
+    while index < count:
+        store_i8(suffix, 4 + index, load_i8(text, index))
+        index = index + 1
+    store_i8(suffix, 4 + count, 0)
+    py_raise_type_named_error(cstr("can't concat "), value, suffix)
+    py_decref(name)
+    return null()
+
+
+def _concat_member(receiver, value, owner):
+    """bytes_concat: any bytes-like right operand, an exact bytes result."""
+    tag: int = _tag(value)
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        return py_bytes_concat(receiver, value)
+    other = py_bytes_payload(value)
+    if ptr_is_null(other) == 0:
+        return py_bytes_concat(receiver, other)
+    if _bytes_like(value) == 0:
+        return _concat_error(value, owner)
+    copied = py_bytes_from_obj(value)
+    if ptr_is_null(copied) != 0:
+        return null()
+    result = py_bytes_concat(receiver, copied)
+    py_decref(copied)
+    return result
+
+
+def _repeat_member(receiver, value):
+    """bytes * n through wrap_indexargfunc: ``n`` converts by __index__."""
+    if py_obj_has_index(value) == 0:
+        return py_raise_type_named_error(cstr("can't multiply sequence by non-int of type '"), value, cstr("'"))
+    count: int = py_obj_index_i64(value)
+    if py_err_occurred() != 0:
+        return null()
+    if count < 0:
+        count = 0
+    return py_bytes_repeat(receiver, count)
+
+
+def _special_member(operation: int, receiver, args):
+    """Bytes special method ``operation`` (41-60) on exact bytes ``receiver``, NEW."""
+    if operation == _BYTES_MEMBER_LEN:
+        return py_int_from_i64(py_bytes_len(receiver))
+    if operation == _BYTES_MEMBER_HASH:
+        hashed: int = py_obj_hash(receiver)
+        if py_err_occurred() != 0:
+            return null()
+        return py_int_from_i64(hashed)
+    if operation == _BYTES_MEMBER_REPR or operation == _BYTES_MEMBER_STR:
+        # bytes_str is bytes_repr unless -b asks for a warning.
+        return py_obj_repr(receiver)
+    if operation == _BYTES_MEMBER_ITER:
+        return py_obj_iter(receiver)
+    if operation == _BYTES_MEMBER_BYTES:
+        # bytes___bytes___impl: the exact bytes, a copy for a subclass.
+        py_incref(receiver)
+        return receiver
+    if operation == _BYTES_MEMBER_GETNEWARGS:
+        result = py_tuple_new(1)
+        if ptr_is_null(result) == 0:
+            py_tuple_set_item(result, 0, receiver)
+        return result
+    value = _arg(args, 1)
+    if operation >= _BYTES_MEMBER_EQ and operation <= _BYTES_MEMBER_GE:
+        return _compare_member(operation, receiver, value)
+    if operation == _BYTES_MEMBER_ADD:
+        return _concat_member(receiver, value, _arg(args, 0))
+    if operation == _BYTES_MEMBER_MUL or operation == _BYTES_MEMBER_RMUL:
+        return _repeat_member(receiver, value)
+    if operation == _BYTES_MEMBER_MOD:
+        return py_bytes_mod(receiver, value)
+    if operation == _BYTES_MEMBER_RMOD:
+        # wrap_binaryfunc_r: value % self for a bytes value only; the bound
+        # receiver itself is the formatting argument.
+        template = _exact_bytes(value)
+        if ptr_is_null(template) != 0:
+            return _not_implemented()
+        return py_bytes_mod(template, _arg(args, 0))
+    if operation == _BYTES_MEMBER_CONTAINS:
+        found: int = py_obj_contains(receiver, value)
+        if py_err_occurred() != 0:
+            return null()
+        return _bool(1 if found != 0 else 0)
+    return py_obj_subscript(receiver, value)

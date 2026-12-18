@@ -216,6 +216,8 @@ def measure_owned_child(receipt_path,argv):
 
 def run_owned_guard(directory,argv,environment,*,cpu,timeout,rss_limit,reserve,hold_lock):
     _worker_argv(argv);directory=_path(directory)
+    # The child is pinned with taskset to one CPU of this process's affinity.
+    _require(sys.platform.startswith('linux'),'the CPU-PC guard pins its child with Linux taskset')
     _require(type(cpu) is int and cpu in os.sched_getaffinity(0) and 0<timeout<=120 and 0<rss_limit<=1073741824
              and reserve>=2147483648,'invalid diagnostic resource bounds')
     child_path=directory/'child.json';guard_path=directory/'guard.json'

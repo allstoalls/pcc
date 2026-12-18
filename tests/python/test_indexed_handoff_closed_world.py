@@ -19,9 +19,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = "pcc.frontends.python.pipeline_indexed_handoff"
 SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
+# warnings imports re, whose owned provider is CPython's re package over the
+# Python _sre engine; re brings functools, operator and the sys provider.
+RE_CLOSURE_MODULES = {
+    "re", "_sre", "functools", "operator", "sys", "_sitebuiltins",
+    "pcc.driver.python_target",
+}
 EXPECTED_CLOSURE_MODULES = {
     PROVIDER, "hashlib", "json", "os", "warnings", "types",
-    "pcc.stdlib._structseq",
+    "pcc.stdlib._structseq", *RE_CLOSURE_MODULES,
 }
 SECTION = re.compile(r"^; ---- module: ([A-Za-z_][\w.]*) ----$", re.M)
 DEFINITION = re.compile(r'^define[^\n]*@"?([A-Za-z_][\w.$]*)"?\(', re.M)
@@ -34,6 +40,10 @@ def _provider_source(name):
         return SOURCE
     if name == "pcc.stdlib._structseq":
         return ROOT / "pcc/stdlib/_structseq.py"
+    if name == "pcc.driver.python_target":
+        return ROOT / "pcc/driver/python_target.py"
+    if name == "re":
+        return ROOT / "pcc/stdlib/re/__init__.py"
     return ROOT / "pcc/stdlib" / (name + ".py")
 
 
@@ -92,6 +102,14 @@ def test_handoff_owned_import_census_source_policy():
         "warnings": {"__future__", "re", "sys"},
         "pcc.stdlib._structseq": {"pcc.extern"},
         "types": {"__future__", "sys", "pcc.extern"},
+        # The package's own submodules are relative imports.
+        "re": {"_sre", "functools", "warnings", "._compiler", "._parser", "._constants"},
+        "_sre": {"__future__", "operator", "pcc.extern", "re", "sys", "types"},
+        "functools": {"__future__", "pcc.virtual_thread", "threading", "types"},
+        "operator": {"__future__", "operator", "pcc.extern", "sys"},
+        "sys": {"__future__", "pcc.driver.python_target", "pcc.extern", "sys"},
+        "_sitebuiltins": {"sys"},
+        "pcc.driver.python_target": set(),
     }
     assert set(expected_imports) == EXPECTED_CLOSURE_MODULES
     trees = {}
@@ -103,8 +121,11 @@ def test_handoff_owned_import_census_source_policy():
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imports.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level:
+                assert name == "re" and node.level == 1, (name, "review new relative provider import")
+                imports.update(["." + node.module] if node.module
+                               else ("." + alias.name for alias in node.names))
             elif isinstance(node, ast.ImportFrom):
-                assert node.level == 0, (name, "review new relative provider import")
                 imports.add(node.module)
         assert imports == expected, (name, "review changed owned imports", imports)
     fsync = next(node for node in trees["os"].body
@@ -141,7 +162,9 @@ def test_handoff_owned_import_census_source_policy():
     assert {"os", "json"} <= required
     assert {"hashlib", "warnings", "types", "pcc.stdlib._structseq"}.isdisjoint(native)
     assert {"types", "pcc.stdlib._structseq"}.isdisjoint(scaffold)
-    assert {"re", "sys"} <= native and {"re", "sys"}.isdisjoint(required)
+    # re is compiled from its owned provider; sys stays a native module.
+    assert "sys" in native and "re" not in native
+    assert {"re", "sys"}.isdisjoint(required)
     # The JSON native fast path adds an extern declaration, not a provider.
     assert "pcc.extern" in scaffold and "pcc.extern" not in required
     assert "pcc.extern" not in EXPECTED_CLOSURE_MODULES
@@ -173,9 +196,9 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert "hashlib" not in policy.NATIVE_BUILTIN_IMPORTS
     sources = {PROVIDER: SOURCE, **{name: _provider_source(name)
                                   for name in sorted(imports)}}
-    # Whole provider closure includes os.fsync's warnings, os.stat_result's
+    # Whole provider closure includes os.fsync's warnings with its re, os.stat_result's
     # hidden fields, and json's implicit builtin-generic-alias provider.
-    for name in ("warnings", "pcc.stdlib._structseq", "types"):
+    for name in ("warnings", "pcc.stdlib._structseq", "types", *sorted(RE_CLOSURE_MODULES)):
         sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES
     source_hashes = {name: _sha256(path.read_bytes()) for name, path in sources.items()}

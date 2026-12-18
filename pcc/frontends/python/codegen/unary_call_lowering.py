@@ -123,6 +123,14 @@ NATIVE_BYTES_TYPE_MEMBERS = frozenset((
     "strip", "swapcase", "title", "translate", "upper", "zfill",
 ))
 NATIVE_BYTEARRAY_TYPE_MEMBERS = NATIVE_BYTES_TYPE_MEMBERS | {"take_bytes"}
+# The special methods only the bytes namespace holds (_bytes_type_special_names),
+# which a bytes subclass reaches through its MRO: ``bytes.__len__(b)``.
+NATIVE_BYTES_SPECIAL_MEMBERS = frozenset((
+    "__len__", "__add__", "__mul__", "__rmul__", "__mod__", "__rmod__",
+    "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__contains__",
+    "__getitem__", "__hash__", "__repr__", "__str__", "__iter__",
+    "__getnewargs__", "__bytes__",
+))
 # The int and float type namespaces (py_class.py, _number_type_member_names):
 # ``int.__add__(3, 4)`` and ``float.hex(x)`` call the namespace function, as
 # an int or float subclass's MRO lookup does. ``__new__`` is lowered apart,
@@ -159,7 +167,7 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
         "difference_update", "symmetric_difference_update",
     },
     "str": NATIVE_STR_TYPE_MEMBERS,
-    "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS,
+    "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | NATIVE_BYTES_SPECIAL_MEMBERS,
     "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS | {"pop"},
     "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
@@ -889,7 +897,7 @@ class UnaryCallLoweringMixin:
         if builtin_name == "tuple" and attr.name in _TUPLE_NAMESPACE_METHODS:
             return self._emit_slot_call_object(expr, "tuple." + attr.name)
         if attr.name == "__new__":
-            if builtin_name in ("str", "int", "float", "tuple"):
+            if builtin_name in ("str", "int", "float", "tuple", "bytes"):
                 # The allocator must receive the requested class. Rewriting
                 # str.__new__(cls, x) as str(x) discards subclass identity.
                 return self._emit_slot_call_object(expr, builtin_name + ".__new__")

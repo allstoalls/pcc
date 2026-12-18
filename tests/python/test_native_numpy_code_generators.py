@@ -5,8 +5,9 @@ process_src_template.py expands the .c.src and .h.src templates, tempita.py the
 .pyx.in Cython templates, generate_umath.py and generate_umath_doc.py write the
 ufunc tables, generate_numpy_api.py and generate_ufunc_api.py the C API tables,
 and verify_c_api_version.py checks the recorded API hash. Each script compiled
-with pcc's self backend writes, byte for byte, the files and messages that
-CPython writes from the same NumPy 2.4.4 sources.
+with pcc's self backend, by host pcc0 and by a native pcc1 (PCC_CURRENT_PCC1),
+writes, byte for byte, the files and messages that CPython writes from the same
+NumPy 2.4.4 sources.
 """
 from __future__ import annotations
 
@@ -73,14 +74,14 @@ def _outcome(command, runs, out):
     "generate_umath", "generate_umath_doc", "generate_numpy_api", "generate_ufunc_api",
     "verify_c_api_version", "process_src_template", "tempita",
 ))
-def test_numpy_code_generator_matches_cpython(tmp_path, name):
-    from pcc.frontends.python.pipeline import compile_python
-
+def test_numpy_code_generator_matches_cpython(tmp_path, name, python_program_compiler,
+                                              pcc_runtime_archive):
     script, runs = _runs(name, tmp_path / "cpython")
     expected = _outcome([sys.executable, "-E", "-s", str(script)], runs, tmp_path / "cpython")
     assert expected[1] or name == "verify_c_api_version", "CPython wrote no files"
     binary = tmp_path / (name + ".out")
-    compile_python(str(script), str(binary), backend="self")
+    python_program_compiler(str(script), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
     _script, runs = _runs(name, tmp_path / "native")
     native = _outcome([str(binary)], runs, tmp_path / "native")
     assert native[0] == expected[0]

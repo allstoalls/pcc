@@ -422,6 +422,7 @@ py_builtin_callable = extern("py_builtin_callable", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_str_ord = extern("py_str_ord", (c_ptr,), c_int64)
 py_str_ord_at_i64 = extern("py_str_ord_at_i64", (c_ptr, c_int64), c_int64)
 py_runtime_error_if_unset = extern(
@@ -1092,6 +1093,16 @@ def py_obj_add(a, b):
             right_text = py_str_payload(b)
             if ptr_is_null(right_text) == 0:
                 return py_str_concat(a, right_text)
+    if ((at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY)
+            and (bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START)
+            and pcc_capi_is_cext_type_tag(bt) == 0):
+        # bytes_concat takes a bytes subclass instance by its buffer,
+        # unless its class answers the reflected operator itself.
+        right_cls = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(right_cls) == 0 and ptr_is_null(py_class_lookup(right_cls, cstr("__radd__"))) != 0:
+            right_bytes = py_bytes_payload(b)
+            if ptr_is_null(right_bytes) == 0:
+                return py_bytes_concat(a, right_bytes)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START

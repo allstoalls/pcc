@@ -29,6 +29,7 @@ import pytest
 
 from pcc.frontends.python.codegen.unary_call_lowering import (
     NATIVE_BYTEARRAY_TYPE_MEMBERS,
+    NATIVE_BYTES_SPECIAL_MEMBERS,
     NATIVE_BYTES_TYPE_MEMBERS,
     NATIVE_BYTES_UNBOUND_MEMBERS,
     NATIVE_STR_TYPE_MEMBERS,
@@ -222,11 +223,18 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     assert _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_member_names") == (
         NATIVE_BYTES_TYPE_MEMBERS
     )
+    assert _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_special_names") == (
+        NATIVE_BYTES_SPECIAL_MEMBERS
+    )
     members = (REPO_ROOT / "pcc/runtime/py/py_bytes_members.py").read_text(encoding="utf-8")
     body = members.split("def py_bytes_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
-    # The runtime's member operations are bytearray's: bytes' and take_bytes.
-    assert set(re.findall(r'cstr\("(\w+)"\)', body)) == NATIVE_BYTEARRAY_TYPE_MEMBERS
-    # find keeps its separate bound-method operation.
+    # The runtime's member operations are bytearray's (bytes' and
+    # take_bytes), then find and the special methods a bytes subclass
+    # reaches through its MRO.
+    assert set(re.findall(r'cstr\("(\w+)"\)', body)) == NATIVE_BYTEARRAY_TYPE_MEMBERS | {"find"}
+    special = members.split("def _special_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
+    assert set(re.findall(r'cstr\("(\w+)"\)', special)) == NATIVE_BYTES_SPECIAL_MEMBERS
+    # An exact bytes's find keeps its separate bound-method operation.
     assert not NATIVE_BYTES_TYPE_MEMBERS & NATIVE_BYTES_UNBOUND_MEMBERS
 
 

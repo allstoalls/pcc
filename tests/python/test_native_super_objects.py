@@ -3,8 +3,10 @@
 ``s = super(B, self)`` and ``super()`` without arguments make super objects
 whose attributes follow the MRO after the given class; wrong arguments raise
 CPython's TypeError, ``__class__`` reads the defining class in every operand
-position, and nested classes call their own bases. Each program prints the
-same in CPython and compiled with pcc's self backend.
+position, and nested classes call their own bases. A super() call borrows
+the defining class; repeating it leaves the class alive. The instance that
+super().__new__(cls) returns can be stored straight into a class attribute.
+Each program prints the same in CPython and compiled with pcc's self backend.
 """
 from __future__ import annotations
 
@@ -121,6 +123,46 @@ class Sub(Action):
         c = self.Pseudo(n, al, "h"); self.l.append(c); return c
 s = Sub(); c = s.add("add", ["plus", "more"]); print(c.metavar, c.dest, c.help, c.o, isinstance(c, Action), type(c).__qualname__)
 ''',
+    'repeated_super_keeps_the_class': '''\
+from typing import Generic, Protocol, TypeVar
+T = TypeVar("T")
+class Base:
+    count = 0
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        Base.count += 1
+    def name(self): return "base"
+class Mid(Base):
+    def name(self): return "mid>" + super().name()
+m = Mid()
+names = [m.name() for _ in range(500)]
+for i in range(300):
+    class Leaf(Base): pass
+    class Shape(Protocol):
+        def area(self) -> float: ...
+    class Box(Generic[T]): pass
+print(names[-1], len(names), Base.count, Leaf.__name__, Shape._is_protocol, Box.__parameters__)
+print(Base.__name__, Mid.__mro__[1].__name__, Generic.__name__, Protocol.__name__)
+''',
+    'super_new_result_stored': '''\
+class NotConstant:
+    _obj = None
+    def __new__(cls):
+        if NotConstant._obj is None:
+            NotConstant._obj = super().__new__(cls)
+        return NotConstant._obj
+    def __repr__(self): return "<NOT CONSTANT>"
+class Plain:
+    def __new__(cls, *args):
+        self = super().__new__(cls)
+        self.args = args
+        return self
+class Child(Plain): pass
+a = NotConstant()
+items = [Plain(i) for i in range(200)]
+print(a, a is NotConstant(), type(a).__name__)
+print(items[-1].args, type(Child(5)).__name__, Child(6, 7).args)
+''',
 }
 
 
@@ -136,9 +178,11 @@ def test_super_matches_cpython(tmp_path, name):
     )
     assert expected.returncode == 0, expected.stderr[-2000:]
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on")
+    # The provenance probe reports a reference released more often than taken.
     native = subprocess.run(
         [str(binary)], capture_output=True, text=True, timeout=120,
-        env={**os.environ, "PATH": "/nonexistent"},
+        env={**os.environ, "PATH": "/nonexistent", "PCC_GC_REFCOUNT_PROVENANCE_PROBE": "2"},
     )
     assert native.returncode == 0, (native.stdout[-2000:], native.stderr[-2000:])
+    assert "pcc runtime:" not in native.stderr, native.stderr[-2000:]
     assert native.stdout == expected.stdout

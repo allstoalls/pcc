@@ -1568,6 +1568,21 @@ def py_class_is_tuple_subclass(cls) -> int:
     return 0
 
 
+@c_abi_export("py_class_is_bytes_subclass")
+def py_class_is_bytes_subclass(cls) -> int:
+    if not _ptr_is_class(cls):
+        return 0
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if py_builtin_type_class_tag(owner) == PY_TYPE_BYTES:
+            return 1
+        index = index + 1
+    return 0
+
+
 @c_abi_export("py_class_number_base")
 def py_class_number_base(cls) -> int:
     """PY_TYPE_INT or PY_TYPE_FLOAT when ``cls`` is int or float or derives
@@ -1587,8 +1602,9 @@ def py_class_number_base(cls) -> int:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int and float ``cls``'s MRO holds: each keeps
-    its value in the one appended payload owner, so two conflict."""
+    """How many of str, tuple, int, float and bytes ``cls``'s MRO holds:
+    each keeps its value in the one appended payload owner, so two
+    conflict."""
     if not _ptr_is_class(cls):
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -1597,7 +1613,8 @@ def _class_payload_bases(cls) -> int:
     index: int = 0
     while index < n_mro:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
-        if tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT:
+        if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
+                or tag == PY_TYPE_BYTES):
             count = count + 1
         index = index + 1
     return count
@@ -1734,6 +1751,28 @@ def py_tuple_payload(value):
     if ptr_is_null(payload) != 0 or is_tagged_int(payload) != 0:
         return null()
     if load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return null()
+    return payload
+
+
+@c_abi_export("py_bytes_payload")
+def py_bytes_payload(value):
+    """The exact bytes a bytes subclass instance holds, borrowed; NULL for
+    anything else, an exact bytes included. Immediate view only, as
+    py_tuple_payload: the payload is immutable and lives as long as the
+    instance holds it."""
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return null()
+    if not _ptr_is_instance(value):
+        return null()
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    slot = _instance_builtin_payload_slot(value, cls)
+    if ptr_is_null(slot) != 0:
+        return null()
+    payload = pcc_gc_load_ptr(value, slot)
+    if ptr_is_null(payload) != 0 or is_tagged_int(payload) != 0:
+        return null()
+    if load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_BYTES:
         return null()
     return payload
 
@@ -12622,9 +12661,12 @@ def _str_type_install_member(slots, tokens, operation: int) -> int:
 _BYTES_MEMBER_FIRST = 1
 _BYTES_MEMBER_LAST = 39
 _BYTEARRAY_MEMBER_LAST = 40
+_BYTES_SPECIAL_FIRST = 41
+_BYTES_SPECIAL_LAST = 61  # the special methods, then find
 py_bytes_member_call = extern("py_bytes_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_bytes_member_name = extern("py_bytes_member_name", (c_int64,), c_ptr)
 py_bytes_member_signature = extern("py_bytes_member_signature", (c_int64,), c_ptr)
+py_bytes_member_is_slot = extern("py_bytes_member_is_slot", (c_int64,), c_int64)
 
 
 def _bytes_type_member_names():
@@ -12637,8 +12679,15 @@ def _bytearray_type_member_names():
     return cstr(' take_bytes ')
 
 
+def _bytes_type_special_names():
+    """The special methods only the bytes type's namespace answers for."""
+    return cstr(' __len__ __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __getnewargs__ __bytes__ ')
+
+
 def _bytes_type_has_member(tag: int, name) -> int:
     if _names_contain(_bytes_type_member_names(), name) != 0:
+        return 1
+    if tag == PY_TYPE_BYTES and _names_contain(_bytes_type_special_names(), name) != 0:
         return 1
     return 1 if tag == PY_TYPE_BYTEARRAY and _names_contain(_bytearray_type_member_names(), name) != 0 else 0
 
@@ -12656,10 +12705,23 @@ def _bytes_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     if ptr_is_null(receiver) != 0:
         return null()
     result = null()
-    if is_tagged_int(receiver) != 0 or load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) != owner:
-        _member_receiver_error(1, _bytes_type_name(owner), py_bytes_member_name(operation), receiver)
+    payload = null()
+    if is_tagged_int(receiver) == 0 and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == owner:
+        payload = receiver
+    elif owner == PY_TYPE_BYTES:
+        # A bytes subclass instance: the members compute on the exact
+        # bytes it holds, as CPython's work on the bytes part of its layout.
+        payload = py_bytes_payload(receiver)
+    if ptr_is_null(payload) != 0:
+        # A slot wrapper (bytes.__add__) "requires" its type; a method
+        # descriptor (bytes.upper) "doesn't apply to" another.
+        kind: int = 0 if py_bytes_member_is_slot(operation) != 0 else 1
+        _member_receiver_error(kind, _bytes_type_name(owner), py_bytes_member_name(operation), receiver)
     else:
-        result = py_bytes_member_call(operation, receiver, args)
+        # The receiver keeps its payload; hold it across allocating helpers.
+        py_incref(payload)
+        result = py_bytes_member_call(operation, payload, args)
+        py_decref(payload)
     py_decref(receiver)
     return result
 
@@ -12725,6 +12787,16 @@ def _bytes_type_fill(slots, tokens, tag: int) -> int:
         if _bytes_type_install_member(slots, tokens, operation, tag) != 0:
             return -1
         operation = operation + 1
+    if tag == PY_TYPE_BYTES:
+        # bytes's special methods, find and __new__ reach a subclass's
+        # instances, which hold their bytes in the appended payload owner.
+        operation = _BYTES_SPECIAL_FIRST
+        while operation <= _BYTES_SPECIAL_LAST:
+            if _bytes_type_install_member(slots, tokens, operation, tag) != 0:
+                return -1
+            operation = operation + 1
+        if _number_type_install_new(slots, tokens, PY_TYPE_BYTES) != 0:
+            return -1
     # Failed construction never publishes a half-populated type.
     pcc_gc_store_root(root, load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE))
     return _special_copy(slots, tokens, _STR_TYPE_RESULT,
@@ -12789,6 +12861,9 @@ def _number_type_member_names(tag: int):
 
 
 def _number_type_name(tag: int):
+    """The name of int, float or (for its __new__) bytes."""
+    if tag == PY_TYPE_BYTES:
+        return cstr("bytes")
     return cstr("float") if tag == PY_TYPE_FLOAT else cstr("int")
 
 
@@ -12845,6 +12920,11 @@ def _float_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _number_new(PY_TYPE_FLOAT, args)
 
 
+@c_abi_export("pcc_bytes_new_entry")
+def _bytes_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _number_new(PY_TYPE_BYTES, args)
+
+
 def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
     """CPython's int.__new__/float.__new__ receiver errors."""
     owner = _number_type_name(tag)
@@ -12871,9 +12951,9 @@ def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
 
 
 def _number_new(tag: int, args: c_ptr) -> c_ptr:
-    """``int.__new__(cls, *args, **kwargs)`` (or float's): the value
-    ``int(*args, **kwargs)`` computes, held by a new ``cls`` instance when
-    ``cls`` is a subclass. NEW, or NULL with the exception set."""
+    """``int.__new__(cls, *args, **kwargs)`` (or float's or bytes's): the
+    value ``int(*args, **kwargs)`` computes, held by a new ``cls`` instance
+    when ``cls`` is a subclass. NEW, or NULL with the exception set."""
     cls = py_tuple_get(args, 0)
     positional = py_tuple_get(args, 1)
     keywords = py_tuple_get(args, 2)
@@ -12881,7 +12961,9 @@ def _number_new(tag: int, args: c_ptr) -> c_ptr:
     if ptr_is_null(cls) == 0 and ptr_is_null(positional) == 0 and ptr_is_null(keywords) == 0:
         if not _ptr_is_class(cls):
             _number_new_type_error(tag, cls, 0)
-        elif py_class_number_base(cls) != tag:
+        elif tag == PY_TYPE_BYTES and py_class_is_bytes_subclass(cls) == 0:
+            _number_new_type_error(tag, cls, 1)
+        elif tag != PY_TYPE_BYTES and py_class_number_base(cls) != tag:
             _number_new_type_error(tag, cls, 1)
         elif tag == PY_TYPE_INT and py_tuple_len(positional) > 2:
             # A subtype reaches long_new's clinic, not int()'s vectorcall
@@ -12905,7 +12987,7 @@ def _number_new(tag: int, args: c_ptr) -> c_ptr:
                     if ptr_is_null(instance) == 0:
                         slot = _instance_builtin_payload_slot(instance, cls)
                         if ptr_is_null(slot) != 0:
-                            _special_error(cstr("number subtype has no payload owner slot"))
+                            _special_error(cstr("builtin subtype has no payload owner slot"))
                             py_decref(instance)
                         else:
                             pcc_gc_store_ptr(instance, slot, value)
@@ -13092,6 +13174,8 @@ def _number_type_install_new(slots, tokens, tag: int) -> int:
     entry = function_addr("pcc_int_new_entry")
     if tag == PY_TYPE_FLOAT:
         entry = function_addr("pcc_float_new_entry")
+    elif tag == PY_TYPE_BYTES:
+        entry = function_addr("pcc_bytes_new_entry")
     store_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE,
         py_func_new_bound(entry, load_ptr(slots, _STR_TYPE_CAPTURES * C_POINTER_SIZE), cstr("__new__"), null()))
     if _special_adopt(slots, tokens, _STR_TYPE_FUNCTION) != 0:
@@ -13490,6 +13574,8 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
         table = _bytes_type_member_names()
         if tag == PY_TYPE_BYTEARRAY and _names_contain(_bytearray_type_member_names(), name) != 0:
             table = _bytearray_type_member_names()
+        if tag == PY_TYPE_BYTES and _names_contain(_bytes_type_special_names(), name) != 0:
+            table = _bytes_type_special_names()
     else:
         return null()
     if _names_contain(table, name) == 0 or _strs_eq(name, cstr("__new__")) != 0:

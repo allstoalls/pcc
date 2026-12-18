@@ -252,6 +252,9 @@ _FILE_ERRNO_FILENAME = 4
 _FILE_DYNAMIC_METHOD = 8
 _FILE_BOUND_METHOD = 9
 _FILE_FSPATH = 10
+# open() with an opener checks the path and the other arguments as a path open
+# does, then returns (path, flags) for the opener instead of opening.
+_FILE_OPENER_CHECK = 11
 _FILE_METHOD_CAPTURES = 0
 _FILE_METHOD_ARGS = 1
 _FILE_METHOD_CODE = 2
@@ -349,31 +352,67 @@ def _file_validate_cstr(value, label) -> int:
 
 
 def _file_validate_mode(mode) -> int:
+    """io.open's checks of the mode characters, with CPython's messages.
+
+    A mode without one of x, r, w and a passes here; FileIO reports it after
+    io.open has checked the binary-mode arguments (_file_mode_has_access).
+    """
     data = py_str_utf8(mode)
     count: int = py_str_byte_len(mode)
     seen: int = 0
-    base_count: int = 0
     index: int = 0
     while index < count:
         char: int = load_i8(data, index)
         bit: int = 0
-        if char == 114 or char == 119 or char == 97 or char == 120:
-            base_count = base_count + 1
-        elif char == 98:
+        if char == 120:  # x
             bit = 1
-        elif char == 116:
+        elif char == 114:  # r
             bit = 2
-        elif char == 43:
+        elif char == 119:  # w
             bit = 4
-        else:
-            return _file_error(2, cstr("invalid file mode"))
-        if bit and (seen & bit):
-            return _file_error(2, cstr("invalid duplicate mode character"))
+        elif char == 97:  # a
+            bit = 8
+        elif char == 43:  # +
+            bit = 16
+        elif char == 116:  # t
+            bit = 32
+        elif char == 98:  # b
+            bit = 64
+        if bit == 0 or (seen & bit) != 0:
+            return _file_invalid_mode(mode)
         seen = seen | bit
         index = index + 1
-    if base_count != 1 or (seen & 3) == 3:
-        return _file_error(2, cstr("must have exactly one of create/read/write/append and text/binary mode"))
+    if (seen & 96) == 96:
+        return _file_error(2, cstr("can't have text and binary mode at once"))
+    access: int = (seen & 1) + ((seen >> 1) & 1) + ((seen >> 2) & 1) + ((seen >> 3) & 1)
+    if access > 1:
+        return _file_error(2, cstr("must have exactly one of create/read/write/append mode"))
     return 0
+
+
+def _file_invalid_mode(mode) -> int:
+    # CPython: "invalid mode: 'rr'".
+    message = stack_alloc(160)
+    prefix = cstr("invalid mode: '")
+    length: int = _file_message_append(message, 0, prefix, strlen(prefix))
+    length = _file_message_append(message, length, py_str_utf8(mode), py_str_byte_len(mode))
+    store_i8(message, length, 39)
+    store_i8(message, length + 1, 0)
+    return _file_error(2, message)
+
+
+def _file_mode_has_access(mode) -> int:
+    """FileIO's check that the mode opens the file in one way."""
+    data = py_str_utf8(mode)
+    count: int = py_str_byte_len(mode)
+    index: int = 0
+    while index < count:
+        char: int = load_i8(data, index)
+        if char == 120 or char == 114 or char == 119 or char == 97:
+            return 0
+        index = index + 1
+    return _file_error(2, cstr(
+        "Must have exactly one of create/read/write/append mode and at most one plus"))
 
 
 def _file_native_mode(mode, output) -> None:
@@ -687,7 +726,66 @@ def _file_attribute(file, name):
     return null()
 
 
+def _file_opener_flags(mode) -> int:
+    """The os.open flags io.FileIO gives an opener for ``mode``, as in
+    CPython's Modules/_io/fileio.c, with O_CLOEXEC; Linux or Darwin values."""
+    darwin: int = 1 if load_i8(target_sys_platform(), 0) == 100 else 0
+    creat: int = 512 if darwin else 64
+    trunc: int = 1024 if darwin else 512
+    excl: int = 2048 if darwin else 128
+    append: int = 8 if darwin else 1024
+    flags: int = 16777216 if darwin else 524288
+    data = py_str_utf8(mode)
+    count: int = py_str_byte_len(mode)
+    readable: int = 0
+    writable: int = 0
+    index: int = 0
+    while index < count:
+        letter: int = load_i8(data, index) & 255
+        if letter == 114:  # r
+            readable = 1
+        elif letter == 119:  # w
+            writable = 1
+            flags = flags | creat | trunc
+        elif letter == 120:  # x
+            writable = 1
+            flags = flags | excl | creat
+        elif letter == 97:  # a
+            writable = 1
+            flags = flags | append | creat
+        elif letter == 43:  # +
+            readable = 1
+            writable = 1
+        index = index + 1
+    if readable != 0 and writable != 0:
+        return flags | 2  # O_RDWR
+    if readable != 0:
+        return flags  # O_RDONLY
+    return flags | 1  # O_WRONLY
+
+
+def _file_opener_arguments(slots, path, mode) -> int:
+    """RESULT becomes ``(path, flags)``, the arguments of open()'s opener."""
+    flags: int = _file_opener_flags(mode)
+    _file_drop(slots, _FILE_TEMP)
+    store_ptr(slots, _FILE_TEMP * _FILE_BYTES, py_int_from_i64(flags))
+    if _file_adopt(slots, _FILE_TEMP) != 0:
+        return -1
+    arguments = py_tuple_new(2)
+    if ptr_is_null(arguments):
+        return _file_error(19, cstr("cannot allocate the opener arguments"))
+    py_tuple_set_item(arguments, 0, path)
+    py_tuple_set_item(arguments, 1, load_ptr(slots, _FILE_TEMP * _FILE_BYTES))
+    _file_drop(slots, _FILE_RESULT)
+    store_ptr(slots, _FILE_RESULT * _FILE_BYTES, arguments)
+    return 0
+
+
 def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int:
+    opener_check: int = 0
+    if descriptor_mode == _FILE_OPENER_CHECK:
+        opener_check = 1
+        descriptor_mode = 0
     path = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
     if descriptor_mode == 0 and _file_is_descriptor(path) != 0:
         # open(3) adopts descriptor 3 and closes it with the file.
@@ -747,8 +845,6 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     if _file_validate_mode(mode) != 0:
         return -1
     binary: int = _mode_is_binary(mode)
-    if buffering == 0 and binary == 0:
-        return _file_error(2, cstr("can't have unbuffered text I/O"))
     encoding = load_ptr(slots, _FILE_ENCODING * _FILE_BYTES)
     errors = load_ptr(slots, _FILE_ERRORS * _FILE_BYTES)
     newline = load_ptr(slots, _FILE_NEWLINE * _FILE_BYTES)
@@ -759,6 +855,13 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
             return _file_error(2, cstr("binary mode doesn't take an errors argument"))
         if _file_is_none(newline) == 0:
             return _file_error(2, cstr("binary mode doesn't take a newline argument"))
+    if _file_mode_has_access(mode) != 0:
+        return -1
+    if opener_check != 0:
+        # io.open checks the rest after FileIO has opened the file.
+        return _file_opener_arguments(slots, path, mode)
+    if buffering == 0 and binary == 0:
+        return _file_error(2, cstr("can't have unbuffered text I/O"))
     codec: int = 0
     policy: int = 0
     signature: int = 0
@@ -1402,6 +1505,8 @@ def _file_guarded(first, second, encoding, errors, newline, operation: int, limi
             status = _file_bound_method_body(slots, limit)
         elif operation == _FILE_FSPATH:
             status = _file_fspath_body(slots)
+        elif operation == _FILE_OPENER_CHECK:
+            status = _file_open_body(slots, _FILE_OPENER_CHECK, limit)
         elif operation == 3:
             status = _file_write_body(slots)
         elif operation == 4:
@@ -1442,6 +1547,49 @@ def py_file_open_buffered(path, mode, encoding, errors, newline, buffering: int)
 def py_file_fdopen_options(descriptor, mode, encoding, errors, newline, closefd: int, buffering: int):
     operation: int = _FILE_FDOPEN_OWNED if closefd else _FILE_FDOPEN_BORROWED
     return _file_guarded(descriptor, mode, encoding, errors, newline, operation, buffering)
+
+
+@c_abi_export("py_file_opener_arguments")
+def py_file_opener_arguments(path, mode, encoding, errors, newline, buffering: int):
+    """Check an open() of ``path`` as io.open does; NEW ``(path, flags)`` for
+    its opener, the path after os.fspath."""
+    return _file_guarded(path, mode, encoding, errors, newline, _FILE_OPENER_CHECK, buffering)
+
+
+@c_abi_export("py_file_name_by_path")
+def py_file_name_by_path(file, name) -> int:
+    """Give a file opened on the descriptor an opener returned the path open()
+    was given as its name; -1 with MemoryError."""
+    opened = load_ptr(file, _FILE_OPENED)
+    if ptr_is_null(opened):
+        return 0
+    name_length: int = _file_text_length(name)
+    old_name: int = load_i64(opened, _FILE_OPENED_NAME)
+    rest: int = 0
+    field: int = _FILE_OPENED_MODE
+    while field <= _FILE_OPENED_ERRORS:
+        if load_i64(opened, field) > 0:
+            rest = rest + load_i64(opened, field)
+        field = field + 8
+    texts: int = _FILE_OPENED_TEXT
+    if old_name > 0:
+        texts = texts + old_name
+    total: int = _FILE_OPENED_TEXT + rest
+    if name_length > 0:
+        total = total + name_length
+    renamed = malloc(total)
+    if ptr_is_null(renamed):
+        return _file_error(19, cstr("cannot allocate file object"))
+    memcpy(renamed, opened, _FILE_OPENED_TEXT)
+    store_i64(renamed, _FILE_OPENED_NAME_IS_BYTES,
+              1 if name_length >= 0 and _type_of(name) == PY_TYPE_BYTES else 0)
+    at: int = _file_text_copy(renamed, _FILE_OPENED_TEXT, _FILE_OPENED_NAME, name, name_length)
+    memcpy(ptr_add(renamed, at), ptr_add(opened, texts), rest)
+    store_ptr(file, _FILE_OPENED, renamed)
+    free(opened)
+    # Bits 30 and up name the descriptor; the name is the path now.
+    store_i64(file, 32, load_i64(file, 32) & (_FILE_DESCRIPTOR_NAME - 1))
+    return 0
 
 
 @c_abi_export("py_file_fspath")

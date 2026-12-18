@@ -61,6 +61,7 @@ from typing import Optional, cast
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
@@ -6681,7 +6682,7 @@ class ClassLowering:
                     name=self._fresh(".base.type"),
                 ))
                 continue
-            if (b.ident in ("frozenset", "bytes", "bytearray")
+            if (b.ident in ("frozenset", "bytearray")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # An instance would need the container's own storage, which
                 # no native class layout provides; dropping the base like a
@@ -6692,15 +6693,16 @@ class ClassLowering:
                     + ", whose native instances have no " + b.ident + " storage"
                 )
             if b.ident in ("str", "tuple") or (
-                    b.ident in ("int", "float")
+                    b.ident in ("int", "float", "bytes")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # Canonical builtin bases participate in native C3 and layout;
-                # an instance keeps its str, tuple, int or float value in the
-                # appended payload owner. User classes with these names were
-                # resolved above.
+                # an instance keeps its str, tuple, int, float or bytes value
+                # in the appended payload owner. User classes with these
+                # names were resolved above.
                 base_tag = {
                     "str": PY_TYPE_STR, "tuple": PY_TYPE_TUPLE,
                     "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT,
+                    "bytes": PY_TYPE_BYTES,
                 }[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
@@ -7965,6 +7967,40 @@ class ClassLowering:
         for key in self.parent._hoisted_method_capture_params:
             if key[0] == class_name:
                 return True
+        return False
+
+    def class_binds_constructor_attribute(self, class_name: str) -> bool:
+        """Whether ``__init__`` or ``__new__`` of the class is a class-body binding.
+
+        ``__init__ = _init`` in the class body, or a decorated
+        ``def __init__`` that method_decorators splits into an undecorated
+        function and ``__init__ = dec(...)``, makes the attribute whatever
+        the class statement stored; no native method of that name exists.
+        The first class along the bases this module knows that defines the
+        name decides, as the MRO would.
+        """
+        for method_name in ("__init__", "__new__"):
+            queue = [class_name]
+            visited: set[str] = set()
+            while queue:
+                name = queue.pop(0)
+                if name in visited:
+                    continue
+                visited.add(name)
+                info = self.classes.get(name)
+                if info is None:
+                    continue
+                if method_name in info.methods:
+                    break
+                bound = False
+                for attr_name, _value in info.class_attr_initializers:
+                    if attr_name == method_name:
+                        bound = True
+                if bound:
+                    return True
+                for base_name in self._class_declared_base_names(info):
+                    if base_name != "object":
+                        queue.append(base_name)
         return False
 
     def method_name_is_closure(self, info, method_name: str) -> bool:
@@ -9859,11 +9895,11 @@ class ClassLowering:
         return None
 
     def class_holds_builtin_value(self, info) -> bool:
-        """Whether ``info`` (transitively) derives from int, float, str or
-        tuple. The builtin's ``__new__`` gives such an instance its value, also
-        when the call has no arguments."""
+        """Whether ``info`` (transitively) derives from int, float, str,
+        tuple or bytes. The builtin's ``__new__`` gives such an instance its
+        value, also when the call has no arguments."""
         for name in self._class_ancestor_names(info):
-            if name in ("int", "float", "str", "tuple") and name not in self.classes:
+            if name in ("int", "float", "str", "tuple", "bytes") and name not in self.classes:
                 return True
         return False
 

@@ -147,8 +147,8 @@ def real_runtime_skip_reason() -> str:
         "harness measures only the LOGICAL scheduler model and cannot produce "
         "RSS/latency/GC-pause numbers. Use the separately gated current-machine "
         "runner scripts/run_vthread_1m_gate.py, which links py_virtual_thread_* "
-        "from pcc/runtime/src/pcc_threads.c and emits source-bound GC0..4 "
-        "production-runtime metrics"
+        "from pcc/runtime/src/pcc_threads.c and emits source-bound "
+        "production-runtime metrics for the collector"
     )
 
 

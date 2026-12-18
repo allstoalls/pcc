@@ -139,9 +139,12 @@ def test_general_decorators_become_a_class_body_assignment():
         "    def mixed():\n        return 3\n"
         "    @deco\n"
         "    def __eq__(self, other):\n        return True\n"
+        "    @deco\n"
+        "    def __init_subclass__(cls):\n        pass\n"
     )
     names = [stmt.name if isinstance(stmt, pa.FuncDef) else type(stmt).__name__ for stmt in body]
-    assert names == [HIDDEN_METHOD_PREFIX + "m", "Assign", "s", "mixed", "__eq__"]
+    assert names == [HIDDEN_METHOD_PREFIX + "m", "Assign", "s", "mixed",
+                     HIDDEN_METHOD_PREFIX + "__eq__", "Assign", "__init_subclass__"]
     hidden, assign = body[0], body[1]
     assert hidden.decorators == ()
     assert [target.ident for target in assign.targets] == ["m"]
@@ -150,8 +153,12 @@ def test_general_decorators_become_a_class_body_assignment():
     inner = outer.args[0]
     assert isinstance(inner, pa.Call) and isinstance(inner.func, pa.Call)
     assert inner.args[0].ident == HIDDEN_METHOD_PREFIX + "m"
-    # Native kinds, mixed lists and dunder methods keep their decorators.
-    assert [len(stmt.decorators) for stmt in body[2:]] == [1, 2, 1]
+    # A dunder method is split like any other; native kinds, mixed lists and
+    # the implicit class methods, which type.__new__ wraps only when they are
+    # functions, keep their decorators.
+    assert [len(stmt.decorators) for stmt in body[2:4]] == [1, 2]
+    assert [target.ident for target in body[5].targets] == ["__eq__"]
+    assert len(body[6].decorators) == 1
 
 
 @pytest.mark.parametrize("name,native", (
@@ -236,9 +243,9 @@ print(box[1], box[0:2], box.pick(2), twice(4), twice("ab"))
 
 
 def test_overload_stubs_a_later_def_replaces_are_dropped():
-    # protobuf's containers.py overloads __getitem__; a dunder method keeps
-    # its decorators, so class_gen stopped at "does not handle decorator
-    # 'overload'".  Only the last def of a name is ever bound.
+    # protobuf's containers.py overloads __getitem__; class_gen stopped at
+    # "does not handle decorator 'overload'" on it. Only the last def of a
+    # name is ever bound.
     from pcc.frontends.python.py_lift import parse_and_lift
 
     module = parse_and_lift(OVERLOADS, "overloads.py", "overloads")
@@ -247,9 +254,12 @@ def test_overload_stubs_a_later_def_replaces_are_dropped():
     assert methods == [("__init__", 0), ("__getitem__", 0), ("pick", 0)]
     functions = [stmt.name for stmt in module.body if isinstance(stmt, pa.FuncDef)]
     assert functions == ["twice"]
-    # A stub nothing replaces stays, decorator included.
+    # A stub nothing replaces stays, and overload is applied to it as
+    # CPython applies it.
     alone = _class_body("from typing import overload\nclass C:\n    @overload\n    def __len__(self):\n        ...\n")
-    assert [(stmt.name, len(stmt.decorators)) for stmt in alone if isinstance(stmt, pa.FuncDef)] == [("__len__", 1)]
+    assert [(stmt.name, len(stmt.decorators)) for stmt in alone if isinstance(stmt, pa.FuncDef)] == [
+        (HIDDEN_METHOD_PREFIX + "__len__", 0)]
+    assert [stmt.targets[0].ident for stmt in alone if isinstance(stmt, pa.Assign)] == ["__len__"]
 
 
 @pytest.mark.integration

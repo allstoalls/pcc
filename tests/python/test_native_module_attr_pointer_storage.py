@@ -214,7 +214,32 @@ def test_source_constant_storage_survives_export_wire(tmp_path, provider_name, b
     assert all(values[key]["has_module_storage"] for key in ("TEXT", "TOKEN", "FLAG"))
 
 
-@pytest.mark.parametrize("declaration", ("FLAG = True", "FLAG = 1.5", "from pcc.extern import c_int64\nFLAG = 7"))
+@pytest.mark.parametrize("declaration", ("FLAG = True", "FLAG = 1.5"))
+def test_scalar_global_assigned_by_another_module_has_object_storage(tmp_path, declaration):
+    """Another module's ``raw_provider.FLAG = []`` keeps FLAG in an object slot.
+
+    An unannotated bool or float literal otherwise gets an unboxed slot that
+    no other value can replace.
+    """
+    from pcc.frontends.python.export_meta import decode_type
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+    from pcc.frontends.python.py_ast import DynType
+    provider = tmp_path / "raw_provider.py"
+    provider.write_text(declaration + "\n")
+    entry = tmp_path / "entry.py"
+    entry.write_text("import raw_provider\ndef main():\n    raw_provider.FLAG = []\nmain()\n")
+    _, exports, _ = build_closed_world_context(
+        [str(provider), str(entry)], ["raw_provider", "entry"], merge_exports=False,
+    )
+    info = exports["raw_provider"]["FLAG"]
+    assert info["kind"] == "module_global", info
+    assert isinstance(decode_type(info["value_ty"]), DynType), info
+    assert info["storage_owner"] == "managed", info
+    _, unwritten, _ = build_closed_world_context([str(provider)], ["raw_provider"], merge_exports=False)
+    assert not isinstance(decode_type(unwritten["raw_provider"]["FLAG"]["value_ty"]), DynType)
+
+
+@pytest.mark.parametrize("declaration", ("from pcc.extern import c_int64\nFLAG = 7",))
 def test_raw_module_attribute_mutation_fails_explicitly(tmp_path, monkeypatch, capfd, declaration):
     from pcc.frontends.python.pipeline import compile_python_multi
     _configure(monkeypatch)

@@ -1466,102 +1466,28 @@ def test_residual_numeric_libc_is_owned_by_freestanding_pcc_python(
         assert owners[symbol] == expected_owner, symbol
 
 
-def test_regex_object_bridge_is_owned_by_pcc_python(
+def test_regex_engine_is_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
+    # re is CPython's package over _sre.py. Its matcher, a port of _sre's,
+    # is freestanding pcc-Python, and py_sre_runtime gives it the str,
+    # bytes and code objects. The earlier engine and its bridge are gone.
     members = _archive_members(pcc_runtime_archive)
-    assert "py_re_engine_obj.o" not in members
-    assert "py_re_engine_runtime.o" in members
-    assert "py_re_bridge_entry.o" in members
+    for retired in (
+        "py_re.o", "py_re_bridge_entry.o", "py_re_engine_runtime.o",
+        "py_re_match_class.o", "py_re_match_runtime.o",
+        "freestanding_re_engine.o", "py_re_engine.o", "py_re_engine_obj.o",
+    ):
+        assert retired not in members, retired
+    assert "freestanding_sre_engine.o" in members
+    assert "py_sre_runtime.o" in members
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
-    for symbol in (
-        "py_re_engine_findall",
-        "py_re_engine_sub",
-        "py_re_engine_split",
-        "py_re_engine_truth",
-        "py_re_engine_truth_flags",
-        "py_re_engine_truth_flags_from",
-        "py_re_engine_pattern_supported",
-    ):
-        assert owners[symbol] == {"py_re_engine_runtime.o"}, symbol
-    # e00cfc9a7 moved the guarded public entries (compile and fullmatch
-    # take checked roots and leases) into the pcc-Python bridge module.
-    for symbol in ("py_re_compile_obj", "py_re_engine_fullmatch_flags"):
-        assert owners[symbol] == {"py_re_bridge_entry.o"}, symbol
-
-
-def test_regex_core_is_owned_by_freestanding_pcc_python(
-    pcc_runtime_archive: Path,
-) -> None:
-    members = _archive_members(pcc_runtime_archive)
-    assert "py_re_engine.o" not in members
-    assert "freestanding_re_engine.o" in members
-
-    owners = _defined_symbol_owners(pcc_runtime_archive)
-    expected_owner = {"freestanding_re_engine.o"}
-    for symbol in (
-        "pcc_re_engine_supported",
-        "pcc_re_engine_supported_flags",
-        "pcc_re_engine_compile_count",
-        "pcc_re_engine_run_flags",
-        "pcc_re_engine_run_from",
-        "pcc_re_engine_run",
-        "pcc_re_engine_group_names_flags",
-        "pcc_re_engine_group_names",
-    ):
-        assert owners[symbol] == expected_owner
-
-
-def test_freestanding_regex_core_reuses_compiled_program(
-    tmp_path: Path,
-    pcc_runtime_archive: Path,
-) -> None:
-    source = tmp_path / "freestanding_re_cache_probe.c"
-    executable = tmp_path / "freestanding_re_cache_probe"
-    source.write_text(
-        r'''
-#include <stdint.h>
-
-int pcc_re_engine_supported(const char *pattern);
-int64_t pcc_re_engine_compile_count(void);
-int pcc_re_engine_run(const char *pattern, const char *text, int64_t text_len,
-                      int is_search, int64_t *caps, int caps_len,
-                      int64_t *ngroups_out);
-
-int main(void) {
-    int64_t caps[64];
-    int64_t groups = -1;
-    int64_t before = pcc_re_engine_compile_count();
-    if (!pcc_re_engine_supported("a+")) return 1;
-    if (!pcc_re_engine_supported("a+")) return 2;
-    if (pcc_re_engine_run("a+", "aa", 2, 0, caps, 64, &groups) != 1) return 3;
-    if (groups != 0 || caps[0] != 0 || caps[1] != 2) return 4;
-    if (pcc_re_engine_compile_count() != before + 1) return 5;
-    return 0;
-}
-''',
-        encoding="utf-8",
-    )
-    build = subprocess.run(
-        [
-            "clang",
-            str(source),
-            str(pcc_runtime_archive),
-            "-pthread",
-            "-lm",
-            "-o",
-            str(executable),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    run = subprocess.run(
-        [str(executable)], capture_output=True, text=True, timeout=30
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
+    for symbol in ("pcc_sre_find", "pcc_sre_find_all", "pcc_sre_core_match", "pcc_sre_core_search"):
+        assert owners[symbol] == {"freestanding_sre_engine.o"}, symbol
+    for symbol in ("pcc_sre_run", "pcc_sre_run_all", "pcc_sre_text", "pcc_sre_code"):
+        assert owners[symbol] == {"py_sre_runtime.o"}, symbol
+    assert not [symbol for symbol in owners if symbol.startswith(("py_re_", "pcc_re_"))]
 
 
 def test_pcc_python_path_semantics_cover_components_environment_and_relpath(

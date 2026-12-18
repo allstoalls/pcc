@@ -6,12 +6,11 @@ death rates stay high. Every SAMPLE_EVERY rounds a CSV line is printed:
 
     elapsed_ms,rss_bytes,peak_rss_bytes,pause_n,pause_sum_us,pause_max_us,
     pause_lt_100us,pause_lt_1ms,pause_lt_10ms,pause_ge_10ms,ops,
-    heap_in_use,heap_capacity,zpage_capacity,zpage_used,zpage_span,
-    zpage_free_capacity
+    heap_in_use,heap_capacity
 
 Bounded by argv[1] = total rounds (smoke tiers pass a small number;
-the manual minutes-scale tier passes a large one). Runs identically
-under any PCC_GC_BACKEND=0..4. Deterministic (no randomness).
+the manual minutes-scale tier passes a large one). Deterministic (no
+randomness).
 """
 import sys
 
@@ -23,18 +22,6 @@ pcc_os_heap_in_use_bytes = extern("pcc_os_heap_in_use_bytes", (), c_int64)
 pcc_os_heap_capacity_bytes = extern("pcc_os_heap_capacity_bytes", (), c_int64)
 pcc_gc_telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
 pcc_monotonic_us = extern("pcc_runtime_monotonic_us", (), c_int64)
-pcc_gc_backend4_zpage_capacity_bytes = extern(
-    "pcc_gc_backend4_zpage_capacity_bytes", (), c_int64
-)
-pcc_gc_backend4_zpage_used_bytes = extern(
-    "pcc_gc_backend4_zpage_used_bytes", (), c_int64
-)
-pcc_gc_backend4_zpage_span_bytes = extern(
-    "pcc_gc_backend4_zpage_span_bytes", (), c_int64
-)
-pcc_gc_backend4_zpage_free_capacity_bytes = extern(
-    "pcc_gc_backend4_zpage_free_capacity_bytes", (), c_int64
-)
 
 PAUSE_COUNT = 32
 PAUSE_SUM_US = 33
@@ -117,14 +104,6 @@ def main() -> int:
                 + str(pcc_os_heap_in_use_bytes())
                 + ","
                 + str(pcc_os_heap_capacity_bytes())
-                + ","
-                + str(pcc_gc_backend4_zpage_capacity_bytes())
-                + ","
-                + str(pcc_gc_backend4_zpage_used_bytes())
-                + ","
-                + str(pcc_gc_backend4_zpage_span_bytes())
-                + ","
-                + str(pcc_gc_backend4_zpage_free_capacity_bytes())
             )
         r = r + 1
     print("done," + str(ops))

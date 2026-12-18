@@ -675,6 +675,22 @@ class AssignmentStoreLoweringMixin:
         release_value: bool = False,
     ) -> None:
         """Runtime attribute store given a pre-computed value."""
+        if isinstance(target.obj, Name):
+            native_module = getattr(self, "_native_module_aliases", {}).get(target.obj.ident)
+            info = None
+            if native_module is not None:
+                info = (self._native_module_exports or {}).get(native_module, {}).get(target.name)
+            if isinstance(info, dict) and info.get("kind") in ("module_global", "constant"):
+                # ``saved, Options.flag = Options.flag, False`` rebinds the
+                # compiled module's global as a plain assignment does: its
+                # value cell and its namespace. py_obj_setattr would update
+                # only the namespace, and the module's own code would keep
+                # reading the old value.
+                self._emit_attr_store_value(target, value, value_ty)
+                if release_value and isinstance(value.type, ir.PointerType):
+                    if value not in self._cpy_values:
+                        self._gc_release(value)
+                return
         obj = self._emit_expr(target.obj)
         v_obj = marshal.marshal_to_object(
             self.builder,

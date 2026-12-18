@@ -175,6 +175,7 @@ class UserFunctionDeclLoweringMixin:
                         or self._decorator_is_user_factory_call(d)
                         or self._decorator_is_functools_applied(d)
                         or self._decorator_reads_decorated_binding(d)
+                        or self._decorator_is_runtime_value(d)
                     ):
                         unrecognised.append(d)
                 i += 1

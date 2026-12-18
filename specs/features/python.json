@@ -310,11 +310,11 @@
     },
     {
       "id": "python.classes.builtin-container-bases",
-      "title": "Classes deriving from frozenset, bytes and bytearray",
+      "title": "Classes deriving from frozenset and bytearray",
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A class whose base is the builtin frozenset, bytes or bytearray. Native class layouts carry no storage of those types, so lowering rejects the class definition explicitly instead of dropping the base. list and set bases are python.classes.list-set-bases; dict subclasses keep item storage and str and tuple subclasses keep payload views. A user class named like one of them is an ordinary base. No runtime support is claimed.",
+      "scope": "A class whose base is the builtin frozenset or bytearray. Native class layouts carry no storage of those types, so lowering rejects the class definition explicitly instead of dropping the base. list and set bases are python.classes.list-set-bases, bytes bases python.classes.bytes-subclasses; dict subclasses keep item storage and str and tuple subclasses keep payload views. A user class named like one of them is an ordinary base. No runtime support is claimed.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_builtin_container_bases.py::test_builtin_container_base_is_rejected_explicitly",
@@ -1255,6 +1255,61 @@
       "tests": [
         "tests/python/test_number_subclasses.py::test_int_and_float_subclasses_match_cpython",
         "tests/python/test_number_subclasses.py::test_codegen_number_member_tables_match_the_runtime_namespaces"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.classes.bytes-subclasses",
+      "title": "Classes derived from bytes",
+      "chapter_ids": [
+        "stdtypes.bytes-methods",
+        "datamodel.object-new",
+        "datamodel.special-method-lookup"
+      ],
+      "scope": "A class deriving from bytes keeps the builtin type in its MRO and holds the exact bytes in the appended payload slot (py_class.py_bytes_payload), as int, float, str and tuple subclasses do; a second payload base raises CPython's instance lay-out conflict. The bytes type namespace holds __new__ (a staticmethod: bytes.__new__(B, v), super().__new__(cls, v) in an overriding __new__, its type errors), find, and the special methods __len__, __add__, __mul__, __rmul__, __mod__, __rmod__, the comparisons, __contains__, __getitem__, __hash__, __repr__, __str__, __iter__, __getnewargs__ and __bytes__ (py_bytes_members operations 41-61, which bytes.__len__(b) and the like call natively); its other methods take the instance's payload, so methods, operators, hashing, dict and set keys, sorting, bytes(), str()/repr() and copying read the value, and an inherited operation returns plain bytes. bytes-like consumers (concatenation from either side, join, bytearray(), %b, search arguments, memoryview()) read the payload's buffer. Gaps: a memoryview of an instance has the held bytes, not the instance, as its .obj. Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "ac2aa3d15d23f58cdc652733df01099f20251e4a25b4d91343589a9f834ff5c6"
+          },
+          {
+            "path": "pcc/runtime/py/py_bytes_members.py",
+            "sha256": "f97093686a02e7b1a546f46b212ee13da54bf66c2a238d2c7b7a295df1b968f3"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_stubs.py",
+            "sha256": "b20aa8201f56c5f1e19deb1242731dcf16c7cbc3d81c84eb7212249c87c43d7d"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "621969aa34160097261617fdcc93cc6a57ce561f360349ce8f3d8f3f66200869"
+          },
+          {
+            "path": "pcc/runtime/py/py_format_runtime.py",
+            "sha256": "fe7ef45189a3d388a90974b026e471e1664c62d17a9eaed9408302b265da4fea"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "2cd7793d94b4e49b088cce0df135a7fe61976d4bdba3b3e08846e685289bbd29"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "d7b6cf32979c9601fb1bf90481d4e6bfbf9debfa012737cd47c93824257bb86d"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/unary_call_lowering.py",
+            "sha256": "695b471a34d859eaa687c7fd169454ea35a683da443fc8c701e0b6442fc247a0"
+          }
+        ],
+        "source_revision": "sha256:e5db66231c43905d3e764e96fd465926b7489c8aa54237bd1a8a27843cfb56c5"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_bytes_subclasses.py::test_bytes_subclasses_match_cpython",
+        "tests/python/test_native_bytes_subclasses.py::test_re_matches_a_bytes_subclass_subject"
       ],
       "diagnostics": [],
       "evidence": []

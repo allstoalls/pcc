@@ -172,10 +172,15 @@ due and wait for the maintainer.
   with `pcc --python-library --emit-llvm` before archive-dependent suites. For a HEAD snapshot use
   `UV_NO_SYNC=1 PYTHONPATH=<snapshot>`.
 - Start with the smallest regression, then the original integration scenario and sensitive subsystem checks.
-  Isolate known HEAD failures in focused diagnosis and account for them in whole-language results. A feature
-  needs specification-linked unit tests, an executed program, a reference comparison and a ledger update. Use
-  `supported`, `explicitly_unimplemented` or `missing`, and map each unimplemented diagnostic to a feature.
-  Record missing tools and unrun cases.
+  A feature needs specification-linked unit tests, an executed program, a reference comparison and a ledger
+  update. Use `supported`, `explicitly_unimplemented` or `missing`, and map each unimplemented diagnostic to a
+  feature. Record missing tools and unrun cases.
+- **Fix every failure you meet.** A failing test, crash or wrong output found during a round is part of that
+  round, even when it also fails on HEAD or predates your change. "Pre-existing" describes a failure; it is
+  never a reason to leave it. Diagnose it, fix it at its owner with a regression test, and rerun the check
+  that found it. Do not deselect, skip, weaken or relabel it. Rework a test of a removed subsystem onto the
+  current code, or delete it when nothing it checks remains. Stop only when the fix needs a maintainer
+  decision or another project's owner; then record that blocker on the owning issue and in the report.
 - Run whole affected-language validation before publication, subject to the CI-only rule. For pcc1, compile
   the changed case with a function and `-o`, then execute it. Critical compiler/runtime changes require their
   native/bootstrap gates for qualification. Run dependent stages in order and stop at the first failure. Check

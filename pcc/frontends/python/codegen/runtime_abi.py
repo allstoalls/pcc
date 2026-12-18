@@ -1162,8 +1162,6 @@ def _runtime_signatures_part_27():
     # results; mkstemp borrows its arguments.
     "py_tempfile_mkstemp": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_tempfile_gettempdir": (_PYOBJ, [], False),
-    # re.error (re.PatternError): NEW reference to the one class.
-    "py_re_error_type": (_PYOBJ, [], False),
     "py_file_fdopen_function": (_PYOBJ, [], False),
     "py_file_fdopen_options": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_file_close_checked": (_VOID, [_PYOBJ], False),
@@ -1176,24 +1174,11 @@ def _runtime_signatures_part_27():
     "py_os_mkdir_function": (_PYOBJ, [], False),
     "py_tempdir_new": (_PYOBJ, [_PYOBJ], False),
     "py_tempdir_cleanup": (_VOID, [_PYOBJ], False),
-    "py_re_escape": (_PYOBJ, [_PYOBJ], False),
-    "py_re_match": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_re_match_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_fullmatch": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_re_fullmatch_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_search": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_re_search_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
     }
 
 
 def _runtime_signatures_part_28():
     return {
-    "py_re_findall_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_finditer_flags": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64], False),
-    "py_re_compile_method": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
-    "py_re_compile_obj": (_PYOBJ, [_PYOBJ, _I64], False),
-    "py_re_engine_sub": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _I64, _I64], False),
-    "py_re_engine_split": (_PYOBJ, [_PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_time_monotonic": (_PYOBJ, [], False),
     "py_time_perf_counter": (_PYOBJ, [], False),
     "py_time_perf_counter_ns": (_PYOBJ, [], False),
@@ -1980,6 +1965,8 @@ FREESTANDING_GC_STATIC_GLOBALS: frozenset[str] = frozenset(
         "py_false_storage",
         "py_notimplemented_storage",
         "py_ellipsis_storage",
+        # The immortal empty tuple, defined by py_tuple.
+        "pcc_empty_tuple_storage",
     }
 )
 

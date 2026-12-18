@@ -3569,7 +3569,8 @@ class UserFunctionLoweringMixin:
             if (self._decorator_is_runtime_partial_factory(dec)
                     or self._decorator_is_user_factory_call(dec)
                     or self._decorator_is_functools_applied(dec)
-                    or self._decorator_reads_decorated_binding(dec)):
+                    or self._decorator_reads_decorated_binding(dec)
+                    or self._decorator_is_runtime_value(dec)):
                 saw_native_decorator = True
                 i += 1
                 continue
@@ -3662,12 +3663,16 @@ class UserFunctionLoweringMixin:
         # Python evaluates the decorator expressions top to bottom before it
         # creates the function, then applies them bottom to top.
         factories = {}
+        borrowed_values = set()
         for index, dec in enumerate(decorators):
             if (self._decorator_is_runtime_partial_factory(dec)
                     or self._decorator_is_user_factory_call(dec)
                     or self._decorator_is_functools_applied(dec)
                     or self._decorator_reads_decorated_binding(dec)):
                 factories[index] = self._emit_expr(dec)
+            elif self._decorator_is_runtime_value(dec):
+                factories[index] = self._emit_expr(dec)
+                borrowed_values.add(index)
         fn_obj = self._emit_native_func_value(name, name, fn, ())
         self._set_decorated_function_annotate(fn_obj, ast_func_def)
         for index in reversed(range(len(decorators))):
@@ -3694,7 +3699,11 @@ class UserFunctionLoweringMixin:
                     name=self._fresh(f"{name}.decorator.apply"),
                 )
                 self._gc_release(apply_args)
-                self._gc_release(decorator_callable)
+                if index in borrowed_values:
+                    # A module global such as ``@cfunc`` may load borrowed.
+                    self._gc_release_if_owned(decorator_callable, dec)
+                else:
+                    self._gc_release(decorator_callable)
                 self._emit_post_call_err_check(ast_func_def.span)
                 continue
             if self._decorator_is_noop_whitelist(dec):

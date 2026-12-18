@@ -10,6 +10,9 @@ applied when the class is created: py_lift splits such a method into the
 undecorated method, compiled under HIDDEN_METHOD_PREFIX + name as a
 class-body temporary that class_gen does not publish, and an assignment
 binding the decorated value to the name (split_general_method_decorators).
+A dunder method is split too: the class then binds ``__eq__`` or
+``__init__`` as an attribute, which operators and construction find through
+the class (class_gen class_binds_constructor_attribute).
 """
 
 from __future__ import annotations
@@ -169,8 +172,8 @@ def drop_superseded_overloads(body, overload_names, typing_aliases):
 def _splittable(fd) -> bool:
     if not fd.decorators:
         return False
-    # Instances and operators find dunder methods statically.
-    if fd.name.startswith("__") and fd.name.endswith("__"):
+    # type.__new__ makes these class methods only when they are functions.
+    if implicit_classmethod(fd.name):
         return False
     # A method mixing native and general decorators keeps all of them.
     for dec in fd.decorators:

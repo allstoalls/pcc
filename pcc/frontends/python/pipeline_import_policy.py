@@ -108,7 +108,12 @@ COMPILE_TIME_ONLY_IMPORT_MODULES = frozenset(
 # is the runtime's class). A linked provider is never initialized, so a read of
 # one of its class globals finds NULL. typing is not one of them: its provider
 # brings the owned _typing module that typing's run-time values live in.
-UNLINKED_COMPILE_TIME_PROVIDERS = frozenset({"__future__", "click", "abc"})
+UNLINKED_COMPILE_TIME_PROVIDERS = frozenset({"click", "abc"})
+
+# ``from __future__ import feature`` is a compiler directive that imports
+# nothing at run time. ``import __future__`` binds the module itself, whose
+# owned provider is CPython's own __future__.py (Cython reads its features).
+RUNTIME_IMPORTED_DIRECTIVE_MODULES = frozenset({"__future__"})
 
 TEST_FACADE_IMPORT_MODULES = ("pytest", "pcc.test_runner")
 

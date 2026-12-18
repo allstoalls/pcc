@@ -66,6 +66,44 @@ static int64_t peak_rss_bytes(void) {
 #endif
 }
 
+/* Empty slots that the scheduler node pools keep registered for reuse root
+ * nothing (tests/python/vthread_pool_root_probe.py). */
+extern int64_t pcc_gc_slot_is_runtime_root(PyObject **slot);
+extern void *pcc_vthread_ready_free_py;
+extern void *pcc_vthread_join_free_py;
+extern void *pcc_vthread_channel_free_py;
+extern int64_t pcc_vthread_ready_cached_py;
+extern int64_t pcc_vthread_join_free_count_py;
+extern int64_t pcc_vthread_channel_free_count_py;
+
+static int64_t cached_pool_roots(void) {
+    void *heads[3] = {
+        pcc_vthread_ready_free_py,
+        pcc_vthread_join_free_py,
+        pcc_vthread_channel_free_py
+    };
+    int64_t expected[3] = {
+        pcc_vthread_ready_cached_py,
+        pcc_vthread_join_free_count_py,
+        pcc_vthread_channel_free_count_py
+    };
+    int64_t total = 0;
+    for (int kind = 0; kind < 3; ++kind) {
+        int64_t count = 0;
+        void *node = heads[kind];
+        while (node != 0) {
+            void **words = (void **)node;
+            if (words[0] != 0 || words[2] == 0) return -1;
+            if (pcc_gc_slot_is_runtime_root((PyObject **)node) != 1) return -1;
+            if (++count > 4096) return -1;
+            node = words[1];
+        }
+        if (count != expected[kind]) return -1;
+        total += count;
+    }
+    return total;
+}
+
 static int fail(int code, const char *phase, int64_t detail) {
     fprintf(
         stderr,
@@ -104,7 +142,7 @@ int main(int argc, char **argv) {
     int64_t timer_n = strtoll(argv[3], NULL, 10);
     int64_t io_n = strtoll(argv[4], NULL, 10);
     if (
-        backend < 0 || backend > 4 || n <= 0 || timer_n < 0 || io_n < 0
+        backend != 0 || n <= 0 || timer_n < 0 || io_n < 0
         || timer_n + io_n >= n
     ) {
         return fail(3, "arguments", n);
@@ -112,10 +150,6 @@ int main(int argc, char **argv) {
     if (setenv("PCC_VTHREAD_IO_BACKEND", "poll", 1) != 0) {
         return fail(4, "setenv", errno);
     }
-    if (pcc_gc_set_backend(backend) != 0) {
-        return fail(5, "gc-backend", backend);
-    }
-    pcc_gc_telemetry_reset();
     (void)py_virtual_thread_effect_reset();
 
     int fds[2];
@@ -242,7 +276,8 @@ int main(int argc, char **argv) {
     if (py_virtual_thread_ready_count() != 0) {
         return fail(32, "ready-final", py_virtual_thread_ready_count());
     }
-    if (pcc_gc_scheduler_root_count() != 0) {
+    int64_t cached_roots = cached_pool_roots();
+    if (cached_roots < 0 || pcc_gc_scheduler_root_count() != cached_roots) {
         return fail(33, "roots-final", pcc_gc_scheduler_root_count());
     }
     t0 = now_ns();
@@ -296,7 +331,7 @@ int main(int argc, char **argv) {
         "\"timer_final\":%" PRId64 ","
         "\"io_final\":%" PRId64
         "}\n",
-        backend, pcc_gc_backend_name(backend), n, n, ready_n, timer_n, io_n,
+        backend, "refcount-cycle", n, n, ready_n, timer_n, io_n,
         rss_live, rss_final, rss_peak, total_ns, throughput,
         safe_mean(create_ns, n), safe_mean(enqueue_ns, ready_n),
         safe_mean(timer_park_ns, timer_n), safe_mean(timer_wake_ns, timer_n),
@@ -311,7 +346,7 @@ int main(int argc, char **argv) {
         pcc_gc_telemetry(PCC_GC_COUNTER_PAUSE_HIST_LT_10MS),
         pcc_gc_telemetry(PCC_GC_COUNTER_PAUSE_HIST_GE_10MS),
         py_virtual_thread_effect_count(), py_virtual_thread_effect_dropped(),
-        pcc_gc_scheduler_root_count(), py_virtual_thread_ready_count(),
+        pcc_gc_scheduler_root_count() - cached_pool_roots(), py_virtual_thread_ready_count(),
         py_virtual_thread_timer_count(), py_virtual_thread_io_wait_count()
     );
     return 0;

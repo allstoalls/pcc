@@ -566,7 +566,6 @@ def generation_reset_model(mutation=None):
             "os": SimpleNamespace(environ={}),
             "ir": SimpleNamespace(Module=lambda name: SimpleNamespace(name=name, globals={})),
             "debug_source_path": lambda module, fallback: fallback,
-            "closed_young_module_denial": lambda module: "",
             "module_bound_builtin_names": empty_module_builtin_bindings,
             "declare_runtime": lambda module: {"pcc_gc_load_ptr": "load_ptr", "pcc_gc_store_root": "store_root",
                                                "pcc_gc_store_return_root": "store_return_root"},
@@ -638,7 +637,6 @@ def assert_generation_reset_contract(host, generate):
     host._sibling_module_inits = ()
     host._native_module_exports = {}
     host._module_source_path = ""
-    host._closed_young_closure = host._closed_young_domain_input = None
     host._di_init = lambda source: None
     host._declare_printf = lambda: "printf"
 

@@ -3155,6 +3155,9 @@ def _bytes_payload(value):
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(value, ptr_add(value, 16))
         return _bytes_payload(base)
+    held = py_bytes_payload(value)
+    if ptr_is_null(held) == 0:
+        return ptr_add(held, 24)
     return null()
 
 
@@ -3165,12 +3168,16 @@ def _bytes_payload_length(value) -> int:
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(value, ptr_add(value, 16))
         return _bytes_payload_length(base)
+    held = py_bytes_payload(value)
+    if ptr_is_null(held) == 0:
+        return load_i64(held, 16)
     return -1
 
 
 
 
 
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 
 

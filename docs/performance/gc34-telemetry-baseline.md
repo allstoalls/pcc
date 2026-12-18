@@ -1,5 +1,9 @@
 # GC3/GC4 Performance Telemetry Baseline
 
+> Historical record. pcc now has one collector: backends #1-#4, this benchmark
+> (`benchmarks/run_gc_advantage_matrix.py`) and its tests were removed. The
+> commands below no longer run.
+
 Date: 2026-07-02
 Track row: `G-P0-GCPERF`
 Mode: strict no-libpython self backend, reported by

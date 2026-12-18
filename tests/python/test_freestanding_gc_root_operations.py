@@ -107,6 +107,8 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_gc_pins_inert",
     "pcc_gc_refcount_atomic",
     "pcc_gc_refcount_provenance_probe",
+    # The immortal empty tuple, like the singletons below, is never traced.
+    "pcc_empty_tuple_storage",
     "py_ellipsis_storage",
     "py_false_storage",
     "py_none_storage",

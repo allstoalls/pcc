@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 
@@ -150,6 +151,12 @@ _start:
     return image,mapping
 
 
+def _campaign_cpu():
+    # The modeled campaign never pins a CPU; it only carries the number.
+    return min(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else 0
+
+
+@pytest.mark.pcc_gate(probe=lambda: platform.system() == 'Linux' and platform.machine() == 'x86_64')
 def test_real_guard_and_wait4_child_owner_not_modeled(tmp_path):
     m=owner();image,mapping=_owned_observable_elf(tmp_path);transport.validate_function_map(image,mapping)
     manifest=tmp_path/'worker.manifest';manifest.write_text('model manifest only\n')
@@ -200,10 +207,10 @@ def test_campaign_exact_three_arm_pco_and_consumer_model(tmp_path,monkeypatch,ba
     monkeypatch.setattr(m,'run_owned_guard',worker)
     output=tmp_path/'campaign'
     if bad:
-        with pytest.raises((ValueError,OSError)):m.run_campaign(**files,output_dir=output,cpu=min(os.sched_getaffinity(0)))
+        with pytest.raises((ValueError,OSError)):m.run_campaign(**files,output_dir=output,cpu=_campaign_cpu())
         assert not (output/'launch.json').exists()
     else:
-        summary=m.run_campaign(**files,output_dir=output,cpu=min(os.sched_getaffinity(0)))
+        summary=m.run_campaign(**files,output_dir=output,cpu=_campaign_cpu())
         assert seen==['host-off','native-off','native-on'] and summary['status']=='ok'
         actual=json.loads((output/'report.json').read_text());assert actual['counts']['unique']==1
         assert (output/'launch.json').exists() and not (output/'launch.json.partial').exists()

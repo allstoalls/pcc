@@ -840,12 +840,20 @@ def _closed_world_boxed_int_functions(native_exports, module_name: str):
     return out
 
 
-def _write_reexport_edges_wire(path: str, edges, module_dependencies=()) -> None:
+def _write_reexport_edges_wire(path: str, edges, module_dependencies=(),
+                               scalar_global_writes=None) -> None:
     payload = {
         "schema": "pcc.frontends.python.reexport_edges.v1",
         "edges": _native_export_to_wire(edges),
         "module_dependencies": _native_export_to_wire(module_dependencies),
     }
+    if scalar_global_writes:
+        # A shard sees only its own modules; the coordinator joins every
+        # shard's writes with the providers' globals.
+        payload["scalar_global_writes"] = {
+            "writes": [[path_name, name] for path_name, name in scalar_global_writes.get("writes", ())],
+            "assignable": dict(scalar_global_writes.get("assignable", {})),
+        }
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(payload))
 
@@ -862,6 +870,230 @@ def _read_reexport_edges_wire(path: str, include_module_dependencies: bool = Fal
         )
         return edges, dependencies
     return edges
+
+
+def _closed_world_raw_import_base(stmt, module_name: str, is_package: bool):
+    """The dotted module a raw ``from ... import`` statement imports from."""
+    module = stmt.module or ""
+    if stmt.level <= 0:
+        return module
+    parts = module_name.split(".")
+    if not is_package:
+        parts = parts[:-1]
+    drop = stmt.level - 1
+    if drop > len(parts):
+        return None
+    parts = parts[:len(parts) - drop]
+    if module:
+        parts.append(module)
+    return ".".join(parts)
+
+
+def _closed_world_raw_dotted_path(expr, aliases: dict):
+    """The dotted module path an expression names through imports, or None."""
+    from pcc.frontends.python.py_parse import _Attr as _PPAttr
+    from pcc.frontends.python.py_parse import _Name as _PPName
+
+    names = []
+    while type(expr) is _PPAttr:
+        names.append(expr.name)
+        expr = expr.obj
+    if type(expr) is not _PPName:
+        return None
+    base = aliases.get(expr.ident)
+    if base is None:
+        return None
+    path = base
+    index = len(names) - 1
+    while index >= 0:
+        path = path + "." + names[index]
+        index -= 1
+    return path
+
+
+def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool) -> list:
+    """``(module path, name)`` for each attribute a module assigns on a module.
+
+    Cython's Pipeline runs ``Options.cimport_from_pyx = False`` on the module
+    that ``from . import Options`` binds, and its CmdLine runs
+    ``setattr(Options, name, value)``. Assignments, augmented assignments,
+    ``for`` and ``with`` targets and ``setattr`` calls with a literal name
+    count, in function and class bodies too. An import anywhere in the module
+    binds its alias; a parameter or local of the same name may make a path
+    that names no module write, which only keeps a global in object storage.
+    The path is the module an import binds; the caller keeps the ones it
+    compiles.
+    """
+    from pcc.frontends.python.py_parse import _Assign as _PPAssign
+    from pcc.frontends.python.py_parse import _Attr as _PPAttr
+    from pcc.frontends.python.py_parse import _AugAssign as _PPAugAssign
+    from pcc.frontends.python.py_parse import _Call as _PPCall
+    from pcc.frontends.python.py_parse import _ClassDef as _PPClassDef
+    from pcc.frontends.python.py_parse import _Expr as _PPExpr
+    from pcc.frontends.python.py_parse import _For as _PPFor
+    from pcc.frontends.python.py_parse import _FuncDef as _PPFuncDef
+    from pcc.frontends.python.py_parse import _If as _PPIf
+    from pcc.frontends.python.py_parse import _Import as _PPImport
+    from pcc.frontends.python.py_parse import _ImportFrom as _PPImportFrom
+    from pcc.frontends.python.py_parse import _List as _PPList
+    from pcc.frontends.python.py_parse import _Name as _PPName
+    from pcc.frontends.python.py_parse import _Starred as _PPStarred
+    from pcc.frontends.python.py_parse import _Str as _PPStr
+    from pcc.frontends.python.py_parse import _Try as _PPTry
+    from pcc.frontends.python.py_parse import _Tuple as _PPTuple
+    from pcc.frontends.python.py_parse import _While as _PPWhile
+    from pcc.frontends.python.py_parse import _With as _PPWith
+
+    aliases: dict = {}
+    targets: list = []
+    setattr_writes: list = []
+    pending = list(raw_mod.body)
+    while pending:
+        stmt = pending.pop()
+        stmt_type = type(stmt)
+        if stmt_type is _PPImport:
+            for imported, as_name in stmt.names:
+                if as_name:
+                    aliases[as_name] = imported
+                else:
+                    root = imported.split(".")[0]
+                    aliases[root] = root
+        elif stmt_type is _PPImportFrom:
+            base = _closed_world_raw_import_base(stmt, module_name, is_package)
+            if base is None:
+                continue
+            for imported, as_name in stmt.names:
+                if imported == "*":
+                    continue
+                aliases[as_name or imported] = base + "." + imported if base else imported
+        elif stmt_type is _PPAssign:
+            if stmt.has_value:
+                targets.append(stmt.target)
+        elif stmt_type is _PPAugAssign:
+            targets.append(stmt.target)
+        elif stmt_type is _PPFor:
+            targets.append(stmt.target)
+            pending.extend(stmt.body)
+            pending.extend(stmt.else_body)
+        elif stmt_type is _PPWith:
+            for item in stmt.items:
+                if item[1] is not None:
+                    targets.append(item[1])
+            pending.extend(stmt.body)
+        elif stmt_type is _PPIf or stmt_type is _PPWhile:
+            pending.extend(stmt.body)
+            pending.extend(stmt.else_body)
+        elif stmt_type is _PPTry:
+            pending.extend(stmt.body)
+            for handler in stmt.handlers:
+                pending.extend(handler[2])
+            pending.extend(stmt.else_body)
+            pending.extend(stmt.finally_body)
+        elif stmt_type is _PPFuncDef or stmt_type is _PPClassDef:
+            pending.extend(stmt.body)
+        elif stmt_type is _PPExpr:
+            call = stmt.expr
+            if (type(call) is _PPCall and type(call.func) is _PPName
+                    and call.func.ident == "setattr" and len(call.args) == 3
+                    and type(call.args[1]) is _PPStr):
+                text = ""
+                for raw_text, _is_raw in call.args[1].parts:
+                    text = text + raw_text
+                if text.isidentifier():
+                    setattr_writes.append((call.args[0], text))
+    writes: list = []
+    while targets:
+        target = targets.pop()
+        target_type = type(target)
+        if target_type is _PPTuple or target_type is _PPList:
+            targets.extend(target.elems)
+        elif target_type is _PPStarred:
+            targets.append(target.value)
+        elif target_type is _PPAttr:
+            path = _closed_world_raw_dotted_path(target.obj, aliases)
+            if path is not None:
+                writes.append((path, target.name))
+    for receiver, name in setattr_writes:
+        path = _closed_world_raw_dotted_path(receiver, aliases)
+        if path is not None:
+            writes.append((path, name))
+    return writes
+
+
+def _closed_world_assignable_scalar_globals(native_exports, annotated_globals,
+                                            boxed_modules) -> dict:
+    """``{module: [name, ...]}``: unannotated bool and float globals.
+
+    Such a global has an unboxed slot that no other value can replace. Only
+    modules with boxed Python ints count; annotated globals keep their
+    declared storage.
+    """
+    from pcc.frontends.python.export_meta import decode_type
+    from pcc.frontends.python.py_ast import BoolType as _BoolType
+    from pcc.frontends.python.py_ast import FloatType as _FloatType
+
+    out: dict = {}
+    for module_name, exports in native_exports.items():
+        if module_name not in boxed_modules or not isinstance(exports, dict):
+            continue
+        annotated = annotated_globals.get(module_name, ())
+        names = []
+        for name, info in exports.items():
+            if name in annotated or not isinstance(info, dict):
+                continue
+            if info.get("kind") not in ("constant", "module_global"):
+                continue
+            if info.get("owning_module", module_name) != module_name:
+                continue
+            if info.get("export_name", name) != name or "value_ty" not in info:
+                continue
+            if isinstance(decode_type(info["value_ty"]), (_BoolType, _FloatType)):
+                names.append(name)
+        if names:
+            out[module_name] = names
+    return out
+
+
+def _closed_world_publish_assigned_scalar_globals(native_exports, attribute_writes,
+                                                   assignable) -> None:
+    """Keep in object storage a scalar global that another module assigns.
+
+    ``assignable`` comes from ``_closed_world_assignable_scalar_globals``.
+    Its export now publishes an object slot, which the provider's own
+    inference follows (``_published_module_binding_type``), so every reader
+    and writer shares one ``PyObject*`` binding.
+    """
+    from pcc.frontends.python.py_ast import DynType as _DynType
+
+    for path, name in attribute_writes:
+        names = assignable.get(path)
+        if names is None or name not in names:
+            continue
+        exports = native_exports.get(path)
+        if not isinstance(exports, dict):
+            continue
+        exports[name] = {
+            "kind": "module_global",
+            "owning_module": path,
+            "export_name": name,
+            "value_ty": encode_type(_DynType("dyn")),
+            "box_int_abi": True,
+            "storage_owner": "managed",
+        }
+
+
+def _read_scalar_global_writes_wire(path: str):
+    """``(writes, assignable)`` an export shard recorded in its edges file."""
+    with open(path, "r", encoding="utf-8") as f:
+        payload = json.loads(f.read())
+    record = payload.get("scalar_global_writes") or {}
+    writes = []
+    for row in record.get("writes", ()):
+        writes.append((str(row[0]), str(row[1])))
+    assignable = {}
+    for module_name, names in (record.get("assignable") or {}).items():
+        assignable[str(module_name)] = [str(name) for name in names]
+    return writes, assignable
 
 
 def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):

@@ -213,6 +213,10 @@ Interpretation:
 
 ## Five-GC Advantage Matrix
 
+> Historical record. pcc now has one collector: backends #1-#4, this benchmark
+> (`benchmarks/run_gc_advantage_matrix.py`) and its tests were removed. The
+> commands below no longer run.
+
 Command:
 
 ```bash

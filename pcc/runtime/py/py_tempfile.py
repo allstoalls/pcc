@@ -61,6 +61,9 @@ py_file_fdopen_options = extern("py_file_fdopen_options",
 py_file_open_buffered = extern("py_file_open_buffered",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
+py_file_opener_arguments = extern("py_file_opener_arguments",
+    (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
+py_file_name_by_path = extern("py_file_name_by_path", (c_ptr, c_ptr), c_int64)
 py_file_close = extern("py_file_close", (c_ptr,), c_void)
 py_file_close_checked = extern("py_file_close_checked", (c_ptr,), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
@@ -1126,7 +1129,12 @@ def _file_c_int_argument(slots, index: int) -> int:
 
 def _open_names_descriptor(slots) -> int:
     """Whether the first operand of open or fdopen is an integer."""
-    descriptor = load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE)
+    return _open_names_slot_integer(slots, _FDOPEN_DESCRIPTOR)
+
+
+def _open_names_slot_integer(slots, index: int) -> int:
+    """Whether the object in this slot is an int, bool included."""
+    descriptor = load_ptr(slots, index * C_POINTER_SIZE)
     if is_tagged_int(descriptor):
         return 1
     if ptr_is_null(descriptor):
@@ -1142,6 +1150,77 @@ def _fdopen_descriptor_type(slots) -> int:
         return 0
     _td_error(3, cstr("invalid fd type: expected integer"))
     return -1
+
+
+# Slots of an open() with an opener: its arguments and what it returned.
+_OPENER_ARGUMENTS = 8
+_OPENER_PATH = 9
+_OPENER_RESULT = 10
+
+
+def _opener_returned(slots, descriptor: int) -> None:
+    """ValueError: 'opener returned <descriptor>', the descriptor negative."""
+    message = stack_alloc(40)
+    text = cstr("opener returned -")
+    index: int = 0
+    while load_i8(text, index) != 0:
+        store_i8(message, index, load_i8(text, index))
+        index = index + 1
+    value: int = 0 - descriptor
+    digits: int = 1
+    scale: int = 10
+    while value >= scale:
+        digits = digits + 1
+        scale = scale * 10
+    at: int = index + digits
+    store_i8(message, at, 0)
+    while digits > 0:
+        at = at - 1
+        store_i8(message, at, 48 + value % 10)
+        value = value // 10
+        digits = digits - 1
+    _td_error(2, message)
+
+
+def _open_with_opener(slots, buffering: int) -> None:
+    """io.open of a path with an opener: ``fd = opener(path, flags)``, then a
+    file on that descriptor, closed with the file, named by the path."""
+    if load_i8(target_sys_platform(), 0) == 119:
+        _td_error(11, cstr("native open with an opener requires an owned Windows provider"))
+        return
+    mode = load_ptr(slots, _FDOPEN_MODE * C_POINTER_SIZE)
+    encoding = load_ptr(slots, _FDOPEN_ENCODING * C_POINTER_SIZE)
+    errors = load_ptr(slots, _FDOPEN_ERRORS * C_POINTER_SIZE)
+    newline = load_ptr(slots, _FDOPEN_NEWLINE * C_POINTER_SIZE)
+    _td_hold(slots, _OPENER_ARGUMENTS, py_file_opener_arguments(
+        load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE), mode, encoding, errors, newline, buffering))
+    if py_err_occurred():
+        return
+    _td_hold(slots, _OPENER_PATH, py_tuple_get(load_ptr(slots, _OPENER_ARGUMENTS * C_POINTER_SIZE), 0))
+    if py_err_occurred():
+        return
+    _td_hold(slots, _OPENER_RESULT, py_obj_call(
+        load_ptr(slots, _FDOPEN_OPENER * C_POINTER_SIZE),
+        load_ptr(slots, _OPENER_ARGUMENTS * C_POINTER_SIZE), null()))
+    if py_err_occurred():
+        return
+    if _open_names_slot_integer(slots, _OPENER_RESULT) == 0:
+        _td_error(3, cstr("expected integer from opener"))
+        return
+    descriptor: int = _file_c_int_argument(slots, _OPENER_RESULT)
+    if py_err_occurred():
+        return
+    if descriptor < 0:
+        _opener_returned(slots, descriptor)
+        return
+    _td_hold(slots, _TD_OUTPUT, py_file_fdopen_options(
+        load_ptr(slots, _OPENER_RESULT * C_POINTER_SIZE), mode, encoding, errors, newline, 1, buffering))
+    if py_err_occurred():
+        # A failed fdopen leaves the descriptor; io.open closes the raw file.
+        close(descriptor)
+    else:
+        py_file_name_by_path(load_ptr(slots, _TD_OUTPUT * C_POINTER_SIZE),
+                             load_ptr(slots, _OPENER_PATH * C_POINTER_SIZE))
 
 
 @c_abi_export("py_file_open_parameters")
@@ -1162,8 +1241,8 @@ def py_file_open_parameters(args):
         buffering = _file_c_int_argument(slots, _FDOPEN_BUFFERING)
     if not py_err_occurred():
         closefd = py_obj_truthy(load_ptr(slots, _FDOPEN_CLOSEFD * C_POINTER_SIZE))
-    if not py_err_occurred() and not ptr_eq(load_ptr(slots, _FDOPEN_OPENER * C_POINTER_SIZE), _td_none()):
-        _td_error(11, cstr("native open custom openers are not implemented"))
+    # An opener opens a path only; open() of a descriptor does not call it.
+    opener: int = 0 if ptr_eq(load_ptr(slots, _FDOPEN_OPENER * C_POINTER_SIZE), _td_none()) else 1
     descriptor: int = _open_names_descriptor(slots)
     if not py_err_occurred() and descriptor != 0 and load_i8(target_sys_platform(), 0) == 119:
         _td_error(11, cstr("native open of a descriptor requires an owned Windows provider"))
@@ -1178,6 +1257,8 @@ def py_file_open_parameters(args):
         if descriptor != 0:
             _td_hold(slots, _TD_OUTPUT, py_file_fdopen_options(
                 source, mode, encoding, errors, newline, closefd, buffering))
+        elif opener != 0:
+            _open_with_opener(slots, buffering)
         else:
             _td_hold(slots, _TD_OUTPUT, py_file_open_buffered(
                 source, mode, encoding, errors, newline, buffering))
@@ -1203,8 +1284,7 @@ def _fdopen_entry(captures, args):
         buffering = _file_c_int_argument(slots, _FDOPEN_BUFFERING)
     if not py_err_occurred():
         closefd = py_obj_truthy(load_ptr(slots, _FDOPEN_CLOSEFD * C_POINTER_SIZE))
-    if not py_err_occurred() and not ptr_eq(load_ptr(slots, _FDOPEN_OPENER * C_POINTER_SIZE), _td_none()):
-        _td_error(11, cstr("native fdopen custom openers are not implemented"))
+    # io.open of a descriptor never calls the opener.
     if not py_err_occurred():
         _td_hold(slots, _TD_OUTPUT, py_file_fdopen_options(
             load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE),
