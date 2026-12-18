@@ -147,15 +147,20 @@ class ExternScaffoldMixin:
                 want = self._EXTERN_CTYPE_IR[argtype_names[i]]
                 if (
                     self._raw_addresses_are_ints()
-                    and (isinstance(want, ir.IntType)
-                         or (argtype_names[i] == "c_ptr" and isinstance(a.ty, IntType)))
+                    and (isinstance(want, ir.IntType) or argtype_names[i] == "c_ptr")
                     and isinstance(v.type, ir.PointerType)
+                    and not isinstance(a.ty, RawPointerType)
                     and v not in self._cpy_values
                     and not self._value_is_never_gc_object(v)
                 ):
                     # Unboxing can allocate an OverflowError. Keep the source
                     # object alive, and retain every evaluated argument until
                     # the foreign call returns, as an ordinary Python call does.
+                    # A managed object passed to a c_ptr lane is borrowed by
+                    # the callee (a callee that keeps it retains it itself), so
+                    # an owned temporary such as ``f(self.attr)`` or
+                    # ``f(make())`` is released here after the call; before,
+                    # every such call leaked one reference to its argument.
                     root = self._enter_container_temp_root(
                         v, self._fresh("extern.integer.argument")
                     )
