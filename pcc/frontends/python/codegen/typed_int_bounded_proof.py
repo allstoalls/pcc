@@ -441,6 +441,15 @@ def _expr_interval(
     return None
 
 
+def _expr_mentions_name(expr: Expr, name: str) -> bool:
+    if isinstance(expr, Name):
+        return expr.ident == name
+    for child in _expr_children(expr):
+        if _expr_mentions_name(child, name):
+            return True
+    return False
+
+
 def _flatten_accumulator_delta(expr: Expr, name: str):
     terms: list[Expr] = []
     found = 0
@@ -477,6 +486,11 @@ def _prove_accumulator_update(
     terms = _flatten_accumulator_delta(stmt.value, name)
     if terms is None or not terms:
         return None
+    # The delta's interval is computed once from the accumulator's initial
+    # range, so it may not read the accumulator, which changes every turn.
+    for term in terms:
+        if _expr_mentions_name(term, name):
+            return None
     delta = (0, 0)
     for term in terms:
         part = _expr_interval(term, env, functions, approved, active)
@@ -562,6 +576,9 @@ def _prove_loop_root(
             return None
         env[counter] = (start[0], max(start[0], bound[1] - 1))
         counter_updates = 0
+        # Statements run in source order: an accumulator after the counter's
+        # increment reads the incremented value, one above the loop test's.
+        counter_updated_first = False
         for body_stmt in loop.body:
             if not isinstance(body_stmt, Assign) or len(body_stmt.targets) != 1 or not isinstance(body_stmt.targets[0], Name):
                 return None
@@ -577,12 +594,28 @@ def _prove_loop_root(
                 ):
                     return None
                 counter_updates += 1
+                if accumulator_stmt is None:
+                    counter_updated_first = True
             else:
                 if accumulator_stmt is not None:
                     return None
                 accumulator_stmt = body_stmt
         if counter_updates != 1:
             return None
+        # The iteration count is read from the bound's value on entry, so the
+        # body may not assign the bound.
+        if accumulator_stmt is not None and accumulator_stmt.targets[0].ident == cond.rhs.ident:
+            return None
+        if cond.rhs.ident == counter:
+            return None
+        if counter_updated_first:
+            incremented = _checked_interval(
+                start[0] + 1,
+                max(start[0] + 1, bound[1]),
+            )
+            if incremented is None:
+                return None
+            env[counter] = incremented
     else:
         if loop.else_body or loop.is_async or not isinstance(loop.target, Name) or not isinstance(loop.iter, Name):
             return None
