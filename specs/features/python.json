@@ -281,6 +281,16 @@
       "id": "capi.visit-slot",
       "title": "Pointer conversions in traversal callbacks",
       "url": "https://docs.python.org/3.15/c-api/gcsupport.html#c.Py_VISIT"
+    },
+    {
+      "id": "stdlib.xml-sax-text",
+      "title": "XML text and attribute escaping",
+      "url": "https://docs.python.org/3.15/library/xml.sax.utils.html"
+    },
+    {
+      "id": "capi.dict-update",
+      "title": "Validating extension keyword dictionaries",
+      "url": "https://docs.python.org/3.15/c-api/dict.html#c.PyDict_Update"
     }
   ],
   "features": [
@@ -1966,7 +1976,7 @@
       "scope": "Exchange the pending exception with native code. Fetch and restore an exception instance with its traceback, preserve cached traceback identity, reject a non-traceback and clear with None. This covers normalized exception triples. Handled exceptions have separate state.",
       "implementation": {
         "status": "supported",
-        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
+        "source_revision": "dc80cb9e65dbdcf5e02e8abb532603f673595bad",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_exc_runtime.py",
@@ -2012,7 +2022,7 @@
       "scope": "Recover descriptor getter and setter pointers on a spec type and use them to read and replace a Python instance dictionary. Check Py_Version against the C ABI version in Python.h, the PySendResult constants and the callback types used by Cython. General descriptor dispatch is outside this test.",
       "implementation": {
         "status": "supported",
-        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
+        "source_revision": "dc80cb9e65dbdcf5e02e8abb532603f673595bad",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
@@ -2058,21 +2068,22 @@
       "chapter_ids": [
         "calls.super-unpack"
       ],
-      "scope": "Pass *args and **kwargs through the runtime binder for super calls on a declared parent. Check defaults, keyword-only arguments, scalar results, side effects, repeated arguments and unexpected keywords.",
+      "scope": "Keep direct calls for fully bound literal argument packs. Pass dynamic *args and **kwargs through the runtime binder for super calls on a declared parent. Check defaults, keyword-only arguments, scalar results, side effects, repeated arguments and unexpected keywords.",
       "implementation": {
         "status": "supported",
-        "source_revision": "07813cd08eec36f18e34d0fa5aebdb64a25a2e14",
+        "source_revision": "d2b861855fadb1aa0dd423336e2221bfe6a50775",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
-            "sha256": "bec72487f2162599e285114eeada361812b995e615bebc7cd5be5e7702889488"
+            "sha256": "4fc7f773e0c6abae6a738e70b34930eb0accfa7bd9515cf573288f185925dabb"
           }
         ]
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_super_runtime_resolution.py::test_super_unpacked_arguments_use_the_parent_signature",
-        "tests/python/test_super_runtime_resolution.py::test_super_receiver_rules_and_runtime_lookup_match_cpython"
+        "tests/python/test_super_runtime_resolution.py::test_super_receiver_rules_and_runtime_lookup_match_cpython",
+        "tests/python/test_super_call_result_roots.py::test_super_result_dispatch_branches_publish_into_same_root"
       ],
       "diagnostics": [],
       "evidence": []
@@ -2086,7 +2097,7 @@
       "scope": "Install and inherit getbuffer and releasebuffer slots on spec types. Honor a read-only exporter, keep its view alive and call release exactly once. The exporter owns its internal pointer. This check does not exercise arbitrary memoryview slicing.",
       "implementation": {
         "status": "supported",
-        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
+        "source_revision": "dc80cb9e65dbdcf5e02e8abb532603f673595bad",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
@@ -2124,7 +2135,7 @@
       "scope": "Visit an addressable pointer field through pointer casts in the owned C frontend. Evaluate the operand once and give the garbage collector the actual slot. Reject temporary values and integer conversions. Ordinary address-of still requires an lvalue.",
       "implementation": {
         "status": "supported",
-        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
+        "source_revision": "dc80cb9e65dbdcf5e02e8abb532603f673595bad",
         "sources": [
           {
             "path": "pcc/frontends/c/codegen/c_codegen.py",
@@ -2145,6 +2156,80 @@
         "tests/python/test_gc_update_referents.py::test_object_slot_visitor_routes_capi_extension_object_slots",
         "tests/c/test_c_fail_closed.py::test_pointer_slot_requires_addressable_pointer_storage",
         "tests/c/test_c_fail_closed.py::test_pointer_slot_does_not_change_c_address_of"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.stdlib.xml-sax-text",
+      "title": "XML text and attribute escaping",
+      "chapter_ids": [
+        "stdlib.xml-sax-text"
+      ],
+      "scope": "Escape and unescape XML text and quote attribute values with ordered entity replacements. Preserve caller mappings and attribute whitespace. SAX readers, writers and filters are outside this scope.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "d2b861855fadb1aa0dd423336e2221bfe6a50775",
+        "sources": [
+          {
+            "path": "pcc/stdlib/xml/__init__.py",
+            "sha256": "bcef5ed69a3ca929f2599b08ef03c1feb9dd2e9fc0ff0a0fea0a67f697c24207"
+          },
+          {
+            "path": "pcc/stdlib/xml/sax/__init__.py",
+            "sha256": "c0a57c0a1e9d4b4c221a7558a38c26c04c4fe621127676ff702c519b90980d87"
+          },
+          {
+            "path": "pcc/stdlib/xml/sax/saxutils.py",
+            "sha256": "c96ba62ff604cf8b18be3db1a398efa7d24a86abaa12ef8bf93038b07d436cd6"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_sax_text.py::test_entity_order_and_quoting",
+        "tests/python/test_native_sax_text.py::test_native_xml_text_matches_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-cython-options",
+      "title": "Validating extension keyword dictionaries",
+      "chapter_ids": [
+        "capi.dict-update"
+      ],
+      "scope": "Merge dictionaries and mapping objects with PyDict_Update. Retain values across mapping callbacks, require keys() and propagate failures. Validate string keys including str subclasses. The extension also checks that the current interpreter and its identifier are stable on the same thread.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "d2b861855fadb1aa0dd423336e2221bfe6a50775",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_dict_runtime.py",
+            "sha256": "966af92d2da5bc98688c883220754c5ba4d5969b7e67223a6c2edb127159cf67"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_arg_runtime.py",
+            "sha256": "6b8128322ccd05586436575be76b01f017e37e0b4f65bfda173f9a502cb80797"
+          },
+          {
+            "path": "pcc/runtime/py/py_dict.py",
+            "sha256": "72832a548dc3b2467177a1e19fe1786aceeb1ab15a0e05ec8b43311f04fbb8a7"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_misc_runtime.py",
+            "sha256": "dcec93a8c7b674eab003612ea5d1267fc85e67eb5c18d94d8f1935cb2a41c17e"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "a193375a7533ef368d261bd6de461ad230d3a0ab802d6c6db357de874a36c0f9"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_cython_options.py::test_cpython_option_helpers",
+        "tests/python/test_capi_cython_options.py::test_native_option_helpers"
       ],
       "diagnostics": [],
       "evidence": []

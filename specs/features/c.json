@@ -4,12 +4,12 @@
   "specification": {
     "title": "GNU C extensions",
     "version": "GNU C11",
-    "url": "https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html"
+    "url": "https://gcc.gnu.org/onlinedocs/gcc/C-Extensions.html"
   },
   "inventory": {
     "chapters_complete": false,
     "features_complete": false,
-    "notes": "This inventory covers a subset of GNU extended asm on AArch64. See docs/developer-reference.md for the separate NumPy build results."
+    "notes": "This inventory covers selected GNU C11 features and AArch64 extended asm. See docs/developer-reference.md for the separate NumPy build results."
   },
   "chapters": [
     {
@@ -21,6 +21,11 @@
       "id": "gnu.constraints",
       "title": "AArch64 machine constraints",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Machine-Constraints.html"
+    },
+    {
+      "id": "gnu.complex-construction",
+      "title": "Constructing complex values",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Complex.html"
     }
   ],
   "features": [
@@ -98,6 +103,48 @@
         "tests/c/test_c_gnu_asm.py::test_unmodeled_asm_is_an_explicit_gap",
         "tests/c/test_c_gnu_asm.py::test_unmodeled_scalar_asm_is_rejected",
         "tests/c/test_c_gnu_asm.py::test_scalar_minmax_requires_aarch64_target"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "c.complex.construction",
+      "title": "Constructing complex values",
+      "chapter_ids": [
+        "gnu.complex-construction"
+      ],
+      "scope": "Construct a float or double complex pair from matching real components with __builtin_complex. Support _Complex_I, I, CMPLXF and CMPLX in complex.h, and CMPLXL where long double is binary64. Check static storage, signed zeros, component precision and single evaluation. Extended precision components and products of two complex values remain outside this subset.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "b1ccaaf6b6f9946a3b277de9d80a87b988477156",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_complex_lowering.py",
+            "sha256": "156b8ea512a40c09bf09b908be4a15de263fc07b2ca615ea6a753d336f6a9c25"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_complex_admission.py",
+            "sha256": "768fe7780ba9bc4203d90dfaea3820b61eb06b336a79eb751e7b0c6e1bdf7b80"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_gnu_attributes.py",
+            "sha256": "7eb648ad5f36e777902a8a1dc5214718050f254c3067a377288ebdc6a1d3155d"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "9f2b041fb075cae9d1947435f293f046c13793be5eb995ad711f4df4cd1e127f"
+          },
+          {
+            "path": "utils/fake_libc_include/complex.h",
+            "sha256": "164d0fd67bd07ed9b022369110681e6fa8509304a265bd411d66c4089d760836"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/c/test_c_complex_values.py::test_complex_constructors_execute",
+        "tests/c/test_c_complex_values.py::test_complex_constructors_emit_objects",
+        "tests/c/test_c_complex_values.py::test_complex_builtin_rejects_invalid_components"
       ],
       "diagnostics": [],
       "evidence": []

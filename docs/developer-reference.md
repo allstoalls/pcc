@@ -451,6 +451,16 @@ stopped at `TempitaUtilityCode.__init__`. The compiler had turned an omitted
 optional parameter into a lookup of `kwargs['cleanup']`. The
 [super call test](../tests/python/test_super_runtime_resolution.py) checks
 the parent signature with partial options and unpacked arguments.
+[Literal packs](../tests/python/test_super_call_result_roots.py) retain
+direct calls when the compiler can bind every argument.
+
+With these changes, native Cython printed its version and passed the imports
+of the annotation writer, including [XML escaping](../tests/python/test_native_sax_text.py).
+The executable linked only libSystem. With an empty tool search path and
+no generated C in the input tree, the original Meson invocation for
+`_sfc64.pyx` next stopped at the import of `unicodedata.lookup` in
+`Cython.Compiler.Parsing`. Running the version command does not exercise
+this import.
 
 By default the generated C reads CPython's own structures, such
 as the digits of an integer, which pcc's objects do not have. With
@@ -462,10 +472,14 @@ The [buffer exporter](../tests/python/test_capi_buffer_slots.py) covers
 inherited get and release callbacks. A [traversal test](../tests/python/test_gc_update_referents.py)
 checks that a pointer cast in `Py_VISIT` preserves the original slot.
 
-At `9fc9e652b`, object generation for the reference `_sfc64.pyx.c`
+At `dc80cb9e6`, object generation for the reference `_sfc64.pyx.c`
 reached `_Complex_I`. The same pass reported 23 calls without prototypes,
-including `PyTraceBack_Here` and `Py_CompileString`. Keep these reference
-inputs separate from the unmodified census and from native Cython output.
+including `PyTraceBack_Here` and `Py_CompileString`. After adding
+[complex construction](../tests/c/test_c_complex_values.py) and
+[keyword dictionary operations](../tests/python/test_capi_cython_options.py),
+the same reference input emitted an arm64 object with 20 undeclared
+calls. Keep these diagnostic inputs separate from the unmodified census
+and from native Cython output.
 
 A program that imports NumPy contains its Python modules as native code and
 loads `_multiarray_umath` from a separate file with `dlopen`. Installed packages
