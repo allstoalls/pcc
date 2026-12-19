@@ -96,6 +96,9 @@ struct PyObject {
 #ifndef PyAPI_DATA
 #define PyAPI_DATA(RTYPE) extern RTYPE
 #endif
+PyAPI_DATA(const unsigned long) Py_Version;
+#define PY_INT64_T int64_t
+#define PY_UINT64_T uint64_t
 
 /* GCC/clang attribute wrapper. numpy's compat shim trails prototypes with
  * Py_GCC_ATTRIBUTE((format(printf,...))); undefined it leaves stray tokens
@@ -135,6 +138,12 @@ typedef uint16_t Py_UCS2;
 typedef uint32_t Py_UCS4;
 typedef PyObject *(*PyCFunction)(PyObject *, PyObject *);
 typedef PyObject *(*PyCFunctionWithKeywords)(PyObject *, PyObject *, PyObject *);
+typedef PyObject *(*PyCFunctionFast)(PyObject *, PyObject *const *, Py_ssize_t);
+typedef PyObject *(*PyCFunctionFastWithKeywords)(PyObject *, PyObject *const *,
+                                               Py_ssize_t, PyObject *);
+typedef enum {
+    PYGEN_ERROR = -1, PYGEN_RETURN = 0, PYGEN_NEXT = 1
+} PySendResult;
 typedef void (*PyCapsule_Destructor)(PyObject *);
 typedef int PyGILState_STATE;
 
@@ -241,6 +250,8 @@ typedef struct PyModuleDef {
  * numpy declares PyArray_Type, all scalar types, and dtype types through this
  * surface, so it must parse before numpy's C core can compile. */
 typedef struct _typeobject PyTypeObject;
+typedef PyObject *(*PyCMethod)(PyObject *, PyTypeObject *, PyObject *const *,
+                               Py_ssize_t, PyObject *);
 
 typedef PyObject *(*unaryfunc)(PyObject *);
 typedef PyObject *(*binaryfunc)(PyObject *, PyObject *);
@@ -447,6 +458,8 @@ typedef struct PyType_Spec {
 #define Py_tp_call 50
 #define Py_tp_clear 51
 #define Py_tp_dealloc 52
+#define Py_tp_descr_get 54
+#define Py_tp_descr_set 55
 #define Py_tp_doc 56
 #define Py_tp_getattro 58
 #define Py_tp_hash 59
@@ -817,6 +830,7 @@ PyVarObject *PyObject_InitVar(PyVarObject *op, PyTypeObject *type, Py_ssize_t si
 PyObject *PyObject_GenericGetAttr(PyObject *o, PyObject *name);
 int PyObject_GenericSetAttr(PyObject *o, PyObject *name, PyObject *value);
 PyObject *PyObject_GenericGetDict(PyObject *o, void *context);
+int PyObject_GenericSetDict(PyObject *o, PyObject *value, void *context);
 int PyObject_IsSubclass(PyObject *derived, PyObject *cls);
 int PyObject_IS_GC(PyObject *o);
 void PyObject_ClearWeakRefs(PyObject *o);

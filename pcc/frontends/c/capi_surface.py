@@ -444,6 +444,9 @@ _DEFAULT_SYMBOLS = (
     ),
     CApiSymbol("PyObject_SetAttrString", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_SetAttr", "object.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyObject_GenericGetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyObject_GenericSetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("Py_Version", "pylifecycle.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_HasAttr", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_HasAttrString", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(

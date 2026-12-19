@@ -25,6 +25,7 @@ from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
     define_global_i32,
+    define_global_i64,
     define_global_ptr_null,
     free,
     global_addr,
@@ -67,6 +68,11 @@ py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
+
+# C ABI version advertised in Python.h. Cython compares the linked runtime
+# with the headers it compiled against, independently of the host interpreter.
+_CAPI_VERSION = 0x030E00F0
+define_global_i64("Py_Version", _CAPI_VERSION)
 
 # What a C extension gets for PyImport_ImportModule("sys").  pcc lowers a
 # Python `import sys` to the attributes it reads, so there is no sys module
@@ -127,7 +133,7 @@ def _capi_sys_module() -> c_ptr:
     if (
         _set_module_value(module, cstr("__name__"), PyUnicode_FromString(cstr("sys"))) != 0
         # PY_VERSION_HEX of the Python.h C extensions compile against.
-        or _set_module_value(module, cstr("hexversion"), py_int_from_i64(0x030E00F0)) != 0
+        or _set_module_value(module, cstr("hexversion"), py_int_from_i64(_CAPI_VERSION)) != 0
         or _set_module_value(module, cstr("maxsize"), py_int_from_i64(9223372036854775807)) != 0
         or _set_module_value(module, cstr("byteorder"), PyUnicode_FromString(cstr("little"))) != 0
     ):

@@ -1,0 +1,97 @@
+"""Public C API types and descriptor slots used by Cython 3.2.
+
+https://docs.python.org/3.15/c-api/type.html#c.PyType_GetSlot
+https://docs.python.org/3.15/c-api/object.html#c.PyObject_GenericSetDict
+"""
+import os
+
+import pytest
+
+from tests.python.capi_extension_probe import NO_SHARED_LINKER, run_native, run_reference
+
+EXTENSION = r"""
+#define Py_LIMITED_API 0x030e0000
+#include <Python.h>
+#include <compile.h>
+
+static PyObject *get(PyObject *self, PyObject *obj, PyObject *cls) {
+    Py_INCREF(obj);
+    return obj;
+}
+static int set(PyObject *self, PyObject *obj, PyObject *value) {
+    return PyObject_GenericSetDict(obj, value, NULL);
+}
+static PyType_Slot slots[] = {
+    {Py_tp_descr_get, (void *)get},
+    {Py_tp_descr_set, (void *)set},
+    {0, NULL}
+};
+static PyType_Spec spec = {
+    "cytypes.Descriptor", sizeof(PyObject), 0, Py_TPFLAGS_DEFAULT, slots
+};
+
+static PyObject *check(PyObject *module, PyObject *args) {
+    PySendResult sent = PYGEN_NEXT;
+    PY_INT64_T version = Py_Version;
+    PyCFunctionFast fast = NULL;
+    PyCFunctionFastWithKeywords fast_kw = NULL;
+    PyCMethod method = NULL;
+    if (sent != 1 || PYGEN_ERROR != -1 || PYGEN_RETURN != 0 ||
+        Py_eval_input != 258 || version != PY_VERSION_HEX || fast || fast_kw || method)
+        return PyErr_Format(PyExc_RuntimeError, "header mismatch");
+    PyObject *obj, *value;
+    if (!PyArg_ParseTuple(args, "OO", &obj, &value)) return NULL;
+    PyObject *type = PyType_FromSpec(&spec);
+    if (!type) return NULL;
+    descrgetfunc read = (descrgetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_get);
+    descrsetfunc write = (descrsetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_set);
+    Py_DECREF(type);
+    if (read != get || write != set)
+        return PyErr_Format(PyExc_RuntimeError, "descriptor slot mismatch");
+    if (write(NULL, obj, value) < 0) return NULL;
+    PyObject *target = read(NULL, obj, NULL);
+    PyObject *dict = PyObject_GenericGetDict(target, NULL);
+    Py_DECREF(target);
+    return dict;
+}
+
+static PyMethodDef methods[] = {
+    {"check", check, METH_VARARGS, NULL}, {NULL, NULL, 0, NULL}};
+static PyModuleDef module = {PyModuleDef_HEAD_INIT, "cytypes", NULL, -1, methods};
+PyMODINIT_FUNC PyInit_cytypes(void) { return PyModule_Create(&module); }
+"""
+PROGRAM = """
+import cytypes
+import gc
+class Holder:
+    pass
+obj = Holder()
+first = {"x": 42}
+print(cytypes.check(obj, first) is first)
+gc.collect()
+print(obj.x, obj.__dict__ is first)
+try:
+    cytypes.check(obj, 3)
+except TypeError as exc:
+    print(type(exc).__name__, obj.x)
+print(cytypes.check(obj, {"x": 7}) is obj.__dict__, obj.x)
+"""
+EXPECTED = """True
+42 True
+TypeError 42
+True 7
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if os.name == "posix" else "requires a POSIX reference compiler")
+def test_cpython_type_slots(tmp_path):
+    run_reference(tmp_path, "cytypes", EXTENSION, PROGRAM, EXPECTED)
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NO_SHARED_LINKER)
+def test_native_type_slots(tmp_path, pcc_runtime_archive, monkeypatch):
+    run_native(tmp_path, "cytypes", EXTENSION, PROGRAM, EXPECTED,
+               {"_PyObject_GenericSetDict", "_PyObject_GenericGetDict", "_Py_Version",
+                "_PyType_FromSpec", "_PyType_GetSlot"}, pcc_runtime_archive, monkeypatch)

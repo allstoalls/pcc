@@ -1411,6 +1411,10 @@ def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
         return load_ptr(type_obj, 200)
     if slot == 52:  # Py_tp_dealloc
         return load_ptr(type_obj, 56)
+    if slot == 54:  # Py_tp_descr_get
+        return load_ptr(type_obj, 280)
+    if slot == 55:  # Py_tp_descr_set
+        return load_ptr(type_obj, 288)
     if slot == 56:  # Py_tp_doc
         return load_ptr(type_obj, 184)
     if slot == 59:  # Py_tp_hash
@@ -1583,6 +1587,8 @@ def _inherit_metatype_slots(type_obj) -> None:
     _inherit_slot(type_obj, base, 160)  # tp_setattro
     _inherit_slot(type_obj, base, 192)  # tp_traverse
     _inherit_slot(type_obj, base, 200)  # tp_clear
+    _inherit_slot(type_obj, base, 280)  # tp_descr_get
+    _inherit_slot(type_obj, base, 288)  # tp_descr_set
     _inherit_slot(type_obj, base, 304)  # tp_init
     _inherit_slot(type_obj, base, 320)  # tp_new
 
@@ -1967,6 +1973,10 @@ def _type_from_spec(spec, bases) -> c_ptr:
             store_ptr(type_obj, 200, pfunc)  # tp_clear
         elif slot_id == 52:
             store_ptr(type_obj, 56, pfunc)  # tp_dealloc
+        elif slot_id == 54:
+            store_ptr(type_obj, 280, pfunc)  # tp_descr_get
+        elif slot_id == 55:
+            store_ptr(type_obj, 288, pfunc)  # tp_descr_set
         elif slot_id == 56:
             store_ptr(type_obj, 184, pfunc)  # tp_doc
         elif slot_id == 59:

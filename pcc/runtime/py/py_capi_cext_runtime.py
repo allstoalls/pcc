@@ -1037,6 +1037,8 @@ pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_
 PyObject_GetAttr = extern("PyObject_GetAttr", (c_ptr, c_ptr), c_ptr)
 PyObject_SetAttr = extern("PyObject_SetAttr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
 
 # PccCapiGetSetDef: name@0, get@8, set@16, doc@24, closure@32
 # PccCapiMemberDef: name@0, type@8, offset@16, flags@24, doc@32
@@ -1230,6 +1232,26 @@ def PyObject_GenericGetDict(o, context) -> c_ptr:
         return null()
     pcc_gc_store_ptr(o, dict_slot, dict_obj)
     return dict_obj
+
+
+@c_abi_typed_export("PyObject_GenericSetDict", "i32", ("ptr", "ptr", "ptr"))
+def PyObject_GenericSetDict(o, value, context) -> int:
+    """Replace the object's dictionary with a borrowed dict, retaining it."""
+    if ptr_is_null(value):
+        _type_error(cstr("cannot delete __dict__"))
+        return -1
+    if py_dict_check(value) == 0:
+        _type_error(cstr("__dict__ must be set to a dictionary"))
+        return -1
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if ptr_is_null(type_obj):
+        return py_obj_setattr(o, cstr("__dict__"), value)
+    slot = pcc_capi_object_dict_slot(o, type_obj)
+    if ptr_is_null(slot):
+        py_raise_owned(py_exc_new(6, cstr("object has no __dict__")))
+        return -1
+    pcc_gc_store_ptr(o, slot, value)
+    return 0
 
 
 # --- pcc_capi_object_dict_slot / pcc_capi_member_get ----------------
