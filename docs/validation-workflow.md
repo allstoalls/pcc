@@ -89,6 +89,12 @@ The [bootstrap driver](../scripts/bootstrap.py) runs each compiler with
 and error stream with CPython. The probe exercises object identity, exception
 handling and an integer outside signed 64-bit range. The driver checks both
 images for Python library dependencies and ELF or Mach-O CPython imports.
+The [parity check](../scripts/bootstrap_parity.py) also runs the same Python
+source through pcc0, compares CLI status and both output streams, and
+compiles and executes single- and multi-unit C inputs with both compilers.
+Native commands have no host Python or external toolchain on their search
+path. A separate Stage2 invocation rechecks its input compiler before use.
+These controls supplement the full host/native program and corpus matrices.
 When pcc2 is byte-identical to pcc1, pcc2 already reproduces itself and the
 drivers skip Stage3 ([why](../scripts/bootstrap.py)).
 Do not discover bugs with five cold chains or keep widening timeouts. Diagnose

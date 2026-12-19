@@ -70,6 +70,8 @@ MAIN_PY = ROOT / "pcc" / "__main__.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts import bootstrap_parity
+
 _GIB = 1024 * 1024 * 1024
 # Six backend workers (the user, 2026-11-26: "use 6 workers", not all
 # cores); the tree RSS cap still bounds their memory.
@@ -736,7 +738,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
     smoke_dir = Path(tempfile.mkdtemp(prefix="stage-smoke.", dir=str(options.out_dir)))
     try:
         smoke_src = smoke_dir / "smoke.py"
-        smoke_out = smoke_dir / "smoke"
+        smoke_out = smoke_dir / ("smoke.exe" if os.name == "nt" else "smoke")
         smoke_err = smoke_dir / "smoke.stderr"
         smoke_src.write_text(_SMOKE_PROGRAM, encoding="utf-8")
         # The smoke compile doubles as a refcount-provenance audit: in probe
@@ -750,12 +752,14 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
             {
                 "PCC_RUNTIME_CC": options.runtime_cc,
                 "PCC_RUNTIME_HIGH": options.runtime_high,
+                "PCC_OWNED_STDLIB_ONLY": "1",
                 "PCC_GC_REFCOUNT_PROVENANCE_PROBE": options.smoke_refcount_probe_mode,
             }
         )
         smoke_archive = _smoke_runtime_archive(options)
         if smoke_archive:
             environment["PCC_RUNTIME_ARCHIVE"] = smoke_archive
+        native = bootstrap_parity.native_environment(environment, smoke_dir)
         smoke_commands = (
             (
                 "compile",
@@ -775,7 +779,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                     completed = subprocess.run(
                         command,
                         cwd=str(ROOT),
-                        env=environment,
+                        env=native,
                         stdout=subprocess.PIPE if phase == "execution" else subprocess.DEVNULL,
                         stderr=error_stream,
                         check=False,
@@ -823,7 +827,10 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                     for line in stderr_text.splitlines()[-20:]:
                         print(line, file=sys.stderr)
                 return returncode
-        return _check_smoke_result(out_exe, smoke_out, completed.stdout, stderr_text)
+        status = _check_smoke_result(out_exe, smoke_out, completed.stdout, stderr_text)
+        if status:
+            return status
+        return bootstrap_parity.verify(out_exe, smoke_src, completed.stdout, environment)
     finally:
         shutil.rmtree(smoke_dir, ignore_errors=True)
 
@@ -1529,15 +1536,26 @@ def _run_locked_chain(options: Options) -> int:
     cache_identity_environment(options, environment)
     options.env = environment
 
+    checked_stage1 = False
     if options.start_stage <= 1 <= options.stage_limit:
         pcc1 = options.stage_output(1)
         if options.reuse_stage1 and pcc1.is_file() and pcc1.stat().st_size:
             banner(f"stage 1: reuse existing {pcc1} (--reuse-stage1)")
+            status = stage_exec_barrier(pcc1, 1, options)
+            if status:
+                return status
             print(f"PCC_BOOTSTRAP_STAGE_RESULT stage=1 elapsed_ms=0 output={pcc1} reused=1")
         else:
             run_stage(1, pcc1, [*_host_python_command(), "-m", "pcc"], options)
+        checked_stage1 = True
 
     if options.start_stage <= 2 <= options.stage_limit:
+        if not checked_stage1:
+            # A separately started Stage2 has no in-process proof that the
+            # supplied compiler ever passed this checkout's parity controls.
+            status = stage_exec_barrier(options.stage_output(1), 1, options)
+            if status:
+                return status
         run_stage(2, options.stage_output(2), [str(options.stage_output(1))], options)
         if options.stage_limit >= 3 and stage2_reproduces_its_compiler(options):
             if not options.require_stage3:

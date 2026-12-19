@@ -172,6 +172,7 @@ def test_stage_and_native_smoke_isolate_checkpoint_environment(tmp_path, monkeyp
 
     monkeypatch.setattr(bootstrap.subprocess, "run", run)
     monkeypatch.setattr(bootstrap, "_check_smoke_result", lambda *args: 0)
+    monkeypatch.setattr(bootstrap.bootstrap_parity, "verify", lambda *args: 0)
     assert bootstrap.stage_exec_barrier(tmp_path / "pcc1", 1, options) == 0
     assert len(environments) == 3
     assert all(not any(key.startswith(checkpoint.PREFIX) for key in env) for env in environments)

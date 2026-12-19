@@ -99,11 +99,15 @@ def test_chain_runs_only_the_requested_stages(tmp_path, monkeypatch):
     ran: list[int] = []
     _private_performance_lock(monkeypatch, tmp_path)
     monkeypatch.setattr(bootstrap, "cache_identity_environment", lambda *a: None)
+    checked = []
+    monkeypatch.setattr(bootstrap, "stage_exec_barrier",
+                        lambda path, stage, opts: checked.append((path, stage)) or 0)
     monkeypatch.setattr(
         bootstrap, "run_stage", lambda stage, out, cmd, opts: ran.append(stage)
     )
 
     assert bootstrap.run_chain(options) == 0
+    assert checked == [(options.stage_output(1), 1)]
     assert ran == [2]
 
 
@@ -117,12 +121,31 @@ def test_reuse_stage1_skips_the_host_stage(tmp_path, monkeypatch):
     ran: list[int] = []
     _private_performance_lock(monkeypatch, tmp_path)
     monkeypatch.setattr(bootstrap, "cache_identity_environment", lambda *a: None)
+    checked = []
+    monkeypatch.setattr(bootstrap, "stage_exec_barrier",
+                        lambda path, stage, opts: checked.append((path, stage)) or 0)
     monkeypatch.setattr(
         bootstrap, "run_stage", lambda stage, out, cmd, opts: ran.append(stage)
     )
 
     assert bootstrap.run_chain(options) == 0
+    assert checked == [(options.stage_output(1), 1)]
     assert ran == [2]
+
+
+@pytest.mark.parametrize("start", (1, 2))
+def test_stage2_never_uses_a_reused_compiler_with_failed_parity(tmp_path, monkeypatch, start):
+    options = _options(tmp_path)
+    options.reuse_stage1 = True
+    options.out_dir.mkdir(parents=True)
+    options.stage_output(1).write_bytes(b"stale pcc1")
+    options.start_stage = start
+    options.stage_limit = 2
+    _private_performance_lock(monkeypatch, tmp_path)
+    monkeypatch.setattr(bootstrap, "cache_identity_environment", lambda *args: None)
+    monkeypatch.setattr(bootstrap, "stage_exec_barrier", lambda *args: 96)
+    monkeypatch.setattr(bootstrap, "run_stage", lambda *args: pytest.fail("stage2 started"))
+    assert bootstrap.run_chain(options) == 96
 
 
 def test_default_stage_execution_is_memory_guarded_and_bounded(tmp_path):
@@ -224,6 +247,7 @@ def test_stage_smoke_uses_an_explicit_runtime_archive(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
     monkeypatch.setattr(bootstrap, "_check_smoke_result", lambda *args: 0)
+    monkeypatch.setattr(bootstrap.bootstrap_parity, "verify", lambda *args: 0)
     assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == 0
     assert seen["PCC_RUNTIME_ARCHIVE"] == str(runtime)
 
@@ -312,6 +336,7 @@ def test_smoke_context_is_failure_only_and_cannot_replace_gate(tmp_path, monkeyp
         return subprocess_module.CompletedProcess(command, 0)
     monkeypatch.setattr(bootstrap, "_smoke_ownership_context", diagnostic)
     monkeypatch.setattr(bootstrap, "_check_smoke_result", lambda *args: 0)
+    monkeypatch.setattr(bootstrap.bootstrap_parity, "verify", lambda *args: 0)
     monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
     assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == expected
     assert seen == (["context"] if expected else [])

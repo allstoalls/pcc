@@ -1,0 +1,62 @@
+"""Behavioral comparisons must precede acceptance of a self-host image."""
+
+from pathlib import Path
+import sys
+
+import pytest
+
+from scripts import bootstrap_parity as parity
+
+
+@pytest.mark.parametrize("difference", ["returncode", "stdout", "stderr", "both_broken"])
+def test_cli_rejects_native_drift_and_broken_host(monkeypatch, tmp_path, difference):
+    compiler = tmp_path / "pcc1"
+    calls = []
+
+    def observe(command, env):
+        native = command[0] == str(compiler)
+        args = tuple(command[1:] if native else command[3:])
+        calls.append(args)
+        if native:
+            assert env["PCC_HOST_PYTHON"] == env["CC"] == env["PATH"]
+        code = dict(parity.CLI_CASES)[args]
+        if args == ("sync", "--help") and (native or difference == "both_broken"):
+            if difference == "stdout":
+                return 0, b"different", b""
+            if difference == "stderr":
+                return 0, b"message", b"warning"
+            return 1, b"message", b""
+        return code, b"message", b""
+
+    monkeypatch.setattr(parity, "_run", observe)
+    with pytest.raises(ValueError, match="sync"):
+        parity._cli(compiler, {}, parity.native_environment({}, tmp_path))
+    assert calls[-1] == ("sync", "--help")
+
+
+def test_native_and_host_emit_and_run_the_same_c_inputs(monkeypatch, tmp_path):
+    calls = []
+
+    def build(command, args, output, env, execution_env):
+        assert "--backend" in args and "--no-cache" in args
+        assert Path(args[-1]).exists()
+        assert execution_env == {"CC": "denied"}
+        calls.append((command, args, output))
+        return 42, b"", b""
+
+    monkeypatch.setattr(parity, "_compile_and_run", build)
+    parity._c_programs(tmp_path / "pcc1", tmp_path, {}, {"CC": "denied"})
+    assert len(calls) == 4
+    for host, native in (calls[:2], calls[2:]):
+        assert host[0] == [sys.executable, "-m", "pcc"]
+        assert native[0] == [str(tmp_path / "pcc1")]
+        assert host[1] == native[1]
+        assert host[2] != native[2]
+    assert "--separate-tus" in calls[2][1]
+
+
+def test_python_host_mismatch_prevents_c_acceptance(monkeypatch, tmp_path):
+    monkeypatch.setattr(parity, "_cli", lambda *args: None)
+    monkeypatch.setattr(parity, "_compile_and_run", lambda *args: (0, b"different", b""))
+    monkeypatch.setattr(parity, "_c_programs", lambda *args: pytest.fail("continued after mismatch"))
+    assert parity.verify(tmp_path / "pcc1", tmp_path / "program.py", b"native", {}) == 96

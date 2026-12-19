@@ -1,0 +1,111 @@
+"""Direct pcc0/native controls for each published bootstrap compiler.
+
+The supervisor invokes the host reference separately. Every native command
+uses the same source tree and runtime, with host compiler discovery disabled.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from scripts.verify_nolibpython import check_native_linkage
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI_CASES = (
+    (("--help",), 0),
+    (("--tooling-capabilities",), 0),
+    (("env", "info", "--json"), 0),
+    (("sync", "--help"), 0),
+    (("sync",), 2),
+    (("--unknown-option",), 2),
+    (("--gpu-backend", "none", "--help"), 0),
+    (("--gpu-backend", "metal", "--help"), 0),
+    (("--gpu-backend", "invalid", "-c", "print(42)"), 2),
+    (("--backend", "llvm", "input.c"), 2),
+)
+
+
+def native_environment(environment: dict[str, str], directory: Path) -> dict[str, str]:
+    blocked = str(directory / "forbidden-host-tool")
+    return dict(environment, PATH=blocked, PCC_HOST_PYTHON=blocked, PCC_HOST_PCC=blocked,
+                CC=blocked, CXX=blocked, LD=blocked, AR=blocked)
+
+
+def _run(command, environment, timeout=30):
+    completed = subprocess.run(
+        command, cwd=ROOT, env=environment, capture_output=True, timeout=timeout, check=False
+    )
+    return (completed.returncode, completed.stdout.replace(b"\r\n", b"\n"),
+            completed.stderr.replace(b"\r\n", b"\n"))
+
+
+def _cli(compiler, host, native):
+    for args, status in CLI_CASES:
+        expected = _run([sys.executable, "-m", "pcc", *args], host)
+        actual = _run([str(compiler), *args], native)
+        if expected[0] != status or not (expected[1] or expected[2]) or actual != expected:
+            raise ValueError(
+                f"CLI {args!r} differs, pcc0={str(expected)[:640]}, "
+                f"{compiler.name}={str(actual)[:640]}"
+            )
+    print(f"stage parity: {len(CLI_CASES)} command results match pcc0")
+
+
+def _compile_and_run(command, args, output, environment, execution_env):
+    result = _run([*command, *args, "-o", str(output)], environment, timeout=90)
+    if result[0] or not output.is_file():
+        raise ValueError(f"{output.name} compile failed ({result[0]}): {result[2][-1024:]!r}")
+    check_native_linkage(output)
+    return _run([str(output)], execution_env)
+
+
+def _c_programs(compiler, directory, host, native):
+    single = directory / "single.c"
+    single.write_text("int main(void) { return 6 * 7; }\n", encoding="utf-8")
+    units = directory / "units"
+    units.mkdir()
+    (units / "value.h").write_text("#define OFFSET 17\nint value(void);\n", encoding="utf-8")
+    (units / "value.c").write_text(
+        '#include "value.h"\nint value(void) { return OFFSET; }\n', encoding="utf-8"
+    )
+    (units / "main.c").write_text(
+        '#include "value.h"\nint main(void) { return value() + 25; }\n', encoding="utf-8"
+    )
+    for source, flags in ((single, []), (units, ["--separate-tus"])):
+        for name, command, env in (
+            ("pcc0", [sys.executable, "-m", "pcc"], host),
+            ("native", [str(compiler)], native),
+        ):
+            suffix = ".exe" if os.name == "nt" else ""
+            output = directory / (source.stem + "-" + name + suffix)
+            args = ["--backend", "self", "--no-cache", *flags, str(source)]
+            observed = _compile_and_run(command, args, output, env, native)
+            if observed != (42, b"", b""):
+                raise ValueError(f"{output.name} execution differs: {str(observed)[:640]}")
+    print("stage parity: C single and separate translation units match pcc0")
+
+
+def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment: dict) -> int:
+    directory = smoke_source.parent
+    host = dict(environment, PYTHONPATH=str(ROOT), PCC_NO_AUTO_PCC1="1",
+                PCC_OWNED_STDLIB_ONLY="1")
+    native = native_environment(host, directory)
+    try:
+        _cli(compiler, host, native)
+        output = directory / ("host-smoke.exe" if os.name == "nt" else "host-smoke")
+        observed = _compile_and_run(
+            [sys.executable, "-m", "pcc"],
+            ["--ir-scaffold=on", "--backend", "self", str(smoke_source)], output, host, native,
+        )
+        if observed != (0, native_stdout.replace(b"\r\n", b"\n"), b""):
+            raise ValueError(f"Python smoke differs from pcc0: {str(observed)[:640]}")
+        print("stage parity: Python output matches pcc0")
+        _c_programs(compiler, directory, host, native)
+    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+        print(f"stage parity failed for {compiler.name}: {error}", file=sys.stderr)
+        return 96
+    return 0
