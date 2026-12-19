@@ -427,6 +427,20 @@ functions and methods with tracked slots. This covers the `% locals()` and
 `dict(locals())` shapes in Cython's `Buffer.py` and `MemoryView.py`.
 Generator-frame snapshots and zero-argument `vars()` remain unsupported.
 
+The native Cython executable then printed `Cython version 3.2.4` with
+only libSystem linked on macOS arm64. Generating C from `_sfc64.pyx`
+reached `Cython.Compiler.Code.sub_tempita`. It imported a local
+`Cython.Tempita.Template` but called the module's `string.Template`,
+which rejected the `name` keyword.
+
+The [local import test](../tests/python/test_native_utility_templates.py)
+checks the two bindings through a cache miss and hit. Further checks cover
+[a scanner's saved list across yields](../tests/python/test_native_slice_none_started_fields.py),
+[explicit list membership in a subclass](../tests/python/test_native_list_set_subclasses.py)
+and [memo dictionaries in recursive copy hooks](../tests/python/test_slot_call_copy_producers.py).
+Run the full Cython command with the same input layout under both compilers
+and compare each generated file before counting a module.
+
 By default the generated C reads CPython's own structures, such
 as the digits of an integer, which pcc's objects do not have. Cython's Limited
 API mode uses public functions instead; it still needs functions, types and

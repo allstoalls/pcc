@@ -236,6 +236,26 @@
       "id": "builtins.locals",
       "title": "Function local namespace snapshots",
       "url": "https://docs.python.org/3.15/library/functions.html#locals"
+    },
+    {
+      "id": "expressions.generator-receiver",
+      "title": "Method calls on a resumed generator's receiver",
+      "url": "https://docs.python.org/3.15/reference/expressions.html#yield-expressions"
+    },
+    {
+      "id": "stdlib.copy.deepcopy",
+      "title": "Memo dictionaries for recursive deep copies",
+      "url": "https://docs.python.org/3.15/library/copy.html#copy.deepcopy"
+    },
+    {
+      "id": "statements.local-import",
+      "title": "Function-local imports shadowing module names",
+      "url": "https://docs.python.org/3.15/reference/simple_stmts.html#the-import-statement"
+    },
+    {
+      "id": "datamodel.list-contains",
+      "title": "Membership through the list descriptor",
+      "url": "https://docs.python.org/3.15/reference/datamodel.html#object.__contains__"
     }
   ],
   "features": [
@@ -1793,6 +1813,121 @@
       "tests": [
         "tests/python/test_native_locals_snapshot.py::test_snapshot_has_no_deferred_calls",
         "tests/python/test_native_locals_snapshot.py::test_locals_matches_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.generators.optional-receiver",
+      "title": "Method calls on a resumed generator's receiver",
+      "chapter_ids": [
+        "expressions.generator-receiver"
+      ],
+      "scope": "Resolve methods on a receiver initially inferred as None. Preserve the callable while a method argument yields and use the value sent back on resumption.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "1723901da47569a6efc6c1c5a746484b53d3426e",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/method_call_fallback_lowering.py",
+            "sha256": "9856d889e785e76dc9eb0c4e84bc741391f329b0f5096bbcbfd1c0c07cfd1588"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_slice_none_started_fields.py::test_slices_of_none_started_fields_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.copy.deepcopy-memo",
+      "title": "Memo dictionaries for recursive deep copies",
+      "chapter_ids": [
+        "stdlib.copy.deepcopy"
+      ],
+      "scope": "Share a dictionary keyed by id with __deepcopy__ hooks and nested calls. Accept positional and keyword memo arguments, reuse seeded objects and preserve aliases and cycles through lists, tuples and user instances. Custom mapping types and reduction protocols are outside this check.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "777b3d268a8f51155ccf75746552b87a4fedea2d",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/native_modules.py",
+            "sha256": "553a7f504d1212fd61513fda89f8ad8c1a4bcfeb18a13d264650f0b2ac3cf72d"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/runtime_abi.py",
+            "sha256": "1ea5468c2a285e531d98ac42d4f5c7fb03fef0ef33ddff8821f4a81dbd40d522"
+          },
+          {
+            "path": "pcc/stdlib/copy.py",
+            "sha256": "247d169dc78c3a77ba0372a0119f98979d31a544e3d6cf218c80ea20685ed5c2"
+          },
+          {
+            "path": "pcc/runtime/py/py_pickle_copy_runtime.py",
+            "sha256": "faaecfd080ac5ee9078c0619506c7bd25b170bf185153845930ae4ab916622f1"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_slot_call_copy_producers.py::test_copy_native_control_reference",
+        "tests/python/test_slot_call_copy_producers.py::test_copy_native_control_emits_owned_ir",
+        "tests/python/test_slot_call_copy_producers.py::test_copy_native_five_gc"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.imports.local-shadow",
+      "title": "Function-local imports shadowing module names",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "Store a function or class bound by a local from-import in the function's own slot when the module binds the same name. Check class re-exports, functions, repeated calls through a cache and the original module binding.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "777b3d268a8f51155ccf75746552b87a4fedea2d",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/native_modules.py",
+            "sha256": "553a7f504d1212fd61513fda89f8ad8c1a4bcfeb18a13d264650f0b2ac3cf72d"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_utility_templates.py::test_local_from_import_shadows_module_template"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.list.unbound-contains",
+      "title": "Membership through the list descriptor",
+      "chapter_ids": [
+        "datamodel.list-contains"
+      ],
+      "scope": "Resolve list.__contains__ on the builtin class. An explicit call checks the receiver's list storage even when the subclass overrides the in operator. Check lookup by name, wrong receiver and missing argument against CPython.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "d9b1dfae7a7893d6e099cdab0fbd4cda2b7dce9a",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/unary_call_lowering.py",
+            "sha256": "21633d142ffe3bc477d53c67a164bb64d4ee0eaeaa068a0c9e1c4d958cac3262"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "09744a09ed9a0057fdb77cc5a5bf85c2ed6fe8e698ce4c6215712869ef2403f7"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_list_set_subclasses.py::test_container_subclasses_lower_natively_and_mark_their_classes",
+        "tests/python/test_native_list_set_subclasses.py::test_list_and_set_subclass_program_matches_cpython"
       ],
       "diagnostics": [],
       "evidence": []
