@@ -211,6 +211,16 @@
       "id": "darwin.dlopen",
       "title": "Darwin dynamic loading with RTLD_FIRST",
       "url": "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/dlopen.3.html"
+    },
+    {
+      "id": "stdlib.string.template",
+      "title": "Template strings",
+      "url": "https://docs.python.org/3.15/library/string.html#template-strings"
+    },
+    {
+      "id": "stdlib.contextlib.closing",
+      "title": "Closing a resource on block exit",
+      "url": "https://docs.python.org/3.15/library/contextlib.html#contextlib.closing"
     }
   ],
   "features": [
@@ -1642,6 +1652,41 @@
         "tests/python/test_unsafe_runtime_boundaries.py::test_darwin_first_handle_only_searches_the_requested_image",
         "tests/c/test_owned_shared_api.py::test_explicit_accelerate_framework_preserves_libsystem_bindings",
         "tests/c/test_numpy_compile_census.py::test_core_link_separates_framework_from_capi_and_missing_symbols"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.stdlib.utility-templates",
+      "title": "Read, close and substitute text templates",
+      "chapter_ids": [
+        "stdlib.string.template",
+        "stdlib.contextlib.closing"
+      ],
+      "scope": "Compile string.Template for the default ASCII identifier syntax, substitute and safe_substitute, and contextlib.closing for synchronous resources. Custom regular expressions, Template introspection and an end-to-end Cython build are outside this check.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "d33b8a5a0034023053348541ee667de37da85251",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_import_policy.py",
+            "sha256": "e4ef56123448dac4cab57414fde27e1fe53ee5f56d063971d1114153725e1171"
+          },
+          {
+            "path": "pcc/stdlib/contextlib.py",
+            "sha256": "f515d23ce2eb98919f67aef4de75e79ab7dcdd31ec872de5126567a1372a145b"
+          },
+          {
+            "path": "pcc/stdlib/string.py",
+            "sha256": "69859f1724894738d914bde0c51188859b74fd9ff7f1b43233d56c8d1c0395a7"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_utility_templates.py::test_template_provider_in_both_import_modes",
+        "tests/python/test_native_utility_templates.py::test_template_and_closing_match_cpython",
+        "tests/python/test_recursive_stdlib_import_codegen.py::test_pcc_stdlib_from_import_constant_stays_native"
       ],
       "diagnostics": [],
       "evidence": []

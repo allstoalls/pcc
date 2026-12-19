@@ -397,9 +397,20 @@ Commit `653cbd124` records a native Stage1 run of the generators. Repeat
 the comparison with the same `pcc1` used for the object census.
 
 The nine `numpy.random` modules are Cython sources. Cython turns them into C
-before pcc compiles them. No pre-generated C is to stand in: `pcc1` is to
-compile and run Cython itself, which needs `string.Template` and more of
-`contextlib`, and then Meson. By default that C reads CPython's own structures, such
+before pcc compiles them. The build must run Cython and Meson under `pcc1`
+from the original inputs. On macOS arm64, pure Python Cython 3.2.4 under
+CPython 3.11.14 regenerated all nine files byte for byte using Meson's
+relative directory layout and flags. CPython 3.15.0 adds a zstd branch for
+compressed strings. Compare against the same Python version and available
+codecs, keeping the generated paths intact.
+
+At `d33b8a5a0`, host pcc compiled a [utility reader](../tests/python/test_native_utility_templates.py)
+using `contextlib.closing` and `string.Template`. A separate native reader
+on macOS arm64 substituted all 56 naming sections from Cython's utility
+files with the same 222,018 output bytes as CPython. It linked only
+libSystem. This isolates template substitution from running Cython itself.
+
+By default the generated C reads CPython's own structures, such
 as the digits of an integer, which pcc's objects do not have. Cython's Limited
 API mode uses public functions instead; it still needs functions, types and
 headers such as `compile.h` that pcc's `Python.h` lacks.
