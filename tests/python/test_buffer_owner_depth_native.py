@@ -9,6 +9,7 @@ fixture uses normal execution. Neither qualifies general relocation safety or pc
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -38,16 +39,19 @@ main()
 
 @pytest.fixture(scope="module")
 def buffer_owner_depth_binary(tmp_path_factory, pcc_runtime_archive):
-    from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import compile_python
-    from pcc.frontends.python.pipeline_targets import host_target_triple
-    from tests.python.test_owned_external_tls import _c_ir
 
     root = tmp_path_factory.mktemp("buffer_owner_depth")
     fixture = Path(__file__).with_name("fixtures") / "buffer_owner_depth.c"
-    target = host_target_triple()
     helper = root / "buffer_depth.o"
-    helper.write_bytes(emit_owned_object(_c_ir(fixture.read_text(), target), target))
+    # Keep the C frontend's allocation peak out of the Python linker's
+    # process. The tree watchdog counts both stages and all their children.
+    subprocess.run(
+        [sys.executable, "-m", "pcc", "--backend=self", "--no-cache",
+         "--emit-obj", str(helper), str(fixture)],
+        cwd=Path(__file__).resolve().parents[2], check=True, timeout=30,
+        env=dict(os.environ, CC="/nonexistent", CXX="/nonexistent"),
+    )
     source = root / "program.py"
     source.write_text(PROGRAM)
     binary = root / "program"
