@@ -1257,6 +1257,20 @@ def _bound_method_function_slot_locked(bound):
     return source
 
 
+def _function_binds_instance(fn) -> int:
+    """Whether a verified PY_TYPE_FUNC acts as a function descriptor.
+
+    Methods already own their receiver. Builtin and extension functions
+    have no function descriptor either. An unbound native descriptor such
+    as dict.get has none of these markers and still needs its receiver.
+    """
+    if (load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_BUILTIN) != 0:
+        return 0
+    if ptr_is_null(load_ptr(fn, 16)) == 0 or ptr_is_null(load_ptr(fn, 80)) == 0:
+        return 0
+    return 1
+
+
 @c_abi_export("py_func_kind")
 def py_func_kind(fn) -> int:
     """type(fn) for a function object: 0 function, 1 builtin function or
@@ -1273,9 +1287,7 @@ def py_func_kind(fn) -> int:
         return -1
     if _is_bound_method_entry(load_ptr(fn, 56)) != 0:
         return 2
-    if (load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_BUILTIN) != 0:
-        return 1
-    if ptr_is_null(load_ptr(fn, 16)) == 0 or ptr_is_null(load_ptr(fn, 80)) == 0:
+    if _function_binds_instance(fn) == 0:
         return 1
     return 0
 
@@ -1490,12 +1502,13 @@ def _attr_res_store_dict_only(cls, name, epoch: int) -> None:
 
 def _attr_res_store_class_outcome(cls, name, class_attr, epoch: int) -> None:
     """Record what the class answers for ``name`` after an instance's own
-    dict: METHOD for a function, CLASS_ATTR for any other attribute that is
+    dict: METHOD for a binding function, CLASS_ATTR for any other attribute that is
     not a data descriptor (the caller checked that, and that no field has
     the name)."""
     kind: int = _ATTR_RES_CLASS_ATTR
     if is_tagged_int(class_attr) == 0:
-        if load_i32(class_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
+        if (load_i32(class_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+                and _function_binds_instance(class_attr) != 0):
             kind = _ATTR_RES_METHOD
     _attr_res_store(cls, name, kind, ptr_to_int(class_attr), epoch)
 
@@ -2850,7 +2863,7 @@ def _metaclass_call_body(slots, owned):
         bound = py_instance_bind_method(descriptor, cls, cstr("__call__"))
     else:
         tag: int = load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-        if tag == PY_TYPE_FUNC:
+        if tag == PY_TYPE_FUNC and _function_binds_instance(descriptor) != 0:
             bound = py_instance_bind_method(descriptor, cls, cstr("__call__"))
         elif tag == PY_TYPE_CLASSMETHOD:
             # A classmethod descriptor belongs to the metaclass, so bind its
@@ -3895,14 +3908,16 @@ def _instance_lookup_descriptor(descriptor, inst, cls, slots, owned):
 def _instance_lookup_call(method, inst, key, slots, owned, args_index: int):
     if _ptr_can_have_header(method):
         if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-            args = _instance_lookup_hold(slots, owned, args_index, py_tuple_new(2), 0)
+            prepend: int = _function_binds_instance(method)
+            args = _instance_lookup_hold(slots, owned, args_index, py_tuple_new(1 + prepend), 0)
             if ptr_is_null(args) != 0:
                 return _class_require_result(null(), cstr("py_tuple_new"),
                                              cstr("class callback argument tuple allocation failed"))
-            py_tuple_set_item(args, 0, inst)
-            if py_err_occurred() != 0:
-                return null()
-            py_tuple_set_item(args, 1, key)
+            if prepend != 0:
+                py_tuple_set_item(args, 0, inst)
+                if py_err_occurred() != 0:
+                    return null()
+            py_tuple_set_item(args, prepend, key)
             if py_err_occurred() != 0:
                 return null()
             return py_obj_call(method, args, null())
@@ -4120,7 +4135,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
             return null()
     if ptr_is_null(class_attr) == 0:
         if is_tagged_int(class_attr) == 0:
-            if load_i32(class_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
+            if (load_i32(class_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+                    and _function_binds_instance(class_attr) != 0):
                 if method_cacheable != 0:
                     _attr_res_store(
                         cls, name, _ATTR_RES_METHOD, ptr_to_int(class_attr),
@@ -4160,18 +4176,20 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
     if ptr_is_null(method) == 0:
         # Method tables may hold raw entry points; only function objects are
         # recorded, so a cached method is always safe to call directly.
-        if method_cacheable != 0 and _ptr_can_have_header(method) and load_i32(
+        if _ptr_can_have_header(method) and load_i32(
             method, PYOBJECTHEADER_TYPE_TAG_OFFSET
         ) == PY_TYPE_FUNC:
-            _attr_res_store(
-                cls, name, _ATTR_RES_METHOD, ptr_to_int(method), outcome_epoch
-            )
-        if ptr_is_null(out_self) == 0 and _ptr_can_have_header(method) and load_i32(
-            method, PYOBJECTHEADER_TYPE_TAG_OFFSET
-        ) == PY_TYPE_FUNC:
-            py_incref(method)
-            store_ptr(out_self, 0, inst)
-            return method
+            if _function_binds_instance(method) == 0:
+                py_incref(method)
+                return method
+            if method_cacheable != 0:
+                _attr_res_store(
+                    cls, name, _ATTR_RES_METHOD, ptr_to_int(method), outcome_epoch
+                )
+            if ptr_is_null(out_self) == 0:
+                py_incref(method)
+                store_ptr(out_self, 0, inst)
+                return method
         return py_instance_bind_method(method, inst, name)
     # dict-subclass inherited method fallback (get / keys / values / items /
     # pop / setdefault / clear). User methods/attrs above win; this only fires
@@ -4219,7 +4237,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
     # call_ptr2 alone treats the object as a code address and crashes.
     if _ptr_can_have_header(getattr_method):
         if load_i32(getattr_method, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-            gargs = _instance_lookup_hold(slots, owned, 6, py_tuple_new(2), 0)
+            prepend: int = _function_binds_instance(getattr_method)
+            gargs = _instance_lookup_hold(slots, owned, 6, py_tuple_new(1 + prepend), 0)
             if ptr_is_null(gargs) != 0:
                 _class_require_result(
                     null(),
@@ -4229,13 +4248,14 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 if field_fallback_rooted == 0:
                     py_decref(key)
                 return null()
-            py_tuple_set_item(gargs, 0, inst)
-            if py_err_occurred() != 0:
-                if field_fallback_rooted == 0:
-                    py_decref(gargs)
-                    py_decref(key)
-                return null()
-            py_tuple_set_item(gargs, 1, key)
+            if prepend != 0:
+                py_tuple_set_item(gargs, 0, inst)
+                if py_err_occurred() != 0:
+                    if field_fallback_rooted == 0:
+                        py_decref(gargs)
+                        py_decref(key)
+                    return null()
+            py_tuple_set_item(gargs, prepend, key)
             if py_err_occurred() != 0:
                 if field_fallback_rooted == 0:
                     py_decref(gargs)
@@ -7372,7 +7392,7 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
     if ptr_eq(receiver, start_cls) != 0:
         instance = null()
     if is_tagged_int(found) == 0 and load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-        if ptr_is_null(instance) != 0:
+        if ptr_is_null(instance) != 0 or _function_binds_instance(found) == 0:
             return found
         bound = py_instance_bind_method(found, instance, name)
         py_decref(found)
@@ -9158,7 +9178,8 @@ def py_instance_method_call_direct(inst, name, full_args):
     func = _class_lookup_in_mro(cls, name)
     if ptr_is_null(func) != 0:
         return _instance_method_call_fallback(inst, name, full_args)
-    if load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+    if (load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC
+            or _function_binds_instance(func) == 0):
         return _instance_method_call_fallback(inst, name, full_args)
     return py_func_call_kwargs(func, full_args, null())
 
@@ -9878,11 +9899,12 @@ def _special_bind_and_call(slots, tokens, record) -> int:
         tag = load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     prepend: int = 0
     if tag == PY_TYPE_FUNC:
+        prepend = _function_binds_instance(descriptor)
         if _special_copy(slots, tokens, 9, ptr_add(slots, 5 * C_POINTER_SIZE), 0) != 0:
             return -1
-        if _special_copy(slots, tokens, 6, ptr_add(slots, C_POINTER_SIZE), 0) != 0:
-            return -1
-        prepend = 1
+        if prepend != 0:
+            if _special_copy(slots, tokens, 6, ptr_add(slots, C_POINTER_SIZE), 0) != 0:
+                return -1
     elif tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
         if tag == PY_TYPE_CLASSMETHOD:
@@ -10197,7 +10219,7 @@ def _class_special_selection(cls, which: int):
         if ptr_is_null(candidate) == 0 and is_tagged_int(candidate) == 0:
             if _ptr_can_have_header(candidate):
                 if load_i32(candidate, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-                    if (load_i32(candidate, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_BUILTIN) == 0:
+                    if _function_binds_instance(candidate) != 0:
                         selection = _SELECTS_FUNCTION
                         function = candidate
     pcc_py_gc_minor_graph_unlock()
@@ -12137,7 +12159,7 @@ def _special_bind_attribute(slots, tokens, name, implicitly_static: int) -> int:
         return _special_copy(slots, tokens, 12,
             ptr_add(descriptor, PYSTATICMETHODOBJECT_FUNC_OFFSET), 0)
     if tag == PY_TYPE_FUNC:
-        if implicitly_static != 0:
+        if implicitly_static != 0 or _function_binds_instance(descriptor) == 0:
             return _special_copy(slots, tokens, 12, ptr_add(slots, 5 * C_POINTER_SIZE), 0)
         store_ptr(slots, 12 * C_POINTER_SIZE,
             py_instance_bind_method(descriptor, load_ptr(slots, C_POINTER_SIZE), name))

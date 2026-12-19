@@ -419,7 +419,7 @@ class SelectionMemory(TupleViewMemory):
             'pcc_gc_root_copy_lease_prepare_locked':lambda d,s,b,p:self.copy_impl(d,s),
             'pcc_gc_root_copy_lease_finish':lambda plan:None,
         })
-        names={'_special_prepend','_special_bind_and_call','_special_resolve_type',
+        names={'_special_prepend','_special_bind_and_call','_function_binds_instance','_special_resolve_type',
                '_special_select_owned','_special_invoke_selected',
                '_binary_selected_attempt','_binary_selected_same','_binary_special_body','_binary_priority_value',
                'py_obj_binary_special_call_slots','_tuple_sequence_default_operation',

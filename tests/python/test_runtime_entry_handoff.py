@@ -273,7 +273,7 @@ class SpecialCallModel(HandoffModel):
         names = {node.name for node in ast.parse(path.read_text()).body
                  if isinstance(node, ast.FunctionDef)
                  and (node.name.startswith("_special_") or node.name in {
-                     "py_obj_special_call_slots", "py_obj_call_slots",
+                     "py_obj_special_call_slots", "py_obj_call_slots", "_function_binds_instance",
                  })}
         _functions(path, names, self.ns)
         _functions(ROOT / "pcc/runtime/py/py_call_splat_runtime.py",

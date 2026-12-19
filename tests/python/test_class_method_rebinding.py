@@ -46,6 +46,63 @@ def _cpython_output(source):
     ).stdout
 
 
+def test_class_attribute_preserves_bound_callables(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "bound_attrs.py"
+    source.write_text('''
+class Name(str):
+    pass
+
+class Owner:
+    def read(self, value):
+        return self is owner, value
+
+owner = Owner()
+read = owner.read
+mapping = {"setter": Name("__set__")}.get
+
+class Visitor:
+    lookup = mapping
+    callback = read
+    size = len
+    __call__ = read
+    __getattr__ = mapping
+
+    def visit(self, name):
+        return self.lookup(name)
+
+class Child(Visitor):
+    def inherited(self):
+        return super().callback
+
+def ordinary(self, value):
+    return type(self).__name__, value
+
+def main():
+    visitor = Child()
+    for i in range(3):
+        print(visitor.lookup is mapping, visitor.lookup is Visitor.lookup)
+        print(visitor.visit(Name("setter")), visitor.visit("missing"))
+        print(visitor.callback is read, visitor.callback(i), visitor.size([1, 2, 3]))
+        print(visitor.inherited() is read, visitor(i), visitor.setter)
+    visitor.lookup = read
+    print(visitor.lookup(9), Child().lookup("setter"))
+    del visitor.lookup
+    print(visitor.lookup("setter"))
+    Visitor.callback = ordinary
+    print(visitor.callback(4))
+    Visitor.callback = read
+    print(visitor.callback is read, visitor.callback(5))
+
+main()
+''', encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, timeout=15, check=True)
+    output = tmp_path / "bound_attrs"
+    python_program_compiler(str(source), str(output), backend="self",
+                            runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
+    actual = subprocess.run([str(output)], capture_output=True, timeout=20)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected.stdout, expected.stderr)
+
+
 def test_rebound_and_deleted_methods_reach_construction_and_dispatch(tmp_path, monkeypatch, pcc_runtime_archive):
     # Base.__init__ = f must construct Base() and an inheriting Child() with
     # f, a rebound method and a newly assigned __str__ answer calls and str(),
