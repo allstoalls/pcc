@@ -1519,8 +1519,9 @@ def _require_owned_registry_copy(section, body):
     assert len(classes) == 1
     class_global = global_pointer('.class.' + _UNSAFE.replace('.', '_') + '.UnsafeIntrinsicMixin')
     assert _binding_origin(flow, class_global, classes, rooted=True)
-    setter, operands, setter_line = unique([(r, a, line) for r, c, a, line in flow.calls
-        if r and c == 'py_class_setattr_raw' and len(a) == 3 and line.startswith('call i64 ')
+    setter, binder, operands, setter_line = unique([(r, c, a, line) for r, c, a, line in flow.calls
+        if r and c in ('py_class_setattr_raw', 'py_class_bind_body_attr')
+        and len(a) == 3 and line.startswith('call i64 ')
         and _exact_address(a[1], assignments, names, '[19 x i8]')])
     assert _binding_origin(flow, operands[0], classes)
     loaded = unique(list(_tokens(operands[2])))
@@ -1529,7 +1530,20 @@ def _require_owned_registry_copy(section, body):
     publication = setter + ' = ' + setter_line
     assert load_line in blocks[success] and publication in blocks[success]
     assert blocks[success].index(load_line) < blocks[success].index(publication)
-    setter_failure, setter_success = status_edges(setter)
+    status_block = success
+    if binder == 'py_class_bind_body_attr':
+        # Live class-body binding also syncs method aliases. The pending
+        # exception path must clean this exact slot before status handling.
+        after = blocks[success][blocks[success].index(publication) + 1:]
+        flag = unique([m[1] for row in after if (m := re.fullmatch(
+            r'(%[\w.$]+) = call i64 (?:\(\) )?@"?py_err_occurred"?\(\)', row))])
+        condition = unique([m[1] for row in after if (m := re.fullmatch(
+            r'(%[\w.$]+) = icmp ne i64 ' + re.escape(flag) + r', 0', row))])
+        raised, status_block = unique([m.groups() for row in after if (m := re.fullmatch(
+            r'br i1 ' + re.escape(condition) + r', label (%[\w.$]+), label (%[\w.$]+)', row))])
+        assert raised != status_block and raised in blocks and status_block in blocks
+        assert [row for row in blocks[raised] if row][-1:] == ['br label ' + cleanup]
+    setter_failure, setter_success = status_edges(setter, blocks[status_block])
     assert setter_failure != setter_success and setter_failure in blocks and setter_success in blocks
     assert 'br label ' + cleanup in blocks[setter_failure]
     clear = unique([i for i, line in enumerate(blocks[setter_success])

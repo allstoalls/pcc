@@ -1440,6 +1440,29 @@ published:
     oracle._require_owned_registry_copy(section, mapped)
     with pytest.raises(AssertionError):
         oracle._require_owned_registry_copy(section, mapped.replace('leave_lifo_local_mapped(', 'leave_lifo_local(', 1))
+    live = mapped.replace('@py_class_setattr_raw(', '@py_class_bind_body_attr(').replace(
+        '  %set_failed =', '''  %pending = call i64 () @py_err_occurred()
+  %raised = icmp ne i64 %pending, 0
+  br i1 %raised, label %frame, label %check_status
+frame:
+  br label %cleanup
+check_status:
+  %set_failed =''')
+    oracle._require_owned_registry_copy(section, live)
+    live_damages = (
+        ('@py_class_bind_body_attr(', '@py_class_setattr('),
+        ('@py_err_occurred()', '@unrelated()'),
+        ('icmp ne i64 %pending, 0', 'icmp eq i64 %pending, 0'),
+        ('label %frame, label %check_status', 'label %check_status, label %frame'),
+        ('frame:\n  br label %cleanup', 'frame:\n  br label %published'),
+        ('label %set_error, label %published', 'label %published, label %set_error'),
+        ('ptr %class, ptr ' + name, 'ptr %foreign, ptr ' + name),
+        ('ptr ' + name + ', ptr %value', 'ptr ' + name + ', ptr %foreign'),
+    )
+    for old, new in live_damages:
+        assert live.count(old) == 1
+        with pytest.raises(AssertionError):
+            oracle._require_owned_registry_copy(section, live.replace(old, new))
     damages = (
         (f'@pcc_gc_root_copy(ptr %slot, ptr {registry})', '@pcc_gc_root_copy(ptr %slot, ptr %foreign)'),
         (f'@pcc_gc_root_copy(ptr %slot, ptr {registry})', f'@pcc_gc_root_copy(ptr %foreign, ptr {registry})'),
@@ -1459,7 +1482,7 @@ published:
         assert old in body
         with pytest.raises(AssertionError):
             oracle._require_owned_registry_copy(section, body.replace(old, new, 1))
-    return 1 + len(damages)
+    return 2 + len(damages) + len(live_damages)
 
 
 def _static_binding_fixture():
