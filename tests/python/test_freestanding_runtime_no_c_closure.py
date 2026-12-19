@@ -3884,7 +3884,7 @@ def test_c_api_str_conv_surface_is_owned_by_pcc_python(
     py_capi_str_conv_runtime.o."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_str_conv_runtime.o"}
-    for symbol in ("PyFloat_FromString", "PyLong_FromUnicodeObject"):
+    for symbol in ("PyFloat_FromString", "PyLong_FromString", "PyLong_FromUnicodeObject"):
         assert owners[symbol] == expected_owner, symbol
 
 

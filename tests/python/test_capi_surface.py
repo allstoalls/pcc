@@ -877,6 +877,7 @@ def test_capi_report_is_json_ready():
         "PyObject_GenericGetDict",
         "PyObject_GenericSetDict",
         "Py_Version",
+        "PyLong_FromString",
         "PyNumber_InPlaceAdd",
         "PyNumber_InPlaceMultiply",
         "PyNumber_InPlaceTrueDivide",

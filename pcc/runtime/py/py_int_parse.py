@@ -1,8 +1,8 @@
 """pcc-Python runtime ported from the removed C file py_int_parse.c.
 
 String-to-int parsing for int(str) / int(str, base). The arithmetic core
-lives in the other py_int_*.py modules; this module only parses an int64 payload and
-delegates canonical tagged-vs-heap construction to py_int_from_i64.
+lives in the other py_int_*.py modules. The counted parser normalizes digits
+and delegates overflow to the arbitrary-precision operations.
 """
 
 __pcc_runtime_port__ = True
@@ -420,6 +420,16 @@ def _ascii_int_space(c: int) -> int:
 
 
 def _parse_counted_ascii_int(source: c_ptr, length: int, base: int):
+    return _parse_ascii_span(source, length, base, null())
+
+
+# Optional C API diagnostics. Offsets are byte counts into the original span.
+_PARSE_END = 0
+_PARSE_BASE = 8
+_PARSE_BYTES = 16
+
+
+def _parse_ascii_span(source: c_ptr, length: int, base: int, details: c_ptr):
     """Validate the complete byte span, then reuse arbitrary-precision arithmetic.
 
     The temporary is unmanaged storage. No derived pointer into the source
@@ -457,6 +467,9 @@ def _parse_counted_ascii_int(source: c_ptr, length: int, base: int):
         chosen = 10
         if start < end and _byte_at(source, start) == 48:
             zero_only = 1
+    if not ptr_is_null(details):
+        store_i64(details, _PARSE_END, start)
+        store_i64(details, _PARSE_BASE, chosen)
     if chosen < 2 or chosen > 36 or start == end:
         return null()
     normalized = malloc(length + 2)
@@ -467,28 +480,35 @@ def _parse_counted_ascii_int(source: c_ptr, length: int, base: int):
     if negative:
         store_i8(normalized, count, 45)
         count = count + 1
-    previous_digit: int = 0
-    saw_digit: int = 0
-    valid: int = 1
+    nonzero: int = 0
     i: int = start
-    while i < end and valid:
+    while i < end:
         ch: int = _byte_at(source, i)
-        if ch == 95:
-            if not previous_digit:
-                valid = 0
-            previous_digit = 0
-        else:
-            digit: int = _digit_value(ch)
-            if digit < 0 or digit >= chosen or (zero_only and digit != 0):
-                valid = 0
-            else:
-                store_i8(normalized, count, ch)
-                count = count + 1
-                previous_digit = 1
-                saw_digit = 1
+        if ch == 95 and i > start and i + 1 < end:
+            # An underscore is consumed only together with the next digit.
+            digit: int = _digit_value(_byte_at(source, i + 1))
+            if digit < 0 or digit >= chosen:
+                break
+            i = i + 1
+            ch = _byte_at(source, i)
+        digit = _digit_value(ch)
+        if digit < 0 or digit >= chosen:
+            break
+        if digit != 0:
+            nonzero = 1
+        store_i8(normalized, count, ch)
+        count = count + 1
         i = i + 1
+    if not ptr_is_null(details):
+        stop: int = i
+        if i > start:
+            while stop < length and _ascii_int_space(_byte_at(source, stop)):
+                stop = stop + 1
+        store_i64(details, _PARSE_END, stop)
+        if zero_only and nonzero and i == end:
+            store_i64(details, _PARSE_BASE, 0)
     result = null()
-    if valid and previous_digit and saw_digit:
+    if i == end and i > start and not (zero_only and nonzero):
         store_i8(normalized, count, 0)
         # The legacy negative i64 scanner stops at an exact INT64_MIN prefix.
         # Additional digits must still produce a larger ordinary Python int.
@@ -536,6 +556,26 @@ def _copy_int_bytes_text(obj, metadata: c_ptr) -> c_ptr:
         py_bytearray_payload_unlock(current)
     pcc_py_gc_minor_graph_unlock()
     return snapshot
+
+
+@c_abi_export("py_int_from_ascii_span")
+def py_int_from_ascii_span(source: c_ptr, length: int, base: int, end_ptr: c_ptr):
+    """C API entry. Return a new integer and report the original stop pointer."""
+    if base != 0 and (base < 2 or base > 36):
+        py_raise_owned(py_exc_new(2, cstr("int() arg 2 must be >= 2 and <= 36")))
+        return null()
+    details = stack_alloc(_PARSE_BYTES)
+    result = _parse_ascii_span(source, length, base, details)
+    if not ptr_is_null(end_ptr):
+        store_ptr(end_ptr, 0, ptr_add(source, load_i64(details, _PARSE_END)))
+    if ptr_is_null(result) and py_err_occurred() == 0:
+        message = _build_bad_literal_message_length(source, length, load_i64(details, _PARSE_BASE), 0)
+        if ptr_is_null(message):
+            py_raise_owned(py_exc_new(19, cstr("integer text conversion allocation failed")))
+        else:
+            py_raise_owned(py_exc_new(2, message))
+            free(message)
+    return result
 
 
 def _int_from_bytes_text(obj, base: int):

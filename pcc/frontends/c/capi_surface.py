@@ -447,6 +447,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyObject_GenericGetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_GenericSetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("Py_Version", "pylifecycle.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyLong_FromString", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceAdd", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceMultiply", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceTrueDivide", "abstract.h", CApiPriority.RUNTIME_CORE, True),

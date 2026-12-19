@@ -973,6 +973,7 @@ typedef size_t Py_uhash_t;
 #define SIZEOF_VOID_P 8
 #endif
 #define PyExceptionInstance_Class(x) ((PyObject *)Py_TYPE(x))
+PyObject *PyLong_FromString(const char *text, char **end, int base);
 PyObject *PyLong_FromUnicodeObject(PyObject *u, int base);
 Py_ssize_t PySlice_AdjustIndices(Py_ssize_t length, Py_ssize_t *start, Py_ssize_t *stop, Py_ssize_t step);
 PyObject *PyFloat_FromString(PyObject *str);
