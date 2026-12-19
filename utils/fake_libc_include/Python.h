@@ -937,6 +937,7 @@ extern PyObject *PyExc_MemoryError;
 extern PyObject *PyExc_OverflowError;
 extern PyObject *PyExc_SystemError;
 extern PyObject *PyExc_NameError;
+extern PyObject *PyExc_UnboundLocalError;
 extern PyObject *PyExc_NotImplementedError;
 extern PyObject *PyExc_BaseException;
 extern PyObject *PyExc_Exception;

@@ -405,6 +405,7 @@ def _unicode_capi_model():
         'PyExc_ValueError', 'PyExc_TypeError', 'PyExc_KeyError', 'PyExc_IndexError',
         'PyExc_AttributeError', 'PyExc_RuntimeError', 'PyExc_SystemError', 'PyExc_RecursionError',
         'PyExc_StopIteration', 'PyExc_ZeroDivisionError', 'PyExc_NameError', 'PyExc_NotImplementedError',
+        'PyExc_UnboundLocalError',
         'PyExc_ArithmeticError', 'PyExc_FloatingPointError', 'PyExc_LookupError', 'PyExc_OSError',
         'PyExc_IOError', 'PyExc_OverflowError', 'PyExc_AssertionError', 'PyExc_StopAsyncIteration',
         'PyExc_ReferenceError', 'PyExc_MemoryError', 'PyExc_UnicodeError', 'PyExc_UnicodeDecodeError',

@@ -128,6 +128,7 @@ GENERIC_MAPPING_LONG_EXCEPTION_SYMBOLS = [
     "PyExc_OverflowError",
     "PyExc_SystemError",
     "PyExc_NameError",
+    "PyExc_UnboundLocalError",
     "PyExc_NotImplementedError",
     "PyExc_ArithmeticError",
     "PyExc_LookupError",

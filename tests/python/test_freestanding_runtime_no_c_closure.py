@@ -2294,6 +2294,7 @@ def test_c_api_exception_runtime_is_owned_by_pcc_python(
         "PyExc_OverflowError",
         "PyExc_SystemError",
         "PyExc_NameError",
+        "PyExc_UnboundLocalError",
         "PyExc_NotImplementedError",
         "PyExc_BaseException",
         "PyExc_Exception",
@@ -2382,6 +2383,8 @@ def test_c_api_exception_singletons_are_distinct_data_symbols(
         "PyExc_StopIteration",
         "PyExc_ZeroDivisionError",
         "PyExc_MemoryError",
+        "PyExc_NameError",
+        "PyExc_UnboundLocalError",
     ):
         assert defined.get(symbol) == "D", (symbol, defined.get(symbol))
     # IOError deliberately aliases OSError's sentinel (CPython aliases the
@@ -2409,6 +2412,7 @@ extern PyObject *PyExc_MemoryError;
 extern PyObject *PyExc_OverflowError;
 extern PyObject *PyExc_SystemError;
 extern PyObject *PyExc_NameError;
+extern PyObject *PyExc_UnboundLocalError;
 extern PyObject *PyExc_NotImplementedError;
 extern PyObject *PyExc_BaseException;
 extern PyObject *PyExc_Exception;
@@ -2499,6 +2503,11 @@ int main(void) {
     PyErr_SetObject(PyExc_KeyError, value);
     check(PyErr_ExceptionMatches(PyExc_KeyError) != 0, "KeyError matches");
     check(PyErr_ExceptionMatches(PyExc_LookupError) != 0, "KeyError is LookupError");
+    PyErr_Clear();
+    PyErr_SetObject(PyExc_UnboundLocalError, value);
+    check(PyErr_ExceptionMatches(PyExc_UnboundLocalError), "UnboundLocalError matches");
+    check(PyErr_ExceptionMatches(PyExc_NameError), "UnboundLocalError is NameError");
+    check(!PyErr_ExceptionMatches(PyExc_KeyError), "UnboundLocalError is not KeyError");
     py_decref(value);
     PyErr_Clear();
 
