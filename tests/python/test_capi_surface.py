@@ -884,6 +884,7 @@ def test_capi_report_is_json_ready():
         "PyRange_Check",
         "PyLong_FromString",
         "PyNumber_InPlaceAdd",
+        "PyNumber_InPlaceSubtract",
         "PyNumber_InPlaceMultiply",
         "PyNumber_InPlaceTrueDivide",
         "PyNumber_InPlaceFloorDivide",

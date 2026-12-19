@@ -15,7 +15,8 @@ Owned surface (stable C ABI names):
   PyNumber_Divmod, PyNumber_Power, PyNumber_FloorDivide, PyNumber_TrueDivide,
   PyNumber_Lshift, PyNumber_Rshift, PyNumber_And, PyNumber_Xor, PyNumber_Or,
   PyNumber_AsSsize_t, PyNumber_MatrixMultiply, PyNumber_InPlaceAdd,
-  PyNumber_InPlaceMultiply, PyNumber_InPlaceTrueDivide, PyNumber_InPlaceFloorDivide,
+  PyNumber_InPlaceSubtract, PyNumber_InPlaceMultiply, PyNumber_InPlaceTrueDivide,
+  PyNumber_InPlaceFloorDivide,
   PyNumber_InPlaceRshift
 
 Public object type tags come from the generated ``py_abi_constants`` module.
@@ -382,6 +383,11 @@ py_user_matmul_dispatch = extern("py_user_matmul_dispatch", (c_ptr, c_ptr), c_pt
 @c_abi_typed_export("PyNumber_InPlaceAdd", "ptr", ("ptr", "ptr"))
 def PyNumber_InPlaceAdd(left, right) -> c_ptr:
     return py_obj_inplace_op(left, right, 0)
+
+
+@c_abi_typed_export("PyNumber_InPlaceSubtract", "ptr", ("ptr", "ptr"))
+def PyNumber_InPlaceSubtract(left, right) -> c_ptr:
+    return py_obj_inplace_op(left, right, 1)
 
 
 @c_abi_typed_export("PyNumber_InPlaceMultiply", "ptr", ("ptr", "ptr"))

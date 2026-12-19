@@ -25,6 +25,7 @@ static PyObject *apply(PyObject *module, PyObject *args) {
     case 2: return PyNumber_InPlaceTrueDivide(left, right);
     case 3: return PyNumber_InPlaceFloorDivide(left, right);
     case 4: return PyNumber_InPlaceRshift(left, right);
+    case 6: return PyNumber_InPlaceSubtract(left, right);
     default: return PyNumber_MatrixMultiply(left, right);
     }
 }
@@ -59,12 +60,19 @@ class Left:
     def __imul__(self, value):
         return NotImplemented
 
+    def __isub__(self, value):
+        self.value -= value
+        return self
+
     def __mul__(self, value):
         return value + 3
 
 class Right:
     def __rmatmul__(self, value):
         return value + 1
+
+    def __rsub__(self, value):
+        return value - 3
 
 a = [2]
 print(cyops.apply(0, a, [4]) is a, cyops.apply(1, a, 2) is a, a)
@@ -74,6 +82,14 @@ print(cyops.apply(2, 11, 2), cyops.apply(3, -11, 2), cyops.apply(4, -9, 2))
 print(cyops.apply(5, 14, Right()))
 gc.collect()
 print(a, left.value)
+print(cyops.apply(6, 11, 15), cyops.apply(6, 7, Right()))
+print(cyops.apply(6, left, 3) is left, left.value)
+items = {1, 2, 3}
+print(cyops.apply(6, items, {2, 3}) is items, items)
+try:
+    cyops.apply(6, "a", "b")
+except TypeError:
+    print("unsupported")
 for op in range(6):
     try:
         print([ord(c) for c in cyops.decode(op)])
@@ -85,6 +101,10 @@ True 8 13
 5.5 -6 -3
 15
 [2, 4, 2, 4] 8
+-4 4
+True 5
+True {1}
+unsupported
 [65, 0]
 [65, 0, 255, 66]
 [65, 0, 66]
@@ -104,6 +124,7 @@ def test_cpython_operator_helpers(tmp_path):
 @pytest.mark.pcc_gate(unavailable=NO_SHARED_LINKER)
 def test_native_operator_helpers(tmp_path, pcc_runtime_archive, monkeypatch):
     run_native(tmp_path, "cyops", EXTENSION, PROGRAM, EXPECTED,
-               {"_PyNumber_InPlaceAdd", "_PyNumber_InPlaceMultiply", "_PyNumber_InPlaceTrueDivide",
+               {"_PyNumber_InPlaceAdd", "_PyNumber_InPlaceSubtract", "_PyNumber_InPlaceMultiply",
+                "_PyNumber_InPlaceTrueDivide",
                 "_PyNumber_InPlaceFloorDivide", "_PyNumber_InPlaceRshift", "_PyNumber_MatrixMultiply",
                 "_PyUnicode_DecodeASCII", "_PyUnicode_DecodeLatin1"}, pcc_runtime_archive, monkeypatch)

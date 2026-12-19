@@ -454,6 +454,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyRange_Check", "rangeobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_FromString", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceAdd", "abstract.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyNumber_InPlaceSubtract", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceMultiply", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceTrueDivide", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceFloorDivide", "abstract.h", CApiPriority.RUNTIME_CORE, True),

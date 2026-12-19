@@ -1221,6 +1221,7 @@ int PyIter_NextItem(PyObject *iter, PyObject **item);
 int PyIter_Check(PyObject *obj);
 
 PyObject *PyNumber_InPlaceAdd(PyObject *left, PyObject *right);
+PyObject *PyNumber_InPlaceSubtract(PyObject *left, PyObject *right);
 PyObject *PyNumber_InPlaceMultiply(PyObject *left, PyObject *right);
 PyObject *PyNumber_InPlaceTrueDivide(PyObject *left, PyObject *right);
 PyObject *PyNumber_InPlaceFloorDivide(PyObject *left, PyObject *right);

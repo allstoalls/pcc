@@ -3497,6 +3497,7 @@ def test_c_api_number_surface_is_owned_by_pcc_python(
         "PyNumber_Positive",
         "PyNumber_Invert",
         "PyNumber_InPlaceAdd",
+        "PyNumber_InPlaceSubtract",
         "PyNumber_InPlaceMultiply",
         "PyNumber_InPlaceTrueDivide",
         "PyNumber_InPlaceFloorDivide",
