@@ -103,13 +103,16 @@ __all__ = [
 ]
 
 
+BYTE_DATA_LINE_WIDTH = 16
+
+
 def emit_byte_data(data: bytes) -> list[str]:
     """``.byte`` lines, sixteen bytes each, for raw data in either assembler dialect."""
     if not data:
         return []
     lines: list[str] = []
-    for start in range(0, len(data), 16):
-        chunk = ", ".join(str(byte) for byte in data[start : start + 16])
+    for start in range(0, len(data), BYTE_DATA_LINE_WIDTH):
+        chunk = ", ".join(str(byte) for byte in data[start : start + BYTE_DATA_LINE_WIDTH])
         lines.append(f"  .byte {chunk}")
     return lines
 

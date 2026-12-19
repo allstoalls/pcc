@@ -4070,6 +4070,27 @@ def _split_assembly_entries(entries: list[str]) -> list[str]:
     return lines
 
 
+def _stream_x86_globals(builder, globals_, module_symbols) -> None:
+    from .x86_64_asm_driver import X86ModuleBuilder
+
+    if type(builder) is not X86ModuleBuilder:
+        entries = emit_globals(globals_, module_symbols)
+        if entries:
+            builder.append_lines(_split_assembly_entries(entries))
+        return
+    # Finish validation before publishing any data to the section builder.
+    runs: list[tuple[int, bytes]] = []
+    entries = emit_globals(globals_, module_symbols, runs)
+    start = 0
+    for index, payload in runs:
+        if index != start:
+            builder.append_lines(_split_assembly_entries(entries[start:index]))
+        builder.append_literal_bytes(payload)
+        start = index
+    if start < len(entries):
+        builder.append_lines(_split_assembly_entries(entries[start:] if start else entries))
+
+
 def _emit_prepared_x86_64_module(
     prepared, ir_text: str, *, stack_map_plans_out=None, phase_timing=None,
     _share_globals_index: bool = False, builder=None,
@@ -4119,13 +4140,13 @@ def _emit_prepared_x86_64_module(
     if builder is not None:
         builder.append_lines(chunks)
     label_lines = [] if stack_map_plans_out is None else None
-    global_lines = emit_globals(prepared.globals_, _MODULE_SYMBOLS)
-    if global_lines:
-        if builder is None:
+    if builder is None:
+        global_lines = emit_globals(prepared.globals_, _MODULE_SYMBOLS)
+        if global_lines:
             _append_assembly_chunk(chunks, label_lines, global_lines)
-        else:
-            builder.append_lines(_split_assembly_entries(global_lines))
-    del global_lines
+        del global_lines
+    else:
+        _stream_x86_globals(builder, prepared.globals_, _MODULE_SYMBOLS)
     if phase_timing is not None:
         complete_x86_backend_progress(phase_timing, "module_setup", progress_start)
         progress_start = begin_x86_backend_progress(phase_timing, "function_loop")

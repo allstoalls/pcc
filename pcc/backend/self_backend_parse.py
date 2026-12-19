@@ -474,6 +474,14 @@ def split_top_level(text: str) -> list[str]:
             i += 1
             continue
         if ch == '"':
+            # A complete quoted span cannot affect nesting. If the first
+            # candidate might be escaped, keep the scalar escape parser.
+            if len(text) - i >= 128 and type(text) is str:
+                end = text.find('"', i + 1)
+                if end > i and text[end - 1] != "\\":
+                    current.append(text[i : end + 1])
+                    i = end + 1
+                    continue
             in_string = True
             current.append(ch)
         elif ch == "{":
@@ -550,6 +558,13 @@ def decode_llvm_c_string(token: str) -> bytes:
             f"self backend expected LLVM c-string initializer, got {token!r}"
         )
     body = token[2:-1]
+    # The owned IR printer spells every byte as a backslash and two hex
+    # digits. Check both the positions and the complete alphabet before
+    # decoding in bulk. Mixed escapes and literal bytes use the parser below.
+    if len(body) >= 12 and len(body) % 3 == 0 and body[::3] == "\\" * (len(body) // 3):
+        digits = body.replace("\\", "")
+        if len(digits) == 2 * (len(body) // 3) and not digits.strip("0123456789abcdefABCDEF"):
+            return bytes.fromhex(digits)
     data = bytearray()
     i = 0
     while i < len(body):

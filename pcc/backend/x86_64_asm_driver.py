@@ -39,6 +39,7 @@ from .elf_x86_64 import (
     ElfSection,
     ElfSymbol,
 )
+from .self_backend_literals import BYTE_DATA_LINE_WIDTH
 from .x86_64_symbol_names import object_symbol_name
 from .x86_64_encode import (
     X86EncodeError,
@@ -306,6 +307,15 @@ class X86ModuleBuilder:
         self.unwind_procedures: list[list] = []
         self.unwind_line_count = 0
         self.unwind_current: list | None = None
+
+    def append_literal_bytes(self, data: bytes) -> None:
+        """Place a validated initializer with the same offsets as its .byte lines."""
+        if not self.saw_syntax or self.current is None:
+            raise X86EncodeError("literal bytes outside an assembly section")
+        _append_data(self.current, data)
+        if self.unwind:
+            # Win64 unwind labels include the preceding physical line count.
+            self.unwind_line_count += (len(data) + BYTE_DATA_LINE_WIDTH - 1) // BYTE_DATA_LINE_WIDTH
 
     def append_lines(self, lines) -> None:
         """Place and encode every line at its final section offset."""

@@ -144,9 +144,12 @@ def emit_typed_initializer(
     init: str,
     global_name: str,
     module_symbols: PreparedModuleSymbols,
+    byte_runs: list[tuple[int, bytes]] | None = None,
+    line_offset: int = 0,
 ) -> list[str]:
     init = init.strip()
-    init = re.sub(r",\s*align\s+\d+$", "", init)
+    if "align" in init:
+        init = re.sub(r",\s*align\s+\d+$", "", init)
     if init == "zeroinitializer":
         return emit_zero_fill(ty.slot_size)
     if init in {"poison", "undef"} and (ty.is_array or ty.is_struct):
@@ -159,6 +162,11 @@ def emit_typed_initializer(
                 raise BackendUnavailable(
                     f"x86_64 self backend expected {ty.count} bytes in c-string initializer for {global_name!r}, got {len(data)}"
                 )
+            if byte_runs is not None and len(data) >= 64:
+                # Offsets count only assembly entries. Adjacent literals
+                # have the same insertion point and retain traversal order.
+                byte_runs.append((line_offset, data))
+                return []
             return emit_byte_data(data)
         # LLVM vector types (`<N x T>`) are parsed into array TypeDescs, but
         # their constant initializers use angle-bracket delimiters
@@ -199,7 +207,10 @@ def emit_typed_initializer(
                 lines.extend(emit_zero_fill(stride - ty.elem.slot_size))
             return lines
         for item in items:
-            lines.extend(emit_typed_initializer(ty.elem, strip_typed_initializer(item, type_context=module_symbols.type_context), global_name, module_symbols))
+            lines.extend(emit_typed_initializer(
+                ty.elem, strip_typed_initializer(item, type_context=module_symbols.type_context),
+                global_name, module_symbols, byte_runs, line_offset + len(lines),
+            ))
             lines.extend(emit_zero_fill(stride - ty.elem.slot_size))
         return lines
     if ty.is_struct:
@@ -218,7 +229,10 @@ def emit_typed_initializer(
         for index, (field_ty, item) in enumerate(zip(ty.fields, items)):
             field_offset = ty.field_offset(index)
             lines.extend(emit_zero_fill(field_offset - offset))
-            lines.extend(emit_typed_initializer(field_ty, strip_typed_initializer(item, type_context=module_symbols.type_context), global_name, module_symbols))
+            lines.extend(emit_typed_initializer(
+                field_ty, strip_typed_initializer(item, type_context=module_symbols.type_context),
+                global_name, module_symbols, byte_runs, line_offset + len(lines),
+            ))
             offset = field_offset + field_ty.slot_size
         lines.extend(emit_zero_fill(ty.slot_size - offset))
         return lines
@@ -336,7 +350,8 @@ def validate_x86_tls_globals(globals_: list[GlobalDef]) -> None:
 
 
 def emit_globals(
-    globals_: list[GlobalDef], module_symbols: PreparedModuleSymbols
+    globals_: list[GlobalDef], module_symbols: PreparedModuleSymbols,
+    byte_runs: list[tuple[int, bytes]] | None = None,
 ) -> list[str]:
     lines: list[str] = []
     from .definition_linkage import checked_external_odr_data
@@ -397,6 +412,16 @@ def emit_globals(
         lines.append(f"{symbol}:")
         if tls_zero:
             lines.extend(emit_zero_fill(global_.type.slot_size))
+        elif byte_runs is not None and len(global_.initializer) >= 64:
+            previous = len(byte_runs)
+            initializer = emit_typed_initializer(
+                global_.type, global_.initializer, global_.name, module_symbols,
+                byte_runs, len(lines),
+            )
+            if len(byte_runs) == previous:
+                lines.append("\n".join(initializer))
+            else:
+                lines.extend(initializer)
         else:
             lines.append(emit_global_initializer(global_, module_symbols))
         if global_.type.slot_size == 0:
