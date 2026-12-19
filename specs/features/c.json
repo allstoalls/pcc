@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "language": "c",
+  "specification": {
+    "title": "GNU C extensions",
+    "version": "GNU C11",
+    "url": "https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html"
+  },
+  "inventory": {
+    "chapters_complete": false,
+    "features_complete": false,
+    "notes": "This inventory covers a subset of GNU extended asm on AArch64. See docs/developer-reference.md for the separate NumPy build results."
+  },
+  "chapters": [
+    {
+      "id": "gnu.extended-asm",
+      "title": "Extended Asm",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html"
+    },
+    {
+      "id": "gnu.constraints",
+      "title": "AArch64 machine constraints",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Machine-Constraints.html"
+    }
+  ],
+  "features": [
+    {
+      "id": "c.gnu.asm.aarch64-scalar-minmax",
+      "title": "AArch64 scalar FMIN and FMAX",
+      "chapter_ids": [
+        "gnu.extended-asm",
+        "gnu.constraints"
+      ],
+      "scope": "One unqualified instruction without clobbers, one =w output and two w inputs. Each operand occurs once with a named or numbered reference. All three operands use matching %s (float) or %d (double) widths.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "871bc8e4e83c0871a24e4ea1a02bbea2ed68a346",
+        "sources": [
+          {
+            "path": "pcc/backend/arm64_encode_producer.py",
+            "sha256": "48ea9aff19b8abdfbc3a4aaef855f8b1494dfee84b8f5df6ea470c53223e910f"
+          },
+          {
+            "path": "pcc/backend/arm64_instruction.py",
+            "sha256": "f3d477da97829dd81b7df0d52e2bad5b9f2bb68a92e8d4ef7fea2cdbe5380c57"
+          },
+          {
+            "path": "pcc/backend/self_backend_aarch64_darwin_calls.py",
+            "sha256": "f005c8b51d3e09f4f435df9b655886777bbb9b1d39d40c3dab56e0b842b6f5ea"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_asm.py",
+            "sha256": "9cf3cb55c83ce4f992028b10ee5b7e9a01e71ce364c2a6d818ff58f67a27b875"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "16019f8c1347893e113246900c0474ace2fcd076540c7ac542e1a40f6ae5e90e"
+          },
+          {
+            "path": "pcc/frontends/c/passes/escape_analysis.py",
+            "sha256": "ea2a6c2e8a3fbbc466d8e1465665c35d8623ea8400b0e267db84913e8951fdaa"
+          },
+          {
+            "path": "pcc/frontends/c/passes/propagation.py",
+            "sha256": "bfaf1aa2cd9631b0fd0a22199601f7e00f5d2de4c9459e6980738a6fdd4a4e7e"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/c/test_c_gnu_asm.py::test_scalar_minmax_propagates_nan_in_ir",
+        "tests/c/test_c_gnu_asm.py::test_scalar_minmax_native",
+        "tests/c/test_c_gnu_asm.py::test_scalar_minmax_matches_reference",
+        "tests/python/test_arm64_encode_producer.py::test_register_literals_and_text_reference"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "c.gnu.asm.other-templates",
+      "title": "Unmodeled nonempty inline assembly templates",
+      "chapter_ids": [
+        "gnu.extended-asm"
+      ],
+      "scope": "Other instructions, unsupported operand bindings, volatile or clobbering forms, and mismatched targets or scalar types.",
+      "implementation": {
+        "status": "explicitly_unimplemented",
+        "source_revision": "871bc8e4e83c0871a24e4ea1a02bbea2ed68a346",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "16019f8c1347893e113246900c0474ace2fcd076540c7ac542e1a40f6ae5e90e"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/c/test_c_gnu_asm.py::test_unmodeled_asm_is_an_explicit_gap",
+        "tests/c/test_c_gnu_asm.py::test_unmodeled_scalar_asm_is_rejected",
+        "tests/c/test_c_gnu_asm.py::test_scalar_minmax_requires_aarch64_target"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    }
+  ],
+  "diagnostics": {
+    "inventory_complete": false,
+    "codes": [],
+    "message_only": [
+      {
+        "feature_id": "c.gnu.asm.other-templates",
+        "message": "inline assembly templates are not implemented for this form",
+        "reason": "The template or its operands are outside the AArch64 instruction subset.",
+        "source": {
+          "path": "pcc/frontends/c/codegen/c_codegen.py",
+          "sha256": "16019f8c1347893e113246900c0474ace2fcd076540c7ac542e1a40f6ae5e90e"
+        }
+      },
+      {
+        "feature_id": "c.gnu.asm.other-templates",
+        "message": "AArch64 asm requires matching {dtype} operands",
+        "reason": "The register modifier must match all three C operands.",
+        "source": {
+          "path": "pcc/frontends/c/codegen/c_codegen.py",
+          "sha256": "16019f8c1347893e113246900c0474ace2fcd076540c7ac542e1a40f6ae5e90e"
+        }
+      }
+    ],
+    "notes": "These diagnostics have no stable code. The tests exercise the message text."
+  },
+  "evidence": []
+}

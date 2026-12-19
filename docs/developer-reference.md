@@ -287,15 +287,42 @@ steps, because it is older than the support for complex values and for NumPy's
 C++ sources. A newer `pcc1` has not been counted.
 
 NumPy support means that `pcc1` compiles and links NumPy and that NumPy's own
-tests pass in the result, without another compiler, linker or Python. At `1cd595e72`, pcc's own linker on macOS arm64
-makes a signed library from the 128 `_multiarray_umath` objects that host pcc
-compiles with pcc's `Python.h`. It exports `PyInit__multiarray_umath` and needs
-only libSystem and the program that loads it. It cannot be loaded yet: a link
-with pcc's runtime archive leaves 102 undefined symbols.
+tests pass in the result, without another compiler, linker or Python.
+
+On macOS arm64 at `871bc8e4e`, host pcc compiled all 113 scalar `_core` C
+steps with its self backend using the existing Meson configuration for
+NumPy 2.4.4. The unchanged `loops_minmax` object defines 64 functions that
+the other 112 objects reference. It contains single- and double-precision
+AArch64 `fmin` and `fmax` instructions. The
+[GNU asm tests](../tests/c/test_c_gnu_asm.py) check NaN propagation, signed
+zero and operand evaluation against a reference compiler. To repeat just
+this compile, add `--only loops_minmax` to the command above.
+
+A separate reference executable linked pcc's `loops_minmax` and `ieee754`
+objects with Apple clang 21 and the system linker. The four float and double
+`minimum` and `maximum` loops matched scalar AArch64 instructions bit for bit
+on 40,400 outputs with strides of one and two elements, including NaNs and
+signed zeros. This exercised the loops outside the Python extension.
+
+The remaining work follows these checks in order.
+
+1. Start with `--only abort.cc` to isolate Highway's header dependencies.
+   Compile [the Highway dispatch units, `unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
+   Count all C and C++ steps in the same build. Keep the nine Cython steps separate.
+2. Link the updated extension, check its imports and exercise warnings and mutexes.
+3. Generate the Cython sources from the original inputs and run the stock Meson build.
+4. Repeat the generators and compilation with a matching Stage1 compiler.
+   Have `pcc1` produce a loadable extension and run NumPy's tests on the resulting package.
+
+The last link count predates that change. At `1cd595e72`, pcc's own linker on
+macOS arm64 made a signed library from 128 `_multiarray_umath` objects built
+with pcc's `Python.h`. It exported `PyInit__multiarray_umath`. A link with
+pcc's runtime archive left 102 undefined symbols. Recount them with the new
+objects before claiming that the extension loads.
 
 | Symbols | Owner |
 | --- | --- |
-| 84 | The eight sources that do not compile: `loops_minmax` (inline assembly), six Highway sources and `unique.cpp` (exceptions) |
+| 84 | The eight missing inputs at that revision included `loops_minmax`, six Highway steps and `unique.cpp` |
 | 16 | CBLAS, because this build was configured for Apple's Accelerate; NumPy builds without it |
 | 2 | C++ `operator new` and `operator delete`, which the driver adds to a C++ program |
 
@@ -319,8 +346,9 @@ byte for byte the files, output and exit status that CPython writes from the
 same sources ([test](../tests/python/test_native_numpy_code_generators.py)).
 They run CPython's own `re`, `argparse`, `tokenize` and `token` as pcc
 compiles them (`pcc/stdlib/*.README.md` list the few changed lines), and the
-templates' `eval` and `exec` go through pcc's interpreter `_pcc_eval`. A
-Stage1 `pcc1` of this source has not run them.
+templates' `eval` and `exec` go through pcc's interpreter `_pcc_eval`.
+Commit `653cbd124` records a native Stage1 run of the generators. Repeat
+the comparison with the same `pcc1` used for the object census.
 
 The nine `numpy.random` modules are Cython sources. Cython turns them into C
 before pcc compiles them. No pre-generated C is to stand in: `pcc1` is to
