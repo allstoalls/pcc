@@ -1485,6 +1485,17 @@ def test_platform_traceback_is_stage1_only_through_full_chain(
                 assert env[generic] == "1" and timeout == 6000
                 assert "PCC_WORKER_ADMISSION_LOG" not in env
                 events.append("canary-compile")
+        elif "scripts.bootstrap_parity" in command:
+            # The supervisor launches pcc0 as well as the native compiler.
+            # Neither the Stage1-only nor the canary override may leak here.
+            assert command[:3] == [sys.executable, "-m", "scripts.bootstrap_parity"]
+            assert env.get(generic) == inherited and timeout == 6000
+            assert "PCC_WORKER_ADMISSION_LOG" not in env
+            assert _kwargs["native"] is False
+            number = int(command[-1])
+            assert Path(command[-3]).stem == f"pcc{number}"
+            assert log_path.name == f"parity{number}.log"
+            events.append(f"parity{number}")
         else:
             assert env[generic] == "1" and timeout == 60
             assert "PCC_WORKER_ADMISSION_LOG" not in env
@@ -1499,8 +1510,9 @@ def test_platform_traceback_is_stage1_only_through_full_chain(
         runtime_archive=archive if provided_runtime else None,
     )
     assert events == ([] if provided_runtime else ["runtime"]) + [
-        "stage1", "canary-compile", "canary-run", "stage2", "canary-compile", "canary-run",
-        "stage3", "canary-compile", "canary-run",
+        "stage1", "canary-compile", "canary-run", "parity1",
+        "stage2", "canary-compile", "canary-run", "parity2",
+        "stage3", "canary-compile", "canary-run", "parity3",
     ]
     assert [row["stage"] for row in receipt["stages"]] == [1, 2, 3]
     assert module.os.environ.get(control) == requested
@@ -1628,7 +1640,9 @@ def test_verified_explicit_runtime_is_reused_without_build(tmp_path, monkeypatch
     receipt = module.run_chain("0", tmp_path / "out", stage_limit=1, lock_held=True, runtime_archive=archive)
     assert verified == [(str(tmp_path / "pcc/runtime"), "x86_64-unknown-linux-gnu", {"explicit_archive": str(archive)})]
     assert not any("pcc.frontends.python.owned_runtime_build" in command for command in launched)
-    assert receipt["runtime"]["path"] == str(archive) and len(launched) == 3
+    assert receipt["runtime"]["path"] == str(archive) and len(launched) == 4
+    assert launched[-1][:3] == [sys.executable, "-m", "scripts.bootstrap_parity"]
+    assert launched[-1][-3:] == [launched[0][launched[0].index("-o") + 1], str(tmp_path / "out"), "1"]
 
     # The CI identity must use the effective production profile, not opt back
     # into the removed kernel or copy an unverified archive's desired settings.
