@@ -1831,8 +1831,6 @@ class MethodCallExpressionLoweringMixin:
                         return self._emit_foreign_super_init_slots(
                             expr, from_class, super_args, base,
                         )
-                    if base == "object" and not super_args and not expr.args and not expr.kwargs:
-                        return self._emit_none_literal()
                     if (base == "type" and len(expr.args) in (1, 3) and not expr.kwargs
                             and not self._has_starred_unpack(expr.args)):
                         # type.__init__(cls, name, bases, ns) only checks
@@ -1842,8 +1840,9 @@ class MethodCallExpressionLoweringMixin:
                             self._gc_release_if_owned(value, argument)
                         return self._emit_none_literal()
                     if base == "object" or self._super_mro_is_runtime_complete(from_class):
-                        # Every base is in the run-time MRO, which ends at
-                        # object's namespace: CPython's lookup and errors.
+                        # Even a class with no explicit bases can precede a
+                        # mixin in the receiver's MRO. Resolve zero-argument
+                        # initializers there too, including object.__init__.
                         return self._emit_dynamic_super_call(expr, attr.name, from_class, super_args)
                 raise L1CodegenError(
                     "native super()." + attr.name

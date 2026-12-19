@@ -46,6 +46,42 @@ def _cpython_output(source):
     ).stdout
 
 
+def test_root_initializer_reaches_a_later_mixin(tmp_path, monkeypatch, pcc_runtime_archive):
+    """The next entry after a lexical root depends on the receiver's MRO."""
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    source = textwrap.dedent(
+        """
+        events = []
+
+        class Root:
+            def __init__(self):
+                events.append("before")
+                super().__init__()
+                events.append("after")
+
+        class WithContext(Root):
+            def __init__(self, value):
+                super().__init__()
+                self.context = value
+
+        class ReplacementState:
+            def __init__(self, *args):
+                super().__init__(*args)
+                events.append("state")
+                self.replacements = {}
+
+        class Combined(WithContext, ReplacementState):
+            pass
+
+        Root()
+        item = Combined(42)
+        item.replacements["answer"] = item.context
+        print(events, item.replacements["answer"])
+        """
+    )
+    _run_on_five_collectors(tmp_path, "cooperative_init", source, _cpython_output(source))
+
+
 def test_super_receiver_rules_and_runtime_lookup_match_cpython(
     tmp_path,
     monkeypatch,
