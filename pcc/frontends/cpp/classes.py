@@ -986,6 +986,7 @@ def member_access(parser, expression, operator, member):
         from pcc.frontends.cpp.qualified_member_calls import call
         return call(parser, expression, operator, member, owner)
     definition = owner.definition
+    object_class = owner
     # Qualified member lookup must not find an unrelated enclosing declaration.
     symbol = definition.scope.names.get(member.value)
     inherited = False
@@ -1047,7 +1048,7 @@ def member_access(parser, expression, operator, member):
             from pcc.frontends.cpp.operators import require_explicit_assignment_candidates
             require_explicit_assignment_candidates(owner, symbol, arguments, member.coord)
         return call_member(parser, symbol, object_expression, arguments, member.coord,
-                           address_available=True)
+                           address_available=True, object_class=object_class)
     if not inherited:
         parser.scope.check_member_access(symbol, member.coord)
     if symbol.kind == "enumerator":

@@ -392,7 +392,7 @@ OPERATOR_CODES = {
     "operator<=": (None, "le"), "operator>=": (None, "ge"), "operator+=": (None, "pL"), "operator-=": (None, "mI"),
     "operator*=": (None, "mL"), "operator/=": (None, "dV"), "operator%=": (None, "rM"), "operator&=": (None, "aN"),
     "operator|=": (None, "oR"), "operator^=": (None, "eO"), "operator=": (None, "aS"), "operator[]": (None, "ix"),
-    "operator()": ("cl", "cl"),
+    "operator()": ("cl", "cl"), "operator<<": (None, "ls"), "operator>>": (None, "rs"),
 }
 
 

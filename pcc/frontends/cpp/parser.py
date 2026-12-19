@@ -3059,6 +3059,14 @@ class CppParser:
             if composite is not None:
                 return composite
             a, b = unqualified(first.pointee), unqualified(second.pointee)
+            # [expr.type] The composite pointer to related class types
+            # points to their base, with the qualifiers of both operands.
+            # _convert checks accessibility on the actual conversion.
+            from pcc.frontends.cpp.inheritance import derived_to_base
+            if derived_to_base(a, b):
+                a = b
+            elif derived_to_base(b, a):
+                b = a
             if a == b or "void" in (a, b):
                 pointee = "void" if "void" in (a, b) else a
                 if const_qualified(first.pointee) or const_qualified(second.pointee):

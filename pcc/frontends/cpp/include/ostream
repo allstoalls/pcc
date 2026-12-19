@@ -1,0 +1,69 @@
+// C++17 [ostream], [ostream.inserters.arithmetic], [ostream.unformatted].
+// Narrow output with the initial decimal format and a fixed put area.
+// No manipulators, locale changes, floating formatting or exception masks.
+#ifndef _PCC_CXX_OSTREAM
+#define _PCC_CXX_OSTREAM
+#include <streambuf>
+namespace std {
+template<class CharT, class Traits = char_traits<CharT> >
+class basic_ostream {
+    using __buffer = basic_streambuf<CharT, Traits>;
+    __buffer *__buf;
+    bool __bad;
+
+    basic_ostream &__decimal(unsigned long long __value, bool __negative) {
+        char __digits[21];
+        int __i = 21;
+        do {
+            __digits[--__i] = static_cast<char>('0' + __value % 10);
+            __value /= 10;
+        } while (__value);
+        if (__negative) __digits[--__i] = '-';
+        return write(__digits + __i, 21 - __i);
+    }
+    basic_ostream &__signed_decimal(long long __value) {
+        unsigned long long __magnitude = static_cast<unsigned long long>(__value);
+        if (__value < 0) __magnitude = 0ULL - __magnitude;
+        return __decimal(__magnitude, __value < 0);
+    }
+ public:
+    using char_type = CharT;
+    using traits_type = Traits;
+    explicit basic_ostream(__buffer *__sb) : __buf(__sb), __bad(__sb == nullptr) {}
+    basic_ostream(const basic_ostream &) = delete;
+    basic_ostream &operator=(const basic_ostream &) = delete;
+    __buffer *rdbuf() const { return __buf; }
+    bool good() const { return !__bad; }
+    bool bad() const { return __bad; }
+    bool fail() const { return __bad; }
+    basic_ostream &put(CharT __c) {
+        if (!__bad && __buf->sputc(__c) == -1) __bad = true;
+        return *this;
+    }
+    basic_ostream &write(const CharT *__s, streamsize __n) {
+        if (!__bad && __buf->sputn(__s, __n) != __n) __bad = true;
+        return *this;
+    }
+    basic_ostream &operator<<(int __v) { return __signed_decimal(__v); }
+    basic_ostream &operator<<(long __v) { return __signed_decimal(__v); }
+    basic_ostream &operator<<(long long __v) { return __signed_decimal(__v); }
+    basic_ostream &operator<<(unsigned __v) { return __decimal(__v, false); }
+    basic_ostream &operator<<(unsigned long __v) { return __decimal(__v, false); }
+    basic_ostream &operator<<(unsigned long long __v) { return __decimal(__v, false); }
+};
+using ostream = basic_ostream<char>;
+
+inline ostream &operator<<(ostream &__out, char __c) { return __out.put(__c); }
+inline ostream &operator<<(ostream &__out, signed char __c) {
+    return __out.put(static_cast<char>(__c));
+}
+inline ostream &operator<<(ostream &__out, unsigned char __c) {
+    return __out.put(static_cast<char>(__c));
+}
+inline ostream &operator<<(ostream &__out, const char *__text) {
+    streamsize __size = 0;
+    while (__text[__size]) ++__size;
+    return __out.write(__text, __size);
+}
+}
+#endif

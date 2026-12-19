@@ -4,7 +4,7 @@ An operator expression with a class operand calls an operator function. Its
 candidates are the members of the left operand's class, and the functions that
 unqualified lookup and argument-dependent lookup find outside classes
 ([over.match.oper]/3). No class here converts implicitly to another type, so
-built-in operators give no candidate. Shifts, `&&`, `||`, `,`, `->`, unary `&`
+built-in operators give no candidate. `&&`, `||`, `,`, `->`, unary `&`
 and operators with only enumeration parameters remain gated, and so are
 template Patterns of every form but member comparisons.
 """
@@ -204,6 +204,32 @@ def _observable(node):
     return not isinstance(node, c_ast.ID)
 
 
+def _shift_member_wins(parser, group, functions, operands, coord):
+    """Rank a shift's object parameter alongside non-member operands.
+
+    [over.match.funcs]/4 models the implicit object as a reference. A pointer
+    would give a different conversion rank when competing with a free function.
+    """
+    from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.sema import Symbol, resolve_overload
+    from pcc.frontends.cpp.types import ReferenceType
+
+    combined = Symbol(group.name, "function", coord)
+    combined.overloads.extend(functions.overloads)
+    for method in group.overloads:
+        receiver = ReferenceType(object_pointer_type(method).pointee)
+        candidate = Symbol(method.name, "function", method.coord, dtype=method.dtype,
+                           parameters=(receiver,) + method.parameters)
+        candidate.member_origin = method
+        combined.overloads.append(candidate)
+    selected = resolve_overload(
+        combined, [arg.dtype for arg in operands], parser.types, coord,
+        [arg.null_pointer for arg in operands],
+        [arg.lvalue or arg.assignment_result for arg in operands],
+    )
+    return getattr(selected, "member_origin", None) is not None
+
+
 def call(parser, operator, operands, coord):
     """The operator function that this expression calls, or None for a built-in one."""
     from pcc.frontends.cpp.class_values import available, through_temporary
@@ -238,6 +264,10 @@ def call(parser, operator, operands, coord):
     if group is not None:
         address = parser._unary_expression('&', receiver, coord)
         decayed = [parser._decay_array(argument) for argument in arguments]
+        if operator in ('<<', '>>') and functions is not None:
+            if _shift_member_wins(parser, group, functions, operands, coord):
+                return call_member(parser, group, address, list(arguments), coord)
+            return parser._call_expression(functions, list(operands), coord)
         if functions is None or _viable(lambda: select_member_overload(parser, group, address, decayed, coord)):
             if functions is not None and _viable(lambda: resolve_overload(
                     functions, [operand.dtype for operand in operands], parser.types, coord,
