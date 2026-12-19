@@ -232,7 +232,7 @@ class AsyncWithLoweringMixin:
             fd = self._find_user_funcdef(expr.func.ident)
         except Exception:
             return None
-        if not self._funcdef_has_yield_sentinel(fd):
+        if not self._funcdef_has_yield_sentinel(fd) or self._decorators_are_native_functions(fd):
             return None
         for decorator in fd.decorators:
             qualname = self._decorator_qualname(decorator)

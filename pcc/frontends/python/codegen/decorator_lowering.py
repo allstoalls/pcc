@@ -14,7 +14,6 @@ _NOOP_DECORATOR_QUALIFIED = frozenset(
         "click.pass_obj",
         "dataclasses.dataclass",
         "abc.abstractmethod",
-        "contextlib.contextmanager",
         "pytest.fixture",
         "pytest.mark.parametrize",
         "pytest.mark.integration",
@@ -29,7 +28,6 @@ _NOOP_DECORATOR_BARE = frozenset(
     {
         "dataclass",
         "abstractmethod",
-        "contextmanager",
         "fixture",
         "parametrize",
         "_recursive_guard",
@@ -60,9 +58,8 @@ def lowered_at_declaration(name: str) -> bool:
 
     ``name`` is its dotted spelling. These are the C-ABI exports, pcc's
     continuation factory and transparent-call marker, and the names
-    _decorator_is_noop_whitelist compiles as no-ops (contextmanager has its
-    own static ``with`` lowering). Hoisting applies every other decorator of
-    a nested def where the def executes.
+    _decorator_is_noop_whitelist compiles as no-ops. Hoisting applies every
+    other decorator of a nested def where the def executes.
     """
     return (
         name in C_ABI_EXPORT_DECORATORS
@@ -217,6 +214,13 @@ class DecoratorLoweringMixin:
         qn = self._decorator_qualname(dec)
         if qn is None:
             return False
+        if qn in ("contextmanager", "contextlib.contextmanager"):
+            # The compiled provider creates a callable that must survive
+            # imports, aliases and storage. Only a standalone declaration
+            # without the provider uses the static generator protocol.
+            return (not self._native_export_module_in_program("contextlib")
+                    and "contextlib" not in getattr(self, "_sibling_module_inits", ())
+                    and self._decorator_root_name(dec) not in self.functions)
         if qn in _NOOP_DECORATOR_QUALIFIED:
             return True
         if qn == "errstate" or qn.endswith(".errstate"):

@@ -16,7 +16,7 @@ An imported or builtin decorator on a nested def (@unittest.skip(...),
 function and refused there, which stopped whole CPython Lib/test modules
 from compiling. It now applies where the def executes too; only the decorators
 function declaration lowers itself (C-ABI exports and the compiled no-ops
-such as contextmanager) stay on the hoisted function.
+such as pytest.fixture) stay on the hoisted function.
 
 The name of a decorated module function, read as a value (``h = sq``,
 ``sq.tag``, ``fib.cache_info()``), still gave the undecorated function, and
@@ -414,6 +414,64 @@ def _assert_native_matches_cpython(program, name, tmp_path, pcc_runtime_archive,
         )
         assert ran.returncode == 0, f"GC{gc}: {ran.stdout}{ran.stderr}"
         assert ran.stdout == expected.stdout, f"GC{gc}: {ran.stdout}"
+
+
+def test_contextmanager_factory_is_a_decorated_export(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    """https://docs.python.org/3/library/contextlib.html#contextlib.contextmanager"""
+    (tmp_path / "managed_values.py").write_text('''from contextlib import contextmanager
+
+@contextmanager
+def collect(ignore=False):
+    items = []
+    try:
+        yield items
+    except KeyError:
+        if not ignore:
+            raise
+        items.append("caught")
+    finally:
+        items.append("released")
+
+def inside():
+    with collect() as items:
+        items.append("local")
+    return items
+''', encoding="utf-8")
+    program = '''from contextlib import contextmanager
+from managed_values import collect, inside
+import managed_values
+
+def nested(value):
+    decorator = contextmanager
+    assert decorator is contextmanager
+    @contextmanager
+    def manager():
+        yield value
+    return manager
+
+def main():
+    print(inside(), collect is managed_values.collect)
+    with collect(ignore=True) as errors:
+        errors.append("exception")
+        raise KeyError("ignored")
+    print(errors)
+    factory = managed_values.collect
+    manager = factory(ignore=False)
+    with manager as values:
+        values.append(42)
+    print(values, factory.__name__, factory.__wrapped__.__name__)
+    first = nested(1)
+    second = nested(2)
+    with first() as one, second() as two:
+        print(one, two)
+
+main()
+'''
+    _assert_native_matches_cpython(
+        program, "imported_context", tmp_path, pcc_runtime_archive, python_program_compiler,
+    )
 
 
 def test_decorators_run_once_and_factories_apply(tmp_path, pcc_runtime_archive, python_program_compiler):

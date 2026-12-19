@@ -1433,6 +1433,11 @@ class NativeModuleAliasMixin:
                     return False
             return True
         if import_module == "contextlib":
+            # A compiled factory is a callable value. Treating its imported
+            # name as syntax alone discards local copies, including a nested
+            # def's decorator temporary, before the definition runs.
+            if self._native_export_module_in_program(import_module):
+                return False
             return all(
                 attr_name == "contextmanager" for attr_name, _as_name in stmt.names
             )
