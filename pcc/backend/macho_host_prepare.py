@@ -1435,7 +1435,8 @@ def _patch_section_targets(data, rows, addresses, order):
         data[offset:offset + width] = value.to_bytes(width, "little")
 
 
-def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *, _staged_rows=False):
+def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *,
+                 _staged_rows=False, required_symbols=()):
     """Return only detached final sections/rows; retire every input owner."""
     from .macho_archive import ArchiveError, read_archive, select_members
     from .macho_exec import _accumulate_external_symbol_state
@@ -1455,10 +1456,10 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         if not descriptors:
             raise link.LinkError("nothing to link")
 
-        symbol_count = sum(len(item.symbols) for item in descriptors)
+        symbol_count = sum(len(item.symbols) for item in descriptors) + len(required_symbols)
         archive_symbol_bytes = 3 * ledger.budget._set_bytes(symbol_count)
         ledger.keep(archive_symbol_bytes, label="Mach-O archive symbol state")
-        already_defined, undefined = set(), set()
+        already_defined, undefined = set(), set(required_symbols)
         for descriptor in descriptors:
             _accumulate_external_symbol_state(descriptor.symbols, already_defined, undefined)
         for archive_index in range(len(archives) + len(archive_paths)):
@@ -1488,6 +1489,10 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                 _accumulate_external_symbol_state(descriptor.symbols, already_defined, undefined)
             raw = None
         members = pulled = member = _pending = None
+        if required_symbols:
+            missing = [name for name in required_symbols if name not in already_defined]
+            if missing:
+                raise link.LinkError("required Mach-O symbols are not defined: " + ", ".join(missing))
         already_defined = undefined = None
         # read_archive slices every member out of its larger archive bytes.
         # Selected descriptors own those independent bytes and parsed models;
@@ -2131,7 +2136,9 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             appearance = symbol = owner = None
 
 
-def prepare_executable_from_paths(paths, *, archives=(), archive_paths=(), compact_budget=None, caller_owners=(), _phase_callback=None, _staged_rows=False):
+def prepare_executable_from_paths(paths, *, archives=(), archive_paths=(), compact_budget=None,
+                                  caller_owners=(), _phase_callback=None, _staged_rows=False,
+                                  required_symbols=()):
     """Private all-PCO path entry; no eager aggregate encoded-input owner."""
     if _staged_rows:
         from .macho_host_output import _require_uninstrumented_owner
@@ -2140,18 +2147,24 @@ def prepare_executable_from_paths(paths, *, archives=(), archive_paths=(), compa
     # Reused budgets can carry an earlier byte refusal into a later wire or
     # record-work error. Only this operation's refusal belongs in its error.
     compact_budget.last_rejection = ""
+    if required_symbols:
+        from .macho_exec import _check_compact_export_peak, _validated_symbol_inventory
+        required_symbols = _validated_symbol_inventory(required_symbols, "required symbols")
+        _check_compact_export_peak(compact_budget, required_symbols, 0, "Mach-O required symbols")
     if type(paths) not in (list, tuple) or type(archives) not in (list, tuple) or type(archive_paths) not in (list, tuple):
         raise link.LinkError("windowed input tables must be lists or tuples")
     if any(type(path) is not str for values in (paths, archive_paths) for path in values):
         raise link.LinkError("windowed input paths must be strings")
     external = sum(_model_bytes(owner, compact_budget) for owner in (paths, archives, archive_paths, caller_owners))
+    if required_symbols:
+        external += _model_bytes(required_symbols, compact_budget)
     ledger.keep(external, label="Mach-O retained caller metadata")
     ledger.caller_bytes = external
     sections = rows = undefined = weak = row_storage = payload_storage = failure = result = None
     try:
         sections, rows, undefined, weak, payload_storage = _merge_paths(
             paths, archives, archive_paths, ledger, _phase_callback,
-            _staged_rows=_staged_rows,
+            _staged_rows=_staged_rows, required_symbols=required_symbols,
         )
         if _staged_rows:
             row_storage, rows = rows, None

@@ -374,13 +374,16 @@ def _owned_macho_link_in_process(
         windowed = False
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
-            # Explicit export roots need ordinary archive selection. Keep
-            # compact accounting on the consuming source and image paths.
-            if (compact_budget is not None and not export_symbols and ordered
+            # Both executable kinds can stream PCO inputs. The staged
+            # output writer does not encode an export trie.
+            if (compact_budget is not None and ordered
                     and not extra_link_inputs and all(kind == "PCO" for kind, _path in ordered)):
                 from pcc.backend.macho_host_prepare import prepare_executable_from_paths
                 from pcc.backend.macho_host_output import _owned_output_supported
-                staged_rows = _owned_output_supported()
+                staged_rows = not export_symbols and _owned_output_supported()
+                if export_symbols:
+                    from pcc.backend.macho_exec import _check_compact_export_peak
+                    _check_compact_export_peak(compact_budget, export_symbols, 0, "Mach-O export roots")
                 compact_budget.check_peak(0, entries=len(ordered), label="Mach-O ordered path projection")
                 before_link = time.monotonic()
                 if phase_events is not None:
@@ -397,6 +400,7 @@ def _owned_macho_link_in_process(
                                    pcc_internal_input_manifest, extra_link_inputs),
                     _phase_callback=phase_events,
                     _staged_rows=staged_rows,
+                    required_symbols=export_symbols,
                 )]
                 if coordinator_timing is not None:
                     coordinator_timing.complete("macho_prepare_inputs", prepare_started)
@@ -505,7 +509,7 @@ def _owned_macho_link_in_process(
                     _owned_output_supported,
                     link_owned_executable,
                 )
-                owned_output = _owned_output_supported()
+                owned_output = not export_symbols and _owned_output_supported()
                 if not owned_output and getattr(pending[0], "_host_row_store", None) is not None:
                     raise SelfBackendLinkError("owned host eligibility changed while staged relocation rows were pending")
                 if phase_events is not None:
