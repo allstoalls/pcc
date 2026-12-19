@@ -278,7 +278,11 @@ class SpecialCallModel(HandoffModel):
         _functions(path, names, self.ns)
         _functions(ROOT / "pcc/runtime/py/py_call_splat_runtime.py",
                    {"py_call_validate_kwargs"}, self.ns)
-        _functions(ROOT / "pcc/runtime/py/py_func.py", {"py_obj_call_slots_sync"}, self.ns)
+        # Modeled functions have no vector descriptor. Let the actual
+        # positional dispatch inspect that slot and select tuple binding.
+        _functions(ROOT / "pcc/runtime/py/py_func.py", {
+            "py_func_try_vector_call_method", "py_obj_call_slots_sync",
+        }, self.ns)
 
     def load(self, base, offset=0):
         return self.memory.get((base + offset, 0) if isinstance(base, int) else (base, offset), 0)
