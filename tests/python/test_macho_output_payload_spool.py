@@ -303,10 +303,20 @@ def _projection_state(budget):
 def test_symbol_workspace_follows_site_retirement_and_preserves_image(tmp_path, monkeypatch):
     paths = _fixup_input(tmp_path, count=4096)
     expected = _link(paths, "public")
+    retire = output._OwnedOutput.retire_symbol_lookups
     begin = output._OwnedOutput.begin_symbol_table
     transitions = []
 
+    def verify_retirement(state, *tables):
+        before, reserved = state.known_bytes(), state.lookup_raw
+        assert any(tables) and reserved > 0
+        retire(state, *tables)
+        assert not any(tables)
+        assert state.lookup_raw == 0 and state.known_bytes() == before - reserved
+        transitions.append("retired")
+
     def observe(state):
+        assert transitions == ["retired"]
         before = state.known_bytes()
         sites, tables = state.fixup_raw, state.pending_table_raw
         assert sites > 0 and tables > 0
@@ -315,9 +325,10 @@ def test_symbol_workspace_follows_site_retirement_and_preserves_image(tmp_path, 
         assert state.known_bytes() == before - sites + tables
         transitions.append((sites, tables))
 
+    monkeypatch.setattr(output._OwnedOutput, "retire_symbol_lookups", verify_retirement)
     monkeypatch.setattr(output._OwnedOutput, "begin_symbol_table", observe)
     assert _staged_link(paths) == expected
-    assert len(transitions) == 1
+    assert len(transitions) == 2
 
 
 def _legacy_fixup_projection(count, budget):

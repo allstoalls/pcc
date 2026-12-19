@@ -2226,6 +2226,10 @@ def _prepare_executable_image(
     if execution_runtime.implementation.name == "cpython":
         if _owned_output is not None:
             _owned_output.phase("fixups_end")
+            _owned_output.retire_symbol_lookups(
+                thread_block_offset, veneer_index, veneer_used, code_imports_set,
+                branch_targets_set, dropped_symbols, names_all, branch_targets,
+            )
             _owned_output.begin_symbol_table()
             _owned_output.phase("symbols_begin")
     nlist_parts: list[bytes] = []

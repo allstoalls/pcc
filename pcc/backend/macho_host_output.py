@@ -107,27 +107,30 @@ class _SetStorage:
 
 
 def _symbol_projections(source, budget):
-    """Return the live symbol model and the additional final table workspace."""
+    """Return the live model, its temporary lookup portion and final table space."""
     defined = sum((s["n_type"] & 0x0e) == 0x0e for s in source._symbols)
     imports = sum((s["n_type"] & 0x0e) == 0 for s in source._symbols)
     count = len(source._symbols)
     integer = budget._rounded(sys.getsizeof((1 << 64) - 1))
     pair = budget._rounded(sys.getsizeof((None, None)))
-    # defined/thread_block_offset/sym_addr, veneer_index/veneer_used and
-    # stub_addr/got_addr/import_ordinal survive the relocation walk.
-    total = (3 * _dict_storage(defined, budget)
-             + 2 * _dict_storage(count, budget)
-             + 3 * _dict_storage(imports, budget))
-    # weak/relocated/imports sets plus both unreferenced-import temporaries;
-    # code_imports_set and branch_targets_set also contain defined names.
-    total += (5 * _SetStorage(budget).reserve(imports)
-              + 2 * _SetStorage(budget).reserve(count)
-              + _SetStorage(budget).reserve(defined))  # dropped_symbols
-    # names_all, branch_targets, imports, code_imports, unreferenced/missing
-    # imports, import_entries and the import packing argument tuple.
-    total += (2 * _list_storage(count, budget, sorting=True)
-              + 5 * _list_storage(imports, budget, sorting=True)
-              + (2 * defined + 2 * count + 4 * imports) * integer + imports * 8)
+    # thread_block_offset, veneer_index/veneer_used, code_imports_set,
+    # branch_targets_set, dropped_symbols, names_all and branch_targets.
+    # Retain all empty container headers and a few last loop locals after
+    # clearing them. Value integers for TLS and imports stay charged below.
+    lookups = (_dict_storage(defined, budget) + 2 * _dict_storage(count, budget)
+               + 2 * _SetStorage(budget).reserve(count)
+               + _SetStorage(budget).reserve(defined)
+               + 2 * _list_storage(count, budget, sorting=True)
+               + 2 * count * integer)
+    empty = (3 * _dict_storage(0, budget) + 3 * _SetStorage(budget).reserve(0)
+             + 2 * _list_storage(0, budget) + min(2 * count, 16) * integer)
+    # defined/sym_addr, the import maps, sets, lists and packing arguments
+    # stay live across the transition to the final nlist/string table.
+    total = (lookups + 2 * _dict_storage(defined, budget)
+             + 3 * _dict_storage(imports, budget)
+             + 5 * _SetStorage(budget).reserve(imports)
+             + 5 * _list_storage(imports, budget, sorting=True)
+             + (2 * defined + 4 * imports) * integer + imports * 8)
     # Only after encoding the chained fixups do we allocate string_offsets,
     # string-table input/chunks, nlist_parts, defined_items, local/external
     # definitions, ordered names and temporary address/name sorting keys.
@@ -148,7 +151,7 @@ def _symbol_projections(source, budget):
     # chained-fixups concatenation intermediates. Page starts are separate.
     total += (2 * budget._rounded(import_bytes + import_bytes // 8 + 8)
               + import_bytes + 3 * (4 * imports + import_bytes + 64))
-    return total, tables
+    return total, lookups - empty, tables
 
 
 def _section_projections(count, budget):
@@ -281,13 +284,24 @@ class _OwnedOutput:
         self.payload_extent = 0
         self.active_payload = None
         self.output_count = len(source._sections)
-        self.symbol_raw, self.pending_table_raw = _symbol_projections(source, budget)
+        self.symbol_raw, self.lookup_raw, self.pending_table_raw = _symbol_projections(source, budget)
         self.section_raw = _section_projections(self.output_count, budget)
         self.fixup_raw = 0
         self.check(label="Mach-O owned preparation projections")
 
     def phase(self, event):
         emit_phase(self.phase_callback, event)
+
+    def retire_symbol_lookups(self, thread_block_offset, veneer_index, veneer_used,
+                              code_imports_set, branch_targets_set, dropped_symbols,
+                              names_all, branch_targets):
+        # Only private containers created by this link. The source and all
+        # surviving symbol names remain accounted for by the original model.
+        for table in (thread_block_offset, veneer_index, veneer_used, code_imports_set,
+                      branch_targets_set, dropped_symbols, names_all, branch_targets):
+            table.clear()
+        self.symbol_raw -= self.lookup_raw
+        self.lookup_raw = 0
 
     def begin_symbol_table(self):
         # The site lists have been emptied and their segment map cleared.
