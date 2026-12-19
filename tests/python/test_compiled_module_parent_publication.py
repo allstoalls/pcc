@@ -8,6 +8,9 @@ from __future__ import annotations
 import ast
 import os
 from pathlib import Path
+import subprocess
+import sys
+import threading
 
 import pytest
 
@@ -43,6 +46,15 @@ class _Memory:
         self.decoy = self.object("decoy")
         self.module_cache = self.object("dict")
         self.none = self.object("none")
+        lock = threading.Lock()
+        changed = threading.Condition(lock)
+        self.waiting = threading.Event()
+
+        def wait(condition, mutex):
+            assert mutex is lock and condition is changed
+            self.waiting.set()
+            return 0 if condition.wait(timeout=5) else -1
+
         self.ns = {
             "C_POINTER_SIZE": 8, "_MI_TEMP": 0, "_MI_CREATOR": 1, "_MI_AUX": 2,
             "_MI_ERROR": 3, "_MI_OUTPUT": 4, "_MI_CACHE": 5, "_MI_COUNT": 6,
@@ -59,6 +71,16 @@ class _Memory:
             "store_i8": self.setbyte, "load_i32": self.read,
             "store_i32": self.write, "load_ptr": self.read,
             "store_ptr": self.write,
+            "load_i64": self.read, "store_i64": self.write,
+            "atomic_load_i64": lambda obj, offset, mode: self.read(obj, offset),
+            "atomic_store_i64": lambda obj, offset, value, mode: self.write(obj, offset, value),
+            "pcc_current_thread_id": threading.get_ident,
+            "py_virtual_thread_current_identity": lambda: 0,
+            "pcc_mutex_new": lambda: lock, "pcc_cond_new": lambda: changed,
+            "pcc_mutex_lock": lambda mutex: 0 if mutex.acquire(timeout=5) else -1,
+            "pcc_mutex_unlock": lambda mutex: mutex.release() or 0,
+            "pcc_cond_broadcast": lambda condition: condition.notify_all() or 0,
+            "pcc_cond_wait": wait,
             "stack_alloc": self.malloc, "global_addr": lambda name: name,
             "memset": lambda ptr, value, size: ptr.bytes.__setitem__(slice(0, size), bytes([value])*size),
             "pcc_gc_frame_enter": self.frame_enter,
@@ -85,7 +107,9 @@ class _Memory:
             "call_void_ptr0": lambda fn: fn(),
         }
         parsed = ast.parse(PORT.read_text(), filename=str(PORT))
-        functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)]
+        functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)
+                     or (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                         and node.targets[0].id.startswith(("_WAITER_", "_INIT_")))]
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(PORT), "exec"), self.ns)
 
     def frame_enter(self, mapping, slots):
@@ -315,6 +339,119 @@ class _Memory:
 
     def live_modules(self):
         return [obj for obj in self.objects if obj.kind == "module" and obj.alive]
+
+
+@pytest.mark.parametrize("completion", (2, -1))
+def test_same_module_waiters_recheck_after_publication_or_rollback(completion):
+    memory = _Memory()
+    memory.register("fresh")
+    lookup = memory.ns["_lookup_init_node"]
+    claim = memory.ns["_claim_import"]
+    finish = memory.ns["_finish_import_claim"]
+    node = lookup(memory.cstr("fresh"))
+    assert claim(node) == 1
+    assert claim(node) == 0
+    results = []
+
+    def wait():
+        result = claim(node)
+        results.append(result)
+        if result == 1:
+            finish(node)
+
+    worker = threading.Thread(target=wait)
+    worker.start()
+    assert memory.waiting.wait(timeout=3)
+    assert not results
+    memory.write(node, 16, completion)
+    finish(node)
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert results == [0 if completion == 2 else 1]
+    assert memory.globals["pcc_compiled_import_waiters"] is None
+
+
+def test_independent_imports_run_concurrently_and_break_only_a_real_wait_cycle():
+    memory = _Memory()
+    memory.register("first")
+    memory.register("second")
+    claim = memory.ns["_claim_import"]
+    finish = memory.ns["_finish_import_claim"]
+    first, second = (memory.ns["_lookup_init_node"](memory.cstr(name))
+                     for name in ("first", "second"))
+    assert claim(first) == 1
+    results = []
+
+    def run():
+        results.append(claim(second))
+        results.append(claim(first))
+        memory.write(second, 16, 2)
+        finish(second)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert memory.waiting.wait(timeout=3)
+    assert results == [1]
+    assert claim(second) == 2
+    memory.write(first, 16, 2)
+    finish(first)
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert results == [1, 0]
+    assert claim(second) == 0
+    assert memory.globals["pcc_compiled_import_waiters"] is None
+
+
+@pytest.mark.integration
+def test_native_threads_cannot_observe_another_threads_partial_import(tmp_path, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python
+    from scripts.verify_nolibpython import check_native_linkage
+
+    (tmp_path / "import_events.py").write_text(
+        "import threading\nentered = threading.Event()\nstarted = threading.Event()\n"
+        "executions = []\n", encoding="utf-8",
+    )
+    (tmp_path / "delayed_import.py").write_text('''\
+import import_events as events
+import time
+
+events.executions.append(1)
+events.entered.set()
+assert events.started.wait(5)
+time.sleep(0.05)
+value = [42]
+''', encoding="utf-8")
+    source = tmp_path / "main.py"
+    source.write_text('''\
+import import_events as events
+import threading
+
+results = []
+def run():
+    from delayed_import import value
+    results.append(value)
+
+first = threading.Thread(target=run)
+first.start()
+assert events.entered.wait(5)
+events.started.set()
+run()
+first.join()
+print(events.executions, len(results), results[0] is results[1], results[1])
+''', encoding="utf-8")
+    output = tmp_path / ("probe.exe" if os.name == "nt" else "probe")
+    compile_python(str(source), str(output), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    check_native_linkage(output)
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, timeout=15)
+    assert expected.returncode == 0, expected.stderr
+    assert expected.stdout.strip() == b"[1] 2 True [42]"
+    for _ in range(3):
+        result = subprocess.run([str(output)], env=dict(os.environ, PATH=""),
+                                capture_output=True, timeout=15)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == expected.stdout.splitlines()
+        assert result.stderr == expected.stderr
 
 
 def test_first_import_publishes_live_child_and_cached_import_preserves_override():

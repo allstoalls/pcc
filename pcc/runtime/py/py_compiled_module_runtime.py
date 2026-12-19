@@ -10,6 +10,8 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i64,
+    atomic_store_i64,
     calloc,
     call_void_ptr0,
     cstr,
@@ -23,6 +25,7 @@ from pcc.unsafe import (
     global_store_ptr,
     load_i8,
     load_i32,
+    load_i64,
     load_ptr,
     malloc,
     memcpy,
@@ -31,6 +34,7 @@ from pcc.unsafe import (
     ptr_is_null,
     store_i8,
     store_i32,
+    store_i64,
     store_ptr,
     strlen,
 )
@@ -72,6 +76,15 @@ py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_current_thread_id = extern("pcc_current_thread_id", (), c_int64)
+py_virtual_thread_current_identity = extern("py_virtual_thread_current_identity", (), c_int64)
+pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
+pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
+pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
+pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
+pcc_cond_new = extern("pcc_cond_new", (), c_ptr)
+pcc_cond_wait = extern("pcc_cond_wait", (c_ptr, c_ptr), c_int64)
+pcc_cond_broadcast = extern("pcc_cond_broadcast", (c_ptr,), c_int64)
 
 
 # Shared with py_sys_modules_owner_*: each published pointer owns one ref.
@@ -86,6 +99,19 @@ define_global_i32("pcc_compiled_module_frame_map", _MI_COUNT)
 define_global_ptr_null("pcc_runtime_module_class_cache")
 define_global_ptr_null("pcc_compiled_modules")
 define_global_ptr_null("pcc_compiled_module_inits")
+define_global_ptr_null("pcc_compiled_import_mutex")
+define_global_ptr_null("pcc_compiled_import_changed")
+define_global_ptr_null("pcc_compiled_import_waiters")
+
+# The registry is built before the application starts. Initializers, in
+# contrast, execute lazily and may overlap on unrelated threads. The two
+# extra words belong to this initializer, not to a replaceable sys.modules
+# entry. The release store follows publication of the finished namespace.
+_INIT_OWNER = 40
+_INIT_COMPLETE = 48
+_WAITER_ID = 0
+_WAITER_MODULE = 8
+_WAITER_NEXT = 16
 
 # Both registries used to be plain singly-linked lists walked with a string
 # compare per node.  With the pcc closure's 500+ modules that made every
@@ -178,9 +204,20 @@ def py_compiled_module_register_init(name, init_fn) -> int:
         index = calloc(512, 8)
         if ptr_is_null(index):
             return -1
+        mutex = pcc_mutex_new()
+        if ptr_is_null(mutex):
+            free(index)
+            return -1
+        changed = pcc_cond_new()
+        if ptr_is_null(changed):
+            pcc_mutex_free(mutex)
+            free(index)
+            return -1
+        global_store_ptr("pcc_compiled_import_mutex", mutex)
+        global_store_ptr("pcc_compiled_import_changed", changed)
         global_store_ptr("pcc_compiled_module_inits_index", index)
 
-    node = malloc(40)
+    node = malloc(56)
     if ptr_is_null(node):
         return -1
     name_copy = _duplicate_cstr(name)
@@ -190,12 +227,88 @@ def py_compiled_module_register_init(name, init_fn) -> int:
     store_ptr(node, 0, name_copy)
     store_ptr(node, 8, init_fn)
     store_i32(node, 16, 0)
+    store_i64(node, _INIT_OWNER, 0)
+    store_i64(node, _INIT_COMPLETE, 0)
     store_ptr(node, 24, global_load_ptr("pcc_compiled_module_inits"))
     global_store_ptr("pcc_compiled_module_inits", node)
     bucket_slot = ptr_add(index, _cstr_hash_bucket(name_copy) * 8)
     store_ptr(node, 32, load_ptr(bucket_slot, 0))
     store_ptr(bucket_slot, 0, node)
     return 0
+
+
+def _import_cycle(owner: int, current: int) -> bool:
+    """Follow blocked owners under the mutex. A new edge must not close a cycle."""
+    while owner != 0:
+        if owner == current:
+            return True
+        entry = global_load_ptr("pcc_compiled_import_waiters")
+        while not ptr_is_null(entry) and load_i64(entry, _WAITER_ID) != owner:
+            entry = load_ptr(entry, _WAITER_NEXT)
+        if ptr_is_null(entry):
+            return False
+        owner = load_i64(load_ptr(entry, _WAITER_MODULE), _INIT_OWNER)
+    return False
+
+
+def _wait_for_import(node, current: int, mutex) -> int:
+    # This stack record is visible only under the mutex while the owner is
+    # asleep. Unlink it before returning, including on a failed wait.
+    entry = stack_alloc(24)
+    store_i64(entry, _WAITER_ID, current)
+    store_ptr(entry, _WAITER_MODULE, node)
+    store_ptr(entry, _WAITER_NEXT, global_load_ptr("pcc_compiled_import_waiters"))
+    global_store_ptr("pcc_compiled_import_waiters", entry)
+    status: int = pcc_cond_wait(global_load_ptr("pcc_compiled_import_changed"), mutex)
+    head = global_load_ptr("pcc_compiled_import_waiters")
+    if load_i64(head, _WAITER_ID) == current:
+        global_store_ptr("pcc_compiled_import_waiters", load_ptr(entry, _WAITER_NEXT))
+    else:
+        while load_i64(load_ptr(head, _WAITER_NEXT), _WAITER_ID) != current:
+            head = load_ptr(head, _WAITER_NEXT)
+        store_ptr(head, _WAITER_NEXT, load_ptr(entry, _WAITER_NEXT))
+    return status
+
+
+def _claim_import(node) -> int:
+    """1 runs the initializer, 0 re-enters, 2 sees a circular import, -1 fails."""
+    if ptr_is_null(node) or atomic_load_i64(node, _INIT_COMPLETE, "acquire") != 0:
+        return 0
+    current: int = py_virtual_thread_current_identity()
+    if current != 0:
+        current = 0 - current
+    else:
+        current = pcc_current_thread_id()
+    mutex = global_load_ptr("pcc_compiled_import_mutex")
+    if current == 0 or pcc_mutex_lock(mutex) != 0:
+        return -1
+    status: int = 0
+    while atomic_load_i64(node, _INIT_COMPLETE, "acquire") == 0:
+        owner: int = load_i64(node, _INIT_OWNER)
+        if owner == 0:
+            store_i64(node, _INIT_OWNER, current)
+            status = 1
+            break
+        if owner == current:
+            break
+        if _import_cycle(owner, current):
+            status = 2
+            break
+        if _wait_for_import(node, current, mutex) != 0:
+            status = -1
+            break
+    pcc_mutex_unlock(mutex)
+    return status
+
+
+def _finish_import_claim(node) -> None:
+    mutex = global_load_ptr("pcc_compiled_import_mutex")
+    pcc_mutex_lock(mutex)
+    store_i64(node, _INIT_OWNER, 0)
+    if load_i32(node, 16) == 2:
+        atomic_store_i64(node, _INIT_COMPLETE, 1, "release")
+    pcc_cond_broadcast(global_load_ptr("pcc_compiled_import_changed"))
+    pcc_mutex_unlock(mutex)
 
 
 def _run_compiled_module_init(name) -> int:
@@ -269,6 +382,8 @@ def _lookup_module_node(name):
 def _discard_module_node(name, node) -> None:
     # Only the initializing import owns removal. Circular imports have returned
     # their own references, which remain valid after this cache owner is gone.
+    mutex = global_load_ptr("pcc_compiled_import_mutex")
+    pcc_mutex_lock(mutex)
     index = global_load_ptr("pcc_compiled_modules_index")
     slot = ptr_add(index, _cstr_hash_bucket(name) * 8)
     current = load_ptr(slot, 0)
@@ -289,6 +404,7 @@ def _discard_module_node(name, node) -> None:
             break
         previous = current
         current = load_ptr(current, 16)
+    pcc_mutex_unlock(mutex)
     free(load_ptr(node, 0))
     free(node)
     # The caller's registered creator owns cleanup. Raw registry nodes never
@@ -343,12 +459,6 @@ def _create_compiled_module_node(name, slots):
     if py_instance_setattr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), cstr("__name__"), load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) != 0:
         return null()
 
-    index = global_load_ptr("pcc_compiled_modules_index")
-    if ptr_is_null(index):
-        index = calloc(512, 8)
-        if ptr_is_null(index):
-            return null()
-        global_store_ptr("pcc_compiled_modules_index", index)
     node = malloc(32)
     if ptr_is_null(node):
         return null()
@@ -358,11 +468,23 @@ def _create_compiled_module_node(name, slots):
         return null()
     store_ptr(node, 0, name_copy)
     store_ptr(node, 8, null())
+    mutex = global_load_ptr("pcc_compiled_import_mutex")
+    pcc_mutex_lock(mutex)
+    index = global_load_ptr("pcc_compiled_modules_index")
+    if ptr_is_null(index):
+        index = calloc(512, 8)
+        if ptr_is_null(index):
+            pcc_mutex_unlock(mutex)
+            free(name_copy)
+            free(node)
+            return null()
+        global_store_ptr("pcc_compiled_modules_index", index)
     store_ptr(node, 16, global_load_ptr("pcc_compiled_modules"))
     global_store_ptr("pcc_compiled_modules", node)
     bucket_slot = ptr_add(index, _cstr_hash_bucket(name_copy) * 8)
     store_ptr(node, 24, load_ptr(bucket_slot, 0))
     store_ptr(bucket_slot, 0, node)
+    pcc_mutex_unlock(mutex)
     if py_sys_modules_publish(name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) != 0:
         _discard_module_node(name, node)
         return null()
@@ -420,7 +542,19 @@ def py_compiled_module_import_by_name(name):
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
-    _compiled_module_import_into(name, slots)
+    if not ptr_is_null(name) and load_i8(name, 0) != 0:
+        node = _lookup_init_node(name)
+        claim: int = _claim_import(node)
+        if claim < 0:
+            py_raise_owned(py_exc_new(7, cstr("compiled module import lock failed")))
+        elif claim == 2:
+            # Like a same-thread cycle, a cross-thread cycle can only use an
+            # already published object. Never execute a second initializer.
+            store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(name))
+        else:
+            _compiled_module_import_into(name, slots)
+            if claim == 1:
+                _finish_import_claim(node)
     return py_sys_modules_owner_finish(slots)
 
 
