@@ -2160,7 +2160,7 @@ def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
         return False
 
 
-def _entry_uses_only_builtin_types(paths, modules, source_path, source):
+def _entry_uses_native_projections(paths, modules, source_path, source, provider):
     # A second application module can inspect the first one's globals,
     # including an otherwise unused module binding, through an import.
     if not paths or source_path != paths[0]:
@@ -2169,7 +2169,7 @@ def _entry_uses_only_builtin_types(paths, modules, source_path, source):
         if (not _is_pcc_owned_component_module(modules[index])
                 and _native_stdlib_root_for_path(paths[index]) is None):
             return False
-    return _pipeline_import_policy.builtin_type_projections_only(source)
+    return _pipeline_import_policy.native_projections_only(source, provider)
 
 
 def _expand_recursive_stdlib(
@@ -2251,8 +2251,10 @@ def _expand_recursive_stdlib(
                 import_names.append(lazy_name)
         for import_name in import_names:
             top = import_name.split(".")[0]
-            if (import_name == "builtins" and import_name not in seen
-                    and _entry_uses_only_builtin_types(ordered_srcs, ordered_mods, cur_src, source)):
+            if (import_name in ("builtins", "weakref") and import_name not in seen
+                    and _entry_uses_native_projections(
+                        ordered_srcs, ordered_mods, cur_src, source, import_name,
+                    )):
                 continue
             if top == "pcc" and _is_pcc_owned_component_module(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -2315,7 +2317,7 @@ def _expand_required_native_builtin_providers(
                 source = f.read()
         except OSError:
             continue
-        builtin_types_only = None
+        projected = {}
         for import_name in _source_absolute_imports_for_discovery(
             source,
             include_function_bodies=True,
@@ -2330,12 +2332,12 @@ def _expand_required_native_builtin_providers(
                 provider_name = import_name
             if provider_name in seen or provider_name in _UNLINKED_COMPILE_TIME_PROVIDERS:
                 continue
-            if provider_name == "builtins":
-                if builtin_types_only is None:
-                    builtin_types_only = _entry_uses_only_builtin_types(
-                        ordered_srcs, ordered_mods, src_path, source,
+            if provider_name in ("builtins", "weakref"):
+                if provider_name not in projected:
+                    projected[provider_name] = _entry_uses_native_projections(
+                        ordered_srcs, ordered_mods, src_path, source, provider_name,
                     )
-                if builtin_types_only:
+                if projected[provider_name]:
                     continue
             provider = component
             if provider is None:

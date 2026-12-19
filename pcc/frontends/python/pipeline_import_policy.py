@@ -105,14 +105,15 @@ def _field_discovery_classifier_is_original():
     return dataclasses_field_runtime_names is _FIELD_DISCOVERY_RUNTIME_NAMES
 
 
-def builtin_type_projections_only(source: str) -> bool:
-    """Prove that all builtins imports reduce to compiler-owned type values.
+def native_projections_only(source: str, provider: str) -> bool:
+    """Prove that every use of the imported provider has a native owner.
 
     The live namespace publishes eval and exec, which require the full source
-    parser. A type value is already the runtime's canonical object. Preserve
-    the namespace for writes, escaping module bindings and reflection.
+    parser. A type value is already the runtime's canonical object. The
+    weakref provider adds WeakSet, while direct ref calls use the native
+    weak reference constructor. Preserve module bindings for other uses.
     """
-    if type(source) is not str or "builtins" not in source:
+    if provider not in ("builtins", "weakref") or type(source) is not str or provider not in source:
         return False
     from pcc.frontends.python.py_ast import (
         Assign, Attr, Call, Compare, Import, ImportFrom, Name, Return, Type,
@@ -140,7 +141,7 @@ def builtin_type_projections_only(source: str) -> bool:
             continue
         if isinstance(node, Import):
             for name, alias in node.names:
-                if name == "builtins":
+                if name == provider:
                     if alias or direct_import or not any(node is s for s in module.body):
                         return False
                     direct_import = True
@@ -149,8 +150,10 @@ def builtin_type_projections_only(source: str) -> bool:
         if isinstance(node, ImportFrom):
             if node.module in ("sys", "importlib") or any(name == "*" for name, _ in node.names):
                 return False
-            if node.module == "builtins":
-                if node.level or not any(node is s for s in module.body):
+            if node.module == "builtins" and any(attr not in types for attr, _ in node.names):
+                return False
+            if node.module == provider:
+                if provider != "builtins" or node.level or not any(node is s for s in module.body):
                     return False
                 for attr, alias in node.names:
                     if attr not in types or alias == "builtins":
@@ -158,15 +161,30 @@ def builtin_type_projections_only(source: str) -> bool:
                 imports += 1
             continue
         if isinstance(node, Name) and node.ident in (
-            "builtins", "__builtins__", "globals", "locals", "vars", "dir", "eval",
+            provider, "__builtins__", "globals", "locals", "vars", "dir", "eval",
             "exec", "__import__", "importlib", "sys",
         ):
             return False
+        if provider == "weakref" and isinstance(node, Call):
+            fn = node.func
+            if (isinstance(fn, Attr) and isinstance(fn.obj, Name) and fn.obj.ident == provider):
+                if (fn.name != "ref" or node.kwargs or len(node.args) not in (1, 2)
+                        or not native_builtin_dispatch_owns(provider, fn.name)):
+                    return False
+                for argument in node.args:
+                    if (isinstance(argument, Call) and isinstance(argument.func, Name)
+                            and argument.func.ident in ("*", "**")):
+                        return False
+                    pending.append((argument, True))
+                uses += 1
+                dotted = True
+                continue
         if isinstance(node, Attr):
-            if node.name in ("__globals__", "__dict__", "modules"):
+            if node.name in ("__globals__", "__dict__", "modules", "globals", "locals", "vars",
+                             "dir", "eval", "exec", "__import__"):
                 return False
-            if isinstance(node.obj, Name) and node.obj.ident == "builtins":
-                if not value_position or node.name not in types:
+            if isinstance(node.obj, Name) and node.obj.ident == provider:
+                if provider != "builtins" or not value_position or node.name not in types:
                     return False
                 uses += 1
                 dotted = True
@@ -181,7 +199,7 @@ def builtin_type_projections_only(source: str) -> bool:
     # Unaccounted spellings (including hidden bindings or string lookups)
     # are ambiguous. A bare module import still initializes its provider.
     return (imports > 0 and direct_import == dotted
-            and source.count("builtins") == imports + uses)
+            and source.count(provider) == imports + uses)
 
 
 COMPILE_TIME_ONLY_IMPORT_MODULES = frozenset(

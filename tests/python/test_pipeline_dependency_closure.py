@@ -245,6 +245,43 @@ def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
     assert {"builtins", "_pcc_eval"} <= set(closure[1])
 
 
+def test_only_direct_weak_reference_calls_can_omit_the_container_provider(tmp_path):
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "consumer.py"
+
+    def selected(source):
+        entry.write_text(source, encoding="utf-8")
+        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "consumer", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False,
+        )
+        return set(pipeline._prepare_multi_source_compile_closure(
+            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
+        )[1])
+
+    direct = ("import weakref\ndef observe(x, callback):\n"
+              "    return weakref.ref(x), weakref.ref(x, callback)\n")
+    assert selected(direct) == {"consumer"}
+    for use in (
+        "value = weakref", "value = weakref.ref", "weakref.WeakSet()",
+        "weakref.ref = object", "del weakref.ref", "vars(weakref)",
+        "from weakref import ref", "weakref.ref()", "weakref.ref(x, callback=f)",
+        "weakref.ref(*args)", "weakref.proxy(x)", "weakref.proxy(x, f)", "weakref.ref(weakref)",
+        "import builtins\nbuiltins.globals()", "from builtins import globals as g\ng()",
+        "def other(weakref):\n    return weakref.ref(x)",
+    ):
+        assert {"weakref", "_weakrefset"} <= selected(direct + use + "\n"), use
+    observer = tmp_path / "observer.py"
+    observer.write_text("import consumer\nprint(consumer.weakref)\n", encoding="utf-8")
+    entry.write_text(direct, encoding="utf-8")
+    closure = pipeline._prepare_multi_source_compile_closure(
+        [str(entry), str(observer)], ["consumer", "observer"],
+        recursive_stdlib=True, ir_scaffold_mode="on",
+    )
+    assert {"weakref", "_weakrefset"} <= set(closure[1])
+
+
 def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, monkeypatch):
     from pathlib import Path
 
