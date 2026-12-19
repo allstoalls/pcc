@@ -1089,6 +1089,8 @@ PyObject *PyUnicode_FromOrdinal(int ordinal);
 Py_UCS4 *PyUnicode_AsUCS4(PyObject *unicode, Py_UCS4 *buffer, Py_ssize_t buflen, int copy_null);
 Py_UCS4 *PyUnicode_AsUCS4Copy(PyObject *unicode);
 PyObject *PyUnicode_FromEncodedObject(PyObject *obj, const char *encoding, const char *errors);
+PyObject *PyUnicode_DecodeASCII(const char *str, Py_ssize_t size, const char *errors);
+PyObject *PyUnicode_DecodeLatin1(const char *str, Py_ssize_t size, const char *errors);
 PyObject *PyUnicode_DecodeUTF8(
     const char *str,
     Py_ssize_t size,
@@ -1212,6 +1214,12 @@ PyObject *PyIter_Next(PyObject *obj);
 int PyIter_NextItem(PyObject *iter, PyObject **item);
 int PyIter_Check(PyObject *obj);
 
+PyObject *PyNumber_InPlaceAdd(PyObject *left, PyObject *right);
+PyObject *PyNumber_InPlaceMultiply(PyObject *left, PyObject *right);
+PyObject *PyNumber_InPlaceTrueDivide(PyObject *left, PyObject *right);
+PyObject *PyNumber_InPlaceFloorDivide(PyObject *left, PyObject *right);
+PyObject *PyNumber_InPlaceRshift(PyObject *left, PyObject *right);
+PyObject *PyNumber_MatrixMultiply(PyObject *left, PyObject *right);
 PyObject *PyNumber_Add(PyObject *left, PyObject *right);
 PyObject *PyNumber_Subtract(PyObject *left, PyObject *right);
 PyObject *PyNumber_Multiply(PyObject *left, PyObject *right);

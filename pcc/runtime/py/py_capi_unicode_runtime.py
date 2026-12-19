@@ -512,6 +512,37 @@ def _clamp_index(index: int, length: int) -> int:
     return index
 
 
+py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
+
+
+def _decode_single_byte(text, size: int, codec: int, errors):
+    if size < 0 or (ptr_is_null(text) and size != 0):
+        _type_error(cstr("invalid encoded input"))
+        return null()
+    if size == 0:
+        return py_str_new(cstr(""), 0)
+    mode: int = 0
+    if not ptr_is_null(errors) and codec == 1:
+        handler = PyUnicode_FromString(errors)
+        if ptr_is_null(handler):
+            return null()
+        mode = py_text_decode_error_id(handler)
+        py_decref(handler)
+        if py_err_occurred():
+            return null()
+    return py_text_decode(text, size, codec, mode)
+
+
+@c_abi_typed_export("PyUnicode_DecodeASCII", "ptr", ("ptr", "i64", "ptr"))
+def PyUnicode_DecodeASCII(text, size: int, errors) -> c_ptr:
+    return _decode_single_byte(text, size, 1, errors)
+
+
+@c_abi_typed_export("PyUnicode_DecodeLatin1", "ptr", ("ptr", "i64", "ptr"))
+def PyUnicode_DecodeLatin1(text, size: int, errors) -> c_ptr:
+    return _decode_single_byte(text, size, 2, errors)
+
+
 @c_abi_typed_export("PyUnicode_DecodeUTF8", "ptr", ("ptr", "i64", "ptr"))
 def PyUnicode_DecodeUTF8(text, size: int, errors) -> c_ptr:
     if ptr_is_null(text) or size < 0:
@@ -720,16 +751,10 @@ def PyUnicode_Decode(text, size: int, encoding, errors) -> c_ptr:
         or strcmp_c(encoding, cstr("UTF-8")) == 0
     ):
         return PyUnicode_DecodeUTF8(text, size, errors)
-    if ptr_is_null(text) or size < 0:
-        _type_error(cstr("invalid encoded input"))
-        return null()
-    if not ptr_is_null(errors) and strcmp_c(errors, cstr("strict")) != 0:
-        _value_error(cstr("unsupported decode error handler"))
-        return null()
-    if strcmp_c(encoding, cstr("ascii")) == 0 or strcmp_c(encoding, cstr("ASCII")) == 0:
-        return py_text_decode(text, size, 1, 0)
-    if strcmp_c(encoding, cstr("latin-1")) == 0 or strcmp_c(encoding, cstr("latin1")) == 0:
-        return PyUnicode_FromKindAndData(1, text, size)  # PyUnicode_1BYTE_KIND
+    if _enc_ascii(encoding):
+        return PyUnicode_DecodeASCII(text, size, errors)
+    if _enc_latin1(encoding) or _enc_latin1_alt(encoding):
+        return PyUnicode_DecodeLatin1(text, size, errors)
     _value_error(cstr("unsupported encoding"))
     return null()
 

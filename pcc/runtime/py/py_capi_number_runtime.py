@@ -14,7 +14,9 @@ Owned surface (stable C ABI names):
   PyNumber_Add, PyNumber_Subtract, PyNumber_Multiply, PyNumber_Remainder,
   PyNumber_Divmod, PyNumber_Power, PyNumber_FloorDivide, PyNumber_TrueDivide,
   PyNumber_Lshift, PyNumber_Rshift, PyNumber_And, PyNumber_Xor, PyNumber_Or,
-  PyNumber_AsSsize_t
+  PyNumber_AsSsize_t, PyNumber_MatrixMultiply, PyNumber_InPlaceAdd,
+  PyNumber_InPlaceMultiply, PyNumber_InPlaceTrueDivide, PyNumber_InPlaceFloorDivide,
+  PyNumber_InPlaceRshift
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 Private exception codes remain owned by the number C-API contract:
@@ -369,6 +371,42 @@ def PyNumber_Invert(obj) -> c_ptr:
     if ptr_is_null(result):
         return _numeric_error(cstr("~"))
     return result
+
+
+# Keep augmented assignment on the same dispatch path as Python statements.
+# The operator codes are shared with py_protocol_runtime._inplace_dunder.
+py_obj_inplace_op = extern("py_obj_inplace_op", (c_ptr, c_ptr, c_int64), c_ptr)
+py_user_matmul_dispatch = extern("py_user_matmul_dispatch", (c_ptr, c_ptr), c_ptr)
+
+
+@c_abi_typed_export("PyNumber_InPlaceAdd", "ptr", ("ptr", "ptr"))
+def PyNumber_InPlaceAdd(left, right) -> c_ptr:
+    return py_obj_inplace_op(left, right, 0)
+
+
+@c_abi_typed_export("PyNumber_InPlaceMultiply", "ptr", ("ptr", "ptr"))
+def PyNumber_InPlaceMultiply(left, right) -> c_ptr:
+    return py_obj_inplace_op(left, right, 2)
+
+
+@c_abi_typed_export("PyNumber_InPlaceTrueDivide", "ptr", ("ptr", "ptr"))
+def PyNumber_InPlaceTrueDivide(left, right) -> c_ptr:
+    return py_obj_inplace_op(left, right, 3)
+
+
+@c_abi_typed_export("PyNumber_InPlaceFloorDivide", "ptr", ("ptr", "ptr"))
+def PyNumber_InPlaceFloorDivide(left, right) -> c_ptr:
+    return py_obj_inplace_op(left, right, 4)
+
+
+@c_abi_typed_export("PyNumber_InPlaceRshift", "ptr", ("ptr", "ptr"))
+def PyNumber_InPlaceRshift(left, right) -> c_ptr:
+    return py_obj_inplace_op(left, right, 10)
+
+
+@c_abi_typed_export("PyNumber_MatrixMultiply", "ptr", ("ptr", "ptr"))
+def PyNumber_MatrixMultiply(left, right) -> c_ptr:
+    return py_user_matmul_dispatch(left, right)
 
 
 @c_abi_typed_export("PyNumber_Add", "ptr", ("ptr", "ptr"))
