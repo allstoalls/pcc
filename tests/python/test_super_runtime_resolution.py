@@ -160,3 +160,49 @@ def test_super_receiver_rules_and_runtime_lookup_match_cpython(
     )
     assert _cpython_output(source) == expected
     _run_on_five_collectors(tmp_path, "super_runtime", source, expected)
+
+
+def test_super_unpacked_arguments_use_the_parent_signature(
+    tmp_path, monkeypatch, pcc_runtime_archive,
+):
+    """Cython passes partial options from TempitaUtilityCode to UtilityCode."""
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    source = textwrap.dedent(
+        """
+        calls = []
+        default = []
+
+        def options(data):
+            calls.append("options")
+            return data
+
+        class Utility:
+            def __init__(self, proto=None, impl=None, init=None, cleanup=None,
+                         requires=default, name=None, file=None):
+                self.values = (proto, impl, init, cleanup, requires is default, name, file)
+
+            def total(self, x, y=10, *, bias=2) -> int:
+                return x + y + bias
+
+        class Template(Utility):
+            def __init__(self, name=None, proto=None, impl=None, init=None,
+                         file=None, **kwargs):
+                super().__init__(proto, impl, init=init, name=name, file=file, **kwargs)
+
+            def invoke(self, args, keywords) -> int:
+                return super().total(*args, **options(keywords)) + 1
+
+        t = Template(name="section", proto="header", file="lib.c")
+        print(t.values)
+        print(Template(cleanup="done", requires=[]).values)
+        print(t.invoke((3,), {}), t.invoke((1, 2), {"bias": 4}))
+        for bad in ({"x": 1}, {"unknown": 2}):
+            try:
+                t.invoke((7,), bad)
+            except TypeError as error:
+                print(type(error).__name__)
+        print(len(calls))
+        """
+    )
+    expected = _cpython_output(source)
+    _run_on_five_collectors(tmp_path, "super_unpack", source, expected)

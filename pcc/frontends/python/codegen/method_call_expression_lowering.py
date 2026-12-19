@@ -1650,7 +1650,7 @@ class MethodCallExpressionLoweringMixin:
                     )
                 receiver_param = self._super_receiver_param(from_class)
                 receiver_name = receiver_param.name if receiver_param is not None else ""
-                if self._super_receiver_needs_runtime_check(
+                if self._has_unpacked_operands(expr.args, expr.kwargs) or self._super_receiver_needs_runtime_check(
                     super_args, current_method_kind, receiver_name,
                 ) or (
                     parent_info.method_kinds.get(attr.name, "instance") == "static"
@@ -1659,6 +1659,9 @@ class MethodCallExpressionLoweringMixin:
                     # CPython's supercheck decides from the receiver's value
                     # whether it is an instance or a class; a closure
                     # staticmethod's captures live in its published object.
+                    # Unpacked arguments also need the published signature.
+                    # A missing **key can select a default, so reading every
+                    # remaining parameter from the mapping is incorrect.
                     return self._emit_dynamic_super_call(
                         expr, attr.name, from_class, super_args,
                         declared=(
@@ -2769,7 +2772,7 @@ class MethodCallExpressionLoweringMixin:
         For a parent that compiling cannot name: a class whose bases are
         run-time values, a name no declared base defines, or an explicit
         ``super(T, obj)`` whose ``T`` is not a known class; and for a known
-        parent whose receiver role only its value decides. The runtime finds
+        parent with a dynamic receiver or unpacked arguments. The runtime finds
         the start type from the receiver, searches the MRO after the defining
         class, binds the attribute and the call takes ordinary arguments.
         ``declared`` is the known parent's ``(function, FuncDef)``: its scalar
