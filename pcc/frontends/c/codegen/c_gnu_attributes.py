@@ -248,6 +248,7 @@ def check_translation_unit(ast, target_triple=""):
     from pcc.frontends.c.codegen.c_types import direct_complex_query_names
 
     complex_types = []
+    complex_constructor = None
     # Members and parameters are Decl nodes that codegen lays out without
     # storage of their own, and AST passes may fold an automatic object away,
     # so a section on any of them would be silently dropped (GCC rejects one
@@ -288,13 +289,15 @@ def check_translation_unit(ast, target_triple=""):
             _check(getattr(node, "attributes", ()), "a pointer declarator", frozenset())
         elif isinstance(node, c_ast.IdentifierType) and "_Complex" in node.names:
             complex_types.append(node)
+        elif isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID) and node.name.name == "__builtin_complex":
+            complex_constructor = node
         in_function = in_function or isinstance(node, c_ast.FuncDef)
         pending.extend((child, in_function) for _name, child in node.children())
-    if complex_types:
+    if complex_types or complex_constructor is not None:
         from pcc.frontends.c.codegen.c_complex_admission import admit_complex_unit
         # Recheck these units for each target/actual AST, never cache an
         # admission across target changes or transformations.
-        return admit_complex_unit(ast, complex_types, target_triple)
+        return admit_complex_unit(ast, complex_types, target_triple, complex_constructor)
     try:
         _CHECKED_UNITS.add(ast)
     except TypeError:

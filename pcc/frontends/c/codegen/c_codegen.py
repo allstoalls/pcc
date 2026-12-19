@@ -4720,6 +4720,8 @@ class CCodeGenerator(
             # A prototype is enough: do not depend on a previously emitted
             # definition or evaluate a callee to discover its result type.
             if isinstance(node.name, c_ast.ID):
+                if node.name.name == "__builtin_complex":
+                    return self._complex_constructor_type(node)
                 _declared_type, binding = self.lookup(node.name.name)
                 if isinstance(binding, ir.Function):
                     return binding.function_type.return_type
@@ -5206,6 +5208,10 @@ class CCodeGenerator(
             return self._generic_expr_type_key(node.exprs[-1])
 
         if isinstance(node, c_ast.FuncCall):
+            if isinstance(node.name, c_ast.ID) and node.name.name == "__builtin_complex":
+                element = self._complex_constructor_element(node)
+                spelling = "float" if isinstance(element, ir.FloatType) else "double"
+                return self._generic_type_key_from_type(self._make_identifier_type([spelling, "_Complex"]))
             callee_key = self._generic_expr_type_key(node.name)
             if (
                 isinstance(callee_key, tuple)
@@ -5727,6 +5733,8 @@ class CCodeGenerator(
                 return ir.Constant(voidptr_t, None), None
             if callee == "__builtin_expect":
                 return self._codegen_builtin_expect(node)
+            if callee == "__builtin_complex":
+                return self._codegen_complex_constructor(node)
             if callee == "__builtin_pcc_pointer_slot":
                 return self._codegen_pointer_slot(node)
             if callee == "__builtin_trap":

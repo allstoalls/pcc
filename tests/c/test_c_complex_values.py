@@ -326,3 +326,64 @@ def test_macos_complex_library_in_every_real_type():
     """
     result = compile_and_run_owned_c(source)
     assert (result.returncode, result.stderr) == (0, "")
+
+
+# C11 7.3.1 and 7.3.9.3. The real and imaginary inputs are independent.
+CONSTRUCTORS = r"""
+#include <complex.h>
+#include <stdio.h>
+#include <string.h>
+static float complex unit = _Complex_I;
+static double complex pair = CMPLX(-0.0, 2.5);
+static double complex expression = 2.0 + 3.0 * I;
+static double complex rounded = 16777217 * I - I;
+static int count;
+static double read_once(double x) { count++; return x; }
+static double complex from_parts(double x, double y) {
+    return x + y * (double complex)_Complex_I;
+}
+int main(void) {
+    float f[2];
+    double d[2];
+    unsigned long long bits[2];
+    memcpy(f, &unit, sizeof f);
+    memcpy(bits, &pair, sizeof bits);
+    if (sizeof(I) != 2 * sizeof(float) || f[0] != 0 || f[1] != 1) return 1;
+    if (bits[0] != 0x8000000000000000ULL || bits[1] != 0x4004000000000000ULL) return 2;
+    float complex value = CMPLXF(read_once(3.5), read_once(-4));
+    memcpy(f, &value, sizeof f);
+    if (count != 2 || f[0] != 3.5 || f[1] != -4) return 3;
+    double complex result = from_parts(-3.5, 1.25);
+    memcpy(d, &result, sizeof d);
+    if (d[0] != -3.5 || d[1] != 1.25) return 4;
+    result = CMPLX(1.0, -0.0);
+    memcpy(bits, &result, sizeof bits);
+    if (bits[1] != 0x8000000000000000ULL) return 5;
+    if (sizeof(CMPLX(read_once(1), read_once(2))) != sizeof result || count != 2) return 6;
+    memcpy(d, &expression, sizeof d);
+    if (d[0] != 2 || d[1] != 3) return 7;
+    if (!_Generic(I, float _Complex: 1, default: 0)) return 8;
+    memcpy(d, &rounded, sizeof d);
+    if (d[1] != 16777215.0) return 9;
+    printf("ok %d\n", count);
+    return 0;
+}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=LOWERING_UNAVAILABLE)
+def test_complex_constructors_execute():
+    result = compile_and_run_owned_c(CONSTRUCTORS)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "ok 2\n", "")
+
+
+@pytest.mark.parametrize("target", sorted(TARGETS))
+def test_complex_constructors_emit_objects(target):
+    assert _object(CONSTRUCTORS, target, 2)
+
+
+@pytest.mark.parametrize("arguments", ("2", "1, 2", "1.0f, 2.0", "1.0, 2.0, 3.0"))
+def test_complex_builtin_rejects_invalid_components(arguments):
+    with pytest.raises(CodegenError, match="__builtin_complex requires"):
+        _object("int f(void) { return sizeof(__builtin_complex(" + arguments + ")); }", LINUX)

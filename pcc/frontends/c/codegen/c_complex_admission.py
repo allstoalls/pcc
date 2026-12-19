@@ -37,7 +37,7 @@ def _contains_complex(root, aliases):
     return False
 
 
-def admit_complex_unit(ast, complex_types, target):
+def admit_complex_unit(ast, complex_types, target, constructor=None):
     """Return the functions with a complex signature, or None without a use.
 
     Raises CodegenError for a spelling, qualifier or target without a
@@ -59,8 +59,8 @@ def admit_complex_unit(ast, complex_types, target):
     functions = set()
     prototypes = set()
     referenced = set()
-    used = False
-    present = False
+    used = constructor is not None
+    present = used
     for ext in ast.ext:
         prototype = isinstance(ext, c_ast.Decl) and isinstance(ext.type, c_ast.FuncDecl)
         pending = [ext]
@@ -84,5 +84,5 @@ def admit_complex_unit(ast, complex_types, target):
     if not present:
         return None
     if target not in TARGETS:
-        _reject(complex_types[0], "for target " + (target or "unknown"))
+        _reject(complex_types[0] if complex_types else constructor, "for target " + (target or "unknown"))
     return frozenset(functions) if used or prototypes & referenced else None

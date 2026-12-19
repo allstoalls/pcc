@@ -2,13 +2,16 @@
 #include "_fake_typedefs.h"
 
 /* C11 7.3. Only functions with a provider on the target are declared:
- * Linux has pcc's owned double-complex providers, and macOS links libSystem.
- * The imaginary unit and CMPLX need imaginary constants or a builtin that
- * pcc does not implement, so they are left undefined. */
+ * Linux has pcc's owned double-complex providers, and macOS links libSystem. */
 #ifndef __cplusplus
 #ifndef complex
 #define complex _Complex
 #endif
+#define _Complex_I (__builtin_complex(0.0f, 1.0f))
+#define I _Complex_I
+#define CMPLXF(x, y) __builtin_complex((float)(x), (float)(y))
+#define CMPLX(x, y) __builtin_complex((double)(x), (double)(y))
+#define CMPLXL(x, y) __builtin_complex((long double)(x), (long double)(y))
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 double creal(double complex value);
 double cimag(double complex value);

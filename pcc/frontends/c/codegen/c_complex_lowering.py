@@ -26,6 +26,28 @@ class ComplexInitializerError(CodegenError):
 
 
 class CComplexLoweringMixin:
+    def _complex_constructor_element(self, node):
+        args = node.args.exprs if node.args else ()
+        if len(args) != 2:
+            raise CodegenError("__builtin_complex requires two real floating arguments")
+        real = self._infer_sizeof_operand_ir_type(args[0])
+        imag = self._infer_sizeof_operand_ir_type(args[1])
+        if not isinstance(real, (ir.FloatType, ir.DoubleType)) or real != imag:
+            raise CodegenError("__builtin_complex requires matching float or double arguments")
+        return real
+
+    def _complex_constructor_type(self, node):
+        return complex_ir_type(self._complex_constructor_element(node))
+
+    def _codegen_complex_constructor(self, node):
+        # Construct both components directly. Multiplying the imaginary
+        # operand by I would also multiply infinities by a real zero.
+        result_type = self._complex_constructor_type(node)
+        real, _ = self.codegen(node.args.exprs[0])
+        imag, _ = self.codegen(node.args.exprs[1])
+        self._set_expr_ir_type(node, result_type)
+        return self._complex_value(result_type, real, imag), None
+
     def _complex_component_address(self, pair, index):
         zero = ir.Constant(int64_t, 0)
         return self.builder.gep(pair, [zero, ir.Constant(int32_t, index)], inbounds=True, name="complex.part")
@@ -182,6 +204,12 @@ class CComplexLoweringMixin:
 
     def _const_complex_parts(self, node, element):
         """Fold a static complex initializer to Python component values."""
+        if (isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID)
+                and node.name.name == "__builtin_complex"):
+            source = self._complex_constructor_element(node)
+            parts = (self._round_complex_part(float(self._eval_const_numeric(arg)), source)
+                     for arg in node.args.exprs)
+            return tuple(self._round_complex_part(part, element) for part in parts)
         if not is_complex_ir_type(self._infer_sizeof_operand_ir_type(node)):
             return self._round_complex_part(float(self._eval_const_numeric(node)), element), 0.0
         if isinstance(node, c_ast.Cast):
@@ -189,8 +217,35 @@ class CComplexLoweringMixin:
             parts = self._const_complex_parts(node.expr, source)
             return tuple(self._round_complex_part(part, element) for part in parts)
         if isinstance(node, c_ast.UnaryOp) and node.op in ("+", "-"):
-            real, imag = self._const_complex_parts(node.expr, element)
-            return (real, imag) if node.op == "+" else (-real, -imag)
+            source = complex_element_type(self._infer_sizeof_operand_ir_type(node.expr))
+            real, imag = self._const_complex_parts(node.expr, source)
+            parts = (real, imag) if node.op == "+" else (-real, -imag)
+            return tuple(self._round_complex_part(part, element) for part in parts)
+        if isinstance(node, c_ast.BinaryOp) and node.op in ("+", "-", "*"):
+            # Keep each operation at its expression precision, including
+            # intermediate float products later assigned to a double pair.
+            left = self._infer_sizeof_operand_ir_type(node.left)
+            right = self._infer_sizeof_operand_ir_type(node.right)
+            source = complex_element_type(self._complex_common_type(left, right))
+            x, y = self._const_complex_parts(node.left, source)
+            a, b = self._const_complex_parts(node.right, source)
+            left_complex = is_complex_ir_type(left)
+            right_complex = is_complex_ir_type(right)
+            if node.op == "*":
+                if left_complex and right_complex:
+                    raise ComplexInitializerError(GAP + " for a product of two complex operands")
+                parts = (x * a, y * a if left_complex else x * b)
+            else:
+                if node.op == "-":
+                    a, b = -a, -b
+                # A real operand contributes no imaginary zero that could
+                # change the sign of a stored -0.0.
+                imag = y if left_complex else b
+                if left_complex and right_complex:
+                    imag = y + b
+                parts = (x + a, imag)
+            return tuple(self._round_complex_part(self._round_complex_part(part, source), element)
+                         for part in parts)
         raise ComplexInitializerError(GAP + " for this static complex initializer")
 
     @staticmethod
