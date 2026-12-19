@@ -5636,6 +5636,14 @@ def _class_fields_from_def(
                         field_ty = _init_field_rhs_type(
                             ctx, init_scope, target_value
                         )
+                        # A later method can replace an object provided by an
+                        # inherited initializer. Its assignment discovers a
+                        # slot, but says nothing about earlier receivers.
+                        if (body_stmt.name != "__init__"
+                                and isinstance(field_ty, ClassType)
+                                and not isinstance(field_ty, ValueClassType)
+                                and not field_ty.valueclass):
+                            field_ty = TYPE_DYN
                     if field_ty is None:
                         # An unrecognized RHS (such as an if-expression or
                         # adopted attribute) adds a missing field, but cannot

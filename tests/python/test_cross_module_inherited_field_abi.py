@@ -2,10 +2,80 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 
 import pytest
 
 from tests.ir_function_body import function_body
+
+
+_LATER_RECEIVER = """
+class Node:
+    def __init__(self, pos, **values):
+        self.pos = pos
+        self.__dict__.update(values)
+
+class Argument(Node):
+    def analyse(self, env):
+        return self.base.analyse(env, allow=True)
+
+    def inject(self, env):
+        if env is not None:
+            self.base = Analysed(7, type=env)
+
+class Analysed(Node):
+    def analyse(self, env, allow=False):
+        return self.type
+
+class Simple(Node):
+    def analyse(self, env, allow=False):
+        return self.name if allow else "unavailable"
+
+def run():
+    arg = Argument(3, base=Simple(2, name="simple"))
+    print(arg.analyse(5))
+    arg.inject("analysed")
+    print(arg.analyse(7))
+    arg.base = Simple(9, name="rebound")
+    print(arg.analyse(8))
+
+run()
+"""
+
+
+def test_later_constructor_call_does_not_fix_an_inherited_receiver(tmp_path):
+    """Python data model 3.3.2. Instance lookup must use the current receiver."""
+    from pcc.frontends.python.pipeline import compile_python
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+
+    owner = tmp_path / "nodes.py"
+    owner.write_text(_LATER_RECEIVER)
+    _, exports, _ = build_closed_world_context([str(owner)], ["nodes"])
+    arg = exports["nodes"]["Argument"]
+    assert arg["field_names"] == ("pos", "base")
+    assert "base" not in dict(arg["field_types"])
+    output = tmp_path / "nodes.ll"
+    compile_python(str(owner), str(output), backend="self", ir_scaffold_mode="on", emit_llvm_only=True)
+    body = function_body(output.read_text(), "user_nodes_Argument_analyse")
+    assert "@py_obj_load_method" in body
+    assert "@user_nodes_Analysed_analyse(" not in body
+
+
+@pytest.mark.integration
+def test_later_constructor_call_dispatch_matches_cpython(tmp_path, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python
+    from scripts.verify_nolibpython import check_native_linkage
+
+    source = tmp_path / "nodes.py"
+    source.write_text(_LATER_RECEIVER)
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=20)
+    assert (reference.returncode, reference.stdout, reference.stderr) == (0, "simple\nanalysed\nrebound\n", "")
+    binary = tmp_path / ("nodes.exe" if sys.platform == "win32" else "nodes")
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    check_native_linkage(binary)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
+    assert (run.returncode, run.stdout, run.stderr) == (0, reference.stdout, "")
 
 
 def test_export_field_order_matches_nested_method_control_flow(tmp_path):

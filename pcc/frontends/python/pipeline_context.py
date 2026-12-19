@@ -214,6 +214,7 @@ def build_closed_world_context(
         class_field_names = {}
         top_level_func_names = set()
         top_level_class_names = set()
+        top_level_valueclass_names = set()
         ast_body = _py_ast_field_value(ast_mod, "body", ())
         raw_pointer_names = raw_pointer_annotation_names(ast_mod)
         str_default_cells = _export_module_defines_str_default_cells(ast_body)
@@ -318,7 +319,10 @@ def build_closed_world_context(
             if _closed_world_is_node(stmt, _FuncDef):
                 top_level_func_names.add(_py_ast_field_value(stmt, "name", ""))
             elif _closed_world_is_node(stmt, _ClassDef):
-                top_level_class_names.add(_py_ast_field_value(stmt, "name", ""))
+                class_name = _py_ast_field_value(stmt, "name", "")
+                top_level_class_names.add(class_name)
+                if _class_is_valueclass(stmt):
+                    top_level_valueclass_names.add(class_name)
         module_def_counts = _closed_world_module_def_counts(ast_body)
         module_value_names = module_value_binding_names(ast_body)
         module_protocol_names = protocol_class_names(ast_mod)
@@ -865,7 +869,10 @@ def build_closed_world_context(
                                 init_class_name = _py_ast_field_value(
                                     init_callee, "ident", ""
                                 )
-                                if init_class_name in top_level_class_names:
+                                # Constructor calls in a later method cannot
+                                # establish the class of the initial value.
+                                if ((body_stmt_name == "__init__" and init_class_name in top_level_class_names)
+                                        or init_class_name in top_level_valueclass_names):
                                     inferred_ann = _ClassType(
                                         init_class_name,
                                         mod_name,
