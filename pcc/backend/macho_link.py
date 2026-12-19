@@ -1264,7 +1264,7 @@ def _merge_input_symbols(
             private_external=bool(sym_type & spec.N_PEXT),
             weak_definition=_symbol_is_weak_definition(sym),
         ))
-        defined[name] = merged_key
+        defined.add(name)
 
 
 def _read_placed_section_relocations(item) -> list:
@@ -1308,7 +1308,7 @@ def link_relocatable_native(
 
     merged: dict[tuple[str, str], _MergedSection] = {}
     order: list[tuple[str, str]] = []
-    defined: dict[str, tuple[str, str]] = {}
+    defined: set[str] = set()
     referenced: set[str] = set()
     weak_references: set[str] = set()
     strong_references: set[str] = set()
@@ -1826,7 +1826,7 @@ def link_relocatable_native(
 
     # An unresolved symbol is valid in an MH_OBJECT: preserve it for the
     # eventual final link rather than guessing a definition.
-    unresolved = sorted(referenced - set(defined))
+    unresolved = sorted(referenced - defined)
     weak_unresolved = tuple(sorted(set(unresolved) & (weak_references - strong_references)))
 
     # Segment order decides every symbol's address; within a segment,

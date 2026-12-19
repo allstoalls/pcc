@@ -1516,8 +1516,8 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         section_count = sum(len(item.sections) for item in descriptors)
         function_count = sum(len(functions) for item in descriptors for functions in item.stack_functions)
         region_count = sum(len(regions) for item in descriptors for regions in item.regions)
-        # During placement only provenance, local renames and duplicate
-        # definitions need symbol-count mappings. Canonical rows are never
+        # Only provenance and local renames need symbol-count mappings.
+        # Duplicate detection only needs membership. Canonical rows are never
         # constructed here; final-index/address lookups start after the
         # provenance and duplicate/reference owners have actually retired.
         symbol_metadata = ledger.sequence(symbol_count) + symbol_count * 256
@@ -1543,14 +1543,10 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                         strong_count += 1
             local_count += input_locals
             max_input_locals = max(max_input_locals, input_locals)
-        # Each mapping has a different insertion owner. Undefined occurrences
-        # enter the reference sets below, never the definition provenance,
-        # placed-definition map, or per-input local collision maps. Bound those
-        # maps by their exact occurrence classes, not the much larger complete
-        # symbol table. Duplicated definitions still count separately; no
-        # unique-name census or allocation of an extra measuring graph.
+        # Undefined occurrences enter only the reference sets. Each
+        # external definition can own a provenance entry and each local
+        # a collision rename. Count repeated definitions separately.
         symbol_metadata += ledger.mapping(external_definitions_count)
-        symbol_metadata += ledger.mapping(external_definitions_count + local_count)
         symbol_metadata += ledger.mapping(local_count)
         # Include the fixed shard dictionaries/locks and both pointer arrays,
         # plus independent empty per-input rename maps. Each shard can own
@@ -1572,7 +1568,11 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             rename_sets = (set_bytes(symbol_count + local_count)
                            + set_bytes(external_count + local_count)
                            + set_bytes(max_input_locals))
-        placement_sets = (set_bytes(symbol_count)
+        # The merged sections already retain the symbol placements. The
+        # shared merger inserts each surviving name once into defined.
+        # Include its full growth peak alongside all three reference sets.
+        placement_sets = (set_bytes(external_definitions_count + local_count)
+                          + set_bytes(symbol_count)
                           + set_bytes(weak_count) + set_bytes(strong_count))
         symbol_metadata += max(rename_sets, placement_sets)
         plan_metadata = 6 * ledger.sequence(section_count) + ledger.integers(6 * section_count)
@@ -1598,7 +1598,7 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             local_renames = link._local_symbol_renames([item.symbols for item in descriptors])
         else:
             local_renames = [{} for _item in descriptors]
-        defined, referenced = {}, set()
+        defined, referenced = set(), set()
         weak_references, strong_references = set(), set()
         stack_symbols = {}
         text_index, text_key = 0, link._TEXT_KEY

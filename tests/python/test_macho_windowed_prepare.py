@@ -313,6 +313,8 @@ def test_symbol_phase_retirement_admits_and_emits_identical_image(tmp_path, monk
         return original_renames(symbol_tables)
 
     def merge(*args):
+        # Both eager and windowed placement use the same membership table.
+        assert type(args[10]) is set
         input_maps.append((args[0], id(args[5]), bool(args[5])))
         return original_merge(*args)
 
@@ -345,7 +347,12 @@ def test_symbol_phase_retirement_admits_and_emits_identical_image(tmp_path, monk
     # This real all-external PCO group should not reserve simultaneously
     # absent local-rename and temporary unresolved/difference sets.
     assert len(placement_peaks) == 1
-    assert placement_peaks[0] < 3_450_000
+    # The previous table kept an unused section key for each definition.
+    # Require the entire map-to-set saving, including set resize overlap.
+    definitions = 4 * 256
+    saved = host._Ledger(budget).mapping(definitions) - budget._set_bytes(definitions)
+    assert saved > 0
+    assert placement_peaks[0] < 3_450_000 - saved
     # The original complete image remains identical with this tighter
     # synthetic allowance; production budget selection is untouched.
     tighter = _budget(3_600_000)
