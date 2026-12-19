@@ -20,6 +20,69 @@ def implementation(module, names, namespace):
     return namespace
 
 
+@pytest.mark.parametrize(("platform", "machine", "epoll", "winsock"), [
+    ("linux", "x86_64", 1, 0), ("linux", "aarch64", 1, 0),
+    ("linux", "arm64", 1, 0), ("linux", "armv7l", 0, 0),
+    ("darwin", "arm64", 0, 0), ("win32", "AMD64", 0, 1),
+    ("wasi", "wasm32", 0, 0),
+])
+def test_waitset_target_names_are_exact(platform, machine, epoll, winsock):
+    def cstr(text):
+        return text.encode() + b"\0"
+
+    ns = implementation("freestanding_io_waitset.py", [
+        "_name_matches", "_is_linux", "_is_linux_x86_64", "_has_linux_epoll",
+        "pcc_io_waitset_wsapoll_available",
+    ], {
+        "i64": int, "cstr": cstr, "load_i8": bytes.__getitem__,
+        "target_sys_platform": lambda: cstr(platform),
+        "target_platform_machine": lambda: cstr(machine),
+    })
+    assert ns["_has_linux_epoll"]() == epoll
+    assert ns["_is_linux_x86_64"]() == (platform == "linux" and machine == "x86_64")
+    assert ns["pcc_io_waitset_wsapoll_available"]() == winsock
+
+
+@pytest.mark.parametrize("timeout", [0, 400, -1])
+@pytest.mark.parametrize("status", [0, 2, -1])
+def test_wsapoll_preserves_full_width_handles_and_reenters_on_error(timeout, status):
+    import struct
+
+    records = bytearray(32)
+    struct.pack_into("<qqqq", records, 0, 12, 1, 21, 5)
+    events = []
+    def poll(buffer, count, wait):
+        assert count == 2 and wait == timeout
+        assert struct.unpack_from("<Qhh4xQhh4x", buffer) == (
+            2**40 + 12, 256, 0, 2**40 + 21, 272, 0)
+        events.append("wait")
+        if status == 2:
+            struct.pack_into("<h", buffer, 10, 256)
+            struct.pack_into("<h", buffer, 26, 16 | 1 | 2 | 4)
+        return status
+
+    ns = implementation("freestanding_windows_socket.py", [
+        "_poll_interest", "_poll_ready", "socket_poll_many",
+    ], {
+        "i64": int, "c_ptr": memoryview,
+        "ptr_add": lambda p, offset: memoryview(p)[offset:],
+        "ptr_is_null": lambda p: p is None,
+        "store_i64": lambda p, i, value: struct.pack_into("<q", p, i, value),
+        "load_i64": lambda p, i: struct.unpack_from("<q", p, i)[0],
+        "load_i32": lambda p, i: struct.unpack_from("<i", p, i)[0],
+        "raw": lambda fd: fd + 2**40, "frame_address": lambda: 9,
+        "blocking_enter": lambda frame: events.append(("enter", frame)) or 7,
+        "blocking_leave": lambda token: events.append(("leave", token)),
+        "WSAPoll": poll, "failure": lambda: -88,
+    })
+    run = ns["socket_poll_many"]
+    assert run(None, 2, timeout) == run(records, 0, timeout) == -22
+    assert run(records, 2, timeout) == (-88 if status < 0 else status)
+    assert events == ([("enter", 9), "wait", ("leave", 7)] if timeout else ["wait"])
+    if status >= 0:
+        assert struct.unpack_from("<8xq8xq", records) == ((1, 60) if status else (0, 0))
+
+
 def run_carrier(steps, *, live=1, register_at=(), during_poll=False, tick_at=(), failed_at=()):
     epoch = "pcc_vthread_io_registration_epoch_py"
     pending = "pcc_vthread_io_count_py"

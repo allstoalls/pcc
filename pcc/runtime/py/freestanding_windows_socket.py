@@ -4,12 +4,14 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_int, c_int64, c_ptr, extern
 from pcc.unsafe import (
     null, ptr_is_null, ptr_to_int, int_to_ptr, ptr_add, stack_alloc,
-    load_i8, load_i32, store_i8, store_i32, store_i64, define_global_i32,
+    frame_address, load_i8, load_i32, load_i64, store_i8, store_i32, store_i64, define_global_i32,
     global_addr, atomic_load_i32, atomic_store_i32, atomic_cas_i32,
 )
 
 __pcc_freestanding__ = True
 
+blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 WSAStartup = extern("WSAStartup", (c_int, c_ptr), c_int)
 WSAGetLastError = extern("WSAGetLastError", (), c_int)
 socket = extern("socket", (c_int, c_int, c_int), c_int64)
@@ -245,17 +247,26 @@ def nonblocking(fd: i64, enabled: i64) -> i64:
 @c_abi_export("pcc_win_socket_poll")
 def socket_poll(fd: i64, events: i64, timeout: i64) -> i64:
     record = stack_alloc(16)
-    store_i64(record, 0, raw(fd))
+    store_i64(record, 0, fd)
+    store_i64(record, 8, events)
+    result = socket_poll_many(record, 1, timeout)
+    if result < 0:
+        return result
+    return load_i64(record, 8)
+
+
+@c_abi_export("pcc_windows_socket_poll_interest")
+def _poll_interest(events: i64) -> i64:
     requested: i64 = 0
     if events & 1:
         requested = requested | 256
     if events & 4:
         requested = requested | 16
-    store_i32(record, 8, requested)
-    status: i64 = WSAPoll(record, 1, timeout)
-    if status == -1:
-        return failure()
-    revents: i64 = load_i8(record, 10) | (load_i8(record, 11) * 256)
+    return requested
+
+
+@c_abi_export("pcc_windows_socket_poll_ready")
+def _poll_ready(revents: i64) -> i64:
     result: i64 = 0
     if revents & 256:
         result = result | 1
@@ -268,3 +279,34 @@ def socket_poll(fd: i64, events: i64, timeout: i64) -> i64:
     if revents & 4:
         result = result | 32
     return result
+
+
+@c_abi_export("pcc_win_socket_poll_many")
+def socket_poll_many(records: c_ptr, count: i64, timeout: i64) -> i64:
+    """Convert owned descriptor pairs to 16-byte Win64 WSAPOLLFDs in place."""
+    if count < 1 or count > 2147483647 or ptr_is_null(records) != 0:
+        return -22
+    index: i64 = 0
+    while index < count:
+        record = ptr_add(records, index * 16)
+        # The caller maps results by array position, never by raw HANDLE.
+        store_i64(record, 0, raw(load_i64(record, 0)))
+        store_i64(record, 8, _poll_interest(load_i64(record, 8)))
+        index = index + 1
+    entered: i64 = 0
+    if timeout != 0:
+        entered = blocking_enter(frame_address())
+    status: i64 = WSAPoll(records, count, timeout)
+    if status == -1:
+        status = failure()
+    if timeout != 0:
+        blocking_leave(entered)
+    if status < 0:
+        return status
+    index = 0
+    while index < count:
+        record = ptr_add(records, index * 16)
+        revents: i64 = (load_i32(record, 8) >> 16) & 65535
+        store_i64(record, 8, _poll_ready(revents))
+        index = index + 1
+    return status

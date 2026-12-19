@@ -35,6 +35,49 @@ def _compile_and_compare(tmp_path, runtime_archive, name, program):
     assert result.stdout == expected.stdout
 
 
+def test_native_listener_arms_the_platform_waitset(tmp_path, pcc_runtime_archive):
+    # A successful ping alone would also pass on the millisecond fallback.
+    source = tmp_path / "asyncio_ready.py"
+    source.write_text('''
+import asyncio
+
+async def main():
+    loop = asyncio.get_running_loop()
+    ended = loop.create_future()
+
+    async def handle(reader, writer):
+        assert await reader.readexactly(4) == b"ping"
+        await asyncio.sleep(0.4)
+        assert len(loop._armed) >= 1
+        writer.write(b"pong")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+        ended.set_result(True)
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"ping")
+    await writer.drain()
+    data = await asyncio.wait_for(reader.readexactly(4), 3.0)
+    assert data == b"pong"
+    await ended
+    writer.close()
+    await writer.wait_closed()
+    server.close()
+    print("PASS", asyncio.io_waitset_backend(), data)
+
+asyncio.run(main())
+''', encoding="utf-8")
+    binary = tmp_path / ("asyncio_ready.exe" if os.name == "nt" else "asyncio_ready")
+    compile_python(str(source), str(binary), backend="self",
+                   runtime_archive=str(pcc_runtime_archive))
+    expected = {"darwin": "kqueue", "linux": "epoll", "win32": "wsapoll"}[sys.platform]
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
+    assert (run.returncode, run.stdout, run.stderr) == (0, f"PASS {expected} b'pong'\n", "")
+
+
 def test_writer_backpressure_lets_a_slow_reader_in_the_same_loop_run(
         tmp_path, pcc_runtime_archive):
     _compile_and_compare(tmp_path, pcc_runtime_archive, "asyncio_backpressure", '''

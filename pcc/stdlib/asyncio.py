@@ -1510,7 +1510,7 @@ class _Loop:
         self._timer_sequence = 0
         self._exception_handler = None
         self._task_factory = None
-        # fd -> _Handle of add_reader / add_writer. With a live kqueue/epoll
+        # fd -> _Handle of add_reader / add_writer. With a live kqueue/epoll/WSAPoll
         # waitset the loop blocks on readiness; otherwise it polls them.
         self._readers = {}
         self._writers = {}
@@ -1557,7 +1557,7 @@ class _Loop:
         while self._timers and self._timers[0][2].cancelled():
             _heappop(self._timers)
         if not self._wait_io(now):
-            # No live kqueue/epoll waitset (or nothing to wait on): sleep to
+            # No live kqueue/epoll/WSAPoll waitset (or nothing to wait on): sleep to
             # the next timer, scanning fds, servers and relays every 1ms.
             if not self._ready:
                 delay = 0.001
@@ -1844,9 +1844,8 @@ def new_event_loop():
 def io_waitset_backend():
     """Name of the IO-waitset readiness backend this platform provides.
 
-    Returns "kqueue" on Darwin/BSD (the scalable kevent(2) notifier in
-    py_io_waitset.c) and "poll" elsewhere (the level-triggered poll fallback).
-    Lets the event loop pick the notifier over the O(n) poll rescan.
+    The native backends are kqueue on Darwin, epoll on Linux x86_64
+    and arm64, and WSAPoll on Win64. Other targets report "poll".
     """
     return _io_waitset_backend()
 

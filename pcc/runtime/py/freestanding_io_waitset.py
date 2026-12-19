@@ -37,6 +37,7 @@ from pcc.unsafe import (
     target_sys_platform,
     unsigned_div_i64,
     unsigned_rem_i64,
+    windows_socket_poll_many,
     write,
 )
 define_global_i64("pcc_io_outcome_ok", 0)
@@ -53,13 +54,11 @@ pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int6
 pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 
 
-@c_abi_export("pcc_io_waitset_platform_is_darwin")
-def _is_darwin() -> i64:
-    platform = target_sys_platform()
-    expected = cstr("darwin")
+@c_abi_export("pcc_io_waitset_name_matches")
+def _name_matches(value, expected) -> i64:
     index: i64 = 0
     while True:
-        left: i64 = load_i8(platform, index) & 255
+        left: i64 = load_i8(value, index) & 255
         right: i64 = load_i8(expected, index) & 255
         if left != right:
             return 0
@@ -67,42 +66,40 @@ def _is_darwin() -> i64:
             return 1
         index = index + 1
     return 0
+
+
+@c_abi_export("pcc_io_waitset_platform_is_darwin")
+def _is_darwin() -> i64:
+    return _name_matches(target_sys_platform(), cstr("darwin"))
 
 
 @c_abi_export("pcc_io_waitset_platform_is_linux")
 def _is_linux() -> i64:
-    platform = target_sys_platform()
-    expected = cstr("linux")
-    index: i64 = 0
-    while True:
-        left: i64 = load_i8(platform, index) & 255
-        right: i64 = load_i8(expected, index) & 255
-        if left != right:
-            return 0
-        if left == 0:
-            return 1
-        index = index + 1
-    return 0
+    return _name_matches(target_sys_platform(), cstr("linux"))
+
+
+@c_abi_typed_export("pcc_io_waitset_wsapoll_available", "i32", ())
+def pcc_io_waitset_wsapoll_available() -> i64:
+    return _name_matches(target_sys_platform(), cstr("win32"))
 
 
 @c_abi_export("pcc_io_waitset_target_is_linux_x86_64")
 def _is_linux_x86_64() -> i64:
     if _is_linux() == 0:
         return 0
+    return _name_matches(target_platform_machine(), cstr("x86_64"))
+
+
+@c_abi_export("pcc_io_waitset_target_has_epoll")
+def _has_linux_epoll() -> i64:
+    if _is_linux() == 0:
+        return 0
     machine = target_platform_machine()
-    if load_i8(machine, 0) == 97:
-        return 1  # compiler target registry admits arm64/aarch64 here
-    expected = cstr("x86_64")
-    index: i64 = 0
-    while True:
-        left: i64 = load_i8(machine, index) & 255
-        right: i64 = load_i8(expected, index) & 255
-        if left != right:
-            return 0
-        if left == 0:
-            return 1
-        index = index + 1
-    return 0
+    if _name_matches(machine, cstr("x86_64")) != 0:
+        return 1
+    if _name_matches(machine, cstr("aarch64")) != 0:
+        return 1
+    return _name_matches(machine, cstr("arm64"))
 
 
 @c_abi_export("pcc_io_waitset_find_slot")
@@ -277,7 +274,7 @@ def pcc_io_waitset_init(ws, backend: i64) -> i64:
         return -1
     descriptor: i64 = -1
     if backend == 2:
-        if _is_linux_x86_64() == 0:
+        if _has_linux_epoll() == 0:
             return -1
         descriptor = epoll_create1(524288)
         if descriptor < 0:
@@ -574,6 +571,44 @@ def _wait_poll(ws, now: i64, out) -> i64:
     return 0
 
 
+@c_abi_export("pcc_io_waitset_wait_windows_sockets")
+def pcc_io_waitset_wait_windows_sockets(ws, now: i64, deadline: i64, out) -> i64:
+    """A single-owner asyncio wait. The loop cannot mutate slots during WSAPoll.
+
+    Use the ready array as scratch until all events are recorded on their
+    slots. The ordinary poll collector then emits one-shot PCC descriptors.
+    """
+    count: i64 = load_i64(ws, 32)
+    if count == 0:
+        return _wait_poll(ws, now, out)
+    if _reserve_output(ws, count) != 0:
+        return -1
+    records = load_ptr(ws, 40)
+    slots = load_ptr(ws, 8)
+    index: i64 = 0
+    live: i64 = 0
+    while index < load_i64(ws, 16):
+        slot = ptr_add(slots, index * 40)
+        if load_i8(slot, 33) == 1:
+            store_i64(records, live * 16, load_i64(slot, 0))
+            store_i64(records, live * 16 + 8, load_i64(slot, 8))
+            live = live + 1
+        index = index + 1
+    remaining: i64 = _remaining_ms(now, _effective_deadline(ws, deadline, now))
+    if windows_socket_poll_many(records, live, remaining) < 0:
+        return -1
+    index = 0
+    live = 0
+    while index < load_i64(ws, 16):
+        slot = ptr_add(slots, index * 40)
+        if load_i8(slot, 33) == 1:
+            bits: i64 = load_i64(records, live * 16 + 8)
+            store_i64(slot, 24, load_i64(slot, 24) | bits)
+            live = live + 1
+        index = index + 1
+    return _wait_poll(ws, _monotonic_ms(), out)
+
+
 @c_abi_export("pcc_io_waitset_wait_discard")
 def pcc_io_waitset_wait_discard(batch) -> None:
     if ptr_is_null(batch) != 0:
@@ -850,7 +885,7 @@ def pcc_io_waitset_wait_until(
     backend: i64 = load_i32(ws, 0)
     if backend == 0:
         return _wait_poll(ws, now, out)
-    if backend == 2 and _is_linux_x86_64() == 0:
+    if backend == 2 and _has_linux_epoll() == 0:
         return -1
     if backend == 1 and _is_darwin() == 0:
         return -1
@@ -882,7 +917,7 @@ def pcc_io_waitset_real_kqueue_skip(out) -> i64:
             8,
             cstr(
                 "real kqueue/kevent requires Darwin/BSD; this platform has no "
-                "kqueue backend. Linux x86_64 uses the epoll backend; other "
+                "kqueue backend. Linux x86_64 and arm64 use epoll; other "
                 "targets use the explicitly labeled poll fallback."
             ),
         )
@@ -892,12 +927,12 @@ def pcc_io_waitset_real_kqueue_skip(out) -> i64:
 @c_abi_typed_export("pcc_io_waitset_epoll_available", "i32", ())
 def pcc_io_waitset_epoll_available() -> i64:
     """Whether compiler-owned live epoll is available for this target."""
-    return _is_linux_x86_64()
+    return _has_linux_epoll()
 
 
 @c_abi_typed_export("pcc_io_waitset_real_epoll_skip", "i32", ("ptr",))
 def pcc_io_waitset_real_epoll_skip(out) -> i64:
-    if _is_linux_x86_64() != 0:
+    if _has_linux_epoll() != 0:
         return 0
     if ptr_is_null(out) == 0:
         store_ptr(out, 0, cstr("io_waitset.real_epoll"))
@@ -907,7 +942,7 @@ def pcc_io_waitset_real_epoll_skip(out) -> i64:
                 8,
                 cstr(
                     "compiler-owned epoll syscalls currently require the "
-                    "Linux x86_64 self-backend target"
+                    "Linux x86_64 or arm64 self-backend target"
                 ),
             )
         else:
@@ -934,7 +969,7 @@ def pcc_io_waitset_backend_label(backend: i64):
 def pcc_io_waitset_default_backend() -> i64:
     if _is_darwin() != 0:
         return 1
-    if _is_linux_x86_64() != 0:
+    if _has_linux_epoll() != 0:
         return 2
     return 0
 

@@ -144,6 +144,7 @@ PLATFORM_MACHINE_ABIS = {
     'pcc_win_fd_register': ('(c_ptr,)', 'c_int64'),
     'pcc_win_initial_environ': ('()', 'c_ptr'),
     'pcc_win_socket_nonblocking': ('(c_int64,c_int64)', 'c_int64'),
+    'pcc_win_socket_poll_many': ('(c_ptr,c_int64,c_int64)', 'c_int64'),
     'pcc_win_socket_poll': ('(c_int64,c_int64,c_int64)', 'c_int64'),
     'pcc_win_socket_register': ('(c_int64,)', 'c_int64'),
     'pcc_win_utf16': ('(c_ptr,)', 'c_ptr'),

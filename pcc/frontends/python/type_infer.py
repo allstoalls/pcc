@@ -852,6 +852,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "atomic_clear": TYPE_NONE,
     "windows_full_path": TYPE_DYN,
     "windows_real_path": TYPE_DYN,
+    "windows_socket_poll_many": TYPE_INT,
     "windows_tempdir_create": TYPE_INT,
     "windows_tempdir_remove_owned": TYPE_INT,
     "windows_tempdir_close_owned": TYPE_INT,

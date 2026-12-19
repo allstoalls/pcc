@@ -115,6 +115,10 @@ pcc_io_waitset_kqueue_available = extern(
 pcc_io_waitset_epoll_available = extern(
     "pcc_io_waitset_epoll_available", (), c_int32
 )
+pcc_io_waitset_wsapoll_available = extern("pcc_io_waitset_wsapoll_available", (), c_int32)
+pcc_io_waitset_wait_windows_sockets = extern(
+    "pcc_io_waitset_wait_windows_sockets", (c_ptr, c_int64, c_int64, c_ptr), c_int64
+)
 pcc_io_waitset_init = extern("pcc_io_waitset_init", (c_ptr, c_int64), c_int64)
 pcc_io_waitset_add = extern(
     "pcc_io_waitset_add", (c_ptr, c_int64, c_int64, c_int64, c_int64), c_int64
@@ -131,7 +135,7 @@ pcc_platform_socket_set_nonblocking = extern(
 define_global_i64("pcc_asyncio_relay_step_last_progress", 0)
 # The asyncio event loop's readiness notifier: one PccIoWaitSet (88 bytes,
 # laid out as in py_io_waitset.h), its state (0 not yet initialized, 1 live
-# kqueue/epoll, -1 unavailable so the loop keeps its poll scan) and the
+# kqueue/epoll/WSAPoll, -1 unavailable so the loop keeps its poll scan) and the
 # PccIoWaitResult of the last wait (ready, ready_len, timed_out, timeout_len).
 define_global_i64_array(
     "pcc_asyncio_waitset_py", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -784,7 +788,11 @@ def _asyncio_waitset():
         backend = 2
     elif pcc_io_waitset_kqueue_available() != 0:
         backend = 1
-    if backend == 0 or pcc_io_waitset_init(waitset, backend) != 0:
+    elif pcc_io_waitset_wsapoll_available() == 0:
+        store_i64(state, 0, -1)
+        return null()
+    # Windows reuses the poll slot collector after one blocking WSAPoll.
+    if pcc_io_waitset_init(waitset, backend) != 0:
         store_i64(state, 0, -1)
         return null()
     store_i64(state, 0, 1)
@@ -795,7 +803,7 @@ def _asyncio_waitset():
 def py_asyncio_io_arm(fd_object, interest: int) -> int:
     """Register or update ``fd`` with POLLIN/POLLOUT ``interest``.
 
-    Returns 1 when armed in the live kqueue/epoll waitset and 0 when this
+    Returns 1 when armed in the live kqueue/epoll/WSAPoll waitset and 0 when this
     platform has none, so the loop keeps scanning with poll.  A delivered fd is
     unregistered (one-shot); the loop arms it again while it still waits.
     """
@@ -837,7 +845,11 @@ def py_asyncio_io_wait(timeout_ms: int) -> int:
     if timeout_ms >= 0:
         deadline = now + timeout_ms
     result = global_addr("pcc_asyncio_wait_result_py")
-    if pcc_io_waitset_wait_until(waitset, now, deadline, result) != 0:
+    if pcc_io_waitset_wsapoll_available() != 0:
+        status: int = pcc_io_waitset_wait_windows_sockets(waitset, now, deadline, result)
+    else:
+        status = pcc_io_waitset_wait_until(waitset, now, deadline, result)
+    if status != 0:
         _raise_oserror(cstr("asyncio readiness wait failed"))
         return -1
     return load_i64(result, 8)
@@ -1077,4 +1089,6 @@ def py_asyncio_io_waitset_backend():
         return py_str_new(cstr("epoll"), 5)
     if pcc_io_waitset_kqueue_available() != 0:
         return py_str_new(cstr("kqueue"), 6)
+    if pcc_io_waitset_wsapoll_available() != 0:
+        return py_str_new(cstr("wsapoll"), 7)
     return py_str_new(cstr("poll"), 4)

@@ -860,6 +860,11 @@ def windows_real_path(path: Any, output: Any, capacity: int) -> Any:
     _trap("windows_real_path")
 
 
+def windows_socket_poll_many(records: Any, count: int, timeout_ms: int) -> int:
+    """Replace (fd, events) int64 pairs with (SOCKET, revents) in one wait."""
+    _trap("windows_socket_poll_many")
+
+
 def windows_tempdir_create(path: Any, owner: Any) -> int:
     """Atomically create a private directory and write its HANDLE to owner.
 
@@ -1495,6 +1500,7 @@ __all__ = [
     "atomic_test_and_set",
     "atomic_clear",
     "windows_full_path", "windows_real_path",
+    "windows_socket_poll_many",
     "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
     "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
     "syscall6",

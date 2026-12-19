@@ -226,6 +226,7 @@ UNSAFE_INTRINSICS = frozenset(
         "atomic_test_and_set",
         "atomic_clear",
         "windows_full_path", "windows_real_path",
+        "windows_socket_poll_many",
         "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
         "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
         "syscall6",
@@ -1770,6 +1771,17 @@ class UnsafeIntrinsicMixin:
             function = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), signature.as_pointer())
             self.builder.call(function, [self._unsafe_i32_arg(expr.args[1])])
             return self._unsafe_void_result()
+        if intrinsic == "windows_socket_poll_many":
+            self._unsafe_expect_arity(intrinsic, expr, 3)
+            if self._target_sys_platform_text() != "win32":
+                return ir.Constant(_I64, -38)
+            function = self._declare_external_function(
+                "pcc_win_socket_poll_many", _I64, [_CSTR, _I64, _I64])
+            return self.builder.call(function, [
+                self._unsafe_ptr_arg(expr.args[0]),
+                self._unsafe_i64_arg(expr.args[1]),
+                self._unsafe_i64_arg(expr.args[2]),
+            ])
         if intrinsic in ("windows_full_path", "windows_real_path"):
             self._unsafe_expect_arity(intrinsic, expr, 3)
             if self._target_sys_platform_text() != "win32":
