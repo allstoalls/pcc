@@ -18,6 +18,7 @@ from pcc.frontends.python.py_ast import (
     Call,
     ClassType,
     ComplexType,
+    DictExpr,
     DictType,
     DynType,
     Expr,
@@ -194,6 +195,61 @@ def _method_first_arg_name(class_lowering, class_name: str, method_name: str) ->
         return str(args[0].name)
     except AttributeError:
         return ""
+
+
+def _literal_super_arguments(codegen, expr, method, skip_self):
+    """Flatten only literal packs with a complete, ordered parent binding.
+
+    In particular, preserve every extra keyword in **kwargs. Expanding from
+    formal names would both drop extras and read missing dictionary keys.
+    """
+    if expr.kwargs or method is None:
+        return None
+    args = expr.args
+    keys = []
+    pairs = []
+    unpack = codegen._split_starstar_kwargs_unpack(args)
+    if unpack is not None:
+        args, mapping = unpack
+        if not isinstance(mapping, DictExpr):
+            return None
+        for key, value in mapping.pairs:
+            if not isinstance(key, StrLit) or key.value in keys:
+                return None
+            keys.append(key.value)
+            pairs.append((key.value, value))
+    positional = []
+    for arg in args:
+        if codegen._is_starred_unpack_expr(arg):
+            pack = arg.args[0]
+            if not isinstance(pack, TupleExpr) or codegen._has_unpacked_operands(pack.elems, ()):
+                return None
+            positional.extend(pack.elems)
+        else:
+            positional.append(arg)
+    if codegen._has_unpacked_operands(tuple(positional), ()):
+        return None
+    fixed = 0
+    named = []
+    rest = extra = False
+    for index, formal in enumerate(method.args):
+        if skip_self and index == 0 or not formal.name:
+            continue
+        if formal.kind == "*args":
+            rest = True
+        elif formal.kind == "**kwargs":
+            extra = True
+        elif formal.kind == "kw_only":
+            named.append(formal.name)
+        else:
+            if formal.name in keys:
+                return None
+            fixed += 1
+    if len(positional) < fixed or len(positional) > fixed and not rest:
+        return None
+    if keys[:len(named)] != named or len(keys) > len(named) and not extra:
+        return None
+    return tuple(positional), tuple(pairs)
 
 
 class MethodCallExpressionLoweringMixin:
@@ -1650,7 +1706,13 @@ class MethodCallExpressionLoweringMixin:
                     )
                 receiver_param = self._super_receiver_param(from_class)
                 receiver_name = receiver_param.name if receiver_param is not None else ""
-                if self._has_unpacked_operands(expr.args, expr.kwargs) or self._super_receiver_needs_runtime_check(
+                operands = (expr.args, expr.kwargs)
+                if self._has_unpacked_operands(expr.args, expr.kwargs):
+                    operands = _literal_super_arguments(
+                        self, expr, self.class_lowering._find_method_def(parent_info.name, attr.name),
+                        parent_info.method_kinds.get(attr.name, "instance") != "static",
+                    )
+                if operands is None or self._super_receiver_needs_runtime_check(
                     super_args, current_method_kind, receiver_name,
                 ) or (
                     parent_info.method_kinds.get(attr.name, "instance") == "static"
@@ -1659,7 +1721,7 @@ class MethodCallExpressionLoweringMixin:
                     # CPython's supercheck decides from the receiver's value
                     # whether it is an instance or a class; a closure
                     # staticmethod's captures live in its published object.
-                    # Unpacked arguments also need the published signature.
+                    # Dynamic packs also need the published signature.
                     # A missing **key can select a default, so reading every
                     # remaining parameter from the mapping is incorrect.
                     return self._emit_dynamic_super_call(
@@ -1728,8 +1790,8 @@ class MethodCallExpressionLoweringMixin:
                         method_fn,
                         parent_info,
                         attr.name,
-                        expr.args,
-                        kwargs=expr.kwargs,
+                        operands[0],
+                        kwargs=operands[1],
                         result_slot=self._slot_call_result_sink(expr),
                     )
                 if kind == "classmethod":
@@ -1740,8 +1802,8 @@ class MethodCallExpressionLoweringMixin:
                         super_start_cls,
                         parent_info,
                         attr.name,
-                        expr.args,
-                        kwargs=expr.kwargs,
+                        operands[0],
+                        kwargs=operands[1],
                         result_slot=self._slot_call_result_sink(expr),
                     )
                 method_fn = parent_info.methods[attr.name]
@@ -1751,8 +1813,8 @@ class MethodCallExpressionLoweringMixin:
                     recv_val,
                     parent_info,
                     attr.name,
-                    expr.args,
-                    kwargs=expr.kwargs,
+                    operands[0],
+                    kwargs=operands[1],
                     result_slot=self._slot_call_result_sink(expr),
                 )
             if from_class is not None and attr.name not in ("__init__", "__new__"):

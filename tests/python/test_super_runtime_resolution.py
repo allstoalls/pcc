@@ -192,6 +192,15 @@ def test_super_unpacked_arguments_use_the_parent_signature(
             def invoke(self, args, keywords) -> int:
                 return super().total(*args, **options(keywords)) + 1
 
+        class Collector:
+            def collect(self, value, *rest, suffix=3, **extra):
+                return value, rest, suffix, extra
+
+        class Child(Collector):
+            def probe(self, value):
+                return super().collect(*(value, 5, 6), **{"suffix": 4, "marker": 7})
+
+        print(Child().probe(8))
         t = Template(name="section", proto="header", file="lib.c")
         print(t.values)
         print(Template(cleanup="done", requires=[]).values)
