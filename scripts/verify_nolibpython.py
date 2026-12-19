@@ -12,6 +12,7 @@ Usage: scripts/verify_nolibpython.py [--keep]
 from __future__ import annotations
 
 import argparse
+import mmap
 import os
 from pathlib import Path
 import shutil
@@ -40,60 +41,82 @@ int main(void) {
 """
 
 
+def _string_at(data: bytes, base: int, size: int, index: int) -> str:
+    """ELF string offsets and Mach-O n_strx are relative to their own table."""
+    if not 0 <= index < size or base + size > len(data):
+        raise ValueError("invalid string table reference")
+    start = base + index
+    end = data.find(b"\0", start, base + size)
+    if end < 0:
+        raise ValueError("unterminated string table entry")
+    return data[start:end].decode("utf-8", "replace")
+
+
 def _elf_needed_and_undefined(data: bytes) -> tuple[list[str], list[str]]:
     if len(data) < 0x40 or data[:4] != b"\x7fELF":
         return [], []
     elf_class, endian_flag = data[4], data[5]
+    if elf_class not in (1, 2) or endian_flag not in (1, 2):
+        raise ValueError("invalid ELF class or byte order")
     endian = "<" if endian_flag == 1 else ">"
     if elf_class == 2:
+        phoff = struct.unpack_from(endian + "Q", data, 0x20)[0]
+        phentsize, phnum = struct.unpack_from(endian + "HH", data, 0x36)
         shoff = struct.unpack_from(endian + "Q", data, 0x28)[0]
         shentsize = struct.unpack_from(endian + "H", data, 0x3A)[0]
         shnum = struct.unpack_from(endian + "H", data, 0x3C)[0]
-        word, sym_size = endian + "Q", 24
+        section = struct.Struct(endian + "IIQQQQIIQQ")
+        dynamic = struct.Struct(endian + "QQ")
+        sym_size, shndx_offset = 24, 6
     else:
+        phoff = struct.unpack_from(endian + "I", data, 0x1C)[0]
+        phentsize, phnum = struct.unpack_from(endian + "HH", data, 0x2A)
         shoff = struct.unpack_from(endian + "I", data, 0x20)[0]
         shentsize = struct.unpack_from(endian + "H", data, 0x2E)[0]
         shnum = struct.unpack_from(endian + "H", data, 0x30)[0]
-        word, sym_size = endian + "I", 16
+        section = struct.Struct(endian + "IIIIIIIIII")
+        dynamic = struct.Struct(endian + "II")
+        sym_size, shndx_offset = 16, 14
+    if shnum and (shentsize < section.size or shoff + shentsize * shnum > len(data)):
+        raise ValueError("invalid ELF section table")
     sections = []
     for index in range(shnum):
         header = shoff + index * shentsize
-        if header + shentsize > len(data):
-            break
-        sh_type = struct.unpack_from(endian + "I", data, header + 4)[0]
-        offset = struct.unpack_from(word, data, header + 24)[0]
-        size = struct.unpack_from(word, data, header + 32)[0]
-        link = struct.unpack_from(endian + "I", data, header + 40)[0]
-        entsize = struct.unpack_from(word, data, header + 56)[0]
+        _, sh_type, _, _, offset, size, link, _, _, entsize = section.unpack_from(data, header)
         sections.append((sh_type, offset, size, link, entsize))
+    # A loader may use PT_DYNAMIC even on a sectionless ELF. Absence of a
+    # parseable dynamic section cannot prove that such an image is static.
+    if phnum and (phentsize < 4 or phoff + phentsize * phnum > len(data)):
+        raise ValueError("invalid ELF program table")
+    if not any(row[0] == 6 for row in sections) and any(
+        struct.unpack_from(endian + "I", data, phoff + i * phentsize)[0] == 2 for i in range(phnum)
+    ):
+        raise ValueError("ELF dynamic segment without a dynamic section")
     # SHT_DYNAMIC(6) for DT_NEEDED(1), SHT_DYNSYM(11) for undefined symbols.
-    strtabs = {index: (off, size) for index, (_t, off, size, _l, _e) in enumerate(sections)}
     needed: list[str] = []
     undefined: list[str] = []
     for sh_type, offset, size, link, entsize in sections:
+        if sh_type not in (6, 11):
+            continue
+        if link >= len(sections) or sections[link][0] != 3:
+            raise ValueError("missing ELF dynamic string table")
+        str_off, str_size = sections[link][1:3]
+        minimum = dynamic.size if sh_type == 6 else sym_size
+        if entsize < minimum or size % entsize or offset + size > len(data):
+            raise ValueError("invalid ELF dynamic table")
         if sh_type == 6:
-            str_off, str_size = strtabs.get(link, (0, 0))
-            for entry in range(offset, offset + size, 16 if elf_class == 2 else 8):
-                if entry + (16 if elf_class == 2 else 8) > len(data):
-                    break
-                tag = struct.unpack_from(word, data, entry)[0]
-                value = struct.unpack_from(word, data, entry + (8 if elf_class == 2 else 4))[0]
+            for entry in range(offset, offset + size, entsize):
+                tag, value = dynamic.unpack_from(data, entry)
                 if tag == 0:
                     break
-                if tag == 1 and str_off <= value < str_off + str_size:
-                    end = data.find(b"\0", value)
-                    needed.append(data[value:end].decode("utf-8", "replace"))
-        elif sh_type == 11 and entsize:
-            str_off, str_size = strtabs.get(link, (0, 0))
+                if tag == 1:
+                    needed.append(_string_at(data, str_off, str_size, value))
+        else:
             for entry in range(offset, offset + size, entsize):
-                if entry + sym_size > len(data):
-                    break
                 name_at = struct.unpack_from(endian + "I", data, entry)[0]
-                shndx = struct.unpack_from(endian + "H", data, entry + 6)[0]
-                if shndx != 0 or not (str_off <= name_at < str_off + str_size):
-                    continue
-                end = data.find(b"\0", name_at)
-                undefined.append(data[name_at:end].decode("utf-8", "replace"))
+                shndx = struct.unpack_from(endian + "H", data, entry + shndx_offset)[0]
+                if shndx == 0 and name_at:
+                    undefined.append(_string_at(data, str_off, str_size, name_at))
     return needed, undefined
 
 
@@ -103,43 +126,46 @@ def _macho_dylibs_and_undefined(data: bytes) -> tuple[list[str], list[str]]:
         b"\xce\xfa\xed\xfe",
     ):
         return [], []
-    endian = "<" if data[:4] == b"\xcf\xfa\xed\xfe" else "<"
+    endian = "<"
     ncmds = struct.unpack_from(endian + "I", data, 16)[0]
-    header_size = 32 if data[:4] == b"\xcf\xfa\xed\xfe" else 28
+    header_size, symbol_size = (32, 16) if data[:4] == b"\xcf\xfa\xed\xfe" else (28, 12)
     cursor = header_size
     dylibs: list[str] = []
     undefined: list[str] = []
     for _ in range(ncmds):
         if cursor + 8 > len(data):
-            break
+            raise ValueError("truncated Mach-O load command")
         cmd, cmdsize = struct.unpack_from(endian + "II", data, cursor)
         if cmdsize < 8 or cursor + cmdsize > len(data):
-            break
-        if cmd in (0xC, 0x18, 0x1F, 0x23):  # LOAD_DYLIB / WEAK / REEXPORT / LAZY
+            raise ValueError("invalid Mach-O load command size")
+        # Weak, re-export and upward loads carry the LC_REQ_DYLD bit.
+        if (cmd & 0x7fffffff) in (0xC, 0x18, 0x1F, 0x20, 0x23):
+            if cmdsize < 24:
+                raise ValueError("truncated Mach-O dylib command")
             name_off = struct.unpack_from(endian + "I", data, cursor + 8)[0]
-            end = data.find(b"\0", cursor + name_off)
-            if end > 0:
-                dylibs.append(data[cursor + name_off : end].decode("utf-8", "replace"))
+            dylibs.append(_string_at(data, cursor, cmdsize, name_off))
         elif cmd == 0x2:  # LC_SYMTAB
+            if cmdsize < 24:
+                raise ValueError("truncated Mach-O symbol command")
             symoff, nsyms, stroff, strsize = struct.unpack_from(
                 endian + "IIII", data, cursor + 8
             )
+            if symoff + nsyms * symbol_size > len(data):
+                raise ValueError("truncated Mach-O symbol table")
             for index in range(nsyms):
-                entry = symoff + index * 16
-                if entry + 16 > len(data):
-                    break
-                strx = struct.unpack_from(endian + "I", data, entry)[0]
+                entry = symoff + index * symbol_size
                 n_type = data[entry + 4]
-                if n_type & 0x0E or not (stroff <= strx < stroff + strsize):
+                if n_type & 0xE0 or n_type & 0x0E:  # Skip STAB and defined symbols.
                     continue
-                end = data.find(b"\0", strx)
-                undefined.append(data[strx:end].decode("utf-8", "replace"))
+                strx = struct.unpack_from(endian + "I", data, entry)[0]
+                if strx:
+                    undefined.append(_string_at(data, stroff, strsize, strx))
         cursor += cmdsize
     return dylibs, undefined
 
 
 def _pe_imports(data: bytes) -> list[str]:
-    if not data.startswith(b"MZ") or len(data) < 64:
+    if data[:2] != b"MZ" or len(data) < 64:
         return []
     pe = struct.unpack_from("<I", data, 60)[0]
     if pe + 24 > len(data) or data[pe : pe + 4] != b"PE\0\0":
@@ -193,6 +219,34 @@ def undefined_symbols(data: bytes) -> list[str]:
     return _macho_dylibs_and_undefined(data)[1]
 
 
+class PythonLinkageError(ValueError):
+    def __init__(self, message: str, exit_code: int) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+def check_native_linkage(path: Path) -> list[str]:
+    """Read each image once, including compiler images too large to copy."""
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if len(data) < 64:
+            raise ValueError("truncated native image")
+        if data[:4] == b"\x7fELF":
+            libraries, undefined = _elf_needed_and_undefined(data)
+        elif data[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+            libraries, undefined = _macho_dylibs_and_undefined(data)
+        elif data[:2] == b"MZ":
+            libraries, undefined = _pe_imports(data), []
+        else:
+            raise ValueError("unsupported native image")
+    python_libraries = [name for name in libraries if "python" in name.lower()]
+    if python_libraries:
+        raise PythonLinkageError(f"binary links libpython: {python_libraries!r}", 21)
+    python_symbols = [name for name in undefined if name.lstrip("_").startswith("Py")]
+    if python_symbols:
+        raise PythonLinkageError(f"binary imports CPython C-API symbols: {sorted(python_symbols)[:8]!r}", 23)
+    return libraries
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true", help="keep the work dir")
@@ -243,27 +297,11 @@ def main(argv: list[str] | None = None) -> int:
         if ran.stdout.strip() != "123":
             print(f"unexpected smoke output: {ran.stdout!r}", file=sys.stderr)
             return 20
-        data = binary.read_bytes()
-        libraries = linked_libraries(data)
-        python_libraries = [name for name in libraries if "python" in name.lower()]
-        if python_libraries:
-            print(
-                "binary links libpython according to its load commands: "
-                + repr(python_libraries),
-                file=sys.stderr,
-            )
-            return 21
-        python_symbols = [
-            name
-            for name in undefined_symbols(data)
-            if name.lstrip("_").startswith("Py") or name.lstrip("_").startswith("_Py")
-        ]
-        if python_symbols:
-            print(
-                "binary imports CPython C-API symbols: " + repr(sorted(python_symbols)[:8]),
-                file=sys.stderr,
-            )
-            return 23
+        try:
+            libraries = check_native_linkage(binary)
+        except PythonLinkageError as error:
+            print(error, file=sys.stderr)
+            return error.exit_code
         print(
             "no-libpython smoke passed: "
             + str(binary)
