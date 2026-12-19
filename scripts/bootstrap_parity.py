@@ -58,7 +58,12 @@ def _cli(compiler, host, native):
 def _compile_and_run(command, args, output, environment, execution_env):
     result = _run([*command, *args, "-o", str(output)], environment, timeout=90)
     if result[0] or not output.is_file():
-        raise ValueError(f"{output.name} compile failed ({result[0]}): {result[2][-1024:]!r}")
+        # Windows reports the failing instruction before up to 48 frames.
+        # A tail alone retained only the oldest callers on a deep stack.
+        stderr = result[2]
+        fault = stderr.rfind(b"PCC_UNHANDLED_EXCEPTION ")
+        detail = stderr[fault:fault + 4096] if fault >= 0 else stderr[-1024:]
+        raise ValueError(f"{output.name} compile failed ({result[0]}): {detail!r}")
     check_native_linkage(output)
     return _run([str(output)], execution_env)
 

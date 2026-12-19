@@ -75,6 +75,18 @@ def test_native_and_host_emit_and_run_the_same_c_inputs(monkeypatch, tmp_path):
     assert "--separate-tus" in calls[2][1]
 
 
+def test_windows_compiler_failure_keeps_fault_and_innermost_callers(monkeypatch, tmp_path):
+    failure = (b"PCC_UNHANDLED_EXCEPTION code=0xc0000005 rip_rva=0x1234\n"
+               b"PCC_UNHANDLED_FRAME 0 return_rva=0x5678\n")
+    log = b"frontend progress\n" * 256 + failure + b"older frame\n" * 512 + b"tail"
+    monkeypatch.setattr(parity, "_run", lambda *args, **kwargs: (0xc0000005, b"", log))
+    with pytest.raises(ValueError, match="units-native.exe compile failed") as caught:
+        parity._compile_and_run(["pcc1.exe"], [], tmp_path / "units-native.exe", {}, {})
+    detail = str(caught.value)
+    assert "rip_rva=0x1234" in detail and "return_rva=0x5678" in detail
+    assert "frontend progress" not in detail and "tail" not in detail
+
+
 def test_python_host_mismatch_prevents_c_acceptance(monkeypatch, tmp_path):
     monkeypatch.setattr(parity, "_cli", lambda *args: None)
     monkeypatch.setattr(parity, "_compile_and_run", lambda *args: (0, b"different", b""))
