@@ -58,6 +58,34 @@ def test_census_refuses_to_reuse_an_output_directory(recorded_build, tmp_path):
         census.main(["--build-dir", str(recorded_build), "--out", str(tmp_path)])
 
 
+def test_scalar_configuration_preserves_the_requested_blas_abi(recorded_build, tmp_path):
+    database = recorded_build / "compile_commands.json"
+    rows = json.loads(database.read_text())
+    flags = ["-DHAVE_CBLAS", "-DACCELERATE_NEW_LAPACK", "-DBLAS_SYMBOL_SUFFIX=$NEWLAPACK"]
+    rows[0]["command"] += " " + shlex.join(flags)
+    database.write_text(json.dumps(rows))
+    first = census.read_units(recorded_build, tmp_path)[0]
+    assert first["defines"] == ["-DKEPT=1", *flags]
+
+
+def test_framework_args_belong_to_the_selected_link_only(tmp_path):
+    (tmp_path / "meson-info").mkdir()
+    info = tmp_path / "meson-info/intro-targets.json"
+
+    def target(name, args):
+        return {"type": "shared module", "filename": [str(tmp_path / name)],
+                "target_sources": [{"linker": ["c++"], "parameters": args},
+                                   {"compiler": ["cc"], "parameters": ["-framework", "Wrong"]}]}
+
+    expected = ["-framework", "Accelerate"]
+    info.write_text(json.dumps([target("first", ["-bundle", *expected]),
+                                target("second", ["-bundle"]), target("third", ["-framework"])]))
+    assert census.core_framework_args(tmp_path, "first") == expected
+    assert census.core_framework_args(tmp_path, "second") == []
+    with pytest.raises(ValueError, match="missing framework name"):
+        census.core_framework_args(tmp_path, "third")
+
+
 def test_core_inputs_follow_the_link_graph_and_never_use_failed_outputs(tmp_path):
     rows = [{"output": name, "status": status} for name, status in (
         ("first", "object"), ("second", "object"), ("other", "object"),
@@ -111,6 +139,41 @@ def test_core_link_distinguishes_private_archive_symbols_and_host_exports(tmp_pa
     assert linked["needs_host_capi"] == ["_PyExample"]
     assert linked["status"] == "linked"
     assert parse_signature(image.read_bytes()).exec_seg_flags == 0
+
+
+@pytest.mark.pcc_gate(unavailable=None if host_target_triple() == "arm64-apple-darwin"
+                      else "requires Darwin arm64 and Accelerate")
+def test_core_link_separates_framework_from_capi_and_missing_symbols(tmp_path):
+    from pcc import build
+    from pcc.backend.ar_writer import write_archive
+    from tests.test_macho_extension_symbols import _imports
+
+    def compiled(name, source):
+        path = tmp_path / (name + ".c")
+        path.write_text(source)
+        result = build(path, kind="object", out_dir=tmp_path / name, use_compile_cache=False)
+        return Path(result.output_path).read_bytes()
+
+    obj = compiled("matrix", """
+        int PyExample(void);
+        double cblas_ddot$NEWLAPACK(int, const double *, int, const double *, int);
+        int PyInit__multiarray_umath(void) {
+            double x[] = {1, 2};
+            return PyExample() + (int)cblas_ddot$NEWLAPACK(2, x, 1, x, 1);
+        }
+    """)
+    runtime = write_archive([("api.o", compiled("api", "int PyExample(void) { return 42; }"))])
+    args = ([obj], [], host_target_triple(), runtime, {"_PyExample"}, tmp_path)
+    blocked = census.check_core_link(*args)
+    assert blocked["status"] == "blocked"
+    assert blocked["archive_unresolved"] == blocked["unavailable_imports"] == ["_cblas_ddot$NEWLAPACK"]
+    linked = census.check_core_link(*args, link_args=("-framework", "Accelerate"))
+    assert linked["status"] == "linked"
+    assert linked["framework_imports"] == ["_cblas_ddot$NEWLAPACK"]
+    assert linked["needs_host_capi"] == ["_PyExample"]
+    imports = _imports((tmp_path / "_multiarray_umath.dylib").read_bytes())
+    assert imports["_cblas_ddot$NEWLAPACK"][0] == 2
+    assert imports["_PyExample"][0] == -1
 
 
 def test_census_runs_a_native_compiler_without_other_programs(recorded_build, tmp_path):

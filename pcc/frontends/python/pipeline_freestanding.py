@@ -260,6 +260,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         ),
         "dynamic_library_open": ("dlopen",),
         "dynamic_library_open_global": ("dlopen",),
+        "darwin_library_open_first": ("dlopen",),
         "dynamic_library_symbol": ("dlsym",),
         "darwin_libsystem_symbol": ("dlopen", "dlsym", "dlclose"),
         "darwin_errno_location": ("__error",),

@@ -96,6 +96,7 @@ SG_READ_ONLY = 0x10
 CHAINED_IMPORT = 1
 
 LIBSYSTEM = b"/usr/lib/libSystem.B.dylib"
+ACCELERATE = b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"
 DYLINKER = b"/usr/lib/dyld"
 
 # adrp x16, <page> ; ldr x16, [x16, #<off>] ; br x16
@@ -860,7 +861,8 @@ def link_executable(
     return image
 
 
-def _link_shared_template(objects, *, entry, identifier, host_import_symbols=()):
+def _link_shared_template(objects, *, entry, identifier, host_import_symbols=(),
+                          accelerate_symbols=()):
     """Private executable-shaped layout; only the shared publisher may use it.
 
     A public executable cannot import undefined names from another main
@@ -868,7 +870,7 @@ def _link_shared_template(objects, *, entry, identifier, host_import_symbols=())
     """
     plan, _image_started = _prepare_executable_inputs(
         objects, (), entry, (12, 0), identifier, None, False, False,
-        host_import_symbols=host_import_symbols,
+        host_import_symbols=host_import_symbols, accelerate_symbols=accelerate_symbols,
     )
     return _finish_executable_image(plan, identifier, None)
 
@@ -876,7 +878,8 @@ def _link_shared_template(objects, *, entry, identifier, host_import_symbols=())
 def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
                                semantic_manifest, consume_inputs,
                                direct_source_view, link_receipt=None,
-                               export_symbols=(), host_import_symbols=(), coordinator_timing=None):
+                               export_symbols=(), host_import_symbols=(), coordinator_timing=None,
+                               accelerate_symbols=()):
     # Preserve fail-closed option validation before parsing potentially large
     # inputs.  ``link_prepared_executable`` validates again for direct users.
     minos = _validate_minos(minos)
@@ -911,6 +914,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
         link_receipt=link_receipt,
         export_symbols=export_symbols,
         host_import_symbols=host_import_symbols,
+        accelerate_symbols=accelerate_symbols,
     )
     return plan, image_started
 
@@ -994,15 +998,20 @@ def _prepare_executable_image(
     _owned_output=None,
     export_symbols=(),
     host_import_symbols=(),
+    accelerate_symbols=(),
 ):
     """Resolve addresses into immutable output regions, without allocating an image."""
 
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
-    if ((export_symbols or host_import_symbols) and _owned_output is not None
-            or host_import_symbols and compact_budget is not None):
+    accelerate_symbols = _validated_symbol_inventory(accelerate_symbols, "Accelerate imports")
+    if ((export_symbols or host_import_symbols or accelerate_symbols) and _owned_output is not None
+            or (host_import_symbols or accelerate_symbols) and compact_budget is not None):
         raise LinkError("explicit Mach-O symbol inventories do not support compact output")
     host_imports = set(host_import_symbols)
+    framework_imports = set(accelerate_symbols)
+    if framework_imports and host_imports.intersection(framework_imports):
+        raise LinkError("conflicting Mach-O import providers")
 
     import sys as execution_runtime
     if execution_runtime.implementation.name == "cpython":
@@ -1210,7 +1219,14 @@ def _prepare_executable_image(
             "undefined symbol(s) have no relocation naming an import: "
             + ", ".join(repr(name) for name in unreferenced_imports)
         )
-    _validate_import_names(imports, weak_imports, host_imports)
+    _validate_import_names(imports, weak_imports, host_imports | framework_imports)
+    # Keep the two-level namespace consistent between nlist and the
+    # chained import records. Ordinals follow LC_LOAD_DYLIB order.
+    provider_ordinals = {name: spec.EXECUTABLE_ORDINAL for name in host_imports}
+    for name in accelerate_symbols:
+        if name not in imports_set:
+            raise LinkError("Accelerate symbol is not imported: " + name)
+        provider_ordinals[name] = 2
     code_imports = [n for n in imports if n in code_imports_set]
 
     # Thread block: __thread_data then __thread_bss, concatenated with each
@@ -1418,12 +1434,14 @@ def _prepare_executable_image(
         + spec.BUILD_VERSION_COMMAND.size                 # LC_BUILD_VERSION (ntools 0)
         + 24                                              # LC_MAIN
         + _align(24 + len(LIBSYSTEM) + 1, 8)              # LC_LOAD_DYLIB
+        + (_align(24 + len(ACCELERATE) + 1, 8) if accelerate_symbols else 0)
         + 16                                              # LC_CODE_SIGNATURE
         + (16 if export_symbols else 0)                   # LC_DYLD_EXPORTS_TRIE
     )
     ncmds = (
         1 + 1 + 1 + (1 if data_out else 0) + (1 if debug_out else 0) + 1  # segments
         + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1     # the nine others
+        + (1 if accelerate_symbols else 0)
         + (1 if export_symbols else 0)
     )
 
@@ -2169,7 +2187,7 @@ def _prepare_executable_image(
         if len(sym_blob) >= (1 << 23):
             raise LinkError("chained-import symbol string offset exceeds 23 bits")
         import_entries.append(
-            (spec.EXECUTABLE_ORDINAL if name in host_imports else 1)
+            provider_ordinals.get(name, 1)
             | ((1 if name in weak_imports else 0) << 8) | (len(sym_blob) << 9)
         )
         sym_blob += name.encode() + b"\0"
@@ -2265,7 +2283,7 @@ def _prepare_executable_image(
         strx = string_offsets[name]
         nlist_parts.append(spec.NLIST_64_STRUCT.pack(
             strx, spec.N_UNDF | spec.N_EXT, spec.NO_SECT,
-            ((spec.EXECUTABLE_ORDINAL if name in host_imports else 1) << 8)
+            (provider_ordinals.get(name, 1) << 8)
             | (spec.N_WEAK_REF if name in weak_imports else 0), 0,
         ))
     nlists = b"".join(nlist_parts)
@@ -2386,6 +2404,11 @@ def _prepare_executable_image(
     cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, dylib_size, 24,
                         0, 0x10000, 0x10000)
     cmds += LIBSYSTEM.ljust(dylib_size - 24, b"\0")
+    if accelerate_symbols:
+        framework_size = _align(24 + len(ACCELERATE) + 1, 8)
+        cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, framework_size, 24,
+                            0, 0x10000, 0x10000)
+        cmds += ACCELERATE.ljust(framework_size - 24, b"\0")
     if export_symbols:
         cmds += struct.pack("<IIII", spec.LC_DYLD_EXPORTS_TRIE, 16,
                             exports_off, len(exports))
@@ -2395,9 +2418,13 @@ def _prepare_executable_image(
         link_receipt["dynamic_libraries"] = [
             {"ordinal": 1, "install_name": LIBSYSTEM.decode("ascii")},
         ]
+        if accelerate_symbols:
+            link_receipt["dynamic_libraries"].append(
+                {"ordinal": 2, "install_name": ACCELERATE.decode("ascii")})
         link_receipt["imports"] = [
             {"symbol": name,
-             "library_ordinal": spec.BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE if name in host_imports else 1,
+             "library_ordinal": (spec.BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE if name in host_imports
+                                 else provider_ordinals.get(name, 1)),
              "weak": name in weak_imports}
             for name in imports
         ]

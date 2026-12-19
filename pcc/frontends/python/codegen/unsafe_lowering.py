@@ -206,6 +206,7 @@ UNSAFE_INTRINSICS = frozenset(
         "call_i64_ptr_ptr_ptr_ptr_ptr_bool",
         "dynamic_library_open",
         "dynamic_library_open_global",
+        "darwin_library_open_first",
         "dynamic_library_symbol",
         "darwin_libsystem_symbol",
         "dynamic_library_close",
@@ -473,6 +474,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
     (
         'dynamic_library_open',
         'dynamic_library_open_global',
+        'darwin_library_open_first',
         'dynamic_library_symbol',
         'darwin_libsystem_symbol',
         'dynamic_library_close',
@@ -6904,6 +6906,18 @@ class UnsafeIntrinsicMixin:
                 open_fn,
                 [self._unsafe_address_arg(expr.args[0]), ir.Constant(_I32, flags)],
                 name=self._fresh("unsafe.dynamic.library.open"),
+            )
+        if intrinsic == "darwin_library_open_first":
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            if self._target_sys_platform_text() != "darwin":
+                return ir.Constant(_CSTR, None)
+            # RTLD_NOW | RTLD_LOCAL | RTLD_FIRST. Do not accept a symbol
+            # merely because a transitive dependency happens to provide it.
+            open_fn = self._declare_external_function("dlopen", _CSTR, [_CSTR, _I32])
+            return self.builder.call(
+                open_fn,
+                [self._unsafe_address_arg(expr.args[0]), ir.Constant(_I32, 0x106)],
+                name=self._fresh("unsafe.darwin.library.open.first"),
             )
         if intrinsic == "dynamic_library_open_global":
             self._unsafe_expect_arity(intrinsic, expr, 1)

@@ -150,6 +150,15 @@ class SharedRuntimeContractTests(unittest.TestCase):
                 with self.assertRaises(BackendUnavailable):
                     macho_shared.validate_link_args((argument,))
 
+    def test_framework_requires_an_explicit_supported_name(self):
+        self.assertIsNone(macho_shared.validate_link_args(("-lm", "-framework", "Accelerate")))
+        for args in (("-framework",), ("Accelerate",), ("-framework", "Other"),
+                     ("-framework", "Accelerate", "-framework"),
+                     ("-framework", "/path/to/Accelerate")):
+            with self.subTest(args=args):
+                with self.assertRaises(BackendUnavailable):
+                    macho_shared.validate_link_args(args)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

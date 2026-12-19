@@ -90,12 +90,14 @@ def _compile_platform_guarded_loader_probe(tmp_path: Path) -> str:
         "from pcc import i64\n"
         "from pcc.extern import c_abi_export, c_ptr\n"
         "from pcc.unsafe import (\n"
-        "    dynamic_library_close, dynamic_library_open,\n"
+        "    darwin_library_open_first, dynamic_library_close, dynamic_library_open,\n"
         "    dynamic_library_symbol, ptr_is_null,\n"
         ")\n"
         "__pcc_freestanding__ = True\n"
         "@c_abi_export(\"guarded_loader_is_unavailable\")\n"
         "def guarded_loader_is_unavailable(path: c_ptr, name: c_ptr) -> i64:\n"
+        "    if not ptr_is_null(darwin_library_open_first(path)):\n"
+        "        return 0\n"
         "    handle = dynamic_library_open(path, \"darwin\")\n"
         "    if ptr_is_null(handle) == 0:\n"
         "        return 0\n"
@@ -114,6 +116,47 @@ def _compile_platform_guarded_loader_probe(tmp_path: Path) -> str:
         python_library=True,
     )
     return llvm_ir.read_text(encoding="utf-8")
+
+
+@pytest.mark.pcc_gate(unavailable=None if sys.platform == "darwin" and platform.machine() == "arm64"
+                      else "requires a native Darwin arm64 framework")
+def test_darwin_first_handle_only_searches_the_requested_image(tmp_path: Path):
+    """Darwin dlfcn.h RTLD_FIRST limits lookup to the requested image's exports."""
+    import ctypes
+    from pcc.backend.macho_shared import link_shared_library
+    from pcc.backend.owned_object_emit import emit_owned_object
+
+    source = tmp_path / "first.py"
+    source.write_text("""
+from pcc import i64
+from pcc.extern import c_abi_export, c_ptr
+from pcc.unsafe import darwin_library_open_first, dynamic_library_symbol, dynamic_library_close, ptr_is_null
+__pcc_freestanding__ = True
+@c_abi_export("lookup_first")
+def lookup_first(path: c_ptr, name: c_ptr) -> i64:
+    handle = darwin_library_open_first(path)
+    if ptr_is_null(handle):
+        return -1
+    missing = ptr_is_null(dynamic_library_symbol(handle, name))
+    if dynamic_library_close(handle) != 0:
+        return -2
+    if missing:
+        return 0
+    return 1
+""")
+    ir = tmp_path / "first.ll"
+    pipeline.compile_python(str(source), str(ir), emit_llvm_only=True, python_library=True, backend="self")
+    target = "arm64-apple-darwin"
+    obj = emit_owned_object(ir.read_text(), target)
+    path = tmp_path / "first.dylib"
+    path.write_bytes(link_shared_library([obj], target=target, identity=str(path)))
+    lookup = ctypes.CDLL(str(path)).lookup_first
+    lookup.argtypes = (ctypes.c_char_p, ctypes.c_char_p)
+    lookup.restype = ctypes.c_int64
+    framework = b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"
+    assert lookup(framework, b"cblas_dgemm") == 1
+    assert lookup(framework, b"malloc") == 0
+    assert lookup(framework, b"absent_symbol") == 0
 
 
 def test_dynamic_loader_platform_guard_links_without_non_target_imports(

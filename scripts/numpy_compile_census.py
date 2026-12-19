@@ -47,9 +47,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 CPU_HEADER = "npy_cpu_dispatch_config.h"
-# Definitions that select SIMD code, a BLAS or an option of another compiler.
+# Drop SIMD selections and compiler-specific flags. Preserve the configured
+# BLAS interface and symbol suffix so the objects match their link provider.
 DROPPED_DEFINE = re.compile(
-    r"-D(NPY_HAVE_|NPY_MTARGETS_CURRENT|ACCELERATE|HAVE_CBLAS|BLAS_SYMBOL|_LIBCPP|TOOLCHAIN)")
+    r"-D(NPY_HAVE_|NPY_MTARGETS_CURRENT|_LIBCPP|TOOLCHAIN)")
 IMPLICIT = "numpy-compile-census: implicit declaration of "
 UNIT_TIMEOUT = 240
 
@@ -192,10 +193,31 @@ def core_inputs(outputs, rows, directory):
     return objects, missing
 
 
-def check_core_link(objects, missing, target, runtime, capi, out):
+def core_framework_args(build, module_target):
+    """Read the selected module's explicit framework dependencies from Meson."""
+    targets = json.loads((build / "meson-info/intro-targets.json").read_text())
+    module = (build / module_target).resolve()
+    matches = [t for t in targets if t.get("type") == "shared module"
+               and any(Path(name).resolve() == module for name in t.get("filename", []))]
+    if len(matches) != 1:
+        raise ValueError("expected exactly one Meson target for " + module_target)
+    args = []
+    for group in matches[0]["target_sources"]:
+        if "linker" not in group:
+            continue
+        params = group["parameters"]
+        for i, arg in enumerate(params):
+            if arg == "-framework":
+                if i + 1 == len(params):
+                    raise ValueError("missing framework name for " + module_target)
+                args.extend((arg, params[i + 1]))
+    return args
+
+
+def check_core_link(objects, missing, target, runtime, capi, out, link_args=()):
     """Compare archive resolution with what a separate extension can import."""
     from pcc.backend.macho_exec import _libsystem_exports_symbol, prepare_executable_object
-    from pcc.backend.macho_shared import link_shared_library
+    from pcc.backend.macho_shared import framework_imports, link_shared_library
     from pcc.frontends.cpp.shared import darwin_shared_inputs
 
     def required(merged):
@@ -207,22 +229,26 @@ def check_core_link(objects, missing, target, runtime, capi, out):
     # A static resolution check can pull in private runtime definitions.
     # A separate dylib may import only the verified C API from its host.
     linked = prepare_executable_object(inputs, archives=[runtime])
-    unresolved = sorted(required(linked))
+    archive_imports = required(linked)
     del linked
     extension = prepare_executable_object(inputs, _relinked=True)
     imports = required(extension)
-    unavailable = sorted(imports - capi)
+    frameworks = framework_imports(archive_imports | (imports - capi), link_args)
+    unresolved = sorted(archive_imports - frameworks)
+    unavailable = sorted(imports - capi - frameworks)
     has_init = any(s.external and s.section_index and s.name == init for s in extension.symbols)
     result = {
         "owner": "host pcc", "objects": len(objects), "missing": missing,
         "runtime_sha256": hashlib.sha256(runtime).hexdigest(),
         "allocation_support": len(inputs) > len(objects),
+        "framework_args": list(link_args), "framework_imports": sorted(imports & frameworks),
         "archive_unresolved": unresolved, "needs_host_capi": sorted(imports & capi),
         "unavailable_imports": unavailable, "defines_init": has_init, "status": "blocked",
     }
     if not missing and has_init and not unresolved and not unavailable:
         image = link_shared_library([extension], target=target, identity="_multiarray_umath",
-                                    export_symbols=exports, host_import_symbols=sorted(imports))
+                                    export_symbols=exports, host_import_symbols=sorted(imports & capi),
+                                    link_args=link_args)
         (out / "_multiarray_umath.dylib").write_bytes(image)
         result.update(status="linked", image_sha256=hashlib.sha256(image).hexdigest())
     return result
@@ -256,7 +282,7 @@ def main(argv=None):
     source = build.parents[2]
     target = host_target_triple()
     if options.link_runtime:
-        from pcc.backend.macho_shared import validate_target
+        from pcc.backend.macho_shared import validate_link_args, validate_target
         from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
         from scripts.numpy_head_gate import build_plan, validate_plan
 
@@ -265,6 +291,8 @@ def main(argv=None):
         validate_target(target)
         plan = build_plan(source)
         validate_plan(plan)
+        link_args = core_framework_args(build, plan.module_target)
+        validate_link_args(link_args)
         archive = Path(ensure_target_runtime(str(ROOT / "pcc/runtime"), target,
                                              explicit_archive=str(options.link_runtime)))
         runtime = archive.read_bytes()
@@ -289,7 +317,7 @@ def main(argv=None):
     if options.link_runtime:
         objects, missing = core_inputs(plan.link_closure_outputs, rows, out / "objects")
         report["claim"] = "object emission and host pcc core link check, no import or execution"
-        report["link"] = check_core_link(objects, missing, target, runtime, capi, out)
+        report["link"] = check_core_link(objects, missing, target, runtime, capi, out, link_args)
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):
@@ -302,6 +330,7 @@ def main(argv=None):
     if options.link_runtime:
         link = report["link"]
         print(f"core link {link['status']}, {link['objects']}/{len(plan.link_closure_outputs)} objects, "
+              f"{len(link['framework_imports'])} framework imports, "
               f"{len(link['archive_unresolved'])} unresolved with runtime, "
               f"{len(link['unavailable_imports'])} unavailable imports")
         if link["status"] != "linked":

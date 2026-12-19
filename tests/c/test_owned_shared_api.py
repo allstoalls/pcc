@@ -67,6 +67,47 @@ def test_public_shared_artifact_is_signed_loadable_dylib(tmp_path):
 
 
 @_NATIVE
+def test_explicit_accelerate_framework_preserves_libsystem_bindings(tmp_path):
+    """Darwin two-level namespace, LC_LOAD_DYLIB and DYLD_CHAINED_IMPORT."""
+    from pcc import build
+    from pcc.backend.macho_shared import framework_imports
+    from tests.test_macho_extension_symbols import _imports
+
+    args = ["-framework", "Accelerate"]
+    source = _source(tmp_path, """
+        extern void cblas_dgemm(int,int,int,int,int,int,double,const double*,int,
+                                const double*,int,double,double*,int);
+        extern void cblas_daxpy(int,double,const double *,int,double *,int);
+        extern double sqrt(double);
+        double run(double multiplier) {
+            double a[] = {1,2,3,4};
+            double b[] = {2,3,4,5};
+            double c[] = {0,0,0,0};
+            cblas_dgemm(101,111,111,2,2,2,1.,a,2,b,2,0.,c,2);
+            cblas_daxpy(4,multiplier,a,1,c,1);
+            return c[0]+c[1]+c[2]+c[3]+sqrt(multiplier);
+        }
+    """)
+    with pytest.raises(BackendUnavailable, match="unsupported libSystem import"):
+        build(source, kind="sharedlib", out_dir=tmp_path, use_compile_cache=False)
+    assert framework_imports(["_cblas_dgemm", "_malloc", "_absent"], args) == {"_cblas_dgemm"}
+    artifact = build(source, kind="sharedlib", out_dir=tmp_path, link_args=args, use_compile_cache=False)
+    data = Path(artifact.output_path).read_bytes()
+    obj = spec.parse_object(data)
+    libraries = [c.raw[24:].split(b"\0", 1)[0] for c in obj.commands if c.cmd == spec.LC_LOAD_DYLIB]
+    assert libraries == [b"/usr/lib/libSystem.B.dylib",
+                         b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"]
+    ordinals = {"_sqrt": 1, "_cblas_daxpy": 2, "_cblas_dgemm": 2}
+    assert {name: value[0] for name, value in _imports(data).items()} == ordinals
+    assert {s["name"]: s["n_desc"] >> 8 for s in obj.symbols()
+            if s["n_type"] & spec.N_TYPE == spec.N_UNDF} == ordinals
+    loaded = ctypes.CDLL(artifact.output_path)
+    loaded.run.argtypes = (ctypes.c_double,)
+    loaded.run.restype = ctypes.c_double
+    assert loaded.run(4.) == 116.
+
+
+@_NATIVE
 def test_owned_shared_module_merges_translation_units_and_private_symbols(tmp_path):
     from pcc import module
 

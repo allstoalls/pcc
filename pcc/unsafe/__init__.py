@@ -1262,6 +1262,11 @@ def dynamic_library_open_global(path: Any) -> Any:
     _trap("dynamic_library_open_global")
 
 
+def darwin_library_open_first(path: Any) -> Any:
+    """Open a local Darwin handle restricted to the image's own exports."""
+    _trap("darwin_library_open_first")
+
+
 def dynamic_library_symbol(
     handle: Any, name: Any, target_platform: str = ""
 ) -> Any:
@@ -1548,6 +1553,7 @@ __all__ = [
     "call_i64_ptr_ptr_ptr_ptr_ptr_bool",
     "dynamic_library_open",
     "dynamic_library_open_global",
+    "darwin_library_open_first",
     "dynamic_library_symbol",
     "darwin_libsystem_symbol",
     "dynamic_library_close",
