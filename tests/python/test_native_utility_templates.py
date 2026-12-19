@@ -79,3 +79,47 @@ main()
                             env={**os.environ, "PATH": "/nonexistent"})
     assert native.returncode == 0, native.stderr
     assert (native.stdout, native.stderr) == (reference.stdout, reference.stderr)
+
+
+def test_local_from_import_shadows_module_template(tmp_path, pcc_runtime_archive, python_program_compiler):
+    """The two Template classes in Cython.Compiler.Code have different signatures."""
+    package = tmp_path / "inner"
+    package.mkdir()
+    (package / "__init__.py").write_text("from ._inner import *\n")
+    (package / "_inner.py").write_text('''__all__ = ["Template", "describe"]
+
+class Template:
+    def __init__(self, content, name=None):
+        self.text = name + content
+
+def describe(value):
+    return "local " + value
+''')
+    program = tmp_path / "reader.py"
+    program.write_text('''from string import Template
+from helper import describe
+
+def render(text, name, cache={}):
+    try:
+        template = cache[text]
+    except KeyError:
+        from inner import Template
+        template = cache[text] = Template(text, name=name)
+    from inner import describe
+    return describe(template.text)
+
+print(render("one", "first:"))
+print(render("one", "second:"))
+print(describe(Template("$name").substitute(name="visible")))
+''')
+    (tmp_path / "helper.py").write_text('def describe(value):\n    return "module " + value\n')
+    expected = subprocess.run([sys.executable, "-E", "-s", str(program)], cwd=tmp_path,
+                              capture_output=True, check=True, timeout=15)
+    assert expected.stdout == b"local first:one\nlocal first:one\nmodule visible\n"
+    binary = tmp_path / "reader"
+    python_program_compiler(str(program), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    native = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, timeout=15,
+                            env={**os.environ, "PATH": "/nonexistent"})
+    assert native.returncode == 0, native.stderr
+    assert (native.stdout, native.stderr) == (expected.stdout, expected.stderr)

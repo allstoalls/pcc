@@ -2222,7 +2222,7 @@ class NativeModuleAliasMixin:
                 info.get("kind") in ("module_global", "constant")
                 or (
                     info.get("kind") in ("function", "class")
-                    and name_in(conflict_names, local_name)
+                    and (name_in(conflict_names, local_name) or local_name in self._module_globals)
                 )
             ):
                 # A from-import executes a binding in this function's scope.
@@ -2230,6 +2230,8 @@ class NativeModuleAliasMixin:
                 # value, and a constant shortcut would ignore later rebinding.
                 # A static function/class alias is flow-insensitive, so a
                 # name with another provider or binding needs this value too.
+                # An outer module binding is not in the function's own
+                # conflict set. Give a shadowing import a real local owner.
                 self._emit_compiled_module_import_from(
                     src_module,
                     [(attr_name, as_name)],
