@@ -187,6 +187,9 @@ files = [
     "tests/python/test_cross_module_int_abi_slots.py",
     "tests/python/test_cross_module_none_return_abi.py",
     "tests/python/test_frame_rooted_comparisons.py",
+    # In run 50495016057, batch 017 overlapped the two errno object
+    # builds with six pytest workers and reached 1,108,226,048 bytes.
+    "tests/python/test_freestanding_errno.py",
     "tests/python/test_freestanding_gc_frame_registry.py",
     "tests/python/test_indexed_handoff_closed_world.py",
     "tests/python/test_indexed_payload_argument_contract.py",

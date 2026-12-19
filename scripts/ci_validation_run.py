@@ -336,6 +336,13 @@ SHARED_SINGLETON_NODES = {
         "tests/python/test_native_c_parse_driver.py::test_compiled_driver_builds_and_calls_native_action_table",
     ),
     "integration": (
+        # Run 50495016057 batch 003 exhausted its 90s guard with the
+        # generator protocol and split compiler still running. These
+        # ungrouped native builds own separate temporary outputs.
+        "tests/python/test_generator_inline_frame.py::test_inline_factory_preserves_python_lifetimes",
+        "tests/python/test_generator_inline_frame.py::test_inline_storage_ownership_slots_across_collection",
+        "tests/python/test_generator_inline_frame.py::test_inline_generator_protocol_and_cycle_collection",
+        "tests/python/test_indexed_process_split_real.py::test_real_split_and_unsplit_match_complete_objects",
         "tests/python/test_native_object_fastpath.py::test_large_string_table_executes_natively[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_private_link_plan_retires_graph_before_image_allocation_natively[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_fixed_relocation_reads_execute_natively_under_all_collectors[pcc1]",
