@@ -1789,6 +1789,14 @@ class OwnershipLoweringMixin:
         ledger stays balanced on every exit path.
         """
         fn = self.current_function
+        contexts = getattr(self, "_generator_ctx_stack", ())
+        if contexts and contexts[-1].get("resume_function") is fn:
+            ctx = contexts[-1]
+            if "handled_owner" in ctx:
+                for record in (ctx["handled_owner"], ctx["handled_boundary"]):
+                    self.builder.call(
+                        self.runtime["py_handled_context_pop"], [self._as_gc_ptr(record)],
+                    )
         registry: list = []
         if fn is not None and hasattr(self, "_fn_gc_root_slot_registry"):
             if fn.name in self._fn_gc_root_slot_registry:

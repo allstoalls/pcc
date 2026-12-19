@@ -106,6 +106,7 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_thread_exit_unregisters = extern("pcc_thread_exit_unregisters", (), c_int64)
+py_handled_context_retire = extern("py_handled_context_retire", (), c_void)
 
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_pointer_register = extern(
@@ -512,6 +513,7 @@ def py_tls_exc_retire_root() -> None:
     if ptr_is_null(global_load_ptr("py_tls_current_exc_storage")) == 0:
         pcc_platform_abort()
         return
+    py_handled_context_retire()
     handle = global_load_ptr("py_tls_current_exc_root_handle")
     if ptr_is_null(handle) == 0:
         pcc_gc_scheduler_root_unregister_handle(handle)

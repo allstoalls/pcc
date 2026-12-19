@@ -26,7 +26,10 @@ PIN_SYMBOLS = {"pcc_gc_pin", "pcc_gc_unpin"}
 TRANSFER_SYMBOLS = {"pcc_gc_take_pinned_slot"}
 LEASE_SYMBOLS = {"pcc_gc_borrowed_lease_acquire", "pcc_gc_foreign_lease_acquire", "pcc_gc_foreign_lease_release", "pcc_gc_object_is_address_pinned"}
 # Object-list walks of the collector read the listed object's own node.
-HANDLED_SYMBOLS = {"py_handled_context_push", "py_handled_context_pop", "py_handled_context_swap", "py_handled_exception_slot"}
+HANDLED_SYMBOLS = {
+    "py_handled_context_push", "py_handled_context_pop", "py_handled_context_swap",
+    "py_handled_exception_slot", "py_handled_context_head",
+}
 OWNED_DATA_SYMBOLS = {
     "pcc_gc_foreign_lease_active",
     "pcc_gc_mode_lease_shards",
@@ -74,6 +77,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_try_init_ptr_locked",
     "pcc_gc_unpin",
     "py_handled_context_pop",
+    "py_handled_context_head",
     "py_handled_context_push",
     "py_handled_context_swap",
     "py_handled_exception_slot",

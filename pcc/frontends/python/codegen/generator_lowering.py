@@ -2395,12 +2395,15 @@ class GeneratorLoweringMixin:
                     hidden = self._generator_finally_exception_name(s)
                     if hidden not in names:
                         names.append(hidden)
+                        names.append(hidden + ".handled")
                 for item in s.body:
                     work.append(item)
                 for handler_index, h in enumerate(s.handlers):
                     hidden = self._generator_handler_exception_name(s, handler_index)
                     if hidden not in names:
                         names.append(hidden)
+                        if h.exc_type is not None:
+                            names.append(hidden + ".handled")
                     if h.name:
                         if h.name not in names:
                             names.append(h.name)
@@ -2616,6 +2619,9 @@ class GeneratorLoweringMixin:
             owner_class_name,
             delegate_sites,
         )
+        # A C extension can update the generator's handled exception even
+        # outside any lexical handler. Use an unspellable managed frame name.
+        frame_names.append(".handled.base")
         if worker_timing:
             sys.stderr.write(
                 "pcc frontend generator frames function="
@@ -2992,6 +2998,16 @@ class GeneratorLoweringMixin:
         operand_restore_bb = dispatch_bb
         dispatch_bb = fn.append_basic_block(name="gen.select")
         self.builder.position_at_end(dispatch_bb)
+        boundary = self._alloca_in_entry(ir.ArrayType(_CSTR, 2), name=self._fresh("handled.boundary"))
+        owner = self._alloca_in_entry(ir.ArrayType(_CSTR, 2), name=self._fresh("handled.base"))
+        self.builder.call(
+            self.runtime["py_handled_context_push"],
+            [self._as_gc_ptr(boundary), ir.Constant(_CSTR, None)],
+        )
+        self.builder.call(
+            self.runtime["py_handled_context_push"],
+            [self._as_gc_ptr(owner), self._as_gc_ptr(frame_slots[".handled.base"][1])],
+        )
         switch_inst = self.builder.switch(state, start_bb)
         self.builder.position_at_end(start_bb)
         # The body reads the generator and its frame through these rooted
@@ -3004,6 +3020,8 @@ class GeneratorLoweringMixin:
                 "resume_function": fn,
                 "frame_root": frame_root,
                 "frame_slots": frame_slots,
+                "handled_owner": owner,
+                "handled_boundary": boundary,
                 "frame_slot_prefix_count": len(frame_slots),
                 "delegate_site_count": delegate_site_count,
                 "frame_names": frame_names,

@@ -2483,6 +2483,9 @@ void    py_raise_rooted(void *borrowed_slots, void *owned_slot);
 void py_handled_context_push(void *record, void *exception_slot);
 int64_t py_handled_context_pop(void *record);
 void *py_handled_exception_slot(void);
+void *py_handled_context_head(void);
+void py_handled_context_set(void *value);
+void py_handled_context_retire(void);
 void *py_handled_context_swap(void *context);
 
 /* Function-call accessors for the three immortal singletons. These are

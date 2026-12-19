@@ -50,6 +50,13 @@ from pcc.unsafe import (
 
 
 py_handled_exception_slot = extern("py_handled_exception_slot", (), c_ptr)
+py_handled_context_head = extern("py_handled_context_head", (), c_ptr)
+py_handled_context_swap = extern("py_handled_context_swap", (c_ptr,), c_ptr)
+py_mem_alloc = extern("py_mem_alloc", (c_int64,), c_ptr)
+py_mem_free = extern("py_mem_free", (c_ptr,), c_void)
+pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
+pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
+py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 pcc_gc_note_frame_enter_local_checked = extern(
     "pcc_gc_note_frame_enter_local_checked", (c_ptr, c_ptr), c_int64
@@ -179,7 +186,7 @@ def _normalize_raised(slot):
     if ptr_is_null(exc):
         return py_exc_new(
             7,  # PY_EXC_RUNTIMEERROR
-            cstr("no active exception to reraise"),
+            cstr("No active exception to reraise"),
         )
     if _type_of(exc) == PY_TYPE_EXC:              # PY_TYPE_EXC
         exc = pcc_gc_load_ptr(null(), slot)
@@ -271,6 +278,70 @@ def _handled_exception():
     if ptr_is_null(slot):
         return null()
     return pcc_gc_load_ptr(null(), slot)
+
+
+# Only a C setter outside any handler or suspended activation needs a
+# persistent owner. Its first two words have the ordinary context layout.
+# The self link identifies the end of the chain. The storage and its root
+# registration travel with the chain when a carrier lends itself to a task.
+_HANDLED_PREVIOUS = 0
+_HANDLED_SLOT = 8
+_HANDLED_VALUE = 16
+_HANDLED_HANDLE = 24
+_HANDLED_BYTES = 32
+
+
+def _drop_handled_base(record) -> None:
+    # Detach first. A finalizer may install a fresh owner or inspect state.
+    py_handled_context_swap(null())
+    py_cleanup_one_root_preserving_exception(ptr_add(record, _HANDLED_VALUE))
+    pcc_gc_scheduler_root_unregister_handle(load_ptr(record, _HANDLED_HANDLE))
+    py_mem_free(record)
+
+
+@c_abi_export("py_handled_context_retire")
+def py_handled_context_retire() -> None:
+    record = py_handled_context_head()
+    while ptr_is_null(record) == 0:
+        if ptr_eq(load_ptr(record, _HANDLED_PREVIOUS), record) == 0:
+            # Activation links can only be retired by their declaring scope.
+            pcc_platform_abort()
+            return
+        _drop_handled_base(record)
+        record = py_handled_context_head()
+
+
+@c_abi_export("py_handled_context_set")
+def py_handled_context_set(value) -> None:
+    """Retain a borrowed value in the current context, including a clear."""
+    clear: int = ptr_is_null(value)
+    if ptr_eq(value, global_addr("py_none_storage")) != 0:
+        clear = 1
+    record = py_handled_context_head()
+    if ptr_is_null(record) != 0:
+        if clear != 0:
+            return
+        record = py_mem_alloc(_HANDLED_BYTES)
+        if ptr_is_null(record):
+            pcc_platform_abort()
+            return
+        slot = ptr_add(record, _HANDLED_VALUE)
+        store_ptr(record, _HANDLED_PREVIOUS, record)
+        store_ptr(record, _HANDLED_SLOT, slot)
+        store_ptr(slot, 0, null())
+        handle = pcc_gc_scheduler_root_register_handle(slot)
+        if ptr_is_null(handle):
+            py_mem_free(record)
+            pcc_platform_abort()
+            return
+        store_ptr(record, _HANDLED_HANDLE, handle)
+        py_handled_context_swap(record)
+    elif clear != 0:
+        if ptr_eq(load_ptr(record, _HANDLED_PREVIOUS), record) != 0:
+            _drop_handled_base(record)
+            return
+        value = global_addr("py_none_storage")
+    pcc_gc_store_root(load_ptr(record, _HANDLED_SLOT), value)
 
 
 @c_abi_export("py_raise_rooted")

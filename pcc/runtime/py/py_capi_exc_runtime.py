@@ -16,7 +16,8 @@ Owned surface (stable C ABI names):
          PyErr_BadInternalCall, PyErr_Occurred, PyErr_Clear,
          PyErr_GivenExceptionMatches, PyErr_ExceptionMatches, PyErr_Fetch,
          PyErr_Restore, PyErr_GetRaisedException, PyErr_SetRaisedException,
-         PyErr_GetHandledException, PyErr_GetExcInfo,
+         PyErr_GetHandledException, PyErr_SetHandledException,
+         PyErr_GetExcInfo, PyErr_SetExcInfo,
          PyErr_NewException, PyErr_WarnEx, PyErr_WarnFormat,
          PyErr_WriteUnraisable, PyErr_Print, PyErr_CheckSignals,
          PyErr_Format, PyErr_FormatV, PyErr_NormalizeException,
@@ -106,6 +107,7 @@ pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_handled_context_set = extern("py_handled_context_set", (c_ptr,), c_void)
 py_exc_handled_current = extern("py_exc_handled_current", (), c_ptr)
 py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
@@ -608,6 +610,36 @@ def PyErr_GetHandledException() -> c_ptr:
         py_decref(value)
         return null()
     return value
+
+
+@c_abi_typed_export("PyErr_SetHandledException", "void", ("ptr",))
+def PyErr_SetHandledException(value) -> None:
+    # The new exception is borrowed. Protect a distinct pending error while
+    # releasing the previous owner, which may run arbitrary finalizers.
+    pending = stack_alloc(8)
+    store_ptr(pending, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_capi_raised_map"), pending)
+    py_tls_exc_swap_slot(pending)
+    py_handled_context_set(value)
+    py_tls_exc_swap_slot(pending)
+    py_cleanup_one_root_preserving_exception(pending)
+    pcc_gc_frame_leave(pending)
+
+
+@c_abi_typed_export("PyErr_SetExcInfo", "void", ("ptr", "ptr", "ptr"))
+def PyErr_SetExcInfo(cls, value, traceback) -> None:
+    # Since 3.11 both the type and traceback come from value. All three
+    # input references are stolen, even the two that do not supply state.
+    slots = stack_alloc(_ERROR_BYTES)
+    store_ptr(slots, _ERROR_TYPE, cls)
+    store_ptr(slots, _ERROR_VALUE, value)
+    store_ptr(slots, _ERROR_TRACE, traceback)
+    pcc_gc_frame_enter(global_addr("pcc_capi_exception_triple_map"), slots)
+    PyErr_SetHandledException(pcc_gc_load_ptr(null(), ptr_add(slots, _ERROR_VALUE)))
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _ERROR_VALUE))
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _ERROR_TYPE))
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _ERROR_TRACE))
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_typed_export("PyErr_GetExcInfo", "void", ("ptr", "ptr", "ptr"))

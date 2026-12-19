@@ -64,6 +64,7 @@ class Thread:
             "pcc_py_gc_minor_graph_lock": lambda: self.events.append("graph_lock"),
             "pcc_py_gc_minor_graph_unlock": lambda: self.events.append("graph_unlock"),
             "pcc_thread_exit_unregisters": lambda: self.exit_unregisters,
+            "py_handled_context_retire": lambda: None,
             "pcc_platform_abort": lambda: pytest.fail("abort"),
             "atomic_rmw_i64": self.count_pending,
         })

@@ -17,16 +17,47 @@ def _primitives():
         "null": lambda: None,
         "ptr_is_null": lambda value: value is None,
         "ptr_eq": lambda lhs, rhs: lhs is rhs,
+        "global_addr": lambda name: empty,
         "load_ptr": lambda value, offset: value[offset // 8],
         "store_ptr": lambda value, offset, item: value.__setitem__(offset // 8, item),
         "global_load_ptr": lambda _name: getattr(tls, "current", None),
         "global_store_ptr": lambda _name, value: setattr(tls, "current", value),
     }
+    empty = object()
     tree = ast.parse(SOURCE.read_text())
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                  and node.name.startswith("py_handled_")]
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
     return namespace
+
+
+def test_explicit_clear_stops_at_generator_boundary_and_restores_on_pop():
+    runtime = _primitives()
+    push, pop = runtime["py_handled_context_push"], runtime["py_handled_context_pop"]
+    current = runtime["py_handled_exception_slot"]
+    clear = runtime["global_addr"]("py_none_storage")
+    base_slot, outer_slot = [object()], [object()]
+    base = [None, base_slot]
+    base[0] = base
+    runtime["py_handled_context_swap"](base)
+    assert current() is base_slot
+    outer, barrier, owner, nested = [[None, None] for _ in range(4)]
+    push(outer, outer_slot)
+    push(barrier, None)
+    generator_slot = [clear]
+    push(owner, generator_slot)
+    assert current() is outer_slot
+    generator_slot[0] = object()
+    push(nested, [clear])
+    assert runtime["py_handled_context_head"]() is nested and current() is outer_slot
+    pop(nested)
+    assert current() is generator_slot
+    pop(owner)
+    pop(barrier)
+    outer_slot[0] = clear
+    assert current() is None
+    pop(outer)
+    assert current() is base_slot
 
 
 def test_handled_context_nested_root_relocation_and_detachment():

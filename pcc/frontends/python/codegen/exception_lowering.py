@@ -33,6 +33,7 @@ from pcc.frontends.python.py_ast import (
     With,
 )
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts
+from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.generator_lowering import emit_generator_terminal_frame_clear
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
@@ -467,15 +468,40 @@ def _span_has_columns(span) -> bool:
     return not (int(span.line) == int(span.end_line) and int(span.col) == int(span.end_col))
 
 
+def _restore_pending_exception(host, slot):
+    # Resuming an interrupted propagation must not raise the saved object as
+    # a fresh exception chained to a replacement installed by the C API.
+    swap = host.module.globals.get("py_tls_exc_swap_slot")
+    if swap is None:
+        swap = ir.Function(host.module, ir.FunctionType(ir.VoidType(), [_CSTR]), name="py_tls_exc_swap_slot")
+    host.builder.call(swap, [host._as_gc_ptr(slot)])
+
+
 class ExceptionLoweringMixin:
-    def _begin_handled_exception_scope(self, exception_slot):
+    def _begin_handled_exception_scope(self, exception_slot, preserve=False):
+        visible = exception_slot
+        if preserve:
+            # Exception selection and finally must retain the original
+            # independently of the replaceable sys.exception() value.
+            original = self.builder.load(exception_slot, name=self._fresh("handled.original"))
+            if self._generator_ctx_stack:
+                frames = self._generator_ctx_stack[-1]["frame_slots"]
+                for name, frame in frames.items():
+                    if frame[1] is exception_slot:
+                        visible = frames[name + ".handled"][1]
+                        break
+                if visible is exception_slot:
+                    raise L1CodegenError("missing handled exception frame slot")
+                self.builder.call(self.runtime["pcc_gc_store_root"], [self._as_gc_ptr(visible), original])
+            else:
+                visible = self._exception_selection_owner_slot(original, "handled.visible")
         node = self._alloca_in_entry(
             ir.ArrayType(_CSTR, 2), name=self._fresh("handled.context"),
         )
-        entry = (self.current_function, node, exception_slot)
+        entry = (self.current_function, node, visible, exception_slot)
         self.builder.call(
             self.runtime["py_handled_context_push"],
-            [self._as_gc_ptr(node), self._as_gc_ptr(exception_slot)],
+            [self._as_gc_ptr(node), self._as_gc_ptr(visible)],
         )
         self._handled_exception_scopes = list(self._handled_exception_scopes) + [entry]
         return entry
@@ -495,6 +521,8 @@ class ExceptionLoweringMixin:
             if binding_slot is not None:
                 self._clear_exception_selection_owner_slot(binding_slot)
             self._clear_exception_selection_owner_slot(entry[2])
+            if entry[2] is not entry[3]:
+                self._clear_exception_selection_owner_slot(entry[3])
             return
         clear = self.current_function.append_basic_block(name=self._fresh("handled.context.clear"))
         done = self.current_function.append_basic_block(name=self._fresh("handled.context.done"))
@@ -507,6 +535,8 @@ class ExceptionLoweringMixin:
         if binding_slot is not None:
             self._clear_exception_selection_owner_slot(binding_slot)
         self._clear_exception_selection_owner_slot(entry[2])
+        if entry[2] is not entry[3]:
+            self._clear_exception_selection_owner_slot(entry[3])
         self.builder.branch(done)
         self.builder.position_at_end(done)
 
@@ -619,7 +649,7 @@ class ExceptionLoweringMixin:
             self.runtime["pcc_gc_store_root"],
             [root_ptr, current_exc],
         )
-        scope = self._begin_handled_exception_scope(exception_slot)
+        scope = self._begin_handled_exception_scope(exception_slot, True)
         self.builder.call(self.runtime["py_clear_exception"], [])
 
         cleanup_error_bb = self.current_function.append_basic_block(
@@ -645,19 +675,7 @@ class ExceptionLoweringMixin:
             self._restore_try_err_block(saved_err_block)
 
         if not self._builder_block_is_terminated():
-            # Re-derive the slot pointer here: in a may_park state machine
-            # the finally body may have resumed into blocks the try-entry
-            # cast does not dominate.
-            restore_root_ptr = self._as_gc_ptr(
-                exception_slot,
-                name=self._fresh("finally.exception.root"),
-            )
-            saved_exc = self.builder.call(
-                self.runtime["pcc_gc_load_ptr"],
-                [ir.Constant(_CSTR, None), restore_root_ptr],
-                name=self._fresh("finally.exception.restore"),
-            )
-            self.builder.call(self.runtime["py_raise"], [saved_exc])
+            _restore_pending_exception(self, exception_slot)
             self._emit_handled_exception_scope_exit(scope)
             self.builder.branch(outer_err_block)
 
@@ -810,28 +828,13 @@ class ExceptionLoweringMixin:
         epilogue). No unwinder, no Itanium ABI.
         """
         if stmt.exc is None:
-            # Bare ``raise`` inside a handler: py_raise with the
-            # currently-pending exception.
+            # With no pending exception py_raise obtains the dynamically
+            # handled value, including a C extension's replacement or clear.
             cur = self.builder.call(
                 self.runtime["py_current_exception"],
                 [],
                 name=self._fresh("reraise.exc"),
             )
-            active = self._active_handler_exception_for_current_function()
-            if active is not None:
-                null = ir.Constant(_CSTR, None)
-                has_cur = self.builder.icmp_signed(
-                    "!=",
-                    cur,
-                    null,
-                    name=self._fresh("reraise.has_cur"),
-                )
-                cur = self.builder.select(
-                    has_cur,
-                    cur,
-                    active,
-                    name=self._fresh("reraise.active"),
-                )
             self.builder.call(self.runtime["py_raise"], [cur])
         else:
             exc_val = self._build_exception_value(stmt.exc)
@@ -1678,7 +1681,7 @@ class ExceptionLoweringMixin:
                 self.runtime["pcc_gc_store_root"],
                 [self._as_gc_ptr(root), original],
             )
-        scope = self._begin_handled_exception_scope(root)
+        scope = self._begin_handled_exception_scope(root, True)
         self.builder.call(self.runtime["py_clear_exception"], [])
         error_bb = self.current_function.append_basic_block(
             name=self._fresh("except.class.error"),
@@ -1721,12 +1724,7 @@ class ExceptionLoweringMixin:
             self._restore_try_err_block(saved_error)
             self._active_handler_excs = saved_active
             self._handled_exception_scopes = self._handled_exception_scopes[:-1]
-        original = self.builder.call(
-            self.runtime["pcc_gc_load_ptr"],
-            [ir.Constant(_CSTR, None), self._as_gc_ptr(root)],
-            name=self._fresh("except.match.restore"),
-        )
-        self.builder.call(self.runtime["py_raise"], [original])
+        _restore_pending_exception(self, root)
         self._emit_handled_exception_scope_exit(scope)
         continuation = self.builder._block
 

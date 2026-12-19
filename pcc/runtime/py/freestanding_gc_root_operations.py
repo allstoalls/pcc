@@ -1024,9 +1024,9 @@ def pcc_gc_take_pinned_slot(slot, prior_pin: i64):
     return value
 
 
-# These links refer only to live native activation records. Managed exception
-# values stay in the caller's ordinary collector-visible root/frame slots.
-# Freestanding entrypoints never park or acquire managed owners.
+# Handler records name live activation roots. A null slot separates generator
+# contexts. An explicitly installed thread owner has a self link and a
+# registered root maintained by py_substrate. These accessors never park.
 define_thread_local_ptr_null("pcc_tls_handled_exception_context")
 
 
@@ -1052,13 +1052,30 @@ def py_handled_context_pop(record: c_ptr) -> i64:
 @c_abi_export("py_handled_exception_slot")
 def py_handled_exception_slot() -> c_ptr:
     current = global_load_ptr("pcc_tls_handled_exception_context")
+    cleared: i64 = 0
     while ptr_is_null(current) == 0:
         slot = load_ptr(current, 8)
-        if ptr_is_null(slot) == 0:
-            if ptr_is_null(load_ptr(slot, 0)) == 0:
+        if ptr_is_null(slot) != 0:
+            # An empty generator state inherits the resumer's exception.
+            cleared = 0
+        elif cleared == 0:
+            value = load_ptr(slot, 0)
+            if ptr_eq(value, global_addr("py_none_storage")) != 0:
+                # An explicit clear masks earlier handlers in the same
+                # context, even across a suspension within this handler.
+                cleared = 1
+            elif ptr_is_null(value) == 0:
                 return slot
-        current = load_ptr(current, 0)
+        previous = load_ptr(current, 0)
+        if ptr_eq(previous, current) != 0:
+            return null()
+        current = previous
     return null()
+
+
+@c_abi_export("py_handled_context_head")
+def py_handled_context_head() -> c_ptr:
+    return global_load_ptr("pcc_tls_handled_exception_context")
 
 
 @c_abi_export("py_handled_context_swap")

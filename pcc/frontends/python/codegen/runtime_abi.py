@@ -1260,6 +1260,9 @@ def _runtime_signatures_part_29():
     "py_handled_context_push": (_VOID, [_PTR, _PTR], False),
     "py_handled_context_pop": (_I64, [_PTR], False),
     "py_handled_exception_slot": (_PTR, [], False),
+    "py_handled_context_head": (_PTR, [], False),
+    "py_handled_context_set": (_VOID, [_PTR], False),
+    "py_handled_context_retire": (_VOID, [], False),
     "py_handled_context_swap": (_PTR, [_PTR], False),
     }
 
@@ -1321,6 +1324,8 @@ def _runtime_signatures_part_31():
     # trail. The exc argument is the retained handler exception (or
     # NULL when no exception is being handled).
     "py_exc_traceback_format_exc": (_PYOBJ, [_PYOBJ], False),
+    "py_exc_traceback_format_current": (_PYOBJ, [], False),
+    "py_exc_traceback_print_current": (_VOID, [], False),
     "py_exc_traceback_print_exc": (_VOID, [_PYOBJ], False),
     "py_exc_get_message": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_cause": (_PYOBJ, [_PYOBJ], False),

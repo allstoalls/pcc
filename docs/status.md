@@ -125,6 +125,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    its digit buffer. The [reversal check](../tests/python/test_bytearray_reverse.py)
    compares the saved method, descriptor and an exported view with CPython.
    Compare generated C against the configured upstream Cython jobs separately.
+   Cython also restores caught exceptions independently of the pending C error.
+   The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
+   replacement, clearing, generator suspension and propagation through finally with
+   [CPython's exception API](https://docs.python.org/3.15/c-api/exceptions.html#c.PyErr_SetHandledException).
    Require `pcc1` to build and link the extension, [import NumPy](https://github.com/allstoalls/pcc/issues/155)
    and pass NumPy's own tests without another compiler, linker or Python.
    Keep [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182).

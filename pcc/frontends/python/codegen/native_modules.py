@@ -1122,31 +1122,16 @@ class NativeModuleAliasMixin:
     ) -> Optional[ir.Value]:
         """traceback.format_exc() / traceback.print_exc().
 
-        The exception being handled is tracked at codegen time in
-        ``_active_handler_excs`` (its top is the innermost handler's
-        retained exception; ``_rewrite_traceback_handler_bindings``
-        guarantees handlers are retained in modules importing
-        traceback). Outside a handler fall back to the TLS pending
-        exception; the runtime helper formats NULL as
-        "NoneType: None\\n" like CPython."""
+        Resolve the dynamic handled state at the call, including a caller's
+        handler or a C extension's replacement of the current value."""
         if args or kwargs:
             return None
-        exc_val = self._active_handler_exception_for_current_function()
-        if exc_val is None:
-            exc_val = self.builder.call(
-                self.runtime["py_current_exception"],
-                [],
-                name=self._fresh("traceback.cur_exc"),
-            )
         if kind == "traceback.print_exc":
-            self.builder.call(
-                self.runtime["py_exc_traceback_print_exc"],
-                [exc_val],
-            )
+            self.builder.call(self.runtime["py_exc_traceback_print_current"], [])
             return self._emit_none_literal()
         result = self.builder.call(
-            self.runtime["py_exc_traceback_format_exc"],
-            [exc_val],
+            self.runtime["py_exc_traceback_format_current"],
+            [],
             name=self._fresh("traceback.format_exc"),
         )
         # This runtime formatter returns a new string, including the no-error
