@@ -11,11 +11,16 @@ Repository pytest/conftest defaults, including six xdist workers, are kept.
 
 from __future__ import annotations
 
-import fcntl
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.file_lock import try_exclusive_file_lock
 
 DEADLINE_SECONDS = 60
 KILL_AFTER_SECONDS = 5
@@ -25,11 +30,11 @@ LOCK_HELD_STATUS = 1
 # Runs inside the selected interpreter. It only ever lowers an inherited
 # address-space limit, never raises it.
 BOUNDED_PYTEST = """
-import resource
 import runpy
 import sys
 if sys.platform != "linux":
     raise SystemExit("bounded host validation requires Linux resource limits")
+import resource
 soft, hard = resource.getrlimit(resource.RLIMIT_AS)
 limits = [512 * 1024 * 1024]
 limits.extend(value for value in (soft, hard) if value != resource.RLIM_INFINITY)
@@ -83,10 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         print(settings, file=sys.stderr)
         return 2
     python, lock = settings
-    with open(lock, "a", encoding="utf-8") as stream:
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with try_exclusive_file_lock(lock) as acquired:
+        if not acquired:
             print("the shared research lock is held", file=sys.stderr)
             return LOCK_HELD_STATUS
         process = subprocess.Popen(command(python, argv), env=environment(dict(os.environ)))

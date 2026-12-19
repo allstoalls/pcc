@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import fcntl
 import signal
 import subprocess
 import sys
 
 import pytest
 
+from scripts.file_lock import exclusive_file_lock
 from scripts.research import run_bounded_host_pytest as launcher
 
 
@@ -16,7 +16,7 @@ from scripts.research import run_bounded_host_pytest as launcher
     ({}, ["tests/x.py"], "PCC_RESEARCH_PYTHON"),
     ({"PCC_RESEARCH_PYTHON": "/py"}, ["tests/x.py"], "PCC_RESEARCH_LOCK"),
     ({"PCC_RESEARCH_PYTHON": "py", "PCC_RESEARCH_LOCK": "/lock"}, ["tests/x.py"], "absolute"),
-    ({"PCC_RESEARCH_PYTHON": "/py", "PCC_RESEARCH_LOCK": "/lock"}, [], "explicit host-only test paths"),
+    ({"PCC_RESEARCH_PYTHON": sys.executable, "PCC_RESEARCH_LOCK": __file__}, [], "explicit host-only test paths"),
 ], ids=["no-python", "no-lock", "relative", "no-tests"])
 def test_refuses_incomplete_settings(monkeypatch, capsys, env, argv, message):
     for name in ("PCC_RESEARCH_PYTHON", "PCC_RESEARCH_LOCK"):
@@ -85,6 +85,16 @@ def test_returns_pytest_status_or_the_timeout_status(settings, monkeypatch, wait
 
 def test_a_held_lock_exits_without_running(settings, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", pytest.fail)
-    with open(settings, "a", encoding="utf-8") as holder:
-        fcntl.flock(holder.fileno(), fcntl.LOCK_EX)
+    with exclusive_file_lock(settings):
         assert launcher.main(["tests/x.py"]) == 1
+
+
+def test_launch_error_propagates_and_releases_the_lock(settings, monkeypatch):
+    def missing_command(*args, **kwargs):
+        raise FileNotFoundError("uv missing")
+
+    monkeypatch.setattr(subprocess, "Popen", missing_command)
+    with pytest.raises(FileNotFoundError, match="uv missing"):
+        launcher.main(["tests/x.py"])
+    with exclusive_file_lock(settings, blocking=False):
+        pass

@@ -106,9 +106,11 @@ def try_exclusive_file_lock(
 ) -> Iterator[bool]:
     """Yield True when the lock was taken, False when another owner holds it."""
 
-    try:
-        with exclusive_file_lock(path, blocking=False) as stream:
-            yield True
-            del stream
-    except OSError:
-        yield False
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive_file_lock(path, blocking=False))
+        except OSError:
+            yield False
+            return
+        # An I/O error in the protected operation must reach its caller.
+        yield True
