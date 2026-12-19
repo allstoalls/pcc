@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,7 +29,8 @@ RUNTIME = "build/worker-prior-gate/runtime/libpy_runtime_pcc_py.a"
 STAGE_RECEIPT = "build/worker-prior-gate/stage1.json"
 AUXILIARY = ("canary.py", "canary1", "stage1.log", "stage1.resources.jsonl",
              "canary1-compile.log", "canary1-compile.resources.jsonl",
-             "canary1-run.log", "canary1-run.resources.jsonl")
+             "canary1-run.log", "canary1-run.resources.jsonl",
+             "parity1.log", "parity1.resources.jsonl")
 
 
 def _sha(data):
@@ -107,6 +109,9 @@ def admitted(tmp_path, monkeypatch):
     (compiler.parent / "canary1").write_bytes(_native_header())
     (compiler.parent / "canary1").chmod(0o755)
     (compiler.parent / "canary1-run.log").write_bytes(b"synthetic canary output\n")
+    parity_output = b"synthetic parity output\n"
+    (compiler.parent / "parity1.log").write_bytes(parity_output)
+    shared["stages"][0]["parity"] = {"output_sha256": _sha(parity_output)}
     shared["stages"][0]["canary"] = {
         key: _sha((compiler.parent / name).read_bytes())
         for name, key in (("canary.py", "source_sha256"), ("canary1", "executable_sha256"),
@@ -246,7 +251,7 @@ def test_export_rejects_changed_payload_hash_and_removes_partial_tar(admitted, m
     _assert_unpublished(admitted)
 
 
-@pytest.mark.parametrize("name", ("canary.py", "canary1", "canary1-run.log"))
+@pytest.mark.parametrize("name", ("canary.py", "canary1", "canary1-run.log", "parity1.log"))
 def test_export_rejects_canary_bytes_that_differ_from_producer_hashes(admitted, name):
     path = admitted[2].parent / name
     path.write_bytes(path.read_bytes() + b"changed")
@@ -417,7 +422,11 @@ def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, mon
     def modeled_execution(command, **kwargs):
         calls.append(command)
         log = Path(kwargs["log_path"])
-        if "-o" in command:
+        if "scripts.bootstrap_parity" in command:
+            assert kwargs["native"] is False
+            assert log.name == "parity1.log"
+            content = "modeled parity output\n"
+        elif "-o" in command:
             output = Path(command[command.index("-o") + 1])
             output.write_bytes(_executable())
             output.chmod(0o755)
@@ -435,10 +444,15 @@ def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, mon
         return record
 
     monkeypatch.setattr(producer, "run", modeled_execution)
+    monkeypatch.setattr(producer, "time", SimpleNamespace(monotonic=lambda: float(len(calls))))
     shared_directory = root / SHARED
     shared = producer.run_chain("0", shared_directory, stage_limit=1,
                                 runtime_archive=runtime, lock_held=True)
-    assert len(calls) == 3
+    assert len(calls) == 4
+    assert calls[-1][1:] == [
+        "-m", "scripts.bootstrap_parity", shared["compiler_path"], str(shared_directory), "1",
+    ]
+    assert shared["stages"][0]["parity"]["command"] == calls[-1]
     _save(root / STAGE_RECEIPT, {
         "phase": "stage1", "status": "PASS", "source": shared["source"],
         "compiler": {"path": shared["compiler_path"], "sha256": shared["stages"][0]["sha256"]},

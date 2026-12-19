@@ -135,7 +135,10 @@ def product(tmp_path, monkeypatch):
     def modeled_execution(command, **kwargs):
         calls.append(command)
         log = Path(kwargs["log_path"])
-        if "-o" in command:
+        if "scripts.bootstrap_parity" in command:
+            assert not kwargs["native"]
+            text = "modeled parity output\n"
+        elif "-o" in command:
             output = Path(command[command.index("-o") + 1])
             output.write_bytes(_executable())
             output.chmod(0o755)
@@ -153,10 +156,11 @@ def product(tmp_path, monkeypatch):
         return record
 
     monkeypatch.setattr(platform_producer, "run", modeled_execution)
+    monkeypatch.setattr(platform_producer, "time", SimpleNamespace(monotonic=lambda: float(len(calls))))
     directory = tmp_path / "stage1"
     receipt = platform_producer.run_chain("0", directory, stage_limit=1,
                                          runtime_archive=archive, lock_held=True)
-    assert len(calls) == 3  # modeled Stage1, native canary compile, canary run
+    assert len(calls) == 4 and "scripts.bootstrap_parity" in calls[-1]
     assert receipt["qualified"] is receipt["fixed_point"] is False
     return SimpleNamespace(source=source, directory=directory, receipt=directory / "receipt.json",
                            compiler=directory / "pcc1", runtime=archive)
@@ -331,7 +335,7 @@ def test_rejects_added_source(product):
         _admit(product)
 
 
-@pytest.mark.parametrize("artifact", ["pcc1", "canary.py", "canary1", "canary1-run.log"])
+@pytest.mark.parametrize("artifact", ["pcc1", "canary.py", "canary1", "canary1-run.log", "parity1.log"])
 def test_rejects_tampered_compiler_or_canary(product, artifact):
     with (product.directory / artifact).open("ab") as stream:
         stream.write(b"changed")
@@ -386,6 +390,8 @@ def test_rejects_incomplete_or_unsupported_top_level_evidence(product, field, va
     ("input_compiler_sha256", "unknown"), ("input_compiler_sha256", "A" * 64),
     ("peak_tree_rss", 17179869185), ("canary_status", "pending"),
     ("seconds", 10**500),
+    ("parity", {}), ("stage_wall_seconds", 3.99), ("stage_wall_seconds", True),
+    ("peak_command_tree_rss", 2), ("peak_command_tree_rss", True),
 ])
 def test_rejects_unbound_or_incomplete_stage(product, field, value):
     _change(product.receipt, lambda receipt: receipt["stages"][0].update({field: value}))

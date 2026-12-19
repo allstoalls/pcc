@@ -93,7 +93,8 @@ def layout(platform_id):
         files.add(paths["shared_receipt"])
         files.update(SHARED + name for name in (
             "canary.py", "canary1" + suffix, "canary1-run.log", "stage1.log", "stage1.resources.jsonl",
-            "canary1-compile.log", "canary1-compile.resources.jsonl", "canary1-run.resources.jsonl"))
+            "canary1-compile.log", "canary1-compile.resources.jsonl", "canary1-run.resources.jsonl",
+            "parity1.log", "parity1.resources.jsonl"))
     return paths, files
 
 
@@ -169,6 +170,8 @@ def validate_receipts(directory, manifest):
         for suffix, key in (("", "sha256"), (".provenance.json", "provenance_sha256"), (".capi_syms", "capi_inventory_sha256")):
             require(shared["runtime"][key] == runtime["hashes"][suffix], "runtime receipt hash differs: " + suffix)
         canary = stages[0]["canary"]
+        require(stages[0]["parity"]["output_sha256"] == rows[SHARED + "parity1.log"]["sha256"],
+                "Stage1 parity receipt hash differs")
         suffix = ".exe" if manifest["platform"] == "windows-x86_64" else ""
         for name, key in (("canary.py", "source_sha256"), ("canary1" + suffix, "executable_sha256"), ("canary1-run.log", "output_sha256")):
             require(canary[key] == rows[SHARED + name]["sha256"], "canary receipt hash differs")

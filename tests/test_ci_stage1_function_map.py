@@ -139,6 +139,7 @@ def _receipt_fixture(tmp_path):
                           "provenance_sha256": runtime_hashes[".provenance.json"],
                           "capi_inventory_sha256": runtime_hashes[".capi_syms"]},
               "stages": [{"stage": 1, "seconds": 1.0, "sha256": checked["image_sha256"], "canary": canary,
+                          "parity": {"seconds": 0.5, "output_sha256": "4" * 64},
                           "function_map": {"status": "PASS", "path": compiler_path + ".functions.jsonl", **checked}}]}
     stage_path = _json(tmp_path / "stage.json", stage)
     shared_path = _json(tmp_path / "shared.json", shared)
@@ -171,7 +172,7 @@ def test_transport_requires_exact_success_and_receipts(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["failed-stage", "failed-return", "missing-canary", "reused", "unqualified-map",
-    "wrong-source", "wrong-map-hash", "wrong-compiler", "wrong-lease"])
+    "missing-parity", "wrong-parity-hash", "wrong-source", "wrong-map-hash", "wrong-compiler", "wrong-lease"])
 def test_transport_rejects_invalid_success_or_producer_binding(tmp_path, damage):
     owner = _owner()
     image, mapping, stage_path, shared_path, manifest_path = _receipt_fixture(tmp_path)
@@ -180,6 +181,8 @@ def test_transport_rejects_invalid_success_or_producer_binding(tmp_path, damage)
     if damage == "failed-stage": stage["status"] = "FAIL"
     elif damage == "failed-return": stage["returncode"] = 1
     elif damage == "missing-canary": del shared["stages"][0]["canary"]
+    elif damage == "missing-parity": del shared["stages"][0]["parity"]
+    elif damage == "wrong-parity-hash": shared["stages"][0]["parity"]["output_sha256"] = "5" * 64
     elif damage == "reused": shared["stages"][0]["reused"] = True
     elif damage == "unqualified-map": shared["stages"][0]["function_map"]["status"] = "UNQUALIFIED"
     elif damage == "wrong-source": stage["source"]["source_sha256"] = "0" * 64

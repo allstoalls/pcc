@@ -391,11 +391,19 @@ def build_source_files(source_root: Path) -> list[Path]:
                 files.append(path)
     support = list(BUILD_SOURCE_SUPPORT)
     bootstrap = root / "scripts/bootstrap.py"
-    if (bootstrap.is_file() and
-            'COMPILE_WINDOW_SCHEMA = "pcc.compile-process-window.v1"' in bootstrap.read_text(encoding="utf-8")):
+    if bootstrap.is_symlink():
+        raise CompileABError("stage source closure must not contain symlinks: " + str(bootstrap))
+    driver = bootstrap.read_text(encoding="utf-8") if bootstrap.is_file() else ""
+    if 'COMPILE_WINDOW_SCHEMA = "pcc.compile-process-window.v1"' in driver:
         # Historical snapshots keep their original closure. Measurement-capable
         # snapshots freeze the observer and its import dependency explicitly.
         support += ["scripts/" + name for name in SAMPLER_SUPPORT]
+    # Stage execution must use the same probes and image reader as the
+    # frozen driver. Historical revisions predate one or both imports.
+    if "from scripts import bootstrap_parity" in driver:
+        support += ["scripts/bootstrap_parity.py", "scripts/verify_nolibpython.py"]
+    elif "from scripts.verify_nolibpython import" in driver:
+        support.append("scripts/verify_nolibpython.py")
     for name in support:
         path = root / name
         if path.is_symlink():

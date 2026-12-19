@@ -256,6 +256,11 @@ def make_binding(image_path, map_path, stage_receipt_path, shared_receipt_path, 
                  "Stage1 native canary success absent")
         for name, key in (("canary.py", "source_sha256"), ("canary1", "executable_sha256"), ("canary1-run.log", "output_sha256")):
             _require(_digest(canary[key]) and files[bundle.SHARED + name]["sha256"] == canary[key], "Stage1 canary identity differs")
+        parity = record["parity"]
+        _require(type(parity["seconds"]) in (float, int) and parity["seconds"] > 0
+                 and _digest(parity["output_sha256"])
+                 and files[bundle.SHARED + "parity1.log"]["sha256"] == parity["output_sha256"],
+                 "Stage1 parity identity differs")
         compiler = stage["compiler"]
         compiler_file = files[paths["compiler"]]
         _require(compiler["path"] == shared["compiler_path"] == compiler_file["source_path"]

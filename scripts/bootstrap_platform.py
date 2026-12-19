@@ -719,7 +719,9 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                     # A native stage whose output equals its compiler is the
                     # fixed point; a difference is kept only for diagnosis.
                     record["compiler_identity"] = compare_files(input_compiler, output).receipt()
-                record["parity"] = parity
+                record["parity"] = dict(
+                    parity, output_sha256=_digest(out_dir / f"parity{stage}.log"),
+                )
                 record["stage_wall_seconds"] = time.monotonic() - stage_started
                 record["peak_command_tree_rss"] = max(
                     phase["peak_tree_rss"] for phase in (record, canary_compile, canary_run, parity)

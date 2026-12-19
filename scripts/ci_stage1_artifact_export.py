@@ -114,6 +114,7 @@ def export_bundle(root, admitted_archive=None, admitted_source_sha256=None, comm
         shared = json.loads(shared_bytes)
         expected[paths["shared_receipt"]] = hashlib.sha256(shared_bytes).hexdigest()
         canary = shared["stages"][0]["canary"]
+        expected[SHARED + "parity1.log"] = shared["stages"][0]["parity"]["output_sha256"]
         suffix = ".exe" if platform_id == "windows-x86_64" else ""
         for name, key in (("canary.py", "source_sha256"), ("canary1" + suffix, "executable_sha256"), ("canary1-run.log", "output_sha256")):
             expected[SHARED + name] = canary[key]

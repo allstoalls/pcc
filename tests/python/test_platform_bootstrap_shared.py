@@ -38,6 +38,8 @@ def _fake_platform(tmp_path, monkeypatch):
             # the chain runs on to stage3 and its pcc2/pcc3 fixed point.
             output.write_bytes(b"\x7fELF host-built compiler" if "-m" in command
                                else b"\x7fELF immutable compiler")
+        elif "scripts.bootstrap_parity" in command:
+            log_path.write_text("modeled parity output\n")
         elif log_path.name.startswith("canary"):
             assert "PCC_GC_BACKEND" not in env
             log_path.write_text("0\n" + str(2 ** 80 + 42) + "\n")

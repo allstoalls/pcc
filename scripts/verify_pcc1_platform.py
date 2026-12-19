@@ -27,6 +27,7 @@ SOURCE_INPUTS = ("pcc", "scripts", "src", "include", "utils", "hatch_build.py",
 EXECUTION_FIELDS = {"seconds", "peak_tree_rss", "log", "command", "launched_command"}
 STAGE_FIELDS = EXECUTION_FIELDS | {
     "stage", "sha256", "input_compiler_sha256", "dependencies", "canary", "stage1_observation",
+    "parity", "stage_wall_seconds", "peak_command_tree_rss",
 }
 RECEIPT_FIELDS = {
     "schema", "target", "gc", "source", "runtime", "configuration", "compiler_path",
@@ -414,6 +415,23 @@ def verify_platform_compiler(receipt_path, *, compiler, runtime_archive,
                                       str(original_canary), "--backend", "self"],
                    original_dir / "canary1-compile.log", rss_limit)
         _execution(canary["run"], [str(original_canary)], original_dir / "canary1-run.log", rss_limit)
+        parity = stage["parity"]
+        _require(isinstance(parity, dict) and set(parity) == EXECUTION_FIELDS | {"output_sha256"},
+                 "missing complete Stage1 parity evidence")
+        _execution({key: parity[key] for key in EXECUTION_FIELDS},
+                   [command[0], "-m", "scripts.bootstrap_parity", original_compiler, str(original_dir), "1"],
+                   original_dir / "parity1.log", rss_limit)
+        _require(files.add(receipt_path.parent / "parity1.log")["sha256"] == parity["output_sha256"],
+                 "Stage1 parity output changed")
+        files.add(receipt_path.parent / "parity1.resources.jsonl")
+        phases = (stage_execution, canary["compile"], canary["run"], parity)
+        wall = stage["stage_wall_seconds"]
+        _require(type(wall) in (float, int) and math.isfinite(wall)
+                 and wall >= sum(phase["seconds"] for phase in phases),
+                 "invalid whole Stage1 wall time")
+        _require(type(stage["peak_command_tree_rss"]) is int
+                 and stage["peak_command_tree_rss"] == max(phase["peak_tree_rss"] for phase in phases),
+                 "invalid whole Stage1 process tree peak")
         canary_binary = receipt_path.parent / "canary1"
         _static_elf64(canary_binary.read_bytes())
         _require(canary.get("dependencies") == producer.dependency_receipt(canary_binary),

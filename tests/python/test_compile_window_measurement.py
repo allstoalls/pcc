@@ -492,6 +492,19 @@ def test_historical_snapshot_keeps_original_source_closure(tmp_path):
     assert "scripts/run_pcc_compile_ab.py" not in names
     assert "scripts/file_lock.py" not in names
     assert "scripts/darwin_libproc.py" not in names
+    assert "scripts/bootstrap_parity.py" not in names
+    assert "scripts/verify_nolibpython.py" not in names
+
+
+@pytest.mark.parametrize("missing", ["bootstrap_parity.py", "verify_nolibpython.py"])
+def test_parity_snapshot_rejects_an_incomplete_driver(tmp_path, missing):
+    tool = _load("run_pcc_compile_ab")
+    _source_fixture(tool, tmp_path, supports_measurement=True)
+    for name in ("bootstrap.py", "bootstrap_parity.py", "verify_nolibpython.py"):
+        if name != missing:
+            shutil.copyfile(ROOT / "scripts" / name, tmp_path / "scripts" / name)
+    with pytest.raises(tool.CompileABError, match=missing):
+        tool.build_source_files(tmp_path)
 
 
 @pytest.mark.parametrize("missing", ["run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py", "darwin_libproc.py"])
@@ -545,7 +558,7 @@ def test_frozen_source_support_imports_from_its_own_closure(tmp_path, entry):
     ab = _load("run_pcc_compile_ab")
     source = tmp_path / "source"
     _source_fixture(ab, source, supports_measurement=True)
-    for name in ("bootstrap.py", "run_process_tree_sample.py", "run_pcc_compile_ab.py", "file_lock.py", "darwin_libproc.py"):
+    for name in ("bootstrap.py", "bootstrap_parity.py", "verify_nolibpython.py", *ab.SAMPLER_SUPPORT):
         shutil.copyfile(ROOT / "scripts" / name, source / "scripts" / name)
     snapshot = tmp_path / "snapshot"
     for original in ab.build_source_files(source):

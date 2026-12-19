@@ -72,13 +72,19 @@ def product(tmp_path, monkeypatch):
             canary_name = "canary1" + (".exe" if platform_id == "windows-x86_64" else "")
             (root / bundle.SHARED / canary_name).write_bytes(_native_header(platform_id))
             (root / bundle.SHARED / canary_name).chmod(0o755)
-            for name in ("stage1.log", "stage1.resources.jsonl", "canary1-compile.log", "canary1-compile.resources.jsonl", "canary1-run.resources.jsonl"):
+            for name in ("stage1.log", "stage1.resources.jsonl", "canary1-compile.log",
+                         "canary1-compile.resources.jsonl", "canary1-run.resources.jsonl",
+                         "parity1.resources.jsonl"):
                 (root / bundle.SHARED / name).write_bytes(b"")
+            (root / bundle.SHARED / "parity1.log").write_bytes(b"modeled parity output\n")
             shared = {"source": source, "compiler_path": str(compiler), "target": stage["runtime"]["target"],
                       "runtime": {"path": str(runtime), "sha256": hashes[""], "provenance_sha256": hashes[".provenance.json"], "capi_inventory_sha256": hashes[".capi_syms"]},
                       "stages": [{"stage": 1, "sha256": stage["compiler"]["sha256"], "canary": {
                           key: sha((root / bundle.SHARED / name).read_bytes()) for name, key in
                           (("canary.py", "source_sha256"), (canary_name, "executable_sha256"), ("canary1-run.log", "output_sha256"))}}]}
+            shared["stages"][0]["parity"] = {
+                "output_sha256": sha((root / bundle.SHARED / "parity1.log").read_bytes()),
+            }
             save(root / paths["shared_receipt"], shared)
         originals = {name: (root / name).read_bytes() for name in files}
         manifest = exporter.export_bundle(root, commit=COMMIT, platform_id=platform_id, lease=LEASE.copy())

@@ -1495,6 +1495,7 @@ def test_platform_traceback_is_stage1_only_through_full_chain(
             number = int(command[-1])
             assert Path(command[-3]).stem == f"pcc{number}"
             assert log_path.name == f"parity{number}.log"
+            log_path.write_text("modeled parity output\n")
             events.append(f"parity{number}")
         else:
             assert env[generic] == "1" and timeout == 60

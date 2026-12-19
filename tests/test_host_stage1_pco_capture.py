@@ -300,6 +300,7 @@ def test_actual_tiny_export_uses_existing_map_transport_and_no_duplicate_image(t
             "compile":{"seconds":1.0},"run":{"seconds":1.0}}
     shared.update(schema="pcc.platform-bootstrap.v1",target=TARGET,compiler_path=str(output))
     shared["stages"][0].update(stage=1,seconds=1.0,sha256=checked["image_sha256"],canary=canary,
+                              parity={"seconds":0.5,"output_sha256":"4"*64},
                               function_map={"status":"PASS","path":str(mapping),**checked})
     stage_path=root/bundle.STAGE;stage_path.parent.mkdir(parents=True,exist_ok=True)
     shared_path=root/paths["shared_receipt"]
