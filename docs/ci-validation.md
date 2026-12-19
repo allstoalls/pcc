@@ -58,6 +58,12 @@ In the C++ source campaign, `cpp-darwin-native` serializes reference
 compiler calls that use separate test directories. The runner may place
 different modules in successive guarded batches. The owned Mach-O cases
 retain their separate `cpp-darwin-owned` group and platform assignments.
+Linux x86_64 ordinary C++ targets 450 cases per batch to amortize worker
+startup. The ten-module packing limit and per-process-tree guards are unchanged.
+That job selects Clang 19 before capturing tool identities. The Linux
+non-integration marker jobs use the same C++ reference for template tests.
+Clang 18 accepts a missing template argument list after the `template`
+disambiguator. [Clang 19 implements CWG 96](https://releases.llvm.org/19.1.0/tools/clang/docs/ReleaseNotes.html).
 
 `go-reference` opts in because its oracle calls use separate test-owned outputs
 and an explicit shared on-disk `PCC_GO_REFERENCE_CACHE`, not cross-module session

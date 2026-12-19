@@ -1682,14 +1682,34 @@ def test_resource_policy_is_explicit_and_domain_scoped():
     assert run.resource_exclusion_groups(actual, "go") == ("go-reference",)
 
 
+def test_cpp_ordinary_binds_the_cwg96_reference_before_tool_capture():
+    workflow = WORKFLOW.read_text()
+    source = workflow.split("\n  source-validation:\n", 1)[1].split("\n  shared-source-validation:", 1)[0]
+    assert "matrix.domain == 'cpp' && matrix.lane == 'ordinary'" in source
+    assert source.index("install -y --no-install-recommends clang-19") < source.index(
+        'echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"'
+    ) < source.index("scripts/ci_validation_tools.py")
+    markers = workflow.split("\n  pytest-markers:\n", 1)[1].split("\n  cpp17:", 1)[0]
+    assert "runner.os == 'Linux' && matrix.marker == 'not integration'" in markers
+    assert markers.index("PCC_CPP_REFERENCE=/usr/bin/clang++-19") < markers.index("scripts/ci_pytest_markers.py")
+
+
 def test_cpp_reference_group_allows_serial_module_batches():
     config = run.tomllib.loads((ROOT / "pyproject.toml").read_text())
     resources = run.resource_exclusion_groups(config, "cpp")
     assert resources == ("cpp-darwin-native",)
     rows = [row(path, index, group=("cpp-darwin-native",) if index % 2 else ())
             for path in ("a.py", "b.py") for index in range(126)]
-    assert run.campaign_batches(rows, "cpp", "ordinary", platform="linux-x86_64",
-                                resource_groups=resources) == [rows[:126], rows[126:]]
+
+    def planned(items, platform):
+        return run.campaign_batches(items, "cpp", "ordinary", platform=platform,
+                                    resource_groups=resources)
+
+    assert planned(rows, "macos-arm64") == [rows[:126], rows[126:]]
+    extra = [row("c.py", index, group=resources) for index in range(199)]
+    assert planned(rows + extra, "linux-x86_64") == [rows, extra]
+    small = [row(f"file{i:02}.py", 0, group=resources) for i in range(11)]
+    assert planned(small, "linux-x86_64") == [small[:10], small[10:]]
 
 
 @pytest.mark.parametrize("stop", [False, True])

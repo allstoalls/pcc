@@ -143,11 +143,12 @@ def test_two_original_translation_units_coalesce_typed_definitions_and_execute(t
             raise AssertionError('external process during owned C++ compile/object/link')
         m.setattr(subprocess, 'Popen', forbidden)
         artifact = compile_host_cpp(tuple((n, preprocess_cpp(s, target_triple=TARGET)) for n,s in UNITS))
-    for obj in artifact.objects:
+    # External inline definitions are emitted only where used. Both units
+    # must contribute the weak int overload that the linker coalesces.
+    for obj, used in zip(artifact.objects, ("i", "fdiby"), strict=True):
         symbols = parse_relocatable(obj).symbols
-        shared = {s.name for s in symbols if s.section_index and s.binding == 2}
-        assert {'_ZSt4normf', '_ZSt4normd', '_ZSt4normi', '_ZSt4normy'} <= shared
-        assert not any(s.name == '_ZSt4norme' and s.section_index for s in symbols)
+        definitions = {s.name: s.binding for s in symbols if s.section_index and s.name.startswith('_ZSt4norm')}
+        assert definitions == {'_ZSt4norm' + suffix: 2 for suffix in used}
     output = tmp_path/'owned-elf'; write_host_executable(artifact, output)
     assert run_executable(output) == EXPECTED
 

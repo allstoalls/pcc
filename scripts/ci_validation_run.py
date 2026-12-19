@@ -245,7 +245,7 @@ def batch_workers(batch, compile_files, compile_workers):
     return DEFAULT_WORKERS
 
 
-def batches(rows, lane, *, resource_groups=(), compile_files=()):
+def batches(rows, lane, *, resource_groups=(), compile_files=(), ordinary_target=250):
     """Keep modules and default groups atomic; split opted-in resources serially.
 
     A module/group component containing a declared compile-worker file is
@@ -289,7 +289,7 @@ def batches(rows, lane, *, resource_groups=(), compile_files=()):
         components.setdefault(find(row["file"]), []).append(row)
     groups = sorted(components.values(), key=lambda values: min(row["file"] for row in values))
     compile_set = set(compile_files)
-    target = 250 if lane == "ordinary" else 10
+    target = ordinary_target if lane == "ordinary" else 10
     result = []
     for kind in (False, True):
         current = []
@@ -529,7 +529,11 @@ def _cpp_reference_owner_batches(plan, rows, label, file, function, nodes):
 
 def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=(), platform=None):
     """Schedule only explicitly independent native compiler witnesses separately."""
-    plan = batches(rows, lane, resource_groups=resource_groups, compile_files=compile_files)
+    # Linux C++ spent most of its job starting fresh workers across 48
+    # batches. Pack more small cases within the same ten-module ceiling.
+    ordinary_target = 450 if domain == "cpp" and platform == "linux-x86_64" else 250
+    plan = batches(rows, lane, resource_groups=resource_groups, compile_files=compile_files,
+                   ordinary_target=ordinary_target)
     if domain == "cpp" and lane == "reference" and platform == "linux-x86_64":
         for label, file, function, nodes in CPP_REFERENCE_EXACT_OWNERS:
             plan = _cpp_reference_owner_batches(plan, rows, label, file, function, nodes)

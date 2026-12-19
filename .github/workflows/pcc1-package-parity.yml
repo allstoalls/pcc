@@ -694,6 +694,13 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Install frozen host test dependencies only
         run: uv sync --frozen --dev --no-install-project
+      - name: Select Clang 19 for C++17 template disambiguation (CWG 96)
+        if: ${{ matrix.domain == 'cpp' && matrix.lane == 'ordinary' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19
+          test -x /usr/lib/llvm-19/bin/clang++
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
       - name: Install the pinned official Rust compiler and both checked targets
         if: ${{ matrix.domain == 'rust' }}
         shell: bash
@@ -2266,6 +2273,14 @@ jobs:
 
       - name: Install frozen test dependencies, not the project build hook
         run: uv sync --frozen --dev --no-install-project
+
+      - name: Select the same Clang 19 template reference on Linux
+        if: ${{ runner.os == 'Linux' && matrix.marker == 'not integration' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19
+          /usr/bin/clang++-19 --version
+          echo "PCC_CPP_REFERENCE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
 
       - name: Execute the complete marker selection with default six workers
         env:

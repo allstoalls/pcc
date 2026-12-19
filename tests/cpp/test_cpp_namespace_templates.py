@@ -148,7 +148,8 @@ def test_reopened_template_reuses_declaration_and_definition_parameter_identitie
     assert origin.owner is owner and origin.declaration_scopes == [owner]
     assert origin.parameter_symbols[0].name == "value"
     assert len(origin.instances) == 1
-    assert "_ZN1A1fIiLi17EEET_S1_" in bodies(tree)
+    # M's type depends on U. Its TnT_ also introduces a substitution.
+    assert "_ZN1A1fIiTnT_Li17EEES1_S1_" in bodies(tree)
 
 
 def test_imports_aliases_and_inline_lookup_share_canonical_instance():
