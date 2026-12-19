@@ -659,9 +659,13 @@ class MethodCallFallbackLoweringMixin:
             if (
                 not getattr(self, "_freestanding_module", False)
                 and not getattr(self, "_runtime_port_module", False)
-                and not getattr(self, "_generator_ctx_stack", ())
                 and not self._expr_looks_cpython(attr.obj)
             ):
+                if getattr(self, "_generator_ctx_stack", ()):
+                    # A resumed generator can see a different value than
+                    # the initial None. Keep the resolved callable in a
+                    # generator operand slot if any argument suspends.
+                    return self._emit_slot_call_object(expr, "method." + attr.name)
                 return self._emit_slot_method_call(expr, "method." + attr.name)
             # Flow-insensitive inference can leave a guarded Optional[str]
             # receiver as ``NoneType`` inside branches like

@@ -40,6 +40,22 @@ _PROGRAM = '''
         return kept
 
 
+    def nested_scan(scanner: Scanner):
+        outer = scanner.put_back_on_failure
+        scanner.put_back_on_failure = []
+        try:
+            yield scanner.put_back_on_failure
+        finally:
+            if outer is not None:
+                outer.extend(scanner.put_back_on_failure)
+            scanner.put_back_on_failure = outer
+
+
+    def suspended_argument(scanner: Scanner):
+        outer = scanner.put_back_on_failure
+        outer.extend((yield "ready"))
+
+
     def slice_of(value):
         try:
             return value[1:2]
@@ -57,6 +73,25 @@ _PROGRAM = '''
 
     scanner = Scanner()
     print(tentatively_scan(scanner, True), scanner.log, scanner.put_back_on_failure)
+    parent = nested_scan(scanner)
+    rows = next(parent)
+    child = nested_scan(scanner)
+    next(child).append("child")
+    next(child, None)
+    assert scanner.put_back_on_failure is rows
+    waiting = suspended_argument(scanner)
+    print(next(waiting))
+    scanner.put_back_on_failure = []
+    try:
+        waiting.send(["saved"])
+    except StopIteration:
+        pass
+    print(rows, scanner.put_back_on_failure)
+    next(parent, None)
+    try:
+        next(suspended_argument(scanner))
+    except AttributeError as error:
+        print("missing", error)
     try:
         scanner.put_back_on_failure[:1]
     except TypeError as exc:
