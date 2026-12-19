@@ -882,6 +882,7 @@ def test_capi_report_is_json_ready():
         "PyObject_DelAttr",
         "PyObject_DelAttrString",
         "PyRange_Check",
+        "PyRange_Type",
         "PyLong_FromString",
         "PyNumber_InPlaceAdd",
         "PyNumber_InPlaceSubtract",

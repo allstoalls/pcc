@@ -4,6 +4,7 @@ https://docs.python.org/3.15/c-api/type.html#c.PyType_GetSlot
 https://docs.python.org/3.15/c-api/type.html#c.PyType_FromMetaclass
 https://docs.python.org/3.15/c-api/type.html#c.PyType_GetFullyQualifiedName
 https://docs.python.org/3.15/c-api/object.html#c.PyObject_GenericSetDict
+https://docs.python.org/3.15/c-api/range.html#c.PyRange_Type
 """
 import os
 
@@ -88,7 +89,20 @@ static PyObject *qualified(PyObject *module, PyObject *type) {
     return PyType_GetFullyQualifiedName((PyTypeObject *)type);
 }
 
+static PyObject *interval(PyObject *module, PyObject *args) {
+    PyObject *values[3];
+    if (!PyArg_ParseTuple(args, "OOO", &values[0], &values[1], &values[2])) return NULL;
+    PyObject *obj = PyObject_Vectorcall((PyObject *)&PyRange_Type, values, 3, NULL);
+    if (!obj) return NULL;
+    if (Py_TYPE(obj) != &PyRange_Type || !PyRange_Check(obj) || PyRange_Check(args)) {
+        Py_DECREF(obj);
+        return PyErr_Format(PyExc_RuntimeError, "range type identity differs");
+    }
+    return obj;
+}
+
 static PyMethodDef methods[] = {
+    {"interval", interval, METH_VARARGS, NULL},
     {"declared_name", declared_name, METH_NOARGS, NULL},
     {"qualified", qualified, METH_O, NULL},
     {"check", check, METH_VARARGS, NULL}, {NULL, NULL, 0, NULL}};
@@ -113,6 +127,13 @@ print(cytypes.check(obj, {"x": 7}) is obj.__dict__, obj.x)
 print(cytypes.declared_name(), cytypes.qualified(int), cytypes.qualified(Holder))
 Holder.__module__ = "example.sub"
 print(cytypes.qualified(Holder))
+interval = cytypes.interval(9, 1, -2)
+gc.collect()
+print(type(interval) is range, list(interval))
+try:
+    cytypes.interval(0, 4, 0)
+except ValueError:
+    print("invalid step")
 """
 EXPECTED = """True
 42 True
@@ -120,6 +141,8 @@ TypeError 42
 True 7
 cytypes.Descriptor int Holder
 example.sub.Holder
+True [9, 7, 5, 3]
+invalid step
 """
 
 
@@ -136,4 +159,5 @@ def test_native_type_slots(tmp_path, pcc_runtime_archive, monkeypatch):
                {"_PyObject_GenericSetDict", "_PyObject_GenericGetDict", "_Py_Version",
                 "_PyType_FromSpec", "_PyType_GetSlot", "_PyType_FromMetaclass",
                 "_PyType_GenericNew", "_PyType_GenericAlloc",
+                "_PyRange_Type", "_PyObject_Vectorcall",
                 "_PyType_GetFullyQualifiedName", "_PyType_GetModule"}, pcc_runtime_archive, monkeypatch)

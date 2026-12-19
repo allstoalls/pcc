@@ -600,7 +600,7 @@ void pcc_capi_set_size(PyObject *o, Py_ssize_t size);
 extern PyTypeObject PyType_Type, PyBaseObject_Type, PyTuple_Type, PyList_Type,
     PyDict_Type, PyUnicode_Type, PyLong_Type, PyFloat_Type, PyBool_Type,
     PyBytes_Type, PyByteArray_Type, PySet_Type, PyFrozenSet_Type, PySlice_Type,
-    PyComplex_Type, PyModule_Type, PyFunction_Type, PyCFunction_Type,
+    PyRange_Type, PyComplex_Type, PyModule_Type, PyFunction_Type, PyCFunction_Type,
     PyMemberDescr_Type, PyGetSetDescr_Type, PyMethodDescr_Type,
     PyDictProxy_Type, PyMemoryView_Type, PyEllipsis_Type;
 

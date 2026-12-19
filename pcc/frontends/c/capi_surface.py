@@ -452,6 +452,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyObject_DelAttr", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_DelAttrString", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyRange_Check", "rangeobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyRange_Type", "rangeobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_FromString", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceAdd", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_InPlaceSubtract", "abstract.h", CApiPriority.RUNTIME_CORE, True),

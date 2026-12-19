@@ -3114,6 +3114,7 @@ def test_c_api_type_tokens_are_owned_by_pcc_python(
         "PySet_Type",
         "PyFrozenSet_Type",
         "PySlice_Type",
+        "PyRange_Type",
         "PyComplex_Type",
         "PyModule_Type",
         "PyFunction_Type",

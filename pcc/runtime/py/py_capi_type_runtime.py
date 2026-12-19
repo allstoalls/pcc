@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-API type-token surface.
 
-This module replaces the removed C file py_capi_shim.c type-bridge block: the 26 builtin
+This module replaces the removed C file py_capi_shim.c type-bridge block: the builtin
 Py*_Type recognition tokens (linker-visible data globals that C extensions
 compare against and read tp_name/tp_flags from), the C-extension dynamic type
 registry, the type objects made for pcc classes, pcc_capi_type /
@@ -9,7 +9,7 @@ tag management helpers, Py_SIZE-style size access, and the subtype walk.
 
 Owned surface (stable C ABI names):
 
-  data:  26 Py*_Type tokens, pcc_capi_cext_types[1024],
+  data:  Py*_Type tokens, pcc_capi_cext_types[1024],
          pcc_capi_cext_type_count, pcc_capi_cext_type_modules[1024] (the
          first chunk of each registry; later chunks hang off
          pcc_capi_cext_type_chunks / pcc_capi_cext_type_module_chunks),
@@ -119,6 +119,8 @@ PyFloat_Check = extern("PyFloat_Check", (c_ptr,), c_int32)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int64)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
+py_iter_adapter_type = extern("py_iter_adapter_type", (c_int64,), c_ptr)
+py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -274,6 +276,7 @@ define_global_cstr("pcc_capi_type_name_bytearray", "bytearray")
 define_global_cstr("pcc_capi_type_name_set", "set")
 define_global_cstr("pcc_capi_type_name_frozenset", "frozenset")
 define_global_cstr("pcc_capi_type_name_slice", "slice")
+define_global_cstr("pcc_capi_type_name_range", "range")
 define_global_cstr("pcc_capi_type_name_complex", "complex")
 define_global_cstr("pcc_capi_type_name_module", "module")
 define_global_cstr("pcc_capi_type_name_function", "function")
@@ -403,6 +406,13 @@ define_global_struct_words(
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
+    "PyRange_Type",
+    1, 0, 0, 0, "pcc_capi_type_name_range",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x1000,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
+define_global_struct_words(
     "PyComplex_Type",
     1, 0, 0, 0, "pcc_capi_type_name_complex",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -504,6 +514,11 @@ define_global_ptr_null("pcc_capi_unknown_type")
 define_global_ptr_null("pcc_capi_other_type")
 define_global_null_ptr_array("pcc_capi_static_type_slots", 32)
 
+# py_iter._RANGE_CLASS is distinct from its iterator classes. The negative
+# tag is private to this bridge, as range has no dedicated object tag.
+_RANGE_CLASS_KIND = 8
+_RANGE_CLASS_TAG = -7
+
 
 def _static_type_index(o) -> int:
     """The builtin token o is, as its index in pcc_capi_static_type_slots,
@@ -562,6 +577,8 @@ def _static_type_index(o) -> int:
         return 24
     if ptr_eq(o, global_addr("PyEllipsis_Type")):
         return 25
+    if ptr_eq(o, global_addr("PyRange_Type")):
+        return 26
     return -1
 
 
@@ -641,6 +658,8 @@ def pcc_capi_builtin_type_token(value) -> c_ptr:
         return global_addr("PySlice_Type")
     if ptr_eq(value, global_load_ptr("pcc_runtime_module_class_cache")):
         return global_addr("PyModule_Type")
+    if tag == -2 and py_iter_adapter_class_kind(value) == _RANGE_CLASS_KIND:
+        return global_addr("PyRange_Type")
     return value
 
 
@@ -694,6 +713,8 @@ def _static_type_class_tag(index: int) -> int:
         return PY_TYPE_NOTIMPLEMENTED
     if index == 25:
         return PY_TYPE_ELLIPSIS
+    if index == 26:
+        return _RANGE_CLASS_TAG
     return -100
 
 
@@ -867,6 +888,8 @@ def pcc_capi_type_to_class(t) -> c_ptr:
         cls = global_load_ptr("pcc_slice_cls")
     elif builtin_tag == -3:
         cls = global_load_ptr("pcc_runtime_module_class_cache")
+    elif builtin_tag == _RANGE_CLASS_TAG:
+        return py_iter_adapter_type(_RANGE_CLASS_KIND)
     else:
         return py_builtin_type_for_tag(builtin_tag)
     if not ptr_is_null(cls):
