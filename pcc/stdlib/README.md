@@ -34,7 +34,7 @@ not rebuilding all of CPython.
 | `ntpath` | finite port | lexical Windows path operations used by cross-platform build tools |
 | `msvcrt` | platform boundary | compile-owned Windows import; non-Windows import parity and unowned CRT operations fail closed |
 | `__future__` | copy | CPython 3.15 `Lib/__future__.py`, unchanged; bound by `import __future__` (a `from __future__` import stays a compiler directive) |
-| `unicodedata` | finite port | Complete Unicode 17.0.0 general categories, combining classes, decompositions and NFC/NFD/NFKC/NFKD normalization; bounded East-Asian-width used by Meson terminal formatting |
+| `unicodedata` | finite port | Complete Unicode 17.0.0 name lookup, general categories, combining classes, decompositions and NFC/NFD/NFKC/NFKD normalization; bounded East-Asian-width used by Meson terminal formatting |
 | `xml.sax.saxutils` | finite port | `escape`, `unescape` and `quoteattr` with custom entities. SAX parsing and stream I/O are outside this port. |
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
