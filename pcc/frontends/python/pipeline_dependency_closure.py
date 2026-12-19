@@ -1934,6 +1934,12 @@ def _expand_native_extension_module_object_ports(
     for extension_path in extension_paths:
         c_string_names: Optional[set[str]] = None
         for module_name in _native_extension_literal_module_candidates(extension_path):
+            # These C API entry points call the same compiled warnings
+            # module as Python code, even without a literal module import.
+            if module_name in ("PyErr_WarnEx", "_PyErr_WarnEx", "PyErr_WarnFormat", "_PyErr_WarnFormat"):
+                if "warnings" not in seen:
+                    _admit_native_extension_stdlib_port("warnings", ordered_srcs, ordered_mods, seen)
+                continue
             # A dotted spelling plus a source provider under an explicit
             # package root is the minimum evidence that a binary token is a
             # module dependency rather than a C symbol or diagnostic word.
