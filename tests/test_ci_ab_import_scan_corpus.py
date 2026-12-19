@@ -190,6 +190,10 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
         "pair1": entry.resolve(),
         "urllib": (ROOT / "pcc/stdlib/urllib/__init__.py").resolve(),
         "urllib.parse": (ROOT / "pcc/stdlib/urllib/parse.py").resolve(),
+        # DefragResult uses collections.namedtuple, which validates names
+        # against the owned keyword table.
+        "collections": (ROOT / "pcc/stdlib/collections.py").resolve(),
+        "keyword": (ROOT / "pcc/stdlib/keyword.py").resolve(),
         # The owned parse module uses builtin list[...] annotations. The
         # native runtime dependency scanner conservatively includes types.
         "types": (ROOT / "pcc/stdlib/types.py").resolve(),

@@ -97,8 +97,12 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
                 "case": label, "arity": arity, "actual_receiver": actual_type,
                 "receiver_annotation": annotation,
                 "str_guard": bool(re.search(
-                    rf'\bbr i1 %"?str\.find\.recv\.is{PY_TYPE_STR}\.\d+"?,\s*'
-                    r'label %"?str\.find\.exact\.\d+"?,\s*label %"?str\.find\.subclass\.',
+                    r'(?P<tag>%"?str\.find\.recv\.tag\.\d+(?:\.\d+)?"?)'
+                    r' = call i64 \(ptr\) @"?py_obj_type_tag"?\([^\n]*\)\s+'
+                    rf'(?P<guard>%"?str\.find\.recv\.is{PY_TYPE_STR}\.\d+(?:\.\d+)?"?)'
+                    rf' = icmp eq i64 (?P=tag), {PY_TYPE_STR}\s+'
+                    r'br i1 (?P=guard),\s*label %"?str\.find\.exact\.\d+"?,\s*'
+                    r'label %"?str\.find\.subclass\.\d+"?',
                     text,
                 )),
                 "inferred_receiver": type(expression.func.obj.ty).__name__,
