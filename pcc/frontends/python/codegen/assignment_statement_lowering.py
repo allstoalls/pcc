@@ -1305,14 +1305,18 @@ class AssignmentStatementLoweringMixin:
                 )
                 self._note_owned_object_value(value)
         rhs_native_file_is_owned = value in self._native_file_values
-        if rhs_native_file_is_owned:
-            self._native_file_env_flags[target.ident] = True
-        else:
-            self._native_file_env_flags.pop(target.ident, None)
-        if value in getattr(self, "_native_fileinput_values", ()):
-            self._native_fileinput_env_flags[target.ident] = True
-        else:
-            self._native_fileinput_env_flags.pop(target.ident, None)
+        rhs_fileinput = value in getattr(self, "_native_fileinput_values", ())
+        if (rhs_native_file_is_owned or rhs_fileinput
+                or self._native_file_env_flags or self._native_fileinput_env_flags):
+            key = (self.current_function.name, target.ident)
+            if rhs_native_file_is_owned:
+                self._native_file_env_flags[key] = True
+            else:
+                self._native_file_env_flags.pop(key, None)
+            if rhs_fileinput:
+                self._native_fileinput_env_flags[key] = True
+            else:
+                self._native_fileinput_env_flags.pop(key, None)
 
         # Track "this local holds a CPython PyObject*" so subsequent
         # loads of the variable keep the tag, letting _to_int64 /

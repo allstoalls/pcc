@@ -354,6 +354,8 @@ class GenerationLoweringMixin:
         setattr(self, "_native_module_attr_globals", {})
         setattr(self, "_native_file_values", set())
         setattr(self, "_native_file_env_flags", {})
+        setattr(self, "_native_fileinput_values", set())
+        setattr(self, "_native_fileinput_env_flags", {})
         setattr(self, "_weakref_env_flags", {})
         setattr(self, "_cross_module_func_defs", {})
         setattr(self, "_cross_module_identity_decorators", {})

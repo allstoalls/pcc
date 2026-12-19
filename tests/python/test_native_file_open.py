@@ -75,6 +75,60 @@ def test_with_open_write_uses_native_file_runtime():
     assert "with.exit" not in body, body
 
 
+_FILE_PARAMETER = """
+def header(path):
+    with open(path, "rb") as f:
+        return f.read(1)
+
+def read_first(f):
+    return f.read(1)
+
+class Reader:
+    def read(self, count):
+        return "from wrapper"[:count]
+
+print(read_first(Reader()))
+"""
+
+
+def test_file_method_requires_a_binding_in_the_current_function():
+    text = _compile_to_ll(_FILE_PARAMETER, "file_parameter", mode="on")
+    assert "@py_file_read(" in _function_body(text, "header")
+    assert "@py_file_read(" not in _function_body(text, "read_first")
+
+
+def test_fileinput_methods_do_not_leak_to_unrelated_parameters():
+    program = """
+import fileinput
+
+def first_path(path):
+    stream = fileinput.FileInput([path])
+    return stream.filename()
+
+def user_path(stream):
+    return stream.filename()
+"""
+    text = _compile_to_ll(program, "fileinput_parameter", mode="on")
+    assert "@py_fileinput_filename(" in _function_body(text, "first_path")
+    assert "@py_fileinput_filename(" not in _function_body(text, "user_path")
+
+
+def test_file_parameter_dispatch_matches_cpython(tmp_path):
+    import os
+    import sys
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "dispatch.py"
+    binary = tmp_path / "dispatch.out"
+    source.write_text(_FILE_PARAMETER, encoding="utf-8")
+    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True,
+                              check=True, timeout=10)
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on")
+    actual = subprocess.run([str(binary)], capture_output=True, timeout=10,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected.stdout, b"")
+
+
 def test_native_file_runtime_round_trip(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 

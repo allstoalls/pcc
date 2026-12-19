@@ -128,7 +128,7 @@ class NativeTextModulesLoweringMixin:
             if (
                 not isinstance(source, Name)
                 or not getattr(self, "_native_file_env_flags", {}).get(
-                    source.ident,
+                    (self.current_function.name, source.ident),
                     False,
                 )
             ):

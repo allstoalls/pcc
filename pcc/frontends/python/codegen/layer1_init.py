@@ -357,9 +357,11 @@ class Layer1InitMixin:
             ir.GlobalVariable,
         ] = {}
         self._native_file_values: set = set()
-        self._native_file_env_flags: dict[str, bool] = {}
+        # A local spelling can denote a different receiver in every
+        # function, including methods, nested functions and module init.
+        self._native_file_env_flags: dict[tuple[str, str], bool] = {}
         self._native_fileinput_values: set = set()
-        self._native_fileinput_env_flags: dict[str, bool] = {}
+        self._native_fileinput_env_flags: dict[tuple[str, str], bool] = {}
         self._threading_env_flags: dict[str, str] = {}
         self._threading_list_elem_flags: dict[str, str] = {}
         self._thread_safepoints_enabled = implicit_thread_safepoints_enabled()

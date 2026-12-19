@@ -221,7 +221,9 @@ class NativeFilesLoweringMixin:
             return None
         if not isinstance(attr.obj, Name):
             return None
-        if not self._native_file_env_flags.get(attr.obj.ident, False):
+        if not self._native_file_env_flags or not self._native_file_env_flags.get(
+            (self.current_function.name, attr.obj.ident), False
+        ):
             return None
         if attr.name in ("read", "readline") and len(expr.args) <= 1:
             # These helpers return a NEW str/bytes owner. Keep the receiver
@@ -359,8 +361,8 @@ class NativeFilesLoweringMixin:
             return None
         if not isinstance(attr.obj, Name):
             return None
-        if not getattr(self, "_native_fileinput_env_flags", {}).get(
-            attr.obj.ident, False
+        if not self._native_fileinput_env_flags or not self._native_fileinput_env_flags.get(
+            (self.current_function.name, attr.obj.ident), False
         ):
             return None
         helpers = {
@@ -411,7 +413,7 @@ class NativeFilesLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
         if isinstance(as_expr, Name):
-            self._native_file_env_flags[as_expr.ident] = True
+            self._native_file_env_flags[(self.current_function.name, as_expr.ident)] = True
         self._emit_native_context_body(stmt, context_root, enter_root, "py_file_close")
         return True
 
