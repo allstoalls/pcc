@@ -3353,10 +3353,11 @@ class CCodeGenerator(
                 init_node = self._normalize_initializer_for_type(
                     init_node, ir.ArrayType(elem_ir_type, 0)
                 )
-            return len(init_node.exprs)
-        if (
-            self._is_string_constant(init_node)
-        ):
+            # A single string in braces normalizes to the literal itself.
+            # Infer its bound from the decoded elements, including the NUL.
+            if isinstance(init_node, c_ast.InitList):
+                return len(init_node.exprs)
+        if self._is_string_constant(init_node):
             return len(self._string_literal_data(init_node))
         return None
 

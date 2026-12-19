@@ -962,6 +962,8 @@ class CInitializerLoweringMixin:
             return self._const_int_to_bytes(self._eval_const_numeric(scalar_node), size)
 
         if isinstance(ir_type, ir.ArrayType):
+            if isinstance(init_node, c_ast.InitList):
+                init_node = self._normalize_initializer_for_type(init_node, ir_type)
             if self._is_array_string_initializer(init_node, ir_type):
                 data = self._string_literal_data(init_node)
                 if len(data) < ir_type.count:
@@ -971,7 +973,6 @@ class CInitializerLoweringMixin:
                 return [ir.Constant(ir_type.element, v) for v in data]
 
             if isinstance(init_node, c_ast.InitList):
-                init_node = self._normalize_initializer_for_type(init_node, ir_type)
                 values = []
                 ordered_exprs = self._ordered_array_init_exprs(init_node, ir_type)
                 for i in range(ir_type.count):
@@ -1225,6 +1226,8 @@ class CInitializerLoweringMixin:
                 ) from exc
 
         if isinstance(ir_type, ir.ArrayType):
+            if isinstance(init_node, c_ast.InitList):
+                init_node = self._normalize_initializer_for_type(init_node, ir_type)
             if self._is_array_string_initializer(init_node, ir_type):
                 data = self._string_literal_data(init_node)
                 if len(data) < ir_type.count:
@@ -1241,7 +1244,6 @@ class CInitializerLoweringMixin:
                     return self._zero_initializer(ir_type)
 
             if isinstance(init_node, c_ast.InitList):
-                init_node = self._normalize_initializer_for_type(init_node, ir_type)
                 values = []
                 ordered_exprs = self._ordered_array_init_exprs(init_node, ir_type)
                 for i in range(ir_type.count):
@@ -1446,6 +1448,8 @@ class CInitializerLoweringMixin:
             init_node = init_node.init
 
         if isinstance(target_type, ir.ArrayType):
+            if isinstance(init_node, c_ast.InitList):
+                init_node = self._normalize_initializer_for_type(init_node, target_type)
             if self._is_array_string_initializer(init_node, target_type):
                 data = self._string_literal_data(init_node)
                 idx0 = ir.Constant(int64_t, 0)
@@ -1458,7 +1462,6 @@ class CInitializerLoweringMixin:
                     self.builder.store(ir.Constant(target_type.element, value), elem_ptr)
                 return
             if isinstance(init_node, c_ast.InitList):
-                init_node = self._normalize_initializer_for_type(init_node, target_type)
                 ordered_exprs = self._ordered_array_init_exprs(init_node, target_type)
                 self._init_array(
                     dest_ptr,
