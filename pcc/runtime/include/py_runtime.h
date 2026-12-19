@@ -1390,9 +1390,9 @@ int64_t   py_str_islower(PyObject *s);
 int64_t   py_str_isascii(PyObject *s);        /* all bytes < 0x80 (empty True) */
 int64_t   py_str_isidentifier(PyObject *s);   /* ASCII [A-Za-z_][A-Za-z0-9_]* */
 int64_t   py_str_isprintable(PyObject *s);    /* ASCII printable [0x20,0x7E] */
-int64_t   py_str_isnumeric(PyObject *s);      /* ASCII scope == isdigit */
-int64_t   py_str_isdecimal(PyObject *s);      /* ASCII scope == isdigit */
-int64_t   py_str_istitle(PyObject *s);        /* ASCII titlecase predicate */
+int64_t   py_str_isnumeric(PyObject *s);
+int64_t   py_str_isdecimal(PyObject *s);
+int64_t   py_str_istitle(PyObject *s);
 int64_t   py_str_index_of(PyObject *s, PyObject *sub);  /* find(); ValueError if absent */
 int64_t   py_str_rindex_of(PyObject *s, PyObject *sub); /* rfind(); ValueError if absent */
 /* index/rindex with codepoint start/end window; ValueError if absent */

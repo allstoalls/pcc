@@ -12,8 +12,8 @@ A value that is not a code point has none of the properties and maps to itself.
 A `Py_UCS4` above 0x7FFFFFFF arrives here as a negative number and is below
 every range.
 
-`str.isalpha()` and the other str methods do not use these tables yet; they
-know ASCII only (py_str_accessors.py).
+`str.isalpha()`, `isalnum()`, `isdecimal()`, `isdigit()`, `isnumeric()`,
+`isupper()`, `islower()`, and `istitle()` use these tables (py_str_accessors.py).
 """
 
 __pcc_runtime_port__ = True

@@ -130,8 +130,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    sources, make `PyErr_WarnEx` and `PyMutex_Lock` do their work, then run
    Cython under `pcc1` on the Cython modules. A reference run in CPython
    3.11.14 checks the object code only.
-   `Py_UNICODE_IS*` agree with CPython for every code point; the runtime's own
-   `str.isalpha()` and its relatives still know ASCII only.
+   `Py_UNICODE_IS*` and `str`'s Unicode character predicates (`isalpha`,
+   `isalnum`, `isdecimal`, `isdigit`, `isnumeric`, `isupper`, `islower`,
+   `istitle`, `isspace`) agree with CPython for every code point.
    On Linux, float and long double complex functions have no owned provider.
    Keep explicit value layouts and arbitrary-precision Python semantics.
    [NumPy import](https://github.com/allstoalls/pcc/issues/155) ·

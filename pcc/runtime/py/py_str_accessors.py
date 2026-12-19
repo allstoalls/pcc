@@ -246,6 +246,48 @@ def _utf8_char_width_before(data, end: int) -> int:
 _memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
 
+_unicode_is_alpha = extern("_PyUnicode_IsAlpha", (c_int32,), c_int32)
+_unicode_is_decimal = extern("_PyUnicode_IsDecimalDigit", (c_int32,), c_int32)
+_unicode_is_digit = extern("_PyUnicode_IsDigit", (c_int32,), c_int32)
+_unicode_is_numeric = extern("_PyUnicode_IsNumeric", (c_int32,), c_int32)
+_unicode_is_lower = extern("_PyUnicode_IsLowercase", (c_int32,), c_int32)
+_unicode_is_upper = extern("_PyUnicode_IsUppercase", (c_int32,), c_int32)
+_unicode_is_title = extern("_PyUnicode_IsTitlecase", (c_int32,), c_int32)
+
+
+def _utf8_decode_non_ascii(data, i: int, n: int) -> int:
+    # Decode a multibyte (generalized UTF-8, including lone surrogates) code
+    # point starting at byte i (where b0 >= 0x80). Returns (cp << 3) | width
+    # with width in {2, 3, 4}, or 0 if malformed/truncated.
+    b0: int = load_i8(data, i) & 0xFF
+    if (b0 & 224) == 192:
+        if i + 1 >= n:
+            return 0
+        b1: int = load_i8(data, i + 1) & 0xFF
+        return ((((b0 & 31) << 6) | (b1 & 63)) << 3) | 2
+    if (b0 & 240) == 224:
+        if i + 2 >= n:
+            return 0
+        b1_3: int = load_i8(data, i + 1) & 0xFF
+        b2_3: int = load_i8(data, i + 2) & 0xFF
+        return ((((b0 & 15) << 12) | ((b1_3 & 63) << 6) | (b2_3 & 63)) << 3) | 3
+    if (b0 & 248) == 240:
+        if i + 3 >= n:
+            return 0
+        b1_4: int = load_i8(data, i + 1) & 0xFF
+        b2_4: int = load_i8(data, i + 2) & 0xFF
+        b3_4: int = load_i8(data, i + 3) & 0xFF
+        return (
+            (
+                ((b0 & 7) << 18)
+                | ((b1_4 & 63) << 12)
+                | ((b2_4 & 63) << 6)
+                | (b3_4 & 63)
+            )
+            << 3
+        ) | 4
+    return 0
+
 
 def _bytes_eq(a, b, n: int) -> int:
     # 1 if the n bytes at a and b are equal, 0 otherwise.
@@ -1614,9 +1656,10 @@ def py_str_endswith(s, suffix) -> int:
     return _bytes_eq(ds, df, lf)
 
 
-# The ASCII predicates below read str, bytes and bytearray receivers alike:
-# bytes.isdigit() and its siblings are exactly these ASCII tests, and a
-# receiver of unknown type reaches them with either payload layout.
+# The predicates below read str, bytes and bytearray receivers alike:
+# PY_TYPE_STR uses Unicode character properties (_PyUnicode_Is* tables from
+# py_capi_unicode_ctype_runtime.py, with an inline ASCII fast path);
+# bytes and bytearray keep ASCII-only semantics.
 @c_abi_export("py_str_isdigit")
 def py_str_isdigit(s) -> int:
     if ptr_is_null(s) != 0:
@@ -1626,6 +1669,21 @@ def py_str_isdigit(s) -> int:
         return 0
     data = _stringlike_data(s)
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if c < 48 or c > 57:  # '0'..'9'
+                    return 0
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    return 0
+                if _unicode_is_digit(packed >> 3) == 0:
+                    return 0
+                i = i + (packed & 7)
+        return 1
     while i < n:
         c: int = load_i8(data, i) & 0xFF
         if c < 48:  # '0'
@@ -1645,6 +1703,21 @@ def py_str_isalpha(s) -> int:
         return 0
     data = _stringlike_data(s)
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if not ((c >= 97 and c <= 122) or (c >= 65 and c <= 90)):
+                    return 0
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    return 0
+                if _unicode_is_alpha(packed >> 3) == 0:
+                    return 0
+                i = i + (packed & 7)
+        return 1
     while i < n:
         c: int = load_i8(data, i) & 0xFF
         ok: int = 0
@@ -1708,6 +1781,31 @@ def py_str_isalnum(s) -> int:
         return 0
     data = _stringlike_data(s)
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if not (
+                    (c >= 48 and c <= 57)
+                    or (c >= 97 and c <= 122)
+                    or (c >= 65 and c <= 90)
+                ):
+                    return 0
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    return 0
+                cp: int = packed >> 3
+                if (
+                    _unicode_is_alpha(cp) == 0
+                    and _unicode_is_decimal(cp) == 0
+                    and _unicode_is_digit(cp) == 0
+                    and _unicode_is_numeric(cp) == 0
+                ):
+                    return 0
+                i = i + (packed & 7)
+        return 1
     while i < n:
         c: int = load_i8(data, i) & 0xFF
         ok: int = 0
@@ -1730,14 +1828,35 @@ def py_str_isalnum(s) -> int:
 
 @c_abi_export("py_str_isupper")
 def py_str_isupper(s) -> int:
-    # True iff there is at least one cased (ASCII letter) char and no lowercase
-    # one (CPython ignores non-cased chars).
+    # True iff there is at least one cased char and every cased char is
+    # uppercase (no lowercase or titlecase char; uncased chars are ignored).
     if ptr_is_null(s) != 0:
         return 0
     n: int = _stringlike_len(s)
     data = _stringlike_data(s)
     has_upper: int = 0
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if c >= 97 and c <= 122:  # a-z -> not isupper
+                    return 0
+                if c >= 65 and c <= 90:  # A-Z
+                    has_upper = 1
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    i = i + 1
+                else:
+                    cp: int = packed >> 3
+                    if _unicode_is_lower(cp) != 0 or _unicode_is_title(cp) != 0:
+                        return 0
+                    if _unicode_is_upper(cp) != 0:
+                        has_upper = 1
+                    i = i + (packed & 7)
+        return has_upper
     while i < n:
         c: int = load_i8(data, i) & 0xFF
         if c >= 97 and c <= 122:  # a-z -> not isupper
@@ -1750,12 +1869,35 @@ def py_str_isupper(s) -> int:
 
 @c_abi_export("py_str_islower")
 def py_str_islower(s) -> int:
+    # True iff there is at least one cased char and every cased char is
+    # lowercase (no uppercase or titlecase char; uncased chars are ignored).
     if ptr_is_null(s) != 0:
         return 0
     n: int = _stringlike_len(s)
     data = _stringlike_data(s)
     has_lower: int = 0
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if c >= 65 and c <= 90:  # A-Z -> not islower
+                    return 0
+                if c >= 97 and c <= 122:  # a-z
+                    has_lower = 1
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    i = i + 1
+                else:
+                    cp: int = packed >> 3
+                    if _unicode_is_upper(cp) != 0 or _unicode_is_title(cp) != 0:
+                        return 0
+                    if _unicode_is_lower(cp) != 0:
+                        has_lower = 1
+                    i = i + (packed & 7)
+        return has_lower
     while i < n:
         c: int = load_i8(data, i) & 0xFF
         if c >= 65 and c <= 90:  # A-Z -> not islower
@@ -1839,22 +1981,62 @@ def py_str_isprintable(s) -> int:
 
 @c_abi_export("py_str_isnumeric")
 def py_str_isnumeric(s) -> int:
-    # ASCII scope (mirrors py_str_isdigit): empty -> False; else every char
-    # must be an ASCII digit '0'..'9'. Matches CPython for ASCII-only input.
+    if ptr_is_null(s) != 0:
+        return 0
+    n: int = _stringlike_len(s)
+    if n == 0:
+        return 0
+    data = _stringlike_data(s)
+    i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if c < 48 or c > 57:  # '0'..'9'
+                    return 0
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    return 0
+                if _unicode_is_numeric(packed >> 3) == 0:
+                    return 0
+                i = i + (packed & 7)
+        return 1
     return py_str_isdigit(s)
 
 
 @c_abi_export("py_str_isdecimal")
 def py_str_isdecimal(s) -> int:
-    # ASCII scope (mirrors py_str_isdigit): empty -> False; else every char
-    # must be an ASCII decimal digit '0'..'9'.
+    if ptr_is_null(s) != 0:
+        return 0
+    n: int = _stringlike_len(s)
+    if n == 0:
+        return 0
+    data = _stringlike_data(s)
+    i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if c < 48 or c > 57:  # '0'..'9'
+                    return 0
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    return 0
+                if _unicode_is_decimal(packed >> 3) == 0:
+                    return 0
+                i = i + (packed & 7)
+        return 1
     return py_str_isdigit(s)
 
 
 @c_abi_export("py_str_istitle")
 def py_str_istitle(s) -> int:
-    # ASCII scope: True iff there is at least one cased (ASCII letter) char and
-    # titlecasing holds: an uppercase char must not follow a cased char, and a
+    # True iff there is at least one cased char and titlecasing holds:
+    # an uppercase/titlecase char must not follow a cased char, and a
     # lowercase char must follow a cased char.
     if ptr_is_null(s) != 0:
         return 0
@@ -1863,6 +2045,44 @@ def py_str_istitle(s) -> int:
     cased: int = 0
     prev_cased: int = 0
     i: int = 0
+    if load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        while i < n:
+            c: int = load_i8(data, i) & 0xFF
+            if c < 128:
+                if c >= 65 and c <= 90:  # A-Z
+                    if prev_cased != 0:
+                        return 0
+                    prev_cased = 1
+                    cased = 1
+                elif c >= 97 and c <= 122:  # a-z
+                    if prev_cased == 0:
+                        return 0
+                    prev_cased = 1
+                    cased = 1
+                else:
+                    prev_cased = 0
+                i = i + 1
+            else:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                if packed == 0:
+                    prev_cased = 0
+                    i = i + 1
+                else:
+                    cp: int = packed >> 3
+                    if _unicode_is_upper(cp) != 0 or _unicode_is_title(cp) != 0:
+                        if prev_cased != 0:
+                            return 0
+                        prev_cased = 1
+                        cased = 1
+                    elif _unicode_is_lower(cp) != 0:
+                        if prev_cased == 0:
+                            return 0
+                        prev_cased = 1
+                        cased = 1
+                    else:
+                        prev_cased = 0
+                    i = i + (packed & 7)
+        return cased
     while i < n:
         c: int = load_i8(data, i) & 0xFF
         is_upper: int = 0
