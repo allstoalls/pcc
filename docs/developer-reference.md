@@ -416,6 +416,16 @@ At `1fe98a8b3`, the host Python frontend parsed and lifted the Cython
 Generating IR for the executable's 174-module closure found no direct
 CPython bridge calls. Six Cython functions still contained only an error
 path, including `tentatively_scan` and two buffer helpers using `locals()`.
+The native executable linked only libSystem on macOS arm64. Its first
+`-V` run stopped at `@contextmanager` on `PyxCodeWriter.indenter`.
+
+At `1a6fc5810`, [bound generator methods](../tests/python/test_native_generator_with_context.py)
+support synchronous context management, including suppression and exception
+identity. [Local snapshots](../tests/python/test_native_locals_snapshot.py)
+preserve bound objects, nested function names and cell contents in ordinary
+functions and methods with tracked slots. This covers the `% locals()` and
+`dict(locals())` shapes in Cython's `Buffer.py` and `MemoryView.py`.
+Generator-frame snapshots and zero-argument `vars()` remain unsupported.
 
 By default the generated C reads CPython's own structures, such
 as the digits of an integer, which pcc's objects do not have. Cython's Limited

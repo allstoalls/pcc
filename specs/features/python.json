@@ -226,6 +226,16 @@
       "id": "lexical.fstrings",
       "title": "Formatted string literals",
       "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#f-strings"
+    },
+    {
+      "id": "stdlib.contextlib.contextmanager",
+      "title": "Generator context managers on bound methods",
+      "url": "https://docs.python.org/3.15/library/contextlib.html#contextlib.contextmanager"
+    },
+    {
+      "id": "builtins.locals",
+      "title": "Function local namespace snapshots",
+      "url": "https://docs.python.org/3.15/library/functions.html#locals"
     }
   ],
   "features": [
@@ -1722,6 +1732,67 @@
         "tests/python/test_pipeline_import_scan.py::test_fstring_comparison_does_not_hide_imports_after_not_equal",
         "tests/python/test_fstring_build_string.py::test_reference_output_matches_cpython",
         "tests/python/test_fstring_build_string.py::test_fstring_build_string_native"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.stdlib.bound-generator-context",
+      "title": "Generator context managers on bound methods",
+      "chapter_ids": [
+        "stdlib.contextlib.contextmanager"
+      ],
+      "scope": "Apply contextmanager dynamically to a generator method. Forward arguments, preserve wrapper metadata and propagate or suppress the body exception according to the generator. The separate static with lowering has its own tests.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "552c9193c30c6faa5326547f65468979d6a06f90",
+        "sources": [
+          {
+            "path": "pcc/stdlib/contextlib.py",
+            "sha256": "92b365540242dd47456584029587a65fcd89ef05481ee692a9ba253bc2596743"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_generator_with_context.py::test_declared_generator_context_protocol_on_every_gc"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.builtins.locals-snapshot",
+      "title": "Function local namespace snapshots",
+      "chapter_ids": [
+        "builtins.locals"
+      ],
+      "scope": "Materialize a new dictionary at a direct locals() call in functions and methods with tracked local slots. Test boundness, deletion, nested function bindings, cells, object identity and percent formatting. Module, class, free-variable and generator frame introspection are outside this check.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "1a6fc58101f633bd90acbb2be8ab768835de7ad8",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/call_expression_lowering.py",
+            "sha256": "2500580ddfdb327dd4894b3147c1a97167cafa3fbf326779586497b052aaa006"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/cpy_return_analysis.py",
+            "sha256": "8b2c803a51ad72891d8f80c59a99f1e5d028dfde66dd5097aafda172ce20db09"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/hoist_lowering.py",
+            "sha256": "47d8d25e252b8b526fc8569f3f75c09d55cb56454945531a5274bf7773769d9c"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/local_bound_lowering.py",
+            "sha256": "5cbfaf471b45d2e000bd03d0deb059ed156ac3d0012956b90b6e753ab1bf4ad7"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_locals_snapshot.py::test_snapshot_has_no_deferred_calls",
+        "tests/python/test_native_locals_snapshot.py::test_locals_matches_cpython"
       ],
       "diagnostics": [],
       "evidence": []
