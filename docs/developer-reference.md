@@ -292,6 +292,12 @@ archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output
 from the same checkout. Keep its provenance and C API files alongside it.
 The check follows Meson's link order, resolves against the archive and
 separately checks which imports the host can provide to a shared extension.
+The scalar build keeps Meson's BLAS macros, including the symbol suffix.
+The linker reads the selected module's framework arguments from
+`meson-info/intro-targets.json`. On Darwin arm64, passing
+`link_args=["-framework", "Accelerate"]` to `pcc.build(..., kind="sharedlib")`
+selects that system framework. The [loader tests](../tests/c/test_owned_shared_api.py)
+check its bindings separately from libSystem and execute a matrix product.
 Missing objects or unresolved names produce a `blocked` result in
 `census.json`, exit status 1 and no extension. A successful link still
 requires independent loading and execution checks.
@@ -314,7 +320,7 @@ objects with Apple clang 21 and the system linker. The four float and double
 on 40,400 outputs with strides of one and two elements, including NaNs and
 signed zeros. This exercised the loops outside the Python extension.
 
-The full scalar census at `974a8290a` on the same platform emitted 160 of
+The full scalar census at `fd4ce8479` on the same platform emitted 160 of
 177 objects. The 113 C and 17 C++ objects in `_core` leave seven C++ gaps.
 The other targets emitted 28/37 C and 2/3 C++ objects. Six Highway steps
 reached the upstream compiler check. After
@@ -333,21 +339,24 @@ The remaining work follows these checks in order.
 4. Repeat the generators and compilation with a matching Stage1 compiler.
    Have `pcc1` produce a loadable extension and run NumPy's tests on the resulting package.
 
-At `974a8290a`, the owned linker had 129 of Meson's 136 objects for
+At `fd4ce8479`, the owned linker had 129 of Meson's 136 objects for
 `_multiarray_umath` on macOS arm64. The other successful core object belongs
 to `_simd`. The inputs defined `PyInit__multiarray_umath`. Compared with 102
 undefined names at `1cd595e72`, `loops_minmax` supplied 64 and the private C++
-allocation defaults supplied two. Both the archive check and the separate
-extension import check found the same 36 remaining names. The check exited
-with status 1 and produced no library. All 160 objects matched the earlier
-`4cb10eefb` run byte for byte.
+allocation defaults supplied two. The census at `974a8290a` dropped BLAS
+flags and left 16 CBLAS names unresolved. With the configured ABI, all 22
+CBLAS imports have the `$NEWLAPACK` suffix and resolve in Accelerate. A
+separate shared library built from NumPy's `npy_cblas.h` bound all 22
+addresses to that framework. Its 257 strided double dot products matched a
+Python integer reference. Both the archive check and the extension import
+check still found the same 20 unresolved names below. The check exited
+with status 1 and produced no NumPy library.
 
 | Symbols | Owner |
 | --- | --- |
 | 10 | Four boolean operations and the float and double forms of sine, cosine and hyperbolic tangent |
 | 9 | Highway sorting specializations for ASIMD and ASIMDHP |
 | 1 | `array__unique_hash` from `unique.cpp` |
-| 16 | CBLAS in the build configured for Apple's Accelerate |
 
 The verified runtime C API inventory covers 359 imports, including data.
 NumPy guards imports and `StringDType` storage with `PyMutex`. At `a8b192074`

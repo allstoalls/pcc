@@ -206,6 +206,11 @@
       "id": "capi.warnings",
       "title": "Issuing warnings",
       "url": "https://docs.python.org/3.15/c-api/exceptions.html#c.PyErr_WarnEx"
+    },
+    {
+      "id": "darwin.dlopen",
+      "title": "Darwin dynamic loading with RTLD_FIRST",
+      "url": "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/dlopen.3.html"
     }
   ],
   "features": [
@@ -1591,6 +1596,52 @@
         "tests/python/test_capi_warnings.py::test_owned_warning_extension",
         "tests/python/test_freestanding_runtime_no_c_closure.py::test_c_api_exception_surface_raises_and_catches_from_native",
         "tests/python/test_py_multi_file_compile.py::MultiFileCompileTests::test_c_api_warning_references_pull_in_the_filter_module"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.darwin-framework-imports",
+      "title": "Look up symbols in a single Darwin image",
+      "chapter_ids": [
+        "darwin.dlopen"
+      ],
+      "scope": "The Darwin arm64 unsafe handle uses RTLD_FIRST. The host shared-library linker binds imports from explicitly requested Accelerate separately from libSystem and the main executable. Other frameworks and native pcc1 builds remain unqualified.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "fd4ce847992846f094f315fa72fc3cc40696652d",
+        "sources": [
+          {
+            "path": "pcc/backend/macho_exec.py",
+            "sha256": "901f4bbbec2ae736f60dec54f091f6ac6399635ce4bde0b5e7eb80b79ccb96f1"
+          },
+          {
+            "path": "pcc/backend/macho_shared.py",
+            "sha256": "2043ab07b8440b3deb76267b5dab072d75eedf25f84b971e6accdbe6e48b653b"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/unsafe_lowering.py",
+            "sha256": "9d58b9c0bb660b636b5ce494879786208128980768d7458a8e25af509e36e1ca"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_freestanding.py",
+            "sha256": "6212b8d8d8d52317770459cb360c232678aa3491e7f28e1993d4037650a4c357"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "dff59575fd5df52b1f04b1bcde44ee7a2e80a5a9626a4750b96e83a5e4e442cc"
+          },
+          {
+            "path": "pcc/unsafe/__init__.py",
+            "sha256": "da0e10dc922ba55449c1dea7fadcf6dcf0cb0180a6cdc543e187a632188a177d"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_unsafe_runtime_boundaries.py::test_darwin_first_handle_only_searches_the_requested_image",
+        "tests/c/test_owned_shared_api.py::test_explicit_accelerate_framework_preserves_libsystem_bindings",
+        "tests/c/test_numpy_compile_census.py::test_core_link_separates_framework_from_capi_and_missing_symbols"
       ],
       "diagnostics": [],
       "evidence": []

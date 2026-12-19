@@ -109,9 +109,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).
 5. **NumPy and the value model.** Finish the host [object census](../scripts/numpy_compile_census.py) first.
-   On macOS arm64 at `974a8290a`, host pcc emitted 160/177 scalar objects, including
+   On macOS arm64 at `fd4ce8479`, host pcc emitted 160/177 scalar objects, including
    113/113 C and 17/24 C++ in `_core`. The [owned link check](developer-reference.md#numpy-and-other-packages)
-   found 129/136 inputs and 36 unresolved names. Next address [Highway and exceptions](cpp-frontend.md#numpy-sources-that-do-not-compile)
+   resolved all 22 Accelerate imports. It still lacks 7 of 136 inputs and 20 symbols.
+   Next address [Highway and exceptions](cpp-frontend.md#numpy-sources-that-do-not-compile)
    [#214](https://github.com/allstoalls/pcc/issues/214) and repeat with `--link-runtime`.
    On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
    Host `halffloat.cpp` stops at x87 `long double` in `npy_common.h:387`. Linux also needs float and long double complex functions [#217](https://github.com/allstoalls/pcc/issues/217).
