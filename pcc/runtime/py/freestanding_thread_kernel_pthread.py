@@ -905,6 +905,11 @@ def _enter_exited(frame) -> int:
         return 0
     lock = global_load_ptr("pcc_world_lock_py")
     pthread_mutex_lock(lock)
+    # A C API wait can be nested inside Py_BEGIN_ALLOW_THREADS. The
+    # outer scope owns the published frame and the single exited count.
+    if load_i64(record, 16) == 2:
+        pthread_mutex_unlock(lock)
+        return 0
     _thread_record_mark(2, frame)
     _world_store_i64(
         global_addr("pcc_exited_thread_count_py"),

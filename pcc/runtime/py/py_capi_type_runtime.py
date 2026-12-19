@@ -70,8 +70,10 @@ from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_
 from pcc.unsafe import (
     atomic_cas_i32,
     atomic_cas_i64,
+    atomic_clear,
     atomic_load_i32,
     atomic_load_i64,
+    atomic_test_and_set,
     call_i64_ptr2,
     call_i64_ptr3,
     cstr,
@@ -85,6 +87,7 @@ from pcc.unsafe import (
     f64_pair_first,
     f64_pair_make,
     f64_pair_second,
+    frame_address,
     function_addr,
     global_addr,
     global_load_ptr,
@@ -1201,14 +1204,31 @@ strtol_c = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
 strtoul_c = extern("strtoul", (c_ptr, c_ptr, c_int32), c_int64)
 
 
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
+pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+
+
 @c_abi_typed_export("PyMutex_Lock", "void", ("ptr",))
 def PyMutex_Lock(m) -> None:
-    return
+    # Python.h permits adjacent, zero-initialized one-byte locks. Never
+    # widen the exchange to the containing word. On contention publish a
+    # stable frame while sleeping and rejoin before touching the byte.
+    while atomic_test_and_set(m, 0, "acquire") != 0:
+        entered: int = pcc_thread_blocking_enter(frame_address())
+        pcc_platform_sleep_ns(50000)
+        pcc_thread_blocking_leave(entered)
 
 
 @c_abi_typed_export("PyMutex_Unlock", "void", ("ptr",))
 def PyMutex_Unlock(m) -> None:
-    return
+    # An unlock of an unlocked mutex is a fatal C API misuse. Test it
+    # atomically so that another thread can be trying to acquire the byte.
+    if atomic_test_and_set(m, 0, "relaxed") == 0:
+        pcc_platform_abort()
+        return
+    atomic_clear(m, 0, "release")
 
 
 # PyGILState nesting on this thread, and whether its first Ensure attached it.
