@@ -100,7 +100,7 @@ PLATFORM_MACHINE_ABIS = {
     'SystemTimeToTzSpecificLocalTimeEx': ('(c_ptr,c_ptr,c_ptr)', 'c_int'),
     'TerminateJobObject': ('(c_ptr,c_int)', 'c_int'),
     'TerminateProcess': ('(c_ptr,c_int)', 'c_int'),
-    'TryAcquireSRWLockExclusive': ('(c_ptr,)', 'c_int'),
+    'TryAcquireSRWLockExclusive': ('(c_ptr,)', 'c_uint8'),
     'VirtualAlloc': ('(c_ptr,c_int64,c_int,c_int)', 'c_ptr'),
     'VirtualFree': ('(c_ptr,c_int64,c_int)', 'c_int'),
     'WSAGetLastError': ('()', 'c_int'),

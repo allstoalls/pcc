@@ -6,7 +6,7 @@ implemented here. No pthread DLL or C runtime is linked.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_int, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int, c_int64, c_ptr, c_uint8, c_void, extern
 from pcc.unsafe import (
     malloc, free, null, ptr_is_null, load_ptr, load_i32, load_i64, store_ptr, store_i64,
     function_addr, call_ptr1, atomic_rmw_i64, stack_alloc,
@@ -18,7 +18,10 @@ CreateThread = extern("CreateThread", (c_ptr, c_int64, c_ptr, c_ptr, c_int, c_pt
 WaitForSingleObject = extern("WaitForSingleObject", (c_ptr, c_int), c_int)
 CloseHandle = extern("CloseHandle", (c_ptr,), c_int)
 AcquireSRWLockExclusive = extern("AcquireSRWLockExclusive", (c_ptr,), c_void)
-TryAcquireSRWLockExclusive = extern("TryAcquireSRWLockExclusive", (c_ptr,), c_int)
+# Windows BOOLEAN occupies only AL. The other return bits can remain
+# nonzero when a contended try fails, so reading a BOOL would grant a
+# caller ownership of a lock it never acquired.
+TryAcquireSRWLockExclusive = extern("TryAcquireSRWLockExclusive", (c_ptr,), c_uint8)
 ReleaseSRWLockExclusive = extern("ReleaseSRWLockExclusive", (c_ptr,), c_void)
 SleepConditionVariableSRW = extern("SleepConditionVariableSRW", (c_ptr, c_ptr, c_int, c_int), c_int)
 WakeConditionVariable = extern("WakeConditionVariable", (c_ptr,), c_void)
