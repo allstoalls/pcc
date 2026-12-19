@@ -49,7 +49,7 @@ def test_capi_exception_runtime_compiles_through_owned_builder(tmp_path):
         ("PyErr_SetObject", r"ptr %type, ptr %value"),
     ):
         assert re.search(r"^define[^\n]*@" + symbol + r"\(" + parameters + r"\)", text, re.M)
-    for helper in ("_capi_is_unicode_sentinel", "_capi_is_unicode_encode_type",
+    for helper in ("_exception_token", "_capi_is_unicode_encode_type",
                    "_capi_set_unicode_encode_value"):
         match = re.search(r"^define[^\n]*@[^\n]*" + helper + r"\(ptr %\w+\)[^\n{]*\{\n(.*?)^}", text, re.M | re.S)
         assert match, helper

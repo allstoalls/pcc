@@ -3139,6 +3139,7 @@ def test_c_api_type_bridge_is_owned_by_pcc_python(
         "PyType_IsSubtype",
         "pcc_capi_type_object_issubclass",
         "pcc_capi_class_to_type",
+        "pcc_capi_class_type_owner",
         "pcc_capi_type_to_class",
         "pcc_capi_type_has_class",
     ):

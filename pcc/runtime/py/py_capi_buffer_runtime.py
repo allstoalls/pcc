@@ -19,7 +19,8 @@ one collector never moves the payload, so no exporter record exists.
 
 Owned surface (stable C ABI names):
 
-  PyObject_CheckBuffer, PyObject_GetBuffer, PyMemoryView_Check,
+  PyObject_CheckBuffer, PyObject_GetBuffer, PyByteArray_FromStringAndSize,
+  PyMemoryView_Check,
   PyMemoryView_FromObject, PyMemoryView_FromMemory
 
 Public object type tags come from the generated ``py_abi_constants`` module.
@@ -156,10 +157,14 @@ def _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) -> c_ptr:
 def _bytearray_from_memory(data, length: int) -> c_ptr:
     if length < 0:
         length = 0
-    # Preserve this C factory's allocation size; 48 is not the payload offset.
+    # This factory reserves 48 bytes plus one for the trailing NUL.
+    if length > 9223372036854775807 - 49:
+        py_raise_owned(py_exc_new(19, cstr("byte count is too large")))
+        return null()
     total: int = 48 + length + 1
     obj = pcc_gc_alloc(total, PY_TYPE_BYTEARRAY, 0)  # PY_TYPE_BYTEARRAY
     if ptr_is_null(obj):
+        py_raise_owned(py_exc_new(19, cstr("bytearray: out of memory")))
         return null()
     store_i64(obj, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, length)
     payload = py_bytes_data_ptr(obj)
@@ -167,6 +172,14 @@ def _bytearray_from_memory(data, length: int) -> c_ptr:
         memcpy(payload, data, length)
     store_i8(payload, length, 0)
     return obj
+
+
+@c_abi_typed_export("PyByteArray_FromStringAndSize", "ptr", ("ptr", "i64"))
+def PyByteArray_FromStringAndSize(data, size: int) -> c_ptr:
+    if size < 0:
+        py_raise_owned(py_exc_new(64, cstr("Negative size passed to PyByteArray_FromStringAndSize")))
+        return null()
+    return _bytearray_from_memory(data, size)
 
 
 @c_abi_typed_export("PyObject_CheckBuffer", "i32", ("ptr",))

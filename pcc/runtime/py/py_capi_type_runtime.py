@@ -839,13 +839,21 @@ def pcc_capi_class_to_type(value) -> c_ptr:
     return made
 
 
+@c_abi_typed_export("pcc_capi_class_type_owner", "ptr", ("ptr",))
+def pcc_capi_class_type_owner(t) -> c_ptr:
+    """Borrow the managed class retained by its published C type object."""
+    if _class_type_tag(t) < 0:
+        return null()
+    return load_ptr(t, 920)
+
+
 @c_abi_typed_export("pcc_capi_type_to_class", "ptr", ("ptr",))
 def pcc_capi_type_to_class(t) -> c_ptr:
     """The class a type object stands for, as a new reference: a pcc class's
     for its type object, a builtin class for its token. NULL for a C type
     and for anything else, which stays itself."""
-    if _class_type_tag(t) >= 0:
-        cls = load_ptr(t, 920)
+    cls = pcc_capi_class_type_owner(t)
+    if not ptr_is_null(cls):
         py_incref(cls)
         return cls
     builtin_tag: int = _static_type_class_tag(_static_type_index(t))

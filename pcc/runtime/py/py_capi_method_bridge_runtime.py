@@ -10,7 +10,7 @@ fixed-signature indirect-call intrinsics.
 Owned surface (stable C ABI names):
 
   pcc_capi_builtin_object_getattr
-  pcc_capi_method_func_new
+  pcc_capi_method_func_new, PyCFunction_New, PyCFunction_NewEx
   pcc_capi_method_call_entry (in py_capi_method_entry)
   pcc_capi_prepare_call_args
 
@@ -86,6 +86,7 @@ strcmp_c = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 pcc_capi_method_call_entry_address = extern("pcc_capi_method_call_entry_address", (), c_ptr)
 
@@ -266,6 +267,31 @@ def pcc_capi_method_func_new(self_obj, method) -> c_ptr:
         py_decref(captures)
         return _method_func_finish(fn, self_obj, method)
     return null()
+
+
+@c_abi_typed_export("PyCFunction_New", "ptr", ("ptr", "ptr"))
+def PyCFunction_New(method, receiver) -> c_ptr:
+    return PyCFunction_NewEx(method, receiver, null())
+
+
+@c_abi_typed_export("PyCFunction_NewEx", "ptr", ("ptr", "ptr", "ptr"))
+def PyCFunction_NewEx(method, receiver, module) -> c_ptr:
+    # A method definition lives as long as its extension. The wrapper owns
+    # the receiver and the module attribute, as for a published C method.
+    if ptr_is_null(method) or load_i32(method, 16) & 0x0200:  # METH_METHOD requires a defining class
+        py_raise_owned(py_exc_new(64, cstr("invalid method definition for PyCFunction_NewEx")))
+        return null()
+    fn = pcc_capi_method_func_new(receiver, method)
+    if ptr_is_null(fn):
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(64, cstr("invalid calling convention for PyCFunction_NewEx")))
+        return null()
+    if ptr_is_null(module):
+        module = _py_none()
+    if py_obj_setattr(fn, cstr("__module__"), module) != 0:
+        py_decref(fn)
+        return null()
+    return fn
 
 
 def _method_call_entry_addr() -> c_ptr:

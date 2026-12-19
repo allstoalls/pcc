@@ -678,6 +678,8 @@ typedef struct {
 #endif
 
 /* C-function object accessors (numpy reads m_ml/m_self off PyCFunctionObject). */
+PyObject *PyCFunction_New(PyMethodDef *method, PyObject *self);
+PyObject *PyCFunction_NewEx(PyMethodDef *method, PyObject *self, PyObject *module);
 PyCFunction PyCFunction_GetFunction(PyObject *op);
 PyObject *PyCFunction_GetSelf(PyObject *op);
 int PyCFunction_GetFlags(PyObject *op);
@@ -705,6 +707,8 @@ void PyErr_NormalizeException(PyObject **exc, PyObject **val, PyObject **tb);
 PyObject *PyEval_GetBuiltins(void);
 void PyException_SetCause(PyObject *self, PyObject *cause);
 void PyException_SetContext(PyObject *self, PyObject *context);
+int PyExceptionClass_Check(PyObject *obj);
+int PyExceptionInstance_Check(PyObject *obj);
 PyObject *PyException_GetTraceback(PyObject *self);
 int PyException_SetTraceback(PyObject *self, PyObject *tb);
 int PyObject_AsFileDescriptor(PyObject *o);
@@ -1321,6 +1325,7 @@ int PyBytes_CheckExact(PyObject *obj);
 #define PyBytes_GET_SIZE(obj) PyBytes_Size((obj))
 PyObject *PyBytes_FromObject(PyObject *obj);
 
+PyObject *PyByteArray_FromStringAndSize(const char *data, Py_ssize_t size);
 int PyByteArray_Check(PyObject *obj);
 int PyByteArray_CheckExact(PyObject *obj);
 char *PyByteArray_AsString(PyObject *obj);

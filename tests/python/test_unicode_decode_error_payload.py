@@ -198,7 +198,7 @@ def test_decode_capi_sentinel_and_builtin_class_normalize_full_payload():
             memory.maps['pcc_capi_unicode_string_owned_map']=1
             namespace.update(global_load_ptr=lambda name:symbols.get(name,memory.none),c_abi_typed_export=lambda *_args:lambda fn:fn)
             tree=ast.parse((ROOT/'pcc/runtime/py/py_capi_exc_runtime.py').read_text())
-            names={'pcc_capi_exception_tag','pcc_capi_exception_class','_capi_is_unicode_sentinel','_capi_is_unicode_encode_type','_capi_set_unicode_encode_value','_capi_is_unicode_decode_type','_capi_set_unicode_decode_value','PyErr_SetObject','PyErr_SetString','PyErr_SetNone'}
+            names={'pcc_capi_exception_tag','pcc_capi_exception_class','_exception_token','_capi_is_unicode_encode_type','_capi_set_unicode_encode_value','_capi_is_unicode_decode_type','_capi_set_unicode_decode_value','PyErr_SetObject','PyErr_SetString','PyErr_SetNone'}
             exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'capi_decode','exec'),namespace)
             type_obj=memory.class_cache.fields[58*8] if direct_class else symbols['PyExc_UnicodeDecodeError']
             if operation=='PyErr_SetObject':

@@ -100,9 +100,12 @@ py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
+pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 PyException_GetTraceback = extern("PyException_GetTraceback", (c_ptr,), c_ptr)
 PyException_SetTraceback = extern("PyException_SetTraceback", (c_ptr, c_ptr), c_int32)
@@ -288,24 +291,53 @@ def pcc_capi_exception_tag(type) -> int:
     return 1  # PY_EXC_EXCEPTION
 
 
+def _exception_token(obj) -> int:
+    # PyExc_* point to small native tokens, never read them as heap objects.
+    # The tag lookup historically uses Exception as its unknown fallback.
+    if ptr_eq(obj, global_load_ptr("PyExc_Exception")):
+        return 1
+    return 1 if pcc_capi_exception_tag(obj) != 1 else 0
+
+
+@c_abi_typed_export("PyExceptionClass_Check", "i32", ("ptr",))
+def PyExceptionClass_Check(obj) -> int:
+    if ptr_is_null(obj):
+        return 0
+    if _exception_token(obj):
+        return 1
+    # pcc_capi_prepare_call_args passes the C type object to the callback.
+    # Its retained class and the canonical BaseException cache are borrowed.
+    if pcc_capi_is_type_object_value(obj):
+        obj = pcc_capi_class_type_owner(obj)
+        if ptr_is_null(obj):
+            return 0
+    if is_tagged_int(obj) or load_i32(obj, 8) != PY_TYPE_CLASS:
+        return 0
+    return py_exc_matches(obj, pcc_gc_load_ptr(null(), global_addr("py_exc_classes")))
+
+
+@c_abi_typed_export("PyExceptionInstance_Check", "i32", ("ptr",))
+def PyExceptionInstance_Check(obj) -> int:
+    if ptr_is_null(obj) or _exception_token(obj) or is_tagged_int(obj):
+        return 0
+    if pcc_capi_is_type_object_value(obj):
+        return 0
+    return 0 if ptr_is_null(py_exc_state(obj)) else 1
+
+
 # These helpers share the runtime's implicit pointer ABI with their callers.
 # The type may be a raw PyExc sentinel or a managed class, and value is a
 # manually rooted PyObject*. A physical C-ABI ptr does not establish the
 # explicit c_ptr view required by raw-pointer-annotated Python parameters.
-def _capi_is_unicode_sentinel(type) -> int:
-    if ptr_eq(type, global_load_ptr("PyExc_UnicodeError")):
-        return 1
-    if ptr_eq(type, global_load_ptr("PyExc_UnicodeDecodeError")):
-        return 1
-    return ptr_eq(type, global_load_ptr("PyExc_UnicodeEncodeError"))
-
-
 @c_abi_typed_export("pcc_capi_exception_class", "ptr", ("ptr",))
 def pcc_capi_exception_class(type):
     if ptr_is_null(type):
         return null()
-    if _capi_is_unicode_sentinel(type) != 0:
+    if _exception_token(type) != 0:
         return py_exc_builtin_class(pcc_capi_exception_tag(type))
+    owner = pcc_capi_class_type_owner(type)
+    if not ptr_is_null(owner):
+        return owner
     if not is_tagged_int(type) and load_i32(type, 8) == PY_TYPE_CLASS:  # PY_TYPE_CLASS
         return type
     return py_exc_builtin_class(pcc_capi_exception_tag(type))
@@ -483,7 +515,7 @@ def PyErr_GivenExceptionMatches(given, exc) -> int:
     if ptr_is_null(given) or ptr_is_null(exc):
         return 0
     # CPython: exc may be a tuple of exception classes; match each element.
-    if not is_tagged_int(exc) and load_i32(exc, 8) == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
+    if not _exception_token(exc) and not is_tagged_int(exc) and load_i32(exc, 8) == PY_TYPE_TUPLE:
         n = py_tuple_len(exc)
         i: int = 0
         while i < n:
@@ -497,8 +529,12 @@ def PyErr_GivenExceptionMatches(given, exc) -> int:
     cls = pcc_capi_exception_class(exc)
     if ptr_is_null(cls):
         return 0
-    if _capi_is_unicode_sentinel(given) != 0:
+    if _exception_token(given):
         given = pcc_capi_exception_class(given)
+    elif pcc_capi_is_type_object_value(given):
+        if not PyExceptionClass_Check(given):
+            return ptr_eq(given, exc)
+        given = pcc_capi_class_type_owner(given)
     if py_exc_matches(given, cls) != 0:
         return 1
     return 0
