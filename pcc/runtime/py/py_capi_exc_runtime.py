@@ -80,6 +80,7 @@ from pcc.unsafe import (
     va_end,
     va_start,
     wrapping_mul_i64,
+    write,
 )
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -600,7 +601,8 @@ def PyErr_NewException(name, base, dict):
     return cls
 
 
-PyImport_ImportModule = extern("PyImport_ImportModule", (c_ptr,), c_ptr)
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_subs_exc_name = extern("py_subs_exc_name", (c_int64,), c_ptr)
 PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
 PyObject_CallObject = extern("PyObject_CallObject", (c_ptr, c_ptr), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
@@ -623,9 +625,31 @@ define_global_i32("pcc_capi_warning_owned_map", _WARN_SLOTS)
 
 
 def _warn_with_filters(slots, category, message, stack_level: int) -> int:
-    store_ptr(slots, _WARN_MODULE, PyImport_ImportModule(cstr("warnings")))
+    # PyExc_* symbols are C API tokens. Only actual classes can be
+    # passed to the compiled warnings module. NULL selects RuntimeWarning.
+    if ptr_is_null(category):
+        category = global_load_ptr("PyExc_RuntimeWarning")
+    tag: int = pcc_capi_exception_tag(category)
+    store_ptr(slots, _WARN_MODULE, py_compiled_module_import_by_name(cstr("warnings")))
     if ptr_is_null(load_ptr(slots, _WARN_MODULE)):
-        return -1
+        if not ptr_is_null(py_current_exception()):
+            return -1
+        # A standalone C executable has no compiled Python modules or
+        # filters. Emit the warning directly, preserving the C ABI result.
+        if tag == 1 and not ptr_eq(category, global_load_ptr("PyExc_Exception")):
+            store_ptr(slots, _WARN_TEXT, PyObject_GetAttrString(category, cstr("__name__")))
+            if ptr_is_null(load_ptr(slots, _WARN_TEXT)):
+                return -1
+            name = py_str_utf8(load_ptr(slots, _WARN_TEXT))
+        else:
+            name = py_subs_exc_name(tag)
+        if ptr_is_null(name):
+            return -1
+        write(2, name, strlen(name))
+        write(2, cstr(": "), 2)
+        write(2, message, strlen(message))
+        write(2, cstr("\n"), 1)
+        return 0
     store_ptr(slots, _WARN_FUNCTION, PyObject_GetAttrString(load_ptr(slots, _WARN_MODULE), cstr("warn")))
     if ptr_is_null(load_ptr(slots, _WARN_FUNCTION)):
         return -1
@@ -638,12 +662,7 @@ def _warn_with_filters(slots, category, message, stack_level: int) -> int:
     store_ptr(slots, _WARN_LEVEL, py_int_from_i64(stack_level if stack_level > 0 else 1))
     if ptr_is_null(load_ptr(slots, _WARN_LEVEL)):
         return -1
-    # PyExc_* symbols are C API tokens. Only actual classes can be
-    # passed to the compiled warnings module. NULL selects RuntimeWarning.
-    if ptr_is_null(category):
-        category = global_load_ptr("PyExc_RuntimeWarning")
-    tag: int = pcc_capi_exception_tag(category)
-    if tag != 1:
+    if tag != 1 or ptr_eq(category, global_load_ptr("PyExc_Exception")):
         cls = py_exc_builtin_class(tag)
     else:
         cls = pcc_capi_exception_class(category)
