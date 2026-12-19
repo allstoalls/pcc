@@ -45,27 +45,57 @@ def read_json(path, hashes, key, schema=None):
     return data
 
 
+def stage_samples(folder, number, result, identity, hashes):
+    """Only an outer, single-stage guard observes the native smoke as well as the build."""
+    samples = folder / "samples.tsv"
+    rows = []
+    if samples.is_file():
+        lines = read_file(samples, hashes, "samples").decode().splitlines()
+        require(lines and lines[0].split("\t") == [
+            "elapsed_s", "tree_rss_bytes", "process_count", "largest_pid",
+            "largest_rss_bytes", "largest_command",
+        ], "unexpected process sample header")
+        rows = [line.split("\t", 5) for line in lines[1:]]
+        require(all(len(row) == 6 for row in rows), "incomplete process sample")
+    guard_path = folder / "result.json"
+    if not guard_path.is_file():
+        return rows, None
+    guard = read_json(guard_path, hashes, "process_guard", "pcc.process_tree_sample.v1")
+    require(guard.get("status") == "COMPLETE" and duration(guard, "returncode") == 0
+            and guard["elapsed_s"] * 1000 >= result["wall_ms"], f"incomplete Stage{number} guard")
+    if samples.is_file():
+        require(duration(guard, "sample_count") == len(rows), "incomplete process samples")
+    command = guard.get("command", [])
+    env = guard.get("environment")
+    if not (isinstance(env, dict) and isinstance(command, list)
+            and any(Path(arg).name == "bootstrap.py" for arg in command)
+            and command.count("--out-dir") == command.count("--stage") == 1):
+        return rows, None
+    output = command[command.index("--out-dir") + 1:][:1]
+    stage = command[command.index("--stage") + 1:][:1]
+    require(stage == [str(number)] and output == [str(Path(result["output"]).parent)],
+            f"stale Stage{number} guard")
+    if number == 1:
+        identity["guard_disables_bytecode_writes"] = bool(env.get("PYTHONDONTWRITEBYTECODE"))
+        identity["guard_sets_pycache_prefix"] = bool(env.get("PYTHONPYCACHEPREFIX"))
+    if not rows or "peak_tree_rss_bytes" not in guard:
+        return rows, None
+    # The compiler alone or its largest worker cannot establish tree parity.
+    peak = duration(guard, "peak_tree_rss_bytes")
+    limit = duration(guard, "max_tree_rss_bytes")
+    interval = guard["interval_s"]
+    require(peak > 0 and peak == max(int(row[1]) for row in rows)
+            and identity.get("peak_tree_rss_bytes", peak) == peak, "inconsistent stage tree RSS")
+    if not limit or guard.get("post_exit_cleanup_pids") or guard.get("terminal_processes"):
+        return rows, None
+    require(peak <= limit and type(interval) in (int, float) and math.isfinite(interval)
+            and interval > 0, "invalid stage tree RSS guard")
+    return rows, dict(peak_tree_rss_bytes=peak, max_tree_rss_bytes=limit, interval_s=interval)
+
+
 def stage_metadata(folder, number, result, hashes):
     """Only use the runtime line from the same successful, single-stage log."""
     identity = {"backend": result["backend"]}
-    guard_path = folder / "result.json"
-    if number == 1 and guard_path.is_file():
-        guard = read_json(guard_path, hashes, "process_guard", "pcc.process_tree_sample.v1")
-        require(guard.get("status") == "COMPLETE" and duration(guard, "returncode") == 0
-                and guard["elapsed_s"] * 1000 >= result["wall_ms"], "incomplete Stage1 guard")
-        command = guard.get("command", [])
-        env = guard.get("environment")
-        # The guard describes the launch environment, not the contents of
-        # an existing cache or child overrides. Never print cache paths.
-        if (isinstance(env, dict) and isinstance(command, list)
-                and any(Path(arg).name == "bootstrap.py" for arg in command)
-                and command.count("--out-dir") == command.count("--stage") == 1):
-            output = command[command.index("--out-dir") + 1:][:1]
-            stage = command[command.index("--stage") + 1:][:1]
-            require(stage == ["1"] and output == [str(Path(result["output"]).parent)],
-                    "stale Stage1 guard")
-            identity["guard_disables_bytecode_writes"] = bool(env.get("PYTHONDONTWRITEBYTECODE"))
-            identity["guard_sets_pycache_prefix"] = bool(env.get("PYTHONPYCACHEPREFIX"))
     if (folder / "stdout").is_file():
         output = read_file(folder / "stdout", hashes, "stdout").decode()
         results = [line for line in output.splitlines() if line.startswith("PCC_BOOTSTRAP_STAGE_RESULT ")]
@@ -257,10 +287,9 @@ def worker_window(lines, profile_ms, deferred, expected):
     return window, completed
 
 
-def sampled_emission(folder, result, hashes, window, tasks, modules, top):
+def sampled_emission(rows, result, window, tasks, modules, top):
     """Attribute only observed deferred PIDX -> PCO commands, never all unknown tasks."""
-    samples = folder / "samples.tsv"
-    if not (window.get("anchored_after_profile") and modules and samples.is_file()):
+    if not (window.get("anchored_after_profile") and modules and rows):
         return {}
     by_index = {m["index"]: m["module"] for m in modules.values()}
     # PID alone can be reused. Require the exact output stem, coordinator
@@ -270,19 +299,8 @@ def sampled_emission(folder, result, hashes, window, tasks, modules, top):
         rf" --pcc-self-backend-indexed-emit-worker {directory}/module_(\d+)\.direct\.pidx "
         rf"{directory}/module_\1\.direct\.pco PCO$"
     )
-    rows = read_file(samples, hashes, "samples").decode().splitlines()
-    require(rows and rows[0].split("\t")[3::2] == ["largest_pid", "largest_command"],
-            "unexpected process sample header")
-    guard_path = folder / "result.json"
-    if guard_path.is_file():
-        guard = read_json(guard_path, hashes, "process_guard", "pcc.process_tree_sample.v1")
-        require(guard.get("status") == "COMPLETE" and duration(guard, "returncode") == 0 and
-                duration(guard, "sample_count") == len(rows) - 1 and
-                guard["elapsed_s"] * 1000 >= result["wall_ms"], "incomplete process samples")
     seen = {}
-    for row in rows[1:]:
-        fields = row.split("\t", 5)
-        require(len(fields) == 6, "incomplete process sample")
+    for fields in rows:
         match = pattern.search(fields[5])
         if match:
             index = int(match[1])
@@ -394,6 +412,7 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
     require(wall == compile_ms + barrier and compile_ms > 0, "inconsistent stage wall time")
     gap = max(0, wall - target_ms)
     identity = stage_metadata(folder, number, result, hashes)
+    samples, process_tree = stage_samples(folder, number, result, identity, hashes)
     notes = []
     profile_file = profile / f"{prefix}.json"
     phases, counters, total = {}, {}, None
@@ -426,7 +445,7 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
         lines = read_file(folder / "stderr", hashes, "stderr").decode().splitlines()
     modules = module_metrics(lines, identity, identity.get("multi_files"))
     window, tasks = worker_window(lines, total, deferred and total is not None, compile_ms - (total or 0))
-    emission = sampled_emission(folder, result, hashes, window, tasks, modules, top)
+    emission = sampled_emission(samples, result, window, tasks, modules, top)
     detail = {}
     link = None
     if handoffs is not None:
@@ -473,7 +492,7 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
     hot = sorted(modules.values(), key=lambda m: (-m["codegen_ms"], m["module"]))
     return {
         "stage": number, "identity": identity, "evidence_sha256": hashes,
-        "wall_ms": wall, "gap_ms": gap, "compile_wall_ms": compile_ms,
+        "wall_ms": wall, "gap_ms": gap, "compile_wall_ms": compile_ms, "process_tree": process_tree,
         "compile_cpu_ms": cpu, "publish_and_check_ms": barrier,
         "coordinator_profile_ms": total, "deferred": deferred,
         "profile_routes": dict(Counter(m["route"] for m in modules.values())),

@@ -458,13 +458,23 @@ def cold_gate(report, loads):
     a = first["identity"]
     comparison = report["comparison"]
     fixed_pair(first, second, comparison)
-    eligible = True
+    trees = [stage.get("process_tree") or {} for stage in (first, second)]
+    peaks = [tree.get("peak_tree_rss_bytes") for tree in trees]
+    comparable = all(type(v) is int and v > 0 for v in peaks)
+    eligible = (comparable and not comparison["different_settings"]
+                and all(trees[0].get(k) == trees[1].get(k) for k in ("max_tree_rss_bytes", "interval_s")))
     for label, stage, load in zip(("stage1", "chain"), (first, second), loads, strict=True):
         before, timed = load["windows"]
         require(before["case"] == "before" and timed["case"] == label, "wrong stage load")
         preflight = load.get("preflight", [])
         guard = stage["evidence_sha256"].get("process_guard")
+        samples = stage["evidence_sha256"].get("samples")
+        tree = stage.get("process_tree") or {}
+        cap, interval = tree.get("max_tree_rss_bytes"), tree.get("interval_s")
         eligible &= (isinstance(guard, str) and len(guard) == 64 and guard == load.get("process_guard_sha256")
+                     and isinstance(samples, str) and len(samples) == 64
+                     and comparable and type(cap) is int and tree["peak_tree_rss_bytes"] <= cap
+                     and type(interval) in (float, int) and math.isfinite(interval) and interval > 0
                      and len(preflight) == 3 and all(type(v) in (float, int) and 0 <= v < 15 for v in preflight)
                      and timed["seconds"] * 1000 >= stage["wall_ms"]
                      and load["status"] == "ok" and before["background_percent"] is not None
@@ -472,9 +482,12 @@ def cold_gate(report, loads):
                      and 0 <= timed["background_percent"] <= 20)
     one, two = [_positive(row["wall_ms"]) for row in (first, second)]
     return dict(stage1_ms=one, stage2_ms=two, stage2_minus_stage1_ms=two - one,
+                stage1_peak_tree_rss_bytes=peaks[0], stage2_peak_tree_rss_bytes=peaks[1],
+                stage2_minus_stage1_peak_tree_rss_bytes=peaks[1] - peaks[0] if comparable else None,
                 source=a["source"], image=a["image_sha256"], modules=a["multi_files"],
                 different_settings=comparison["different_settings"], eligible=eligible,
-                target_met=eligible and two <= one <= 500000, evidence_sha256=digest([report, loads]))
+                target_met=eligible and two <= one <= 500000 and peaks[1] <= peaks[0],
+                evidence_sha256=digest([report, loads]))
 
 
 def main(argv=None):

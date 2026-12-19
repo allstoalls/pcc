@@ -391,9 +391,16 @@ noise. Ties keep the baseline. A local win never changes production defaults.
 `perf_host_load.HostLoad.report()` files. For each stage record `before`
 and the entire guarded invocation (`stage1` or `chain`). Add the three
 `preflight` CPU percentages and `process_guard_sha256` of that stage's
-guard result. Unbound or busy measurements cannot meet the time target.
-Both images and all module inputs and outputs must match. The goal requires
-Stage2 ≤ Stage1 ≤ 500 seconds. A PIDX replay alone cannot establish this.
+guard result. Keep each single-stage `bootstrap.py` launch under the outer
+process-tree sampler through the native smoke. Retain its `result.json` and
+`samples.tsv` in that stage's directory. The recorded peak must equal the
+largest aggregate tree RSS sample and any peak in the manifest. Use the same
+worker settings, sampling interval and RSS cap for both stages.
+
+The goal requires Stage2 ≤ Stage1 ≤ 500 seconds including native execution
+and Stage2 peak tree RSS ≤ Stage1 peak tree RSS. Both images and all module
+inputs and outputs must match. Missing samples, mismatched settings and busy
+measurements are ineligible. A PIDX replay alone cannot establish this.
 
 ## Choosing a compiler measurement
 

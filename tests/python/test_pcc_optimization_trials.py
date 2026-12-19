@@ -152,7 +152,9 @@ def test_cold_gate_requires_correctness_load_and_both_budgets():
                     multi_files=2, multi_frontend_action_cache_hits=0)
     costs = dict(schema="pcc.optimization_opportunities.v1",
                  stages=[dict(stage=i, identity=dict(identity), fallback_records=0, wall_ms=500000,
-                              evidence_sha256=dict(process_guard=str(i) * 64))
+                              process_tree=dict(peak_tree_rss_bytes=100, max_tree_rss_bytes=200,
+                                                interval_s=0.25),
+                              evidence_sha256=dict(process_guard=str(i) * 64, samples="f" * 64))
                          for i in [1, 2]],
                  comparison=dict(images_match=True, missing_identity=[], different_settings=[],
                                  matching_artifacts=dict(pidx_sha256=2, pco_sha256=2)))
@@ -161,6 +163,26 @@ def test_cold_gate_requires_correctness_load_and_both_budgets():
                            dict(case=k, seconds=501, background_percent=20)])
              for i, k in enumerate(("stage1", "chain"), start=1)]
     assert trials.cold_gate(costs, loads)["target_met"]
+    first, second = costs["stages"]
+    second["process_tree"]["peak_tree_rss_bytes"] = 101
+    result = trials.cold_gate(costs, loads)
+    assert result["eligible"] and not result["target_met"]
+    assert result["stage2_minus_stage1_peak_tree_rss_bytes"] == 1
+    second["process_tree"]["peak_tree_rss_bytes"] = 99
+    assert trials.cold_gate(costs, loads)["target_met"]
+    for key, value in [("peak_tree_rss_bytes", 0), ("peak_tree_rss_bytes", True),
+                       ("max_tree_rss_bytes", 201), ("interval_s", 1.0)]:
+        incomplete = deepcopy(costs)
+        incomplete["stages"][1]["process_tree"][key] = value
+        assert not trials.cold_gate(incomplete, loads)["eligible"]
+    tree = first.pop("process_tree")
+    first["identity"]["peak_tree_rss_bytes"] = 110
+    assert not trials.cold_gate(costs, loads)["eligible"]
+    first["process_tree"] = tree
+    del first["identity"]["peak_tree_rss_bytes"]
+    costs["comparison"]["different_settings"] = ["backend_jobs"]
+    assert not trials.cold_gate(costs, loads)["target_met"]
+    costs["comparison"]["different_settings"] = []
     costs["stages"][0]["wall_ms"] = 490000
     assert not trials.cold_gate(costs, loads)["target_met"]
     costs["stages"][0]["wall_ms"] = 501000

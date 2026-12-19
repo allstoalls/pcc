@@ -60,6 +60,39 @@ def pair(tmp_path):
     return stage(tmp_path, 1), stage(tmp_path, 2)
 
 
+@pytest.mark.parametrize("number", [1, 2])
+def test_whole_stage_rss_uses_guarded_tree_and_checks_raw_samples(pair, tmp_path, number):
+    folder = pair[number - 1]
+    path = folder / "result.json"
+    write(path, {
+        "schema": "pcc.process_tree_sample.v1", "status": "COMPLETE",
+        "returncode": 0, "elapsed_s": 11.5, "interval_s": 0.25, "sample_count": 2,
+        "peak_tree_rss_bytes": 150, "max_tree_rss_bytes": 200,
+        "command": ["python", "scripts/bootstrap.py", "--stage", str(number),
+                    "--from-stage", str(number), "--out-dir", "/frozen"],
+        "environment": {},
+    })
+    samples = folder / "samples.tsv"
+    samples.write_text(
+        "elapsed_s\ttree_rss_bytes\tprocess_count\tlargest_pid\tlargest_rss_bytes\tlargest_command\n"
+        "0.1\t100\t1\t4\t100\tcompiler\n"
+        "11.1\t150\t2\t5\t80\tsmoke\n"
+    )
+    info = tool.analyze(*pair)["stages"][number - 1]
+    assert info["process_tree"] == dict(peak_tree_rss_bytes=150, max_tree_rss_bytes=200,
+                                        interval_s=0.25)
+    assert info["evidence_sha256"]["samples"] == hashlib.sha256(samples.read_bytes()).hexdigest()
+    change(path, peak_tree_rss_bytes=100)
+    with pytest.raises(ValueError, match="tree RSS"):
+        tool.analyze(*pair)
+    change(path, peak_tree_rss_bytes=150)
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    manifest["stages"][number - 1]["peak_tree_rss_bytes"] = 149
+    write(tmp_path / "manifest.json", manifest)
+    with pytest.raises(ValueError, match="tree RSS"):
+        tool.analyze(*pair)
+
+
 def test_nested_costs_worker_sum_and_cpu_are_not_additive(pair):
     report = tool.analyze(*pair, target_seconds=6)
     first, second = report["stages"]
