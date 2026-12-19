@@ -379,6 +379,19 @@ def test_archive_member_is_selected_by_unresolved_closure_only(compact):
     parse_static_executable(image)
     assert b"unusedunusedunused" not in image
     assert image == link_static_executable([start], archives=[archive])
+    assert image == link_static_executable([start], archives=(archive,))
+
+
+def test_elf_archive_defaults_match_compiled_argument_contract():
+    from inspect import signature
+    from typing import get_type_hints
+
+    # Native Stage1 checks arguments even when the caller omits archives.
+    for link in (link_static_executable, elf._link_static_executable_image):
+        assert signature(link).parameters["archives"].default == ()
+        assert get_type_hints(link)["archives"] == list[bytes] | tuple[bytes, ...]
+    obj = _exit_42_object()
+    assert elf._link_static_executable_image([obj]) == link_static_executable([obj], archives=[])
 
 
 @pytest.fixture

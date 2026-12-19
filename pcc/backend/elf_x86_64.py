@@ -1196,7 +1196,7 @@ def _aarch64_relocation_error_context(
 def link_static_executable(
     objects: list[ElfObject],
     *,
-    archives: list[bytes] = (),
+    archives: list[bytes] | tuple[bytes, ...] = (),
     entry: str = "_start",
     base_address: int = _BASE,
     archive_selections: list[tuple[int, str]] | None = None,
@@ -1404,7 +1404,7 @@ def _plan_published_stackmaps(objects):
 def _link_static_executable_image(
     objects: list[ElfObject],
     *,
-    archives: list[bytes] = (),
+    archives: list[bytes] | tuple[bytes, ...] = (),
     entry: str = "_start",
     base_address: int = _BASE,
     archive_selections: list[tuple[int, str]] | None = None,

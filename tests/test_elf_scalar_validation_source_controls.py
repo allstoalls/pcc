@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 import pytest
 from tests.elf_direct_rela_preimage import (
+    ARCHIVE_OWNER_SHA256, ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER,
+    without_archive_sequence_annotations,
     BASE_SHA256 as DIRECT_BASE, OWNER_SHA256 as DIRECT_OWNER,
     GUARD, ROW_SENTINEL, CURSOR_SETUP, CURSOR_CLEANUP, without_direct_rela_span,
 )
@@ -16,8 +18,19 @@ def _live_owner():
     return (Path(__file__).resolve().parents[1] / "pcc/backend/elf_x86_64.py").read_text()
 
 
-def test_direct_rela_inverse_exact():
+def test_archive_sequence_inverse_preserves_the_exact_rela_owner():
     live = _live_owner()
+    assert hashlib.sha256(live.encode()).hexdigest() == ARCHIVE_OWNER_SHA256
+    original = without_archive_sequence_annotations(live)
+    assert original.count(PREVIOUS_ARCHIVE_PARAMETER) == 2
+    assert original.replace(PREVIOUS_ARCHIVE_PARAMETER, ARCHIVE_PARAMETER) == live
+    assert without_archive_sequence_annotations(original) == original
+    with pytest.raises(AssertionError):
+        without_archive_sequence_annotations(live.replace(ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER, 1))
+
+
+def test_direct_rela_inverse_exact():
+    live = without_archive_sequence_annotations(_live_owner())
     assert hashlib.sha256(live.encode()).hexdigest() == DIRECT_OWNER
     prior = without_direct_rela_span(live)
     assert hashlib.sha256(prior.encode()).hexdigest() == DIRECT_BASE == OWNER_SHA256

@@ -11,7 +11,24 @@ CURSOR_CLEANUP = "            finally:\n                # A failing application 
 OLD_CLEANUP = '            del relocation_sources\n'
 
 
+ARCHIVE_OWNER_SHA256 = 'f3c0dc16bddaf0c5a9d5ffecfaed593cf7d540557f3734b4f9a0ce0f34e38e23'
+ARCHIVE_PARAMETER = '    archives: list[bytes] | tuple[bytes, ...] = (),'
+PREVIOUS_ARCHIVE_PARAMETER = '    archives: list[bytes] = (),'
+
+
+def without_archive_sequence_annotations(source):
+    """Restore the exact pre-annotation owner before checking the RELA delta."""
+    if ARCHIVE_PARAMETER not in source:
+        return source
+    assert hashlib.sha256(source.encode()).hexdigest() == ARCHIVE_OWNER_SHA256
+    assert source.count(ARCHIVE_PARAMETER) == 2
+    source = source.replace(ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER)
+    assert hashlib.sha256(source.encode()).hexdigest() == OWNER_SHA256
+    return source
+
+
 def without_direct_rela_span(source):
+    source = without_archive_sequence_annotations(source)
     if "def _staged_direct_packed_relocations_owned(" not in source:
         return source
     assert hashlib.sha256(source.encode()).hexdigest() == OWNER_SHA256
