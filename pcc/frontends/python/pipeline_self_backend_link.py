@@ -353,8 +353,6 @@ def _owned_macho_link_in_process(
             compact_budget = host_compact_stackmap_budget()
             if phase_events is not None:
                 phase_events("host_budget_available" if compact_budget is not None else "host_budget_unavailable")
-        if export_symbols and compact_budget is not None:
-            raise SelfBackendLinkError("native-extension exports do not support compact owned output")
         started = time.monotonic()
         phases = {"assemble_pool": 0.0, "decode_pco": 0.0, "prepare_link": 0.0,
                   "sign": 0.0, "validate": 0.0, "write": 0.0}
@@ -376,7 +374,10 @@ def _owned_macho_link_in_process(
         windowed = False
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
-            if compact_budget is not None and ordered and not extra_link_inputs and all(kind == "PCO" for kind, _path in ordered):
+            # Explicit export roots need ordinary archive selection. Keep
+            # compact accounting on the consuming source and image paths.
+            if (compact_budget is not None and not export_symbols and ordered
+                    and not extra_link_inputs and all(kind == "PCO" for kind, _path in ordered)):
                 from pcc.backend.macho_host_prepare import prepare_executable_from_paths
                 from pcc.backend.macho_host_output import _owned_output_supported
                 staged_rows = _owned_output_supported()
@@ -443,13 +444,14 @@ def _owned_macho_link_in_process(
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
                         runtime_main=True,
-                        required_symbols=export_symbols,
+                        required_symbols=export_symbols, compact_budget=compact_budget,
                     )]
                 else:
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
                         runtime_main=True,
-                        required_symbols=export_symbols, coordinator_timing=coordinator_timing,
+                        required_symbols=export_symbols, compact_budget=compact_budget,
+                        coordinator_timing=coordinator_timing,
                     )]
             elif compact_budget is None:
                 if coordinator_timing is None:
@@ -525,12 +527,13 @@ def _owned_macho_link_in_process(
             if coordinator_timing is None:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,
-                    export_symbols=export_symbols,
+                    export_symbols=export_symbols, compact_budget=compact_budget,
                 )
             else:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,
-                    export_symbols=export_symbols, coordinator_timing=coordinator_timing,
+                    export_symbols=export_symbols, compact_budget=compact_budget,
+                    coordinator_timing=coordinator_timing,
                 )
         elif not owned_output and compact_budget is None:
             if coordinator_timing is None:
