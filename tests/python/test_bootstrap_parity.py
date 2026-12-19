@@ -116,6 +116,29 @@ def test_package_control_checks_the_selected_compiler_against_cpython(monkeypatc
             parity._package_site(compiler, tmp_path, {}, native)
 
 
+def test_target_ir_isolated_from_platform_executable_route(tmp_path, monkeypatch):
+    from scripts import bootstrap_platform
+
+    host = bootstrap_platform._stage_environment("0")
+    native = parity.native_environment(host, tmp_path)
+    route = {"PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"}
+    calls = []
+
+    def emit(command, env):
+        original = host if command[0] == sys.executable else native
+        assert env == {key: value for key, value in original.items() if key not in route}
+        assert "--backend" in command and "--python-library" in command
+        output = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--emit-llvm=")))
+        output.write_text('target triple = "x86_64-unknown-linux-gnu"\ndefine i64 @plus() { ret i64 2 }\n')
+        calls.append(output.stem)
+        return 0, b"", b""
+
+    monkeypatch.setattr(parity, "_run", emit)
+    parity._target_library(tmp_path / "pcc1", tmp_path, host, native)
+    assert calls == ["pcc0", "native"]
+    assert all(host[key] == native[key] == "1" for key in route)
+
+
 @pytest.mark.parametrize("bad", ("missing", "wrong_target", "wrong_body", "failure"))
 def test_cross_compile_must_publish_target_ir(monkeypatch, tmp_path, bad):
     def emit(command, env):

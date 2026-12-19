@@ -108,8 +108,14 @@ def _target_library(compiler, directory, host, native):
         ("native", [str(compiler)], native),
     ):
         output = directory / (label + ".ll")
+        # The stage's direct assembly route cannot produce library IR.
+        # Leave executable builds untouched and let both compilers select
+        # the public --python-library route from the requested output.
+        library_env = env.copy()
+        library_env.pop("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", None)
+        library_env.pop("PCC_DIRECT_INDEXED_KERNEL_EMIT", None)
         observed = _run([*command, "--backend", "self", "--python-library", "--target", target,
-                         "--ir-scaffold=on", "--emit-llvm=" + str(output), str(source)], env)
+                         "--ir-scaffold=on", "--emit-llvm=" + str(output), str(source)], library_env)
         if observed[0] != 0 or not output.is_file():
             raise ValueError(f"{label} target library failed: {observed[2][-1024:]!r}")
         emitted = output.read_text(encoding="utf-8")
