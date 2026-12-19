@@ -82,6 +82,11 @@ go-reference = "resource-exclusion-only"
 [tool.pcc-ci.group_policy.cpp]
 cpp-darwin-native = "resource-exclusion-only"
 
+# Rust reference tools share a scheduling key and immutable tool receipts.
+# The individual modules own their inputs and temporary outputs.
+[tool.pcc-ci.group_policy.rust]
+rust-native-reference = "resource-exclusion-only"
+
 # Only the serial guarded CI runner consumes this too. Modules whose tests
 # start compiler workers run in their own batches with fewer pytest workers
 # under the same 1-GiB tree guard: six idle pytest workers already hold most

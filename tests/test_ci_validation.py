@@ -1682,6 +1682,32 @@ def test_resource_policy_is_explicit_and_domain_scoped():
     assert run.resource_exclusion_groups(actual, "go") == ("go-reference",)
 
 
+@pytest.mark.parametrize("lane", ["ordinary", "reference", "integration"])
+def test_rust_native_reference_batches_preserve_modules_and_other_groups(lane):
+    config = run.tomllib.loads((ROOT / "pyproject.toml").read_text())
+    resources = run.resource_exclusion_groups(config, "rust")
+    assert resources == ("rust-native-reference",)
+    rows = [
+        row("tests/rust/test_" + module + ".py", index,
+            group=resources if index == 0 else (), lane=lane)
+        for module in ("a", "b") for index in range(126)
+    ]
+    script = [
+        row("tests/rust/test_" + module + ".py", index,
+            group=("rust-owned-cargo-script",), lane=lane)
+        for module in ("c", "d") for index in range(126)
+    ]
+    inventory = rows + script
+    original = json.dumps(inventory, sort_keys=True)
+    batches = run.campaign_batches(
+        inventory, "rust", lane, platform="linux-x86_64", resource_groups=resources,
+    )
+    assert batches == [rows[:126], rows[126:], script]
+    assert json.dumps(inventory, sort_keys=True) == original
+    assert [run.batch_workers(batch, (), 2) for batch in batches] == [6, 6, 6]
+    assert run.campaign_batches(inventory, "rust", lane) == [rows, script]
+
+
 def test_cpp_ordinary_binds_the_cwg96_reference_before_tool_capture():
     workflow = WORKFLOW.read_text()
     source = workflow.split("\n  source-validation:\n", 1)[1].split("\n  shared-source-validation:", 1)[0]

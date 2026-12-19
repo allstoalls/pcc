@@ -54,6 +54,14 @@ in the campaign receipt and bound by the existing frozen source manifest.
 Invalid domains, modes, empty names, duplicate TOML keys, unreadable policy,
 or declared names absent from that domain's complete raw inventory fail closed.
 
+The Rust campaign serializes `rust-native-reference` calls within and across
+guarded batches. The reference tools use independent test directories and
+the campaign's verified toolchain. The
+[Linux ordinary lane](https://github.com/allstoalls/pcc/actions/runs/50549810992/job/155976435631)
+previously joined 4,035 cases under one 90-second guard. Module boundaries,
+the separate `rust-owned-cargo-script` group and the Darwin platform
+assignments remain intact.
+
 In the C++ source campaign, `cpp-darwin-native` serializes reference
 compiler calls that use separate test directories. The runner may place
 different modules in successive guarded batches. The owned Mach-O cases
