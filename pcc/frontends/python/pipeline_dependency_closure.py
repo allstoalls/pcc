@@ -238,6 +238,7 @@ def _top_level_import_targets(
     top_level_only: bool,
     consumed_unsafe_imports: bool = False,
     script_dir: Optional[str] = None,
+    importer_src: Optional[str] = None,
 ) -> list[tuple[str, str]]:
     source = _without_attribute_and_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)
@@ -261,6 +262,19 @@ def _top_level_import_targets(
             src = _locate_ir_scaffold_interface_source(module_name)
         if src is None:
             return
+        # A stdlib port uses extern declarations and owned runtime components
+        # even when an enclosing checkout makes the compiler package visible.
+        # Match recursive stdlib discovery without changing local shadow packages.
+        if (importer_src is not None and module_name.startswith("pcc.")
+                and (module_name == "pcc.extern" or _is_pcc_owned_component_module(module_name))):
+            stdlib_root = _native_stdlib_root_for_path(importer_src)
+            if stdlib_root is not None:
+                owned = _resolve_module_src(os.path.dirname(stdlib_root), module_name[4:])
+                if owned is not None and os.path.realpath(owned) == os.path.realpath(src):
+                    seen.add(module_name)
+                    if module_name != "pcc.extern":
+                        targets.append((src, module_name))
+                    return
         # Importing a leaf executes its regular parent packages too. Their
         # exports must be present before class bases and module aliases are
         # resolved; the leaf cannot stand in for the parent package object.
@@ -491,6 +505,7 @@ def _collect_relative_module_closure(
                 source,
                 top_level_only=not is_entry,
                 consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
+                importer_src=src_path,
             ):
                 if target_mod == entry_mod and entry_mod != "__main__":
                     entry_imported = True
@@ -594,6 +609,7 @@ def _collect_relative_module_closure(
                     root_dir,
                     source,
                     top_level_only=src_path != entry_src,
+                    importer_src=src_path,
                     consumed_unsafe_imports=(
                         consumed_unsafe_imports and src_path == entry_src
                     ),
@@ -667,6 +683,7 @@ def _collect_multi_source_relative_closure(
             top_level_only=True,
             consumed_unsafe_imports=consumed_unsafe_imports,
             script_dir=script_dir,
+            importer_src=src_path,
         )
         targets.extend(
             _package_import_targets(

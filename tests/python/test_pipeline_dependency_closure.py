@@ -206,3 +206,53 @@ def test_program_outside_the_pcc_tree_gets_the_ir_scaffold_provider(tmp_path):
         recursive_stdlib=False, python_library=False,
     )[1]
     assert left_out == ["imports_compiler"]
+
+
+def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline
+
+    root = Path(pipeline.__file__).resolve().parents[3]
+    (tmp_path / "pyproject.toml").write_text("")
+    entry = tmp_path / "program.py"
+    entry.write_text("import gc\nimport weakref\n", encoding="utf-8")
+
+    def discover(site):
+        monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "program", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False,
+        )
+        paths, names = pipeline._prepare_multi_source_compile_closure(
+            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
+        )
+        return list(zip(names, paths, strict=True))
+
+    isolated = discover(tmp_path)
+    assert {name for name, _ in isolated} == {
+        "program", "weakref", "_weakrefset", "types", "sys", "_sitebuiltins",
+        "_pcc_audit", "pcc.driver.python_target",
+    }
+    # The CI build directory sees the enclosing checkout. A package site
+    # exposes the same sources without depending on host symlink privileges.
+    assert discover(root) == isolated
+
+
+def test_stdlib_declarations_preserve_alternate_package_parents(tmp_path):
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    package = tmp_path / "pcc"
+    package.mkdir()
+    parent = package / "__init__.py"
+    leaf = package / "extern.py"
+    parent.write_text("initialized = True\n")
+    leaf.write_text("extern = 42\n")
+    provider = Path(closure.__file__).resolve().parents[2] / "stdlib/types.py"
+    targets = closure._top_level_import_targets(
+        str(tmp_path), "from pcc.extern import extern\n",
+        top_level_only=True, importer_src=str(provider),
+    )
+    assert targets == [(str(parent), "pcc"), (str(leaf), "pcc.extern")]
