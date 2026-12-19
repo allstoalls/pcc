@@ -182,9 +182,39 @@ def apply(function, *args):
 print(apply(len, "abc"), apply(divmod, 7, 3), apply(getattr, Box(), "method")())
 '''
 
+DYNAMIC = r'''
+import builtins as namespace
+
+def read(name):
+    return getattr(namespace, name)
+
+def main():
+    names = ("False True abs all any ascii bin bool bytearray bytes chr complex dict "
+             "divmod enumerate filter float format frozenset hash hex int len list "
+             "map max min next oct ord pow range repr reversed round set slice sorted "
+             "str sum tuple zip").split()
+    saved = {}
+    for name in names:
+        value = read(name)
+        saved[name] = value
+        print(name, callable(value), read(name) is value)
+    print(saved["len"] is len, saved["list"] is list, saved["True"] is True)
+    print(saved["sum"](saved["range"](5)), saved["pow"](2, 72))
+    print(list(saved["zip"]([1, 2], "ab")))
+    sentinel = object()
+    print(getattr(namespace, "absent_value", sentinel) is sentinel)
+    try:
+        read("absent_value")
+    except AttributeError:
+        print("missing")
+
+main()
+'''
+
 PROGRAMS = [
     pytest.param(VALUES, id="values"),
     pytest.param(OBJECTS, id="objects"),
+    pytest.param(DYNAMIC, id="dynamic-namespace"),
 ]
 
 

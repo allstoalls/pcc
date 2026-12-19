@@ -13,6 +13,7 @@ not rebuilding all of CPython.
 
 | Module | Status | Notes |
 |---|---|---|
+| `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
 | `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
 | `os` | skeleton | env, getcwd, exists, path submodule |
 | `os.path` | skeleton | join, basename, dirname, exists |

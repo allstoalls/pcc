@@ -234,7 +234,8 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # in the executable closure. Keep shallow IR export graphs unchanged.
     # string constants use direct lowering. Template and capwords need
     # the module's Python definitions in both import modes.
-    {"os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    # Dynamic lookups on builtins read the shared module namespace.
+    {"builtins", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
      "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect", "sys"}
 )
 
@@ -300,7 +301,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
      "json", "math", "time", "shlex", "weakref"}
 )
 

@@ -2987,7 +2987,7 @@ class NativeModuleAliasMixin:
         if not (2 <= len(expr.args) <= 3) or expr.kwargs:
             return None
         module_name = self._native_module_name_for_object_expr(expr.args[0])
-        if module_name == "sys" and module_name in getattr(self, "_sibling_module_inits", ()):
+        if module_name in ("sys", "builtins") and module_name in getattr(self, "_sibling_module_inits", ()):
             # The export table cannot see optional attributes or replacements.
             # Use the ordinary rooted getattr path, including eager defaults.
             return None
