@@ -2544,9 +2544,10 @@ int main(void) {
         PyErr_Clear();
     }
 
-    /* Warning and signal helpers are no-ops that must not corrupt state. */
-    check(PyErr_WarnEx(PyExc_Warning, "w", 1) == 0, "WarnEx no-op");
-    check(PyErr_WarnFormat(PyExc_DeprecationWarning, 1, "w %d", 7) == 0, "WarnFormat no-op");
+    /* This standalone C program has no compiled Python filter module. */
+    check(PyErr_WarnEx(PyExc_Warning, "w", 1) == 0, "WarnEx");
+    check(PyErr_WarnFormat(PyExc_DeprecationWarning, 1, "w %d", 7) == 0, "WarnFormat");
+    check(PyErr_Occurred() == 0, "warning left a pending exception");
     check(PyErr_CheckSignals() == 0, "CheckSignals no-op");
     PyErr_WriteUnraisable(0);
     check(PyErr_Occurred() == 0, "WriteUnraisable clears");
@@ -2605,6 +2606,7 @@ def test_c_api_exception_surface_raises_and_catches_from_native(
         timeout=30,
     )
     assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stderr == "Warning: w\nDeprecationWarning: w 7\n"
 
 
 def test_c_api_exception_surface_format_text_is_exact(

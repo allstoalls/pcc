@@ -185,7 +185,7 @@ def single_overload(group, selected, coord):
 
 
 def call_member(parser, group, object_expression, arguments, coord, address_available=True,
-                virtual_dispatch=True):
+                virtual_dispatch=True, object_class=None, naming_class=None):
     reject_pending('member receiver/argument', coord, object_expression, *arguments)
     require_nontemplate_mixed_call(parser, group, coord)
     if is_mixed_group(group):
@@ -209,7 +209,15 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     # unchanged for redeclaration identity and ABI encoding.
     selected = select_member_overload(parser, group, object_expression, arguments, coord)
     parser._check_call_value_abi(selected, coord)
-    parser.scope.check_member_access(selected, coord)
+    # [class.protected] uses the original object type, before conversion to
+    # the declaring base. Check the selected overload, not its public group.
+    if object_class is None:
+        object_class = unqualified(unqualified(object_expression.dtype).pointee)
+    if object_class is not selected.class_owner:
+        from pcc.frontends.cpp.inheritance import require_member_access
+        require_member_access(parser.scope, selected, naming_class or object_class, object_class, coord)
+    else:
+        parser.scope.check_member_access(selected, coord)
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, coord)
     if not address_available:

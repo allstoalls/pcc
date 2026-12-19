@@ -26,6 +26,12 @@ def encode_emitted_nop_parts() -> int:
 
 _XREG_ALIASES = {"fp": 29, "lr": 30}
 
+# Arm ARM, floating-point data-processing (2 source), scalar S/D forms.
+_SCALAR_FP_BINARY = {
+    "fmul": 0x0800, "fdiv": 0x1800, "fadd": 0x2800, "fsub": 0x3800,
+    "fmax": 0x4800, "fmin": 0x5800,
+}
+
 
 def _reg(tok: str) -> tuple[int, bool]:
     """Parse a register -> (number, is64). sp/zr map to 31 in their domains."""
@@ -1184,15 +1190,16 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
     # i.e. base 0x1E600000 -> 0x1E200000 and nothing else moved; verified
     # against the system assembler for fmul/fdiv/fadd/fsub, fneg/fabs/fsqrt,
     # frintn/p/m/z, fcmp and fcsel with Rd=9 Rn=10 Rm=11.
-    if mn in ("fadd", "fsub", "fmul", "fdiv"):
+    if mn in _SCALAR_FP_BINARY:
+        if len(ops) != 3:
+            raise EncodeError(f"{mn} requires three FP registers")
         rd, kd = _freg(ops[0])
-        rn, _ = _freg(ops[1])
-        rm, _ = _freg(ops[2])
-        if kd not in ("d", "s"):
-            raise EncodeError(f"{mn} only proven for single/double precision")
+        rn, kn = _freg(ops[1])
+        rm, km = _freg(ops[2])
+        if kd not in ("d", "s") or kn != kd or km != kd:
+            raise EncodeError(f"{mn} requires matching single/double precision operands")
         base = 0x1E600000 if kd == "d" else 0x1E200000
-        opc = {"fmul": 0x0800, "fdiv": 0x1800, "fadd": 0x2800, "fsub": 0x3800}[mn]
-        return base | opc | (rm << 16) | (rn << 5) | rd
+        return base | _SCALAR_FP_BINARY[mn] | (rm << 16) | (rn << 5) | rd
 
     if mn in (
         "fneg", "fabs", "fsqrt",

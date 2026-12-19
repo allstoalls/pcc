@@ -184,6 +184,18 @@ def test_dynamic_diagnostic_cannot_claim_complete_inventory(tmp_path):
     assert result["codes"] == []
 
 
+def test_prefix_checks_consume_diagnostics_but_do_not_construct_them(tmp_path):
+    frontend = tmp_path / "pcc/frontends/go"
+    frontend.mkdir(parents=True)
+    (frontend / "syntax.py").write_text(
+        'if error.code.startswith("go.unsupported."):\n'
+        '    raise Error("go.unsupported." + runtime_name)\n'
+        'raise Error("go.unsupported.static")\n')
+    result = ledger.scan_unsupported_codes(tmp_path, "go")
+    assert [item["line"] for item in result["unresolved_dynamic_sites"]] == [2]
+    assert result["codes"] == ["go.unsupported.static"]
+
+
 def test_suite_source_unchanged_and_hash_are_enforced():
     conformance.validate_suite(suite(), ROOT)
     data = suite()

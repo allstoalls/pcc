@@ -78,6 +78,76 @@ def test_owned_shared_module_merges_translation_units_and_private_symbols(tmp_pa
 
 
 @_NATIVE
+def test_cpp_shared_allocation_defaults_are_private(tmp_path):
+    from pcc import build
+
+    source = _source(tmp_path, """
+        extern "C" int value(int n) {
+            int *p = new int(n);
+            int result = *p;
+            delete p;
+            return result;
+        }
+    """, "allocate.cpp")
+    artifact = build(source, kind="sharedlib", out_dir=tmp_path / "output", use_compile_cache=False)
+    image = spec.parse_object(Path(artifact.output_path).read_bytes())
+    imports = {s["name"] for s in image.symbols() if s["n_type"] & spec.N_TYPE == spec.N_UNDF}
+    assert not any(s.startswith(("__Zn", "__Zd")) for s in imports)
+    loaded = ctypes.CDLL(artifact.output_path)
+    assert loaded.value(42) == 42
+    for name in ("_Znwm", "_ZdlPvm", "_ZSt7nothrow"):
+        with pytest.raises(AttributeError):
+            getattr(loaded, name)
+
+
+@_NATIVE
+def test_cpp_shared_extension_preserves_its_explicit_exports(tmp_path):
+    from pcc import build
+    from pcc.backend.macho_shared import link_shared_library
+    from pcc.frontends.cpp.shared import darwin_shared_inputs
+
+    source = _source(tmp_path, """
+        extern "C" int helper(int n) {
+            int *p = new int(n);
+            int result = *p;
+            delete p;
+            return result;
+        }
+        extern "C" int entry() { return helper(42); }
+    """, "extension.cpp")
+    artifact = build(source, kind="object", out_dir=tmp_path / "obj", use_compile_cache=False)
+    target = "arm64-apple-darwin"
+    inputs, exports = darwin_shared_inputs(
+        [Path(artifact.output_path).read_bytes()], target, export_symbols=("_entry",))
+    path = tmp_path / "extension.dylib"
+    path.write_bytes(link_shared_library(inputs, target=target, identity=str(path), export_symbols=exports))
+    loaded = ctypes.CDLL(str(path))
+    assert loaded.entry() == 42
+    with pytest.raises(AttributeError):
+        loaded.helper
+
+
+@_NATIVE
+def test_cpp_shared_replacement_wins_over_allocation_default(tmp_path):
+    from pcc import module
+
+    source = _source(tmp_path, """
+        extern "C" void *malloc(unsigned long);
+        int allocations;
+        void *operator new(unsigned long n) { ++allocations; return malloc(n); }
+        extern "C" int value(int n) {
+            int *p = new int(n);
+            int result = *p;
+            delete p;
+            return result + allocations;
+        }
+    """, "replace.cpp")
+    loaded = module(source)
+    assert loaded.value(41) == 42
+    assert loaded.value(41) == 43
+
+
+@_NATIVE
 def test_owned_shared_modules_keep_independent_global_state(tmp_path):
     from pcc import module
 

@@ -1,0 +1,47 @@
+// C++17 [streambuf]. Narrow output to a caller-provided put area.
+// No input area, locale, seeking or user-defined overflow dispatch.
+#ifndef _PCC_CXX_STREAMBUF
+#define _PCC_CXX_STREAMBUF
+#include <cstddef>
+#include <type_traits>
+namespace std {
+using streamsize = ptrdiff_t;
+template<class CharT> struct char_traits;
+
+template<class CharT, class Traits = char_traits<CharT> >
+class basic_streambuf {
+    static_assert(is_same<CharT, char>::value, "only narrow output buffers are supported");
+    static_assert(is_same<Traits, char_traits<char> >::value, "custom traits are not supported");
+    CharT *__first;
+    CharT *__current;
+    CharT *__last;
+ protected:
+    basic_streambuf() : __first(nullptr), __current(nullptr), __last(nullptr) {}
+    void setp(CharT *__begin, CharT *__end) {
+        __first = __begin;
+        __current = __begin;
+        __last = __end;
+    }
+    CharT *pbase() const { return __first; }
+    CharT *pptr() const { return __current; }
+    CharT *epptr() const { return __last; }
+    void pbump(int __n) { __current += __n; }
+ public:
+    typedef CharT char_type;
+    typedef Traits traits_type;
+    typedef int int_type;
+    int sputc(CharT __c) {
+        if (__current == __last) return -1;
+        *__current++ = __c;
+        return static_cast<unsigned char>(__c);
+    }
+    streamsize sputn(const CharT *__s, streamsize __n) {
+        streamsize __i = 0;
+        while (__i < __n && __current != __last)
+            *__current++ = __s[__i++];
+        return __i;
+    }
+};
+using streambuf = basic_streambuf<char>;
+}
+#endif

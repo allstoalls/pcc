@@ -158,6 +158,22 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertIn("pkg.hidden", modules)
         self.assertNotIn("not.a.real.module", modules)
 
+    def test_c_api_warning_references_pull_in_the_filter_module(self):
+        from pcc.frontends.python import pipeline
+
+        with tempfile.TemporaryDirectory() as td:
+            entry = os.path.join(td, "entry.py")
+            with open(entry, "w", encoding="utf-8") as fh:
+                fh.write("import emitter\n")
+            extension = os.path.join(td, "emitter.pcc_native-test.so")
+            with mock.patch.dict(os.environ, {"PCC_PACKAGE_SITE": td}):
+                for symbol in ("_PyErr_WarnEx", "PyErr_WarnFormat", "PyErr_WarnExample"):
+                    with self.subTest(symbol=symbol):
+                        with open(extension, "wb") as fh:
+                            fh.write(b"\x00" + symbol.encode("ascii") + b"\x00")
+                        _, modules = pipeline._collect_multi_source_relative_closure([entry], ["entry"])
+                        self.assertEqual(modules.count("warnings"), int(symbol != "PyErr_WarnExample"))
+
     def test_module_scope_same_package_absolute_import_enters_closure(self):
         from pcc.frontends.python import pipeline
 

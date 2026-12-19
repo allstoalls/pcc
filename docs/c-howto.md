@@ -106,19 +106,33 @@ For ownership boundaries and what each route proves, see
 
 ## 7. GNU extensions
 
-The owned path parses GNU `__attribute__` and `asm` and decides each one; it
-no longer defines them away. Honored: `aligned` (objects, members, records,
+The owned path parses GNU `__attribute__` and `asm`. It honors
+`aligned` (objects, members, records,
 typedefs used to declare objects or members), `packed` (records, members,
 bit-fields), integer `mode` (including on typedef and enum types), `weak`,
 `constructor` and `destructor` (with priorities) on file-scope function
-definitions, and `asm` statements with an empty template (their tied operands
-are assigned, every operand is evaluated once). Attributes without semantic
-effect here (`noinline`, `unused`, `format`, ...) are ignored. Everything
-else, such as `vector_size`, `alias`, `cleanup`, `section`, weak objects, asm
-labels and real instruction templates, fails with an explicit "not
-implemented" diagnostic. The list
-lives in `pcc/frontends/c/codegen/c_gnu_attributes.py`; the executed checks
-are `tests/c/test_c_gnu_attributes.py`, `tests/c/test_c_gnu_asm.py`,
+definitions. Attributes without semantic effect here (`noinline`, `unused`,
+`format`, ...) are ignored. See `pcc/frontends/c/codegen/c_gnu_attributes.py`
+for the complete attribute policy.
+
+An empty `asm` template evaluates each operand once and assigns tied inputs
+to their outputs. On AArch64, one scalar `fmin` or `fmax` instruction can
+use a write-only `"=w"` output and two `"w"` inputs. Use `%s` for three
+`float` operands or `%d` for three `double` operands. Both numbered and
+named references work. The instructions propagate NaNs and order negative
+zero below positive zero.
+
+```c
+double maximum(double a, double b) {
+    double out;
+    __asm__("fmax %d0, %d1, %d2" : "=w"(out) : "w"(a), "w"(b));
+    return out;
+}
+```
+
+Other nonempty templates, including those with clobbers or `volatile`,
+raise a compilation error. The executed checks are
+`tests/c/test_c_gnu_attributes.py`, `tests/c/test_c_gnu_asm.py`,
 `tests/c/test_c_weak_functions.py` and `tests/c/test_c_constructor_attributes.py`.
 
 ## Variable-length arrays on Linux x86-64

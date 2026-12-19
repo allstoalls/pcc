@@ -595,6 +595,23 @@ def _check_compact_copy_peak(compact_budget, raw_bytes: int, label: str) -> None
         ) from exc
 
 
+def _check_compact_export_peak(budget, names, live_bytes, label):
+    """Charge the verified export roots and transient radix trie to the host budget."""
+    from .precise_stackmap import CompactStackMapBudget
+
+    if not isinstance(budget, CompactStackMapBudget):
+        raise LinkError("explicit Mach-O exports require a valid compact budget")
+    # The compressed trie has at most two nodes per distinct name plus
+    # its root. Count pending suffixes, edge labels, encoded records, the
+    # join and both offset tables before creating the per-symbol rows.
+    size = sum(len(name) for name in names)
+    try:
+        budget.check_peak(live_bytes + 8 * (size + 32 * len(names)),
+                          entries=8 * len(names) + 1, label=label)
+    except PreciseStackMapError as exc:
+        raise LinkError("Mach-O compact export budget rejected: " + str(exc)) from exc
+
+
 def _accumulate_external_symbol_state(
     symbols, defined: set[str], undefined: set[str],
 ) -> None:
@@ -680,7 +697,7 @@ def prepare_executable_object(
     if required_symbols and semantic_manifest is not None:
         raise LinkError("explicit required symbols do not support semantic layout")
     if required_symbols and compact_budget is not None:
-        raise LinkError("explicit required symbols do not support compact input")
+        _check_compact_export_peak(compact_budget, required_symbols, 0, "Mach-O required symbols")
     validate_started = 0
     if coordinator_timing is not None:
         validate_started = coordinator_timing.begin("macho_prepare_validate")
@@ -982,7 +999,8 @@ def _prepare_executable_image(
 
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
-    if (export_symbols or host_import_symbols) and (compact_budget is not None or _owned_output is not None):
+    if ((export_symbols or host_import_symbols) and _owned_output is not None
+            or host_import_symbols and compact_budget is not None):
         raise LinkError("explicit Mach-O symbol inventories do not support compact output")
     host_imports = set(host_import_symbols)
 
@@ -1000,6 +1018,9 @@ def _prepare_executable_image(
     source_raw_bytes = 0
     if compact_budget is not None:
         source_raw_bytes = _compact_source_raw_bytes(merged)
+        if export_symbols:
+            _check_compact_export_peak(compact_budget, export_symbols, source_raw_bytes,
+                                       "Mach-O export inventory")
     # The owned source view already implements the linker-facing interface.
     # Keep the two concrete routes explicit for native codegen: a union-typed
     # method call can otherwise bind NativeObject.link_view to the source view.
@@ -2254,6 +2275,11 @@ def _prepare_executable_image(
         if _owned_output is not None:
             _owned_output.phase("symbols_end")
     strtab_off = symtab_off + len(nlists)
+    if export_symbols and compact_budget is not None:
+        live_bytes = source_raw_bytes + len(fixups) + len(nlists) + len(strtab)
+        live_bytes += sum(len(out.data) for out in text_sections + ([got] if code_imports else [])
+                          + data_out + debug_out)
+        _check_compact_export_peak(compact_budget, export_symbols, live_bytes, "Mach-O export trie")
     export_rows = []
     for name in export_symbols:
         if name not in sym_addr:
@@ -2423,7 +2449,7 @@ def _prepare_executable_image(
             for out in text_sections + ([got] if code_imports else []) + data_out + debug_out
         )
         metadata_raw_bytes = (
-            len(header) + len(cmds) + len(fixups) + len(nlists) + len(strtab)
+            len(header) + len(cmds) + len(fixups) + len(nlists) + len(strtab) + len(exports)
         )
         _check_compact_copy_peak(
             compact_budget,

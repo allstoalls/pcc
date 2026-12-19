@@ -463,6 +463,12 @@ def scan_unsupported_codes(root, language):
                         and any(value.startswith(prefix) for value in values))
             if not relevant:
                 continue
+            # A handler testing an existing diagnostic's prefix constructs
+            # no code. Keep scanning concatenations and computed arguments.
+            if (values == {prefix} and isinstance(expression, ast.Constant)
+                    and isinstance(parent, ast.Call) and parent.args and parent.args[0] is expression
+                    and isinstance(parent.func, ast.Attribute) and parent.func.attr == "startswith"):
+                continue
             function = scope(expression)
             resolved = values is not None
             # A small prefix helper with finite callers is statically enumerable.

@@ -281,8 +281,14 @@ definition carries the obligation, and the definitions that pcc cannot prove
 stay diagnosed. Comma expressions work in statements, conditions and `return`.
 
 `new (std::nothrow) T` returns null when the allocation fails, and
-`::operator new(n)` and `::operator delete(p)` work by name with `<new>`. The
-constructor of a declared local object may bind a `const T &` parameter to a
+`::operator new(n)` and `::operator delete(p)` work by name with `<new>`.
+On macOS arm64, `pcc.build(..., kind="sharedlib")` supplies the same weak
+allocation defaults as an executable when the C++ objects need them.
+The [shared library tests](../tests/c/test_owned_shared_api.py) check that
+the defaults stay private, user replacements win and an extension can
+export just its entry point. Allocation failure in ordinary `new` aborts.
+
+The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
 class has only implicit, trivial special members.
 
@@ -468,18 +474,34 @@ tokens or borrowing Python garbage collection semantics.
 
 ### NumPy sources that do not compile
 
-Eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
+At `192a63367`, eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
 ([census](../scripts/numpy_compile_census.py)). Each one needs more than the
 header that its error names:
 
 | Source | Reported | What it needs |
 | --- | --- | --- |
-| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `<ostream>` | Highway accepts only known compilers (`detect_compiler_arch.h`). After that come `<inttypes.h>`, `<time.h>` and about 100 declarations of `hwy/base.h`, then its SIMD templates |
-| `unique.cpp` | `<stdexcept>` | `throw`, `try` and `catch`, `<unordered_map>`, `<unordered_set>`, `std::function` and vectors of classes |
-| `_pocketfft_umath.cpp` | `<stdexcept>` | `try` and `catch`, `<memory>`, vectors made from initializer lists and array classes with destructors |
+| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. Its headers also use `<inttypes.h>`, `<time.h>`, declarations in `hwy/base.h` and SIMD templates. |
+| `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
+| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, vectors made from initializer lists, array classes with destructors, `try` and `catch` |
 
-`<ostream>` and `<stdexcept>` are not provided, because no source would compile
-with them alone.
+Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
+exercise construction from a C string, copy construction, reference assignment,
+virtual `what()` and normal cleanup. The message stays alive after the original
+buffer and exception go out of scope. Allocation failure terminates the program.
+String constructors, throwing and stack unwinding remain open. An independent
+message copy example emitted an x86-64 Linux object. On Linux arm64 it reached
+the existing [external ODR linkage restriction](../pcc/backend/definition_linkage.py).
+
+At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
+the three insertion operators from the pinned Highway `base.h` in isolation.
+The owned `<ostream>` and `<streambuf>` support narrow characters, strings and
+decimal integers with a fixed output area. They report short writes and
+disconnected streams. Custom overflow handlers, manipulators, locales,
+floating formatting and exception masks remain outside this subset.
+
+The six original translation units now reach the compiler check at
+[`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
+Repeat with `--only abort.cc`. Keep the original compiler check active.
 
 ## Evidence and reference discipline
 

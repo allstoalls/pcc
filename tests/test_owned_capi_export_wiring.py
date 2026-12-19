@@ -242,6 +242,36 @@ def test_existing_host_compact_budget_is_not_disabled_for_exports(tmp_path, monk
     assert not output.exists()
 
 
+def test_verified_exports_fit_the_compact_budget_or_fail_before_publication(tmp_path, monkeypatch):
+    from pcc.backend import stackmap_host_budget
+    from pcc.backend.precise_stackmap import CompactStackMapBudget
+
+    obj, archive, output = _files(tmp_path)
+    monkeypatch.setattr(subprocess, "run", _forbidden)
+    monkeypatch.setattr(stackmap_host_budget, "host_compact_stackmap_budget", lambda: None)
+    _run(obj, archive, output)
+    expected = output.read_bytes()
+    assert set(formats._exports(expected)) == {"_PyFixture_Api"}
+    for limit in (128, 4_000_000):
+        budget = CompactStackMapBudget(
+            limit, 1000, set_header_bytes=224, set_entry_bytes=16,
+            integer_bytes=48, metadata_entry_bytes=768, allocation_quantum=16)
+        checks = Mock(wraps=budget.check_peak)
+        monkeypatch.setattr(budget, "check_peak", checks)
+        monkeypatch.setattr(stackmap_host_budget, "host_compact_stackmap_budget", lambda: budget)
+        path = tmp_path / str(limit)
+        if limit == 128:
+            with pytest.raises(owner.SelfBackendLinkError, match="compact export budget"):
+                _run(obj, archive, path)
+            assert not path.exists()
+        else:
+            _run(obj, archive, path)
+            assert path.read_bytes() == expected
+            labels = {call.kwargs.get("label") for call in checks.call_args_list}
+            assert {"Mach-O required symbols", "Mach-O export trie",
+                    "owned Mach-O signature verification snapshot"} <= labels
+
+
 def test_deferred_plan_rejects_export_intent_before_writing_files(tmp_path, monkeypatch):
     obj, archive, output = _files(tmp_path)
     plan = tmp_path / "deferred.plan"

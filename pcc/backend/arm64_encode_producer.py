@@ -9,6 +9,7 @@ from .arm64_instruction import (
     _enc_ldstp,
     lse_atomic_mnemonic_parts,
     _LSE_RMW_OPCODES,
+    _SCALAR_FP_BINARY,
     _enc_mov_immediate,
     _freg,
     _logical_imm,
@@ -41,8 +42,9 @@ def encode_producer_registers(
         raise EncodeError("unexpected producer register shift kind")
     if _is_sp_token(destination) or _is_sp_token(left):
         raise EncodeError("producer scalar operation cannot use SP")
-    if mnemonic in ("fadd", "fsub", "fmul", "fdiv", "fneg", "fcmp", "fcsel", "fabs", "fsqrt",
-                    "frintn", "frintp", "frintm", "frintz"):
+    if mnemonic in _SCALAR_FP_BINARY or mnemonic in (
+        "fneg", "fcmp", "fcsel", "fabs", "fsqrt", "frintn", "frintp", "frintm", "frintz",
+    ):
         rd, kind = _freg(destination)
         rn, source_kind = _freg(left)
         if kind != source_kind or kind not in ("s", "d"):
@@ -60,8 +62,7 @@ def encode_producer_registers(
             raise EncodeError("producer FP operands must have matching scalar widths")
         if mnemonic == "fcsel":
             return base | 0xC00 | (rm << 16) | (_cond(fourth) << 12) | (rn << 5) | rd
-        opc = {"fmul": 0x0800, "fdiv": 0x1800, "fadd": 0x2800, "fsub": 0x3800}[mnemonic]
-        return base | opc | (rm << 16) | (rn << 5) | rd
+        return base | _SCALAR_FP_BINARY[mnemonic] | (rm << 16) | (rn << 5) | rd
     if mnemonic in ("fmov", "fcvt", "scvtf", "ucvtf", "fcvtzs", "fcvtzu"):
         kd = _reg_kind(destination)
         ks = _reg_kind(left)

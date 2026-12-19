@@ -353,8 +353,6 @@ def _owned_macho_link_in_process(
             compact_budget = host_compact_stackmap_budget()
             if phase_events is not None:
                 phase_events("host_budget_available" if compact_budget is not None else "host_budget_unavailable")
-        if export_symbols and compact_budget is not None:
-            raise SelfBackendLinkError("native-extension exports do not support compact owned output")
         started = time.monotonic()
         phases = {"assemble_pool": 0.0, "decode_pco": 0.0, "prepare_link": 0.0,
                   "sign": 0.0, "validate": 0.0, "write": 0.0}
@@ -376,10 +374,16 @@ def _owned_macho_link_in_process(
         windowed = False
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
-            if compact_budget is not None and ordered and not extra_link_inputs and all(kind == "PCO" for kind, _path in ordered):
+            # Both executable kinds can stream PCO inputs. The staged
+            # output writer does not encode an export trie.
+            if (compact_budget is not None and ordered
+                    and not extra_link_inputs and all(kind == "PCO" for kind, _path in ordered)):
                 from pcc.backend.macho_host_prepare import prepare_executable_from_paths
                 from pcc.backend.macho_host_output import _owned_output_supported
-                staged_rows = _owned_output_supported()
+                staged_rows = not export_symbols and _owned_output_supported()
+                if export_symbols:
+                    from pcc.backend.macho_exec import _check_compact_export_peak
+                    _check_compact_export_peak(compact_budget, export_symbols, 0, "Mach-O export roots")
                 compact_budget.check_peak(0, entries=len(ordered), label="Mach-O ordered path projection")
                 before_link = time.monotonic()
                 if phase_events is not None:
@@ -396,6 +400,7 @@ def _owned_macho_link_in_process(
                                    pcc_internal_input_manifest, extra_link_inputs),
                     _phase_callback=phase_events,
                     _staged_rows=staged_rows,
+                    required_symbols=export_symbols,
                 )]
                 if coordinator_timing is not None:
                     coordinator_timing.complete("macho_prepare_inputs", prepare_started)
@@ -443,13 +448,14 @@ def _owned_macho_link_in_process(
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
                         runtime_main=True,
-                        required_symbols=export_symbols,
+                        required_symbols=export_symbols, compact_budget=compact_budget,
                     )]
                 else:
                     pending = [prepare_executable_object(
                         objects, archives=archives, _consume_inputs=True, _source_view=True,
                         runtime_main=True,
-                        required_symbols=export_symbols, coordinator_timing=coordinator_timing,
+                        required_symbols=export_symbols, compact_budget=compact_budget,
+                        coordinator_timing=coordinator_timing,
                     )]
             elif compact_budget is None:
                 if coordinator_timing is None:
@@ -503,7 +509,7 @@ def _owned_macho_link_in_process(
                     _owned_output_supported,
                     link_owned_executable,
                 )
-                owned_output = _owned_output_supported()
+                owned_output = not export_symbols and _owned_output_supported()
                 if not owned_output and getattr(pending[0], "_host_row_store", None) is not None:
                     raise SelfBackendLinkError("owned host eligibility changed while staged relocation rows were pending")
                 if phase_events is not None:
@@ -525,12 +531,13 @@ def _owned_macho_link_in_process(
             if coordinator_timing is None:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,
-                    export_symbols=export_symbols,
+                    export_symbols=export_symbols, compact_budget=compact_budget,
                 )
             else:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,
-                    export_symbols=export_symbols, coordinator_timing=coordinator_timing,
+                    export_symbols=export_symbols, compact_budget=compact_budget,
+                    coordinator_timing=coordinator_timing,
                 )
         elif not owned_output and compact_budget is None:
             if coordinator_timing is None:

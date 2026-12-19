@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Count the NumPy C and C++ sources that pcc compiles to an object.
 
-This measures compilation only. It runs pcc's C and C++ frontends and self
+By default this measures compilation only. It runs pcc's C and C++ frontends and self
 backend, for the machine it runs on, over every source in an existing Meson
-build's compile_commands.json. It does not link, import or run NumPy and does
-not compile the Cython steps.
+build's compile_commands.json. On Darwin arm64 --link-runtime also checks
+the _multiarray_umath link using the host pcc linker. It does not import
+or run NumPy or compile the Cython steps.
 
 The compiler is host pcc on CPython, or the native executable that --compiler
 names, such as pcc1. A native compiler gets an environment without programs to
@@ -175,6 +176,58 @@ def summarize(rows):
     return table
 
 
+def core_inputs(outputs, rows, directory):
+    """Only use successful objects from this run, in Meson's link order."""
+    compiled = {row["output"]: row for row in rows}
+    if len(compiled) != len(rows):
+        raise ValueError("duplicate compile output")
+    objects, missing = [], []
+    for name in outputs:
+        if name not in compiled:
+            raise ValueError("link input was not measured: " + name)
+        if compiled[name]["status"] != "object":
+            missing.append(name)
+        else:
+            objects.append((directory / name).read_bytes())
+    return objects, missing
+
+
+def check_core_link(objects, missing, target, runtime, capi, out):
+    """Compare archive resolution with what a separate extension can import."""
+    from pcc.backend.macho_exec import _libsystem_exports_symbol, prepare_executable_object
+    from pcc.backend.macho_shared import link_shared_library
+    from pcc.frontends.cpp.shared import darwin_shared_inputs
+
+    def required(merged):
+        return {s.name for s in merged.symbols if not s.section_index and not s.weak_reference
+                and not _libsystem_exports_symbol(s.name)}
+
+    init = "_PyInit__multiarray_umath"
+    inputs, exports = darwin_shared_inputs(objects, target, export_symbols=(init,))
+    # A static resolution check can pull in private runtime definitions.
+    # A separate dylib may import only the verified C API from its host.
+    linked = prepare_executable_object(inputs, archives=[runtime])
+    unresolved = sorted(required(linked))
+    del linked
+    extension = prepare_executable_object(inputs, _relinked=True)
+    imports = required(extension)
+    unavailable = sorted(imports - capi)
+    has_init = any(s.external and s.section_index and s.name == init for s in extension.symbols)
+    result = {
+        "owner": "host pcc", "objects": len(objects), "missing": missing,
+        "runtime_sha256": hashlib.sha256(runtime).hexdigest(),
+        "allocation_support": len(inputs) > len(objects),
+        "archive_unresolved": unresolved, "needs_host_capi": sorted(imports & capi),
+        "unavailable_imports": unavailable, "defines_init": has_init, "status": "blocked",
+    }
+    if not missing and has_init and not unresolved and not unavailable:
+        image = link_shared_library([extension], target=target, identity="_multiarray_umath",
+                                    export_symbols=exports, host_import_symbols=sorted(imports))
+        (out / "_multiarray_umath.dylib").write_bytes(image)
+        result.update(status="linked", image_sha256=hashlib.sha256(image).hexdigest())
+    return result
+
+
 def revision():
     def git(*arguments):
         return subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True,
@@ -196,9 +249,26 @@ def main(argv=None):
                         help="compile only units whose output path contains TEXT")
     parser.add_argument("--compiler", type=Path, metavar="PCC1",
                         help="native pcc executable to count instead of host pcc")
+    parser.add_argument("--link-runtime", type=Path, metavar="ARCHIVE",
+                        help="check the full Darwin arm64 core link using a verified pcc runtime")
     options = parser.parse_args(argv)
     build, out = options.build_dir.resolve(), options.out.resolve()
     source = build.parents[2]
+    target = host_target_triple()
+    if options.link_runtime:
+        from pcc.backend.macho_shared import validate_target
+        from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
+        from scripts.numpy_head_gate import build_plan, validate_plan
+
+        if options.only:
+            parser.error("--link-runtime requires the entire census without --only")
+        validate_target(target)
+        plan = build_plan(source)
+        validate_plan(plan)
+        archive = Path(ensure_target_runtime(str(ROOT / "pcc/runtime"), target,
+                                             explicit_archive=str(options.link_runtime)))
+        runtime = archive.read_bytes()
+        capi = set(Path(str(archive) + ".capi_syms").read_text().splitlines())
     compiler = options.compiler and options.compiler.resolve(strict=True)
     out.mkdir(parents=True)
     generated = out / "generated"
@@ -207,7 +277,6 @@ def main(argv=None):
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     units = [unit for unit in read_units(build, generated)
              if not options.only or any(text in unit["output"] for text in options.only)]
-    target = host_target_triple()
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
@@ -217,6 +286,10 @@ def main(argv=None):
         "revision": revision(), "target": target, "configuration": "scalar",
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
+    if options.link_runtime:
+        objects, missing = core_inputs(plan.link_closure_outputs, rows, out / "objects")
+        report["claim"] = "object emission and host pcc core link check, no import or execution"
+        report["link"] = check_core_link(objects, missing, target, runtime, capi, out)
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):
@@ -226,6 +299,13 @@ def main(argv=None):
         for row in rows if row["status"] != "object")
     for reason, count in reasons.most_common():
         print(f"{count:4} {reason[:200]}")
+    if options.link_runtime:
+        link = report["link"]
+        print(f"core link {link['status']}, {link['objects']}/{len(plan.link_closure_outputs)} objects, "
+              f"{len(link['archive_unresolved'])} unresolved with runtime, "
+              f"{len(link['unavailable_imports'])} unavailable imports")
+        if link["status"] != "linked":
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

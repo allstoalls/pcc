@@ -407,7 +407,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
 
 def finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, coord):
     """One effect owner for bound C1 definitions and replayed class Patterns."""
-    closed = closed_construction_body(body, construction_calls)
+    closed = closed_construction_body(body, construction_calls, parser.nonthrowing_calls)
     if selected_destructors and not closed:
         from pcc.frontends.cpp.construction_state import defer_candidate
         if not symbol.nonthrowing and defer_candidate(parser, symbol, body, coord):
@@ -626,11 +626,11 @@ def construction_cannot_escape(selected):
             or getattr(selected, "closed_construction_body", False))
 
 
-def closed_construction_body(body, construction_calls):
+def closed_construction_body(body, construction_calls, nonthrowing_calls=()):
     """Prove exact generated member C1 chains, including every argument effect.
 
     Expanded defaults, scalar stores and the completed body are all visited.
-    An exact selected C1 with a non-throwing declaration can establish its
+    An exact selected call with a non-throwing declaration can establish its
     own invocation edge; an ordinary potentially-throwing declaration alone
     cannot. Neither hides the address, default or argument descendants.
     This is shared with reserved placement construction. The older
@@ -639,7 +639,7 @@ def closed_construction_body(body, construction_calls):
     pending = [body]
     while pending:
         node = pending.pop()
-        if isinstance(node, c_ast.FuncCall):
+        if isinstance(node, c_ast.FuncCall) and node not in nonthrowing_calls:
             selected = construction_calls.get(node)
             if (selected is not None and not construction_cannot_escape(selected)
                     and not hasattr(selected, "closed_construction_body")
@@ -748,7 +748,7 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
     call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList([address] + converted, coord), coord)
     invocation = (c_ast.StmtExpr(c_ast.Compound(preparation + [call], coord), coord)
                   if preparation else call)
-    if member_cleanup and not closed_construction_body(invocation, {call: selected}):
+    if member_cleanup and not closed_construction_body(invocation, {call: selected}, parser.nonthrowing_calls):
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
                             "member-owning construction requires closed argument and default effects", coord)
     if construction_calls is not None:

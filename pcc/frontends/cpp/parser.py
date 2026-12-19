@@ -240,6 +240,9 @@ class CppParser:
         # While the parameters of a template that keeps its tokens are parsed.
         self.retained_signature = False
         self.nonthrowing_definitions = set()
+        # Exact direct call nodes bound to non-throwing declarations.
+        # Indirect calls and argument expressions need their own proofs.
+        self.nonthrowing_calls = set()
         self.explicit_instantiations = set()
         # The goto statements and labels of the body that is being bound.
         self.function_jumps = None
@@ -3059,6 +3062,14 @@ class CppParser:
             if composite is not None:
                 return composite
             a, b = unqualified(first.pointee), unqualified(second.pointee)
+            # [expr.type] The composite pointer to related class types
+            # points to their base, with the qualifiers of both operands.
+            # _convert checks accessibility on the actual conversion.
+            from pcc.frontends.cpp.inheritance import derived_to_base
+            if derived_to_base(a, b):
+                a = b
+            elif derived_to_base(b, a):
+                b = a
             if a == b or "void" in (a, b):
                 pointee = "void" if "void" in (a, b) else a
                 if const_qualified(first.pointee) or const_qualified(second.pointee):
@@ -3669,6 +3680,8 @@ class CppParser:
             from pcc.frontends.cpp.class_result_calls import selected_call
             return selected_call(self, selected, converted, coord)
         call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
+        if callee is None and selected.nonthrowing:
+            self.nonthrowing_calls.add(call)
         observer = self.lifetimes.direct_destructor_helpers
         if (observer is not None and observer[0] is self.current_function
                 and selected.template_origin is None

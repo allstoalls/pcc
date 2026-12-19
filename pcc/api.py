@@ -232,13 +232,20 @@ def _link_shared(ev, compiled_units, out_dir, link_args, opt_level):
     """Publish a real shared-library artifact through the owned linker."""
     from .backend.macho_shared import link_shared_library, validate_link_args, validate_target
     from .backend.owned_object_emit import emit_owned_object
+    from .frontends.cpp.driver import is_cpp_path
 
     validate_target(ev.target_triple)
     validate_link_args(link_args)
     prepared = ev._prepare_self_backend_units(compiled_units, optimize=opt_level) if opt_level else compiled_units
     objects = [emit_owned_object(text, ev.target_triple) for _name, text, _return, _definitions in prepared]
+    exports = ()
+    if any(is_cpp_path(unit[0]) for unit in compiled_units):
+        from .frontends.cpp.shared import darwin_shared_inputs
+
+        objects, exports = darwin_shared_inputs(objects, ev.target_triple)
     lib_path = os.path.join(out_dir, "libpcc_module.dylib")
-    data = link_shared_library(objects, target=ev.target_triple, identity=lib_path, link_args=link_args)
+    data = link_shared_library(objects, target=ev.target_triple, identity=lib_path,
+                               link_args=link_args, export_symbols=exports)
     descriptor, temporary = tempfile.mkstemp(dir=out_dir, prefix=".pcc-shared-")
     try:
         with os.fdopen(descriptor, "wb") as stream:

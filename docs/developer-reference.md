@@ -286,28 +286,92 @@ instead of host pcc. The `pcc1` of `6153720c4` gave no object for a sample of 14
 steps, because it is older than the support for complex values and for NumPy's
 C++ sources. A newer `pcc1` has not been counted.
 
+On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
+full command to check the `_multiarray_umath` link with host pcc. Build the
+archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
+from the same checkout. Keep its provenance and C API files alongside it.
+The check follows Meson's link order, resolves against the archive and
+separately checks which imports the host can provide to a shared extension.
+Missing objects or unresolved names produce a `blocked` result in
+`census.json`, exit status 1 and no extension. A successful link still
+requires independent loading and execution checks.
+
 NumPy support means that `pcc1` compiles and links NumPy and that NumPy's own
-tests pass in the result, without another compiler, linker or Python. At `1cd595e72`, pcc's own linker on macOS arm64
-makes a signed library from the 128 `_multiarray_umath` objects that host pcc
-compiles with pcc's `Python.h`. It exports `PyInit__multiarray_umath` and needs
-only libSystem and the program that loads it. It cannot be loaded yet: a link
-with pcc's runtime archive leaves 102 undefined symbols.
+tests pass in the result, without another compiler, linker or Python.
+
+On macOS arm64 at `871bc8e4e`, host pcc compiled all 113 scalar `_core` C
+steps with its self backend using the existing Meson configuration for
+NumPy 2.4.4. The unchanged `loops_minmax` object defines 64 functions that
+the other 112 objects reference. It contains single- and double-precision
+AArch64 `fmin` and `fmax` instructions. The
+[GNU asm tests](../tests/c/test_c_gnu_asm.py) check NaN propagation, signed
+zero and operand evaluation against a reference compiler. To repeat just
+this compile, add `--only loops_minmax` to the command above.
+
+A separate reference executable linked pcc's `loops_minmax` and `ieee754`
+objects with Apple clang 21 and the system linker. The four float and double
+`minimum` and `maximum` loops matched scalar AArch64 instructions bit for bit
+on 40,400 outputs with strides of one and two elements, including NaNs and
+signed zeros. This exercised the loops outside the Python extension.
+
+The full scalar census at `974a8290a` on the same platform emitted 160 of
+177 objects. The 113 C and 17 C++ objects in `_core` leave seven C++ gaps.
+The other targets emitted 28/37 C and 2/3 C++ objects. Six Highway steps
+reached the upstream compiler check. After
+`<stdexcept>`, `unique.cpp` reached `<unordered_map>` and the FFT extension
+reached `<memory>`. Reproduce this subset with `--only .cpp.o --only .cc.o`.
+Nine Cython-generated C inputs needed `compile.h`. The census read those
+nine files from an existing build. Running Cython remains a separate check.
+
+The remaining work follows these checks in order.
+
+1. Start with `--only abort.cc` to isolate Highway's header dependencies.
+   Compile [the Highway dispatch units, `unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
+   Count all C and C++ steps in the same build. Keep the nine Cython steps separate.
+2. Link the updated extension, check its imports and exercise warnings and mutexes.
+3. Generate the Cython sources from the original inputs and run the stock Meson build.
+4. Repeat the generators and compilation with a matching Stage1 compiler.
+   Have `pcc1` produce a loadable extension and run NumPy's tests on the resulting package.
+
+At `974a8290a`, the owned linker had 129 of Meson's 136 objects for
+`_multiarray_umath` on macOS arm64. The other successful core object belongs
+to `_simd`. The inputs defined `PyInit__multiarray_umath`. Compared with 102
+undefined names at `1cd595e72`, `loops_minmax` supplied 64 and the private C++
+allocation defaults supplied two. Both the archive check and the separate
+extension import check found the same 36 remaining names. The check exited
+with status 1 and produced no library. All 160 objects matched the earlier
+`4cb10eefb` run byte for byte.
 
 | Symbols | Owner |
 | --- | --- |
-| 84 | The eight sources that do not compile: `loops_minmax` (inline assembly), six Highway sources and `unique.cpp` (exceptions) |
-| 16 | CBLAS, because this build was configured for Apple's Accelerate; NumPy builds without it |
-| 2 | C++ `operator new` and `operator delete`, which the driver adds to a C++ program |
+| 10 | Four boolean operations and the float and double forms of sine, cosine and hyperbolic tangent |
+| 9 | Highway sorting specializations for ASIMD and ASIMDHP |
+| 1 | `array__unique_hash` from `unique.cpp` |
+| 16 | CBLAS in the build configured for Apple's Accelerate |
 
-The runtime defines all 343 C API functions that these objects use. Some of
-them return without doing their work, which matters to NumPy:
+The verified runtime C API inventory covers 359 imports, including data.
+NumPy guards imports and `StringDType` storage with `PyMutex`. At `a8b192074`
+on macOS arm64, [two native threads in an extension](../tests/python/test_capi_mutex.py)
+serialized access to a one-byte lock both with an attached thread state and
+inside `Py_BEGIN_ALLOW_THREADS`. Host pcc compiled and linked the extension
+and its caller. The output matched a separate CPython run. Contended waits
+retry after a short sleep and do not guarantee fairness.
 
-- `PyErr_WarnEx` and `PyErr_WarnFormat` drop the warning. NumPy's tests check
-  many warnings.
-- `PyMutex_Lock` and `PyMutex_Unlock` do not lock, although pcc's threads run in
-  parallel. NumPy guards its imports and the storage of `StringDType` with them.
-- `PyErr_CheckSignals` does not look for signals, and
-  `PyException_SetTraceback` keeps no traceback.
+The [extension warning tests](../tests/python/test_capi_warnings.py) exercise
+`PyErr_WarnEx` and `PyErr_WarnFormat` with the compiled `warnings` module.
+They check recording, ignoring a category, formatting, a null category
+and raising a warning as an exception. The C API defaults to `RuntimeWarning`.
+An additional macOS arm64 run at `974a8290a` linked the census object for
+NumPy's unchanged `gil_utils.c` into the test extension. Routing the first
+warning through `npy_gil_warning` preserved the CPython output. The native
+caller and extension loaded without libpython. This exercised one NumPy
+helper independently of the main extension.
+
+The compiler includes the filter module when an extension references the
+warning functions. Standalone C programs without that module write warnings
+to standard error. The Python port still reports `<pcc>` for source locations,
+and the C formatter still uses a 2048-byte buffer. `PyErr_CheckSignals` does
+not look for signals, and `PyException_SetTraceback` keeps no traceback.
 
 NumPy's build runs seven Python scripts before it compiles any C:
 `process_src_template.py` expands the `.c.src` and `.h.src` templates,
@@ -319,8 +383,9 @@ byte for byte the files, output and exit status that CPython writes from the
 same sources ([test](../tests/python/test_native_numpy_code_generators.py)).
 They run CPython's own `re`, `argparse`, `tokenize` and `token` as pcc
 compiles them (`pcc/stdlib/*.README.md` list the few changed lines), and the
-templates' `eval` and `exec` go through pcc's interpreter `_pcc_eval`. A
-Stage1 `pcc1` of this source has not run them.
+templates' `eval` and `exec` go through pcc's interpreter `_pcc_eval`.
+Commit `653cbd124` records a native Stage1 run of the generators. Repeat
+the comparison with the same `pcc1` used for the object census.
 
 The nine `numpy.random` modules are Cython sources. Cython turns them into C
 before pcc compiles them. No pre-generated C is to stand in: `pcc1` is to

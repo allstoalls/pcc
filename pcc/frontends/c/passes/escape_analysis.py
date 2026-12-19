@@ -116,6 +116,21 @@ class EscapeAnalysisPass(FunctionAnalysisPass):
             self._analyze_node(node.expr, func_name, ctx)
             return
 
+        # An asm output redefines its object even when the declaration
+        # already supplied an initializer. A '+' constraint also reads it.
+        if isinstance(node, c_ast.AsmStatement):
+            for constraint, output, _ in node.outputs:
+                if isinstance(output, c_ast.ID):
+                    var = ctx.get_var(func_name, output.name)
+                    var.def_count += 1
+                    if "+" in constraint.value:
+                        var.use_count += 1
+                else:
+                    self._analyze_node(output, func_name, ctx)
+            for _, operand, _ in node.inputs:
+                self._analyze_node(operand, func_name, ctx)
+            return
+
         # Assignment => def_count on lhs, use_count on rhs
         if isinstance(node, c_ast.Assignment):
             if isinstance(node.lvalue, c_ast.ID):

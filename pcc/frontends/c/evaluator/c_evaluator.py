@@ -1127,6 +1127,13 @@ __attribute__((weak)) void _ZdaPvm(void *p, unsigned long size) { (void)size; _Z
 """
 
 
+def cxx_allocation_support_unit(target_triple):
+    """Compile the same replaceable C++ defaults for executable and library links."""
+    artifact = _compile_preprocessed_translation_unit_artifact(
+        "__pcc_cxx_allocation.c", _CXX_ALLOCATION_SUPPORT, target_triple=target_triple)
+    return _artifact_to_compiled_unit(artifact)
+
+
 def _raise_if_duplicate_external_definitions(compiled_units):
     """Reject two strong definitions of one symbol; a weak function definition yields to any other."""
     seen = {}
@@ -1481,9 +1488,7 @@ class CEvaluator(object):
         from pcc.frontends.cpp.driver import is_cpp_path
         if not any(is_cpp_path(unit[0]) for unit in compiled_units):
             return []
-        artifact = _compile_preprocessed_translation_unit_artifact(
-            "__pcc_cxx_allocation.c", _CXX_ALLOCATION_SUPPORT, target_triple=self.target_triple)
-        return [_artifact_to_compiled_unit(artifact)]
+        return [cxx_allocation_support_unit(self.target_triple)]
 
     def emit_executable(self, compiled_units, output: str, *, optimize=True,
                         link_args=None, freestanding_libc=False):

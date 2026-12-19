@@ -133,6 +133,28 @@ def test_archive_backreferences_unused_members_and_weak_refs_match_eager(
     assert symbols["_optional"]["n_desc"] & spec.N_WEAK_REF
 
 
+def test_extension_export_roots_pull_only_required_members(tmp_path):
+    main = _unit("_main")
+    path = tmp_path / "main.pco"
+    path.write_bytes(native.encode_native_object(main))
+    archive = write_archive([
+        ("internal.o", _unit("_helper").to_macho()),
+        ("api.o", _unit("_PyEntry", ("_helper",)).to_macho()),
+        ("unused.o", _unit("_unused", ("_undefined",)).to_macho()),
+    ])
+    roots = ("_PyEntry",)
+    expected = macho_exec.link_executable([main], archives=[archive], export_symbols=roots)
+    budget = _budget()
+    view = host.prepare_executable_from_paths(
+        [str(path)], archives=[archive], required_symbols=roots, compact_budget=budget)
+    assert macho_exec.link_prepared_executable(
+        view, export_symbols=roots, compact_budget=budget) == expected
+    assert budget.retained_bytes == 0
+    with pytest.raises(macho_link.LinkError, match="required Mach-O symbols are not defined: _absent"):
+        host.prepare_executable_from_paths(
+            [str(path)], archives=[archive], required_symbols=("_absent",), compact_budget=_budget())
+
+
 def _local_collision_inputs():
     inputs = [
         _unit("_main", extra_symbols=(

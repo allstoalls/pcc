@@ -81,7 +81,6 @@ def call(parser, expression, operator, first, object_class):
                                       [parser._decay_array(a) for a in arguments], coord)
     static = getattr(selected, 'method_static', False)
     require_member_access(parser.scope, selected, naming, None if static else object_class, coord)
-    parser.scope.check_member_access(selected, coord)
     if not selected.defined or parser.current_function is selected:
         fail(coord, 'qualified calls require an already bound same-TU ordinary definition')
     for pending in selected.class_owner.definition.inline_methods:
@@ -96,4 +95,5 @@ def call(parser, expression, operator, first, object_class):
         else:
             discarded = expression.node
         return call_static_member(parser, one, arguments, coord, discarded)
-    return call_member(parser, one, receiver, arguments, coord, virtual_dispatch=False)
+    return call_member(parser, one, receiver, arguments, coord, virtual_dispatch=False,
+                       object_class=object_class, naming_class=naming)

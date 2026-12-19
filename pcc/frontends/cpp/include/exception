@@ -1,0 +1,51 @@
+// C++17 [support.exception], [exception]. Normal construction and cleanup.
+// The compiler still diagnoses throw, catch and rethrow before emission.
+#ifndef _PCC_CXX_EXCEPTION
+#define _PCC_CXX_EXCEPTION
+#include <cstdlib>
+
+namespace std {
+class exception {
+    // One allocation holds the reference count followed by the immutable
+    // message. Copying the exception must not allocate or borrow the caller's
+    // text. Default construction needs no allocation.
+    size_t *__refs;
+    const char *__message;
+
+ protected:
+    explicit exception(const char *__text) {
+        size_t __n = 0;
+        while (__text[__n]) ++__n;
+        // As in the owned default operator new, allocation failure terminates
+        // until the runtime can throw bad_alloc.
+        if (__n >= static_cast<size_t>(-1) - sizeof(size_t)) ::abort();
+        __refs = static_cast<size_t *>(::malloc(sizeof(size_t) + __n + 1));
+        if (!__refs) ::abort();
+        *__refs = 1;
+        char *__dest = reinterpret_cast<char *>(__refs + 1);
+        for (size_t __i = 0; __i <= __n; ++__i) __dest[__i] = __text[__i];
+        __message = __dest;
+    }
+
+ public:
+    exception() noexcept : __refs(nullptr), __message("std::exception") {}
+    exception(const exception &__other) noexcept
+        : __refs(__other.__refs), __message(__other.__message) {
+        if (__refs) __atomic_fetch_add(__refs, 1, __ATOMIC_RELAXED);
+    }
+    exception &operator=(const exception &__other) {
+        if (__other.__refs) __atomic_fetch_add(__other.__refs, 1, __ATOMIC_RELAXED);
+        if (__refs && __atomic_fetch_sub(__refs, 1, __ATOMIC_ACQ_REL) == 1)
+            ::free(__refs);
+        __refs = __other.__refs;
+        __message = __other.__message;
+        return *this;
+    }
+    virtual ~exception() {
+        if (__refs && __atomic_fetch_sub(__refs, 1, __ATOMIC_ACQ_REL) == 1)
+            ::free(__refs);
+    }
+    virtual const char *what() const { return __message; }
+};
+}
+#endif

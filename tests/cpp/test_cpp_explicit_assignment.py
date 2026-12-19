@@ -3,8 +3,8 @@
 https://timsong-cpp.github.io/cppwp/n4659/over.ass
 https://timsong-cpp.github.io/cppwp/n4659/expr.call
 User-provided ordinary bodies borrow parameters/results. Explicit call syntax
-sequences the receiver before its argument, unlike infix assignment. Infix
-class assignment and implicit special members remain gated. Execution UNRUN.
+sequences the receiver before its argument, unlike infix assignment. A single
+ordinary copy assignment returning a reference also accepts infix syntax.
 """
 
 from pathlib import Path
@@ -32,6 +32,8 @@ ORIGINAL_SELF = 'struct S{S&operator=(const S&other){return *this;}};'
 ORIGINAL_EXPLICIT = 'struct S{void operator=(int);};void f(S*p){p->operator=(1);}'
 COPY_CLASS = 'struct S{int n;S&operator=(const S&other){n=other.n;return *this;}};'
 CASES = (
+    ('infix-user-assignment', COPY_CLASS+'void f(S*a,S*b){*a=*b;}'
+     'int cpp_test_entry(){S a{0};S b{42};f(&a,&b);return a.n;}'),
     ('tinyxml-handle-assignment-definition', 'struct XMLNode{int n;};struct XMLHandle{XMLNode*_node;'
      + HANDLE_ASSIGNMENT + '};int cpp_test_entry(){XMLNode a{17};XMLNode b{42};'
      'XMLHandle left{&a};const XMLHandle right{&b};XMLHandle&r=left.operator=(right);'
@@ -125,7 +127,6 @@ INVALID = (
     ('const-reference-write', 'struct S{int n;void operator=(const S&other){other.n=1;}};', 'cpp.const-assignment'),
 )
 DEFERRED = (
-    ('infix-user-assignment', COPY_CLASS+'void f(S*a,S*b){*a=*b;}', 'cpp.unsupported.class-assignment'),
     ('explicit-implicit-copy-only', 'struct S{int n;};int f(S*a,S*b){return a->operator=(*b).n;}', 'cpp.unsupported.class-assignment'),
     ('implicit-copy-beside-scalar-overload', 'struct S{int n;int operator=(int){return 42;}};'
      'int f(S*a,S*b){return a->operator=(*b).n;}', 'cpp.unsupported.class-assignment'),

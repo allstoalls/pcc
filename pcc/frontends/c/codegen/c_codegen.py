@@ -2038,14 +2038,37 @@ class CCodeGenerator(
             value = value[1:-1]
         return value.replace('\\n', '\n').replace('\\t', '\t')
 
+    def _codegen_asm_instruction(self, node):
+        from pcc.frontends.c.codegen.c_asm import aarch64_scalar_minmax
+
+        decoded = aarch64_scalar_minmax(node, str(self.module.triple))
+        if decoded is None:
+            raise CodegenError(f"{node.coord}: inline assembly templates are not implemented for this form")
+        operation, single, reverse = decoded
+        dtype = _float if single else _double
+        output = node.outputs[0][1]
+        address = self._codegen_lvalue_address(output)
+        values = [self.codegen(expr)[0] for _, expr, _ in node.inputs]
+        if address.type.pointee != dtype or any(value.type != dtype for value in values):
+            raise CodegenError(f"{node.coord}: AArch64 asm requires matching {dtype} operands")
+        if reverse:
+            values.reverse()
+        # minimum/maximum propagate NaNs and order -0 below +0, unlike
+        # minnum/maxnum or an ordinary comparison followed by a select.
+        name = "llvm." + operation + (".f32" if single else ".f64")
+        intrinsic = self._get_or_declare_intrinsic(name, dtype, [dtype, dtype])
+        if self._volatile_function and self._is_volatile_lvalue(output):
+            self._mark_volatile_slot(address)
+        self._safe_store(self.builder.call(intrinsic, values), address)
+        return None, None
+
     def codegen_AsmStatement(self, node):
-        """GNU asm with an empty template: only its operand semantics remain.
+        """Lower a modeled instruction or the operands of an empty template.
 
         An empty template executes no instruction. A "+" operand keeps its
         value, an "=" operand tied to an input ("0", "[name]") receives that
         input, an untied "=" operand keeps an unspecified (here: its old)
-        value, and every operand expression is evaluated once. Any real
-        instruction template, asm goto or file-scope asm is an explicit gap.
+        value, and every operand expression is evaluated once.
         """
         text = self._asm_text(node.template)
         if node.file_scope:
@@ -2055,7 +2078,7 @@ class CCodeGenerator(
         if node.labels or "goto" in node.qualifiers:
             raise CodegenError(f"{node.coord}: asm goto is not implemented")
         if text.strip():
-            raise CodegenError(f"{node.coord}: inline assembly templates are not implemented")
+            return self._codegen_asm_instruction(node)
         names = {name: index for index, (_c, _e, name) in enumerate(node.outputs) if name}
 
         def constraint(literal):
