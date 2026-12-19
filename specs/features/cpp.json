@@ -490,6 +490,21 @@
       "id": "except.ctor",
       "title": "except.ctor",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/except.ctor"
+    },
+    {
+      "id": "ostream",
+      "title": "ostream",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/ostream"
+    },
+    {
+      "id": "streambuf",
+      "title": "streambuf",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/streambuf"
+    },
+    {
+      "id": "over.match.oper",
+      "title": "over.match.oper",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.match.oper"
     }
   ],
   "features": [
@@ -951,14 +966,16 @@
       "chapter_ids": [
         "special"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.class-initialization in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_initializers.py",
         "tests/cpp/test_cpp_aggregate_initialization.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.class-initialization"
+        "cpp.unsupported.class-initialization",
+        "cpp.unsupported.list-assignment",
+        "cpp.unsupported.returned-lists"
       ],
       "evidence": []
     },
@@ -982,13 +999,14 @@
       "chapter_ids": [
         "class"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.class-operators in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_for_statements.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.class-operators"
+        "cpp.unsupported.class-operators",
+        "cpp.unsupported.assignment-operators"
       ],
       "evidence": []
     },
@@ -998,14 +1016,15 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.class-templates in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_initializers.py",
         "tests/cpp/test_cpp_template_id_static_calls.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.class-templates"
+        "cpp.unsupported.class-templates",
+        "cpp.unsupported.class-template-static-constant"
       ],
       "evidence": []
     },
@@ -1263,11 +1282,12 @@
       "chapter_ids": [
         "class"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.class-value-abi in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [],
       "diagnostics": [
-        "cpp.unsupported.class-value-abi"
+        "cpp.unsupported.class-value-abi",
+        "cpp.unsupported.cpp-projection"
       ],
       "evidence": []
     },
@@ -1277,11 +1297,20 @@
       "chapter_ids": [
         "special"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.class-values in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [],
       "diagnostics": [
-        "cpp.unsupported.class-values"
+        "cpp.unsupported.class-values",
+        "cpp.unsupported.class-reference-values",
+        "cpp.unsupported.class-result-construction",
+        "cpp.unsupported.class-result-context",
+        "cpp.unsupported.class-result-control-flow",
+        "cpp.unsupported.class-result-effects",
+        "cpp.unsupported.class-result-fallthrough",
+        "cpp.unsupported.class-result-lifetime",
+        "cpp.unsupported.class-result-prvalue",
+        "cpp.unsupported.class-temporaries"
       ],
       "evidence": []
     },
@@ -1879,13 +1908,14 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.dependent-template-names in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_declarators.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.dependent-template-names"
+        "cpp.unsupported.dependent-template-names",
+        "cpp.unsupported.dependent-template-value"
       ],
       "evidence": []
     },
@@ -2223,13 +2253,15 @@
       "chapter_ids": [
         "dcl.decl"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.function-parameters in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_declarators.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.function-parameters"
+        "cpp.unsupported.function-parameters",
+        "cpp.unsupported.default-argument-context",
+        "cpp.unsupported.default-argument-scopes"
       ],
       "evidence": []
     },
@@ -2256,13 +2288,14 @@
       "chapter_ids": [
         "dcl.dcl"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.function-storage in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_file_static_functions.py::test_unsupported_or_conflicting_linkage_never_reaches_projection"
       ],
       "diagnostics": [
-        "cpp.unsupported.function-storage"
+        "cpp.unsupported.function-storage",
+        "cpp.unsupported.external-odr"
       ],
       "evidence": []
     },
@@ -2300,11 +2333,12 @@
       "chapter_ids": [
         "class"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.inline-member-functions in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [],
       "diagnostics": [
-        "cpp.unsupported.inline-member-functions"
+        "cpp.unsupported.inline-member-functions",
+        "cpp.unsupported.inline-member-declarations"
       ],
       "evidence": []
     },
@@ -2563,20 +2597,6 @@
       "evidence": []
     },
     {
-      "id": "cpp.namespace-array-objects",
-      "title": "Namespace array objects \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "dcl.dcl"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.namespace-array-objects in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.namespace-array-objects"
-      ],
-      "evidence": []
-    },
-    {
       "id": "cpp.namespace-object-initialization",
       "title": "Namespace object initialization \u2014 remaining capability boundary",
       "chapter_ids": [
@@ -2788,7 +2808,7 @@
       "chapter_ids": [
         "dcl.decl"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.references in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_grouped_names.py",
@@ -2798,7 +2818,8 @@
         "tests/cpp/test_cpp_overload.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.references"
+        "cpp.unsupported.references",
+        "cpp.unsupported.reference-temporaries"
       ],
       "evidence": []
     },
@@ -2982,13 +3003,14 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.template-id-declarators in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/cpp/test_cpp_declarators.py"
       ],
       "diagnostics": [
-        "cpp.unsupported.template-id-declarators"
+        "cpp.unsupported.template-id-declarators",
+        "cpp.unsupported.template-id-values"
       ],
       "evidence": []
     },
@@ -3014,11 +3036,24 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.templates in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [],
       "diagnostics": [
-        "cpp.unsupported.templates"
+        "cpp.unsupported.templates",
+        "cpp.unsupported.alias-templates",
+        "cpp.unsupported.builtin-templates",
+        "cpp.unsupported.explicit-instantiation",
+        "cpp.unsupported.explicit-specialization",
+        "cpp.unsupported.explicit-specializations",
+        "cpp.unsupported.non-type-template-deduction",
+        "cpp.unsupported.non-type-template-parameters",
+        "cpp.unsupported.template-abi",
+        "cpp.unsupported.template-constant-expression",
+        "cpp.unsupported.template-default-arguments",
+        "cpp.unsupported.template-static-assert",
+        "cpp.unsupported.template-type-arguments",
+        "cpp.unsupported.variadic-templates"
       ],
       "evidence": []
     },
@@ -3058,11 +3093,12 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.variable-templates in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [],
       "diagnostics": [
-        "cpp.unsupported.variable-templates"
+        "cpp.unsupported.variable-templates",
+        "cpp.unsupported.constexpr-variable-template"
       ],
       "evidence": []
     },
@@ -3384,9 +3420,7 @@
         "tests/cpp/test_cpp_sizeof.py::test_unevaluated_template_call_does_not_register_a_body"
       ],
       "diagnostics": [
-        "cpp.unsupported.sizeof-class-layout",
         "cpp.unsupported.sizeof-packs",
-        "cpp.unsupported.sizeof-templates",
         "cpp.unsupported.sizeof-types"
       ],
       "evidence": [
@@ -4039,25 +4073,14 @@
       "chapter_ids": [
         "expr.new"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.placement-object-type in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
       "status": "explicitly_unimplemented",
       "tests": [],
       "diagnostics": [
-        "cpp.unsupported.placement-object-type"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "cpp.placement-subobjects",
-      "title": "Placement subobjects \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "class.base.init"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.placement-subobjects in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.placement-subobjects"
+        "cpp.unsupported.placement-object-type",
+        "cpp.unsupported.placement-definition-initialization",
+        "cpp.unsupported.placement-instantiation-context",
+        "cpp.unsupported.placement-multiple-poi"
       ],
       "evidence": []
     },
@@ -4972,6 +4995,130 @@
         "cpp.constructors.exception-specifications.linux.program",
         "cpp.constructors.exception-specifications.linux.differential"
       ]
+    },
+    {
+      "id": "cpp.narrow-output-streams",
+      "title": "Narrow C++17 stream output with a fixed put area",
+      "chapter_ids": [
+        "ostream",
+        "streambuf",
+        "over.match.oper",
+        "class.protected"
+      ],
+      "scope": "Member and non-member shift lookup, protected put-area access through the derived receiver, narrow characters, strings and decimal integer insertion. Short writes and a null buffer set the failure state. Excludes user-defined overflow dispatch, other locales, formatting flags and exception masks.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "f3cd463a466af0bb4cf957d2407ae1faef4765e4",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/ostream",
+            "sha256": "efa44ac87dfeb4c5184b83030ec6707e5ba9fdf54de671f1197d94d3a1bccc5a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/streambuf",
+            "sha256": "3ef8b37940dc7e7d34183ae100ee77c457e4309da8211ddf7596685c096a6411"
+          },
+          {
+            "path": "pcc/frontends/cpp/members.py",
+            "sha256": "46f5dd7052e4105695a14f0181190d2ee48bc7a69fdf615752ce8eaba4e21264"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "b93b9d9641f1cadfc2251f8ded80f9c619725765658ccd5f83da4c4ba292e2ea"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+          },
+          {
+            "path": "pcc/frontends/cpp/qualified_member_calls.py",
+            "sha256": "c20cd523822fc167124dcf54665f33e63b67e88b0c5704f289ae9eb8e5bc8c3f"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "bfcd978f2f64f8edbc777032aeff14fcd5d67284b476dd022bd075934d96c5e4"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/cpp/test_cpp_ostream.py::test_native_output",
+        "tests/cpp/test_cpp_ostream.py::test_reference_output",
+        "tests/cpp/test_cpp_ostream.py::test_access_uses_selected_overload_and_original_object",
+        "tests/cpp/test_cpp_ostream.py::test_qualified_protected_call_through_derived_object"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "cpp.expression-gaps",
+      "title": "Expression and builtin limitations",
+      "chapter_ids": [
+        "expr"
+      ],
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
+      "status": "explicitly_unimplemented",
+      "tests": [],
+      "diagnostics": [
+        "cpp.unsupported.alignof",
+        "cpp.unsupported.atomic-objects",
+        "cpp.unsupported.builtin-overflow",
+        "cpp.unsupported.const-cast",
+        "cpp.unsupported.trivially-copyable-query"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "cpp.statement-gaps",
+      "title": "Statement and control-flow limitations",
+      "chapter_ids": [
+        "stmt"
+      ],
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
+      "status": "explicitly_unimplemented",
+      "tests": [],
+      "diagnostics": [
+        "cpp.unsupported.goto",
+        "cpp.unsupported.goto-lifetime",
+        "cpp.unsupported.if-constexpr"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "cpp.declaration-gaps",
+      "title": "Declarations and assertions",
+      "chapter_ids": [
+        "dcl.dcl"
+      ],
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
+      "status": "explicitly_unimplemented",
+      "tests": [],
+      "diagnostics": [
+        "cpp.unsupported.assertion-target",
+        "cpp.unsupported.constexpr-objects",
+        "cpp.unsupported.placeholder-types",
+        "cpp.unsupported.static-assert"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "cpp.lexical-gaps",
+      "title": "Character literals and predefined function names",
+      "chapter_ids": [
+        "lex"
+      ],
+      "scope": "Only the cases rejected by the listed diagnostics. Other forms of the same feature may compile.",
+      "status": "explicitly_unimplemented",
+      "tests": [],
+      "diagnostics": [
+        "cpp.unsupported.character-literals",
+        "cpp.unsupported.function-names"
+      ],
+      "evidence": []
     }
   ],
   "diagnostics": {
@@ -4982,7 +5129,7 @@
         "feature_id": "cpp.constexpr-template-boundary",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "dc5338a975d40913f8166f54143d066b731c0bee8875afc84be83d8294778856"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -4990,15 +5137,15 @@
         "feature_id": "cpp.aggregate-brace-elision",
         "source": {
           "path": "pcc/frontends/cpp/initializers.py",
-          "sha256": "66d1ab60954a18b4135f7d7d7689ab9c89312e8dcea9b4e7b6f2b137cbe8673b"
+          "sha256": "337aa9df55975040704e72f5d8d89c5b54c7ce5d662672948fbea114013d8651"
         }
       },
       {
         "code": "cpp.unsupported.allocation",
         "feature_id": "cpp.allocation",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/allocation.py",
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5006,7 +5153,7 @@
         "feature_id": "cpp.allocation-function-definitions",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5014,7 +5161,7 @@
         "feature_id": "cpp.allocation-templates",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5022,7 +5169,7 @@
         "feature_id": "cpp.anonymous-enums",
         "source": {
           "path": "pcc/frontends/cpp/types.py",
-          "sha256": "7aec3c84a457938a8f115e940c82da2ca8b7512f47a16c15cb749490435e3c11"
+          "sha256": "bfcd978f2f64f8edbc777032aeff14fcd5d67284b476dd022bd075934d96c5e4"
         }
       },
       {
@@ -5030,7 +5177,7 @@
         "feature_id": "cpp.array-bound-analysis",
         "source": {
           "path": "pcc/frontends/cpp/arrays.py",
-          "sha256": "97e3e3261b503dd7fc6dd1d16a41dfcddc3312e560ec4393b3e29802f71422ef"
+          "sha256": "366ce51c503eddbcfe092ad16f78242a0465f5fc998e17431a9dd3b4b28cbbc2"
         }
       },
       {
@@ -5038,7 +5185,7 @@
         "feature_id": "cpp.array-bound-deduction",
         "source": {
           "path": "pcc/frontends/cpp/arrays.py",
-          "sha256": "97e3e3261b503dd7fc6dd1d16a41dfcddc3312e560ec4393b3e29802f71422ef"
+          "sha256": "366ce51c503eddbcfe092ad16f78242a0465f5fc998e17431a9dd3b4b28cbbc2"
         }
       },
       {
@@ -5046,7 +5193,7 @@
         "feature_id": "cpp.array-bounds",
         "source": {
           "path": "pcc/frontends/cpp/declarators.py",
-          "sha256": "2c5c0540ab4a9082f1e22151630e91106c5d130e41439b694f2656b978abc05f"
+          "sha256": "8a956012afda00081ce499cb7fce34f9bcca874cd08e14fd772d949c8ac5246b"
         }
       },
       {
@@ -5054,7 +5201,7 @@
         "feature_id": "cpp.array-brace-elision",
         "source": {
           "path": "pcc/frontends/cpp/arrays.py",
-          "sha256": "97e3e3261b503dd7fc6dd1d16a41dfcddc3312e560ec4393b3e29802f71422ef"
+          "sha256": "366ce51c503eddbcfe092ad16f78242a0465f5fc998e17431a9dd3b4b28cbbc2"
         }
       },
       {
@@ -5062,7 +5209,7 @@
         "feature_id": "cpp.array-new",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5070,7 +5217,7 @@
         "feature_id": "cpp.array-templates",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5078,7 +5225,7 @@
         "feature_id": "cpp.arrays-or-lambdas",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5086,15 +5233,15 @@
         "feature_id": "cpp.associated-lookup",
         "source": {
           "path": "pcc/frontends/cpp/sema.py",
-          "sha256": "bf6acaf3467ce2b9c6a2b90d8a2a33a92ffb09d9e25214b819a82ac172fd39fd"
+          "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
         }
       },
       {
         "code": "cpp.unsupported.attributes",
         "feature_id": "cpp.attributes",
         "source": {
-          "path": "pcc/frontends/cpp/declarators.py",
-          "sha256": "2c5c0540ab4a9082f1e22151630e91106c5d130e41439b694f2656b978abc05f"
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5102,7 +5249,7 @@
         "feature_id": "cpp.base-classes",
         "source": {
           "path": "pcc/frontends/cpp/inheritance.py",
-          "sha256": "cebe51920aa70404e35e5cf83b79c8a925e06fee05a1d2f081a00b2733dd646f"
+          "sha256": "11d3a4422ea75d2acbe7d166addc935173bb51fde1f1111b2777428cd677d356"
         }
       },
       {
@@ -5110,7 +5257,7 @@
         "feature_id": "cpp.constructors.complete-object",
         "source": {
           "path": "pcc/frontends/cpp/constructors.py",
-          "sha256": "4342cc1c2b8adaa2c0e3c60f94fa1d72511c0440534c2d20c6ad334e81300829"
+          "sha256": "746d40b278de780e8e0844f8c139f1ba10513fdb91ef700bef75952e70a062c6"
         }
       },
       {
@@ -5118,15 +5265,15 @@
         "feature_id": "cpp.block-storage",
         "source": {
           "path": "pcc/frontends/cpp/sema.py",
-          "sha256": "bf6acaf3467ce2b9c6a2b90d8a2a33a92ffb09d9e25214b819a82ac172fd39fd"
+          "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
         }
       },
       {
         "code": "cpp.unsupported.c-linkage-internal",
         "feature_id": "cpp.c-linkage-internal",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/sema.py",
+          "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
         }
       },
       {
@@ -5134,7 +5281,7 @@
         "feature_id": "cpp.c-linkage-signature",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5142,7 +5289,7 @@
         "feature_id": "cpp.c-style-cast",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5158,7 +5305,7 @@
         "feature_id": "cpp.class-allocation-functions",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5166,7 +5313,7 @@
         "feature_id": "cpp.class-array-initialization",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5174,15 +5321,15 @@
         "feature_id": "cpp.class-array-lifetime",
         "source": {
           "path": "pcc/frontends/cpp/arrays.py",
-          "sha256": "97e3e3261b503dd7fc6dd1d16a41dfcddc3312e560ec4393b3e29802f71422ef"
+          "sha256": "366ce51c503eddbcfe092ad16f78242a0465f5fc998e17431a9dd3b4b28cbbc2"
         }
       },
       {
         "code": "cpp.unsupported.class-array-members",
         "feature_id": "cpp.class-array-members",
         "source": {
-          "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "path": "pcc/frontends/cpp/arrays.py",
+          "sha256": "366ce51c503eddbcfe092ad16f78242a0465f5fc998e17431a9dd3b4b28cbbc2"
         }
       },
       {
@@ -5190,7 +5337,7 @@
         "feature_id": "cpp.class-assignment",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5198,7 +5345,7 @@
         "feature_id": "cpp.class-constructors",
         "source": {
           "path": "pcc/frontends/cpp/initializers.py",
-          "sha256": "66d1ab60954a18b4135f7d7d7689ab9c89312e8dcea9b4e7b6f2b137cbe8673b"
+          "sha256": "337aa9df55975040704e72f5d8d89c5b54c7ce5d662672948fbea114013d8651"
         }
       },
       {
@@ -5206,7 +5353,7 @@
         "feature_id": "cpp.class-conversions",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5214,7 +5361,7 @@
         "feature_id": "cpp.class-initialization",
         "source": {
           "path": "pcc/frontends/cpp/initializers.py",
-          "sha256": "66d1ab60954a18b4135f7d7d7689ab9c89312e8dcea9b4e7b6f2b137cbe8673b"
+          "sha256": "337aa9df55975040704e72f5d8d89c5b54c7ce5d662672948fbea114013d8651"
         }
       },
       {
@@ -5222,7 +5369,7 @@
         "feature_id": "cpp.class-linkage",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5230,7 +5377,7 @@
         "feature_id": "cpp.class-operators",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5238,15 +5385,15 @@
         "feature_id": "cpp.class-templates",
         "source": {
           "path": "pcc/frontends/cpp/initializers.py",
-          "sha256": "66d1ab60954a18b4135f7d7d7689ab9c89312e8dcea9b4e7b6f2b137cbe8673b"
+          "sha256": "337aa9df55975040704e72f5d8d89c5b54c7ce5d662672948fbea114013d8651"
         }
       },
       {
         "code": "cpp.unsupported.class-value-abi",
         "feature_id": "cpp.class-value-abi",
         "source": {
-          "path": "pcc/frontends/cpp/members.py",
-          "sha256": "0eb58b4922301d09dcf9572533f63f825a75d06eeb364c051935f15f67c120a6"
+          "path": "pcc/frontends/cpp/class_result_abi.py",
+          "sha256": "95eada72bc9a21fc0b705da07f41c8315a965a6fe6c366b0b65cdbf2f3a42640"
         }
       },
       {
@@ -5254,7 +5401,7 @@
         "feature_id": "cpp.class-values",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5262,7 +5409,7 @@
         "feature_id": "cpp.classes",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -5270,7 +5417,7 @@
         "feature_id": "cpp.condition-declaration",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5278,7 +5425,7 @@
         "feature_id": "cpp.const-class-initialization",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -5286,7 +5433,7 @@
         "feature_id": "cpp.const-va-list",
         "source": {
           "path": "pcc/frontends/cpp/varargs.py",
-          "sha256": "98e6cdaa9cc416d8df30c1e5a851300de751ea6b3dcb6661952a5c12279cea64"
+          "sha256": "5dab52c5a838f27620ef7975281edd4826003fcf97dd891ea00f9ace500d2817"
         }
       },
       {
@@ -5294,7 +5441,7 @@
         "feature_id": "cpp.constructors.complete-object",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -5302,7 +5449,7 @@
         "feature_id": "cpp.constructors.complete-object",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -5334,7 +5481,7 @@
         "feature_id": "cpp.default-member-initializer-path",
         "source": {
           "path": "pcc/frontends/cpp/default_member_initializers.py",
-          "sha256": "da966d16ee1d5fbc918da488c7b1f0e2e04e486c0078825496c51acc7ec6ca10"
+          "sha256": "de6865d40d207339cfd3bbd4d4b8502c0bcf2ff25be3d9a583c451305254e182"
         }
       },
       {
@@ -5342,7 +5489,7 @@
         "feature_id": "cpp.constructors.complete-object",
         "source": {
           "path": "pcc/frontends/cpp/constructors.py",
-          "sha256": "4342cc1c2b8adaa2c0e3c60f94fa1d72511c0440534c2d20c6ad334e81300829"
+          "sha256": "746d40b278de780e8e0844f8c139f1ba10513fdb91ef700bef75952e70a062c6"
         }
       },
       {
@@ -5350,7 +5497,7 @@
         "feature_id": "cpp.dependent-destruction",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5358,7 +5505,7 @@
         "feature_id": "cpp.dependent-lookup",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5366,7 +5513,7 @@
         "feature_id": "cpp.dependent-template-names",
         "source": {
           "path": "pcc/frontends/cpp/declarators.py",
-          "sha256": "2c5c0540ab4a9082f1e22151630e91106c5d130e41439b694f2656b978abc05f"
+          "sha256": "8a956012afda00081ce499cb7fce34f9bcca874cd08e14fd772d949c8ac5246b"
         }
       },
       {
@@ -5374,7 +5521,7 @@
         "feature_id": "cpp.destructor-alias-lookup",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5382,15 +5529,15 @@
         "feature_id": "cpp.destructor-hidden-name",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
         "code": "cpp.unsupported.destructor-subobjects",
         "feature_id": "cpp.destructors.normal-exit",
         "source": {
-          "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "path": "pcc/frontends/cpp/allocation.py",
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5398,7 +5545,7 @@
         "feature_id": "cpp.discarded-class-expression",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -5406,7 +5553,7 @@
         "feature_id": "cpp.dynamic-initialization",
         "source": {
           "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "997237dbb2b42b98cb2d9d0a7d06e98492542195e8fd82f33a0f2b6f5729343f"
+          "sha256": "61c09ae4073c9926e1fbe15f3cca207361fdd1e4cc0d25fa7b12dfd18c70e4c3"
         }
       },
       {
@@ -5414,7 +5561,7 @@
         "feature_id": "cpp.enum-abi-policy",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5422,7 +5569,7 @@
         "feature_id": "cpp.enum-casts",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5430,7 +5577,7 @@
         "feature_id": "cpp.enum-constant-expression",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5438,7 +5585,7 @@
         "feature_id": "cpp.enum-declarators",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5446,7 +5593,7 @@
         "feature_id": "cpp.enum-elaborated-declaration",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5454,7 +5601,7 @@
         "feature_id": "cpp.enum-linkage",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5462,7 +5609,7 @@
         "feature_id": "cpp.enum-list-initialization",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5470,7 +5617,7 @@
         "feature_id": "cpp.enum-local-scope",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5478,7 +5625,7 @@
         "feature_id": "cpp.enum-promotion",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5486,7 +5633,7 @@
         "feature_id": "cpp.enum-qualified-definition",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5494,7 +5641,7 @@
         "feature_id": "cpp.enum-range-policy",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5502,7 +5649,7 @@
         "feature_id": "cpp.enum-redeclaration",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5510,7 +5657,7 @@
         "feature_id": "cpp.enum-scope",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5518,7 +5665,7 @@
         "feature_id": "cpp.enum-tag-hiding",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5526,7 +5673,7 @@
         "feature_id": "cpp.enum-templates",
         "source": {
           "path": "pcc/frontends/cpp/enums.py",
-          "sha256": "7f011f97cf58e9c7b41a74aefd2fe9107356e8df7f0694c3febaf0776a8eafd1"
+          "sha256": "667725db6ea2c2e4e0245e5a0c3a6f739c17aab04e6664e85e362cbed856b4c8"
         }
       },
       {
@@ -5534,7 +5681,7 @@
         "feature_id": "cpp.exceptions",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5542,15 +5689,15 @@
         "feature_id": "cpp.extended-float",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
         "code": "cpp.unsupported.for-declaration-list",
         "feature_id": "cpp.for-declaration-list",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/local_static_arrays.py",
+          "sha256": "ed310dc52acbd19437e14e5e914670925043748790e19a35d1f4ec5ec477dbc0"
         }
       },
       {
@@ -5558,7 +5705,7 @@
         "feature_id": "cpp.function-declarators",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5566,7 +5713,7 @@
         "feature_id": "cpp.function-parameters",
         "source": {
           "path": "pcc/frontends/cpp/declarators.py",
-          "sha256": "2c5c0540ab4a9082f1e22151630e91106c5d130e41439b694f2656b978abc05f"
+          "sha256": "8a956012afda00081ce499cb7fce34f9bcca874cd08e14fd772d949c8ac5246b"
         }
       },
       {
@@ -5574,7 +5721,7 @@
         "feature_id": "cpp.function-pointers",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5582,15 +5729,15 @@
         "feature_id": "cpp.function-storage",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
         "code": "cpp.unsupported.init-declarator-list",
         "feature_id": "cpp.init-declarator-list",
         "source": {
-          "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "997237dbb2b42b98cb2d9d0a7d06e98492542195e8fd82f33a0f2b6f5729343f"
+          "path": "pcc/frontends/cpp/local_static_arrays.py",
+          "sha256": "ed310dc52acbd19437e14e5e914670925043748790e19a35d1f4ec5ec477dbc0"
         }
       },
       {
@@ -5598,15 +5745,15 @@
         "feature_id": "cpp.inline-declarations",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
         "code": "cpp.unsupported.inline-member-functions",
         "feature_id": "cpp.inline-member-functions",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/class_template_members.py",
+          "sha256": "1d4698bf70ee74a032128b9291d6104dfaae44b72ad0953760e95e93675bbb41"
         }
       },
       {
@@ -5614,7 +5761,7 @@
         "feature_id": "cpp.internal-object-declaration",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5622,7 +5769,7 @@
         "feature_id": "cpp.language-linkage",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5630,7 +5777,7 @@
         "feature_id": "cpp.member-object-address",
         "source": {
           "path": "pcc/frontends/cpp/members.py",
-          "sha256": "0eb58b4922301d09dcf9572533f63f825a75d06eeb364c051935f15f67c120a6"
+          "sha256": "46f5dd7052e4105695a14f0181190d2ee48bc7a69fdf615752ce8eaba4e21264"
         }
       },
       {
@@ -5638,7 +5785,7 @@
         "feature_id": "cpp.member-pointers",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -5646,7 +5793,7 @@
         "feature_id": "cpp.member-qualifiers",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5654,7 +5801,7 @@
         "feature_id": "cpp.member-templates",
         "source": {
           "path": "pcc/frontends/cpp/members.py",
-          "sha256": "0eb58b4922301d09dcf9572533f63f825a75d06eeb364c051935f15f67c120a6"
+          "sha256": "46f5dd7052e4105695a14f0181190d2ee48bc7a69fdf615752ce8eaba4e21264"
         }
       },
       {
@@ -5662,7 +5809,7 @@
         "feature_id": "cpp.members",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5670,7 +5817,7 @@
         "feature_id": "cpp.static-member-functions",
         "source": {
           "path": "pcc/frontends/cpp/members.py",
-          "sha256": "0eb58b4922301d09dcf9572533f63f825a75d06eeb364c051935f15f67c120a6"
+          "sha256": "46f5dd7052e4105695a14f0181190d2ee48bc7a69fdf615752ce8eaba4e21264"
         }
       },
       {
@@ -5678,15 +5825,7 @@
         "feature_id": "cpp.multilevel-pointers",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
-        }
-      },
-      {
-        "code": "cpp.unsupported.namespace-array-objects",
-        "feature_id": "cpp.namespace-array-objects",
-        "source": {
-          "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "997237dbb2b42b98cb2d9d0a7d06e98492542195e8fd82f33a0f2b6f5729343f"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5694,7 +5833,7 @@
         "feature_id": "cpp.namespace-object-initialization",
         "source": {
           "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "997237dbb2b42b98cb2d9d0a7d06e98492542195e8fd82f33a0f2b6f5729343f"
+          "sha256": "61c09ae4073c9926e1fbe15f3cca207361fdd1e4cc0d25fa7b12dfd18c70e4c3"
         }
       },
       {
@@ -5702,7 +5841,7 @@
         "feature_id": "cpp.namespace-object-templates",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5710,7 +5849,7 @@
         "feature_id": "cpp.namespace-templates",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5718,7 +5857,7 @@
         "feature_id": "cpp.namespaces",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5726,7 +5865,7 @@
         "feature_id": "cpp.narrowing-analysis",
         "source": {
           "path": "pcc/frontends/cpp/initializers.py",
-          "sha256": "66d1ab60954a18b4135f7d7d7689ab9c89312e8dcea9b4e7b6f2b137cbe8673b"
+          "sha256": "337aa9df55975040704e72f5d8d89c5b54c7ce5d662672948fbea114013d8651"
         }
       },
       {
@@ -5734,7 +5873,7 @@
         "feature_id": "cpp.new-type-id",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5750,7 +5889,7 @@
         "feature_id": "cpp.nullptr-glvalue-evaluation",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5758,7 +5897,7 @@
         "feature_id": "cpp.overload",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5766,7 +5905,7 @@
         "feature_id": "cpp.placement-allocation-overload",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5774,7 +5913,7 @@
         "feature_id": "cpp.placement-constructor-effects",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5782,7 +5921,7 @@
         "feature_id": "cpp.placement-implicit-construction",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5790,7 +5929,7 @@
         "feature_id": "cpp.placement-list-initialization",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5798,15 +5937,7 @@
         "feature_id": "cpp.placement-object-type",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
-        }
-      },
-      {
-        "code": "cpp.unsupported.placement-subobjects",
-        "feature_id": "cpp.placement-subobjects",
-        "source": {
-          "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5814,7 +5945,7 @@
         "feature_id": "cpp.pointer-operators",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5822,7 +5953,7 @@
         "feature_id": "cpp.pointer-templates",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5830,7 +5961,7 @@
         "feature_id": "cpp.pointers",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5838,7 +5969,7 @@
         "feature_id": "cpp.preprocessor",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5846,7 +5977,7 @@
         "feature_id": "cpp.pseudo-destructors",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -5854,7 +5985,7 @@
         "feature_id": "cpp.qualified-names",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5862,7 +5993,7 @@
         "feature_id": "cpp.range-for",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5870,15 +6001,7 @@
         "feature_id": "cpp.references",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
-        }
-      },
-      {
-        "code": "cpp.unsupported.sizeof-class-layout",
-        "feature_id": "cpp.sizeof.unevaluated",
-        "source": {
-          "path": "pcc/frontends/cpp/size_queries.py",
-          "sha256": "295f642b5288e3c1d34534648fb06b628d1690320dec75239744dbd81c55c0f0"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5886,15 +6009,7 @@
         "feature_id": "cpp.sizeof.unevaluated",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
-        }
-      },
-      {
-        "code": "cpp.unsupported.sizeof-templates",
-        "feature_id": "cpp.sizeof.unevaluated",
-        "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5902,15 +6017,15 @@
         "feature_id": "cpp.sizeof.unevaluated",
         "source": {
           "path": "pcc/frontends/cpp/size_queries.py",
-          "sha256": "295f642b5288e3c1d34534648fb06b628d1690320dec75239744dbd81c55c0f0"
+          "sha256": "9688e4f828a9fb536c25e68ce257c40583861de5baaf3a0a81e7cc5837d7bd4e"
         }
       },
       {
         "code": "cpp.unsupported.static-cast",
         "feature_id": "cpp.static-cast",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/static_casts.py",
+          "sha256": "f1995f333b92716666b21be57b0e955329f4dca469535bb704a655d746a3fcca"
         }
       },
       {
@@ -5918,7 +6033,7 @@
         "feature_id": "cpp.static-class-lifetime",
         "source": {
           "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "997237dbb2b42b98cb2d9d0a7d06e98492542195e8fd82f33a0f2b6f5729343f"
+          "sha256": "61c09ae4073c9926e1fbe15f3cca207361fdd1e4cc0d25fa7b12dfd18c70e4c3"
         }
       },
       {
@@ -5926,7 +6041,7 @@
         "feature_id": "cpp.member-storage",
         "source": {
           "path": "pcc/frontends/cpp/static_data_members.py",
-          "sha256": "f02abb1f33c255a95fd90751fe7a2edc5397d68038c340c7aa50ccd16f17cd75"
+          "sha256": "f66a6c66167cc324eccac57a22e47bb1f8a14ba8c8ff49af174f73762b681f8b"
         }
       },
       {
@@ -5934,7 +6049,7 @@
         "feature_id": "cpp.static-initialization-analysis",
         "source": {
           "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "997237dbb2b42b98cb2d9d0a7d06e98492542195e8fd82f33a0f2b6f5729343f"
+          "sha256": "61c09ae4073c9926e1fbe15f3cca207361fdd1e4cc0d25fa7b12dfd18c70e4c3"
         }
       },
       {
@@ -5942,7 +6057,7 @@
         "feature_id": "cpp.string-array-initialization",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -5950,7 +6065,7 @@
         "feature_id": "cpp.string-literals-remaining",
         "source": {
           "path": "pcc/frontends/cpp/string_literals.py",
-          "sha256": "72f132e08fc56443964818b051d9bb855625326634d6402e0ec86c5901ad6c4d"
+          "sha256": "7c3d36625695b4f0de3a2462d3ae8b9340a0b0a40170faf6f48bb0f6923f919f"
         }
       },
       {
@@ -5998,7 +6113,7 @@
         "feature_id": "cpp.syntax",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -6006,15 +6121,15 @@
         "feature_id": "cpp.tag-hiding",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "2b86df2b1bcff2267e44fd38fee3ab43d9b8c7a1ad217a0cd7a60bda958d01f1"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
         "code": "cpp.unsupported.template-id-declarators",
         "feature_id": "cpp.template-id-declarators",
         "source": {
-          "path": "pcc/frontends/cpp/declarators.py",
-          "sha256": "2c5c0540ab4a9082f1e22151630e91106c5d130e41439b694f2656b978abc05f"
+          "path": "pcc/frontends/cpp/specialization_members.py",
+          "sha256": "d4b12007fc79753171c3ec54faf63b4c6c509048c88508c0bd0afe42fd3ebb5f"
         }
       },
       {
@@ -6022,15 +6137,15 @@
         "feature_id": "cpp.template-ordering",
         "source": {
           "path": "pcc/frontends/cpp/sema.py",
-          "sha256": "bf6acaf3467ce2b9c6a2b90d8a2a33a92ffb09d9e25214b819a82ac172fd39fd"
+          "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
         }
       },
       {
         "code": "cpp.unsupported.templates",
         "feature_id": "cpp.templates",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/template_id_members.py",
+          "sha256": "b273843c254cb840719f3d10bc3fc92dfe431e5543cb2bab87b8eadf85038305"
         }
       },
       {
@@ -6038,7 +6153,7 @@
         "feature_id": "cpp.temporary-destruction",
         "source": {
           "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "22a05dde5d55288b826cc78bd4845f0ed63aedc436b65d3e3579392c01139d5c"
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -6046,7 +6161,7 @@
         "feature_id": "cpp.trailing-return-types",
         "source": {
           "path": "pcc/frontends/cpp/declarators.py",
-          "sha256": "2c5c0540ab4a9082f1e22151630e91106c5d130e41439b694f2656b978abc05f"
+          "sha256": "8a956012afda00081ce499cb7fce34f9bcca874cd08e14fd772d949c8ac5246b"
         }
       },
       {
@@ -6054,7 +6169,7 @@
         "feature_id": "cpp.unions-remaining",
         "source": {
           "path": "pcc/frontends/cpp/classes.py",
-          "sha256": "ecae67d4aefe84e05d263df30247141eaab33f359866659460cb9c557bc79fcd"
+          "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
         }
       },
       {
@@ -6062,7 +6177,7 @@
         "feature_id": "cpp.unknown-bound-array-pointers",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -6070,7 +6185,7 @@
         "feature_id": "cpp.va-arg-type",
         "source": {
           "path": "pcc/frontends/cpp/varargs.py",
-          "sha256": "98e6cdaa9cc416d8df30c1e5a851300de751ea6b3dcb6661952a5c12279cea64"
+          "sha256": "5dab52c5a838f27620ef7975281edd4826003fcf97dd891ea00f9ace500d2817"
         }
       },
       {
@@ -6078,7 +6193,7 @@
         "feature_id": "cpp.varargs-target",
         "source": {
           "path": "pcc/frontends/cpp/varargs.py",
-          "sha256": "98e6cdaa9cc416d8df30c1e5a851300de751ea6b3dcb6661952a5c12279cea64"
+          "sha256": "5dab52c5a838f27620ef7975281edd4826003fcf97dd891ea00f9ace500d2817"
         }
       },
       {
@@ -6086,7 +6201,7 @@
         "feature_id": "cpp.varargs-templates",
         "source": {
           "path": "pcc/frontends/cpp/varargs.py",
-          "sha256": "98e6cdaa9cc416d8df30c1e5a851300de751ea6b3dcb6661952a5c12279cea64"
+          "sha256": "5dab52c5a838f27620ef7975281edd4826003fcf97dd891ea00f9ace500d2817"
         }
       },
       {
@@ -6094,15 +6209,15 @@
         "feature_id": "cpp.variable-templates",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
         "code": "cpp.unsupported.variadic-argument",
         "feature_id": "cpp.variadic-argument",
         "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "path": "pcc/frontends/cpp/varargs.py",
+          "sha256": "5dab52c5a838f27620ef7975281edd4826003fcf97dd891ea00f9ace500d2817"
         }
       },
       {
@@ -6110,7 +6225,7 @@
         "feature_id": "cpp.variadic-functions",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
         }
       },
       {
@@ -6118,7 +6233,7 @@
         "feature_id": "cpp.virtual-functions",
         "source": {
           "path": "pcc/frontends/cpp/virtual_functions.py",
-          "sha256": "b426d008cec6ab05dd67f95bfe169839845d1fba9bbcba81dfa60b764b1088b9"
+          "sha256": "4a60c491966f9b70a0f62caa9e9b2d30e5e7f9161e84545e29881d2f2789b255"
         }
       },
       {
@@ -6126,7 +6241,423 @@
         "feature_id": "cpp.volatile",
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "87128c6e99f0345ba136aa6a8bbc2637ed92f77b786b07fe9c760da99889d785"
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.alias-templates",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/alias_templates.py",
+          "sha256": "718d5cb0f1db01c8982179dc5bfbe6dbc6dd0bcb0b97001b0cbfa28c1cefa57a"
+        }
+      },
+      {
+        "code": "cpp.unsupported.alignof",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/size_queries.py",
+          "sha256": "9688e4f828a9fb536c25e68ce257c40583861de5baaf3a0a81e7cc5837d7bd4e"
+        }
+      },
+      {
+        "code": "cpp.unsupported.assertion-target",
+        "feature_id": "cpp.declaration-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/assertions.py",
+          "sha256": "b655a628034aaee1bac6e36b823cdc4d9b2b4e2dce23a87a14740f1ebc207e39"
+        }
+      },
+      {
+        "code": "cpp.unsupported.assignment-operators",
+        "feature_id": "cpp.class-operators",
+        "source": {
+          "path": "pcc/frontends/cpp/allocation.py",
+          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
+        }
+      },
+      {
+        "code": "cpp.unsupported.atomic-objects",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/builtins.py",
+          "sha256": "371ef6e24e474a8847698bc1653e7a4c5070f76d8baaddb13386f823b684802a"
+        }
+      },
+      {
+        "code": "cpp.unsupported.builtin-overflow",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/builtins.py",
+          "sha256": "371ef6e24e474a8847698bc1653e7a4c5070f76d8baaddb13386f823b684802a"
+        }
+      },
+      {
+        "code": "cpp.unsupported.builtin-templates",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/builtins.py",
+          "sha256": "371ef6e24e474a8847698bc1653e7a4c5070f76d8baaddb13386f823b684802a"
+        }
+      },
+      {
+        "code": "cpp.unsupported.character-literals",
+        "feature_id": "cpp.lexical-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/character_literals.py",
+          "sha256": "8cbdd3c16a8560c7573bb1c27052d55a7ac0365bee6d9e61127b038034ce4eea"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-reference-values",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-construction",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_body.py",
+          "sha256": "da374e22af381477ab77265da121c2cf7c1510d28fa037ef5e3c3d27395da1f5"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-context",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_guards.py",
+          "sha256": "1bee8ee04e6f06210f35ebe5def7e94c6621e97f49ce39d588be0faa584bacef"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-control-flow",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_body.py",
+          "sha256": "da374e22af381477ab77265da121c2cf7c1510d28fa037ef5e3c3d27395da1f5"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-effects",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_copy.py",
+          "sha256": "d2135f1a6b1948bb1184adf1789bb9559cf8393bbce78e454ce09d116d25233a"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-fallthrough",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_body.py",
+          "sha256": "da374e22af381477ab77265da121c2cf7c1510d28fa037ef5e3c3d27395da1f5"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-lifetime",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_calls.py",
+          "sha256": "8a5459a29d9340991003287ebeecb8fc4af69541a4bdc433e5d0079f178eb16f"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-result-prvalue",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_copy.py",
+          "sha256": "d2135f1a6b1948bb1184adf1789bb9559cf8393bbce78e454ce09d116d25233a"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-template-static-constant",
+        "feature_id": "cpp.class-templates",
+        "source": {
+          "path": "pcc/frontends/cpp/class_template_static_constants.py",
+          "sha256": "2a35b7cfcabb7f7a467f7cce7cf029e965fef198efc382bc77086e743ea76462"
+        }
+      },
+      {
+        "code": "cpp.unsupported.class-temporaries",
+        "feature_id": "cpp.class-values",
+        "source": {
+          "path": "pcc/frontends/cpp/class_values.py",
+          "sha256": "6f4ef018fbc6c978f1d4a94cfda6c9486babf9b760940e4be930af64b74fcf74"
+        }
+      },
+      {
+        "code": "cpp.unsupported.const-cast",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/const_casts.py",
+          "sha256": "a8612e566f65b0066d371099e3bb4391c4973cf5ae6239e26f560adf7a437583"
+        }
+      },
+      {
+        "code": "cpp.unsupported.constexpr-objects",
+        "feature_id": "cpp.declaration-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.constexpr-variable-template",
+        "feature_id": "cpp.variable-templates",
+        "source": {
+          "path": "pcc/frontends/cpp/variable_templates.py",
+          "sha256": "5d64e29de1f44246fda8d22c9307d6dded7bca35ec7656f22049404e93d30daf"
+        }
+      },
+      {
+        "code": "cpp.unsupported.cpp-projection",
+        "feature_id": "cpp.class-value-abi",
+        "source": {
+          "path": "pcc/frontends/cpp/class_result_guards.py",
+          "sha256": "1bee8ee04e6f06210f35ebe5def7e94c6621e97f49ce39d588be0faa584bacef"
+        }
+      },
+      {
+        "code": "cpp.unsupported.default-argument-context",
+        "feature_id": "cpp.function-parameters",
+        "source": {
+          "path": "pcc/frontends/cpp/constructors.py",
+          "sha256": "746d40b278de780e8e0844f8c139f1ba10513fdb91ef700bef75952e70a062c6"
+        }
+      },
+      {
+        "code": "cpp.unsupported.default-argument-scopes",
+        "feature_id": "cpp.function-parameters",
+        "source": {
+          "path": "pcc/frontends/cpp/default_arguments.py",
+          "sha256": "d7b7eb540c304851b77acd38b484e7a30fb54b7e60cc5cf1dea8484bf953d638"
+        }
+      },
+      {
+        "code": "cpp.unsupported.dependent-template-value",
+        "feature_id": "cpp.dependent-template-names",
+        "source": {
+          "path": "pcc/frontends/cpp/dependent_template_values.py",
+          "sha256": "46a81b5d3c019e2e111e5ccb2a93cb8a353e92ead57755dcad94155307792de0"
+        }
+      },
+      {
+        "code": "cpp.unsupported.explicit-instantiation",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/explicit_instantiations.py",
+          "sha256": "ce03288435e7defe5c0ea2d1f58d9c32e080071cf9c0eec160788acf1ebea9df"
+        }
+      },
+      {
+        "code": "cpp.unsupported.explicit-specialization",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/explicit_specializations.py",
+          "sha256": "3f149f3b0fe3cf95489f5ecff529ff9927546a1e4c9b0da2b24b50f47d2cd188"
+        }
+      },
+      {
+        "code": "cpp.unsupported.explicit-specializations",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/specialization_members.py",
+          "sha256": "d4b12007fc79753171c3ec54faf63b4c6c509048c88508c0bd0afe42fd3ebb5f"
+        }
+      },
+      {
+        "code": "cpp.unsupported.external-odr",
+        "feature_id": "cpp.function-storage",
+        "source": {
+          "path": "pcc/frontends/cpp/member_template_instances.py",
+          "sha256": "a75301670415691c8e4667aba47591e142f7808098f0cdfc51e0eccae10864a4"
+        }
+      },
+      {
+        "code": "cpp.unsupported.function-names",
+        "feature_id": "cpp.lexical-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/function_names.py",
+          "sha256": "e86b8768e6ee072fe60ec327ec0a8ed058ba89d3a9baef910bc8916f0bd4f68e"
+        }
+      },
+      {
+        "code": "cpp.unsupported.goto",
+        "feature_id": "cpp.statement-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/jumps.py",
+          "sha256": "fedad5fd6db0666d7cbe4484d14760ed066283bf0edd288f49d0c71b05b3d173"
+        }
+      },
+      {
+        "code": "cpp.unsupported.goto-lifetime",
+        "feature_id": "cpp.statement-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/jumps.py",
+          "sha256": "fedad5fd6db0666d7cbe4484d14760ed066283bf0edd288f49d0c71b05b3d173"
+        }
+      },
+      {
+        "code": "cpp.unsupported.if-constexpr",
+        "feature_id": "cpp.statement-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.inline-member-declarations",
+        "feature_id": "cpp.inline-member-functions",
+        "source": {
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.list-assignment",
+        "feature_id": "cpp.class-initialization",
+        "source": {
+          "path": "pcc/frontends/cpp/class_values.py",
+          "sha256": "6f4ef018fbc6c978f1d4a94cfda6c9486babf9b760940e4be930af64b74fcf74"
+        }
+      },
+      {
+        "code": "cpp.unsupported.non-type-template-deduction",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/templates.py",
+          "sha256": "d45b8cd5def5547a2b3ecab2fc9273cf6759884e605db480bd8ac105c8ce4513"
+        }
+      },
+      {
+        "code": "cpp.unsupported.non-type-template-parameters",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/function_arguments.py",
+          "sha256": "e7138539b820ac096c1fc293947a16f8cfcb16c2e9b43d26429c903e67685608"
+        }
+      },
+      {
+        "code": "cpp.unsupported.placeholder-types",
+        "feature_id": "cpp.declaration-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/placeholder_types.py",
+          "sha256": "3fcc94b600b7b638be25ab3fea15c4aea87fb0799cdcf06a80ae2d4cd14de374"
+        }
+      },
+      {
+        "code": "cpp.unsupported.placement-definition-initialization",
+        "feature_id": "cpp.placement-object-type",
+        "source": {
+          "path": "pcc/frontends/cpp/member_placement_patterns.py",
+          "sha256": "63febe1a5b8a61a28f932b478331f1f961e578e4032fb8d82f8ee3537928ea03"
+        }
+      },
+      {
+        "code": "cpp.unsupported.placement-instantiation-context",
+        "feature_id": "cpp.placement-object-type",
+        "source": {
+          "path": "pcc/frontends/cpp/member_placement_patterns.py",
+          "sha256": "63febe1a5b8a61a28f932b478331f1f961e578e4032fb8d82f8ee3537928ea03"
+        }
+      },
+      {
+        "code": "cpp.unsupported.placement-multiple-poi",
+        "feature_id": "cpp.placement-object-type",
+        "source": {
+          "path": "pcc/frontends/cpp/member_placement_patterns.py",
+          "sha256": "63febe1a5b8a61a28f932b478331f1f961e578e4032fb8d82f8ee3537928ea03"
+        }
+      },
+      {
+        "code": "cpp.unsupported.reference-temporaries",
+        "feature_id": "cpp.references",
+        "source": {
+          "path": "pcc/frontends/cpp/references.py",
+          "sha256": "512bba7ffd0e58d3fc0bdcb70070aaef6a7d10d0039135d2f95dfefad87df909"
+        }
+      },
+      {
+        "code": "cpp.unsupported.returned-lists",
+        "feature_id": "cpp.class-initialization",
+        "source": {
+          "path": "pcc/frontends/cpp/returned_lists.py",
+          "sha256": "c58f58541289a2721a37b7a0fb8f5fe28bfa12d6a0916c127ee0faad9a371175"
+        }
+      },
+      {
+        "code": "cpp.unsupported.static-assert",
+        "feature_id": "cpp.declaration-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/static_asserts.py",
+          "sha256": "f88155a1b526b2a9d0709851f468b2abb8fc45e4d737ea592d782efcbbd5de67"
+        }
+      },
+      {
+        "code": "cpp.unsupported.template-abi",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/template_abi.py",
+          "sha256": "c2aeeb4a8195d42e90c96d06c87fc58b2395ac9842ac3ee625062a08324dae93"
+        }
+      },
+      {
+        "code": "cpp.unsupported.template-constant-expression",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/templates.py",
+          "sha256": "d45b8cd5def5547a2b3ecab2fc9273cf6759884e605db480bd8ac105c8ce4513"
+        }
+      },
+      {
+        "code": "cpp.unsupported.template-default-arguments",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/class_templates.py",
+          "sha256": "4a46747aaa15b2e61ae5991b4d93c906efcb154298e74959e67292a4fa031ae6"
+        }
+      },
+      {
+        "code": "cpp.unsupported.template-id-values",
+        "feature_id": "cpp.template-id-declarators",
+        "source": {
+          "path": "pcc/frontends/cpp/function_pointers.py",
+          "sha256": "60e23b9824b3f85a20fe20b36cb5b43d98b925e1cbcfddfbb82a8694aac67a88"
+        }
+      },
+      {
+        "code": "cpp.unsupported.template-static-assert",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.template-type-arguments",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/parser.py",
+          "sha256": "ca5fb885183040e7818d053fc2afdc62769d04b4de83f39e89ab6c10f6268c6c"
+        }
+      },
+      {
+        "code": "cpp.unsupported.trivially-copyable-query",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/type_traits_queries.py",
+          "sha256": "bb3538e254ea4aeaf8d80ca185e67924460a4430b18887604a3570b73cabfa19"
+        }
+      },
+      {
+        "code": "cpp.unsupported.variadic-templates",
+        "feature_id": "cpp.templates",
+        "source": {
+          "path": "pcc/frontends/cpp/variadic_templates.py",
+          "sha256": "66c0a4e2e43fb0c0fd04f21a4f08ee48cd92d1f257b8ea7544940159b7582bfd"
         }
       }
     ],
