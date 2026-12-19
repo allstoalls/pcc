@@ -46,7 +46,22 @@ static PyObject *load(PyObject *self, PyObject *args) {
     if (!PyArg_ParseTuple(args, "OO", &name, &fromlist)) return NULL;
     return PyImport_ImportModuleLevelObject(name, NULL, NULL, fromlist, 0);
 }
+static PyObject *drop(PyObject *self, PyObject *args) {
+    PyObject *obj, *name;
+    if (!PyArg_ParseTuple(args, "OO", &obj, &name)) return NULL;
+    if (PyObject_DelAttr(obj, name) < 0) return NULL;
+    Py_RETURN_NONE;
+}
+static PyObject *drop_temp(PyObject *self, PyObject *obj) {
+    if (PyObject_DelAttrString(obj, "temp") < 0) return NULL;
+    Py_RETURN_NONE;
+}
+static PyObject *is_range(PyObject *self, PyObject *obj) {
+    return PyLong_FromLong(PyRange_Check(obj));
+}
 static PyMethodDef methods[] = {
+    {"drop", drop, METH_VARARGS, NULL}, {"drop_temp", drop_temp, METH_O, NULL},
+    {"is_range", is_range, METH_O, NULL},
     {"make", make, METH_O, NULL}, {"lookup", lookup, METH_O, NULL},
     {"add", add, METH_NOARGS, NULL}, {"load", load, METH_VARARGS, NULL},
     {NULL, NULL, 0, NULL}};
@@ -74,6 +89,17 @@ c = cymods.add()
 print(c is a, c.__name__, c is sys.modules["cy_helper"])
 del sys.modules["cy_helper"]
 print(cymods.lookup("cy_helper") is None)
+c.saved = "hello"
+c.temp = 4
+cymods.drop(c, "saved")
+cymods.drop_temp(c)
+print(hasattr(c, "saved"), hasattr(c, "temp"))
+try:
+    cymods.drop(c, "saved")
+except AttributeError:
+    print("missing")
+for value in (range(3), range(3, -4, -1), iter(range(3)), [1], (1,), None):
+    print(cymods.is_range(value))
 """
 EXPECTED = """free_水 None None None None
 True
@@ -83,6 +109,14 @@ True True
 23
 False cy_helper True
 True
+False False
+missing
+1
+1
+0
+0
+0
+0
 """
 
 
@@ -98,4 +132,5 @@ def test_native_module_helpers(tmp_path, pcc_runtime_archive, monkeypatch):
     run_native(tmp_path, "cymods", EXTENSION, PROGRAM, EXPECTED,
                {"_PyModule_NewObject", "_PyModule_GetName", "_PyImport_GetModule",
                 "_PyImport_AddModule", "_PyImport_AddModuleRef", "_PyImport_GetModuleDict",
-                "_PyImport_ImportModuleLevelObject"}, pcc_runtime_archive, monkeypatch)
+                "_PyImport_ImportModuleLevelObject", "_PyObject_DelAttr", "_PyObject_DelAttrString",
+                "_PyRange_Check"}, pcc_runtime_archive, monkeypatch)

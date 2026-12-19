@@ -3466,6 +3466,8 @@ def test_c_api_object_attr_surface_is_owned_by_pcc_python(
     for symbol in (
         "PyObject_GetAttr",
         "PyObject_GetAttrString",
+        "PyObject_DelAttr",
+        "PyObject_DelAttrString",
         "PyObject_SetAttr",
         "PyObject_SetAttrString",
         "PyObject_HasAttr",
@@ -3524,6 +3526,7 @@ def test_c_api_sequence_surface_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_sequence_runtime.o"}
     for symbol in (
+        "PyRange_Check",
         "PySequence_Check",
         "PySequence_Size",
         "PySequence_Length",

@@ -1182,6 +1182,8 @@ PyObject *PyObject_GetAttr(PyObject *obj, PyObject *attr);
 PyObject *PyObject_GetAttrString(PyObject *obj, const char *attr);
 int PyObject_GetOptionalAttr(PyObject *obj, PyObject *attr, PyObject **result);
 int PyObject_GetOptionalAttrString(PyObject *obj, const char *attr, PyObject **result);
+int PyObject_DelAttr(PyObject *obj, PyObject *attr);
+int PyObject_DelAttrString(PyObject *obj, const char *attr);
 int PyObject_SetAttr(PyObject *obj, PyObject *attr, PyObject *value);
 int PyObject_SetAttrString(PyObject *obj, const char *attr, PyObject *value);
 int PyObject_HasAttr(PyObject *obj, PyObject *attr);
@@ -1411,6 +1413,7 @@ PyGILState_STATE PyGILState_Ensure(void);
 void PyGILState_Release(PyGILState_STATE state);
 int PyGILState_Check(void);
 
+int PyRange_Check(PyObject *obj);
 int PySequence_Check(PyObject *obj);
 Py_ssize_t PySequence_Size(PyObject *obj);
 Py_ssize_t PySequence_Length(PyObject *obj);

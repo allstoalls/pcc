@@ -32,6 +32,7 @@ from pcc.runtime.py.py_abi_constants import PY_FLAG_GC_MALLOC_ALLOC
 
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_delattr = extern("py_obj_delattr", (c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -88,9 +89,11 @@ def PyObject_GetAttr(obj, attr) -> c_ptr:
 
 @c_abi_typed_export("PyObject_SetAttrString", "i32", ("ptr", "ptr", "ptr"))
 def PyObject_SetAttrString(obj, attr, value) -> int:
-    if ptr_is_null(obj) or ptr_is_null(attr) or ptr_is_null(value):
+    if ptr_is_null(obj) or ptr_is_null(attr):
         _type_error(cstr("invalid PyObject_SetAttrString call"))
         return -1
+    if ptr_is_null(value):
+        return py_obj_delattr(obj, attr)
     if py_obj_setattr(obj, attr, value) == 0:
         return 0
     return -1
@@ -102,6 +105,16 @@ def PyObject_SetAttr(obj, attr, value) -> int:
     if ptr_is_null(name):
         return -1
     return PyObject_SetAttrString(obj, name, value)
+
+
+@c_abi_typed_export("PyObject_DelAttr", "i32", ("ptr", "ptr"))
+def PyObject_DelAttr(obj, attr) -> int:
+    return PyObject_SetAttr(obj, attr, null())
+
+
+@c_abi_typed_export("PyObject_DelAttrString", "i32", ("ptr", "ptr"))
+def PyObject_DelAttrString(obj, attr) -> int:
+    return PyObject_SetAttrString(obj, attr, null())
 
 
 @c_abi_typed_export("PyObject_HasAttrWithError", "i32", ("ptr", "ptr"))

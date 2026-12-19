@@ -7,7 +7,7 @@ PyNumber_Index, PyErr_*).
 
 Owned surface (stable C ABI names):
 
-  PySequence_Check, PySequence_Size, PySequence_GetItem, PySequence_SetItem,
+  PyRange_Check, PySequence_Check, PySequence_Size, PySequence_GetItem, PySequence_SetItem,
   PySequence_Contains, PySequence_Concat, PySequence_InPlaceConcat,
   PySequence_Repeat, PySequence_InPlaceRepeat, PySequence_Fast,
   PySequence_Fast_GET_SIZE, PySequence_Fast_ITEMS, PySequence_List,
@@ -90,6 +90,14 @@ def _is_sequence_tag(tag: int) -> int:
     ):
         return 1
     return 0
+
+
+py_range_is = extern("py_range_is", (c_ptr,), c_int64)
+
+
+@c_abi_typed_export("PyRange_Check", "i32", ("ptr",))
+def PyRange_Check(obj) -> int:
+    return py_range_is(obj)
 
 
 @c_abi_typed_export("PySequence_Check", "i32", ("ptr",))
