@@ -351,22 +351,30 @@ def _worker(
 
 
 @pytest.mark.parametrize("target", [TARGET, "x86_64-pc-windows-msvc"])
-@pytest.mark.parametrize("passes", ["off", "default"])
-def test_real_worker_captures_exact_postpass_emitter_object(tmp_path, monkeypatch, target, passes):
+@pytest.mark.parametrize("passes,expected_passes,retain_text", [
+    ("off", [], False),
+    ("default", ["mem2reg", "sroa"], False),
+    ("instsimplify", ["instsimplify"], True),
+])
+def test_real_worker_captures_exact_postpass_emitter_object(
+    tmp_path, monkeypatch, target, passes, expected_passes, retain_text,
+):
     from pcc.backend import target_objects
 
     pipeline, manifest, result, dump = _worker(tmp_path, monkeypatch, target, passes)
     seen = []
+    emitter_input = tmp_path / "emitter-input.pidx"
     original_capture = receipts.begin_capture
     original_emit = target_objects.emit_x86_64_streamed_module
 
     def capture(parsed, context, pass_names):
-        seen.append((id(parsed), tuple(pass_names)))
+        seen.append((parsed, tuple(pass_names)))
         return original_capture(parsed, context, pass_names)
 
     def emit(parsed, **kwargs):
-        assert seen and seen[-1][0] == id(parsed)
+        assert seen and seen[-1][0] is parsed
         assert parsed.triple == target
+        encode_indexed_module_file(str(emitter_input), parsed)
         return original_emit(parsed, **kwargs)
 
     monkeypatch.setattr(receipts, "begin_capture", capture)
@@ -374,12 +382,16 @@ def test_real_worker_captures_exact_postpass_emitter_object(tmp_path, monkeypatc
     assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
     receipt = json.loads((dump / "self_backend_input_0.json").read_text())
     assert receipt["target"] == target
-    assert bool(receipt["passes"]) == (passes != "off")
+    assert receipt["passes"] == expected_passes
     assert len(seen) == 1 and receipt["passes"] == list(seen[0][1])
-    text = (tmp_path / "module_0.ll").read_text()
-    assert (text == "") if passes == "off" else bool(text)
+    # The default passes operate on the indexed slots. Keep a text-only
+    # pass in the matrix to exercise the separate parse-and-rebuild route.
+    assert bool((tmp_path / "module_0.ll").read_text()) == retain_text
     parsed = decode_indexed_module_file(str(dump / receipt["input"]["name"]), max_bytes=receipts.LIMIT)
     assert parsed.triple == target
+    restored_input = tmp_path / "restored-input.pidx"
+    encode_indexed_module_file(str(restored_input), parsed)
+    assert restored_input.read_bytes() == emitter_input.read_bytes()
     assert (dump / receipt["output"]["name"]).read_bytes() == (tmp_path / "module_0.direct.pco").read_bytes()
 
 
