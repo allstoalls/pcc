@@ -10,14 +10,15 @@ from tests.python.owned_regression_support import (
     assert_reference_program,
     explicit_owned_runtime,
 )
-from tests.python.test_shared_call_binding import _emit, _function
-from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 
 
 @pytest.mark.parametrize("kind", ("copy", "deepcopy"))
 @pytest.mark.parametrize("binding", ("module", "module-alias", "import-alias", "value-alias"))
 @pytest.mark.parametrize("site", ("argument", "list", "default", "later-error", "return"))
 def test_copy_producer_publishes_to_the_original_call_sink(kind, binding, site, tmp_path):
+    from tests.python.test_shared_call_binding import _emit, _function
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
     imports = {
         "module": "import copy\n",
         "module-alias": "import copy as copier\n",
@@ -57,6 +58,9 @@ def test_copy_producer_publishes_to_the_original_call_sink(kind, binding, site, 
 
 @pytest.mark.parametrize("kind", ("copy", "deepcopy"))
 def test_copy_producer_owns_a_temporary_operand(kind):
+    from tests.python.test_shared_call_binding import _emit, _function
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
     body = _function(_emit(
         "import copy\ndef make():\n    return [[7]]\n"
         "def take(*, value, **extras):\n    return value\n"
@@ -66,6 +70,8 @@ def test_copy_producer_owns_a_temporary_operand(kind):
 
 
 def test_copy_shadowed_receiver_keeps_dynamic_dispatch():
+    from tests.python.test_shared_call_binding import _emit, _function
+
     body = _function(_emit(
         "import copy\ndef probe(copy, value):\n    return copy.deepcopy(value)\n"
     ))
@@ -77,6 +83,9 @@ def test_copy_shadowed_receiver_keeps_dynamic_dispatch():
     "Compound(block_items=[copy.deepcopy(stmt)], coord=stmt.coord)",
 ))
 def test_original_bootstrap_copy_constructor_shapes(constructor, tmp_path):
+    from tests.python.test_shared_call_binding import _emit, _function
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
     text = _emit(
         "import copy\n"
         "class If:\n"
@@ -216,6 +225,9 @@ def test_copy_native_control_reference(tmp_path):
 
 
 def test_copy_native_control_emits_owned_ir(tmp_path):
+    from tests.python.test_shared_call_binding import _emit
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
     text = _emit(PROGRAM)
     (tmp_path / "program.ll").write_text(text)
     _assert_immediate_publication(text, "py_copy_copy")
