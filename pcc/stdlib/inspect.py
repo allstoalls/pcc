@@ -89,10 +89,20 @@ def signature(obj, *, follow_wrapped=True):
 # types.FunctionType: a def or lambda, not a builtin, as CPython's
 # isfunction checks.
 _FunctionType = type(lambda: None)
+_BuiltinFunctionType = type(len)
 
 
 def isfunction(obj):
     return isinstance(obj, _FunctionType)
+
+
+def isbuiltin(obj):
+    return isinstance(obj, _BuiltinFunctionType)
+
+
+def getmro(cls):
+    """Return the class's method resolution order, including the class itself."""
+    return cls.__mro__
 
 
 def ismethod(obj):

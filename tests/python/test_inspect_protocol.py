@@ -126,6 +126,57 @@ def test_getmro_returns_chain(tmp_path):
     assert result.stdout.strip().split("\n") == ["B", "A", "object"]
 
 
+_DYNAMIC_MRO = """
+import inspect
+
+class Node:
+    pass
+
+class First(Node):
+    pass
+
+class Second(Node):
+    pass
+
+class Leaf(First, Second):
+    pass
+
+class Visitor:
+    def visit_Second(self, node):
+        return type(node).__name__
+
+    def find(self, obj):
+        cls = type(obj)
+        chain = inspect.getmro(cls)
+        print(tuple(item.__name__ for item in chain), chain[0] is cls)
+        for base in chain:
+            handler = getattr(self, "visit_" + base.__name__, None)
+            if handler is not None:
+                return handler(obj)
+
+print(Visitor().find(Leaf()))
+lookup = getattr(inspect, "getmro")
+print(lookup(First)[1] is Node)
+try:
+    lookup(42)
+except AttributeError:
+    print("non-class")
+print(inspect.isbuiltin(len), inspect.isbuiltin(Visitor.find))
+"""
+
+
+def test_inspect_runtime_class_visitor_matches_cpython(tmp_path):
+    import sys
+    reference = subprocess.run(
+        [sys.executable, "-c", _DYNAMIC_MRO], capture_output=True, text=True, timeout=15,
+    )
+    assert reference.returncode == 0, reference.stderr
+    actual = _compile_and_run(tmp_path, _DYNAMIC_MRO)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (
+        reference.returncode, reference.stdout, reference.stderr,
+    )
+
+
 def test_predicates(tmp_path):
     result = _compile_and_run(tmp_path, """
         import inspect
