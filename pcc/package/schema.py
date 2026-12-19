@@ -8,6 +8,8 @@ PCC_CAPI_HEADERS = (
     "Python.h",
     "structmember.h",
     "pymem.h",
+    "compile.h",
+    "traceback.h",
     "frameobject.h",
     "pythread.h",
     "pyerrors.h",

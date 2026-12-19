@@ -2332,6 +2332,8 @@ def test_c_api_exception_runtime_is_owned_by_pcc_python(
         "PyErr_ExceptionMatches",
         "PyErr_Fetch",
         "PyErr_Restore",
+        "PyErr_GetRaisedException",
+        "PyErr_SetRaisedException",
         "PyErr_NewException",
         "PyErr_WarnEx",
         "PyErr_WarnFormat",
@@ -3367,6 +3369,7 @@ def test_c_api_misc_surface_is_owned_by_pcc_python(
     for symbol in (
         "PyException_SetCause",
         "PyException_SetContext",
+        "PyException_GetTraceback",
         "PyException_SetTraceback",
         "PyInterpreterState_Main",
         "PyThreadState_Get",

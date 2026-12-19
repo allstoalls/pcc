@@ -24,6 +24,8 @@
 extern "C" {
 #endif
 #include "py_runtime.h"
+#include "compile.h"
+#include "traceback.h"
 
 #ifndef PY_SSIZE_T_CLEAN
 #define PY_SSIZE_T_CLEAN 1
@@ -684,6 +686,7 @@ void PyErr_NormalizeException(PyObject **exc, PyObject **val, PyObject **tb);
 PyObject *PyEval_GetBuiltins(void);
 void PyException_SetCause(PyObject *self, PyObject *cause);
 void PyException_SetContext(PyObject *self, PyObject *context);
+PyObject *PyException_GetTraceback(PyObject *self);
 int PyException_SetTraceback(PyObject *self, PyObject *tb);
 int PyObject_AsFileDescriptor(PyObject *o);
 int PyType_Ready(PyTypeObject *type);
@@ -1321,6 +1324,8 @@ PyObject *PyErr_Occurred(void);
 void PyErr_Clear(void);
 int PyErr_GivenExceptionMatches(PyObject *given, PyObject *exc);
 int PyErr_ExceptionMatches(PyObject *exc);
+PyObject *PyErr_GetRaisedException(void);
+void PyErr_SetRaisedException(PyObject *exc);
 void PyErr_Fetch(PyObject **ptype, PyObject **pvalue, PyObject **ptraceback);
 void PyErr_Restore(PyObject *type, PyObject *value, PyObject *traceback);
 

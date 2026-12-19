@@ -237,6 +237,7 @@ CAPI_HEADER_RUNTIME_SYMBOLS = frozenset({
     "py_None",
     "py_NotImplemented",
     "py_True",
+    "py_exc_is_traceback",
     "py_str_utf8",
 })
 

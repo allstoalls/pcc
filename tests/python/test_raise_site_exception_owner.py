@@ -79,10 +79,8 @@ def test_generator_type_errors_leave_a_single_pending_reference(
 
                 /* PyErr_Fetch hands out owned references and PyErr_Restore
                  * steals them back, so a fetch/restore round trip must not
-                 * change the pending exception's refcount.  This is why the
-                 * three PyErr_Restore sites keep py_raise rather than
-                 * py_raise_owned: they already decref what they were given,
-                 * and converting them would double free. */
+                 * change the pending exception's refcount.  Restore moves
+                 * the value back into the thread's exception slot. */
                 py_clear_exception();
                 (void)py_dict_getitem(d, missing);
                 int64_t before_roundtrip = pending_rc();

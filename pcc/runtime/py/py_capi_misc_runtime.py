@@ -6,7 +6,8 @@ pointers, the dict-proxy no-op view, and the buffer release helper.
 
 Owned surface (stable C ABI names):
 
-  PyException_SetCause, PyException_SetContext, PyException_SetTraceback,
+  PyException_SetCause, PyException_SetContext, PyException_GetTraceback,
+  PyException_SetTraceback,
   PyInterpreterState_Main, PyThreadState_Get, PyThreadState_GetFrame,
   PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release
 
@@ -50,6 +51,8 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
+py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -87,11 +90,25 @@ def PyException_SetContext(self_obj, context) -> None:
     py_exc_set_context(self_obj, context)
 
 
+@c_abi_typed_export("PyException_GetTraceback", "ptr", ("ptr",))
+def PyException_GetTraceback(self_obj) -> c_ptr:
+    """Return a new reference, or NULL for the Python value None."""
+    tb = py_exc_traceback_object(self_obj)
+    if ptr_eq(tb, global_load_ptr("py_None")):
+        py_decref(tb)
+        return null()
+    return tb
+
+
 @c_abi_typed_export("PyException_SetTraceback", "i32", ("ptr", "ptr"))
 def PyException_SetTraceback(self_obj, tb) -> int:
-    # pcc has no traceback object (no Itanium-style unwinding); nothing to
-    # attach, report success.
-    return 0
+    # Use the same validation, frame records and cached head as Python
+    # assignment. Neither argument is stolen.
+    status = py_exc_state_setattr(self_obj, cstr("__traceback__"), tb)
+    if status == -2:
+        _type_error(cstr("expected an exception instance"))
+        return -1
+    return status
 
 
 @c_abi_typed_export("PyInterpreterState_Main", "ptr", ())

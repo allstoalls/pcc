@@ -15,7 +15,8 @@ Owned surface (stable C ABI names):
          PyErr_SetString, PyErr_SetNone, PyErr_SetObject, PyErr_NoMemory,
          PyErr_BadInternalCall, PyErr_Occurred, PyErr_Clear,
          PyErr_GivenExceptionMatches, PyErr_ExceptionMatches, PyErr_Fetch,
-         PyErr_Restore, PyErr_NewException, PyErr_WarnEx, PyErr_WarnFormat,
+         PyErr_Restore, PyErr_GetRaisedException, PyErr_SetRaisedException,
+         PyErr_NewException, PyErr_WarnEx, PyErr_WarnFormat,
          PyErr_WriteUnraisable, PyErr_Print, PyErr_CheckSignals,
          PyErr_Format, PyErr_FormatV, PyErr_NormalizeException,
          PyUnicode_FromFormat, PyUnicode_FromFormatV
@@ -101,6 +102,12 @@ py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+PyException_GetTraceback = extern("PyException_GetTraceback", (c_ptr,), c_ptr)
+PyException_SetTraceback = extern("PyException_SetTraceback", (c_ptr, c_ptr), c_int32)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
 py_exc_print_unhandled = extern("py_exc_print_unhandled", (c_ptr,), c_void)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -505,43 +512,83 @@ def PyErr_ExceptionMatches(exc) -> int:
     return PyErr_GivenExceptionMatches(cur, exc)
 
 
+define_global_i32("pcc_capi_raised_map", 1)
+define_global_i32("pcc_capi_exception_triple_map", 3)
+_ERROR_TYPE = 0
+_ERROR_VALUE = 8
+_ERROR_TRACE = 16
+_ERROR_BYTES = 24
+
+
+@c_abi_typed_export("PyErr_GetRaisedException", "ptr", ())
+def PyErr_GetRaisedException() -> c_ptr:
+    slot = stack_alloc(8)
+    store_ptr(slot, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_capi_raised_map"), slot)
+    py_tls_exc_swap_slot(slot)
+    pcc_gc_frame_leave(slot)
+    return pcc_gc_take_slot(slot)
+
+
+@c_abi_typed_export("PyErr_SetRaisedException", "void", ("ptr",))
+def PyErr_SetRaisedException(exc) -> None:
+    # Move the caller's reference into TLS without adding a raise site or
+    # chaining the old pending exception. A NULL input clears the indicator.
+    slot = stack_alloc(8)
+    store_ptr(slot, 0, exc)
+    pcc_gc_frame_enter(global_addr("pcc_capi_raised_map"), slot)
+    py_tls_exc_swap_slot(slot)
+    py_cleanup_one_root_preserving_exception(slot)
+    pcc_gc_frame_leave(slot)
+
+
+def _fetch_output(destination, slot) -> None:
+    if ptr_is_null(destination):
+        py_cleanup_one_root_preserving_exception(slot)
+    else:
+        store_ptr(destination, 0, pcc_gc_take_slot(slot))
+
+
 @c_abi_typed_export("PyErr_Fetch", "void", ("ptr", "ptr", "ptr"))
 def PyErr_Fetch(ptype, pvalue, ptraceback) -> None:
-    cur = py_current_exception()
-    type = null()
-    value = null()
-    if not ptr_is_null(cur):
-        py_incref(cur)
-        value = cur
-        if not is_tagged_int(cur) and load_i32(cur, 8) == PY_TYPE_EXC:  # PY_TYPE_EXC
-            type = pcc_gc_load_ptr(cur, ptr_add(cur, 16))
-        if ptr_is_null(type):
-            type = global_load_ptr("PyExc_RuntimeError")
-        py_incref(type)
-        py_clear_exception()
-    if not ptr_is_null(ptype):
-        store_ptr(ptype, 0, type)
-    else:
-        py_decref(type)
-    if not ptr_is_null(pvalue):
-        store_ptr(pvalue, 0, value)
-    else:
-        py_decref(value)
-    if not ptr_is_null(ptraceback):
-        store_ptr(ptraceback, 0, null())
+    # Creating the traceback may allocate. Keep all three owned results
+    # registered until the caller receives them.
+    slots = stack_alloc(_ERROR_BYTES)
+    memset(slots, 0, _ERROR_BYTES)
+    pcc_gc_frame_enter(global_addr("pcc_capi_exception_triple_map"), slots)
+    value = ptr_add(slots, _ERROR_VALUE)
+    py_tls_exc_swap_slot(value)
+    if not ptr_is_null(load_ptr(value, 0)):
+        store_ptr(slots, _ERROR_TYPE, py_type_builtin(pcc_gc_load_ptr(null(), value)))
+        if not ptr_is_null(ptraceback):
+            store_ptr(slots, _ERROR_TRACE, PyException_GetTraceback(pcc_gc_load_ptr(null(), value)))
+    _fetch_output(ptype, ptr_add(slots, _ERROR_TYPE))
+    _fetch_output(pvalue, value)
+    _fetch_output(ptraceback, ptr_add(slots, _ERROR_TRACE))
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_typed_export("PyErr_Restore", "void", ("ptr", "ptr", "ptr"))
 def PyErr_Restore(type, value, traceback) -> None:
-    if not ptr_is_null(value):
-        py_raise(value)
-    elif not ptr_is_null(type):
-        PyErr_SetString(type, cstr(""))
-    else:
-        py_clear_exception()
-    py_decref(type)
-    py_decref(value)
-    py_decref(traceback)
+    slots = stack_alloc(_ERROR_BYTES)
+    store_ptr(slots, _ERROR_TYPE, type)
+    store_ptr(slots, _ERROR_VALUE, value)
+    store_ptr(slots, _ERROR_TRACE, traceback)
+    pcc_gc_frame_enter(global_addr("pcc_capi_exception_triple_map"), slots)
+    py_clear_exception()
+    if not ptr_is_null(load_ptr(slots, _ERROR_TYPE)):
+        if ptr_is_null(load_ptr(slots, _ERROR_VALUE)):
+            PyErr_SetNone(load_ptr(slots, _ERROR_TYPE))
+            py_tls_exc_swap_slot(ptr_add(slots, _ERROR_VALUE))
+        tb = load_ptr(slots, _ERROR_TRACE)
+        if ptr_is_null(tb):
+            tb = global_load_ptr("py_None")
+        if PyException_SetTraceback(load_ptr(slots, _ERROR_VALUE), tb) == 0:
+            py_tls_exc_swap_slot(ptr_add(slots, _ERROR_VALUE))
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _ERROR_TYPE))
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _ERROR_VALUE))
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _ERROR_TRACE))
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_typed_export("PyErr_NewException", "ptr", ("ptr", "ptr", "ptr"))
@@ -609,7 +656,6 @@ PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 
 # Owned roots for imports, argument construction, the user callback and
 # any exception it raises. The tuple keeps its own references to the items.
