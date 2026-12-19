@@ -628,6 +628,7 @@ def prepare_executable_object(objects, *, archives, semantic_manifest, _consume_
                               _source_view=False, archive_selections=None,
                               required_symbols=(), runtime_main=False, coordinator_timing=None):
     assert coordinator_timing is None
+    assert archives == ()
     return Graph()
 def _prepare_executable_image(merged, *, entry, minos, identifier, link_receipt=None,
                               _consume_source=False, export_symbols=(), host_import_symbols=(),

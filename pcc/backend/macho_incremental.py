@@ -663,7 +663,7 @@ class IncrementalMachOLinker:
         self,
         objects: list[LinkInput],
         *,
-        archives: list[bytes] = (),
+        archives: list[bytes] | tuple[bytes, ...] = (),
         entry: str = "_main",
         minos: tuple[int, int] = (12, 0),
         identifier: bytes = b"pcc-linked",

@@ -661,7 +661,7 @@ def _external_symbol_state(
 def prepare_executable_object(
     objects: list[LinkInput],
     *,
-    archives: list[bytes] = (),
+    archives: list[bytes] | tuple[bytes, ...] = (),
     semantic_manifest=None,
     _consume_inputs: bool = False,
     _source_view: bool = False,
@@ -828,7 +828,7 @@ def prepare_executable_object(
 def link_executable(
     objects: list[LinkInput],
     *,
-    archives: list[bytes] = (),
+    archives: list[bytes] | tuple[bytes, ...] = (),
     entry: str = "_main",
     minos: tuple[int, int] = (12, 0),
     identifier: bytes = b"pcc-linked",
