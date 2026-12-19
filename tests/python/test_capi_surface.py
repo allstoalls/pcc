@@ -1157,6 +1157,7 @@ def test_capi_report_is_json_ready():
         "PyExc_SystemError",
         "PyExc_NameError",
         "PyExc_UnboundLocalError",
+        "PyExc_GeneratorExit",
         "PyExc_NotImplementedError",
     ]:
         assert symbol in report["implemented_by_priority"]["runtime_core"]

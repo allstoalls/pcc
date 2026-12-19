@@ -148,6 +148,7 @@ define_global_i32("pcc_capi_overflow_error_sentinel", 0)
 define_global_i32("pcc_capi_system_error_sentinel", 0)
 define_global_i32("pcc_capi_name_error_sentinel", 0)
 define_global_i32("pcc_capi_unbound_local_error_sentinel", 0)
+define_global_i32("pcc_capi_generator_exit_sentinel", 0)
 define_global_i32("pcc_capi_notimplemented_error_sentinel", 0)
 define_global_i32("pcc_capi_base_exception_sentinel", 0)
 define_global_i32("pcc_capi_exception_sentinel", 0)
@@ -185,6 +186,7 @@ define_global_ptr_to_global("PyExc_OverflowError", "pcc_capi_overflow_error_sent
 define_global_ptr_to_global("PyExc_SystemError", "pcc_capi_system_error_sentinel")
 define_global_ptr_to_global("PyExc_NameError", "pcc_capi_name_error_sentinel")
 define_global_ptr_to_global("PyExc_UnboundLocalError", "pcc_capi_unbound_local_error_sentinel")
+define_global_ptr_to_global("PyExc_GeneratorExit", "pcc_capi_generator_exit_sentinel")
 define_global_ptr_to_global("PyExc_NotImplementedError", "pcc_capi_notimplemented_error_sentinel")
 define_global_ptr_to_global("PyExc_BaseException", "pcc_capi_base_exception_sentinel")
 define_global_ptr_to_global("PyExc_Exception", "pcc_capi_exception_sentinel")
@@ -282,6 +284,8 @@ def pcc_capi_exception_tag(type) -> int:
         return 28
     if ptr_eq(type, global_load_ptr("PyExc_ImportWarning")):
         return 29
+    if ptr_eq(type, global_load_ptr("PyExc_GeneratorExit")):
+        return 55
     if ptr_eq(type, global_load_ptr("PyExc_RecursionError")):
         return 56
     if ptr_eq(type, global_load_ptr("PyExc_FloatingPointError")):
@@ -448,6 +452,7 @@ def PyErr_SetObject(type, value) -> None:
             or ptr_eq(type, global_load_ptr("PyExc_SystemError"))
             or ptr_eq(type, global_load_ptr("PyExc_NameError"))
             or ptr_eq(type, global_load_ptr("PyExc_UnboundLocalError"))
+            or ptr_eq(type, global_load_ptr("PyExc_GeneratorExit"))
             or ptr_eq(type, global_load_ptr("PyExc_NotImplementedError"))
             or ptr_eq(type, global_load_ptr("PyExc_BaseException"))
             or ptr_eq(type, global_load_ptr("PyExc_Exception"))

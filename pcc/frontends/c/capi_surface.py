@@ -626,6 +626,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyExc_SystemError", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyExc_NameError", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyExc_UnboundLocalError", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyExc_GeneratorExit", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(
         "PyExc_NotImplementedError", "pyerrors.h", CApiPriority.RUNTIME_CORE, True
     ),

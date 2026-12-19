@@ -2295,6 +2295,7 @@ def test_c_api_exception_runtime_is_owned_by_pcc_python(
         "PyExc_SystemError",
         "PyExc_NameError",
         "PyExc_UnboundLocalError",
+        "PyExc_GeneratorExit",
         "PyExc_NotImplementedError",
         "PyExc_BaseException",
         "PyExc_Exception",
@@ -2385,6 +2386,7 @@ def test_c_api_exception_singletons_are_distinct_data_symbols(
         "PyExc_MemoryError",
         "PyExc_NameError",
         "PyExc_UnboundLocalError",
+        "PyExc_GeneratorExit",
     ):
         assert defined.get(symbol) == "D", (symbol, defined.get(symbol))
     # IOError deliberately aliases OSError's sentinel (CPython aliases the
@@ -2413,6 +2415,7 @@ extern PyObject *PyExc_OverflowError;
 extern PyObject *PyExc_SystemError;
 extern PyObject *PyExc_NameError;
 extern PyObject *PyExc_UnboundLocalError;
+extern PyObject *PyExc_GeneratorExit;
 extern PyObject *PyExc_NotImplementedError;
 extern PyObject *PyExc_BaseException;
 extern PyObject *PyExc_Exception;
