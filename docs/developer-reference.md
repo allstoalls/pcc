@@ -286,6 +286,16 @@ instead of host pcc. The `pcc1` of `6153720c4` gave no object for a sample of 14
 steps, because it is older than the support for complex values and for NumPy's
 C++ sources. A newer `pcc1` has not been counted.
 
+On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
+full command to check the `_multiarray_umath` link with host pcc. Build the
+archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
+from the same checkout. Keep its provenance and C API files alongside it.
+The check follows Meson's link order, resolves against the archive and
+separately checks which imports the host can provide to a shared extension.
+Missing objects or unresolved names produce a `blocked` result in
+`census.json`, exit status 1 and no extension. A successful link still
+requires independent loading and execution checks.
+
 NumPy support means that `pcc1` compiles and links NumPy and that NumPy's own
 tests pass in the result, without another compiler, linker or Python.
 
@@ -304,16 +314,14 @@ objects with Apple clang 21 and the system linker. The four float and double
 on 40,400 outputs with strides of one and two elements, including NaNs and
 signed zeros. This exercised the loops outside the Python extension.
 
-The full scalar census at `f3cd463a4` on the same platform emitted 160 of
+The full scalar census at `4cb10eefb` on the same platform emitted 160 of
 177 objects. The 113 C and 17 C++ objects in `_core` leave seven C++ gaps.
 The other targets emitted 28/37 C and 2/3 C++ objects. Six Highway steps
-reached the upstream compiler check. Two steps needed `<stdexcept>` and
-nine Cython-generated C inputs needed `compile.h`. The census read those
-nine files from an existing build. Running Cython remains a separate check.
-
-The C++ rerun at `192a63367` still emitted 19/27 objects. After
+reached the upstream compiler check. After
 `<stdexcept>`, `unique.cpp` reached `<unordered_map>` and the FFT extension
 reached `<memory>`. Reproduce this subset with `--only .cpp.o --only .cc.o`.
+Nine Cython-generated C inputs needed `compile.h`. The census read those
+nine files from an existing build. Running Cython remains a separate check.
 
 The remaining work follows these checks in order.
 
@@ -325,20 +333,23 @@ The remaining work follows these checks in order.
 4. Repeat the generators and compilation with a matching Stage1 compiler.
    Have `pcc1` produce a loadable extension and run NumPy's tests on the resulting package.
 
-The last link count predates that change. At `1cd595e72`, pcc's own linker on
-macOS arm64 made a signed library from 128 `_multiarray_umath` objects built
-with pcc's `Python.h`. It exported `PyInit__multiarray_umath`. A link with
-pcc's runtime archive left 102 undefined symbols. Recount them with the new
-objects before claiming that the extension loads.
+At `4cb10eefb`, the owned linker had 129 of Meson's 136 objects for
+`_multiarray_umath` on macOS arm64. The other successful core object belongs
+to `_simd`. The inputs defined `PyInit__multiarray_umath`. Compared with 102
+undefined names at `1cd595e72`, `loops_minmax` supplied 64 and the private C++
+allocation defaults supplied two. Both the archive check and the separate
+extension import check found the same 36 remaining names. The check exited
+with status 1 and produced no library.
 
 | Symbols | Owner |
 | --- | --- |
-| 84 | The eight missing inputs at that revision included `loops_minmax`, six Highway steps and `unique.cpp` |
-| 16 | CBLAS, because this build was configured for Apple's Accelerate; NumPy builds without it |
-| 2 | C++ `operator new` and `operator delete`, which the driver adds to a C++ program |
+| 10 | Four boolean operations and the float and double forms of sine, cosine and hyperbolic tangent |
+| 9 | Highway sorting specializations for ASIMD and ASIMDHP |
+| 1 | `array__unique_hash` from `unique.cpp` |
+| 16 | CBLAS in the build configured for Apple's Accelerate |
 
-The runtime defines all 343 C API functions that these objects use. Some of
-them return without doing their work, which matters to NumPy:
+The verified runtime C API inventory covers 359 imports, including data.
+Several functions still lack behavior that matters to NumPy.
 
 - `PyErr_WarnEx` and `PyErr_WarnFormat` drop the warning. NumPy's tests check
   many warnings.

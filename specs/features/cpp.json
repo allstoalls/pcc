@@ -5060,6 +5060,43 @@
       "evidence": []
     },
     {
+      "id": "cpp.shared-allocation-defaults",
+      "title": "Default and replacement C++ allocation in Darwin shared libraries",
+      "chapter_ids": [
+        "replacement.functions",
+        "expr.new",
+        "expr.delete",
+        "basic.stc.dynamic"
+      ],
+      "scope": "On Darwin arm64 the owned shared linker resolves default new and delete privately. Original strong replacements win. An explicit extension export list remains intact. Excludes exported weak coalescing, allocation exceptions and cross-image replacement.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "326e2cbb18198d49131470948062af750cd0c4a6",
+        "sources": [
+          {
+            "path": "pcc/api.py",
+            "sha256": "a27d305b0873e9d3beeb7712bd4840c2b3873b605aa4e40ee0dc7ce4a97e88aa"
+          },
+          {
+            "path": "pcc/frontends/c/evaluator/c_evaluator.py",
+            "sha256": "fa0d1867101ec7036c02e3feb17b373bed07211d3e95ea051135feac8df45571"
+          },
+          {
+            "path": "pcc/frontends/cpp/shared.py",
+            "sha256": "f9ee1e792aacb177f3a59683d10517e6d3889cb74031d2583ddd889ffdb4a4cc"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/c/test_owned_shared_api.py::test_cpp_shared_allocation_defaults_are_private",
+        "tests/c/test_owned_shared_api.py::test_cpp_shared_replacement_wins_over_allocation_default",
+        "tests/c/test_owned_shared_api.py::test_cpp_shared_extension_preserves_its_explicit_exports"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "cpp.standard-error-messages",
       "title": "Standard exception messages and reference copy assignment",
       "chapter_ids": [
