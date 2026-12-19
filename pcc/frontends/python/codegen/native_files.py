@@ -128,6 +128,10 @@ class NativeFilesLoweringMixin:
             if (func.name != "open"
                     or self._native_builtin_module_for_name(func.obj.ident) != "builtins"):
                 return None
+            if "builtins" in self._sibling_module_inits:
+                # Use the same rooted module call as an ordinary expression.
+                # The live provider may have been updated by another module.
+                return None
             # A real runtime binding/override cannot be replaced by a direct
             # call to the default builtin. First-class open binding is not
             # implemented by this intrinsic producer.

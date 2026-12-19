@@ -10,10 +10,11 @@ from pcc.frontends.python.type_infer import infer_module
 from tests.owned_ir_validation import verify_ir_text
 
 
-def _emit(source):
+def _emit(source, *, sibling_inits=()):
     module = infer_module(parse_and_lift(source, "owned_open.py", "owned_open"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     codegen._prefer_native_callable_values = True
+    codegen._sibling_module_inits = sibling_inits
     text = str(codegen.generate(module))
     verify_ir_text(text)
     return text
@@ -97,6 +98,17 @@ def test_qualified_open_ignores_unrelated_local_open_binding():
     body = _body(text)
     _owned_open_call(body)
     assert "@py_file_close(" in body
+    assert "@py_cpy_" not in body
+
+
+@pytest.mark.parametrize("mutation", ["", "io = None", "io.open = other", "setattr(io, 'open', other)"])
+def test_compiled_builtin_provider_with_uses_the_live_binding(mutation):
+    text = _emit("import builtins as io\ndef read_file(path):\n"
+                 "    with io.open(path, 'rb') as source:\n"
+                 "        return source.read()\n" + mutation + "\n", sibling_inits=("builtins",))
+    body = _body(text)
+    assert not re.search(r"@py_file_open(?:_options)?\(", body)
+    assert "@py_obj_call" in body
     assert "@py_cpy_" not in body
 
 

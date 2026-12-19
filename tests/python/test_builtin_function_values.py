@@ -188,6 +188,10 @@ import builtins as namespace
 def read(name):
     return getattr(namespace, name)
 
+def read_first(path):
+    with namespace.open(path, "rb") as stream:
+        return stream.read(1)
+
 def main():
     names = ("False True abs all any ascii bin bool bytearray bytes chr complex dict "
              "divmod enumerate filter float format frozenset hash hex int len list "
@@ -207,6 +211,17 @@ def main():
         read("absent_value")
     except AttributeError:
         print("missing")
+    print(read_first(__file__))
+    original = namespace.open
+    calls = []
+    def replacement(path, mode):
+        calls.append(mode)
+        return original(path, mode)
+    try:
+        setattr(namespace, "open", replacement)
+        print(read_first(__file__), calls)
+    finally:
+        setattr(namespace, "open", original)
 
 main()
 '''
