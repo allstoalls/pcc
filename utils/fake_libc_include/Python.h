@@ -695,6 +695,11 @@ void PyEval_RestoreThread(PyThreadState *tstate);
 #define Py_UNBLOCK_THREADS _save = PyEval_SaveThread();
 
 PyObject *PyImport_Import(PyObject *name);
+PyObject *PyImport_GetModuleDict(void);
+PyObject *PyImport_GetModule(PyObject *name);
+PyObject *PyImport_AddModuleRef(const char *name);
+PyObject *PyImport_ImportModuleLevelObject(PyObject *name, PyObject *globals, PyObject *locals,
+                                           PyObject *fromlist, int level);
 PyObject *PyImport_ImportModuleLevel(const char *name, PyObject *globals, PyObject *locals,
                                      PyObject *fromlist, int level);
 /* 'O&' arg-parse converter return code requesting cleanup (CPython value). */
@@ -1414,6 +1419,8 @@ PyObject *PySequence_List(PyObject *obj);
 PyObject *PySequence_Tuple(PyObject *obj);
 
 PyObject *PyModule_Create2(PyModuleDef *def, int api_version);
+PyObject *PyModule_NewObject(PyObject *name);
+const char *PyModule_GetName(PyObject *module);
 PyObject *PyModule_GetDict(PyObject *module);
 void *PyModule_GetState(PyObject *module);
 PyModuleDef *PyModule_GetDef(PyObject *module);

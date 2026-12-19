@@ -1,17 +1,17 @@
 """pcc-Python owners for the no-libpython PyModule attribute surface.
 
 Replaces the PyModule_GetDict / PyModule_Add* block of the removed py_capi_shim.c.
-PyModule_Create2 / PyModule_GetState stay C-side (module-state registry is
-GC-integration infrastructure); PyModuleDef_Init stays C-side (C static
-moduledef marker).
+PyModule_Create2 and PyModule_GetState share the module-state registry in
+py_capi_module_state_runtime. A module built from a name has no extension
+definition or extension state.
 
 Owned surface (stable C ABI names):
 
-  PyModule_GetDict, PyModule_AddObject, PyModule_AddObjectRef, PyModule_Add,
+  PyModule_NewObject, PyModule_GetName, PyModule_GetDict, PyModule_AddObject, PyModule_AddObjectRef, PyModule_Add,
   PyModule_AddIntConstant, PyModule_AddStringConstant
 
 Constants (inlined per the pcc-Python runtime-module contract):
-  PY_EXC_TYPEERROR = 3, PY_EXC_RUNTIMEERROR = 6, PY_EXC_SYSTEMERROR = 9
+  PY_EXC_TYPEERROR = 3, PY_EXC_RUNTIMEERROR = 7, PY_EXC_SYSTEMERROR = 64
 """
 
 __pcc_runtime_port__ = True
@@ -21,6 +21,7 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     global_addr,
+    global_load_ptr,
     load_ptr,
     null,
     ptr_eq,
@@ -39,6 +40,12 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
+PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
+pcc_runtime_module_class = extern("pcc_runtime_module_class", (), c_ptr)
+py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
+py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
+py_clear_exception = extern("py_clear_exception", (), c_void)
 
 
 def _type_error(message) -> None:
@@ -50,7 +57,49 @@ def _runtime_error(message) -> None:
 
 
 def _system_error(message) -> None:
-    py_raise_owned(py_exc_new(7, message))  # PY_EXC_SYSTEMERROR
+    py_raise_owned(py_exc_new(64, message))  # PY_EXC_SYSTEMERROR
+
+
+@c_abi_typed_export("PyModule_NewObject", "ptr", ("ptr",))
+def PyModule_NewObject(name) -> c_ptr:
+    if ptr_is_null(name):
+        _system_error(cstr("NULL module name"))
+        return null()
+    cls = pcc_runtime_module_class()
+    if ptr_is_null(cls):
+        return null()
+    module = py_instance_new(cls)
+    if ptr_is_null(module):
+        return null()
+    none = global_load_ptr("py_None")
+    if (
+        py_obj_setattr(module, cstr("__name__"), name) != 0
+        or py_obj_setattr(module, cstr("__doc__"), none) != 0
+        or py_obj_setattr(module, cstr("__package__"), none) != 0
+        or py_obj_setattr(module, cstr("__loader__"), none) != 0
+        or py_obj_setattr(module, cstr("__spec__"), none) != 0
+    ):
+        py_decref(module)
+        return null()
+    return module
+
+
+@c_abi_typed_export("PyModule_GetName", "ptr", ("ptr",))
+def PyModule_GetName(module) -> c_ptr:
+    if ptr_is_null(module) or not py_isinstance(module, pcc_runtime_module_class()):
+        _system_error(cstr("expected module object"))
+        return null()
+    name = py_obj_getattr(module, cstr("__name__"))
+    if ptr_is_null(name) or not py_str_check(name):
+        if not ptr_is_null(name):
+            py_decref(name)
+        py_clear_exception()
+        _system_error(cstr("nameless module"))
+        return null()
+    # The module retains the name. The UTF-8 view lasts until it changes.
+    data = PyUnicode_AsUTF8(name)
+    py_decref(name)
+    return data
 
 
 @c_abi_typed_export("PyModule_GetDict", "ptr", ("ptr",))

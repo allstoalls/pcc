@@ -7,7 +7,8 @@ py_compiled_module_runtime) and to PyUnicode_AsUTF8.
 Owned surface (stable C ABI names):
 
   PyImport_ImportModule, PyImport_Import, PyImport_ImportModuleLevel,
-  py_builtin_import
+  PyImport_ImportModuleLevelObject, PyImport_GetModuleDict, PyImport_GetModule,
+  PyImport_AddModuleRef, PyImport_AddModule, py_builtin_import
 
 Constants (inlined per the pcc-Python runtime-module contract):
   PY_EXC_RUNTIMEERROR = 7, PY_EXC_TYPEERROR = 3, PY_EXC_VALUEERROR = 2,
@@ -154,6 +155,62 @@ def _cstr_is(text, expected) -> int:
         if a == 0:
             return 1
         i += 1
+
+
+py_sys_modules = extern("py_sys_modules", (), c_ptr)
+py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
+py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
+PyModule_NewObject = extern("PyModule_NewObject", (c_ptr,), c_ptr)
+
+
+@c_abi_typed_export("PyImport_GetModuleDict", "ptr", ())
+def PyImport_GetModuleDict() -> c_ptr:
+    # The interpreter owns the cache for its lifetime. Return a borrowed view.
+    modules = py_sys_modules()
+    if not ptr_is_null(modules):
+        py_decref(modules)
+    return modules
+
+
+@c_abi_typed_export("PyImport_GetModule", "ptr", ("ptr",))
+def PyImport_GetModule(name) -> c_ptr:
+    modules = PyImport_GetModuleDict()
+    if ptr_is_null(modules):
+        return null()
+    return py_dict_get(modules, name)
+
+
+@c_abi_typed_export("PyImport_AddModuleRef", "ptr", ("ptr",))
+def PyImport_AddModuleRef(name) -> c_ptr:
+    if ptr_is_null(name):
+        py_raise_owned(py_exc_new(64, cstr("NULL module name")))
+        return null()
+    module = py_sys_modules_find(name)
+    if not ptr_is_null(module):
+        if py_isinstance(module, pcc_runtime_module_class()):
+            return module
+        py_decref(module)
+    if py_err_occurred():
+        return null()
+    key = PyUnicode_FromString(name)
+    if ptr_is_null(key):
+        return null()
+    module = PyModule_NewObject(key)
+    py_decref(key)
+    if not ptr_is_null(module) and py_sys_modules_publish(name, module) != 0:
+        py_decref(module)
+        return null()
+    return module
+
+
+@c_abi_typed_export("PyImport_AddModule", "ptr", ("ptr",))
+def PyImport_AddModule(name) -> c_ptr:
+    module = PyImport_AddModuleRef(name)
+    if not ptr_is_null(module):
+        py_decref(module)
+    return module
 
 
 @c_abi_typed_export("PyImport_ImportModule", "ptr", ("ptr",))
@@ -329,6 +386,21 @@ def PyImport_Import(name) -> c_ptr:
     "PyImport_ImportModuleLevel", "ptr", ("ptr", "ptr", "ptr", "ptr", "i32")
 )
 def PyImport_ImportModuleLevel(name, globals, locals, fromlist, level: int) -> c_ptr:
+    if ptr_is_null(name):
+        py_raise_owned(py_exc_new(2, cstr("Empty module name")))
+        return null()
+    name_obj = PyUnicode_FromString(name)
+    if ptr_is_null(name_obj):
+        return null()
+    module = PyImport_ImportModuleLevelObject(name_obj, globals, locals, fromlist, level)
+    py_decref(name_obj)
+    return module
+
+
+@c_abi_typed_export(
+    "PyImport_ImportModuleLevelObject", "ptr", ("ptr", "ptr", "ptr", "ptr", "i32")
+)
+def PyImport_ImportModuleLevelObject(name, globals, locals, fromlist, level: int) -> c_ptr:
     # __import__(name, globals, locals, fromlist, level): with no fromlist a
     # dotted name returns its top-level package, as py_builtin_import does.
     if level < 0:
@@ -344,12 +416,7 @@ def PyImport_ImportModuleLevel(name, globals, locals, fromlist, level: int) -> c
     if ptr_is_null(name):
         py_raise_owned(py_exc_new(2, cstr("Empty module name")))  # ValueError
         return null()
-    name_obj = PyUnicode_FromString(name)
-    if ptr_is_null(name_obj):
-        return null()
-    module = py_builtin_import(name_obj, fromlist)
-    py_decref(name_obj)
-    return module
+    return py_builtin_import(name, fromlist)
 
 
 @c_abi_typed_export("py_builtin_import", "ptr", ("ptr", "ptr"))

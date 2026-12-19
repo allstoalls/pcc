@@ -3566,7 +3566,11 @@ def test_c_api_import_surface_is_owned_by_pcc_python(
     """The PyImport_* surface must be owned by py_capi_import_runtime.o."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_import_runtime.o"}
-    for symbol in ("PyImport_ImportModule", "PyImport_Import"):
+    for symbol in (
+        "PyImport_ImportModule", "PyImport_Import", "PyImport_ImportModuleLevel",
+        "PyImport_ImportModuleLevelObject", "PyImport_AddModule", "PyImport_AddModuleRef",
+        "PyImport_GetModuleDict", "PyImport_GetModule",
+    ):
         assert owners[symbol] == expected_owner, symbol
 
 
@@ -3678,6 +3682,8 @@ def test_c_api_module_attr_surface_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_module_runtime.o"}
     for symbol in (
+        "PyModule_NewObject",
+        "PyModule_GetName",
         "PyModule_GetDict",
         "PyModule_AddObject",
         "PyModule_AddObjectRef",
