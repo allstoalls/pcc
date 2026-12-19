@@ -267,6 +267,10 @@ class CCodeGenerator(
 
     def __init__(self, translation_unit_name=None, emit_debug=False, pass_ctx=None):
         self.module = ir.Module()
+        # The C evaluator consumes postprocessed text, including for native
+        # objects. A Python worker's direct-only route must not discard the
+        # instructions that str(codegen.module) supplies to that pipeline.
+        self.module._direct_indexed_retain_text = True
         # A C translation unit owns its named types. The generic IR Module
         # default context is shared; retaining it leaks earlier targets' type
         # declarations into later modules even when their source is unrelated.
