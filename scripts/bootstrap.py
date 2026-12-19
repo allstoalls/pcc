@@ -713,6 +713,25 @@ def _check_smoke_result(compiler: Path, program: Path, stdout: bytes, stderr: st
     return 0
 
 
+def _smoke_environment(stage: int, options: Options) -> dict[str, str]:
+    """Keep an explicitly split host compiler on its complete stage route."""
+    environment = _without_stage2_checkpoint(_without_stage1_checkpoint(options.child_env()))
+    if _is_truthy(environment.get("PCC_HOST_INDEXED_PROCESS_SPLIT", "")):
+        # child_env contains the opt-in flag, but only stage_environment
+        # supplies its direct capture policy and measured admission budget.
+        # Never copy compilation checkpoints or diagnostic output paths.
+        selected = stage_environment(stage, options)
+        for name in selected:
+            if name.startswith("PCC_DIRECT_"):
+                environment[name] = selected[name]
+        budget = options.max_tree_rss_bytes
+        inherited = _env_int(environment, "PCC_WORKER_TREE_BUDGET_BYTES", 0)
+        if inherited > 0:
+            budget = min(budget, inherited)
+        environment["PCC_WORKER_TREE_BUDGET_BYTES"] = str(budget)
+    return environment
+
+
 def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
     """Native execution gate: run the built compiler and a smoke program.
 
@@ -747,7 +766,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
         # Without it the stage's own compile would still "pass" and corrupt the
         # object free list much later in the allocator.  Set
         # PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT=0 to run the smoke without it.
-        environment = _without_stage2_checkpoint(_without_stage1_checkpoint(options.child_env()))
+        environment = _smoke_environment(stage, options)
         environment.update(
             {
                 "PCC_RUNTIME_CC": options.runtime_cc,

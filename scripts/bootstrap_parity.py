@@ -114,6 +114,7 @@ def _target_library(compiler, directory, host, native):
         library_env = env.copy()
         library_env.pop("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", None)
         library_env.pop("PCC_DIRECT_INDEXED_KERNEL_EMIT", None)
+        library_env.pop("PCC_HOST_INDEXED_PROCESS_SPLIT", None)
         observed = _run([*command, "--backend", "self", "--python-library", "--target", target,
                          "--ir-scaffold=on", "--emit-llvm=" + str(output), str(source)], library_env)
         if observed[0] != 0 or not output.is_file():

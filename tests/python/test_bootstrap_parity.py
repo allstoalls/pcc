@@ -119,9 +119,10 @@ def test_package_control_checks_the_selected_compiler_against_cpython(monkeypatc
 def test_target_ir_isolated_from_platform_executable_route(tmp_path, monkeypatch):
     from scripts import bootstrap_platform
 
-    host = bootstrap_platform._stage_environment("0")
+    host = dict(bootstrap_platform._stage_environment("0"), PCC_HOST_INDEXED_PROCESS_SPLIT="1")
     native = parity.native_environment(host, tmp_path)
-    route = {"PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"}
+    route = {"PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
+             "PCC_HOST_INDEXED_PROCESS_SPLIT"}
     calls = []
 
     def emit(command, env):

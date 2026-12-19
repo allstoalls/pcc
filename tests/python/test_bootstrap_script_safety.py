@@ -212,6 +212,30 @@ def test_stage_smoke_stops_if_native_compiler_cannot_start(tmp_path, monkeypatch
     assert "--help" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("inherited,expected", [(0, 4096), (2048, 2048), (8192, 4096)])
+def test_split_smoke_keeps_checked_route_and_smaller_guard(inherited, expected):
+    from pcc.frontends.python.pipeline_frontend_indexed_stage import require_host_indexed_split
+
+    source = {
+        "PCC_HOST_INDEXED_PROCESS_SPLIT": "1",
+        "PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES": "4096",
+        "PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK": "1",
+        "PCC_STAGE1_CHECKPOINT_ROOT": "/unavailable",
+        "PCC_STAGE2_CHECKPOINT_ROOT": "/unavailable",
+    }
+    if inherited:
+        source["PCC_WORKER_TREE_BUDGET_BYTES"] = str(inherited)
+    options = bootstrap.Options(source)
+    env = bootstrap._smoke_environment(1, options)
+    require_host_indexed_split(env, checkpoint_root="", action_cache_plan=None, artifact_dir="owned")
+    assert env["PCC_HOST_INDEXED_PROCESS_SPLIT"] == "1"
+    assert env["PCC_WORKER_TREE_BUDGET_BYTES"] == str(expected)
+    assert env["PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"] == "1"
+    assert env["PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND"] == "1"
+    assert not any("CHECKPOINT" in key or "RERAISE" in key for key in env)
+    assert "PCC_DIRECT_INDEXED_KERNEL_CAPTURE" not in source
+
+
 def test_stage_smoke_uses_an_explicit_runtime_archive(tmp_path, monkeypatch):
     """A compiled stage cannot rebuild the runtime archive, so hand it one.
 
