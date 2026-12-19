@@ -75,6 +75,7 @@ PyMem_Calloc = extern("PyMem_Calloc", (c_int64, c_int64), c_ptr)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
 PyType_FromSpecWithBases = extern("PyType_FromSpecWithBases", (c_ptr, c_ptr), c_ptr)
+pcc_capi_type_spec_meta = extern("pcc_capi_type_spec_meta", (c_ptr, c_ptr, c_ptr), c_ptr)
 PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
 PyType_GenericNew = extern("PyType_GenericNew", (c_ptr, c_ptr), c_ptr)
 PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
@@ -223,7 +224,18 @@ def PyType_FromModuleAndSpec(module, spec, bases) -> c_ptr:
     if ptr_is_null(module):
         _type_error(cstr("NULL module for heap type"))
         return null()
-    type_obj = PyType_FromSpecWithBases(spec, bases)
+    return _attach_type_module(PyType_FromSpecWithBases(spec, bases), module)
+
+
+@c_abi_typed_export("PyType_FromMetaclass", "ptr", ("ptr", "ptr", "ptr", "ptr"))
+def PyType_FromMetaclass(metaclass, module, spec, bases) -> c_ptr:
+    type_obj = pcc_capi_type_spec_meta(spec, bases, metaclass)
+    if ptr_is_null(module):
+        return type_obj
+    return _attach_type_module(type_obj, module)
+
+
+def _attach_type_module(type_obj, module) -> c_ptr:
     if ptr_is_null(type_obj):
         return null()
     # PyType_Ready keeps the cext tag in tp_version_tag, as PyType_GetModule

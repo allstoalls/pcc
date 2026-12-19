@@ -447,6 +447,8 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyObject_GenericGetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_GenericSetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("Py_Version", "pylifecycle.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyType_GetFullyQualifiedName", "object.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyType_FromMetaclass", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_DelAttr", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_DelAttrString", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyRange_Check", "rangeobject.h", CApiPriority.RUNTIME_CORE, True),

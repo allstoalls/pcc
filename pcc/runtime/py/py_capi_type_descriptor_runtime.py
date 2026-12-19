@@ -514,7 +514,7 @@ def pcc_capi_type_object_repr(type_object) -> c_ptr:
         tp_repr = load_ptr(meta, 96)  # tp_repr
         if not ptr_is_null(tp_repr):
             return call_ptr1(tp_repr, type_object)
-    return _type_display_text(type_object, cstr("<class '"), 8, cstr("'>"), 2)
+    return _type_display_text(type_object, cstr("<class '"), 8, cstr("'>"), 2, 0)
 
 
 @c_abi_typed_export("pcc_capi_cext_object_type_name", "ptr", ("ptr",))
@@ -525,24 +525,37 @@ def pcc_capi_cext_object_type_name(o) -> c_ptr:
     type_object = pcc_capi_cext_type_for_object(o)
     if ptr_is_null(type_object):
         return null()
-    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0)
+    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 0)
 
 
-def _type_display_text(type_object, prefix, prefix_length: int, suffix, suffix_length: int) -> c_ptr:
+@c_abi_typed_export("PyType_GetFullyQualifiedName", "ptr", ("ptr",))
+def PyType_GetFullyQualifiedName(type_object) -> c_ptr:
+    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 1)
+
+
+def _type_display_text(type_object, prefix, prefix_length: int, suffix, suffix_length: int,
+                       qualified_api: int) -> c_ptr:
     """NEW str prefix + ``module.qualname`` + suffix for a C type; the module
     is left out when it is builtins."""
-    qualname = _type_generic_getattr(type_object, cstr("__qualname__"))
+    if qualified_api:
+        qualname = pcc_capi_type_object_getattr(type_object, cstr("__qualname__"))
+    else:
+        qualname = _type_generic_getattr(type_object, cstr("__qualname__"))
     if ptr_is_null(qualname):
         return null()
     qualname_text = PyUnicode_AsUTF8(qualname)
-    module = _type_generic_getattr(type_object, cstr("__module__"))
+    if qualified_api:
+        module = pcc_capi_type_object_getattr(type_object, cstr("__module__"))
+    else:
+        module = _type_generic_getattr(type_object, cstr("__module__"))
     if ptr_is_null(module):
         py_clear_exception()
     module_text = null()
     if not ptr_is_null(module) and not is_tagged_int(module) and load_i32(module, 8) == PY_TYPE_STR:
         module_text = PyUnicode_AsUTF8(module)
-        if not ptr_is_null(module_text) and _cstr_eq(module_text, cstr("builtins")) != 0:
-            module_text = null()
+        if not ptr_is_null(module_text):
+            if _cstr_eq(module_text, cstr("builtins")) or (qualified_api and _cstr_eq(module_text, cstr("__main__"))):
+                module_text = null()
     if ptr_is_null(qualname_text):
         py_decref(qualname)
         if not ptr_is_null(module):

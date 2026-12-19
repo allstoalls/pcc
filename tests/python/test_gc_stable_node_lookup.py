@@ -178,7 +178,7 @@ def test_capi_module_owner_is_preserved_after_shift(entry):
     retained = []
     model.ns.update(PyMem_Calloc=model.calloc, pcc_gc_pin=pinned.append,
                     py_incref=retained.append, PY_TYPE_CEXT_TAG_BASE=1000)
-    load_bodies(model.ns, ROOT / 'py_capi_module_state_runtime.py', {entry})
+    load_bodies(model.ns, ROOT / 'py_capi_module_state_runtime.py', {entry, '_attach_type_module'})
     if entry == 'PyType_FromModuleAndSpec':
         type_obj = model.calloc(1, 400)
         table = model.calloc(1024, 8)

@@ -1951,15 +1951,48 @@ def pcc_capi_type_from_namespace(name, bases, namespace) -> c_ptr:
 
 @c_abi_typed_export("PyType_FromSpec", "ptr", ("ptr",))
 def PyType_FromSpec(spec) -> c_ptr:
-    return _type_from_spec(spec, null())
+    return _type_from_spec(spec, null(), null())
 
 
 @c_abi_typed_export("PyType_FromSpecWithBases", "ptr", ("ptr", "ptr"))
 def PyType_FromSpecWithBases(spec, bases) -> c_ptr:
-    return _type_from_spec(spec, bases)
+    return _type_from_spec(spec, bases, null())
 
 
-def _type_from_spec(spec, bases) -> c_ptr:
+@c_abi_typed_export("pcc_capi_type_spec_meta", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_type_spec_meta(spec, bases, metaclass) -> c_ptr:
+    return _type_from_spec(spec, bases, metaclass)
+
+
+def _spec_metaclass(requested, base):
+    # The owned extension layout has at most one base. Select the most
+    # derived compatible metaclass before publishing any type registry entry.
+    default = global_addr("PyType_Type")
+    winner = requested
+    if ptr_is_null(winner):
+        winner = default
+    if not _is_type_object(winner) or not _is_metatype(winner):
+        _type_error(cstr("metaclass must derive from type"))
+        return null()
+    if not ptr_is_null(base):
+        inherited = load_ptr(base, 16)
+        if not ptr_is_null(inherited) and not PyType_IsSubtype(winner, inherited):
+            if not PyType_IsSubtype(inherited, winner):
+                _type_error(cstr("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"))
+                return null()
+            winner = inherited
+    if not ptr_eq(winner, default):
+        pcc_capi_type_type_ready()
+        if not ptr_eq(load_ptr(winner, 320), load_ptr(default, 320)):
+            _type_error(cstr("Metaclasses with custom tp_new are not supported."))
+            return null()
+        if load_i64(winner, 40) > 912:
+            _type_error(cstr("pcc: metaclass instance exceeds the heap type layout"))
+            return null()
+    return winner
+
+
+def _type_from_spec(spec, bases, metaclass) -> c_ptr:
     if ptr_is_null(spec) or ptr_is_null(load_ptr(spec, 0)):
         _type_error(cstr("invalid PyType_Spec"))
         return null()
@@ -1969,7 +2002,6 @@ def _type_from_spec(spec, bases) -> c_ptr:
         return null()
     store_i64(type_obj, 0, 1)  # refcount
     store_i32(type_obj, 8, PY_TYPE_NONE)
-    store_ptr(type_obj, 16, global_addr("PyType_Type"))  # ob_type
     store_ptr(type_obj, 32, load_ptr(spec, 0))  # tp_name
     store_i64(type_obj, 40, load_i32(spec, 8))  # tp_basicsize
     store_i64(type_obj, 48, load_i32(spec, 12))  # tp_itemsize
@@ -2055,6 +2087,11 @@ def _type_from_spec(spec, bases) -> c_ptr:
         free_c(type_obj)
         return null()
     parent = load_ptr(type_obj, 264)
+    winner = _spec_metaclass(metaclass, parent)
+    if ptr_is_null(winner):
+        free_c(type_obj)
+        return null()
+    store_ptr(type_obj, 16, winner)  # ob_type
     if not ptr_is_null(parent):
         _inherit_slot(type_obj, parent, 280)  # tp_descr_get
         _inherit_slot(type_obj, parent, 288)  # tp_descr_set

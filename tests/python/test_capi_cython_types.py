@@ -1,6 +1,8 @@
 """Public C API types and descriptor slots used by Cython 3.2.
 
 https://docs.python.org/3.15/c-api/type.html#c.PyType_GetSlot
+https://docs.python.org/3.15/c-api/type.html#c.PyType_FromMetaclass
+https://docs.python.org/3.15/c-api/type.html#c.PyType_GetFullyQualifiedName
 https://docs.python.org/3.15/c-api/object.html#c.PyObject_GenericSetDict
 """
 import os
@@ -58,7 +60,24 @@ static PyObject *check(PyObject *module, PyObject *args) {
     return dict;
 }
 
+static PyObject *declared_name(PyObject *module, PyObject *args) {
+    PyObject *type = PyType_FromMetaclass(&PyType_Type, module, &spec, NULL);
+    if (!type) return NULL;
+    if (PyType_GetModule((PyTypeObject *)type) != module) {
+        Py_DECREF(type);
+        return PyErr_Format(PyExc_RuntimeError, "type lost its module");
+    }
+    PyObject *result = PyType_GetFullyQualifiedName((PyTypeObject *)type);
+    Py_DECREF(type);
+    return result;
+}
+static PyObject *qualified(PyObject *module, PyObject *type) {
+    return PyType_GetFullyQualifiedName((PyTypeObject *)type);
+}
+
 static PyMethodDef methods[] = {
+    {"declared_name", declared_name, METH_NOARGS, NULL},
+    {"qualified", qualified, METH_O, NULL},
     {"check", check, METH_VARARGS, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "cytypes", NULL, -1, methods};
 PyMODINIT_FUNC PyInit_cytypes(void) { return PyModule_Create(&module); }
@@ -78,11 +97,16 @@ try:
 except TypeError as exc:
     print(type(exc).__name__, obj.x)
 print(cytypes.check(obj, {"x": 7}) is obj.__dict__, obj.x)
+print(cytypes.declared_name(), cytypes.qualified(int), cytypes.qualified(Holder))
+Holder.__module__ = "example.sub"
+print(cytypes.qualified(Holder))
 """
 EXPECTED = """True
 42 True
 TypeError 42
 True 7
+cytypes.Descriptor int Holder
+example.sub.Holder
 """
 
 
@@ -97,4 +121,5 @@ def test_cpython_type_slots(tmp_path):
 def test_native_type_slots(tmp_path, pcc_runtime_archive, monkeypatch):
     run_native(tmp_path, "cytypes", EXTENSION, PROGRAM, EXPECTED,
                {"_PyObject_GenericSetDict", "_PyObject_GenericGetDict", "_Py_Version",
-                "_PyType_FromSpec", "_PyType_GetSlot"}, pcc_runtime_archive, monkeypatch)
+                "_PyType_FromSpec", "_PyType_GetSlot", "_PyType_FromMetaclass",
+                "_PyType_GetFullyQualifiedName", "_PyType_GetModule"}, pcc_runtime_archive, monkeypatch)

@@ -721,6 +721,9 @@ int PyType_Ready(PyTypeObject *type);
 void PyType_Modified(PyTypeObject *type);
 PyObject *PyType_FromSpec(PyType_Spec *spec);
 PyObject *PyType_FromSpecWithBases(PyType_Spec *spec, PyObject *bases);
+PyObject *PyType_FromMetaclass(PyTypeObject *metaclass, PyObject *module, PyType_Spec *spec,
+                               PyObject *bases);
+PyObject *PyType_GetFullyQualifiedName(PyTypeObject *type);
 PyObject *PyType_FromModuleAndSpec(
     PyObject *module,
     PyType_Spec *spec,

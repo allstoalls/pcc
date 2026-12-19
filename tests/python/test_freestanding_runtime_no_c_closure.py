@@ -3415,6 +3415,7 @@ def test_c_api_type_core_is_owned_by_pcc_python(
         "PyType_Modified",
         "PyType_GenericAlloc",
         "PyType_GenericNew",
+        "pcc_capi_type_spec_meta",
         "PyType_FromSpec",
         "PyType_GetSlot",
         "PyType_GetFlags",
@@ -3756,6 +3757,7 @@ def test_c_api_module_state_registry_is_owned_by_pcc_python(
         "pcc_capi_register_module_state",
         "PyModule_Create2",
         "PyModule_GetState",
+        "PyType_FromMetaclass",
         "PyType_FromModuleAndSpec",
         "PyType_GetModule",
         "PyType_GetModuleByDef",
@@ -3949,6 +3951,7 @@ def test_c_api_type_descriptor_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_type_descriptor_runtime.o"}
     for symbol in (
+        "PyType_GetFullyQualifiedName",
         "pcc_capi_type_object_getattr",
         "pcc_capi_unbound_method_call_entry",
         "pcc_capi_data_descriptor_call_entry",
