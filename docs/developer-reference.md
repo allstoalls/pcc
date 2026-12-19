@@ -304,6 +304,13 @@ objects with Apple clang 21 and the system linker. The four float and double
 on 40,400 outputs with strides of one and two elements, including NaNs and
 signed zeros. This exercised the loops outside the Python extension.
 
+The full scalar census at `f3cd463a4` on the same platform emitted 160 of
+177 objects. The 113 C and 17 C++ objects in `_core` leave seven C++ gaps.
+The other targets emitted 28/37 C and 2/3 C++ objects. Six Highway steps
+reached the upstream compiler check. Two steps needed `<stdexcept>` and
+nine Cython-generated C inputs needed `compile.h`. The census read those
+nine files from an existing build. Running Cython remains a separate check.
+
 The remaining work follows these checks in order.
 
 1. Start with `--only abort.cc` to isolate Highway's header dependencies.

@@ -474,12 +474,20 @@ header that its error names:
 
 | Source | Reported | What it needs |
 | --- | --- | --- |
-| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `<ostream>` | Highway accepts only known compilers (`detect_compiler_arch.h`). After that come `<inttypes.h>`, `<time.h>` and about 100 declarations of `hwy/base.h`, then its SIMD templates |
+| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. Its headers also use `<inttypes.h>`, `<time.h>`, declarations in `hwy/base.h` and SIMD templates. |
 | `unique.cpp` | `<stdexcept>` | `throw`, `try` and `catch`, `<unordered_map>`, `<unordered_set>`, `std::function` and vectors of classes |
 | `_pocketfft_umath.cpp` | `<stdexcept>` | `try` and `catch`, `<memory>`, vectors made from initializer lists and array classes with destructors |
 
-`<ostream>` and `<stdexcept>` are not provided, because no source would compile
-with them alone.
+At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
+the three insertion operators from the pinned Highway `base.h` in isolation.
+The owned `<ostream>` and `<streambuf>` support narrow characters, strings and
+decimal integers with a fixed output area. They report short writes and
+disconnected streams. Custom overflow handlers, manipulators, locales,
+floating formatting and exception masks remain outside this subset.
+
+The six original translation units now reach the compiler check at
+[`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
+Repeat with `--only abort.cc`. Keep the original compiler check active.
 
 ## Evidence and reference discipline
 
