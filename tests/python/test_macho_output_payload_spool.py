@@ -300,6 +300,26 @@ def _projection_state(budget):
     return output._OwnedOutput(source, budget, ())
 
 
+def test_symbol_workspace_follows_site_retirement_and_preserves_image(tmp_path, monkeypatch):
+    paths = _fixup_input(tmp_path, count=4096)
+    expected = _link(paths, "public")
+    begin = output._OwnedOutput.begin_symbol_table
+    transitions = []
+
+    def observe(state):
+        before = state.known_bytes()
+        sites, tables = state.fixup_raw, state.pending_table_raw
+        assert sites > 0 and tables > 0
+        begin(state)
+        assert state.fixup_raw == state.fixup_count == state.pending_table_raw == 0
+        assert state.known_bytes() == before - sites + tables
+        transitions.append((sites, tables))
+
+    monkeypatch.setattr(output._OwnedOutput, "begin_symbol_table", observe)
+    assert _staged_link(paths) == expected
+    assert len(transitions) == 1
+
+
 def _legacy_fixup_projection(count, budget):
     integer = budget._rounded(sys.getsizeof((1 << 64) - 1))
     quad = budget._rounded(sys.getsizeof((None, None, None, None)))

@@ -2226,6 +2226,7 @@ def _prepare_executable_image(
     if execution_runtime.implementation.name == "cpython":
         if _owned_output is not None:
             _owned_output.phase("fixups_end")
+            _owned_output.begin_symbol_table()
             _owned_output.phase("symbols_begin")
     nlist_parts: list[bytes] = []
     # Symbols in dropped unwind sections have no address; they are not in

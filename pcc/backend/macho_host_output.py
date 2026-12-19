@@ -107,46 +107,48 @@ class _SetStorage:
 
 
 def _symbol_projections(source, budget):
-    """New shallow owners in _prepare_executable_image, excluding source data."""
+    """Return the live symbol model and the additional final table workspace."""
     defined = sum((s["n_type"] & 0x0e) == 0x0e for s in source._symbols)
     imports = sum((s["n_type"] & 0x0e) == 0 for s in source._symbols)
     count = len(source._symbols)
     integer = budget._rounded(sys.getsizeof((1 << 64) - 1))
     pair = budget._rounded(sys.getsizeof((None, None)))
-    # defined/thread_block_offset/sym_addr; veneer_index/veneer_used/
-    # string_offsets; stub_addr/got_addr/import_ordinal, respectively.
+    # defined/thread_block_offset/sym_addr, veneer_index/veneer_used and
+    # stub_addr/got_addr/import_ordinal survive the relocation walk.
     total = (3 * _dict_storage(defined, budget)
-             + 3 * _dict_storage(count, budget)
+             + 2 * _dict_storage(count, budget)
              + 3 * _dict_storage(imports, budget))
     # weak/relocated/imports sets plus both unreferenced-import temporaries;
     # code_imports_set and branch_targets_set also contain defined names.
     total += (5 * _SetStorage(budget).reserve(imports)
               + 2 * _SetStorage(budget).reserve(count)
               + _SetStorage(budget).reserve(defined))  # dropped_symbols
-    # names_all, branch_targets, string-table input/chunks and nlist_parts;
-    # imports, code_imports, unreferenced/missing imports, import_entries;
-    # defined_items, local/external_defs, ordered and input-name temporary.
-    total += (5 * _list_storage(count, budget, sorting=True)
+    # names_all, branch_targets, imports, code_imports, unreferenced/missing
+    # imports, import_entries and the import packing argument tuple.
+    total += (2 * _list_storage(count, budget, sorting=True)
               + 5 * _list_storage(imports, budget, sorting=True)
-              + 5 * _list_storage(defined, budget, sorting=True))
-    # New map values, import entries/packing argument tuple, defined-item
-    # pairs and the separate address/name key tuples used by symbol sorting.
-    total += ((2 * defined + 3 * count + 4 * imports) * integer
-              + 2 * defined * pair + imports * 8)
+              + (2 * defined + 2 * count + 4 * imports) * integer + imports * 8)
+    # Only after encoding the chained fixups do we allocate string_offsets,
+    # string-table input/chunks, nlist_parts, defined_items, local/external
+    # definitions, ordered names and temporary address/name sorting keys.
+    tables = (_dict_storage(count, budget) + count * integer
+              + 3 * _list_storage(count, budget, sorting=True)
+              + 5 * _list_storage(defined, budget, sorting=True)
+              + 2 * defined * pair)
     names_bytes = 1 + sum(len(s["name"]) + 1 for s in source._symbols)
     import_bytes = 1 + sum(len(s["name"]) + 1 for s in source._symbols
                            if (s["n_type"] & 0x0e) == 0)
     # String-table chunks plus joined strtab, with one encoding temporary.
-    total += (sum(budget._rounded(sys.getsizeof(b"") + len(s["name"]) + 1)
-                  for s in source._symbols)
-              + 2 * names_bytes + 16)
+    tables += (sum(budget._rounded(sys.getsizeof(b"") + len(s["name"]) + 1)
+                   for s in source._symbols)
+               + 2 * names_bytes + 16)
     # 16-byte nlist objects and their final joined wire bytes.
-    total += count * (budget._rounded(sys.getsizeof(b"") + 16) + 16)
+    tables += count * (budget._rounded(sys.getsizeof(b"") + 16) + 16)
     # sym_blob's old/new overallocated bytearray, its bytes conversion and
     # chained-fixups concatenation intermediates. Page starts are separate.
     total += (2 * budget._rounded(import_bytes + import_bytes // 8 + 8)
               + import_bytes + 3 * (4 * imports + import_bytes + 64))
-    return total
+    return total, tables
 
 
 def _section_projections(count, budget):
@@ -279,13 +281,22 @@ class _OwnedOutput:
         self.payload_extent = 0
         self.active_payload = None
         self.output_count = len(source._sections)
-        self.symbol_raw = _symbol_projections(source, budget)
+        self.symbol_raw, self.pending_table_raw = _symbol_projections(source, budget)
         self.section_raw = _section_projections(self.output_count, budget)
         self.fixup_raw = 0
         self.check(label="Mach-O owned preparation projections")
 
     def phase(self, event):
         emit_phase(self.phase_callback, event)
+
+    def begin_symbol_table(self):
+        # The site lists have been emptied and their segment map cleared.
+        # Encoded fixup bytes remain charged by reserve_pages and the import
+        # model. Admit the complete table workspace before the first list.
+        self.fixup_raw = self.fixup_count = 0
+        self.check(self.pending_table_raw, label="Mach-O owned symbol table")
+        self.symbol_raw += self.pending_table_raw
+        self.pending_table_raw = 0
 
     def known_bytes(self):
         return (self.caller_bytes + self.source_bytes + self.extra_raw

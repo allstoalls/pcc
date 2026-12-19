@@ -478,6 +478,7 @@ def test_exact_admission_boundary_and_rejection_preserves_sizes(tmp_path):
     "Mach-O owned preparation projections", "Mach-O owned synthesized sections",
     "Mach-O owned fixup page tables", "Mach-O owned relocation order",
     "Mach-O owned fixup projections", "Mach-O owned final stack-map validation",
+    "Mach-O owned symbol table",
     "Mach-O owned region transfer", "Mach-O owned output wire extent",
     "Mach-O owned output spool", "Mach-O owned final backing",
     "Mach-O owned signature workspace", "owned Mach-O signature verification workspace",
