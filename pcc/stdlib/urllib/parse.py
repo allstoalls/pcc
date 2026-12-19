@@ -6,6 +6,8 @@ self-host bring-up.
 """
 from __future__ import annotations
 
+import collections
+
 
 _HEX = "0123456789ABCDEF"
 
@@ -570,3 +572,67 @@ def urlparse(url: str, scheme: str = "", allow_fragments: bool = True):
     path = rest
     params = ""
     return ParseResult(scheme, netloc, path, params, query, fragment)
+
+
+class DefragResult(collections.namedtuple("DefragResult", "url fragment")):
+    __slots__ = ()
+
+    def geturl(self):
+        if not self.fragment:
+            return self.url
+        return self.url + "#" + self.fragment
+
+
+class DefragResultBytes(collections.namedtuple("DefragResultBytes", "url fragment")):
+    __slots__ = ()
+
+    def geturl(self):
+        if not self.fragment:
+            return self.url
+        return self.url + b"#" + self.fragment
+
+
+def urldefrag(url):
+    """Keep the query (including an empty delimiter) separate from the fragment."""
+    binary = isinstance(url, bytes)
+    text = url.decode("ascii") if binary else url
+    fragment = ""
+    if "#" in text:
+        scheme, authority, path, query, fragment = _urljoin_split(text, True)
+        text = _urljoin_unsplit(scheme, authority, path, query, None)
+    if binary:
+        return DefragResultBytes(text.encode("ascii"), fragment.encode("ascii"))
+    return DefragResult(text, fragment)
+
+
+def parse_qs(qs, keep_blank_values=False, strict_parsing=False,
+             encoding="utf-8", errors="replace", max_num_fields=None, separator="&"):
+    """Group form-urlencoded query fields in their original order."""
+    if not separator or not isinstance(separator, (str, bytes)):
+        raise ValueError("Separator must be of type string or bytes.")
+    binary = isinstance(qs, bytes)
+    text = qs.decode("ascii") if binary else qs
+    sep = separator.decode("ascii") if isinstance(separator, bytes) else separator
+    if max_num_fields is not None:
+        count = 1 + text.count(sep) if text else 0
+        if count > max_num_fields:
+            raise ValueError("Max number of fields exceeded")
+    values = {}
+    if not text:
+        return values
+    for field in text.split(sep):
+        key, equal, value = field.partition("=")
+        if not equal and strict_parsing:
+            raise ValueError("bad query field: " + repr(field))
+        if not field or not value and not keep_blank_values:
+            continue
+        if binary:
+            key = unquote(key.replace("+", " "), "latin-1").encode("latin-1")
+            value = unquote(value.replace("+", " "), "latin-1").encode("latin-1")
+        else:
+            key = unquote(key.replace("+", " "), encoding, errors)
+            value = unquote(value.replace("+", " "), encoding, errors)
+        if key not in values:
+            values[key] = []
+        values[key].append(value)
+    return values

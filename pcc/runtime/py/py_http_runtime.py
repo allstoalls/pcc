@@ -12,6 +12,7 @@ from pcc.unsafe import (
     call_variadic_i32_ptr_i32_i64,
     call_variadic_i32_ptr_i32_ptr,
     call_ptr0,
+    call_ptr2,
     call_void_ptr1,
     cstr,
     dynamic_library_close,
@@ -35,6 +36,9 @@ from pcc.unsafe import (
 
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_list_getitem = extern("py_list_getitem", (c_ptr, c_int64), c_ptr)
+py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_platform_read = extern(
     "pcc_platform_read", (c_int64, c_ptr, c_int64), c_int64
 )
@@ -122,7 +126,7 @@ def _remove_file(path) -> None:
     unlinkat(path, 0)
 
 
-def _download_with_system_libcurl(url, destination) -> int:
+def _download_with_system_libcurl(url, destination, headers, timeout_ms: int) -> int:
     library = _open_system_libcurl()
     if ptr_is_null(library) != 0:
         return -10
@@ -130,11 +134,15 @@ def _download_with_system_libcurl(url, destination) -> int:
     easy_setopt = dynamic_library_symbol(library, cstr("curl_easy_setopt"))
     easy_perform = dynamic_library_symbol(library, cstr("curl_easy_perform"))
     easy_cleanup = dynamic_library_symbol(library, cstr("curl_easy_cleanup"))
+    append_header = dynamic_library_symbol(library, cstr("curl_slist_append"))
+    free_headers = dynamic_library_symbol(library, cstr("curl_slist_free_all"))
     if (
         ptr_is_null(easy_init) != 0
         or ptr_is_null(easy_setopt) != 0
         or ptr_is_null(easy_perform) != 0
         or ptr_is_null(easy_cleanup) != 0
+        or ptr_is_null(append_header) != 0
+        or ptr_is_null(free_headers) != 0
     ):
         dynamic_library_close(library)
         return -11
@@ -148,6 +156,33 @@ def _download_with_system_libcurl(url, destination) -> int:
         dynamic_library_close(library)
         return -13
     configured: int = 1
+    # curl_slist_append copies the text, and CURLOPT_HTTPHEADER borrows
+    # that list until the easy handle is done. Release every retrieved
+    # Python string even if an append fails.
+    header_list = null()
+    if ptr_is_null(headers) == 0:
+        index: int = 0
+        count: int = py_list_len(headers)
+        while index < count:
+            item = py_list_getitem(headers, index)
+            if ptr_is_null(item) != 0:
+                configured = 0
+                break
+            updated = call_ptr2(append_header, header_list, py_str_utf8(item))
+            py_decref(item)
+            if ptr_is_null(updated) != 0:
+                configured = 0
+                break
+            header_list = updated
+            index = index + 1
+        if _curl_set_ptr(easy_setopt, curl, 10023, header_list) != 0:
+            configured = 0
+        # Restrict redirects to HTTP(S), even on older libcurl builds.
+        if _curl_set_i64(easy_setopt, curl, 182, 3) != 0:
+            configured = 0
+        if timeout_ms > 0:
+            if _curl_set_i64(easy_setopt, curl, 155, timeout_ms) != 0:
+                configured = 0
     if _curl_set_ptr(easy_setopt, curl, 10002, url) != 0:
         configured = 0
     if _curl_set_ptr(easy_setopt, curl, 10001, tag_int(fd)) != 0:
@@ -180,6 +215,8 @@ def _download_with_system_libcurl(url, destination) -> int:
     if configured != 0:
         result = call_i64_ptr1(easy_perform, curl)
     call_void_ptr1(easy_cleanup, curl)
+    if ptr_is_null(header_list) == 0:
+        call_void_ptr1(free_headers, header_list)
     pcc_platform_close(fd)
     dynamic_library_close(library)
     if result != 0:
@@ -364,10 +401,21 @@ def py_http_download_to_file(url_object, destination_object) -> int:
     url = py_str_utf8(url_object)
     destination = py_str_utf8(destination_object)
     if _starts_with(url, cstr("https://")) != 0:
-        return _download_with_system_libcurl(url, destination)
+        return _download_with_system_libcurl(url, destination, null(), 0)
     if _starts_with(url, cstr("http://")) != 0:
-        curl_result: int = _download_with_system_libcurl(url, destination)
+        curl_result: int = _download_with_system_libcurl(url, destination, null(), 0)
         if curl_result == 0:
             return 0
         return _download_plain_http(url, destination)
     return -2
+
+
+@c_abi_export("py_http_request_to_file")
+def py_http_request_to_file(url_object, destination_object, headers, timeout_ms: int) -> int:
+    """GET with a caller-owned list of header lines and a timeout in ms."""
+    url = py_str_utf8(url_object)
+    if _starts_with(url, cstr("https://")) == 0 and _starts_with(url, cstr("http://")) == 0:
+        return -2
+    return _download_with_system_libcurl(
+        url, py_str_utf8(destination_object), headers, timeout_ms
+    )

@@ -41,7 +41,8 @@ not rebuilding all of CPython.
 | `time` | stub | binds libc via extern (time, monotonic, sleep) |
 | `string` | skeleton | ascii_lowercase/uppercase/digits constants |
 | `base64` | skeleton | b64encode, b64decode |
-| `urllib.parse` | skeleton | package-style native dotted import; quote, unquote, urlparse subset |
+| `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
+| `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
 | `typing` | noop+ | Generic/Protocol/TypeVar/NewType/Annotated markers, get_origin/get_args |
 | `types` | skeleton | SimpleNamespace, MappingProxyType, marker type aliases; `ModuleType` is the class of module objects |
 | `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |

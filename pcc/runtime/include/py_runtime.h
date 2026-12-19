@@ -2123,10 +2123,12 @@ int32_t     py_os_access(PyObject *path, int32_t mode);
 int32_t     py_os_write(int32_t fd, PyObject *data);
 
 
-/* Minimal pcc-native HTTP substrate for bootstrap/package index work.
- * Supports plain http:// URLs and writes the response body to dest_path.
- * Arguments are pcc str objects. Returns 0 on success, negative on error. */
+/* HTTP(S) GET to a file. Borrow the URL and destination strings and,
+ * for an explicit request, a list of validated header lines.
+ * Returns 0 on success, negative on error. */
 int64_t     py_http_download_to_file(PyObject *url, PyObject *dest_path);
+int64_t     py_http_request_to_file(PyObject *url, PyObject *dest_path,
+                                    PyObject *headers, int64_t timeout_ms);
 PyObject   *py_sha256_file_hex(PyObject *path);
 PyObject   *py_sha256_file_hex_bounded(PyObject *path, int64_t max_bytes);
 PyObject   *py_sha256_bytes_digest(PyObject *data);
