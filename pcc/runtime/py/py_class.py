@@ -6531,8 +6531,14 @@ def _builtin_mro_member(cls, name, include_type: int):
     a builtin type (class attribute access such as ``dict.get``)."""
     if not _ptr_is_class(cls):
         return null()
-    if include_type != 0 and ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0:
-        return _builtin_namespace_get(2, name)
+    if include_type != 0:
+        if ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0:
+            return _builtin_namespace_get(2, name)
+        # Direct access on the type (e.g. list.__contains__) must find
+        # the same descriptor that an inherited lookup sees in the MRO.
+        container_index: int = _container_namespace_index(cls)
+        if container_index >= 0:
+            return _builtin_namespace_get(container_index, name)
     flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
     if (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
         return _builtin_namespace_get(2, name)
