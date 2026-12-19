@@ -23,7 +23,13 @@ static PyObject *get(PyObject *self, PyObject *obj, PyObject *cls) {
 static int set(PyObject *self, PyObject *obj, PyObject *value) {
     return PyObject_GenericSetDict(obj, value, NULL);
 }
+static int allocations;
+static PyObject *allocate(PyTypeObject *type, Py_ssize_t count) {
+    ++allocations;
+    return PyType_GenericAlloc(type, count);
+}
 static PyType_Slot slots[] = {
+    {Py_tp_alloc, (void *)allocate},
     {Py_tp_doc, (void *)PyDoc_STR("descriptor")},
     {Py_tp_descr_get, (void *)get},
     {Py_tp_descr_set, (void *)set},
@@ -49,8 +55,15 @@ static PyObject *check(PyObject *module, PyObject *args) {
     descrgetfunc read = (descrgetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_get);
     descrsetfunc write = (descrsetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_set);
     const char *doc = (const char *)PyType_GetSlot((PyTypeObject *)type, Py_tp_doc);
+    allocfunc slot = (allocfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_alloc);
+    allocations = 0;
+    PyObject *instance = PyType_GenericNew((PyTypeObject *)type, NULL, NULL);
+    if (!instance) { Py_DECREF(type); return NULL; }
+    Py_DECREF(instance);
     int valid = doc && doc[0] == 'd' && !PyType_IS_GC((PyTypeObject *)type);
     Py_DECREF(type);
+    if (slot != allocate || allocations != 1)
+        return PyErr_Format(PyExc_RuntimeError, "allocation slot mismatch");
     if (!valid || read != get || write != set)
         return PyErr_Format(PyExc_RuntimeError, "descriptor slot mismatch");
     if (write(NULL, obj, value) < 0) return NULL;
@@ -122,4 +135,5 @@ def test_native_type_slots(tmp_path, pcc_runtime_archive, monkeypatch):
     run_native(tmp_path, "cytypes", EXTENSION, PROGRAM, EXPECTED,
                {"_PyObject_GenericSetDict", "_PyObject_GenericGetDict", "_Py_Version",
                 "_PyType_FromSpec", "_PyType_GetSlot", "_PyType_FromMetaclass",
+                "_PyType_GenericNew", "_PyType_GenericAlloc",
                 "_PyType_GetFullyQualifiedName", "_PyType_GetModule"}, pcc_runtime_archive, monkeypatch)

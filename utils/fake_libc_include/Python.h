@@ -458,6 +458,7 @@ typedef struct PyType_Spec {
 #define Py_sq_contains 41
 #define Py_sq_item 44
 #define Py_sq_length 45
+#define Py_tp_alloc 47
 #define Py_tp_base 48
 #define Py_tp_bases 49
 #define Py_tp_call 50

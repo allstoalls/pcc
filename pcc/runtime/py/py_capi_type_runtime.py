@@ -70,6 +70,7 @@ from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_
 from pcc.unsafe import (
     atomic_cas_i32,
     atomic_cas_i64,
+    call_ptr_ptr_i64,
     atomic_clear,
     atomic_load_i32,
     atomic_load_i64,
@@ -1360,6 +1361,10 @@ def pcc_capi_type_alloc_untracked(type_obj, nitems: int) -> c_ptr:
 
 @c_abi_typed_export("PyType_GenericNew", "ptr", ("ptr", "ptr", "ptr"))
 def PyType_GenericNew(type_obj, args, kwds) -> c_ptr:
+    if not ptr_is_null(type_obj):
+        alloc = load_ptr(type_obj, 312)
+        if not ptr_is_null(alloc):
+            return call_ptr_ptr_i64(alloc, type_obj, 0)
     return PyType_GenericAlloc(type_obj, 0)
 
 
@@ -1411,6 +1416,8 @@ def PyType_GetFlags(type_obj) -> int:
 def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
     if ptr_is_null(type_obj):
         return null()
+    if slot == 47:  # Py_tp_alloc
+        return load_ptr(type_obj, 312)
     if slot == 48:  # Py_tp_base
         return load_ptr(type_obj, 264)
     if slot == 50:  # Py_tp_call
@@ -2011,7 +2018,9 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
     while not ptr_is_null(slots) and load_i32(slots, 0) != 0:
         slot_id: int = load_i32(slots, 0)
         pfunc = load_ptr(slots, 8)
-        if slot_id == 48:
+        if slot_id == 47:
+            store_ptr(type_obj, 312, pfunc)  # tp_alloc
+        elif slot_id == 48:
             store_ptr(type_obj, 264, pfunc)  # tp_base
         elif slot_id == 49:
             slot_bases = pfunc  # Py_tp_bases, which outranks Py_tp_base
@@ -2095,6 +2104,7 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
     if not ptr_is_null(parent):
         _inherit_slot(type_obj, parent, 280)  # tp_descr_get
         _inherit_slot(type_obj, parent, 288)  # tp_descr_set
+        _inherit_slot(type_obj, parent, 312)  # tp_alloc
         parent_buffer = load_ptr(parent, 168)
         if not ptr_is_null(parent_buffer):
             table = _spec_type_buffer(type_obj)
