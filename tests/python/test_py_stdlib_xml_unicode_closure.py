@@ -131,6 +131,8 @@ def test_unowned_xml_surfaces_fail_closed():
     [
         ("unicodedata", "/pcc/stdlib/unicodedata.py"),
         ("xml", "/pcc/stdlib/xml/__init__.py"),
+        ("xml.sax", "/pcc/stdlib/xml/sax/__init__.py"),
+        ("xml.sax.saxutils", "/pcc/stdlib/xml/sax/saxutils.py"),
         ("xml.etree", "/pcc/stdlib/xml/etree/__init__.py"),
         ("xml.etree.ElementTree", "/pcc/stdlib/xml/etree/ElementTree.py"),
     ],

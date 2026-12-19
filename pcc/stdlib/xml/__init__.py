@@ -1,7 +1,6 @@
-"""Finite native XML package used by build-tool providers.
+"""ElementTree and XML text helpers for native build tools.
 
-Only :mod:`xml.etree.ElementTree` is owned.  DOM, SAX, DTD processing and
-external entities remain outside the native runtime claim.
+DOM, SAX parsing, DTD processing and external entities are outside this port.
 """
 
-__all__ = ["etree"]
+__all__ = ["etree", "sax"]
