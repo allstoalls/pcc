@@ -616,11 +616,16 @@ def test_native_export_batch_retains_merged_graph_and_ast_bytes(tmp_path):
     assert batch[0]["provider"]["add"]["needs_object"] is True
 
 
-@pytest.mark.parametrize("tree_budget", [None, "1073741824"], ids=["unbudgeted", "budgeted"])
+@pytest.mark.parametrize(
+    "tree_budget,observed",
+    [(None, False), ("1073741824", False), ("1073741824", True)],
+    ids=["unbudgeted", "budgeted", "budgeted-with-observations"],
+)
 def test_native_auto_frontend_bounds_export_and_codegen_lanes(
     tmp_path,
     monkeypatch,
     tree_budget,
+    observed,
 ):
     # All execution callbacks below are models. Keep their planning inputs
     # explicit without changing the outer watchdog or a real worker pool.
@@ -628,6 +633,12 @@ def test_native_auto_frontend_bounds_export_and_codegen_lanes(
         monkeypatch.delenv(worker_policy.WORKER_TREE_BUDGET_ENV, raising=False)
     else:
         monkeypatch.setenv(worker_policy.WORKER_TREE_BUDGET_ENV, tree_budget)
+    # The outer pytest watchdog can itself supply observation transport.
+    # Model the scheduler's two inputs independently of that environment.
+    if observed:
+        monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", str(tmp_path / "modeled-tree.json"))
+    else:
+        monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
     monkeypatch.setattr(parallel, "_parallel_cpu_budget", lambda: 10)
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1")
@@ -724,9 +735,13 @@ def test_native_auto_frontend_bounds_export_and_codegen_lanes(
         "oversized": 0 if tree_budget else 1,
         "safe_jobs": 10 if tree_budget else 2,
     }
-    assert command_batches == [(1, 1), (3, 10 if tree_budget else 2)]
+    if observed:
+        assert command_batches == [(4, 10)]
+        assert "PCC_DIRECT_INDEXED_NATIVE_OBJECT=0" not in worker_commands[0]
+    else:
+        assert command_batches == [(1, 1), (3, 10 if tree_budget else 2)]
+        assert "PCC_DIRECT_INDEXED_NATIVE_OBJECT=0" in worker_commands[0]
     assert [entry[4] for entry in manifests] == [[0], [1], [2], [3]]
-    assert "PCC_DIRECT_INDEXED_NATIVE_OBJECT=0" in worker_commands[0]
     assert all(
         "PCC_DIRECT_INDEXED_NATIVE_OBJECT=0" not in command
         for command in worker_commands[1:]
@@ -1355,7 +1370,7 @@ def test_direct_pco_release_order_rejects_reordered_ownership(left, right):
 
 
 def test_source_worker_lane_failure_stops_safe_work_and_override_is_authoritative(
-    tmp_path,
+    tmp_path, monkeypatch,
 ):
     large = tmp_path / "large.py"
     small = tmp_path / "small.py"
@@ -1406,10 +1421,16 @@ def test_source_worker_lane_failure_stops_safe_work_and_override_is_authoritativ
             raise AssertionError("worker failure must fail closed")
         return calls
 
-    # Compiled native workers keep the oversized/safe split: the failing
+    # Without observation transport native workers keep the oversized/safe split: the failing
     # oversized lane stops the run before any safe worker launches.
+    monkeypatch.setenv(worker_policy.WORKER_TREE_BUDGET_ENV, "1073741824")
+    monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
     assert run_case(True, worker_prefix=("pcc1",)) == [(1, 1)]
     assert run_case(False, worker_prefix=("pcc1",)) == [(1, 1)]
+    # With transport the pool owns both sizes and must still propagate failure.
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", str(tmp_path / "modeled-tree.json"))
+    assert run_case(True, worker_prefix=("pcc1",)) == [(2, 2)]
+    assert run_case(False, worker_prefix=("pcc1",)) == [(2, 2)]
     # Host CPython workers are not split in auto mode, and a numeric override
     # stays authoritative for every executor.
     assert run_case(True) == [(2, 2)]
