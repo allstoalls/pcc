@@ -1,6 +1,6 @@
 import pytest
 
-from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, SemanticError
+from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, CodegenError, SemanticError
 from pcc.frontends.c.parse.c_parser import CParser
 
 
@@ -8,6 +8,23 @@ def _generate(source: str) -> str:
     generator = CCodeGenerator()
     generator.generate_code(CParser().parse(source))
     return str(generator.module)
+
+
+@pytest.mark.parametrize("operand", ["(void *)number", "(void *)(long)p", "make()"])
+def test_pointer_slot_requires_addressable_pointer_storage(operand):
+    source = f"""
+        void *make(void);
+        void **select_slot(void *p, long number) {{
+            return __builtin_pcc_pointer_slot({operand});
+        }}
+    """
+    with pytest.raises(CodegenError, match="pointer slot|address-only lvalue"):
+        _generate(source)
+
+
+def test_pointer_slot_does_not_change_c_address_of():
+    with pytest.raises(CodegenError, match="address-only lvalue"):
+        _generate("void **f(char *p) { return &((void *)p); }")
 
 
 def test_static_assert_rejects_nonconstant_condition_instead_of_disappearing():

@@ -5727,6 +5727,8 @@ class CCodeGenerator(
                 return ir.Constant(voidptr_t, None), None
             if callee == "__builtin_expect":
                 return self._codegen_builtin_expect(node)
+            if callee == "__builtin_pcc_pointer_slot":
+                return self._codegen_pointer_slot(node)
             if callee == "__builtin_trap":
                 return self._codegen_builtin_trap(node)
             if callee == "__builtin_assume":
@@ -6384,6 +6386,27 @@ class CCodeGenerator(
             name="varargagg.i64cpy",
         )
         return self._safe_load(packed_tmp)
+
+    def _codegen_pointer_slot(self, node):
+        """Address the stored pointer behind a pointer-to-pointer conversion.
+
+        The C API traversal macro needs the owning slot for collector
+        updates. Only this intrinsic looks through casts. Ordinary unary &
+        keeps C's lvalue constraints and an rvalue never gets a temporary.
+        """
+        if not node.args or len(node.args.exprs) != 1:
+            raise CodegenError("pointer slot requires one operand")
+        operand = node.args.exprs[0]
+        while isinstance(operand, c_ast.Cast) and not isinstance(operand.expr, c_ast.InitList):
+            target = self._resolve_ast_type(operand.to_type.type)
+            if not isinstance(target, ir.PointerType):
+                raise CodegenError("pointer slot requires pointer conversions")
+            operand = operand.expr
+        address = self._codegen_lvalue_address(operand)
+        if not isinstance(address.type.pointee, ir.PointerType):
+            raise CodegenError("pointer slot requires a stored pointer")
+        self._set_expr_ir_type(node, address.type)
+        return address, None
 
     def _codegen_builtin_expect(self, node):
         if not node.args or not node.args.exprs:

@@ -79,7 +79,7 @@ _C_EXTENSION_COMPAT_DEFINES = (
 # The owned parser reads GNU attributes and asm statements; c_gnu_attributes
 # and codegen_AsmStatement decide each one's meaning. Erasing them would
 # silently drop packed/aligned/mode, asm operand assignments and real asm.
-_OWNED_C_EXTENSION_COMPAT_DEFINES = tuple(
+_OWNED_C_EXTENSION_COMPAT_DEFINES = ("-D__PCC_HAS_POINTER_SLOT=1",) + tuple(
     define for define in _C_EXTENSION_COMPAT_DEFINES
     if not define.startswith(("-D__attribute__(", "-D__attribute(", "-Dasm(", "-D__asm__(", "-D__asm("))
 )

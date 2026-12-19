@@ -18,6 +18,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from tests.owned_runtime_c_fixture import link_c_harness_bounded
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -440,12 +442,16 @@ def test_object_slot_visitor_counts_roles_and_rewrites(tmp_path, pcc_runtime_arc
     ]
 
 
-def test_object_slot_visitor_routes_capi_extension_object_slots(tmp_path, pcc_runtime_archive):
+@pytest.mark.parametrize("cast_slot", (False, True))
+def test_object_slot_visitor_routes_capi_extension_object_slots(
+    tmp_path, pcc_runtime_archive, cast_slot,
+):
     work_runtime = RUNTIME_DIR
     src = tmp_path / "object_slot_visitor_cext_probe.c"
     exe = tmp_path / "object_slot_visitor_cext_probe.out"
+    defines = "#define CAST_SLOT 1\n" if cast_slot else ""
     src.write_text(
-        textwrap.dedent("""
+        defines + textwrap.dedent("""
         #include "Python.h"
         #include <stdio.h>
         #include <stddef.h>
@@ -461,9 +467,19 @@ def test_object_slot_visitor_routes_capi_extension_object_slots(tmp_path, pcc_ru
             PyObject *child;
         } ProbeCextObject;
 
+        static int evaluations;
+        static PyObject **child_slot(ProbeCextObject *obj) {
+            evaluations++;
+            return &obj->child;
+        }
+
         static int probe_traverse(PyObject *self, visitproc visit, void *arg) {
             ProbeCextObject *obj = (ProbeCextObject *)self;
+        #ifdef CAST_SLOT
+            Py_VISIT((PyObject *)(void *)*child_slot(obj));
+        #else
             Py_VISIT(obj->child);
+        #endif
             return 0;
         }
 
@@ -500,9 +516,13 @@ def test_object_slot_visitor_routes_capi_extension_object_slots(tmp_path, pcc_ru
             pcc_gc_store_ptr((PyObject *)obj, &obj->child, child);
             g_count = 0;
             g_rewrite_target = child;
+            evaluations = 0;
             int64_t handled = pcc_gc_visit_object_slots(
                 (PyObject *)obj, count_and_rewrite, NULL
             );
+        #ifdef CAST_SLOT
+            if (evaluations != 1) return 4;
+        #endif
 
             printf("%d\\n", handled == 1 && g_count == 1 && g_role == 1);
             printf("%d\\n", obj->child == g_sentinel);
