@@ -148,6 +148,23 @@ def test_virtual_environment_owns_private_compatibility_overlay(tmp_path):
     assert report["package_abi_mode"] == "pcc-native"
 
 
+@pytest.mark.parametrize("machine", ["AMD64", "x64", "x86_64"])
+def test_windows_environment_uses_native_machine_without_uname(tmp_path, monkeypatch, machine):
+    import platform
+
+    env = dict(_base_env(tmp_path), VIRTUAL_ENV=str(tmp_path / ".venv"))
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.delattr(os, "uname", raising=False)
+    report = resolve_package_environment(env, platform_name="win32")
+    expected = resolve_package_environment(env, target_triple="x86_64-pc-windows-msvc",
+                                           platform_name="win32")
+    assert report == expected
+    env["PCC_TARGET_ARCH"] = "arm64"
+    assert resolve_package_environment(env, platform_name="win32")["target_triple"] == "arm64-pc-windows-msvc"
+    env["PCC_TARGET_TRIPLE"] = "aarch64-unknown-linux-gnu"
+    assert resolve_package_environment(env, platform_name="win32")["target_triple"] == env["PCC_TARGET_TRIPLE"]
+
+
 def test_user_environment_is_durable_data_not_cache_or_tmp(tmp_path):
     env = _base_env(tmp_path)
     env["PCC_DATA_HOME"] = str(tmp_path / "pcc-data")

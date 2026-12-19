@@ -59,10 +59,19 @@ def _default_target_triple(
     if not machine_value:
         machine_value = str(target_arch or "")
     if not machine_value:
-        try:
-            machine_value = str(os.uname().machine)
-        except Exception:
-            machine_value = "unknown"
+        if platform_value.startswith("win"):
+            # CPython on Windows has no os.uname. Use the same ABI spelling
+            # as the native platform provider and the Python frontend.
+            import platform
+
+            machine_value = platform.machine().lower() or "unknown"
+            if machine_value in ("amd64", "x64"):
+                machine_value = "x86_64"
+        else:
+            try:
+                machine_value = str(os.uname().machine)
+            except Exception:
+                machine_value = "unknown"
     if platform_value.startswith("darwin"):
         return machine_value + "-apple-darwin"
     if platform_value.startswith("linux"):
