@@ -9,11 +9,13 @@ from pcc.frontends.python.pipeline import compile_python
 
 
 def test_deferred_cpython_fallback_becomes_native_error_stub(tmp_path, monkeypatch):
+    # Zero-argument vars() still needs a frame provider. Ordinary locals()
+    # snapshots are now native and exercised by test_native_locals_snapshot.
     src = tmp_path / "deferred_fallback.py"
     src.write_text(
         textwrap.dedent("""
             def deferred(value):
-                return locals()
+                return vars()
 
             print("imported")
             try:
@@ -53,7 +55,7 @@ def test_deferred_method_and_generator_fallbacks_become_native_stubs(
         textwrap.dedent("""
             class Deferred:
                 def method(self, value):
-                    return locals()
+                    return vars()
 
             def generator(value):
                 yield locals()
@@ -109,16 +111,16 @@ def test_cpython_value_at_a_slot_call_defers_its_function(
     src.write_text(
         textwrap.dedent("""
             def deferred(value):
-                names = locals()
+                names = vars()
                 return iter(names)
 
             class Deferred:
                 def method(self, value):
-                    names = locals()
+                    names = vars()
                     return iter(names)
 
             def converted(value):
-                names = locals()
+                names = vars()
                 return "names: " + str(names)
 
             print("imported")

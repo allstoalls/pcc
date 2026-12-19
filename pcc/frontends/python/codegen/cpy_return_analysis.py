@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Attr, BinOp, Call, Expr, Name, Subscript
 from pcc.frontends.python.codegen.cpy_import_state import live_import_name_slot
+from pcc.frontends.python.codegen.local_bound_lowering import snapshot_local_bindings
 
 _CPY_BUILTIN_FALLBACK = frozenset(
     {
@@ -63,6 +64,10 @@ class CpyReturnAnalysisMixin:
             return self._expr_looks_cpython(expr.obj)
         if isinstance(expr, Call):
             if isinstance(expr.func, Name):
+                if expr.func.ident == "locals" and not expr.args and not expr.kwargs:
+                    if self._iterator_builtin_is_shadowed("locals"):
+                        return self._expr_looks_cpython(expr.func)
+                    return snapshot_local_bindings(self) is None
                 if (expr.func.ident == "dir" and expr.args
                         and not self._iterator_builtin_is_shadowed("dir")):
                     # Native reflection owns the list and each yielded name.

@@ -34,12 +34,49 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen.definite_assignment import definitely_bound_loads, load_key
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.codegen.hoist_boxing import CELL_UNBOUND, function_local_bindings
 
 _I1 = ir.IntType(1)
 
 
 def local_bound_flag(host, name):
     return getattr(host, "_owned_local_flag_slots", {}).get(".bound." + name)
+
+
+def snapshot_local_bindings(host):
+    """Source bindings represented by ordinary local slots, in declaration order.
+
+    Never expose compiler storage (including closure cells) to user code.
+    A frame we cannot describe completely retains the deferred diagnostic.
+    """
+    fd = host.current_func_def
+    if (fd is None or host._freestanding_module or host._runtime_port_module
+            or host._module_has_c_abi_export or host._generator_ctx_stack
+            or getattr(host, "_class_namespace_context", None) is not None
+            or host._hoisted_capture_params.get(fd.name)):
+        return None
+    owner = fd.name
+    if host.current_class is not None:
+        owner = host.current_class.name + "." + fd.name
+    cells = set(host._closure_boxed_params.get(owner, host._closure_boxed_params.get(fd.name, ())))
+    for statement in fd.body:
+        # hoist_boxing initializes local cells with a single internal NULL.
+        if (isinstance(statement, Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], Name)
+                and isinstance(statement.value, ListExpr) and len(statement.value.elems) == 1):
+            element = statement.value.elems[0]
+            if (isinstance(element, Call) and isinstance(element.func, Name)
+                    and element.func.ident == CELL_UNBOUND):
+                cells.add(statement.targets[0].ident)
+    names = function_local_bindings(fd)
+    bindings = []
+    for name in names:
+        entry = host.env.get(name)
+        if (entry is None or local_bound_flag(host, name) is None
+                or host._cpy_env_flags.get(name, False) or isinstance(entry[2], RawPointerType)):
+            return None
+        bindings.append((name, name in cells))
+    return bindings
 
 
 def mark_local_bound(host, name, bound=True) -> None:

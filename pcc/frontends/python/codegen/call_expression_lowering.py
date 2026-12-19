@@ -63,6 +63,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
     builtin_call_is_rebound,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, snapshot_local_bindings
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
     boxed_int_formal_conversion_has_owner,
@@ -566,6 +567,68 @@ class CallExpressionLoweringMixin:
             phi.add_incoming(value, block)
         self._note_owned_dynamic_call_value(phi)
         return phi
+
+    def _emit_locals_snapshot(self, expr, bindings):
+        """Build a fresh dictionary of the currently bound locals (PEP 667)."""
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink if sink is not None else self._new_slot_call_root("locals.result")
+        roots = (output,) if sink is None else ()
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(roots, target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            result = self.builder.call(
+                self.runtime["py_dict_new_presized"], [ir.Constant(_I64, len(bindings))],
+                name=self._fresh("locals.dict"),
+            )
+            self._publish_slot_call_owned(output, result, label="locals result")
+            for name, boxed in bindings:
+                include = self.current_function.append_basic_block(self._fresh("locals.include"))
+                resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
+                self.builder.cbranch(self.builder.load(local_bound_flag(self, name)), include, resume)
+                self.builder.position_at_end(include)
+                # The same read as a source Name preserves managed identity
+                # and roots a fresh box for a scalar until the dict owns it.
+                local = Name(span=expr.span, ty=self.env[name][2], ident=name)
+                value = self._emit_slot_call_operand(local, "locals.value")
+                if boxed:
+                    payload = self._new_slot_call_root("locals.cell")
+                    self._try_err_block = self._slot_call_cleanup_block(roots + (value, payload), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    self._slot_call_runtime_call(
+                        "py_list_getitem", (value,), result_slot=payload,
+                        suffix_args=(ir.Constant(_I64, 0),), span=expr.span,
+                    )
+                    self._try_err_block = self._slot_call_cleanup_block(roots, target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    # An unbound cell holds NULL. Python None is a live object.
+                    present = self.builder.icmp_unsigned(
+                        "!=", self.builder.load(payload), ir.Constant(_CSTR, None),
+                    )
+                    publish = self.current_function.append_basic_block(self._fresh("locals.cell.set"))
+                    done = self.current_function.append_basic_block(self._fresh("locals.cell.done"))
+                    self.builder.cbranch(present, publish, done)
+                    self.builder.position_at_end(publish)
+                key = self._emit_str_literal(name)
+                self.builder.call(self.runtime["py_dict_set"], [
+                    self.builder.load(output), key, self.builder.load(payload if boxed else value),
+                ])
+                if boxed:
+                    self.builder.branch(done)
+                    self.builder.position_at_end(done)
+                    self._release_slot_call_roots((value, payload))
+                else:
+                    self._release_slot_call_roots((value,))
+                self.builder.branch(resume)
+                self.builder.position_at_end(resume)
+            if sink is None:
+                return self._take_slot_call_root(output, source_expr=expr)
+            return self.builder.load(output, name=self._fresh("locals.current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
 
     def _emit_globals_builtin(self) -> ir.Value:
         module_name = self.ast_module.name or "__main__"
@@ -1596,6 +1659,14 @@ class CallExpressionLoweringMixin:
             if len(expr.args) == 1:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum", 2)
+        if name == "locals" and not expr.args and not expr.kwargs:
+            if self._iterator_builtin_is_shadowed(name):
+                return self._emit_runtime_bound_user_call(
+                    expr, name, None, self._storage_ir_type(expr.ty),
+                )
+            bindings = snapshot_local_bindings(self)
+            if bindings is not None:
+                return self._emit_locals_snapshot(expr, bindings)
         if (name == "globals" and not expr.args and not expr.kwargs
                 and not self._iterator_builtin_is_shadowed(name)
                 and name not in self._native_builtin_value_aliases):

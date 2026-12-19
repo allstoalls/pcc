@@ -388,6 +388,10 @@ def _hoist_source_binding_is_dynamic(stmts, fd):
     """
     seen_definition = False
     for stmt in stmts:
+        # A frame snapshot exposes even a nested function used only as a
+        # direct call. Keep its source binding and its ordinary bound bit.
+        if _hoist_reads_name_at_statement(stmt, "locals"):
+            return True
         if isinstance(stmt, _FuncDef) and stmt.name == fd.name:
             if seen_definition:
                 return True
