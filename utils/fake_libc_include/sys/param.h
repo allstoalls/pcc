@@ -1,0 +1,20 @@
+#ifndef __PCC_SYS_PARAM_H
+#define __PCC_SYS_PARAM_H
+
+#include <sys/types.h>
+#include <limits.h>
+
+#if defined(__APPLE__)
+#define MAXPATHLEN 1024
+#elif defined(__linux__)
+#define MAXPATHLEN 4096
+#endif
+
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
+
+#endif

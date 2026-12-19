@@ -22,6 +22,13 @@
 #ifndef ECHILD
 #define ECHILD 10
 #endif
+#ifndef ENOSYS
+#if defined(__APPLE__)
+#define ENOSYS 78
+#elif defined(__linux__)
+#define ENOSYS 38
+#endif
+#endif
 #ifndef ENOTSOCK
 #if defined(__linux__)
 #define ENOTSOCK 88
