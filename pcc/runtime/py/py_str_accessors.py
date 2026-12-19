@@ -626,6 +626,7 @@ def _encode_codec_equal(obj, expected: c_ptr, size: int) -> int:
     index: int = 0
     output: int = 0
     separator: int = 0
+    dotted_alias: int = 0
     while index < length:
         char: int = load_i8(data, index) & 255
         if char >= 65 and char <= 90:
@@ -636,6 +637,9 @@ def _encode_codec_equal(obj, expected: c_ptr, size: int) -> int:
                     return 0
                 output = output + 1
             separator = 0
+            if char == 46 and output < size and load_i8(expected, output) == 95:
+                char = 95
+                dotted_alias = 1
             if output >= size or (load_i8(expected, output) & 255) != char:
                 return 0
             output = output + 1
@@ -643,6 +647,8 @@ def _encode_codec_equal(obj, expected: c_ptr, size: int) -> int:
             separator = 1
         index = index + 1
     if output == size:
+        if dotted_alias != 0:
+            return _codec_name_listed(_codec_dotted_aliases(), expected, size)
         return 1
     return 0
 
@@ -655,6 +661,10 @@ def _codec_text_names():
 
 def _codec_binary_names():
     return cstr(" base64 base64_codec base_64 bz2 bz2_codec hex hex_codec quopri quopri_codec quoted_printable quotedprintable rot13 rot_13 uu uu_codec zip zlib zlib_codec ")
+
+
+def _codec_dotted_aliases():
+    return cstr(" ansi_x3_4_1968 asmo_708 base_64 big5_hkscs big5_tw cp_gr cp_is cyrillic_asian ebcdic_cp_be ebcdic_cp_ca ebcdic_cp_ch ebcdic_cp_he ebcdic_cp_nl ebcdic_cp_us ebcdic_cp_wt ebcdic_us_37_euro ecma_114 ecma_118 elot_928 euc_cn euc_jis2004 eucgb2312_cn gb18030_2000 gb2312_1980 gb2312_80 gb_2312_80 hz_gb hz_gb_2312 iso2022jp_1 iso2022jp_2 iso2022jp_2004 iso2022jp_3 iso2022jp_ext iso646_us iso8859_1 iso_2022_jp iso_2022_jp_1 iso_2022_jp_2 iso_2022_jp_2004 iso_2022_jp_3 iso_2022_jp_ext iso_2022_kr iso_8859_1 iso_8859_10 iso_8859_10_1992 iso_8859_11 iso_8859_11_2001 iso_8859_13 iso_8859_14 iso_8859_14_1998 iso_8859_15 iso_8859_16 iso_8859_16_2001 iso_8859_1_1987 iso_8859_2 iso_8859_2_1987 iso_8859_3 iso_8859_3_1988 iso_8859_4 iso_8859_4_1988 iso_8859_5 iso_8859_5_1988 iso_8859_6 iso_8859_6_1987 iso_8859_7 iso_8859_7_1987 iso_8859_8 iso_8859_8_1988 iso_8859_8_e iso_8859_8_i iso_8859_9 iso_8859_9_1989 iso_celtic iso_ir_100 iso_ir_101 iso_ir_109 iso_ir_110 iso_ir_126 iso_ir_127 iso_ir_138 iso_ir_144 iso_ir_148 iso_ir_149 iso_ir_157 iso_ir_166 iso_ir_199 iso_ir_226 iso_ir_58 iso_ir_6 ks_c_5601 ks_c_5601_1987 ks_c_5601_1989 ks_x_1001 ksc_5601 kz_1048 latin_10 latin_2 latin_3 latin_4 latin_5 latin_6 latin_7 latin_8 latin_9 mac_centeuro ms_kanji pc_multilingual_850_euro quoted_printable s_jis s_jis_2004 s_jisx0213 sjis_2004 strk1048_2002 tis_620_0 tis_620_2529_0 tis_620_2529_1 u_jis unicode_1_1_utf_7 us_ascii utf8_sig utf8_ucs2 utf8_ucs4 utf_16be utf_16le utf_32be utf_32le windows_1250 windows_1251 windows_1252 windows_1253 windows_1254 windows_1255 windows_1256 windows_1257 windows_1258 windows_31j windows_874 windows_936 x_mac_japanese x_mac_korean x_mac_simp_chinese x_mac_trad_chinese ")
 # END GENERATED CODEC NAMES
 
 
@@ -721,7 +731,7 @@ def _codec_kind(name, length: int) -> int:
             store_i8(name, index, 95)
             dotted = 1
         index = index + 1
-    if dotted == 0:
+    if dotted == 0 or _codec_name_listed(_codec_dotted_aliases(), name, length) == 0:
         return 0
     if _codec_name_listed(_codec_binary_names(), name, length) != 0:
         return 2

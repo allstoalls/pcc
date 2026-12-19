@@ -58,6 +58,10 @@ def codec_names() -> tuple[list[str], list[str]]:
 
 def render() -> str:
     text, binary = codec_names()
+    # encodings.search_function retries dots as underscores only for
+    # aliases. A module name alone does not admit a dotted spelling.
+    dotted = sorted(name for name in text + binary
+                    if "_" in name and "." not in name and name in encodings.aliases.aliases)
     version = ".".join(str(part) for part in sys.version_info[:3])
     return (
         BEGIN
@@ -67,6 +71,9 @@ def render() -> str:
         + "\n\n"
         + "def _codec_binary_names():\n"
         + '    return cstr(" ' + " ".join(binary) + ' ")\n'
+        + "\n\n"
+        + "def _codec_dotted_aliases():\n"
+        + '    return cstr(" ' + " ".join(dotted) + ' ")\n'
         + END
     )
 

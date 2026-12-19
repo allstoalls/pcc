@@ -70,8 +70,12 @@ print(codecs.getdecoder("UTF16")(b"A\x00"))
 print(codecs.getencoder("utf_16")("\U0001f30d"))
 print(codecs.getdecoder("UTF 16LE")(bytearray(b"A\x00")))
 print(codecs.getencoder("utf----16") is codecs.getencoder("utf16"))
+for dotted, standard in (("utf.16le", "utf-16-le"), ("iso.8859.1", "latin1"),
+                         ("us.ascii", "ascii"), ("utf8.ucs2", "utf-8")):
+    print(codecs.getencoder(dotted) is codecs.lookup(standard).encode)
+    print("A".encode(dotted), "A".encode(dotted).decode(dotted))
 for lookup in (codecs.getencoder, codecs.getdecoder):
-    for name in ("missing-codec", "ut f8", "utf.16"):
+    for name in ("missing-codec", "ut f8", "utf.16", "utf.8", "latin.1", "utf.16.le"):
         try:
             lookup(name)
         except LookupError:

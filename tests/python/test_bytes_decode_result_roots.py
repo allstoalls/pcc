@@ -140,6 +140,8 @@ class _DecoderModel(BufferModel):
             'py_text_codec_id', 'py_text_decode_codec_id', 'py_text_error_id',
             'py_text_decode_error_id',
             '_codec_lookup_error', '_codec_kind', '_codec_normalize',
+            '_codec_dotted_aliases', '_codec_name_listed', '_codec_binary_names',
+            '_codec_text_names',
         }, self.ns)
 
     def load(self, pointer, offset):

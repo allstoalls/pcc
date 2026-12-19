@@ -276,9 +276,13 @@ _CODEC_NAMES = {
     "ascii": "ascii", "us-ascii": "ascii", "646": "ascii",
     "utf-8": "utf-8", "utf8": "utf-8", "u8": "utf-8", "utf": "utf-8",
     "cp65001": "utf-8", "utf-8-sig": "utf-8-sig", "utf8-sig": "utf-8-sig",
+    "utf8-ucs2": "utf-8", "utf8-ucs4": "utf-8", "csutf8": "utf-8",
+    "iso646-us": "ascii", "iso-ir-6": "ascii", "ansi-x3-4-1968": "ascii",
+    "ansi-x3.4-1968": "ascii", "ansi-x3.4-1986": "ascii", "iso-646.irv-1991": "ascii",
     "latin-1": "iso8859-1", "latin1": "iso8859-1", "latin": "iso8859-1",
     "l1": "iso8859-1", "iso-8859-1": "iso8859-1", "iso8859-1": "iso8859-1",
     "8859": "iso8859-1", "cp819": "iso8859-1",
+    "iso-8859-1-1987": "iso8859-1", "iso-ir-100": "iso8859-1",
     "utf-16": "utf-16", "utf16": "utf-16", "u16": "utf-16", "csutf16": "utf-16",
     "utf-16-le": "utf-16-le", "utf-16le": "utf-16-le",
     "utf-16-be": "utf-16-be", "utf-16be": "utf-16-be",
@@ -326,11 +330,17 @@ def lookup(encoding: str) -> CodecInfo:
     CPython has and pcc does not.
     """
     key = _encoding_key(encoding)
+    dotted = "." in key and key not in _CODEC_NAMES
+    if dotted:
+        # Only aliases accept the dot-to-underscore retry. Check with the
+        # runtime's generated alias table before using a cached codec.
+        "".encode(encoding)
+        key = key.replace(".", "-")
     name = _CODEC_NAMES.get(key, key)
     cached = _codec_cache.get(name)
     if cached is not None:
         return cached
-    if name not in ("utf-16", "unicode-escape", "raw-unicode-escape"):
+    if not dotted and name not in ("utf-16", "unicode-escape", "raw-unicode-escape"):
         "".encode(encoding)
     return _codec_cache.setdefault(name, CodecInfo(name))
 

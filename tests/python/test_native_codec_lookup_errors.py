@@ -59,6 +59,8 @@ def main():
     print(decode(b"x", "no-such-codec"), decode(b"x", "base64"), decode(b"x", "Hex"))
     print(construct(b"x", "rot13"), construct(b"x", "UTF 8"), construct(b"x", " Latin-1 "))
     print(encode("x", "no such"), encode("x", "zlib"), encode("x", "US-ASCII"))
+    print(encode("x", "utf.16"), decode(b"x", "utf.8"), decode(b"x", "base.64"))
+    print(encode("x", "utf.16le"), decode(b"x", "iso.8859.1"))
     print(missing("x", "cp1252") in ("missing cp1252", b"x"), missing("x", "utf_16") in ("missing utf_16", b"\xff\xfex\x00"))
 
 
