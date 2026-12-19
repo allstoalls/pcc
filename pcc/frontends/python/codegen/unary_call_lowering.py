@@ -86,11 +86,11 @@ NATIVE_DICT_NAMESPACE_MEMBERS = frozenset((
     "values", "items", "pop", "popitem", "setdefault", "update", "clear",
     "copy",
 ))
-# The unbound method descriptors the runtime gives the native list, set and
-# bytes types (_builtin_type_unbound_method in py_obj_ops_dispatch): the
-# methods their instances bind through _bound_method_operation.
+# Unbound descriptors use the builtin namespace. In particular, explicit
+# list.__contains__ calls the storage operation in py_class, even if the
+# receiver's subclass overrides the membership operator.
 NATIVE_LIST_UNBOUND_MEMBERS = frozenset((
-    "extend", "insert", "remove", "index", "count", "reverse", "copy", "clear",
+    "__contains__", "extend", "insert", "remove", "index", "count", "reverse", "copy", "clear",
 ))
 NATIVE_SET_UNBOUND_MEMBERS = frozenset((
     "add", "remove", "discard", "clear", "copy", "issubset", "issuperset",

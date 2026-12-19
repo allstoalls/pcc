@@ -40,6 +40,14 @@ class Ordered(set):
         return "Ordered" + str(sorted(self))
 
 
+def filtered(values, ignored):
+    # Cython.Build.Dependencies builds this list subclass in a function.
+    class Exports(list):
+        def __contains__(self, value):
+            return value == ignored or list.__contains__(self, value)
+    return Exports(values)
+
+
 def show(label, thunk):
     try:
         print(label, thunk())
@@ -47,6 +55,10 @@ def show(label, thunk):
         print(label, type(error).__name__, error)
 
 
+exports = filtered(["real"], "implicit")
+for name in ("implicit", "real", "missing"):
+    print(name, name in exports, list.__contains__(exports, name))
+print(list.__contains__([None], None))
 s = S({3, 1, 2})
 print(len(s), 2 in s, 5 in s, sorted(s), isinstance(s, set), issubclass(S, set), type(s).__name__)
 s.add(4)
@@ -119,7 +131,7 @@ def _strict_ir(source):
 def test_container_subclasses_lower_natively_and_mark_their_classes():
     text = _strict_ir(PROGRAM)
     assert "strict.nolib.stub" not in text
-    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 4
+    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 5
 
 
 def test_list_and_set_subclass_program_matches_cpython(tmp_path):
