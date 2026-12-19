@@ -17,7 +17,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import warnings
 from dataclasses import dataclass
 
 
@@ -1086,23 +1085,14 @@ def _has_main(source, path=None, include_dirs=None, cpp_args=None, target_triple
     if path is None:
         return True
 
-    try:
-        from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    # Use the same target, include context and compatibility definitions as
+    # compilation. A failed preprocessor must never admit an inactive main.
+    from pcc.frontends.c.evaluator.c_evaluator import _preprocess_translation_unit_source
 
-        processed = CEvaluator._system_cpp(
-            source,
-            base_dir=os.path.dirname(path),
-            include_dirs=include_dirs,
-            cpp_args=cpp_args,
-        )
-    except Exception as exc:
-        warnings.warn(
-            f"pcc: preprocessing failed for main() detection in "
-            f"{path!r}: {exc}; falling back to regex match",
-            stacklevel=2,
-        )
-        return True
-
+    processed = _preprocess_translation_unit_source(
+        source, base_dir=os.path.dirname(path), use_system_cpp=False,
+        include_dirs=include_dirs, cpp_args=cpp_args, target_triple=target_triple,
+    )
     return bool(main_pattern.search(processed))
 
 

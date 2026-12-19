@@ -213,6 +213,19 @@ def test_collect_translation_units_accepts_file_with_dependency_make_goal(tmp_pa
     )
 
 
+def test_main_detection_uses_owned_cpp_even_when_host_compiler_is_available(
+    tmp_path, monkeypatch,
+):
+    from pcc.driver.project import _has_main
+
+    monkeypatch.setattr(CEvaluator, "_system_cpp", lambda *a, **kw: pytest.fail("host cpp"))
+    source = '#include "switch.h"\n#if ENABLE\nint main(void) { return 0; }\n#endif\n'
+    (tmp_path / "switch.h").write_text("#define ENABLE FLAG\n", encoding="utf-8")
+    path = str(tmp_path / "main.c")
+    assert not _has_main(source, path, cpp_args=["-DFLAG=0"])
+    assert _has_main(source, path, cpp_args=["-DFLAG=1"])
+
+
 def test_collect_translation_units_main_detection_uses_explicit_cpp_args(tmp_path):
     helper_path = tmp_path / "helper.c"
     helper_path.write_text(
