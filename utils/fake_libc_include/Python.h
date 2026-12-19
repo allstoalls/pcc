@@ -31,8 +31,11 @@ extern "C" {
 #define PY_SSIZE_T_CLEAN 1
 #endif
 
+#ifndef PyDoc_STR
+#define PyDoc_STR(str) str
+#endif
 #ifndef PyDoc_STRVAR
-#define PyDoc_STRVAR(name, str) static const char name[] = str
+#define PyDoc_STRVAR(name, str) static const char name[] = PyDoc_STR(str)
 #endif
 
 /* CPython's master include guard. numpy headers gate on it
@@ -726,6 +729,7 @@ PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
 #define Py_TPFLAGS_READY (1UL << 12)
 #define Py_TPFLAGS_READYING (1UL << 13)
 #define Py_TPFLAGS_HAVE_GC (1UL << 14)
+#define PyType_IS_GC(type) PyType_HasFeature((type), Py_TPFLAGS_HAVE_GC)
 #define Py_TPFLAGS_HAVE_VERSION_TAG (1UL << 18)
 #define Py_TPFLAGS_IS_ABSTRACT (1UL << 20)
 #define Py_TPFLAGS_LONG_SUBCLASS (1UL << 24)

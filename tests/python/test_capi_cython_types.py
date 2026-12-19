@@ -22,6 +22,7 @@ static int set(PyObject *self, PyObject *obj, PyObject *value) {
     return PyObject_GenericSetDict(obj, value, NULL);
 }
 static PyType_Slot slots[] = {
+    {Py_tp_doc, (void *)PyDoc_STR("descriptor")},
     {Py_tp_descr_get, (void *)get},
     {Py_tp_descr_set, (void *)set},
     {0, NULL}
@@ -45,8 +46,10 @@ static PyObject *check(PyObject *module, PyObject *args) {
     if (!type) return NULL;
     descrgetfunc read = (descrgetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_get);
     descrsetfunc write = (descrsetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_set);
+    const char *doc = (const char *)PyType_GetSlot((PyTypeObject *)type, Py_tp_doc);
+    int valid = doc && doc[0] == 'd' && !PyType_IS_GC((PyTypeObject *)type);
     Py_DECREF(type);
-    if (read != get || write != set)
+    if (!valid || read != get || write != set)
         return PyErr_Format(PyExc_RuntimeError, "descriptor slot mismatch");
     if (write(NULL, obj, value) < 0) return NULL;
     PyObject *target = read(NULL, obj, NULL);
