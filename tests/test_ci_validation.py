@@ -1682,6 +1682,16 @@ def test_resource_policy_is_explicit_and_domain_scoped():
     assert run.resource_exclusion_groups(actual, "go") == ("go-reference",)
 
 
+def test_cpp_reference_group_allows_serial_module_batches():
+    config = run.tomllib.loads((ROOT / "pyproject.toml").read_text())
+    resources = run.resource_exclusion_groups(config, "cpp")
+    assert resources == ("cpp-darwin-native",)
+    rows = [row(path, index, group=("cpp-darwin-native",) if index % 2 else ())
+            for path in ("a.py", "b.py") for index in range(126)]
+    assert run.campaign_batches(rows, "cpp", "ordinary", platform="linux-x86_64",
+                                resource_groups=resources) == [rows[:126], rows[126:]]
+
+
 @pytest.mark.parametrize("stop", [False, True])
 def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path, monkeypatch, stop):
     """Orchestration model only; real process-tree exclusion remains a CI gate."""

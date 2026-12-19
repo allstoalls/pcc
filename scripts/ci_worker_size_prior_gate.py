@@ -336,7 +336,7 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
               'tests/python/test_worker_observation_scope.py',
               'tests/python/test_lambda_rejection_diagnostics.py',
               'tests/python/test_lambda_scaffold_capture_owner.py')
-# Expected default-marker inventory: 87 modules, 3882 ordinary raw nodes.
+# Expected default-marker inventory: 87 modules, 3883 ordinary raw nodes.
 # All six Linux arm64 and six Darwin arm64 witnesses agree on 117 strict
 # tar registry checks. Retain the platform-specific UNRUN accounting.
 # Single-collector migration replaces 117 retired relocation tests with one
@@ -360,7 +360,7 @@ HOST_COUNTS = (
     150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
     4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55,
     92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
-    116, 43, 10, 1, 38, 43, 41, 46, 43, 31, 25, 43, 24, 7,
+    116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7,
     44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54,
     35, 23, 36, 36, 5, 41, 11, 23, 10, 65, 7, 92, 20, 2,
     13, 33, 30,

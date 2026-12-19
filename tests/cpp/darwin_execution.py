@@ -108,8 +108,13 @@ def run_reference_cpp(units, tmp_path):
     for name, text in (*units, ('observer_main.cpp', REFERENCE_MAIN)):
         (directory / name).write_text(text)
         paths.append(str(directory / name))
-    subprocess.run([REFERENCE, '-std=c++17', '-w', '-o', str(directory / 'reference'), *paths],
-                   check=True, capture_output=True, timeout=120)
+    command = [REFERENCE, '-std=c++17', '-w', '-o', str(directory / 'reference'), *paths]
+    if sys.platform == 'linux':
+        # Clang with libstdc++ needs the sized delete declarations and
+        # libatomic for std::atomic<T>::is_lock_free().
+        command.extend(['-fsized-deallocation', '-latomic'])
+    compiled = subprocess.run(command, capture_output=True, timeout=120)
+    assert compiled.returncode == 0, compiled.stderr.decode('utf-8', 'replace')
     run = subprocess.run([str(directory / 'reference')], capture_output=True, timeout=10)
     assert len(run.stdout) == 4, run
     return int.from_bytes(run.stdout, 'little', signed=True)

@@ -313,6 +313,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_values.py::test_programs_run_natively_with_owned_compile_assemble_and_link[user-assignment-operator]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_values.py::test_programs_run_natively_with_owned_compile_assemble_and_link[value-initialized-temporaries]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -754,6 +761,27 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ostream.py::test_native_output[full]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ostream.py::test_native_output[highway]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ostream.py::test_native_output[shifts]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_parameter_member_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-swaps]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1098,6 +1126,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_static_variable_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[slots-constants-and-counters]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_stdexcept.py::test_owned_execution[messages]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_stdexcept.py::test_owned_execution[order]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

@@ -193,6 +193,12 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
         # The owned parse module uses builtin list[...] annotations. The
         # native runtime dependency scanner conservatively includes types.
         "types": (ROOT / "pcc/stdlib/types.py").resolve(),
+        # types.ModuleType reads the live sys object. Include its owned
+        # dependencies even when the entry never calls sys directly.
+        "sys": (ROOT / "pcc/stdlib/sys.py").resolve(),
+        "_sitebuiltins": (ROOT / "pcc/stdlib/_sitebuiltins.py").resolve(),
+        "_pcc_audit": (ROOT / "pcc/stdlib/_pcc_audit.py").resolve(),
+        "pcc.driver.python_target": (ROOT / "pcc/driver/python_target.py").resolve(),
     }
     assert (("top", ""), source) in observations
     for module_name in ("urllib", "urllib.parse"):

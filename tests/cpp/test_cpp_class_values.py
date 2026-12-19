@@ -126,6 +126,9 @@ struct big{long a,b,c;};struct pair{long a;int b;};struct hf{float x,y;};struct 
 big mk(long a){big r{a,a+1,a+2};return r;}pair mp(long a){pair r{a,int(a)+1};return r;}hf mh(float a){hf r{a,a*2};return r;}one mo(char c){one r{c};return r;}
 long us(big b,pair p,hf h,one o){return b.a+b.b*2+b.c*3+p.a*5+p.b*7+long(h.x*11)+long(h.y*13)+o.c;}
 int cpp_test_entry(){return int(us(mk(1),mp(2),mh(1.5f),mo('A')));}'''),
+    ('user-assignment-operator', 42, r'''
+struct S{int n;S&operator=(const S&o){n=o.n;return *this;}};void f(S*a,S*b){*a=*b;}
+int cpp_test_entry(){S a{17};S b{42};f(&a,&b);return a.n;}'''),
     ('copies-of-copies', 126, r'''
 struct S{int n;};S&ref(S*p){return *p;}
 int cpp_test_entry(){S g{3};S c=ref(&g);S d(c);S e=d;S f=S(e);S h=f,i=h;h.n=1;i.n+=2;const S k=i;S l=k;return g.n+c.n*2+d.n*3+e.n*4+f.n*5+h.n*6+i.n*7+l.n*8;}'''),
@@ -172,8 +175,8 @@ GAPS = (
     ('class-value-in-a-definition-bound-template',
      'struct S{int n;};template<class T>int f(T x){S s{1};S t=s;return t.n;}',
      'cpp.unsupported.class-templates'),
-    ('user-assignment-operator',
-     'struct S{int n;S&operator=(const S&o){n=o.n;return *this;}};void f(S*a,S*b){*a=*b;}',
+    ('overloaded-user-assignment',
+     'struct S{int n;S&operator=(const S&);S&operator=(int);};void f(S*a,S*b){*a=*b;}',
      'cpp.unsupported.class-assignment'),
     ('array-of-a-temporary',
      'struct S{int data[2];};S mk();int f(){return mk().data[1];}',

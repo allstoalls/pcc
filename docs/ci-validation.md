@@ -54,6 +54,11 @@ in the campaign receipt and bound by the existing frozen source manifest.
 Invalid domains, modes, empty names, duplicate TOML keys, unreadable policy,
 or declared names absent from that domain's complete raw inventory fail closed.
 
+In the C++ source campaign, `cpp-darwin-native` serializes reference
+compiler calls that use separate test directories. The runner may place
+different modules in successive guarded batches. The owned Mach-O cases
+retain their separate `cpp-darwin-owned` group and platform assignments.
+
 `go-reference` opts in because its oracle calls use separate test-owned outputs
 and an explicit shared on-disk `PCC_GO_REFERENCE_CACHE`, not cross-module session
 fixtures. Every batch inherits the same cache and tool environment. The runner

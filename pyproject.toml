@@ -77,6 +77,11 @@ markers = [
 [tool.pcc-ci.group_policy.go]
 go-reference = "resource-exclusion-only"
 
+# C++ reference executables use per-test directories. Keep them serial
+# without forcing every module using the reference compiler into one batch.
+[tool.pcc-ci.group_policy.cpp]
+cpp-darwin-native = "resource-exclusion-only"
+
 # Only the serial guarded CI runner consumes this too. Modules whose tests
 # start compiler workers run in their own batches with fewer pytest workers
 # under the same 1-GiB tree guard: six idle pytest workers already hold most

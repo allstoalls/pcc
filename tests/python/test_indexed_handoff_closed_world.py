@@ -23,7 +23,7 @@ SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
 # Python _sre engine; re brings functools, operator and the sys provider.
 RE_CLOSURE_MODULES = {
     "re", "_sre", "functools", "operator", "sys", "_sitebuiltins",
-    "pcc.driver.python_target",
+    "pcc.driver.python_target", "_pcc_audit",
 }
 EXPECTED_CLOSURE_MODULES = {
     PROVIDER, "hashlib", "json", "os", "warnings", "types",
@@ -109,6 +109,7 @@ def test_handoff_owned_import_census_source_policy():
         "operator": {"__future__", "operator", "pcc.extern", "sys"},
         "sys": {"__future__", "pcc.driver.python_target", "pcc.extern", "sys"},
         "_sitebuiltins": {"sys"},
+        "_pcc_audit": set(),
         "pcc.driver.python_target": set(),
     }
     assert set(expected_imports) == EXPECTED_CLOSURE_MODULES
@@ -141,6 +142,12 @@ def test_handoff_owned_import_census_source_policy():
     # (e.g. json's list[str]); it is a real provider, not a literal import.
     assert any(isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
                and node.value.id == "list" for node in ast.walk(trees["json"]))
+    # Both sys wrappers dispatch to the same implicit audit provider.
+    assert {"audit", "addaudithook"} <= {
+        node.func.attr for node in ast.walk(trees["sys"])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name) and node.func.value.id == "_native_sys"
+    }
     # Read literal policy tables without importing PCC or invoking discovery.
     path = ROOT / "pcc/frontends/python/pipeline_import_policy.py"
     tree = ast.parse(path.read_bytes(), filename=str(path))
