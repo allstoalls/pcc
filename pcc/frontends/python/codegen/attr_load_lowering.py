@@ -20,6 +20,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.native_modules import _VIRTUAL_THREAD_CONSTANTS
+from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.py_ast import RawPointerType
@@ -122,10 +123,12 @@ class AttrLoadLoweringMixin:
                     and expr.obj.name == "path"):
                 return None
             module = "os.path"
-        if module == "builtins" and expr.name == "object":
-            return ("runtime", "py_builtin_type_for_tag", (ir.Constant(_I64, -1),))
-        if module == "builtins" and self._builtin_function_wrapper(expr.name) is not None:
-            return ("builtin_function", expr.name)
+        if module == "builtins":
+            tag = builtin_type_value_tag(expr.name)
+            if tag is not None:
+                return ("runtime", "py_builtin_type_for_tag", (ir.Constant(_I64, tag),))
+            if self._builtin_function_wrapper(expr.name) is not None:
+                return ("builtin_function", expr.name)
         if module in ("os", "os.path"):
             windows = self._target_sys_platform_text() == "win32"
             constants = {"sep": "\\" if windows else "/", "pathsep": ";" if windows else ":",

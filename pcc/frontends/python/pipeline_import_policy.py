@@ -105,6 +105,85 @@ def _field_discovery_classifier_is_original():
     return dataclasses_field_runtime_names is _FIELD_DISCOVERY_RUNTIME_NAMES
 
 
+def builtin_type_projections_only(source: str) -> bool:
+    """Prove that all builtins imports reduce to compiler-owned type values.
+
+    The live namespace publishes eval and exec, which require the full source
+    parser. A type value is already the runtime's canonical object. Preserve
+    the namespace for writes, escaping module bindings and reflection.
+    """
+    if type(source) is not str or "builtins" not in source:
+        return False
+    from pcc.frontends.python.py_ast import (
+        Assign, Attr, Call, Compare, Import, ImportFrom, Name, Return, Type,
+    )
+    from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    try:
+        module = parse_and_lift(source, "<builtin-import-scan>", "<scan>")
+    except Exception:
+        return False
+    types = NATIVE_IMPORT_FROMS["builtins"]
+    imports = 0
+    uses = 0
+    direct_import = False
+    dotted = False
+    pending = [(statement, False) for statement in module.body]
+    while pending:
+        node, value_position = pending.pop()
+        if node is None or isinstance(node, (str, int, float, bool, Type)):
+            continue
+        if isinstance(node, (tuple, list)):
+            for child in node:
+                pending.append((child, value_position))
+            continue
+        if isinstance(node, Import):
+            for name, alias in node.names:
+                if name == "builtins":
+                    if alias or direct_import or not any(node is s for s in module.body):
+                        return False
+                    direct_import = True
+                    imports += 1
+            continue
+        if isinstance(node, ImportFrom):
+            if node.module in ("sys", "importlib") or any(name == "*" for name, _ in node.names):
+                return False
+            if node.module == "builtins":
+                if node.level or not any(node is s for s in module.body):
+                    return False
+                for attr, alias in node.names:
+                    if attr not in types or alias == "builtins":
+                        return False
+                imports += 1
+            continue
+        if isinstance(node, Name) and node.ident in (
+            "builtins", "__builtins__", "globals", "locals", "vars", "dir", "eval",
+            "exec", "__import__", "importlib", "sys",
+        ):
+            return False
+        if isinstance(node, Attr):
+            if node.name in ("__globals__", "__dict__", "modules"):
+                return False
+            if isinstance(node.obj, Name) and node.obj.ident == "builtins":
+                if not value_position or node.name not in types:
+                    return False
+                uses += 1
+                dotted = True
+                continue
+        for field in _py_ast_field_names(node):
+            if field in ("span", "ty", "annotation", "return_ty"):
+                continue
+            read = ((isinstance(node, (Assign, Return)) and field == "value")
+                    or (isinstance(node, Call) and field in ("func", "args", "kwargs"))
+                    or isinstance(node, Compare))
+            pending.append((_py_ast_field_value(node, field, None), read))
+    # Unaccounted spellings (including hidden bindings or string lookups)
+    # are ambiguous. A bare module import still initializes its provider.
+    return (imports > 0 and direct_import == dotted
+            and source.count("builtins") == imports + uses)
+
+
 COMPILE_TIME_ONLY_IMPORT_MODULES = frozenset(
     {"__future__", "typing", "click", "abc"}
 )

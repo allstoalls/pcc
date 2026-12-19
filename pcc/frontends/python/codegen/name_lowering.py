@@ -110,6 +110,38 @@ def _is_nested_hoist_collision_name(name: str, direct_hoist: str) -> bool:
     return suffix.isdigit()
 
 
+def builtin_type_value_tag(name: str):
+    """Class tag used by native bare names, imports and module attributes."""
+    builtin_tags = {
+        "staticmethod": PY_TYPE_STATICMETHOD,
+        "classmethod": PY_TYPE_CLASSMETHOD,
+        "property": PY_TYPE_PROPERTY,
+        "bool": PY_TYPE_BOOL,
+        "int": PY_TYPE_INT,
+        "float": PY_TYPE_FLOAT,
+        "str": PY_TYPE_STR,
+        "list": PY_TYPE_LIST,
+        "dict": PY_TYPE_DICT,
+        "set": PY_TYPE_SET,
+        # frozenset shares the set tag; py_builtin_type_for_tag names
+        # its class -6.
+        "frozenset": -6,
+        "tuple": PY_TYPE_TUPLE,
+        "bytes": PY_TYPE_BYTES,
+        "bytearray": PY_TYPE_BYTEARRAY,
+        "memoryview": PY_TYPE_MEMORYVIEW,
+        "complex": PY_TYPE_COMPLEX,
+        # The class of classes, the same object type(cls) returns.
+        "type": PY_TYPE_CLASS,
+        # ``py_builtin_type_for_tag`` maps unknown tags to the runtime's
+        # canonical object class. There is deliberately no object-instance
+        # tag in the object header enum: ordinary instances carry their
+        # concrete user class.
+        "object": -1,
+    }
+    return builtin_tags.get(name)
+
+
 class NameLoweringMixin:
     def _emit_module_attr_get(
         self, module_name: str, attr_name: str, module_name_ptr, attr_name_ptr, name: str = "",
@@ -383,37 +415,11 @@ class NameLoweringMixin:
             )
             self._note_owned_object_value(range_cls)
             return range_cls
-        builtin_tags = {
-            "staticmethod": PY_TYPE_STATICMETHOD,
-            "classmethod": PY_TYPE_CLASSMETHOD,
-            "property": PY_TYPE_PROPERTY,
-            "bool": PY_TYPE_BOOL,
-            "int": PY_TYPE_INT,
-            "float": PY_TYPE_FLOAT,
-            "str": PY_TYPE_STR,
-            "list": PY_TYPE_LIST,
-            "dict": PY_TYPE_DICT,
-            "set": PY_TYPE_SET,
-            # frozenset shares the set tag; py_builtin_type_for_tag names
-            # its class -6.
-            "frozenset": -6,
-            "tuple": PY_TYPE_TUPLE,
-            "bytes": PY_TYPE_BYTES,
-            "bytearray": PY_TYPE_BYTEARRAY,
-            "memoryview": PY_TYPE_MEMORYVIEW,
-            "complex": PY_TYPE_COMPLEX,
-            # The class of classes, the same object type(cls) returns.
-            "type": PY_TYPE_CLASS,
-            # ``py_builtin_type_for_tag`` maps unknown tags to the runtime's
-            # canonical object class. There is deliberately no object-instance
-            # tag in the object header enum: ordinary instances carry their
-            # concrete user class.
-            "object": -1,
-        }
-        if canonical_name in builtin_tags:
+        tag = builtin_type_value_tag(canonical_name)
+        if tag is not None:
             return self._emit_owned_namespace_runtime_value(
                 "py_builtin_type_for_tag",
-                (ir.Constant(_I64, builtin_tags[canonical_name]),), expr,
+                (ir.Constant(_I64, tag),), expr,
             )
         if canonical_name == "abs":
             fn_obj = self.builder.call(

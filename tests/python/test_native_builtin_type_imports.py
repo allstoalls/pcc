@@ -16,6 +16,35 @@ import sys
 import pytest
 
 
+def test_builtin_type_attribute_identity(tmp_path, monkeypatch, python_program_compiler,
+                                         pcc_runtime_archive):
+    from pcc.frontends.python.pipeline_import_policy import NATIVE_IMPORT_FROMS
+    from scripts.verify_nolibpython import check_native_linkage
+
+    names = sorted(NATIVE_IMPORT_FROMS["builtins"])
+    lines = ["import builtins"]
+    for name in names:
+        lines.append(f"from builtins import {name} as imported_{name}")
+    lines.append("def check():")
+    for name in names:
+        lines.append(f"    cls = builtins.{name}")
+        lines.append(f"    print(cls is imported_{name}, cls is {name})")
+    lines.append("check()")
+    source = tmp_path / "types_probe.py"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True,
+                               check=True, timeout=15)
+    assert reference.stdout.splitlines() == [b"True True"] * len(names)
+    assert reference.stderr == b""
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    binary = tmp_path / ("types_probe.exe" if os.name == "nt" else "types_probe")
+    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                            runtime_archive=str(pcc_runtime_archive))
+    check_native_linkage(binary)
+    native = subprocess.run([str(binary)], capture_output=True, timeout=15)
+    assert (native.returncode, native.stdout, native.stderr) == (0, reference.stdout, reference.stderr)
+
+
 @pytest.mark.integration
 def test_builtin_type_imports_are_native_without_libpython(tmp_path):
     source = tmp_path / "main.py"

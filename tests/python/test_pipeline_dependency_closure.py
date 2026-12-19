@@ -208,6 +208,43 @@ def test_program_outside_the_pcc_tree_gets_the_ir_scaffold_provider(tmp_path):
     assert left_out == ["imports_compiler"]
 
 
+def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "consumer.py"
+
+    def selected(source):
+        entry.write_text(source, encoding="utf-8")
+        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "consumer", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False,
+        )
+        return set(pipeline._prepare_multi_source_compile_closure(
+            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
+        )[1])
+
+    imports = "import builtins\nfrom builtins import object as Root\n"
+    direct = "def root(x):\n    cls = builtins.object\n    return isinstance(x, builtins.object) and cls is Root\n"
+    assert selected(imports + direct) == {"consumer"}
+    assert selected("from builtins import int as Number\nprint(Number(3))\n") == {"consumer"}
+    for use in (
+        "value = builtins", "value = getattr(builtins, 'object')",
+        "builtins.object = int", "del builtins.object", "builtins.object, x = int, 1",
+        "value = builtins.eval", "value = globals()['builtins']", "value = vars()",
+        "print(f'{builtins.__name__}')", "from builtins import open", "import builtins as ns",
+        "import sys\nprint(sys.modules)", "import builtins\nprint(builtins)",
+    ):
+        assert {"builtins", "_pcc_eval"} <= selected(imports + direct + use + "\n"), use
+    observer = tmp_path / "observer.py"
+    observer.write_text("import consumer\nprint(consumer.builtins)\n", encoding="utf-8")
+    entry.write_text(imports + direct, encoding="utf-8")
+    closure = pipeline._prepare_multi_source_compile_closure(
+        [str(entry), str(observer)], ["consumer", "observer"],
+        recursive_stdlib=False, ir_scaffold_mode="on",
+    )
+    assert {"builtins", "_pcc_eval"} <= set(closure[1])
+
+
 def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, monkeypatch):
     from pathlib import Path
 
