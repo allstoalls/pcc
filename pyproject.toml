@@ -212,6 +212,8 @@ files = [
 # workers, reaching 1,212,174,336 bytes before any test completed. Keep that
 # owner, the adjacent member-state pair and the next seven utility-swap
 # original-source compiler pairs under the same existing width.
+# Run 50495016057 also launched all five ostream and stdexcept C++17
+# references together in batch 000, reaching 1,117,945,856 bytes.
 [tool.pcc-ci.cpp_integration_worker_batches]
 files = [
     "tests/cpp/test_cpp_algorithm_copy.py",
@@ -279,6 +281,7 @@ files = [
     "tests/cpp/test_cpp_namespace_templates_execution.py",
     "tests/cpp/test_cpp_nested_classes.py",
     "tests/cpp/test_cpp_object_addresses_execution.py",
+    "tests/cpp/test_cpp_ostream.py",
     "tests/cpp/test_cpp_pcc_meson_tools.py",
     "tests/cpp/test_cpp_pointer_additive_execution.py",
     "tests/cpp/test_cpp_pointer_difference_execution.py",
@@ -292,6 +295,7 @@ files = [
     "tests/cpp/test_cpp_static_void_pointer_casts_execution.py",
     "tests/cpp/test_cpp_stdarg_header.py",
     "tests/cpp/test_cpp_stddef_header.py",
+    "tests/cpp/test_cpp_stdexcept.py",
     "tests/cpp/test_cpp_string_literals.py",
     "tests/cpp/test_cpp_template_id_deduction.py",
     "tests/cpp/test_cpp_union_execution.py",

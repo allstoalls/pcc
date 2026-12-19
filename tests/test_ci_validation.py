@@ -2146,6 +2146,7 @@ def test_compile_worker_modules_run_in_their_own_smaller_batches(tmp_path, monke
 # Only recognized actual compiler-owner calls, not module names or generic
 # integration markers, justify the extra C++ integration-only resource width.
 _CPP_COMPILER_HELPERS = frozenset({
+    "tests.cpp.darwin_execution.run_reference_cpp",
     "tests.cpp.sizeof_execution.execute_row_pair",
     "tests.cpp.sizeof_execution.execute_public_row_pair",
     "tests.cpp.owned_execution.compile_reference_cpp",
@@ -2229,6 +2230,8 @@ def test_cpp_integration_compiler_owners_keep_default_ordinary_and_exact_batch_u
     assert "tests.cpp.owned_execution.compile_reference_cpp" in actual["tests/cpp/test_cpp_member_template_named_template_id.py"]
     assert "direct-cpp17-compiler" in actual["tests/cpp/test_cpp_member_pointer_deduction.py"]
     assert "owned-meson-compiler" in actual["tests/cpp/test_cpp_pcc_meson_tools.py"]
+    for module in ("ostream", "stdexcept"):
+        assert "tests.cpp.darwin_execution.run_reference_cpp" in actual[f"tests/cpp/test_cpp_{module}.py"]
     unrelated = ("tests/cpp/test_cpp_assert_header.py", "tests/cpp/test_cpp_stdlib_header.py")
     assert not set(unrelated) & set(extra)
     assert all(not _cpp_integration_compiler_evidence(ROOT / path) for path in unrelated)
