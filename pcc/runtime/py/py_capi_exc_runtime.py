@@ -721,20 +721,19 @@ def _warn_with_filters(slots, category, message, stack_level: int) -> int:
     # passed to the compiled warnings module. NULL selects RuntimeWarning.
     if ptr_is_null(category):
         category = global_load_ptr("PyExc_RuntimeWarning")
-    tag: int = pcc_capi_exception_tag(category)
     store_ptr(slots, _WARN_MODULE, py_compiled_module_import_by_name(cstr("warnings")))
     if ptr_is_null(load_ptr(slots, _WARN_MODULE)):
         if not ptr_is_null(py_current_exception()):
             return -1
         # A standalone C executable has no compiled Python modules or
         # filters. Emit the warning directly, preserving the C ABI result.
-        if tag == 1 and not ptr_eq(category, global_load_ptr("PyExc_Exception")):
+        if not _exception_token(category):
             store_ptr(slots, _WARN_TEXT, PyObject_GetAttrString(category, cstr("__name__")))
             if ptr_is_null(load_ptr(slots, _WARN_TEXT)):
                 return -1
             name = py_str_utf8(load_ptr(slots, _WARN_TEXT))
         else:
-            name = py_subs_exc_name(tag)
+            name = py_subs_exc_name(pcc_capi_exception_tag(category))
         if ptr_is_null(name):
             return -1
         write(2, name, strlen(name))
@@ -754,10 +753,7 @@ def _warn_with_filters(slots, category, message, stack_level: int) -> int:
     store_ptr(slots, _WARN_LEVEL, py_int_from_i64(stack_level if stack_level > 0 else 1))
     if ptr_is_null(load_ptr(slots, _WARN_LEVEL)):
         return -1
-    if tag != 1 or ptr_eq(category, global_load_ptr("PyExc_Exception")):
-        cls = py_exc_builtin_class(tag)
-    else:
-        cls = pcc_capi_exception_class(category)
+    cls = pcc_capi_exception_class(category)
     if ptr_is_null(cls):
         return -1
     py_tuple_set_item(load_ptr(slots, _WARN_ARGS), 1, cls)
