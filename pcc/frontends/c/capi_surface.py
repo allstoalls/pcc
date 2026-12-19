@@ -390,6 +390,8 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyErr_Restore", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyErr_GetRaisedException", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyErr_SetRaisedException", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyErr_GetHandledException", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyErr_GetExcInfo", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyException_GetTraceback", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyException_SetTraceback", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(

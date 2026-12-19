@@ -16,6 +16,7 @@ Owned surface (stable C ABI names):
          PyErr_BadInternalCall, PyErr_Occurred, PyErr_Clear,
          PyErr_GivenExceptionMatches, PyErr_ExceptionMatches, PyErr_Fetch,
          PyErr_Restore, PyErr_GetRaisedException, PyErr_SetRaisedException,
+         PyErr_GetHandledException, PyErr_GetExcInfo,
          PyErr_NewException, PyErr_WarnEx, PyErr_WarnFormat,
          PyErr_WriteUnraisable, PyErr_Print, PyErr_CheckSignals,
          PyErr_Format, PyErr_FormatV, PyErr_NormalizeException,
@@ -105,6 +106,8 @@ pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_exc_handled_current = extern("py_exc_handled_current", (), c_ptr)
+py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 PyException_GetTraceback = extern("PyException_GetTraceback", (c_ptr,), c_ptr)
@@ -560,6 +563,7 @@ def PyErr_ExceptionMatches(exc) -> int:
 
 define_global_i32("pcc_capi_raised_map", 1)
 define_global_i32("pcc_capi_exception_triple_map", 3)
+define_global_i32("pcc_capi_handled_snapshot_map", 4)
 _ERROR_TYPE = 0
 _ERROR_VALUE = 8
 _ERROR_TRACE = 16
@@ -593,6 +597,47 @@ def _fetch_output(destination, slot) -> None:
         py_cleanup_one_root_preserving_exception(slot)
     else:
         store_ptr(destination, 0, pcc_gc_take_slot(slot))
+
+
+@c_abi_typed_export("PyErr_GetHandledException", "ptr", ())
+def PyErr_GetHandledException() -> c_ptr:
+    # sys.exception() returns the None singleton outside a handler. The C
+    # getter instead returns NULL and leaves the pending indicator alone.
+    value = py_exc_handled_current()
+    if ptr_eq(value, global_load_ptr("py_None")):
+        py_decref(value)
+        return null()
+    return value
+
+
+@c_abi_typed_export("PyErr_GetExcInfo", "void", ("ptr", "ptr", "ptr"))
+def PyErr_GetExcInfo(ptype, pvalue, ptraceback) -> None:
+    # Unlike Fetch this snapshots the dynamically caught exception. Its
+    # traceback may need materializing, including while a separate exception
+    # is pending. Keep every owned value live until the caller receives it.
+    slots = stack_alloc(_ERROR_BYTES + 8)
+    memset(slots, 0, _ERROR_BYTES + 8)
+    pcc_gc_frame_enter(global_addr("pcc_capi_handled_snapshot_map"), slots)
+    pending = ptr_add(slots, _ERROR_BYTES)
+    py_tls_exc_swap_slot(pending)
+    value = ptr_add(slots, _ERROR_VALUE)
+    store_ptr(value, 0, PyErr_GetHandledException())
+    if ptr_is_null(load_ptr(value, 0)):
+        # CPython 3.15's empty triple is (Py_None, NULL, Py_None).
+        pcc_gc_store_root(slots, global_load_ptr("py_None"))
+        pcc_gc_store_root(ptr_add(slots, _ERROR_TRACE), global_load_ptr("py_None"))
+    else:
+        if not ptr_is_null(ptype):
+            store_ptr(slots, _ERROR_TYPE, py_type_builtin(pcc_gc_load_ptr(null(), value)))
+        if not ptr_is_null(ptraceback):
+            store_ptr(slots, _ERROR_TRACE, py_exc_traceback_object(pcc_gc_load_ptr(null(), value)))
+    if not ptr_is_null(load_ptr(pending, 0)):
+        py_tls_exc_swap_slot(pending)
+        py_cleanup_one_root_preserving_exception(pending)
+    _fetch_output(ptype, ptr_add(slots, _ERROR_TYPE))
+    _fetch_output(pvalue, value)
+    _fetch_output(ptraceback, ptr_add(slots, _ERROR_TRACE))
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_typed_export("PyErr_Fetch", "void", ("ptr", "ptr", "ptr"))
