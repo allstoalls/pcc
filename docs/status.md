@@ -121,7 +121,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    Require `pcc1` to build and link the extension, [import NumPy](https://github.com/allstoalls/pcc/issues/155)
    and pass NumPy's own tests without another compiler, linker or Python.
    Keep [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182).
-   `Py_UNICODE_IS*` agrees with CPython for every code point. The runtime's `str.isalpha()` and relatives still know ASCII only.
+   `Py_UNICODE_IS*` agrees with CPython for every code point. The runtime uses Unicode properties for
+   `str.isspace()` and [eight other `str` predicates](../tests/python/test_str_unicode_predicates.py).
+   The corresponding `bytes` and `bytearray` methods use ASCII rules.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit
