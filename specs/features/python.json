@@ -256,6 +256,31 @@
       "id": "datamodel.list-contains",
       "title": "Membership through the list descriptor",
       "url": "https://docs.python.org/3.15/reference/datamodel.html#object.__contains__"
+    },
+    {
+      "id": "capi.tracebacks",
+      "title": "Exception state and traceback transfers",
+      "url": "https://docs.python.org/3.15/c-api/exceptions.html#c.PyErr_GetRaisedException"
+    },
+    {
+      "id": "capi.descriptor-slots",
+      "title": "C extension type slots and dictionary replacement",
+      "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_GetSlot"
+    },
+    {
+      "id": "calls.super-unpack",
+      "title": "Argument unpacking for a declared parent method",
+      "url": "https://docs.python.org/3.15/reference/expressions.html#calls"
+    },
+    {
+      "id": "capi.buffer-slots",
+      "title": "C extension buffer exporters",
+      "url": "https://docs.python.org/3.15/c-api/buffer.html#c.PyObject_GetBuffer"
+    },
+    {
+      "id": "capi.visit-slot",
+      "title": "Pointer conversions in traversal callbacks",
+      "url": "https://docs.python.org/3.15/c-api/gcsupport.html#c.Py_VISIT"
     }
   ],
   "features": [
@@ -1928,6 +1953,198 @@
       "tests": [
         "tests/python/test_native_list_set_subclasses.py::test_container_subclasses_lower_natively_and_mark_their_classes",
         "tests/python/test_native_list_set_subclasses.py::test_list_and_set_subclass_program_matches_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-tracebacks",
+      "title": "Exception state and traceback transfers",
+      "chapter_ids": [
+        "capi.tracebacks"
+      ],
+      "scope": "Exchange the pending exception with native code. Fetch and restore an exception instance with its traceback, preserve cached traceback identity, reject a non-traceback and clear with None. This covers normalized exception triples. Handled exceptions have separate state.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_exc_runtime.py",
+            "sha256": "e3c14abd80e6bf7b641fd61487ecdc04298fbe6ab7b3ad35dfccf9e7bdb9c765"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_misc_runtime.py",
+            "sha256": "1a60f6a5b71e2d90a8cc44d8a0fc851302fd417050818fbeb9262848e904b02a"
+          },
+          {
+            "path": "pcc/tools/runtime_archive_provenance.py",
+            "sha256": "add2863576d692febd86bcd4e9a8c045fcf9f365d82d75d8f8a1eb8396d3f877"
+          },
+          {
+            "path": "pcc/package/schema.py",
+            "sha256": "6bec2cc6734b4278cc732eaeeac370a7c2fd710e49eb293a6fd39fe82e1c0409"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "d74c9f5b4f4f98a1d27e963c60e20dd6c56382975a7e111d7a35f9563c982f57"
+          },
+          {
+            "path": "utils/fake_libc_include/traceback.h",
+            "sha256": "d012541f86587b0a539f3d6ca187d61cf455db4687c65fa9054729c9d574bc43"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_tracebacks.py::test_cpython_traceback_reference",
+        "tests/python/test_capi_tracebacks.py::test_native_traceback_exchange",
+        "tests/python/test_raise_site_exception_owner.py::test_generator_type_errors_leave_a_single_pending_reference"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-descriptor-slots",
+      "title": "C extension type slots and dictionary replacement",
+      "chapter_ids": [
+        "capi.descriptor-slots"
+      ],
+      "scope": "Recover descriptor getter and setter pointers on a spec type and use them to read and replace a Python instance dictionary. Check Py_Version against the C ABI version in Python.h, the PySendResult constants and the callback types used by Cython. General descriptor dispatch is outside this test.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "7e54fcdd4a733366e19c18a51c5e93f4c4204665801ef26f4c9e1cb919113bdd"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_cext_runtime.py",
+            "sha256": "9b1e57ea618683779aedd4dfb917fabfb4e0f5a624610e66ff16ce9dc9357c9f"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_import_runtime.py",
+            "sha256": "3db5c2a70c3b24eabaf5b7cdbd0c5b8fca91c10f7fa4fd751afdb213918f2b58"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "d74c9f5b4f4f98a1d27e963c60e20dd6c56382975a7e111d7a35f9563c982f57"
+          },
+          {
+            "path": "utils/fake_libc_include/compile.h",
+            "sha256": "80230e370bff50c4ea3c60fa5745ee0cde92a8ed86181b7a21811a92f26360d7"
+          },
+          {
+            "path": "pcc/driver/cli_bootstrap.py",
+            "sha256": "d076c21f2e8d74aa572650b04ff8d09ec92d9af5c3e81c52a8dceaea593ee365"
+          },
+          {
+            "path": "pcc/frontends/c/capi_surface.py",
+            "sha256": "adeb9c72ee89687fc7c6e09626f77a65bb4ae8f2b3d67e446055b4ab3c3cebc4"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_cython_types.py::test_cpython_type_slots",
+        "tests/python/test_capi_cython_types.py::test_native_type_slots"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.super.unpack",
+      "title": "Argument unpacking for a declared parent method",
+      "chapter_ids": [
+        "calls.super-unpack"
+      ],
+      "scope": "Pass *args and **kwargs through the runtime binder for super calls on a declared parent. Check defaults, keyword-only arguments, scalar results, side effects, repeated arguments and unexpected keywords.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "44903df395ca01a482cc17d4ffb6b57f9d248c9a",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "bec72487f2162599e285114eeada361812b995e615bebc7cd5be5e7702889488"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_super_runtime_resolution.py::test_super_unpacked_arguments_use_the_parent_signature",
+        "tests/python/test_super_runtime_resolution.py::test_super_receiver_rules_and_runtime_lookup_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-buffer-slots",
+      "title": "C extension buffer exporters",
+      "chapter_ids": [
+        "capi.buffer-slots"
+      ],
+      "scope": "Install and inherit getbuffer and releasebuffer slots on spec types. Honor a read-only exporter, keep its view alive and call release exactly once. The exporter owns its internal pointer. This check does not exercise arbitrary memoryview slicing.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
+            "sha256": "618805aae0bca27842bfc0ea30f65f9158fda55638345eea427d762d66964efb"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_misc_runtime.py",
+            "sha256": "1a60f6a5b71e2d90a8cc44d8a0fc851302fd417050818fbeb9262848e904b02a"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "7e54fcdd4a733366e19c18a51c5e93f4c4204665801ef26f4c9e1cb919113bdd"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "d74c9f5b4f4f98a1d27e963c60e20dd6c56382975a7e111d7a35f9563c982f57"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_buffer_slots.py::test_cpython_buffer_slots",
+        "tests/python/test_capi_buffer_slots.py::test_native_buffer_slots",
+        "tests/python/test_buffer_owner_depth.py::test_production_buffer_probe_selects_data_and_owner_once"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-visit-pointer-slot",
+      "title": "Pointer conversions in traversal callbacks",
+      "chapter_ids": [
+        "capi.visit-slot"
+      ],
+      "scope": "Visit an addressable pointer field through pointer casts in the owned C frontend. Evaluate the operand once and give the garbage collector the actual slot. Reject temporary values and integer conversions. Ordinary address-of still requires an lvalue.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "301dd94954d33e3cf29248fb5056f85f34d9d0eef221e7dc1e62cc8b97b7acd7"
+          },
+          {
+            "path": "pcc/frontends/c/preprocessor_compat.py",
+            "sha256": "23a34330d4783b43bbabede1110fc84367d8fa60b1b5c7427ef4d94f7a7f6801"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "d74c9f5b4f4f98a1d27e963c60e20dd6c56382975a7e111d7a35f9563c982f57"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_gc_update_referents.py::test_object_slot_visitor_routes_capi_extension_object_slots",
+        "tests/c/test_c_fail_closed.py::test_pointer_slot_requires_addressable_pointer_storage",
+        "tests/c/test_c_fail_closed.py::test_pointer_slot_does_not_change_c_address_of"
       ],
       "diagnostics": [],
       "evidence": []
