@@ -147,6 +147,7 @@ int main(void) {
            equal_real(pack(2, 0), 2), equal_real(pack(2, 1), 2));
     P(pick(1, a, packf(5, 6))); P(pick(0, a, packf(5, 6))); P(pick_int(0, a)); P(pick_int(1, a));
     P(many(1, a, 2, packf(1, 1), 3, b, packf(2, 2), a, 4));
+    P(many(1, a, 2.25, packf(1, 1), 3, b, packf(2, 2), a, 4));
     P(counted(a).v); printf("%d\n", counted(a).refs); P(apply(negate, a)); printf("%a\n", accumulate(1, a));
     P(fixed_then_variadic(a, 4, 1, 2.25, 3, 4.5));
     *pointer = *pointer + 1; P(*pointer); P(grid[1][0]); a = b; P(a); P((cd)1.5f); P((cd){2.5});
@@ -199,7 +200,8 @@ pick(1, a, packf(5, 6)) 0x1.4p+0 -0x1.4p+1
 pick(0, a, packf(5, 6)) 0x1.4p+2 0x1.8p+2
 pick_int(0, a) 0x1.8p+1 0x0p+0
 pick_int(1, a) 0x1.4p+0 -0x1.4p+1
-many(1, a, 2, packf(1, 1), 3, b, packf(2, 2), a, 4) 0x1.f8p+3 0x1p+0
+many(1, a, 2, packf(1, 1), 3, b, packf(2, 2), a, 4) 0x1.fp+3 0x1p+0
+many(1, a, 2.25, packf(1, 1), 3, b, packf(2, 2), a, 4) 0x1.f8p+3 0x1p+0
 counted(a).v 0x1.4p+0 -0x1.4p+1
 5
 apply(negate, a) -0x1.4p+0 0x1.4p+1
@@ -241,7 +243,8 @@ def test_complex_calls_agree_with_platform_compiler(tmp_path, opt):
         (tmp_path / f"{name}.c").write_text(source)
         (tmp_path / f"{name}.o").write_bytes(_object(source, target, opt))
     no_pie = ["-fno-pie", "-no-pie"] if "linux" in target else []
-    for inputs in (("library.o", "driver.c"), ("library.c", "driver.o")):
+    # Check the fixture against the reference alone before either mixed link.
+    for inputs in (("library.c", "driver.c"), ("library.o", "driver.c"), ("library.c", "driver.o")):
         binary = tmp_path / "program"
         build = subprocess.run(
             [cc, "-w", *no_pie, *(str(tmp_path / name) for name in inputs), "-o", str(binary)],
