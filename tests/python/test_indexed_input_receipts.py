@@ -84,6 +84,33 @@ def test_global_indices_keep_two_workers_and_link_actual_outputs(tmp_path, monke
         assert receipt["input"]["sha256"] == hashlib.sha256((dump / receipt["input"]["name"]).read_bytes()).hexdigest()
 
 
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_early_workers_pack_fitting_headers_under_the_shared_limit(tmp_path, monkeypatch, order):
+    from tests.python.test_indexed_codec_compact import _projection_fixture
+
+    dump, _, _, contexts = setup(tmp_path, monkeypatch, 2)
+    parsed = _projection_fixture()
+    full, plain, packed = (tmp_path / name for name in ("full", "plain", "packed"))
+    encode_indexed_module_file(str(full), parsed)
+    encode_indexed_module_file(str(plain), parsed, compact=True, max_bytes=receipts.LIMIT)
+    encode_indexed_module_file(str(packed), parsed, compact=True, max_bytes=plain.stat().st_size - 1,
+                               pack_header_on_overflow=True)
+    size = packed.stat().st_size
+    # A plain first worker would fit by itself but prevent the second capture.
+    limit = max(plain.stat().st_size, 2 * size)
+    assert limit < plain.stat().st_size + size
+    monkeypatch.setattr(receipts, "LIMIT", limit)
+    for index in order:
+        capture = receipts.begin_capture(parsed, contexts[index], [])
+        assert capture is not None
+        path = dump / capture["input"]["name"]
+        assert path.read_bytes() == packed.read_bytes()
+        decoded = decode_indexed_module_file(str(path), max_bytes=size)
+        rebuilt = tmp_path / f"rebuilt-{index}"
+        encode_indexed_module_file(str(rebuilt), decoded)
+        assert rebuilt.read_bytes() == full.read_bytes()
+
+
 def test_retry_cannot_overwrite_or_hide_first_attempt(tmp_path, monkeypatch):
     dump, _sources, _names, contexts = setup(tmp_path, monkeypatch)
     first = receipts.begin_capture(module(1), contexts[0], [])

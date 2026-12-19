@@ -533,8 +533,10 @@ def begin_capture(module, context, passes):
             raise ValueError("indexed receipt snapshot destination already exists")
         # The capture lock and exclusive claim own this fixed temporary.
         # max_bytes checks raw arena/cold budgets before their materialization.
+        # Every worker draws from one invocation-wide budget. A fitting v5
+        # header can strand later modules even when all v6 inputs would fit.
         encode_indexed_module_file(temporary, module, max_bytes=remaining, diagnostic=state,
-                                   compact=True, pack_header_on_overflow=True)
+                                   compact=True, prefer_packed_header=True)
         state["stage"] = "snapshot-hash"
         digest, size = _hash(temporary, remaining)
         state["observed_bytes"] = size

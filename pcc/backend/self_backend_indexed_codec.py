@@ -638,7 +638,7 @@ def _write_projected_value_scalars(stream, arena: CompilerIntArena) -> None:
 
 def encode_indexed_module_file(
     path: str, module: ParsedModule, *, max_bytes: int = 0, diagnostic=None, compact: bool = False,
-    pack_header_on_overflow: bool = False,
+    pack_header_on_overflow: bool = False, prefer_packed_header: bool = False,
 ) -> None:
     """Write one direct module with raw scalar arenas and a JSON cold header."""
 
@@ -737,8 +737,8 @@ def encode_indexed_module_file(
         raise BackendUnavailable("indexed module header exceeds the size limit")
     wire_size = len(_MAGIC) + len(str(len(header_bytes))) + 1 + len(header_bytes) + payload_bytes
     packed_header = b""
-    if compact and pack_header_on_overflow and max_bytes and wire_size > max_bytes:
-        # Keep ordinary sidecars and fitting v5 diagnostics byte-identical.
+    if compact and (prefer_packed_header or (pack_header_on_overflow and max_bytes and wire_size > max_bytes)):
+        # Ordinary sidecars and overflow-only callers keep their existing wire.
         # Only the exact header metadata is compressed; the full decoded
         # budget and every arena extent remain independently bounded.
         from .indexed_header_pack import pack_indexed_header
