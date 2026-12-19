@@ -239,6 +239,7 @@ def _top_level_import_targets(
     consumed_unsafe_imports: bool = False,
     script_dir: Optional[str] = None,
     importer_src: Optional[str] = None,
+    include_declared: bool = False,
 ) -> list[tuple[str, str]]:
     source = _without_attribute_and_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)
@@ -338,6 +339,25 @@ def _top_level_import_targets(
         for imported_name in imported_names:
             if imported_name and imported_name != "*":
                 add_candidate(module_spec + "." + imported_name)
+    if include_declared:
+        # Templates and other non-Python resources can hold imports that
+        # have no literal in the entry's AST. Resolve requested source names
+        # through the same search, parent admission and deduplication as a
+        # literal import. Never synthesize an eager import in the program.
+        declarations = str(os.environ.get("PCC_PYTHON_INCLUDE_MODULES", "") or "")
+        if declarations.strip():
+            for item in declarations.split(","):
+                name = item.strip()
+                for component in name.split("."):
+                    if not component.isidentifier():
+                        raise PyPipelineError(
+                            "invalid module name in PCC_PYTHON_INCLUDE_MODULES: " + repr(name)
+                        )
+                add_candidate(name)
+                if name not in seen:
+                    raise PyPipelineError(
+                        "source not found for PCC_PYTHON_INCLUDE_MODULES: " + name
+                    )
     return targets
 
 
@@ -506,6 +526,7 @@ def _collect_relative_module_closure(
                 top_level_only=not is_entry,
                 consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
                 importer_src=src_path,
+                include_declared=is_entry and recurse_same_package_absolute,
             ):
                 if target_mod == entry_mod and entry_mod != "__main__":
                     entry_imported = True
@@ -614,6 +635,7 @@ def _collect_relative_module_closure(
                         consumed_unsafe_imports and src_path == entry_src
                     ),
                     script_dir=script_dir,
+                    include_declared=src_path == entry_src,
                 )
             )
         for target_src, target_mod in targets:

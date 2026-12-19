@@ -434,6 +434,9 @@ def _python_run_cache_path(
     ir_scaffold: str,
     backend: str,
 ):
+    # Keep dynamic providers outside the script cache, as in cli_core.
+    if str(os.environ.get("PCC_PYTHON_INCLUDE_MODULES", "") or "").strip():
+        return None
     disabled = str(os.environ.get("PCC_DISABLE_PY_RUN_CACHE", "") or "").strip()
     if disabled in ("1", "true", "yes", "on"):
         return None

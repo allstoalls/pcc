@@ -255,6 +255,9 @@ def _python_run_cache_path(
     link_args=(),
     target_triple=None,
 ):
+    # Explicit dynamic providers can live outside the run cache's source walk.
+    if str(os.environ.get("PCC_PYTHON_INCLUDE_MODULES", "") or "").strip():
+        return None
     if str(os.environ.get("PCC_DISABLE_PY_RUN_CACHE", "")).strip() in (
         "1",
         "true",

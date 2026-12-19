@@ -261,6 +261,16 @@ project root (`pcc-package.json`, `pyproject.toml`, `setup.py`, or `.git`).
 locations. Every imported package still has to fit the implemented semantics
 and ABI; discovery of a package is not compatibility proof.
 
+For a program that imports source modules named only in templates or other
+data, set `PCC_PYTHON_INCLUDE_MODULES` at build time to a comma-separated
+list of absolute dotted module names. For example,
+`PCC_PYTHON_INCLUDE_MODULES=widgets.formatters,widgets.rules pcc start.py -o app`
+includes those sources and their dependencies in the executable. The names
+use normal project and package search paths. A missing source or malformed
+name fails the build. The declaration does not execute an import. The
+program chooses when to import each provider. This setting bypasses the
+script run cache because its source walk can omit an external provider.
+
 ### NumPy and other packages
 
 Historical NumPy 2.4.x experiments cover narrow import/version, construction,
