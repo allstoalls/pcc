@@ -304,7 +304,7 @@ typedef struct {
 
 typedef int (*getbufferproc)(PyObject *, Py_buffer *, int);
 typedef void (*releasebufferproc)(PyObject *, Py_buffer *);
-typedef PyObject *(*sendfunc)(PyObject *, PyObject *, PyObject **);
+typedef PySendResult (*sendfunc)(PyObject *, PyObject *, PyObject **);
 
 typedef struct PyMemberDef {
     const char *name;
@@ -464,6 +464,7 @@ typedef struct PyType_Spec {
 #define Py_tp_call 50
 #define Py_tp_clear 51
 #define Py_tp_dealloc 52
+#define Py_tp_del 53
 #define Py_tp_descr_get 54
 #define Py_tp_descr_set 55
 #define Py_tp_doc 56
@@ -482,7 +483,11 @@ typedef struct PyType_Spec {
 #define Py_tp_members 72
 #define Py_tp_getset 73
 #define Py_tp_free 74
+#define Py_am_await 77
+#define Py_am_aiter 78
+#define Py_am_anext 79
 #define Py_tp_finalize 80
+#define Py_am_send 81
 
 #define METH_VARARGS 0x0001
 /* PyInit must stay EXPORTED so the no-libpython loader's dlsym finds it. numpy

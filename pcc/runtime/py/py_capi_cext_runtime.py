@@ -949,6 +949,11 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
         if ptr_is_null(dealloc) and not ptr_is_null(load_ptr(type_obj, 400)):
             if PyObject_CallFinalizerFromDealloc(o) != 0:  # tp_finalize
                 return 1
+        if ptr_is_null(dealloc):
+            # The default subtype deallocator owns the legacy tp_del slot.
+            # A custom tp_dealloc decides when to invoke it (e.g. Cython).
+            # Use the same resurrection check as for custom deallocators.
+            dealloc = load_ptr(type_obj, 384)  # tp_del
     if (load_i32(o, 12) & 2) != 0:  # PY_FLAG_GC_TRACKED
         py_gc_untrack(o)
     if not ptr_is_null(dealloc):

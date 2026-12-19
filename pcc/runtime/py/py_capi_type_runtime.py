@@ -1406,7 +1406,8 @@ def PyType_Ready(type_obj) -> int:
         if load_i64(type_obj, 48) == 0:  # tp_itemsize
             store_i64(type_obj, 48, load_i64(size_base, 48))
     _inherit_metatype_slots(type_obj)
-    _inherit_finalize(type_obj)
+    _inherit_lifecycle_slot(type_obj, 384)  # tp_del
+    _inherit_lifecycle_slot(type_obj, 400)  # tp_finalize
     tp_alloc: c_ptr = load_ptr(type_obj, 312)
     if ptr_is_null(tp_alloc):
         base = load_ptr(type_obj, 264)  # tp_base
@@ -1449,6 +1450,8 @@ def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
         return load_ptr(type_obj, 200)
     if slot == 52:  # Py_tp_dealloc
         return load_ptr(type_obj, 56)
+    if slot == 53:  # Py_tp_del
+        return load_ptr(type_obj, 384)
     if slot == 54:  # Py_tp_descr_get
         return load_ptr(type_obj, 280)
     if slot == 55:  # Py_tp_descr_set
@@ -1487,6 +1490,13 @@ def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
         return load_ptr(type_obj, 328)
     if slot == 80:  # Py_tp_finalize
         return load_ptr(type_obj, 400)
+    if (77 <= slot and slot <= 79) or slot == 81:
+        methods = load_ptr(type_obj, 88)  # tp_as_async
+        if ptr_is_null(methods):
+            return null()
+        if slot == 81:  # Py_am_send
+            return load_ptr(methods, 24)
+        return load_ptr(methods, (slot - 77) * 8)
     if slot == 1 or slot == 2:
         buffer = load_ptr(type_obj, 168)  # tp_as_buffer
         if ptr_is_null(buffer):
@@ -1517,8 +1527,14 @@ def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
 
 
 # PyHeapTypeObject (fake-libc layout, 912 bytes): ht_type@0 is the 416-byte
-# PyTypeObject, as_mapping@736, as_sequence@760, as_buffer@840. A spec
+# PyTypeObject, as_async@416, as_mapping@736, as_sequence@760, as_buffer@840. A spec
 # type carries its own method tables once the spec gives a slot from them.
+
+
+def _spec_type_async(type_obj) -> c_ptr:
+    table = ptr_add(type_obj, 416)
+    store_ptr(type_obj, 88, table)  # tp_as_async
+    return table
 
 
 def _spec_type_buffer(type_obj) -> c_ptr:
@@ -1639,18 +1655,16 @@ def _inherit_metatype_slots(type_obj) -> None:
     _inherit_slot(type_obj, base, 320)  # tp_new
 
 
-def _inherit_finalize(type_obj) -> None:
-    """CPython's inherit_slots copies tp_finalize from the base: a C type
-    derived from one with a finalizer finalizes its objects too. The chain
-    is walked, since pcc does not ready a base before its subtype."""
-    if not ptr_is_null(load_ptr(type_obj, 400)):  # tp_finalize
+def _inherit_lifecycle_slot(type_obj, offset: int) -> None:
+    """Find the first inherited callback even if the base is not ready."""
+    if not ptr_is_null(load_ptr(type_obj, offset)):
         return
     base = load_ptr(type_obj, 264)  # tp_base
     guard: int = 0
     while not ptr_is_null(base) and guard < 64:
-        finalize = load_ptr(base, 400)  # tp_finalize
+        finalize = load_ptr(base, offset)
         if not ptr_is_null(finalize):
-            store_ptr(type_obj, 400, finalize)
+            store_ptr(type_obj, offset, finalize)
             return
         base = load_ptr(base, 264)  # tp_base
         guard += 1
@@ -2053,6 +2067,8 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
             store_ptr(type_obj, 200, pfunc)  # tp_clear
         elif slot_id == 52:
             store_ptr(type_obj, 56, pfunc)  # tp_dealloc
+        elif slot_id == 53:
+            store_ptr(type_obj, 384, pfunc)  # tp_del
         elif slot_id == 54:
             store_ptr(type_obj, 280, pfunc)  # tp_descr_get
         elif slot_id == 55:
@@ -2091,6 +2107,10 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
             store_ptr(type_obj, 328, pfunc)  # tp_free
         elif slot_id == 80:
             store_ptr(type_obj, 400, pfunc)  # tp_finalize
+        elif 77 <= slot_id and slot_id <= 79:
+            store_ptr(_spec_type_async(type_obj), (slot_id - 77) * 8, pfunc)
+        elif slot_id == 81:
+            store_ptr(_spec_type_async(type_obj), 24, pfunc)  # am_send
         elif slot_id == 1 or slot_id == 2:
             store_ptr(_spec_type_buffer(type_obj), (slot_id - 1) * 8, pfunc)
         elif slot_id == 3:
@@ -2128,6 +2148,13 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
         _inherit_slot(type_obj, parent, 280)  # tp_descr_get
         _inherit_slot(type_obj, parent, 288)  # tp_descr_set
         _inherit_slot(type_obj, parent, 312)  # tp_alloc
+        parent_async = load_ptr(parent, 88)
+        if not ptr_is_null(parent_async):
+            methods = _spec_type_async(type_obj)
+            _inherit_slot(methods, parent_async, 0)
+            _inherit_slot(methods, parent_async, 8)
+            _inherit_slot(methods, parent_async, 16)
+            _inherit_slot(methods, parent_async, 24)
         parent_buffer = load_ptr(parent, 168)
         if not ptr_is_null(parent_buffer):
             table = _spec_type_buffer(type_obj)

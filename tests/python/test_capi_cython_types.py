@@ -25,12 +25,24 @@ static int set(PyObject *self, PyObject *obj, PyObject *value) {
     return PyObject_GenericSetDict(obj, value, NULL);
 }
 static int allocations;
+static int legacy_calls;
+static void legacy_delete(PyObject *self) {
+    ++legacy_calls;
+}
+typedef PySendResult (*SendSlot)(PyObject *, PyObject *, PyObject **);
+static PySendResult forward_value(PyObject *self, PyObject *value, PyObject **result) {
+    Py_INCREF(value);
+    *result = value;
+    return PYGEN_NEXT;
+}
 static PyObject *allocate(PyTypeObject *type, Py_ssize_t count) {
     ++allocations;
     return PyType_GenericAlloc(type, count);
 }
 static PyType_Slot slots[] = {
     {Py_tp_alloc, (void *)allocate},
+    {Py_tp_del, (void *)legacy_delete},
+    {Py_am_send, (void *)forward_value},
     {Py_tp_doc, (void *)PyDoc_STR("descriptor")},
     {Py_tp_descr_get, (void *)get},
     {Py_tp_descr_set, (void *)set},
@@ -57,12 +69,26 @@ static PyObject *check(PyObject *module, PyObject *args) {
     descrsetfunc write = (descrsetfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_descr_set);
     const char *doc = (const char *)PyType_GetSlot((PyTypeObject *)type, Py_tp_doc);
     allocfunc slot = (allocfunc)PyType_GetSlot((PyTypeObject *)type, Py_tp_alloc);
+    SendSlot forward = (SendSlot)PyType_GetSlot((PyTypeObject *)type, Py_am_send);
+    destructor legacy = (destructor)PyType_GetSlot((PyTypeObject *)type, Py_tp_del);
+    if (legacy != legacy_delete || forward != forward_value ||
+        PyType_GetSlot((PyTypeObject *)type, Py_am_await) != NULL) {
+        Py_DECREF(type);
+        return PyErr_Format(PyExc_RuntimeError, "coroutine slots differ");
+    }
     allocations = 0;
+    legacy_calls = 0;
     PyObject *instance = PyType_GenericNew((PyTypeObject *)type, NULL, NULL);
     if (!instance) { Py_DECREF(type); return NULL; }
+    PyObject *result = NULL;
+    sent = forward(instance, value, &result);
+    int forwarded = sent == PYGEN_NEXT && result == value;
+    Py_XDECREF(result);
     Py_DECREF(instance);
     int valid = doc && doc[0] == 'd' && !PyType_IS_GC((PyTypeObject *)type);
     Py_DECREF(type);
+    if (!forwarded || legacy_calls != 1)
+        return PyErr_Format(PyExc_RuntimeError, "coroutine dispatch mismatch");
     if (slot != allocate || allocations != 1)
         return PyErr_Format(PyExc_RuntimeError, "allocation slot mismatch");
     if (!valid || read != get || write != set)
