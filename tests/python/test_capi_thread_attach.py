@@ -79,6 +79,11 @@ int main(void) {
     }
     atomic_store_explicit(&main_waiting, 1, memory_order_release);
     void *saved = PyEval_SaveThread();
+    /* A contended PyMutex in this region must leave the caller detached.
+     * A second exit would replace its frame and count it twice. */
+    int64_t nested = pcc_thread_blocking_enter(__builtin_frame_address(0));
+    if (nested != 0) return 9;
+    pcc_thread_blocking_leave(nested);
     void *result = 0;
     int joined = pthread_join(thread, &result);
     PyEval_RestoreThread(saved);

@@ -196,6 +196,11 @@
       "id": "expressions.subscriptions",
       "title": "Subscriptions",
       "url": "https://docs.python.org/3.15/reference/expressions.html#subscriptions"
+    },
+    {
+      "id": "capi.mutex",
+      "title": "Synchronization primitives",
+      "url": "https://docs.python.org/3.15/c-api/init.html#c.PyMutex_Lock"
     }
   ],
   "features": [
@@ -1520,6 +1525,36 @@
         "tests/python/test_method_vector_call.py::test_method_calls_match_cpython_on_every_collector",
         "tests/python/test_vector_call_values.py::test_callable_positional_roots_native",
         "tests/python/test_vector_borrowed_roots.py::test_borrowed_positional_locals_native"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-mutex",
+      "title": "One-byte extension mutexes",
+      "chapter_ids": [
+        "capi.mutex"
+      ],
+      "scope": "PyMutex_Lock and PyMutex_Unlock serialize native threads using a zero-initialized byte. Contended waits publish a blocking frame unless the caller is already detached. Excludes fairness guarantees and timed acquisition.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "6e8a11cbaefc00e200e09a0ac27bcebec47cd911",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_thread_kernel_pthread.py",
+            "sha256": "a2ec3d8dcbfc7c60fcb6a67e696a81b36f8e03b9f3f1f1350b2e68b94c446006"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "43121d242b990163ac660e35b2d74575ab96376eb116d60f8be30d5ec7ba37a8"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_mutex.py::test_owned_mutex_extension",
+        "tests/python/test_capi_mutex.py::test_cpython_mutex_reference",
+        "tests/python/test_capi_thread_attach.py::test_gilstate_attaches_and_save_thread_detaches_on_five_collectors"
       ],
       "diagnostics": [],
       "evidence": []

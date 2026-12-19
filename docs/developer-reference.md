@@ -349,12 +349,17 @@ with status 1 and produced no library.
 | 16 | CBLAS in the build configured for Apple's Accelerate |
 
 The verified runtime C API inventory covers 359 imports, including data.
+NumPy guards imports and `StringDType` storage with `PyMutex`. At `a8b192074`
+on macOS arm64, [two native threads in an extension](../tests/python/test_capi_mutex.py)
+serialized access to a one-byte lock both with an attached thread state and
+inside `Py_BEGIN_ALLOW_THREADS`. Host pcc compiled and linked the extension
+and its caller. The output matched a separate CPython run. Contended waits
+retry after a short sleep and do not guarantee fairness.
+
 Several functions still lack behavior that matters to NumPy.
 
 - `PyErr_WarnEx` and `PyErr_WarnFormat` drop the warning. NumPy's tests check
   many warnings.
-- `PyMutex_Lock` and `PyMutex_Unlock` do not lock, although pcc's threads run in
-  parallel. NumPy guards its imports and the storage of `StringDType` with them.
 - `PyErr_CheckSignals` does not look for signals, and
   `PyException_SetTraceback` keeps no traceback.
 
