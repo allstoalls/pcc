@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -418,6 +419,14 @@ def worker_executable_candidates(
     sys_executable: str,
     argv_zero: str,
 ) -> tuple[str, ...]:
+    # A PATH launch (including uv run) can give native sys.executable and
+    # argv[0] the same bare name. Resolve it once for both worker dispatch
+    # and admission. A same-named file in the project is not the worker.
+    if sys_executable and sys_executable == argv_zero and not os.path.dirname(sys_executable):
+        installed = shutil.which(sys_executable)
+        if not installed:
+            return ()
+        return (os.path.abspath(installed),)
     candidates = []
     for candidate in (sys_executable, argv_zero):
         text = str(candidate or "")

@@ -428,6 +428,36 @@ def test_linux_pcc_link_route_uses_owned_elf_driver_and_internal_assembly(
     assert calls[0]["output"] == str(output)
 
 
+def test_direct_route_without_a_worker_retains_each_serial_ir_module(monkeypatch, tmp_path):
+    from pcc.backend.self_backend_parse import parse_self_backend_target_triple
+
+    application = tmp_path / "application.py"
+    library = tmp_path / "helper.py"
+    application.write_text("import helper\nprint(helper.VALUE)\n")
+    library.write_text("VALUE = 42\n")
+    for key in ("PCC_DIRECT_INDEXED_KERNEL_EMIT", "PCC_DIRECT_INDEXED_KERNEL_CAPTURE",
+                "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "PCC_SELF_BACKEND_SKIP_LL_TEMP"):
+        monkeypatch.setenv(key, "1")
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    monkeypatch.setattr(pipeline, "_python_frontend_worker_command_prefix", lambda: [])
+    monkeypatch.setattr(pipeline, "_explicit_runtime_archive", lambda path, **kwargs: path)
+    linked = []
+
+    def link(texts, *_args, **kwargs):
+        assert kwargs["consume_ir_texts"]
+        for text in texts:
+            assert "define " in text
+            linked.append(parse_self_backend_target_triple(text))
+
+    monkeypatch.setattr(pipeline, "_link_with_self_backend_ir_texts", link)
+    pipeline.compile_python_multi(
+        [str(application), str(library)], str(tmp_path / "output"), backend="self",
+        module_names=["application", "helper"], entry_module="application",
+        ir_scaffold_mode="on", runtime_archive=str(tmp_path / "runtime.a"),
+    )
+    assert len(linked) == 2 and linked[0] == linked[1]
+
+
 def test_parallel_codegen_container_does_not_retain_prepass_ir(monkeypatch, tmp_path):
     """IR lifetime only; runtime admission, codegen and final linking are mocked."""
     import weakref

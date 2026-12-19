@@ -63,6 +63,40 @@ def _compile_and_run(command, args, output, environment, execution_env):
     return _run([str(output)], execution_env)
 
 
+def _package_site(compiler, directory, host, native):
+    """Exercise installed-style worker discovery with a private package."""
+    site = directory / "site"
+    package = site / "private_value"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+    source = directory / "consumer.py"
+    source.write_text("import private_value\nprint(private_value.VALUE)\n", encoding="utf-8")
+    oracle = _run([sys.executable, str(source)], dict(host, PYTHONPATH=str(site)))
+    if oracle != (0, b"42\n", b""):
+        raise ValueError(f"CPython package control failed: {str(oracle)[:640]}")
+    command = [str(compiler)]
+    installed = dict(native, PCC_PACKAGE_SITE=str(site))
+    if os.name == "posix":
+        # Provide only the selected compiler on PATH. No other stage or
+        # external compiler in the build directory may satisfy this probe.
+        bindir = directory / "bin"
+        bindir.mkdir()
+        (bindir / compiler.name).symlink_to(compiler.resolve(strict=True))
+        installed["PATH"] = str(bindir)
+        command = [compiler.name]
+    for label, prefix, env in (
+        ("pcc0", [sys.executable, "-m", "pcc"], dict(host, PCC_PACKAGE_SITE=str(site))),
+        ("native", command, installed),
+    ):
+        suffix = ".exe" if os.name == "nt" else ""
+        output = directory / ("consumer-" + label + suffix)
+        observed = _compile_and_run(prefix, ["--backend", "self", "--ir-scaffold=on",
+                                            str(source)], output, env, native)
+        if observed != oracle:
+            raise ValueError(f"{label} package consumer differs: {str(observed)[:640]}")
+    print("stage parity: private package import matches pcc0 and CPython")
+
+
 def _target_library(compiler, directory, host, native):
     """The public target option selects the full Python compiler interface."""
     source = directory / "cross.py"
@@ -129,6 +163,7 @@ def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment
         if observed != (0, native_stdout.replace(b"\r\n", b"\n"), b""):
             raise ValueError(f"Python smoke differs from pcc0: {str(observed)[:640]}")
         print("stage parity: Python output matches pcc0")
+        _package_site(compiler, directory, host, native)
         _c_programs(compiler, directory, host, native)
         _target_library(compiler, directory, host, native)
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:

@@ -135,6 +135,30 @@ def test_worker_modes_and_magic_are_pure_policy(tmp_path: Path):
     ) == str(executable)
 
 
+def test_path_launch_selects_the_installed_worker_and_its_admission_prefix(
+    tmp_path, monkeypatch,
+):
+    workers = pipeline_frontend_workers
+    project = tmp_path / "project"
+    bindir = project / "private env" / "bin"
+    bindir.mkdir(parents=True)
+    name = "pcc1.exe" if workers.sys.platform == "win32" else "pcc1"
+    for path in (project / name, bindir / name):
+        path.write_bytes(b"\xcf\xfa\xed\xfe")
+        path.chmod(0o755)
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+    monkeypatch.setattr(workers.sys, "executable", name)
+    monkeypatch.setattr(workers.sys, "argv", [name, "app.py"])
+    installed = str(bindir / name)
+    assert pipeline._python_frontend_worker_command_prefix() == [installed]
+    assert workers.own_worker_prefixes("pcc", name, name) == [[installed]]
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert pipeline._python_frontend_worker_executable() == ""
+    assert workers.own_worker_prefixes("pcc", name, name) == []
+
+
 def test_chunking_is_balanced_stable_and_native_workers_are_one_module_each(
     tmp_path: Path,
 ):

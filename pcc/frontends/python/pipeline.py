@@ -4214,6 +4214,7 @@ def compile_python_multi(
 
     total_ir_bytes_before_passes = 0
     parallel_codegen_result = None
+    direct_emit = False
     direct_native_object_dir = ""
     coordinator_timing = None
     frontend_jobs = _python_frontend_jobs_for_sources(src_paths)
@@ -4399,6 +4400,10 @@ def compile_python_multi(
                 codegen = _L1CodeGen(typed_mod, False, ir_scaffold_mode)
                 codegen._prefer_native_callable_values = True
                 codegen._module_source_path = os.path.abspath(src)
+                # The serial owner consumes IR text below. Without a worker
+                # there is no indexed artifact handoff to replace that text.
+                if direct_emit:
+                    codegen.module._direct_indexed_retain_text = True
                 codegen._target_triple = target_triple or ""
                 if target_triple:
                     codegen.module.triple = target_triple

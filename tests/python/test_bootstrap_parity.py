@@ -1,5 +1,6 @@
 """Behavioral comparisons must precede acceptance of a self-host image."""
 
+import os
 from pathlib import Path
 import sys
 
@@ -79,6 +80,40 @@ def test_python_host_mismatch_prevents_c_acceptance(monkeypatch, tmp_path):
     monkeypatch.setattr(parity, "_compile_and_run", lambda *args: (0, b"different", b""))
     monkeypatch.setattr(parity, "_c_programs", lambda *args: pytest.fail("continued after mismatch"))
     assert parity.verify(tmp_path / "pcc1", tmp_path / "program.py", b"native", {}) == 96
+
+
+@pytest.mark.parametrize("drift", ["none", "pcc0", "native"])
+def test_package_control_checks_the_selected_compiler_against_cpython(monkeypatch, tmp_path, drift):
+    compiler = tmp_path / "pcc1"
+    compiler.touch()
+    native = parity.native_environment({}, tmp_path)
+    seen = []
+
+    def build(command, args, output, env, execution_env):
+        assert Path(args[-1]).name == "consumer.py"
+        assert (Path(env["PCC_PACKAGE_SITE"]) / "private_value/__init__.py").is_file()
+        assert execution_env == native
+        if command[0] == sys.executable:
+            assert command[1:] == ["-m", "pcc"]
+            current = "pcc0"
+        else:
+            current = "native"
+            if os.name == "posix":
+                assert command == [compiler.name]
+                assert list(Path(env["PATH"]).iterdir()) == [tmp_path / "bin" / compiler.name]
+                assert (Path(env["PATH"]) / command[0]).samefile(compiler)
+            else:
+                assert command == [str(compiler)]
+        seen.append(current)
+        return (0, b"41\n" if current == drift else b"42\n", b"")
+
+    monkeypatch.setattr(parity, "_compile_and_run", build)
+    if drift == "none":
+        parity._package_site(compiler, tmp_path, {}, native)
+        assert seen == ["pcc0", "native"]
+    else:
+        with pytest.raises(ValueError, match=drift):
+            parity._package_site(compiler, tmp_path, {}, native)
 
 
 @pytest.mark.parametrize("bad", ("missing", "wrong_target", "wrong_body", "failure"))
