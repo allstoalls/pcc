@@ -10,6 +10,42 @@ from pcc.diagnostics.gc_log import parse_log_lines
 
 
 GENERATOR_CONTEXT_PROGRAMS = {
+    "bound_method": '''from contextlib import closing, contextmanager
+import gc
+
+class Writer:
+    def __init__(self):
+        self.events = []
+
+    @contextmanager
+    def indenter(self, line):
+        self.events.append(line)
+        try:
+            yield self.events
+        except KeyError:
+            self.events.append("handled")
+        finally:
+            self.events.append("dedent")
+
+def main():
+    writer = Writer()
+    print(Writer.indenter.__name__, Writer.indenter.__wrapped__.__name__)
+    with writer.indenter("start") as lines:
+        gc.collect()
+        assert lines is writer.events
+        lines.append("body")
+    with writer.indenter(line="middle"):
+        raise KeyError("caught")
+    marker = ValueError("propagate")
+    try:
+        with writer.indenter("end"):
+            raise marker
+    except ValueError as error:
+        assert error is marker
+        print("same")
+    print(writer.events)
+main()
+''',
     "control_and_gc": '''from contextlib import contextmanager
 import gc
 events = []

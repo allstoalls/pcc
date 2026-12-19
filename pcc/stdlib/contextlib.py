@@ -63,11 +63,57 @@ class ExitStack:
         return False
 
 
+class _GeneratorContextManager:
+    """One generator per invocation of a decorated factory or bound method."""
+
+    def __init__(self, gen):
+        self.gen = gen
+
+    def __enter__(self):
+        try:
+            return next(self.gen)
+        except StopIteration:
+            raise RuntimeError("generator didn't yield") from None
+
+    def __exit__(self, exc_type, value, traceback):
+        if exc_type is None:
+            try:
+                next(self.gen)
+            except StopIteration:
+                return False
+            try:
+                raise RuntimeError("generator didn't stop")
+            finally:
+                self.gen.close()
+
+        if value is None:
+            value = exc_type()
+        try:
+            self.gen.throw(value)
+        except StopIteration as stopped:
+            return stopped is not value
+        except BaseException as error:
+            # Returning False lets the with statement re-raise the original
+            # exception with its original traceback. PEP 479 can wrap a
+            # StopIteration thrown into a generator in RuntimeError.
+            if error is value or (isinstance(error, RuntimeError)
+                                  and isinstance(value, StopIteration)
+                                  and error.__cause__ is value):
+                value.__traceback__ = traceback
+                return False
+            raise
+        try:
+            raise RuntimeError("generator didn't stop after throw()")
+        finally:
+            self.gen.close()
+
+
 def contextmanager(fn):
-    """Skeleton — needs pcc generator support to fully lower. Today
-    returns the inner function; user code that calls the decorated
-    function with ``with`` will fall through via the generic
-    ``__enter__`` / ``__exit__`` dispatch added in Phase 4."""
-    raise NotImplementedError(
-        "@contextmanager needs generator support in codegen (P6C.3 follow-up)"
-    )
+    """Adapt a generator factory when the decorator runs as a Python value."""
+    from functools import wraps
+
+    @wraps(fn)
+    def helper(*args, **kwargs):
+        return _GeneratorContextManager(fn(*args, **kwargs))
+
+    return helper
