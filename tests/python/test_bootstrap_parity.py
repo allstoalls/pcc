@@ -60,3 +60,21 @@ def test_python_host_mismatch_prevents_c_acceptance(monkeypatch, tmp_path):
     monkeypatch.setattr(parity, "_compile_and_run", lambda *args: (0, b"different", b""))
     monkeypatch.setattr(parity, "_c_programs", lambda *args: pytest.fail("continued after mismatch"))
     assert parity.verify(tmp_path / "pcc1", tmp_path / "program.py", b"native", {}) == 96
+
+
+@pytest.mark.parametrize("bad", ("missing", "wrong_target", "wrong_body", "failure"))
+def test_cross_compile_must_publish_target_ir(monkeypatch, tmp_path, bad):
+    def emit(command, env):
+        path = Path(next(a.split("=", 1)[1] for a in command if a.startswith("--emit-llvm=")))
+        if path.stem == "native" and bad == "failure":
+            return (1, b"", b"tuple required")
+        if path.stem == "native" and bad == "missing":
+            return (0, b"", b"")
+        target = "bad" if path.stem == "native" and bad == "wrong_target" else "x86_64-unknown-linux-gnu"
+        result = "0" if path.stem == "native" and bad == "wrong_body" else "%n"
+        path.write_text(f'target triple = "{target}"\ndefine i64 @plus(i64 %n) {{ ret i64 {result} }}\n')
+        return 0, b"", b""
+
+    monkeypatch.setattr(parity, "_run", emit)
+    with pytest.raises(ValueError, match="native"):
+        parity._target_library(tmp_path / "pcc1", tmp_path, {}, {})

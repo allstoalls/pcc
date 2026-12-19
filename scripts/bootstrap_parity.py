@@ -63,6 +63,31 @@ def _compile_and_run(command, args, output, environment, execution_env):
     return _run([str(output)], execution_env)
 
 
+def _target_library(compiler, directory, host, native):
+    """The public target option selects the full Python compiler interface."""
+    source = directory / "cross.py"
+    source.write_text("def plus(n: int) -> int:\n    return n + 2\n", encoding="utf-8")
+    target = "x86_64-unknown-linux-gnu"
+    reference = None
+    for label, command, env in (
+        ("pcc0", [sys.executable, "-m", "pcc"], host),
+        ("native", [str(compiler)], native),
+    ):
+        output = directory / (label + ".ll")
+        observed = _run([*command, "--backend", "self", "--python-library", "--target", target,
+                         "--ir-scaffold=on", "--emit-llvm=" + str(output), str(source)], env)
+        if observed[0] != 0 or not output.is_file():
+            raise ValueError(f"{label} target library failed: {observed[2][-1024:]!r}")
+        emitted = output.read_text(encoding="utf-8")
+        if f'target triple = "{target}"' not in emitted or "define " not in emitted:
+            raise ValueError(f"{label} did not emit a library for {target}")
+        if reference is None:
+            reference = emitted
+        elif emitted != reference:
+            raise ValueError(f"{label} target library IR differs from pcc0")
+    print(f"stage parity: Python library emission for {target} matches pcc0")
+
+
 def _c_programs(compiler, directory, host, native):
     single = directory / "single.c"
     single.write_text("int main(void) { return 6 * 7; }\n", encoding="utf-8")
@@ -105,6 +130,7 @@ def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment
             raise ValueError(f"Python smoke differs from pcc0: {str(observed)[:640]}")
         print("stage parity: Python output matches pcc0")
         _c_programs(compiler, directory, host, native)
+        _target_library(compiler, directory, host, native)
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         print(f"stage parity failed for {compiler.name}: {error}", file=sys.stderr)
         return 96
