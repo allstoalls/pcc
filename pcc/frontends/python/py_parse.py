@@ -2303,7 +2303,8 @@ class Parser:
             elif ch in ")]}":
                 if depth > 0:
                     depth -= 1
-            elif depth == 0 and ch == "!":
+            elif depth == 0 and ch == "!" and not text.startswith("!=", i):
+                # A comparison can precede a conversion in the same field.
                 expr = text[:i].strip()
                 if i + 1 >= len(text):
                     return _FStringExprParts(expr, "", None)
@@ -2325,67 +2326,10 @@ class Parser:
         return cls._split_fstring_expr_parts(text).expr
 
     def _parse_fstring_expr(self, text: str, line: int):
-        expr_text = ""
-        conversion = None
-        format_spec = None
-        depth = 0
-        quote = ""
-        triple = False
-        found_split = False
-        i = 0
-        while i < len(text):
-            ch = text[i]
-            if quote:
-                if ch == "\\":
-                    i += 2
-                    continue
-                if triple:
-                    if (
-                        ch == quote
-                        and i + 2 < len(text)
-                        and text[i + 1] == quote
-                        and text[i + 2] == quote
-                    ):
-                        quote = ""
-                        triple = False
-                        i += 3
-                        continue
-                elif ch == quote:
-                    quote = ""
-                    i += 1
-                    continue
-                i += 1
-                continue
-            if ch in ("'", '"'):
-                quote = ch
-                triple = i + 2 < len(text) and text[i + 1] == ch and text[i + 2] == ch
-                i += 3 if triple else 1
-                continue
-            if ch in "([{":
-                depth += 1
-            elif ch in ")]}":
-                if depth > 0:
-                    depth -= 1
-            elif depth == 0 and ch == "!":
-                expr_text = text[:i].strip()
-                if i + 1 >= len(text):
-                    conversion = ""
-                else:
-                    conversion = text[i + 1]
-                    if i + 2 < len(text) and text[i + 2] == ":":
-                        # Format spec is literal (CPython does not strip it): a
-                        # leading space is the space-sign option, f"{x: d}".
-                        format_spec = text[i + 3 :]
-                found_split = True
-                break
-            elif depth == 0 and ch == ":":
-                expr_text = text[:i].strip()
-                format_spec = text[i + 1 :]
-                found_split = True
-                break
-            i += 1
-        if not found_split:
-            expr_text = text.strip()
+        parts = Parser._split_fstring_expr_parts(text)
+        expr_text = parts.expr
+        conversion = parts.conversion
+        format_spec = parts.spec
         debug_prefix = None
         if expr_text.endswith("="):
             debug_prefix = expr_text

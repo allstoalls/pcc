@@ -304,6 +304,13 @@ def test_literal_calls_ignore_inline_strings_and_comments_without_losing_calls()
     ) == ["actual", "importlib.resources.files('nested_phantom')", "lazy"]
 
 
+def test_fstring_comparison_does_not_hide_imports_after_not_equal():
+    source = '''text = f"{n != importlib.import_module('size').limit!r:>8}"'''
+    assert pipeline_import_scan._iter_source_importlib_literal_specs(
+        source, top_level_only=True,
+    ) == ["size"]
+
+
 def test_literal_discovery_keeps_fstring_expression_calls_only():
     source = (
         'value = f"importlib.import_module(\'phantom\') '

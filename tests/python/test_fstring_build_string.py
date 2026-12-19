@@ -102,6 +102,8 @@ def main() -> None:
     print("spec", f"{3.5:>6}|{42:04d}|{'ab'!r}|{'ab'!s}|{accent!a}")
     print("text", f"plain", f"", f"{'nested ' + f'{n}'}")
     print("method", Box(7).label(2))
+    for count in (1, 3):
+        print(f"{count} item{'s' if count != 1 else ''} [{count != 1!r:>5}]")
 
 
 main()
@@ -121,6 +123,8 @@ bad-joined TypeError
 spec    3.5|0042|'ab'|ab|'\\xe9'
 text plain  nested 143
 method box 7:  2!
+1 item [False]
+3 items [ True]
 '''
 
 
