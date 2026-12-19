@@ -6506,7 +6506,7 @@ def _exc_check_keywords(cls, type_name, kwargs) -> int:
         key = py_list_get(keys, index)
         if ptr_is_null(key) != 0:
             rc = -1
-        elif _type_of(key) != PY_TYPE_STR:
+        elif py_str_check(key) == 0:
             py_raise_owned(py_exc_new(3, cstr("keywords must be strings")))
             rc = -1
         py_decref(key)
@@ -6521,7 +6521,7 @@ def _exc_check_keywords(cls, type_name, kwargs) -> int:
                 end = _cstr_append(message, 0, type_name)
             end = _cstr_append(message, end, cstr("() takes no keyword arguments"))
             rc = -1
-        elif _exc_keyword_member(family, py_str_utf8(key)) == 0:
+        elif _exc_keyword_member(family, py_str_utf8(py_str_payload(key))) == 0:
             if family == 20:
                 end = _cstr_append(message, 0, cstr("ImportError"))
             elif family == 6:
@@ -6529,8 +6529,8 @@ def _exc_check_keywords(cls, type_name, kwargs) -> int:
             else:
                 end = _cstr_append(message, 0, cstr("NameError"))
             end = _cstr_append(message, end, cstr("() got an unexpected keyword argument '"))
-            if strlen(py_str_utf8(key)) < 64:
-                end = _cstr_append(message, end, py_str_utf8(key))
+            if strlen(py_str_utf8(py_str_payload(key))) < 64:
+                end = _cstr_append(message, end, py_str_utf8(py_str_payload(key)))
             end = _cstr_append(message, end, cstr("'"))
             rc = -1
         py_decref(key)
@@ -6557,7 +6557,7 @@ def _exc_set_keywords(target, kwargs) -> int:
         value = py_dict_get(kwargs, key)
         rc = -1
         if ptr_is_null(value) == 0:
-            rc = py_obj_setattr(target, py_str_utf8(key), value)
+            rc = py_obj_setattr(target, py_str_utf8(py_str_payload(key)), value)
             py_decref(value)
         py_decref(key)
         index = index + 1
@@ -6825,12 +6825,12 @@ def _constructor_keyword_error(slots, tokens, tag: int, owner, nargs: int, maxim
         if ptr_is_null(key) == 0:
             # The message is copied out before the key is released, and the
             # key before the exception allocates.
-            if _type_of(key) != PY_TYPE_STR:
+            if py_str_check(key) == 0:
                 py_decref(key)
                 py_raise_owned(py_exc_new(3, cstr("keywords must be strings")))
                 status = -1
-            elif _constructor_accepts_keyword(tag, maximum, py_str_utf8(key)) == 0:
-                text = py_str_utf8(key)
+            elif _constructor_accepts_keyword(tag, maximum, py_str_utf8(py_str_payload(key))) == 0:
+                text = py_str_utf8(py_str_payload(key))
                 at = _cstr_append(message, 0, owner)
                 at = _cstr_append(message, at, cstr("() got an unexpected keyword argument '"))
                 length = strlen(text)

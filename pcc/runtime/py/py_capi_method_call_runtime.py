@@ -9,7 +9,7 @@ is not general foreign NEW/borrowed-reference lifetime or extension unloading.
 __pcc_runtime_port__ = True
 
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
-from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_TUPLE
 from pcc.unsafe import (
     calloc, cstr, free, global_load_ptr, int_to_ptr, is_tagged_int,
     load_i32, load_i64, load_ptr, memset, null, ptr_add, ptr_eq, ptr_is_null,
@@ -19,6 +19,7 @@ from pcc.unsafe import (
 pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_note_frame_enter_checked = extern("pcc_gc_note_frame_enter_local_checked", (c_ptr, c_ptr), c_int64)
@@ -257,7 +258,7 @@ def _method_view_fill(slots: c_ptr, view: c_ptr, positional: int, keywords: int,
         if _method_view_item(view, key_index, ptr_add(pair, 24), -1) == 0:
             return 0
         key: c_ptr = load_ptr(load_ptr(view, _VIEW_OWNERS * 8), key_index * 8)
-        if ptr_is_null(key) != 0 or is_tagged_int(key) != 0 or load_i32(key, 8) != PY_TYPE_STR:
+        if py_str_check(key) == 0:
             _method_error(slots, cstr("keyword names must be strings"))
             return 0
         if _method_view_item(view, positional + index, ptr_add(pair, 32), positional + index) == 0:

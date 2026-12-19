@@ -13403,14 +13403,14 @@ def _list_sort_keywords(slots, tokens) -> int:
         if _special_adopt(slots, tokens, _LIST_SORT_NAME) != 0:
             return -1
         name = load_ptr(slots, _LIST_SORT_NAME * C_POINTER_SIZE)
-        if ptr_is_null(name) != 0 or is_tagged_int(name) != 0 or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        if ptr_is_null(py_str_payload(name)) != 0:
             py_raise_owned(py_exc_new(3, cstr("keywords must be strings")))
             return -1
         store_ptr(slots, _LIST_SORT_VALUE * C_POINTER_SIZE,
             py_dict_get(load_ptr(slots, _LIST_SORT_KWARGS * C_POINTER_SIZE), name))
         if _special_adopt(slots, tokens, _LIST_SORT_VALUE) != 0:
             return -1
-        text = py_str_utf8(load_ptr(slots, _LIST_SORT_NAME * C_POINTER_SIZE))
+        text = py_str_utf8(py_str_payload(load_ptr(slots, _LIST_SORT_NAME * C_POINTER_SIZE)))
         if _strs_eq(text, cstr("key")) != 0:
             value = load_ptr(slots, _LIST_SORT_VALUE * C_POINTER_SIZE)
             if ptr_is_null(value) == 0 and ptr_eq(value, global_load_ptr("py_None")) == 0:

@@ -122,3 +122,52 @@ def test_keyword_binding_semantic_parity(tmp_path, pcc_runtime_archive, python_p
     actual = subprocess.run([str(output)], capture_output=True, text=True, timeout=60)
     assert (actual.returncode, actual.stderr) == (0, "")
     assert actual.stdout.splitlines() == reference.stdout.splitlines()
+
+
+def test_str_subclass_keyword_names_keep_identity(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "keyword_names.py"
+    source.write_text('''
+class Name(str):
+    pass
+
+class Options:
+    def __init__(self, base, dtype, ndim, mode):
+        self.values = (base, dtype, ndim, mode)
+
+def bind(dtype, *, mode):
+    return dtype, mode
+
+def keep(**values):
+    return next(iter(values))
+
+def main():
+    mode = Name("mode")
+    options = {"dtype": 7, Name("ndim"): 3, mode: "c"}
+    print(Options(1, **options).values)
+    print(bind(4, **{mode: "abc"}))
+    print(keep(**{mode: 9}) is mode)
+    items = [1, 2, 3]
+    items.sort(**{Name("reverse"): True})
+    print(items)
+    print(ImportError("missing", **{Name("name"): "target"}).name)
+    try:
+        bind(**{Name("unexpected"): 2})
+    except TypeError as error:
+        print(str(error))
+    try:
+        bind(0, **{Name("dtype"): 2, mode: "a"})
+    except TypeError as error:
+        print(str(error))
+    try:
+        keep(**{7: 9})
+    except TypeError as error:
+        print(str(error))
+
+main()
+''', encoding="utf-8")
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, check=True, timeout=15)
+    output = tmp_path / "keyword_names"
+    python_program_compiler(str(source), str(output), backend="self",
+                            runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
+    actual = subprocess.run([str(output)], capture_output=True, timeout=20)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, reference.stdout, reference.stderr)

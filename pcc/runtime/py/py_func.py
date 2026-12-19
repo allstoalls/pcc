@@ -99,6 +99,7 @@ _FRAME_DESC_QUALNAME = 16
 _FRAME_DESC_FILENAME = 24
 _FRAME_DESC_FIRSTLINENO = 32
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
@@ -1604,7 +1605,7 @@ def _member_keyword_capable(kinds, names, key, n: int) -> int:
         if kind == 0 or kind == 2:
             formal = py_tuple_get(names, index)
             if ptr_is_null(formal) == 0:
-                equal: int = py_str_eq(formal, key)
+                equal: int = py_str_eq(formal, py_str_payload(key))
                 py_decref(formal)
                 if equal != 0:
                     return 1
@@ -1685,7 +1686,7 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
         item: int = 0
         while item < count:
             key = py_list_get(keys, item)
-            if ptr_is_null(key) or is_tagged_int(key) or load_i32(key, 8) != PY_TYPE_STR:
+            if ptr_is_null(py_str_payload(key)) != 0:
                 if ptr_is_null(key) == 0:
                     py_decref(key)
                 py_decref(keys)
@@ -1870,7 +1871,7 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
         nkw: int = py_list_len(kw_keys)
         while k < nkw and ptr_is_null(result):
             key = py_list_get(kw_keys, k)
-            if ptr_is_null(key) or is_tagged_int(key) or load_i32(key, 8) != PY_TYPE_STR:
+            if ptr_is_null(py_str_payload(key)) != 0:
                 if ptr_is_null(key) == 0:
                     py_decref(key)
                 py_decref(posonly_as_kw)
@@ -1883,7 +1884,7 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
             while j < n and match < 0:
                 formal = py_tuple_get(names, j)
                 if ptr_is_null(formal) == 0:
-                    if py_str_eq(formal, key) != 0:
+                    if py_str_eq(formal, py_str_payload(key)) != 0:
                         match = j
                         match_kind = _sig_kind(kinds, j)
                     py_decref(formal)

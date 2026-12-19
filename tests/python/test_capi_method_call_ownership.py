@@ -86,6 +86,7 @@ class MethodModel:
             ptr_is_null=lambda value: int(value == 0), is_tagged_int=lambda value: value & 1,
             int_to_ptr=lambda value: value, load_ptr=self.load, load_i64=self.load,
             load_i32=self.load32, store_ptr=self.store, store_i64=self.store,
+            py_str_check=lambda value: int(value != 0 and value & 1 == 0 and self.load32(value, 8) == 4),
             store_i32=self.store, stack_alloc=self.allocate, calloc=self.calloc,
             memset=self.zero, free=self.free, global_addr=lambda name: name,
             global_load_ptr=lambda name: self.NONE,

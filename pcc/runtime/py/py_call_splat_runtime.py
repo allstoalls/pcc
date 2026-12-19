@@ -29,6 +29,7 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
@@ -513,7 +514,9 @@ def py_call_validate_kwargs(kwargs) -> int:
     while index < count and valid != 0:
         key = pcc_gc_resolve_root_slot_unlocked(ptr_add(entries, index * DICTENTRY_SIZE + DICTENTRY_KEY_OFFSET), 0)
         if not ptr_is_null(key):
-            if _type_of(key) != PY_TYPE_STR:
+            # The key itself must reach **kwargs. Inspect the immutable
+            # payload of a str subclass without coercion or user callbacks.
+            if _type_of(key) != PY_TYPE_STR and py_str_check(key) == 0:
                 valid = 0
         index = index + 1
     pcc_py_gc_minor_graph_unlock()
