@@ -173,6 +173,22 @@ def test_ci_stage_deadline_remains_positive_and_capped(tmp_path, timeout):
         _options(tmp_path, PCC_BOOTSTRAP_STAGE_TIMEOUT=timeout)
 
 
+def test_stage_smoke_stops_if_native_compiler_cannot_start(tmp_path, monkeypatch, capsys):
+    options = _options(tmp_path, PCC_BOOTSTRAP_STAGE_EXEC_DELAY="0")
+    options.out_dir.mkdir(parents=True)
+    stage_binary = tmp_path / "pcc1"
+    commands = []
+
+    def fail_help(command, **kwargs):
+        commands.append(command)
+        return bootstrap.subprocess.CompletedProcess(command, 9 if "--help" in command else 0)
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", fail_help)
+    assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == 9
+    assert commands == [[str(stage_binary), "--help"]]
+    assert "--help" in capsys.readouterr().err
+
+
 def test_stage_smoke_uses_an_explicit_runtime_archive(tmp_path, monkeypatch):
     """A compiled stage cannot rebuild the runtime archive, so hand it one.
 
@@ -207,6 +223,7 @@ def test_stage_smoke_uses_an_explicit_runtime_archive(tmp_path, monkeypatch):
         return subprocess_module.CompletedProcess(command, 0)
 
     monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    monkeypatch.setattr(bootstrap, "_check_smoke_result", lambda *args: 0)
     assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == 0
     assert seen["PCC_RUNTIME_ARCHIVE"] == str(runtime)
 
@@ -294,10 +311,32 @@ def test_smoke_context_is_failure_only_and_cannot_replace_gate(tmp_path, monkeyp
             return subprocess_module.CompletedProcess(command, returncode)
         return subprocess_module.CompletedProcess(command, 0)
     monkeypatch.setattr(bootstrap, "_smoke_ownership_context", diagnostic)
+    monkeypatch.setattr(bootstrap, "_check_smoke_result", lambda *args: 0)
     monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
     assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == expected
     assert seen == (["context"] if expected else [])
     assert not list(options.out_dir.glob("stage-smoke.*"))
+
+
+def test_stage_smoke_compares_output_and_checks_both_images(tmp_path, monkeypatch):
+    from scripts import verify_nolibpython
+
+    images = []
+    monkeypatch.setattr(verify_nolibpython, "check_native_linkage", lambda path: images.append(path) or [])
+    compiler, program = tmp_path / "pcc2", tmp_path / "smoke"
+    actual = f"True {2**80 + 42}\n".encode()
+    assert bootstrap._check_smoke_result(compiler, program, b"", "") == 98
+    assert bootstrap._check_smoke_result(compiler, program, actual, "unexpected") == 98
+    assert bootstrap._check_smoke_result(compiler, program, actual, "") == 0
+    assert images == [compiler, program]
+
+    def linked(path):
+        if path == program:
+            raise ValueError("binary links libpython")
+        return []
+
+    monkeypatch.setattr(verify_nolibpython, "check_native_linkage", linked)
+    assert bootstrap._check_smoke_result(compiler, program, actual, "") == 99
 
 
 def _owned_runtime(monkeypatch, tmp_path, result=None):

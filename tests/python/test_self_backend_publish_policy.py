@@ -62,6 +62,7 @@ def test_bootstrap_stage_barrier_exec_smokes_published_stage_binary(
         return subprocess_module.CompletedProcess(command, 0)
 
     monkeypatch.setattr(bootstrap.subprocess, "run", fake_run)
+    monkeypatch.setattr(bootstrap, "_check_smoke_result", lambda *args: 0)
     assert bootstrap.stage_exec_barrier(stage_binary, 1, options) == 0
 
     assert calls[0][0] == str(stage_binary)

@@ -84,6 +84,11 @@ Every invocation needs `-x`; a timed-out partial run is not green evidence.
 Broad validation begins after focused checks pass, implementation is complete
 and overlapping inputs are stable with identities recorded. Build dependent
 stages in order: pcc0 -> pcc1 -> pcc2 -> pcc3. Stop at the first failed boundary.
+The [bootstrap driver](../scripts/bootstrap.py) runs each compiler with
+`--help`, compiles a function with `-o`, and compares the program's output
+and error stream with CPython. The probe exercises object identity, exception
+handling and an integer outside signed 64-bit range. The driver checks both
+images for Python library dependencies and ELF or Mach-O CPython imports.
 When pcc2 is byte-identical to pcc1, pcc2 already reproduces itself and the
 drivers skip Stage3 ([why](../scripts/bootstrap.py)).
 Do not discover bugs with five cold chains or keep widening timeouts. Diagnose

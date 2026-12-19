@@ -54,6 +54,7 @@ import argparse
 from collections.abc import Mapping
 import contextlib
 from dataclasses import dataclass
+import io
 import json
 import os
 from pathlib import Path
@@ -673,6 +674,43 @@ def owned_runtime_archive(environment: Mapping[str, str]) -> str:
         ) from exc
 
 
+_SMOKE_PROGRAM = """\
+def exercise(value):
+    items = [value]
+    alias = items
+    try:
+        raise ValueError("probe")
+    except ValueError:
+        alias.append(42)
+    print(items is alias, items[0] + items[1])
+
+exercise(2 ** 80)
+"""
+
+
+def _check_smoke_result(compiler: Path, program: Path, stdout: bytes, stderr: str) -> int:
+    from scripts.verify_nolibpython import check_native_linkage
+
+    # Only the supervisor runs the constant reference program. Neither
+    # native compiler nor its output can delegate work to this interpreter.
+    reference = io.StringIO()
+    with contextlib.redirect_stdout(reference):
+        exec(_SMOKE_PROGRAM, {})
+    if stdout.replace(b"\r\n", b"\n") != reference.getvalue().encode() or stderr:
+        print(f"stage smoke differs from CPython: stdout={stdout!r} stderr={stderr[-512:]!r}",
+              file=sys.stderr)
+        return 98
+    for path in (compiler, program):
+        try:
+            libraries = check_native_linkage(path)
+        except (OSError, ValueError) as error:
+            print(f"stage smoke linkage failed for {path.name}: {error}", file=sys.stderr)
+            return 99
+        print(f"stage smoke {path.name} libraries={libraries!r}")
+    print(f"stage smoke matches CPython: {reference.getvalue().strip()}")
+    return 0
+
+
 def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
     """Native execution gate: run the built compiler and a smoke program.
 
@@ -682,7 +720,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
     which is now only the short delay below.
     """
 
-    subprocess.run(
+    help_result = subprocess.run(
         [str(out_exe), "--help"],
         cwd=str(ROOT),
         env=_without_stage2_checkpoint(_without_stage1_checkpoint(options.child_env())),
@@ -690,6 +728,9 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
         stderr=subprocess.DEVNULL,
         check=False,
     )
+    if help_result.returncode:
+        print(f"stage {stage} smoke --help failed: rc={help_result.returncode}", file=sys.stderr)
+        return help_result.returncode
     if options.stage_exec_delay and options.stage_exec_delay != "0":
         time.sleep(float(options.stage_exec_delay))
     smoke_dir = Path(tempfile.mkdtemp(prefix="stage-smoke.", dir=str(options.out_dir)))
@@ -697,9 +738,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
         smoke_src = smoke_dir / "smoke.py"
         smoke_out = smoke_dir / "smoke"
         smoke_err = smoke_dir / "smoke.stderr"
-        smoke_src.write_text(
-            "def main() -> int:\n    return 0\n\nmain()\n", encoding="utf-8"
-        )
+        smoke_src.write_text(_SMOKE_PROGRAM, encoding="utf-8")
         # The smoke compile doubles as a refcount-provenance audit: in probe
         # mode 2 the runtime reports the first refcount operation that reaches
         # a pointer which is not a managed object (a freed cell, a raw value).
@@ -737,7 +776,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                         command,
                         cwd=str(ROOT),
                         env=environment,
-                        stdout=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE if phase == "execution" else subprocess.DEVNULL,
                         stderr=error_stream,
                         check=False,
                     )
@@ -784,7 +823,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                     for line in stderr_text.splitlines()[-20:]:
                         print(line, file=sys.stderr)
                 return returncode
-        return 0
+        return _check_smoke_result(out_exe, smoke_out, completed.stdout, stderr_text)
     finally:
         shutil.rmtree(smoke_dir, ignore_errors=True)
 
