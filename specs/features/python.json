@@ -296,6 +296,31 @@
       "id": "capi.pycfunction",
       "title": "C function objects and callback inputs",
       "url": "https://docs.python.org/3.15/c-api/structures.html#c.PyCFunction_NewEx"
+    },
+    {
+      "id": "capi.cython-modules",
+      "title": "Module construction, references and attributes",
+      "url": "https://docs.python.org/3.15/c-api/import.html#c.PyImport_AddModuleRef"
+    },
+    {
+      "id": "capi.cython-operators",
+      "title": "In-place arithmetic, matrix multiplication and byte decoding",
+      "url": "https://docs.python.org/3.15/c-api/number.html#c.PyNumber_InPlaceAdd"
+    },
+    {
+      "id": "capi.integer-constants",
+      "title": "Parsing integer constants from a C string",
+      "url": "https://docs.python.org/3.15/c-api/long.html#c.PyLong_FromString"
+    },
+    {
+      "id": "capi.metaclass-spec",
+      "title": "C extension metaclasses and type names",
+      "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_FromMetaclass"
+    },
+    {
+      "id": "stdlib.unicode-lookup",
+      "title": "Unicode character name lookup",
+      "url": "https://docs.python.org/3.15/library/unicodedata.html#unicodedata.lookup"
     }
   ],
   "features": [
@@ -2248,7 +2273,7 @@
       "scope": "Construct bound functions from static method definitions with PyCFunction_New and PyCFunction_NewEx. Keep receiver identity and module metadata through collection. Check exception classes and instances and copy sized byte arrays including embedded nulls.",
       "implementation": {
         "status": "supported",
-        "source_revision": "3b534caed16d4997ee58df1156a6621ba7883063",
+        "source_revision": "f228b2eb99004bf18f6cdb2ce04a77a66d3d8e3c",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
@@ -2276,6 +2301,192 @@
       "tests": [
         "tests/python/test_capi_cython_callbacks.py::test_cpython_callback_objects",
         "tests/python/test_capi_cython_callbacks.py::test_native_callback_objects"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-cython-modules",
+      "title": "Module construction, references and attributes",
+      "chapter_ids": [
+        "capi.cython-modules"
+      ],
+      "scope": "Create unregistered modules by name and share the interpreter cache with C extensions. Retain the module across a collection. Distinguish borrowed and owned results, handle non-module entries, delete attributes and check range objects. Object imports accept absolute names and observe fromlist. Relative imports remain unsupported.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "a9824e41eeb76ca8ec150afee233c3d319f64142",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_module_runtime.py",
+            "sha256": "f1bda2dd7ef2bdda464617f34493b0bec8210084a5cfb2fe8abba9331457372a"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_import_runtime.py",
+            "sha256": "2116331992cc5ae3195d5e83ac3ae2f9383203bfffd7f516064a2f9b0df9dcbe"
+          },
+          {
+            "path": "pcc/runtime/py/py_module_attrs_runtime.py",
+            "sha256": "ae6db44561c04615c05e235840bf0ae6ed9e1e886991f62cc02862370f0ed47b"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_object_attr_runtime.py",
+            "sha256": "348dc582be873eb153dacdd140e6942723fd841f14590e3b9e99da8b7682794d"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_sequence_runtime.py",
+            "sha256": "9f72cb691de347f7a548c84ff54572c0199dd70e5cf830a3696a5a981dba94a6"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "428d9ee67870441f67637ab8086278e9d258e61f878a3a1791bba456e4f76626"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_cython_modules.py::test_cpython_module_helpers",
+        "tests/python/test_capi_cython_modules.py::test_native_module_helpers"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-cython-operators",
+      "title": "In-place arithmetic, matrix multiplication and byte decoding",
+      "chapter_ids": [
+        "capi.cython-operators"
+      ],
+      "scope": "Route +=, *=, /=, //=, >>= and matrix multiplication through the native number protocol. Exercise list identity, NotImplemented and reflected methods. Decode sized ASCII and Latin-1 spans with embedded nulls and check error handling.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "a9824e41eeb76ca8ec150afee233c3d319f64142",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_number_runtime.py",
+            "sha256": "15ac141fb66e37f403fd60a1720365326a05283101afb8ed6065ac675163f493"
+          },
+          {
+            "path": "pcc/runtime/py/py_protocol_runtime.py",
+            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_unicode_runtime.py",
+            "sha256": "4b546adb5da6d409bfbeef55c076bc34170553765b238828d81268cc9abbc41c"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_stubs.py",
+            "sha256": "b20aa8201f56c5f1e19deb1242731dcf16c7cbc3d81c84eb7212249c87c43d7d"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "428d9ee67870441f67637ab8086278e9d258e61f878a3a1791bba456e4f76626"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_cython_operators.py::test_cpython_operator_helpers",
+        "tests/python/test_capi_cython_operators.py::test_native_operator_helpers"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-integer-constants",
+      "title": "Parsing integer constants from a C string",
+      "chapter_ids": [
+        "capi.integer-constants"
+      ],
+      "scope": "Read ASCII digits and separators with base detection or bases 2 through 36. Return arbitrary-precision integers and set the end pointer in the original source. Check adjacent base-32 constants, errors and a null output pointer.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "a9824e41eeb76ca8ec150afee233c3d319f64142",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_str_conv_runtime.py",
+            "sha256": "1a5061a6a30f3613f2e905ee459a4cae33a25cca05843375b479f77831a2d522"
+          },
+          {
+            "path": "pcc/runtime/py/py_int_parse.py",
+            "sha256": "d26922b24bebd2d70570c058cdd5809500785a243699bc13ded4c37995e61c4c"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "428d9ee67870441f67637ab8086278e9d258e61f878a3a1791bba456e4f76626"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_integer_constants.py::test_cpython_integer_table",
+        "tests/python/test_capi_integer_constants.py::test_native_integer_table"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-metaclass-spec",
+      "title": "C extension metaclasses and type names",
+      "chapter_ids": [
+        "capi.metaclass-spec"
+      ],
+      "scope": "Select a compatible metaclass in the single-base extension layout. Preserve module ownership and use the Python qualified name for user classes, builtin classes and C types. Metaclasses with a custom tp_new or larger instance layout remain outside this subset.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "a9824e41eeb76ca8ec150afee233c3d319f64142",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_module_state_runtime.py",
+            "sha256": "041c3f012631452d528b0d4c1599c6845c5b2bd47485e48f0d65afd133427f77"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "c0ce2f50f50e818acbcd9d6e28ca95a9d197eb189e012dd37348e73f6388bca4"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
+            "sha256": "23ed958dcd04c631aedcae5417df6150805b3f92fff3afcbdeaeb3a0d088bdb2"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "428d9ee67870441f67637ab8086278e9d258e61f878a3a1791bba456e4f76626"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_cython_types.py::test_cpython_type_slots",
+        "tests/python/test_capi_cython_types.py::test_native_type_slots"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.stdlib.unicode-lookup",
+      "title": "Unicode character name lookup",
+      "chapter_ids": [
+        "stdlib.unicode-lookup"
+      ],
+      "scope": "Look up Unicode 17 names, aliases and named sequences using the native database. Support case-insensitive ASCII spellings and byte names, and report invalid names and argument types.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "a9824e41eeb76ca8ec150afee233c3d319f64142",
+        "sources": [
+          {
+            "path": "pcc/stdlib/unicodedata.py",
+            "sha256": "b8335e82f015bfa5a156fa957640957e7701f469a1ac337622f3eec34323b27b"
+          },
+          {
+            "path": "scripts/generate_unicode_name_data.py",
+            "sha256": "b088b05a6c208161beb97cacdd2243efce400bcb77dab9342eb19f7203a3293e"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_unicode_lookup.py::test_character_names_and_case",
+        "tests/python/test_native_unicode_lookup.py::test_aliases_sequences_and_errors",
+        "tests/python/test_native_unicode_lookup.py::test_native_name_lookup"
       ],
       "diagnostics": [],
       "evidence": []
