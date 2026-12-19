@@ -68,11 +68,27 @@ print(codecs.getencoder("ascii")("aé", "replace"))
 print(codecs.getdecoder("UTF16")(b"\xfe\xff\x00A"))
 print(codecs.getdecoder("UTF16")(b"A\x00"))
 print(codecs.getencoder("utf_16")("\U0001f30d"))
+print(codecs.getdecoder("UTF 16LE")(bytearray(b"A\x00")))
+print(codecs.getencoder("utf----16") is codecs.getencoder("utf16"))
 for lookup in (codecs.getencoder, codecs.getdecoder):
+    for name in ("missing-codec", "ut f8", "utf.16"):
+        try:
+            lookup(name)
+        except LookupError:
+            print("unknown", name)
     try:
-        lookup("missing-codec")
-    except LookupError:
-        print("unknown")
+        lookup(None)
+    except TypeError:
+        print("invalid encoding name")
+for invalid in (42, "text", [65]):
+    try:
+        codecs.getdecoder("utf-8")(invalid)
+    except TypeError:
+        print("invalid buffer")
+try:
+    codecs.getencoder("utf-8")(b"text")
+except TypeError:
+    print("invalid text")
 '''
 
 

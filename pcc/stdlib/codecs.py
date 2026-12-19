@@ -26,7 +26,21 @@ BOM = BOM_UTF16
 
 
 def _encoding_key(encoding: str) -> str:
-    return encoding.lower().replace("_", "-").replace(" ", "")
+    # As in encodings.normalize_encoding, punctuation separates runs.
+    # Removing spaces would alias an invalid "ut f8" to a cached UTF-8.
+    if not isinstance(encoding, str):
+        raise TypeError("lookup() argument must be str")
+    parts = []
+    separator = False
+    for ch in encoding.lower():
+        if "a" <= ch <= "z" or "0" <= ch <= "9" or ch == ".":
+            if separator and parts:
+                parts.append("-")
+            parts.append(ch)
+            separator = False
+        else:
+            separator = True
+    return "".join(parts)
 
 
 def _bytes_text(data: bytes) -> str:
@@ -277,12 +291,16 @@ def _codec_functions(name):
     # CodecInfo holds the callables themselves. Returning bound methods on
     # each lookup would create distinct objects even for the same encoding.
     def encoder(input, errors="strict"):
+        if not isinstance(input, str):
+            raise TypeError("encoder input must be str")
         if name in ("utf-16", "unicode-escape", "raw-unicode-escape"):
             return encode(input, name, errors), len(input)
         return input.encode(name, errors), len(input)
 
     def decoder(input, errors="strict"):
-        data = bytes(input)
+        # bytes(integer) and bytes(iterable) also construct bytes, even
+        # though those values do not export a buffer.
+        data = input if type(input) is bytes else bytes(memoryview(input))
         if name in ("utf-16", "unicode-escape", "raw-unicode-escape"):
             return decode(data, name, errors), len(data)
         return data.decode(name, errors), len(data)
