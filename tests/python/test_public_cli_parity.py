@@ -94,11 +94,12 @@ def test_explicit_c_backend_is_not_overwritten(monkeypatch):
     import pcc.driver.cli_core as core
 
     captured = []
-    monkeypatch.setattr(core, "cli_main", lambda args: captured.append(args) or 0)
+    monkeypatch.setenv("PCC_BACKEND", "invalid-default")
+    monkeypatch.setattr(core, "execute_cli", lambda **options: captured.append(options) or 0)
     assert bootstrap.bootstrap_cli_main(["--backend", "self", "input.c"]) == 0
-    parsed, status, error = core.parse_cli_args(captured[0])
-    assert status == 0, error
-    assert parsed[-7] == "self"
+    assert len(captured) == 1
+    assert captured[0]["path"] == "input.c"
+    assert captured[0]["backend"] == "self"
 
 
 def test_removed_llvm_backend_is_rejected_for_c():
