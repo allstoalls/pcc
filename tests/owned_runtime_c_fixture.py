@@ -6,20 +6,13 @@ import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
-
-from pcc.backend.elf_x86_64 import read_archive_payloads
-from pcc.driver.project import TranslationUnit
-from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-from pcc.frontends.python import owned_runtime_build, pipeline
-from pcc.frontends.python.pipeline_targets import host_target_triple
-from pcc.ir.optimization.driver import optimize_ir
-from tests.runtime_fixture_provenance import _verified_test_runtime_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def admitted_runtime(explicit: str | Path | None = None) -> Path:
+    from tests.runtime_fixture_provenance import _verified_test_runtime_archive
+
     if explicit is None:
         explicit = os.environ.get("PCC_RUNTIME_ARCHIVE")
     assert explicit, "whole-runtime control needs an explicitly admitted PCC_RUNTIME_ARCHIVE"
@@ -30,6 +23,8 @@ def admitted_runtime(explicit: str | Path | None = None) -> Path:
 
 
 def runtime_member(directory: Path, module: str) -> Path:
+    from pcc.backend.elf_x86_64 import read_archive_payloads
+
     archive = admitted_runtime()
     name = module + ".o"
     matches = [payload for member, payload in read_archive_payloads(archive.read_bytes()) if member == name]
@@ -40,6 +35,10 @@ def runtime_member(directory: Path, module: str) -> Path:
 
 
 def runtime_ir(source: Path, output: Path, target: str | None = None) -> Path:
+    from pcc.frontends.python import owned_runtime_build, pipeline
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.ir.optimization.driver import optimize_ir
+
     target = target or host_target_triple()
     if not pipeline._is_py_runtime_library_source(str(source)):
         directory = output.parent / "py_runtime_owned_fixture/py"
@@ -99,6 +98,14 @@ def link_c_harness(
     runtime_archive: str | Path | None = None,
 ):
     """Original C text -> owned frontend/emitter/linker -> real runtime closure."""
+    # Bounded probes run this function in a child. Keep compiler imports
+    # out of test collection and the supervising worker.
+    from unittest.mock import patch
+
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
     archive = admitted_runtime(runtime_archive)
     target = host_target_triple()
     evaluator = CEvaluator(backend="self", target_triple=target)

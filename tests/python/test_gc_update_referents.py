@@ -442,6 +442,7 @@ def test_object_slot_visitor_counts_roles_and_rewrites(tmp_path, pcc_runtime_arc
     ]
 
 
+@pytest.mark.xdist_group(name="cext_slot_traversal")
 @pytest.mark.parametrize("cast_slot", (False, True))
 def test_object_slot_visitor_routes_capi_extension_object_slots(
     tmp_path, pcc_runtime_archive, cast_slot,
