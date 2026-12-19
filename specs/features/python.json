@@ -221,6 +221,11 @@
       "id": "stdlib.contextlib.closing",
       "title": "Closing a resource on block exit",
       "url": "https://docs.python.org/3.15/library/contextlib.html#contextlib.closing"
+    },
+    {
+      "id": "lexical.fstrings",
+      "title": "Formatted string literals",
+      "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#f-strings"
     }
   ],
   "features": [
@@ -1687,6 +1692,36 @@
         "tests/python/test_native_utility_templates.py::test_template_provider_in_both_import_modes",
         "tests/python/test_native_utility_templates.py::test_template_and_closing_match_cpython",
         "tests/python/test_recursive_stdlib_import_codegen.py::test_pcc_stdlib_from_import_constant_stays_native"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.fstrings.inequality",
+      "title": "Inequality in formatted string replacement fields",
+      "chapter_ids": [
+        "lexical.fstrings"
+      ],
+      "scope": "Parse != in a replacement field, including a conditional expression or a comparison preceding !r and a format specifier. Discover literal imports on the right of the comparison.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "1fe98a8b3384903cd43f58e4f0b10f641a78fcb2",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/py_parse.py",
+            "sha256": "e6ee44601d5f9c1eabb84615abeec9443c6de6f8b07b5d19c63c7080af0229bb"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "a3464fe1a22ee320ebde7ede99be1231c510806ac4e9893e12e60b45e7ac08b2"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_pipeline_import_scan.py::test_fstring_comparison_does_not_hide_imports_after_not_equal",
+        "tests/python/test_fstring_build_string.py::test_reference_output_matches_cpython",
+        "tests/python/test_fstring_build_string.py::test_fstring_build_string_native"
       ],
       "diagnostics": [],
       "evidence": []

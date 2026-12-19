@@ -410,6 +410,13 @@ on macOS arm64 substituted all 56 naming sections from Cython's utility
 files with the same 222,018 output bytes as CPython. It linked only
 libSystem. This isolates template substitution from running Cython itself.
 
+At `1fe98a8b3`, the host Python frontend parsed and lifted the Cython
+3.2.4 package and its `cython.py` entry (124 files). The conditional in
+`FusedNode._unpack_argument` keeps [an inequality in an f-string field](../tests/python/test_fstring_build_string.py).
+Generating IR for the executable's 174-module closure found no direct
+CPython bridge calls. Six Cython functions still contained only an error
+path, including `tentatively_scan` and two buffer helpers using `locals()`.
+
 By default the generated C reads CPython's own structures, such
 as the digits of an integer, which pcc's objects do not have. Cython's Limited
 API mode uses public functions instead; it still needs functions, types and

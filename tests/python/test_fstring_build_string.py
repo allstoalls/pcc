@@ -26,12 +26,6 @@ import sys
 
 import pytest
 
-from pcc.frontends.python import py_ast as pa
-from pcc.frontends.python.codegen.layer1 import L1CodeGen
-from pcc.frontends.python.parser import parse as parse_with_cpython_ast
-from pcc.frontends.python.py_lift import parse_and_lift
-from pcc.frontends.python.type_infer import infer_module
-
 
 SOURCE = '''class Loud(str):
     def upper(self):
@@ -129,6 +123,8 @@ method box 7:  2!
 
 
 def _concat_calls(node, found):
+    from pcc.frontends.python import py_ast as pa
+
     if isinstance(node, pa.Call) and isinstance(node.func, pa.Name):
         if node.func.ident == "__pcc_fstring_concat":
             found.append(node)
@@ -146,6 +142,8 @@ def _concat_calls(node, found):
 
 
 def _binop_adds(node, found):
+    from pcc.frontends.python import py_ast as pa
+
     if isinstance(node, pa.BinOp) and node.op == "+":
         found.append(node)
     if isinstance(node, (tuple, list)):
@@ -166,14 +164,20 @@ PROBE = '''def probe(line: str, opcode: str) -> bool:
 '''
 
 
+def _lift_probe(source, lift):
+    # Keep the compiler out of idle test workers during native linking.
+    if lift == "pcc":
+        from pcc.frontends.python.py_lift import parse_and_lift
+        return parse_and_lift(source, "probe.py", "probe")
+    from pcc.frontends.python.parser import parse
+    return parse(source, "probe.py")
+
+
 @pytest.mark.parametrize("lift", ["pcc", "cpython_ast"])
 def test_lifts_join_fstring_parts_with_build_string_intrinsic(lift):
     # Both lifts produce one builtin concat per joined part and no ``+``.
     source = 'def probe(a, b):\n    return f"<{a}|{b!r}:{b:>3}>"\n'
-    if lift == "pcc":
-        module = parse_and_lift(source, "probe.py", "probe")
-    else:
-        module = parse_with_cpython_ast(source, "probe.py")
+    module = _lift_probe(source, lift)
     concats = _concat_calls(module, [])
     assert len(concats) == 6
     assert all(call.builtin_callee and len(call.args) == 2 for call in concats)
@@ -189,10 +193,7 @@ def test_fstring_join_in_class_keeps_intrinsic_name_and_mangles_fields(lift):
         "    def label(self, width):\n"
         "        return f'box {self.__n}:{width}!'\n"
     )
-    if lift == "pcc":
-        module = parse_and_lift(source, "probe.py", "probe")
-    else:
-        module = parse_with_cpython_ast(source, "probe.py")
+    module = _lift_probe(source, lift)
     concats = _concat_calls(module, [])
     assert len(concats) == 4
     text = repr(module)
@@ -201,6 +202,11 @@ def test_fstring_join_in_class_keeps_intrinsic_name_and_mangles_fields(lift):
 
 
 def test_fstring_join_is_typed_str_and_feeds_native_str_method():
+    from pcc.frontends.python import py_ast as pa
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
     module = infer_module(parse_and_lift(PROBE, "probe.py", "probe"))
     concats = _concat_calls(module, [])
     assert concats and all(isinstance(call.ty, pa.StrType) for call in concats)
