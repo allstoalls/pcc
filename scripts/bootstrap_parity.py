@@ -135,3 +135,16 @@ def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment
         print(f"stage parity failed for {compiler.name}: {error}", file=sys.stderr)
         return 96
     return 0
+
+
+def main(argv=None) -> int:
+    """Run the same stage barrier under a portable supervisor's tree guard."""
+    from scripts import bootstrap
+
+    compiler, directory, stage = sys.argv[1:] if argv is None else argv
+    options = bootstrap.Options(dict(os.environ, PCC_BOOTSTRAP_OUT_DIR=directory))
+    return bootstrap.stage_exec_barrier(Path(compiler), int(stage), options)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

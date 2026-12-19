@@ -170,6 +170,8 @@ def test_stage1_deadline_does_not_extend_runtime_later_stages_or_canaries(
             assert deadline == (6000 if stage1_timeout is None else stage1_timeout)
         elif "-o" in command or "pcc.frontends.python.owned_runtime_build" in command:
             assert deadline == 6000
+        elif "scripts.bootstrap_parity" in command:
+            assert not native and deadline == 6000
         else:
             canary_runs += 1
             assert native and deadline == 60
@@ -177,11 +179,38 @@ def test_stage1_deadline_does_not_extend_runtime_later_stages_or_canaries(
     assert canary_runs == 1 + stage_limit
 
 
+def test_reused_compiler_must_repeat_host_parity_before_stage2(tmp_path, monkeypatch):
+    events = _fake_platform(tmp_path, monkeypatch)
+    common = platform.run_chain("0", tmp_path / "shared", stage_limit=1, jobs=4)
+    first = common["stages"][0]
+    assert first["parity"]["command"][-3] == common["compiler_path"]
+    assert first["peak_command_tree_rss"] == 10
+    assert first["stage_wall_seconds"] >= 0
+    original = platform.run
+    events.clear()
+
+    def reject(command, **options):
+        if "scripts.bootstrap_parity" in command:
+            assert command[-3:] == [common["compiler_path"], str(tmp_path / "peer"), "1"]
+            raise RuntimeError("pcc0 and pcc1 differ")
+        return original(command, **options)
+
+    monkeypatch.setattr(platform, "run", reject)
+    with pytest.raises(RuntimeError, match="pcc0 and pcc1 differ"):
+        platform.run_chain("0", tmp_path / "peer", shared=common, jobs=4)
+    assert not _stage_compile_events(events)
+    failure = json.loads((tmp_path / "peer/failure.json").read_text())
+    assert "parity" not in failure["incomplete_stage"]
+    assert failure["stages"] == []
+    assert "parity" in first
+
+
 def test_stage1_deadline_survives_run_chain_lock_recursion(tmp_path, monkeypatch):
     events = _fake_platform(tmp_path, monkeypatch)
     platform.run_chain("0", tmp_path / "chain", stage_limit=1,
                        timeout=6000, stage1_timeout=7200)
-    assert [event[4] for event in events] == [6000, 7200, 6000, 60]
+    assert [event[4] for event in events] == [6000, 7200, 6000, 60, 6000]
+    assert "scripts.bootstrap_parity" in events[-1][0]
 
 
 def test_same_integration_run_peers_wait_and_reuse_the_common_build(tmp_path, monkeypatch):

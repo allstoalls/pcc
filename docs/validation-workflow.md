@@ -93,7 +93,13 @@ The [parity check](../scripts/bootstrap_parity.py) also runs the same Python
 source through pcc0, compares CLI status and both output streams, and
 compiles and executes single- and multi-unit C inputs with both compilers.
 Native commands have no host Python or external toolchain on their search
-path. A separate Stage2 invocation rechecks its input compiler before use.
+path. The portable driver runs the same barrier under its process-tree
+watchdog in addition to its native-only collector canary. A separate
+Stage2 invocation rechecks its input compiler before use. Each portable
+record reports the elapsed stage time and the largest observed command
+tree alongside the separate compile, canary and parity observations.
+Use an outer tree sampler for whole-stage RSS qualification, including
+the supervisor. A reused Stage1 observation covers revalidation only.
 These controls supplement the full host/native program and corpus matrices.
 When pcc2 is byte-identical to pcc1, pcc2 already reproduces itself and the
 drivers skip Stage3 ([why](../scripts/bootstrap.py)).

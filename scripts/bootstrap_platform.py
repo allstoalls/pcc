@@ -557,6 +557,7 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                 if not _runtime_identity_matches(runtime, runtime_identity):
                     raise RuntimeError("runtime archive changed before stage " + str(stage))
                 compiler_digest = _digest(compiler[0])
+                stage_started = time.monotonic()
                 input_compiler = Path(compiler[0])
                 output = out_dir / ("pcc" + str(stage) + suffix)
                 stage_env = _stage_compiler_environment(
@@ -574,6 +575,8 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                     record["reused"] = True
                     record["shared_path"] = str(output)
                     record["shared_build_seconds"] = record["seconds"]
+                    for field in ("parity", "stage_wall_seconds", "peak_command_tree_rss"):
+                        record.pop(field, None)
                     record["seconds"] = 0
                     record["peak_tree_rss"] = 0
                 else:
@@ -690,6 +693,17 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                 expected = f"{gc_backend}\n{2 ** 80 + 42}\n"
                 if log.read_text(encoding="utf-8").replace("\r\n", "\n") != expected:
                     raise RuntimeError("native GC/function/object/integer/exception canary failed")
+                # The separate, native-only canary remains guarded against
+                # foreign executables. This guard also contains the CPython
+                # and pcc0 controls, so the supervisor itself is a host job.
+                # Apply the barrier to the actual compiler, including reuse,
+                # before admitting any dependent stage.
+                parity = guarded(
+                    [sys.executable, "-m", "scripts.bootstrap_parity",
+                     str(output), str(out_dir), str(stage)],
+                    cwd=ROOT, env=environment, log_path=out_dir / f"parity{stage}.log",
+                    timeout=timeout, rss_limit=rss_limit, native=False,
+                )
                 if source_identity(allow_dirty) != source:
                     raise RuntimeError("source changed during native canary " + str(stage))
                 if not _runtime_identity_matches(runtime, runtime_identity):
@@ -705,6 +719,11 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
                     # A native stage whose output equals its compiler is the
                     # fixed point; a difference is kept only for diagnosis.
                     record["compiler_identity"] = compare_files(input_compiler, output).receipt()
+                record["parity"] = parity
+                record["stage_wall_seconds"] = time.monotonic() - stage_started
+                record["peak_command_tree_rss"] = max(
+                    phase["peak_tree_rss"] for phase in (record, canary_compile, canary_run, parity)
+                )
                 if stage == 1 and stage1_function_map:
                     # Only the successful actual stage and native canary own
                     # this optional attestation. Validation failure is not a

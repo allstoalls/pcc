@@ -353,9 +353,14 @@ def test_real_producer_owner_records_only_failed_child_and_preserves_budgets(fix
         assert not (out / "failure-identity.json").exists()
         assert not (out / "failure.json").exists()
     expected_deadlines = [654, 321] + ([60] if failure_phase != "canary_compile" else [])
+    expected_native = [False] + [True] * (len(expected_deadlines) - 1)
+    if failure_phase is None:
+        assert "scripts.bootstrap_parity" in observed[-1][0]
+        expected_deadlines.append(321)
+        expected_native.append(False)
     assert [item[1] for item in observed] == expected_deadlines
     assert all(item[2] == 1073741824 for item in observed)
-    assert [item[3] for item in observed] == [False] + [True] * (len(observed) - 1)
+    assert [item[3] for item in observed] == expected_native
 
 
 @pytest.mark.parametrize("diagnostic_error", [ValueError(PRIVATE), SystemExit(0), KeyboardInterrupt()])
@@ -425,7 +430,8 @@ def test_actual_shared_then_reused_gc0_failure_keeps_its_own_identity_and_limits
     shared_before = json.dumps(shared, sort_keys=True)
     compiler = Path(shared["compiler_path"])
     compiler_before = compiler.read_bytes()
-    assert [item[1] for item in seen] == [654, 321, 60]
+    assert [item[1] for item in seen] == [654, 321, 60, 321]
+    assert "scripts.bootstrap_parity" in seen[-1][0]
     seen.clear()
     with pytest.raises(subprocess.CalledProcessError) as raised:
         producer.run_chain("0", case["out_dir"], stage_limit=1, lock_held=True, shared=shared,
@@ -665,7 +671,8 @@ def test_optional_identity_cleanup_must_not_change_primary_outcome(tmp_path, mon
         receipt = producer.run_chain('0', out, stage_limit=1, lock_held=True,
                                      timeout=321, stage1_timeout=654, rss_limit=1073741824)
         assert [stage['stage'] for stage in receipt['stages']] == [1]
-        assert len(events) == 4
+        assert len(events) == 5
+        assert "scripts.bootstrap_parity" in events[-1][0]
 
 
 
@@ -747,7 +754,7 @@ def test_denied_initial_cleanup_preserves_outcome_and_rejects_untouched_stale_id
         assert state["failure_writes"] == 0
     assert cleanup_attempts == [stale] and forbidden_calls == []
     assert stale.read_bytes() == old_bytes and stale.stat().st_mode == old_mode
-    assert [row[1] for row in state["calls"]] == ([654, 321] if child_fails else [654, 321, 60])
+    assert [row[1] for row in state["calls"]] == ([654, 321] if child_fails else [654, 321, 60, 321])
     assert all(row[2] == 1073741824 for row in state["calls"])
     with pytest.raises(ValueError, match="current failure identity is unavailable"):
         diagnostic.verify_current_identity(case["root"], case["out_dir"],

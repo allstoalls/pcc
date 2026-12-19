@@ -8,6 +8,25 @@ import pytest
 from scripts import bootstrap_parity as parity
 
 
+def test_portable_barrier_checks_the_selected_image_in_a_private_directory(tmp_path, monkeypatch):
+    from scripts import bootstrap
+
+    compiler = tmp_path / "shared" / "pcc1"
+    directory = tmp_path / "qualification"
+    runtime = str(tmp_path / "libpy_runtime_pcc_py.a")
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", runtime)
+    monkeypatch.setenv("PCC_BOOTSTRAP_OUT_DIR", str(compiler.parent))
+
+    def check(image, stage, options):
+        assert image == compiler and stage == 1
+        assert options.out_dir == directory
+        assert options.child_env()["PCC_RUNTIME_ARCHIVE"] == runtime
+        return 96
+
+    monkeypatch.setattr(bootstrap, "stage_exec_barrier", check)
+    assert parity.main([str(compiler), str(directory), "1"]) == 96
+
+
 @pytest.mark.parametrize("difference", ["returncode", "stdout", "stderr", "both_broken"])
 def test_cli_rejects_native_drift_and_broken_host(monkeypatch, tmp_path, difference):
     compiler = tmp_path / "pcc1"
