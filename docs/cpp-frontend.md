@@ -281,8 +281,14 @@ definition carries the obligation, and the definitions that pcc cannot prove
 stay diagnosed. Comma expressions work in statements, conditions and `return`.
 
 `new (std::nothrow) T` returns null when the allocation fails, and
-`::operator new(n)` and `::operator delete(p)` work by name with `<new>`. The
-constructor of a declared local object may bind a `const T &` parameter to a
+`::operator new(n)` and `::operator delete(p)` work by name with `<new>`.
+On macOS arm64, `pcc.build(..., kind="sharedlib")` supplies the same weak
+allocation defaults as an executable when the C++ objects need them.
+The [shared library tests](../tests/c/test_owned_shared_api.py) check that
+the defaults stay private, user replacements win and an extension can
+export just its entry point. Allocation failure in ordinary `new` aborts.
+
+The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
 class has only implicit, trivial special members.
 
