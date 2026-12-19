@@ -4,7 +4,9 @@ import textwrap
 from pcc.frontends.python.pipeline import compile_python
 
 
-def test_no_init_class_call_accepts_keyword_attrs_without_libpython(tmp_path):
+def test_no_init_class_call_rejects_keyword_args_without_libpython(tmp_path):
+    # As in CPython, object's constructor takes no arguments when the class
+    # defines neither __new__ nor __init__; the arguments are still evaluated.
     src = tmp_path / "class_kwargs_no_init.py"
     src.write_text(
         textwrap.dedent(
@@ -12,9 +14,15 @@ def test_no_init_class_call_accepts_keyword_attrs_without_libpython(tmp_path):
             class Box:
                 pass
 
-            b = Box(label="x", count=3)
-            print(b.label)
-            print(b.count)
+            def label():
+                print("label evaluated")
+                return "x"
+
+            try:
+                b = Box(label=label(), count=3)
+            except TypeError as error:
+                print(error)
+            print(type(Box()).__name__)
             """
         )
     , encoding="utf-8")
@@ -26,10 +34,10 @@ def test_no_init_class_call_accepts_keyword_attrs_without_libpython(tmp_path):
         ir_scaffold_mode="on",
     )
     out = subprocess.check_output([str(exe)], text=True).splitlines()
-    assert out == ["x", "3"]
+    assert out == ["label evaluated", "Box() takes no arguments", "Box"]
 
 
-def test_no_init_field_class_accepts_extra_keyword_attrs_without_libpython(tmp_path):
+def test_no_init_field_subclass_rejects_args_without_libpython(tmp_path):
     src = tmp_path / "field_class_extra_kwargs_no_init.py"
     src.write_text(
         textwrap.dedent(
@@ -37,8 +45,14 @@ def test_no_init_field_class_accepts_extra_keyword_attrs_without_libpython(tmp_p
             class Box:
                 x = 0
 
-            b = Box(4, label="x")
-            print(b.label)
+            class Crate(Box):
+                pass
+
+            try:
+                b = Crate(4, label="x")
+            except TypeError as error:
+                print(error)
+            print(Crate().x)
             """
         )
     , encoding="utf-8")
@@ -50,7 +64,7 @@ def test_no_init_field_class_accepts_extra_keyword_attrs_without_libpython(tmp_p
         ir_scaffold_mode="on",
     )
     out = subprocess.check_output([str(exe)], text=True).splitlines()
-    assert out == ["x"]
+    assert out == ["Crate() takes no arguments", "0"]
 
 
 def test_self_dunder_class_constructor_starstar_kwargs_without_libpython(tmp_path):

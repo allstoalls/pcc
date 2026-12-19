@@ -38,7 +38,6 @@ def _generate(source):
     ("import threading as th\n", "th.Thread", "threading.Thread"),
     ("from typing import NamedTuple\n", "NamedTuple", "typing.NamedTuple"),
     ("import typing\n", "typing.NamedTuple", "typing.NamedTuple"),
-    ("from typing import TypedDict\n", "TypedDict", "typing.TypedDict"),
     ("from enum import Flag\n", "Flag", "enum.Flag"),
     ("import enum\n", "enum.IntFlag", "enum.IntFlag"),
     # typing's collections.abc aliases need the module's own import of
@@ -64,6 +63,9 @@ def test_owned_module_name_without_a_native_class_is_rejected(header, base, qual
     "import abc\n\n\nclass Meta(abc.ABCMeta):\n    pass\n",
     "from abc import ABCMeta as Base\n\n\nclass Meta(Base):\n    pass\n",
     "class Thread:\n    pass\n\n\nclass W(Thread):\n    pass\n",
+    # A TypedDict class binds a typing form (typeddict_classes.py).
+    "from typing import TypedDict\n\n\nclass D(TypedDict):\n    a: int\n\n\nclass E(D, total=False):\n    b: str\n",
+    "import typing\n\n\nclass D(typing.TypedDict):\n    a: int\n",
 ])
 def test_class_lowering_owned_names_and_user_classes_still_lower(source):
     _generate(source)

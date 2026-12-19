@@ -58,6 +58,11 @@ the check, but the body does not yet call its overrides.
 A float argument of an `int` parameter raises the same TypeError at the call
 instead of being truncated. An `int` argument of a `float` parameter becomes a
 float, so `type(x)` in the body is `float` where CPython reports `int`.
+
+`typing` is resolved at compile time. A `TypeAlias` and a class statement
+deriving from `TypedDict` name typing forms for annotations and bind no
+run-time value: reading one as a value, such as calling a `TypedDict` class
+to build a dict, is a compile-time error.
 `float`, `bool` and `frozenset` parameters and the fields a dataclass
 `__init__` takes are not checked yet.
 

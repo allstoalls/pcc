@@ -2289,6 +2289,12 @@ class CallExpressionLoweringMixin:
                             expr.args,
                             kwargs=expr.kwargs,
                         )
+                if (class_info is not None and (expr.args or expr.kwargs)
+                        and self.class_lowering._class_constructs_as_plain_object(class_info, set())):
+                    # object's constructor takes no arguments: TypeError.
+                    return self.class_lowering.emit_instantiate(
+                        class_name, expr.args, self, kwargs=expr.kwargs,
+                    )
                 inst = self._emit_no_init_field_instance(
                     class_name,
                     expr.args,

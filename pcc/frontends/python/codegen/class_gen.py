@@ -9833,6 +9833,32 @@ class ClassLowering:
 
     # ------------------------------------------------------ instantiation
 
+    def _class_constructs_as_plain_object(self, info, seen: set) -> bool:
+        """Whether ``info`` and every base are classes of this module that
+        define neither ``__new__`` nor ``__init__``, rooted at object: calling
+        the class runs object's own constructor."""
+        if info.name in seen:
+            return True
+        seen.add(info.name)
+        owner = getattr(info, "owning_module", None)
+        if owner and owner != (self.parent.ast_module.name or ""):
+            return False
+        if info.extern_method_defs or "__new__" in info.methods or "__init__" in info.methods:
+            return False
+        if self._find_method_def(info.name, "__init__") is not None:
+            return False
+        if self._find_method_def(info.name, "__new__") is not None:
+            return False
+        if info.metaclass_name is not None or info.runtime_decorators:
+            return False
+        for name in self._class_declared_base_names(info):
+            if name == "object":
+                continue
+            base_info = self.classes.get(name)
+            if base_info is None or not self._class_constructs_as_plain_object(base_info, seen):
+                return False
+        return True
+
     def _class_bases_include_exception(self, info) -> bool:
         """True if any direct base of ``info`` is a builtin exception class
         (Exception, ValueError, ...). Used to give a no-``__init__`` exception
@@ -10055,6 +10081,24 @@ class ClassLowering:
                     ):
                         queue.append(parent_expr.ident)
         init_ast_fd = self._find_method_def(init_info.name, "__init__")
+        if (init_fn is None and init_ast_fd is None and (arg_exprs or kwargs)
+                and self._class_constructs_as_plain_object(info, set())):
+            # object.__new__ and object.__init__ take no arguments when the
+            # class overrides neither: CPython evaluates the arguments, then
+            # raises "Box() takes no arguments".
+            for arg_expr in arg_exprs:
+                parent._emit_expr(arg_expr)
+            for _keyword, keyword_value in kwargs:
+                parent._emit_expr(keyword_value)
+            message = parent._pooled_cstr_ptr(class_name + "() takes no arguments", ".exc.msg")
+            exc = builder.call(
+                runtime["py_exc_new"],
+                [ir.Constant(_I64, 3), message],
+                name=self._fresh("exc.TypeError"),
+            )
+            builder.call(runtime["py_raise"], [exc])
+            parent._emit_post_call_err_check(None, release_on_error=(inst,))
+            return inst
         should_call_init = init_fn is not None
         init_called = False
         if not should_call_init and init_ast_fd is not None:

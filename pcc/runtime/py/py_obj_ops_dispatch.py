@@ -295,6 +295,7 @@ py_tuple_getattr = extern("py_tuple_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_is_tuple_subclass = extern("py_class_is_tuple_subclass", (c_ptr,), c_int64)
 py_tuple_class_call = extern("py_tuple_class_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_is_str_subclass = extern("py_class_is_str_subclass", (c_ptr,), c_int64)
+py_class_takes_no_arguments = extern("py_class_takes_no_arguments", (c_ptr,), c_int64)
 py_str_subclass_new = extern("py_str_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
@@ -7286,6 +7287,22 @@ def _metaclass_type_new(metatype, args, kwargs):
     return out
 
 
+def _raise_class_takes_no_arguments(cls) -> None:
+    """object.__new__'s TypeError: "Box() takes no arguments"."""
+    class_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    if ptr_is_null(class_name) != 0:
+        class_name = cstr("object")
+    message = malloc(strlen(class_name) + 32)
+    if ptr_is_null(message) != 0:
+        py_raise_owned(py_exc_new(3, cstr("object() takes no arguments")))
+        return
+    at: int = _cstr_append(message, 0, class_name)
+    at = _cstr_append(message, at, cstr("() takes no arguments"))
+    store_i8(message, at, 0)
+    py_raise_owned(py_exc_new(3, message))
+    free(message)
+
+
 def _class_call_new(callable_obj, args, kwargs):
     """``cls.__new__(cls, *args)``, or a plain allocation when undefined.
 
@@ -7526,6 +7543,9 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         if adapter >= 0:
             # map, filter, zip, enumerate, reversed: CPython's argument rules.
             return py_iter_adapter_call(adapter, args, kwargs)
+        if (nargs != 0 or nkwargs != 0) and py_class_takes_no_arguments(callable) != 0:
+            _raise_class_takes_no_arguments(callable)
+            return null()
         inst = _class_call_new(callable, args, kwargs)
         if ptr_is_null(inst) != 0:
             return null()

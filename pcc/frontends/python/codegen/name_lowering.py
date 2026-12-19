@@ -904,6 +904,27 @@ class NameLoweringMixin:
             return self.builder.load(sink, name=self._fresh("ellipsis.current"))
         return self.builder.load(gv, name=self._fresh("ellipsis"))
 
+    def _reject_typing_form_value(self, ident: str) -> None:
+        """Refuse a read of ``ident`` when it names a typing alias that binds
+        no value (a TypeAlias, a TypedDict class, a typing form's alias),
+        whose global is never stored. Functions are lowered before the module
+        body records its aliases, so the module's compile-time typing names
+        bound by an assignment count too. A name another module-level
+        statement binds too keeps that statement's binding."""
+        lowering = getattr(self, "class_lowering", None)
+        if ident not in self._typing_metadata_aliases:
+            if lowering is None or ident not in lowering.module_value_names():
+                return
+            if ident not in lowering._typing_compile_time_names()[0]:
+                return
+        if lowering is not None and lowering.module_binding_counts().get(ident, 0) > 1:
+            return
+        raise L1CodegenError(
+            "PCC-PY-TYPING-VALUE-UNIMPLEMENTED: " + repr(ident)
+            + " is a typing form, which pcc resolves at compile time;"
+            + " it has no run-time value"
+        )
+
     def _emit_name(self, expr: Name) -> ir.Value:
         # Both parsers use this impossible identifier for literal syntax.
         # It cannot be shadowed by local, global or class namespace bindings.
@@ -995,6 +1016,7 @@ class NameLoweringMixin:
                 return self._emit_str_literal(self.ast_module.docstring)
             if expr.ident in ("True", "False"):
                 return ir.Constant(_I1, 1 if expr.ident == "True" else 0)
+            self._reject_typing_form_value(expr.ident)
             if builtin_name_uses_module_lookup(self, expr.ident):
                 # The module's own binding comes first; the builtin is read
                 # only while that binding is unbound, as CPython's global

@@ -29,6 +29,7 @@ from typing import Optional
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
 from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
+from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
 from pcc.frontends.python.class_body_statements import lower_class_body_statements
 from pcc.frontends.python.function_annotations import (
     add_decorated_annotate_accessors,
@@ -1533,11 +1534,13 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
 def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
-    Freestanding integer constants fold to their values, and a builtin named
-    as a value (``f = len``) gets its Python wrapper before inference
-    (freestanding and runtime-port modules have none). Every path that lifts
-    a module for compilation must finish it here.
+    A TypedDict class statement binds its typing form, freestanding integer
+    constants fold to their values, and a builtin named as a value
+    (``f = len``) gets its Python wrapper before inference (freestanding and
+    runtime-port modules have none). Every path that lifts a module for
+    compilation must finish it here.
     """
+    lifted = lower_typeddict_classes(lifted)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))
     started = profile_begin(None)

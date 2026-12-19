@@ -856,6 +856,11 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.typeddict_classes"] = {
+        "lower_typeddict_classes": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
+        ),
+    }
     out["pcc.frontends.python.builtin_function_values"] = {
         "inject_builtin_function_values": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),

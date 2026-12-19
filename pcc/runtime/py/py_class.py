@@ -1583,6 +1583,31 @@ def py_class_is_bytes_subclass(cls) -> int:
     return 0
 
 
+@c_abi_export("py_class_takes_no_arguments")
+def py_class_takes_no_arguments(cls) -> int:
+    """1 when calling ``cls`` reaches object's own constructor: its MRO holds
+    only the program's classes and object, and none defines ``__new__`` or
+    ``__init__``. CPython's object.__new__ then refuses arguments."""
+    if not _ptr_is_class(cls):
+        return 0
+    flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & (_EXCEPTION_SUBCLASS_CLASS_FLAG | PY_FLAG_CLASS_DICT_SUBCLASS
+                 | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return 0
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(owner)
+        if tag != -1 and tag != -2:
+            return 0
+        index = index + 1
+    if _object_overrides(cls, cstr("__new__")) != 0:
+        return 0
+    return 1 if _object_overrides(cls, cstr("__init__")) == 0 else 0
+
+
 @c_abi_export("py_class_number_base")
 def py_class_number_base(cls) -> int:
     """PY_TYPE_INT or PY_TYPE_FLOAT when ``cls`` is int or float or derives
