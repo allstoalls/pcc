@@ -462,6 +462,14 @@ no generated C in the input tree, the original Meson invocation for
 `Cython.Compiler.Parsing`. Running the version command does not exercise
 this import.
 
+The [name lookup test](../tests/python/test_native_unicode_lookup.py) checks
+every Unicode 17 character name against CPython 3.15 and runs representative
+aliases, named sequences, ideographs and errors natively. Regenerate the
+packed data with
+`uv run python scripts/generate_unicode_name_data.py --ucd <directory>`
+using the pinned `NameAliases.txt` and `NamedSequences.txt`.
+The native executable needs neither file.
+
 By default the generated C reads CPython's own structures, such
 as the digits of an integer, which pcc's objects do not have. With
 `-DPy_LIMITED_API=0x030e0000`, host pcc on macOS arm64 parsed all nine
@@ -480,6 +488,17 @@ including `PyTraceBack_Here` and `Py_CompileString`. After adding
 the same reference input emitted an arm64 object with 20 undeclared
 calls. Keep these diagnostic inputs separate from the unmodified census
 and from native Cython output.
+
+Separate Limited API extensions exercise the generated code's
+[callable and exception checks](../tests/python/test_capi_cython_callbacks.py),
+[module table](../tests/python/test_capi_cython_modules.py),
+[heap types](../tests/python/test_capi_cython_types.py) and
+[operators and decoders](../tests/python/test_capi_cython_operators.py).
+The [integer table test](../tests/python/test_capi_integer_constants.py)
+reads the two consecutive base-32 constants from the PCG64 generator.
+The first is `2**64`. Both values and the byte positions returned by
+`PyLong_FromString` must agree with CPython. These probes ran on macOS
+arm64 with host pcc and the self backend.
 
 A program that imports NumPy contains its Python modules as native code and
 loads `_multiarray_umath` from a separate file with `dlopen`. Installed packages
