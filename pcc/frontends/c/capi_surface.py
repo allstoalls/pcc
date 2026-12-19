@@ -219,6 +219,12 @@ _DEFAULT_SYMBOLS = (
         True,
     ),
     CApiSymbol(
+        "PyUnicode_InternInPlace",
+        "unicodeobject.h",
+        CApiPriority.RUNTIME_CORE,
+        True,
+    ),
+    CApiSymbol(
         "PyUnicode_FromKindAndData",
         "unicodeobject.h",
         CApiPriority.RUNTIME_CORE,

@@ -49,6 +49,7 @@ from pcc.unsafe import (
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_intern = extern("py_str_intern", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 # bytes.decode's decoder: a new str, or NULL with CPython's
 # UnicodeDecodeError raised. Codec 0 is utf-8 and 1 ascii; mode 0 is strict.
@@ -137,7 +138,25 @@ def PyUnicode_FromObject(obj) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_InternFromString", "ptr", ("ptr",))
 def PyUnicode_InternFromString(value) -> c_ptr:
-    return PyUnicode_FromString(value)
+    original = PyUnicode_FromString(value)
+    if ptr_is_null(original):
+        return null()
+    result = py_str_intern(original)
+    py_decref(original)
+    return result
+
+
+@c_abi_typed_export("PyUnicode_InternInPlace", "void", ("ptr",))
+def PyUnicode_InternInPlace(slot) -> None:
+    if ptr_is_null(slot):
+        return
+    original = load_ptr(slot, 0)
+    if not _is_str(original):
+        return
+    result = py_str_intern(original)
+    if not ptr_is_null(result):
+        store_ptr(slot, 0, result)
+        py_decref(original)
 
 
 @c_abi_typed_export("PyUnicode_AsUTF8", "ptr", ("ptr",))

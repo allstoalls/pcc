@@ -17,6 +17,7 @@ _recursion_set_c: "extern" = extern("py_sys_setrecursionlimit", (c_int64,), c_in
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _error_pending = extern("py_err_occurred", (), c_int64)
 _handled_current = extern("py_exc_handled_current", (), c_obj)
+_intern_string = extern("py_str_intern", (c_obj,), c_obj)
 
 # Use the compiler's kernel-backed argv projection to construct real pcc
 # strings. Publishing this module must not expose raw extern ``char *`` values
@@ -93,8 +94,15 @@ def getfilesystemencodeerrors() -> str:
     return "surrogateescape"
 
 
-def intern(value: str) -> str:
-    return value
+def intern(value, /) -> str:
+    if _native_sys.implementation.name != "pcc":
+        return _native_sys.intern(value)
+    if type(value) is not str:
+        if isinstance(value, str):
+            raise TypeError("can't intern " + type(value).__name__)
+        name = "None" if value is None else type(value).__name__
+        raise TypeError("intern() argument must be str, not " + name)
+    return _intern_string(value)
 
 
 def exception():

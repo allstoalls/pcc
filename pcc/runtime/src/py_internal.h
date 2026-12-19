@@ -127,6 +127,9 @@ int64_t pcc_platform_socket_peer_text(
  * set layout, as CPython's PySet_Type and PyFrozenSet_Type do; the bit is
  * set before the object is published and never cleared. */
 #define PY_FLAG_SET_FROZEN 0x200000
+/* On an exact str this bit records a weak intern table entry. Remove it
+ * before freeing the string. Image literals already live for the process. */
+#define PY_FLAG_STR_INTERNED 0x200000
 /* Bit 21 on an exception object (PY_TYPE_EXC): its message slot owns the
  * whole args tuple, which holds two or more arguments. With no argument the
  * slot is NULL and with one it holds that argument, as py_exc_new leaves

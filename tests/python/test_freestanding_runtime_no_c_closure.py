@@ -3302,6 +3302,7 @@ def test_c_api_unicode_thin_wrappers_are_owned_by_pcc_python(
         "PyUnicode_FromStringAndSize",
         "PyUnicode_FromObject",
         "PyUnicode_InternFromString",
+        "PyUnicode_InternInPlace",
         "PyUnicode_AsUTF8",
         "PyUnicode_AsUTF8AndSize",
         "PyUnicode_AsUTF8String",

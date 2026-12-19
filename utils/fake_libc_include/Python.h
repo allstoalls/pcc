@@ -1096,6 +1096,7 @@ PyObject *PyUnicode_FromFormat(const char *format, ...);
 PyObject *PyUnicode_FromFormatV(const char *format, va_list vargs);
 PyObject *PyUnicode_Join(PyObject *separator, PyObject *seq);
 PyObject *PyUnicode_InternFromString(const char *value);
+void PyUnicode_InternInPlace(PyObject **value);
 PyObject *PyUnicode_FromKindAndData(int kind, const void *buffer, Py_ssize_t size);
 PyObject *PyUnicode_FromOrdinal(int ordinal);
 Py_UCS4 *PyUnicode_AsUCS4(PyObject *unicode, Py_UCS4 *buffer, Py_ssize_t buflen, int copy_null);

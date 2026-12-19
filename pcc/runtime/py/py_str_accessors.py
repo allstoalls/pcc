@@ -33,6 +33,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_MALLOC_ALLOC,
     PY_FLAG_GC_PINNED,
     PY_FLAG_IMMORTAL,
+    PY_FLAG_STR_INTERNED,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -43,7 +44,14 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
+    atomic_cas_i64,
+    atomic_load_i32,
+    atomic_load_i64,
+    atomic_rmw_i32,
+    atomic_store_i64,
     cstr,
+    define_global_i64,
+    define_global_null_ptr_array,
     define_global_ptr_null,
     define_global_i32,
     define_global_i64_array,
@@ -244,6 +252,102 @@ def _utf8_char_width_before(data, end: int) -> int:
 # equality and single-character search use them: a compiled byte loop paid
 # a load, compare and branch per byte. memcmp returns a C int.
 _memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+
+
+# A weak directory for exact, immutable strings. Each raw node stores the
+# string, next node and hash. The one collector never moves these leaves.
+# The last release must unlink under the same lock before freeing the bytes.
+_INTERN_VALUE = 0
+_INTERN_NEXT = 8
+_INTERN_HASH = 16
+_INTERN_BYTES = 24
+define_global_null_ptr_array("pcc_interned_strings", 1024)
+define_global_i64("pcc_interned_strings_lock", 0)
+_intern_hash = extern("pcc_name_bytes_hash", (c_ptr, c_int64), c_int64)
+_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
+_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
+
+
+def _intern_lock() -> None:
+    _no_park_enter()
+    lock = global_addr("pcc_interned_strings_lock")
+    while atomic_cas_i64(lock, 0, 0, 1, "acquire", "relaxed") != 0:
+        pass
+
+
+def _intern_unlock() -> None:
+    atomic_store_i64(global_addr("pcc_interned_strings_lock"), 0, 0, "release")
+    _no_park_exit()
+
+
+def _intern_take_live(value) -> int:
+    # A terminal decref can precede the unlink. Never resurrect its owner.
+    if load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL:
+        return 1
+    count: i64 = i64(atomic_load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, "acquire"))
+    while count > 0:
+        old: i64 = i64(atomic_cas_i64(
+            value, PYOBJECTHEADER_REFCOUNT_OFFSET, count, count + 1, "acquire", "relaxed",
+        ))
+        if old == count:
+            return 1
+        count = old
+    return 0
+
+
+@c_abi_export("py_str_intern")
+def py_str_intern(value):
+    """Return a NEW reference. Allocation failure leaves the input unchanged."""
+    if ptr_is_null(value) or is_tagged_int(value) or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return null()
+    if atomic_load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET, "acquire") & PY_FLAG_STR_INTERNED:
+        py_incref(value)
+        return value
+    size: int = load_i64(value, PYSTROBJECT_BYTE_LEN_OFFSET)
+    data = ptr_add(value, PYSTROBJECT_DATA_OFFSET)
+    key: int = _intern_hash(data, size)
+    bucket = ptr_add(global_addr("pcc_interned_strings"), (key & 1023) * 8)
+    spare = malloc(_INTERN_BYTES)
+    _intern_lock()
+    node = load_ptr(bucket, 0)
+    while ptr_is_null(node) == 0:
+        if load_i64(node, _INTERN_HASH) == key:
+            prior = load_ptr(node, _INTERN_VALUE)
+            if (load_i64(prior, PYSTROBJECT_BYTE_LEN_OFFSET) == size
+                    and _memcmp(data, ptr_add(prior, PYSTROBJECT_DATA_OFFSET), size) == 0
+                    and _intern_take_live(prior)):
+                _intern_unlock()
+                free(spare)
+                return prior
+        node = load_ptr(node, _INTERN_NEXT)
+    if ptr_is_null(spare) == 0:
+        store_ptr(spare, _INTERN_VALUE, value)
+        store_ptr(spare, _INTERN_NEXT, load_ptr(bucket, 0))
+        store_i64(spare, _INTERN_HASH, key)
+        store_ptr(bucket, 0, spare)
+        if (load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+            atomic_rmw_i32("or", value, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_STR_INTERNED, "release")
+    _intern_unlock()
+    py_incref(value)
+    return value
+
+
+@c_abi_export("py_str_forget_interned")
+def py_str_forget_interned(value) -> None:
+    size: int = load_i64(value, PYSTROBJECT_BYTE_LEN_OFFSET)
+    key: int = _intern_hash(ptr_add(value, PYSTROBJECT_DATA_OFFSET), size)
+    link = ptr_add(global_addr("pcc_interned_strings"), (key & 1023) * 8)
+    _intern_lock()
+    node = load_ptr(link, 0)
+    while ptr_is_null(node) == 0:
+        # A new equal string can already be present. Retire by identity.
+        if ptr_eq(load_ptr(node, _INTERN_VALUE), value):
+            store_ptr(link, 0, load_ptr(node, _INTERN_NEXT))
+            break
+        link = ptr_add(node, _INTERN_NEXT)
+        node = load_ptr(link, 0)
+    _intern_unlock()
+    free(node)
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
 
 _unicode_is_alpha = extern("_PyUnicode_IsAlpha", (c_int32,), c_int32)

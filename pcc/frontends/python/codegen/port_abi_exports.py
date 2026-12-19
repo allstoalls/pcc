@@ -179,6 +179,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PY_FLAG_EXC_ARGS_TUPLE": {"kind": "constant", "value_kind": "int", "value": 2097152},
         "PY_FLAG_ITER_DICT_KEYS": {"kind": "constant", "value_kind": "int", "value": 2097152},
         "PY_FLAG_SET_FROZEN": {"kind": "constant", "value_kind": "int", "value": 2097152},
+        "PY_FLAG_STR_INTERNED": {"kind": "constant", "value_kind": "int", "value": 2097152},
         "PY_FLAG_CLASS_DICT_SUBCLASS": {"kind": "constant", "value_kind": "int", "value": 4194304},
         "PY_FLAG_GEN_INLINE_FRAME": {"kind": "constant", "value_kind": "int", "value": 4194304},
         "PY_FLAG_ITER_SET": {"kind": "constant", "value_kind": "int", "value": 4194304},

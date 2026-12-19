@@ -1109,6 +1109,7 @@ def test_capi_report_is_json_ready():
         "PyUnicode_InternFromString"
         in report["implemented_by_priority"]["runtime_core"]
     )
+    assert "PyUnicode_InternInPlace" in report["implemented_by_priority"]["runtime_core"]
     assert (
         "PyUnicode_CompareWithASCIIString"
         in report["implemented_by_priority"]["runtime_core"]
