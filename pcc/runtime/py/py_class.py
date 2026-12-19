@@ -6706,13 +6706,25 @@ def py_dict_payload(value):
     return _dict_like_storage(value)
 
 
+def _container_member_kind(tag: int, name) -> int:
+    """Slot wrapper (0) or method descriptor (1) in the list/set namespace."""
+    if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        return 1
+    if tag == PY_TYPE_LIST:
+        if _strs_eq(name, cstr("__getitem__")) != 0 or _strs_eq(name, cstr("__reversed__")) != 0:
+            return 1
+    elif _strs_eq(name, cstr("__contains__")) != 0:
+        return 1
+    return 0
+
+
 def _container_member_storage(receiver, tag: int, owner, name):
     """The container a member acts on (borrowed); NULL after CPython's
     descriptor TypeError for any other receiver."""
     storage = _container_like(receiver, tag)
     if ptr_is_null(storage) == 0 or py_err_occurred() != 0:
         return storage
-    _member_receiver_error(1, owner, name, receiver)
+    _member_receiver_error(_container_member_kind(tag, name), owner, name, receiver)
     return null()
 
 
@@ -6900,7 +6912,7 @@ def _container_member_apply(slots, receiver, storage, tag: int, owner, name):
         expected = 0
     elif _strs_eq(name, cstr("__setitem__")) != 0:
         expected = 2
-    if _member_call_check(slots, owner, name, 0, expected) != 0:
+    if _member_call_check(slots, owner, name, _container_member_kind(tag, name), expected) != 0:
         return null()
     if expected == 0:
         if _strs_eq(name, cstr("__len__")) != 0:
