@@ -797,10 +797,22 @@ _HOST_FIND_SPEC_ENV_KEYS = (
 )
 
 
+def _owned_stdlib_discovery_only() -> bool:
+    """Whether discovery admits only pcc-owned stdlib providers.
+
+    Native pcc always does: an unavailable provider must not be discovered
+    by another Python.  Host pcc does when ``PCC_OWNED_STDLIB_ONLY=1``; the
+    self-host chain sets it so pcc0 and pcc1 compile the same closure.
+    """
+    return (
+        sys.implementation.name == "pcc"
+        or os.environ.get("PCC_OWNED_STDLIB_ONLY", "") == "1"
+    )
+
+
 def _host_find_spec_origin(mod_name: str) -> str:
-    if sys.implementation.name == "pcc":
+    if _owned_stdlib_discovery_only():
         # Native discovery uses owned providers and configured source roots.
-        # An unavailable provider must not be discovered by another Python.
         return ""
     py_cmd = str(os.environ.get("PCC_HOST_PYTHON", "") or sys.executable).strip()
     # A Stage1 closure walk asked the same 32 names 2,125 times (`pcc` alone
@@ -837,7 +849,7 @@ _HOST_SITE_ROOTS_CACHE: Optional[list[str]] = None
 
 
 def _host_sysconfig_roots(keys: list[str]) -> list[str]:
-    if sys.implementation.name == "pcc":
+    if _owned_stdlib_discovery_only():
         return []
     py_cmd = str(os.environ.get("PCC_HOST_PYTHON", "") or sys.executable).strip()
     probe = (

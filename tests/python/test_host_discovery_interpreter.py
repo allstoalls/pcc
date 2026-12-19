@@ -105,3 +105,26 @@ def test_native_guards_precede_host_interpreter_resolution(monkeypatch, tmp_path
     assert _probe("origin") == ""
     assert _probe("roots") == []
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("kind", ["origin", "roots"])
+def test_owned_stdlib_only_discovery_runs_no_host_probe(monkeypatch, tmp_path, kind):
+    """The self-host chain asks pcc0 for the closure native pcc1 discovers."""
+    marker = tmp_path / "probe-was-run"
+    probe = _shim(tmp_path / "selected-python", marker, delegate=True)
+    monkeypatch.setenv("PCC_HOST_PYTHON", str(probe))
+    monkeypatch.setenv("PCC_OWNED_STDLIB_ONLY", "1")
+    monkeypatch.setattr(closure, "_HOST_FIND_SPEC_ORIGIN_CACHE", {})
+
+    assert _probe(kind) == ("" if kind == "origin" else [])
+    assert closure._locate_stdlib_module_source("http.client") is None
+    assert not marker.exists()
+
+
+def test_bootstrap_stages_discover_owned_stdlib_only():
+    from scripts import bootstrap, bootstrap_platform
+
+    options = bootstrap.Options({})
+    for stage in (1, 2, 3):
+        assert bootstrap.stage_environment(stage, options)["PCC_OWNED_STDLIB_ONLY"] == "1"
+    assert bootstrap_platform._stage_environment("0")["PCC_OWNED_STDLIB_ONLY"] == "1"

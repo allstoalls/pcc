@@ -1035,7 +1035,7 @@ def _record_event(
     index: int,
     kind: str,
     name: str,
-    payload: str,
+    payload: object,  # a value name, or its id when the plan is indexed
 ) -> None:
     block_events = events.get(block_name)
     if block_events is None:

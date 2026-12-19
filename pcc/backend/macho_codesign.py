@@ -286,7 +286,7 @@ def _signature_size(code_limit: int, identifier: bytes) -> int:
 
 
 def build_signature(
-    hashed_region: bytes,
+    hashed_region: bytes | bytearray | memoryview,
     *,
     identifier: bytes,
     exec_seg_base: int,
@@ -332,7 +332,7 @@ def _build_signature_prefix(
 
 
 def _build_signature_region(
-    hashed_region: bytes,
+    hashed_region: bytes | bytearray | memoryview,
     code_limit: int,
     *,
     identifier: bytes,
