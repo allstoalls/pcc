@@ -12,6 +12,7 @@ from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_ast import FuncDef, Return
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
+from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
 from tests.python.test_bound_find_protocol import PROGRAMS
 
 
@@ -95,6 +96,11 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
             case = {
                 "case": label, "arity": arity, "actual_receiver": actual_type,
                 "receiver_annotation": annotation,
+                "str_guard": bool(re.search(
+                    rf'\bbr i1 %"?str\.find\.recv\.is{PY_TYPE_STR}\.\d+"?,\s*'
+                    r'label %"?str\.find\.exact\.\d+"?,\s*label %"?str\.find\.subclass\.',
+                    text,
+                )),
                 "inferred_receiver": type(expression.func.obj.ty).__name__,
                 "inferred_needle": type(expression.args[0].ty).__name__,
                 "inferred_bounds": [type(arg.ty).__name__ for arg in expression.args[1:]],
@@ -107,15 +113,25 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
             (output / (label + ".py.txt")).write_text(source)
             (output / (label + ".ll")).write_text(text)
             cases.append(case)
+    ordinary = (
+        ["py_obj_load_method", "py_obj_call_method"],
+        ["py_obj_load_method", "py_obj_call_loaded_method"],
+    )
     mismatches = []
     for case in cases:
-        if case["expected_runtime"] == "ordinary-method":
-            correct = case["calls"] in (
-                ["py_obj_load_method", "py_obj_call_method"],
-                ["py_obj_load_method", "py_obj_call_loaded_method"],
+        calls = case["calls"]
+        expected = case["expected_runtime"]
+        if expected == "ordinary-method":
+            correct = calls in ordinary
+        elif case["receiver_annotation"] == "str":
+            # A str annotation admits subclasses. The bounds checks can
+            # interleave the exact and subclass arms in printed IR.
+            correct = (
+                case["str_guard"] and calls.count(expected) == 1
+                and [call for call in calls if call != expected] in ordinary
             )
         else:
-            correct = case["calls"] == [case["expected_runtime"]]
+            correct = calls == [expected]
         if not correct:
             mismatches.append(case)
     (output / "results.json").write_text(json.dumps({
