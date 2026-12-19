@@ -3246,7 +3246,13 @@ class GeneratorLoweringMixin:
                 self.runtime["py_gen_set_state"],
                 [self._generator_current_object(ctx), state],
             )
-            take_slot = self.builder.load(shared["take"], name=self._fresh("gen.exit.take.load"))
+            # A single owning park dominates its whole exit. Pass the
+            # published root cell directly and return exactly what is taken.
+            # Multiple parks may choose distinct cells or a plain value.
+            sole_owner = shared.get("sole_owner")
+            take_slot = sole_owner
+            if take_slot is None:
+                take_slot = self.builder.load(shared["take"], name=self._fresh("gen.exit.take.load"))
             # A null slot takes nothing (pcc_gc_take_slot returns null): that
             # park returns its value instead.
             taken = self.builder.call(
@@ -3258,6 +3264,9 @@ class GeneratorLoweringMixin:
                 self.current_function, self.builder._block,
                 self.builder._block._instrs[-1],
             ))
+            if sole_owner is not None:
+                self.builder.ret(taken)
+                continue
             no_take = self.builder.icmp_unsigned(
                 "==", take_slot, ir.Constant(_CSTR, None),
                 name=self._fresh("gen.exit.no.take"),
@@ -3365,8 +3374,13 @@ class GeneratorLoweringMixin:
 
     def _generator_store_park_exit(self, shared, state_id, result_slot, value) -> None:
         self.builder.store(ir.Constant(_I64, state_id), shared["state"])
+        first = "sole_owner" not in shared
+        shared["sole_owner"] = None
         if result_slot is not None:
-            self.builder.store(self._as_gc_ptr(result_slot), shared["take"])
+            owner = self._as_gc_ptr(result_slot)
+            if first:
+                shared["sole_owner"] = owner
+            self.builder.store(owner, shared["take"])
             self.builder.store(ir.Constant(_CSTR, None), shared["value"])
         else:
             self.builder.store(ir.Constant(_CSTR, None), shared["take"])

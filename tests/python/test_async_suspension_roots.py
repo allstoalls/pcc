@@ -176,6 +176,37 @@ def test_awaited_operand_has_persistent_roots_and_valid_resume_edges(expression)
     assert "store ptr " + step.group(1) in step.group(2)
 
 
+def test_shared_park_selects_the_owner_of_each_await(monkeypatch):
+    monkeypatch.delenv("PCC_GENERATOR_SHARED_EXIT", raising=False)
+    text = _emit(
+        "async def child():\n    return 42\n"
+        "async def probe():\n    return slot_args_probe(await child(), await child())\n"
+    )
+    verify_parsed_module(parse_self_backend_module(text))
+    from tests.python.test_generator_operand_root_groups import _parsed_function
+
+    module, blocks = _parsed_function(text, "user_slot_operand_probe__gen_resume")
+    roots = RootSlotContract(blocks, module.globals_)
+    published = []
+    for block, index, call in roots.rows:
+        if roots.called(call, "py_await_step"):
+            store = block.instructions[index + 1]
+            assert store.kind == "store" and store.data[1] == call.data[0]
+            cell = roots.slot(store.data[3])
+            roots.require_owning(cell)
+            published.append(cell)
+    assert len(published) == len(set(published)) == 2
+    take, = [ins for _, _, ins in roots.rows if (ins.kind == "call"
+             and (ins.data[0] or "").startswith("gen.yield.owner"))]
+    assert roots.called(take, "pcc_gc_take_slot")
+    pointer, = roots.args(take)
+    load, = [ins for _, _, ins in roots.rows if ins.kind == "load" and ins.data[0] == pointer]
+    sources = [roots.slot(ins.data[1]) for _, _, ins in roots.rows
+               if ins.kind == "store" and ins.data[3] == load.data[3] and ins.data[1] != "null"]
+    assert len(sources) == 2 and set(sources) == set(published)
+    roots.assert_frame_exits()
+
+
 @pytest.mark.parametrize("bulk", ("0", "1"))
 def test_generated_coroutine_output_slots_start_empty(monkeypatch, bulk):
     monkeypatch.setenv("PCC_DISABLE_BULK_GENERATOR_FRAME_INIT", bulk)
