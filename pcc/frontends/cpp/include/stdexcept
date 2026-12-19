@@ -1,0 +1,33 @@
+// C++17 [diagnostics], [std.exceptions]. The const char* constructors,
+// shared message lifetime, copy operations and what() are available.
+// Constructors taking std::string require its separate storage owner.
+#ifndef _PCC_CXX_STDEXCEPT
+#define _PCC_CXX_STDEXCEPT
+#include <exception>
+
+namespace std {
+#define _PCC_ERROR_CLASS(_Type, _Base)                                      \
+class _Type : public _Base {                                                \
+ public:                                                                    \
+    explicit _Type(const char *__text) : _Base(__text) {}                   \
+    _Type(const _Type &__other) noexcept : _Base(__other) {}                \
+    _Type &operator=(const _Type &__other) {                                \
+        _Base *__base = this;                                               \
+        __base->operator=(__other);                                         \
+        return *this;                                                       \
+    }                                                                       \
+    ~_Type() override {}                                                    \
+};
+
+_PCC_ERROR_CLASS(logic_error, exception)
+_PCC_ERROR_CLASS(domain_error, logic_error)
+_PCC_ERROR_CLASS(invalid_argument, logic_error)
+_PCC_ERROR_CLASS(length_error, logic_error)
+_PCC_ERROR_CLASS(out_of_range, logic_error)
+_PCC_ERROR_CLASS(runtime_error, exception)
+_PCC_ERROR_CLASS(range_error, runtime_error)
+_PCC_ERROR_CLASS(overflow_error, runtime_error)
+_PCC_ERROR_CLASS(underflow_error, runtime_error)
+#undef _PCC_ERROR_CLASS
+}
+#endif

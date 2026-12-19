@@ -240,6 +240,9 @@ class CppParser:
         # While the parameters of a template that keeps its tokens are parsed.
         self.retained_signature = False
         self.nonthrowing_definitions = set()
+        # Exact direct call nodes bound to non-throwing declarations.
+        # Indirect calls and argument expressions need their own proofs.
+        self.nonthrowing_calls = set()
         self.explicit_instantiations = set()
         # The goto statements and labels of the body that is being bound.
         self.function_jumps = None
@@ -3677,6 +3680,8 @@ class CppParser:
             from pcc.frontends.cpp.class_result_calls import selected_call
             return selected_call(self, selected, converted, coord)
         call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
+        if callee is None and selected.nonthrowing:
+            self.nonthrowing_calls.add(call)
         observer = self.lifetimes.direct_destructor_helpers
         if (observer is not None and observer[0] is self.current_function
                 and selected.template_origin is None

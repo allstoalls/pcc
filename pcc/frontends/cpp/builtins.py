@@ -70,6 +70,10 @@ def _require_count(token, arguments, expected):
 def _call(parser, name, nodes, result, coord):
     from pcc.frontends.cpp.parser import Expression
     call = c_ast.FuncCall(c_ast.ID(name, coord), c_ast.ExprList(nodes, coord), coord)
+    if name in ATOMIC or name in FENCES:
+        # These validated builtins lower to owned atomic IR. Their operands
+        # are visited independently by the constructor effect check.
+        parser.nonthrowing_calls.add(call)
     fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_")
             else unmodeled(result, "builtin constant evaluation is not implemented", coord))
     return Expression(call, result, constant_fact=fact)
