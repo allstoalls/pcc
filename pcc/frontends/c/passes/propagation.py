@@ -179,6 +179,9 @@ class _CopyPropagator(ASTTransformer):
             declared[node.name] = declared.get(node.name, 0) + 1
         elif isinstance(node, c_ast.Assignment):
             written.update(_CopyPropagator._assigned_object_names(node.lvalue))
+        elif isinstance(node, c_ast.AsmStatement):
+            for _, output, _ in node.outputs:
+                written.update(_CopyPropagator._assigned_object_names(output))
         elif isinstance(node, c_ast.UnaryOp) and node.op in ("++", "--", "p++", "p--"):
             written.update(_CopyPropagator._assigned_object_names(node.expr))
         for _, child in node.children():

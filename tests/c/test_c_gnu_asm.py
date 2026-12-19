@@ -3,8 +3,9 @@
 GCC manual, "Extended Asm" and "Asm Labels". The owned path used to erase
 asm by macro and by a text pass, which also dropped real instruction
 templates and the assignments an empty template's tied operands perform. An
-empty template now becomes the C it means (c_asm) before AST passes; a real
-template, asm goto and file-scope asm are explicit gaps. An asm label on a
+empty template becomes the C it means (c_asm) before AST passes. AArch64
+scalar FMIN/FMAX follow Arm ARM floating-point data processing (two source)
+and GCC's AArch64 operand modifiers. An asm label on a
 file-scope extern object declaration names the assembler symbol it refers to
 exactly (no Mach-O '_'), so a label that spells a C object's symbol reaches
 that object, as with clang; labels anywhere else are explicit gaps.
@@ -15,6 +16,8 @@ import subprocess
 
 import pytest
 
+from pcc.driver.project import TranslationUnit
+from pcc.frontends.c.codegen.c_declaration_state import CodegenError
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 
 PROGRAMS = {
@@ -70,7 +73,6 @@ def test_empty_file_scope_asm_has_no_effect():
 
 @pytest.mark.parametrize("name", GAPS)
 def test_unmodeled_asm_is_an_explicit_gap(name):
-    from pcc.frontends.c.codegen.c_declaration_state import CodegenError
     source, message = GAPS[name]
     with pytest.raises(CodegenError, match=message):
         CEvaluator().evaluate(source)
@@ -87,6 +89,113 @@ def test_asm_is_parsed_with_operands_not_erased():
 
 def reference_compiler():
     return shutil.which(os.environ.get("PCC_C_REFERENCE", "cc"))
+
+
+MINMAX = """
+float lo(float a, float b) {
+    float out = b;
+    __asm("fmin %s[result], %s[a], %s[b]" : [result] "=w"(out) : [a] "w"(a), [b] "w"(b));
+    return out;
+}
+float hi(float a, float b) {
+    float out = 0;
+    asm("fmax %s0,%s1,%s2" : "=w"(out) : "w"(a), "w"(b));
+    return out;
+}
+double lower(double a, double b) {
+    double out;
+    asm("fmin %d0, %d2, %d1" : "=w"(out) : "w"(a), "w"(b));
+    return out;
+}
+double higher(double a, double b) {
+    double out = 0;
+    __asm__("fmax %d[dst], %d[x], %d[y]" : [dst] "=w"(out) : [x] "w"(a), [y] "w"(b));
+    return out;
+}
+int main(void) {
+    union { unsigned bits; float f; } a, b;
+    union { unsigned long long bits; double d; } x, y;
+    a.bits = 0x80000000U;
+    b.f = hi(0.0f, a.f);
+    if (b.bits != 0 || lo(-4.0f, 2.0f) != -4.0f) return 1;
+    b.f = lo(a.f, 0.0f);
+    if (b.bits != a.bits) return 2;
+    x.bits = 0x8000000000000000ULL;
+    y.d = lower(x.d, 0.0);
+    if (y.bits != x.bits || higher(3.0, -2.0) != 3.0) return 3;
+    y.d = higher(0.0, x.d);
+    if (y.bits != 0) return 4;
+    a.bits = 0x7fc00021U;
+    b.f = hi(a.f, 1.0f);
+    if (b.bits != a.bits) return 5;
+    b.f = lo(1.0f, a.f);
+    if (b.bits != a.bits) return 6;
+    x.bits = 0x7ff8000000000021ULL;
+    y.bits = 0x7ff8000000000022ULL;
+    y.d = lower(x.d, y.d);
+    if (y.bits != 0x7ff8000000000022ULL) return 7;
+    y.d = higher(1.0, x.d);
+    if (y.bits != x.bits) return 8;
+    float inputs[2] = {5.0f, 7.0f}, outputs[2] = {0.0f, 0.0f};
+    float *p = inputs, *q = outputs;
+    asm("fmax %s0, %s1, %s2" : "=w"(*q++) : "w"(*p++), "w"(4.0f));
+    if (p != inputs + 1 || q != outputs + 1 || outputs[0] != 5.0f) return 9;
+    return 42;
+}
+"""
+
+
+def _compile_asm(source, target):
+    evaluator = CEvaluator(target_triple=target, backend="self")
+    units = evaluator.compile_translation_units(
+        [TranslationUnit("asm.c", "asm.c", source)], use_system_cpp=False, use_compile_cache=False,
+    )
+    return units[0][1]
+
+
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu"])
+def test_scalar_minmax_propagates_nan_in_ir(target):
+    ir = _compile_asm(MINMAX, target)
+    for ty, suffix in (("float", "f32"), ("double", "f64")):
+        for op in ("minimum", "maximum"):
+            assert f"call {ty} ({ty}, {ty}) @llvm.{op}.{suffix}" in ir
+
+
+@pytest.mark.parametrize("template", [
+    'asm("fmin %d0, %s1, %d2" : "=w"(r) : "w"(a), "w"(b))',
+    'asm("fmin %d0, %d1, %d2" : "+w"(r) : "w"(a), "w"(b))',
+    'asm("fmax %d0, %d1, %d2" : "=w"(r) : "w"(a), "w"(b) : "memory")',
+    'asm volatile("fmax %d0, %d1, %d2" : "=w"(r) : "w"(a), "w"(b))',
+    'asm("fmin %d0, %d1, %d[bad]" : "=w"(r) : "w"(a), "w"(b))',
+    'asm("fmin %d0, %d1, %d2; nop" : "=w"(r) : "w"(a), "w"(b))',
+    'asm("fmin %s0, %s1, %s2" : "=w"(r) : "w"(a), "w"(b))',
+])
+def test_unmodeled_scalar_asm_is_rejected(template):
+    with pytest.raises(CodegenError, match="inline assembly templates|requires matching float"):
+        _compile_asm("double f(double a, double b) { double r; " + template + "; return r; }",
+                     "arm64-apple-darwin")
+
+
+def test_scalar_minmax_requires_aarch64_target():
+    with pytest.raises(CodegenError, match="inline assembly templates"):
+        _compile_asm(MINMAX, "x86_64-unknown-linux-gnu")
+
+
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"))
+def test_scalar_minmax_native():
+    assert CEvaluator(backend="self").evaluate(MINMAX, use_compile_cache=False) == 42
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"), probe=lambda: reference_compiler() is not None)
+def test_scalar_minmax_matches_reference(tmp_path):
+    unit = tmp_path / "minmax.c"
+    unit.write_text(MINMAX)
+    binary = tmp_path / "reference"
+    subprocess.run([reference_compiler(), "-std=gnu11", "-O0", str(unit), "-o", str(binary)],
+                   check=True, timeout=60)
+    expected = subprocess.run([str(binary)], timeout=30).returncode
+    assert CEvaluator(backend="self").evaluate(MINMAX, use_compile_cache=False) == expected == 42
 
 
 @pytest.mark.integration

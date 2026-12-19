@@ -1,12 +1,12 @@
-"""GNU asm with an empty template, rewritten to the C it means before AST passes.
+"""GNU asm operand semantics and supported instruction templates.
 
 An empty template executes no instruction; only its operands matter (GCC
 manual, "Extended Asm"). An "=" output tied to an input (a digit or
 "[name]" constraint) receives that input; a "+" or untied "=" output keeps
 its value (an untied output is unspecified, so its old value is a valid
 result); every operand expression is evaluated once. Rewriting before the
-high-tier passes lets each pass see the assignment. Real templates, asm goto
-and file-scope asm are left for codegen_AsmStatement to reject explicitly.
+high-tier passes lets each pass see the assignment. Nonempty templates are
+checked at code generation, where the target and operand types are known.
 """
 from pcc.frontends.c.ast import c_ast
 
@@ -21,6 +21,42 @@ def _text(literal):
 def is_empty_template(node):
     return (isinstance(node, c_ast.AsmStatement) and not node.file_scope and not node.labels
             and "goto" not in node.qualifiers and not _text(node.template).strip())
+
+
+def aarch64_scalar_minmax(node, target):
+    """Decode one A64 FMIN or FMAX with GNU named or numbered FP registers.
+
+    A write-only destination and two distinct input bindings let us evaluate
+    the expressions once in declaration order, then select instruction order.
+    Do not turn a volatile asm or one with clobbers into a pure operation.
+    """
+    if (not target.startswith(("aarch64-", "arm64-")) or node.qualifiers or node.clobbers
+            or len(node.outputs) != 1 or len(node.inputs) != 2):
+        return None
+    fields = _text(node.template).split(None, 1)
+    if len(fields) != 2 or fields[0] not in ("fmin", "fmax"):
+        return None
+    operands = node.outputs + node.inputs
+    if [_text(constraint) for constraint, _, _ in operands] != ["=w", "w", "w"]:
+        return None
+    references = {"0": 0, "1": 1, "2": 2}
+    for index, (_, _, name) in enumerate(operands):
+        if name:
+            key = "[" + name + "]"
+            if key in references:
+                return None
+            references[key] = index
+    registers = [token.strip() for token in fields[1].split(",")]
+    if len(registers) != 3:
+        return None
+    prefix = registers[0][:2]
+    if prefix not in ("%s", "%d") or any(reg[:2] != prefix for reg in registers):
+        return None
+    order = [references.get(reg[2:]) for reg in registers]
+    if order not in ([0, 1, 2], [0, 2, 1]):
+        return None
+    operation = "minimum" if fields[0] == "fmin" else "maximum"
+    return operation, prefix == "%s", order[1] == 2
 
 
 def _void(expression, coord):

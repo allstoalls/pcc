@@ -347,6 +347,18 @@ def emit_minmax_intrinsic_call(
         raise BackendUnavailable(
             f"self backend {callee} intrinsic type mismatch in {func.name!r}"
         )
+    if callee.startswith(("llvm.minimum.", "llvm.maximum.")):
+        if (not ret_type.is_fp or ret_type.width not in (32, 64) or
+                callee not in (f"llvm.minimum.f{ret_type.width}", f"llvm.maximum.f{ret_type.width}")):
+            raise BackendUnavailable(f"self backend {callee} requires matching float/double operands")
+        op = "fmin" if callee.startswith("llvm.minimum.") else "fmax"
+        lines = materialize_value(func, lhs, lhs_type, 9, module_symbols)
+        lines.extend(materialize_value(func, rhs, rhs_type, 10, module_symbols))
+        lines.append(emitted_scalar_register_line(
+            op, reg_name(ret_type, 11), reg_name(lhs_type, 9), reg_name(rhs_type, 10),
+        ))
+        lines.extend(store_value_regs_to_value_slot(func, dest, 11))
+        return lines
     cond = {
         "llvm.smax.": "ge",
         "llvm.smin.": "le",
@@ -2860,7 +2872,7 @@ def emit_call_instruction(
             func, dest, ret_type, callee, args, module_symbols
         )
     if not is_indirect and callee.startswith(
-        ("llvm.smax.", "llvm.smin.", "llvm.umax.", "llvm.umin.")
+        ("llvm.smax.", "llvm.smin.", "llvm.umax.", "llvm.umin.", "llvm.minimum.", "llvm.maximum.")
     ):
         return emit_minmax_intrinsic_call(
             func, dest, ret_type, callee, args, module_symbols
