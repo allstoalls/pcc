@@ -21,7 +21,7 @@ not rebuilding all of CPython.
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
 | `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
-| `codecs` | skeleton+ | `encode`, `decode` and `lookup` for the codecs `str.encode` implements, with CPython's names; `unicode_escape` and `raw_unicode_escape` |
+| `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings` | skeleton+ | `warn`, filters with CPython's defaults of a release build |
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `json` | stub | loads/dumps for JSON subset used by pcc |

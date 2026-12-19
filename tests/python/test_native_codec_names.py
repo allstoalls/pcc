@@ -46,3 +46,36 @@ def _outputs(tmp_path, name, program):
 def test_codec_names_match_cpython(tmp_path):
     expected, native = _outputs(tmp_path, "codecs", _CODECS)
     assert native == expected
+
+
+_REGISTRY = r'''
+import codecs
+
+for name, alias in (
+    ("UTF8", "utf-8"), ("UTF16", "utf-16"), ("UTF-16LE", "utf_16_le"),
+    ("UTF-16BE", "utf_16_be"), ("Latin1", "iso-8859-1"), ("ASCII", "us-ascii"),
+    ("unicode_escape", "unicode-escape"), ("raw_unicode_escape", "raw-unicode-escape"),
+):
+    enc = codecs.getencoder(name)
+    dec = codecs.getdecoder(alias)
+    info = codecs.lookup(alias)
+    print(info.name, enc is info.encode, dec is codecs.lookup(name).decode)
+    text = "A" if name == "ASCII" else "Aé"
+    payload, consumed = enc(text)
+    print(payload, consumed, dec(payload))
+
+print(codecs.getencoder("ascii")("aé", "replace"))
+print(codecs.getdecoder("UTF16")(b"\xfe\xff\x00A"))
+print(codecs.getdecoder("UTF16")(b"A\x00"))
+print(codecs.getencoder("utf_16")("\U0001f30d"))
+for lookup in (codecs.getencoder, codecs.getdecoder):
+    try:
+        lookup("missing-codec")
+    except LookupError:
+        print("unknown")
+'''
+
+
+def test_codec_functions_preserve_identity_and_consumed_counts(tmp_path):
+    expected, native = _outputs(tmp_path, "codec_registry", _REGISTRY)
+    assert native == expected

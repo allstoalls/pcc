@@ -207,6 +207,12 @@ def _decode_raw_unicode_escape(data: bytes, errors: str) -> str:
 
 def decode(data: bytes, encoding: str = "utf-8", errors: str = "strict") -> str:
     key = _encoding_key(encoding)
+    if key in ("utf-16", "utf16", "u16", "csutf16"):
+        if data.startswith(BOM_UTF16_BE):
+            return data[2:].decode("utf-16-be", errors)
+        if data.startswith(BOM_UTF16_LE):
+            data = data[2:]
+        return data.decode("utf-16-le", errors)
     if key == "unicode-escape":
         return _decode_unicode_escape(data, errors)
     if key == "raw-unicode-escape":
@@ -230,6 +236,8 @@ def decode(data: bytes, encoding: str = "utf-8", errors: str = "strict") -> str:
 
 def encode(text: str, encoding: str = "utf-8", errors: str = "strict") -> bytes:
     key = _encoding_key(encoding)
+    if key in ("utf-16", "utf16", "u16", "csutf16"):
+        return BOM_UTF16 + text.encode("utf-16-le", errors)
     if key == "unicode-escape":
         return _encode_unicode_escape(text)
     if key == "raw-unicode-escape":
@@ -257,6 +265,7 @@ _CODEC_NAMES = {
     "latin-1": "iso8859-1", "latin1": "iso8859-1", "latin": "iso8859-1",
     "l1": "iso8859-1", "iso-8859-1": "iso8859-1", "iso8859-1": "iso8859-1",
     "8859": "iso8859-1", "cp819": "iso8859-1",
+    "utf-16": "utf-16", "utf16": "utf-16", "u16": "utf-16", "csutf16": "utf-16",
     "utf-16-le": "utf-16-le", "utf-16le": "utf-16-le",
     "utf-16-be": "utf-16-be", "utf-16be": "utf-16-be",
     "utf-32-le": "utf-32-le", "utf-32le": "utf-32-le",
@@ -264,17 +273,32 @@ _CODEC_NAMES = {
 }
 
 
+def _codec_functions(name):
+    # CodecInfo holds the callables themselves. Returning bound methods on
+    # each lookup would create distinct objects even for the same encoding.
+    def encoder(input, errors="strict"):
+        if name in ("utf-16", "unicode-escape", "raw-unicode-escape"):
+            return encode(input, name, errors), len(input)
+        return input.encode(name, errors), len(input)
+
+    def decoder(input, errors="strict"):
+        data = bytes(input)
+        if name in ("utf-16", "unicode-escape", "raw-unicode-escape"):
+            return decode(data, name, errors), len(data)
+        return data.decode(name, errors), len(data)
+
+    return encoder, decoder
+
+
 class CodecInfo:
     """What lookup() returns: the codec's name and its two functions."""
 
     def __init__(self, name: str) -> None:
         self.name = name
+        self.encode, self.decode = _codec_functions(name)
 
-    def encode(self, input, errors="strict"):
-        return input.encode(self.name, errors), len(input)
 
-    def decode(self, input, errors="strict"):
-        return bytes(input).decode(self.name, errors), len(input)
+_codec_cache = {}
 
 
 def lookup(encoding: str) -> CodecInfo:
@@ -283,6 +307,21 @@ def lookup(encoding: str) -> CodecInfo:
     LookupError for a name no codec has, NotImplementedError for one that
     CPython has and pcc does not.
     """
-    "".encode(encoding)
     key = _encoding_key(encoding)
-    return CodecInfo(_CODEC_NAMES.get(key, key))
+    name = _CODEC_NAMES.get(key, key)
+    cached = _codec_cache.get(name)
+    if cached is not None:
+        return cached
+    if name not in ("utf-16", "unicode-escape", "raw-unicode-escape"):
+        "".encode(encoding)
+    return _codec_cache.setdefault(name, CodecInfo(name))
+
+
+def getencoder(encoding):
+    """Return the registered encoder, which reports the consumed characters."""
+    return lookup(encoding).encode
+
+
+def getdecoder(encoding):
+    """Return the registered decoder, which reports the consumed bytes."""
+    return lookup(encoding).decode
