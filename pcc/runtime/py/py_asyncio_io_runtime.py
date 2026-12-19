@@ -37,6 +37,7 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -234,7 +235,9 @@ def _fd_value(value) -> int:
 
 def _bytes_data(value):
     tag: int = _type_tag(value)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTEARRAY:
+        return py_bytes_data_ptr(value)
+    if tag == PY_TYPE_BYTES:
         return ptr_add(value, 24)
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(value, ptr_add(value, 16))

@@ -3150,7 +3150,9 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
 
 def _bytes_payload(value):
     tag: int = _type_of(value)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTEARRAY:
+        return py_bytes_data_ptr(value)
+    if tag == PY_TYPE_BYTES:
         return ptr_add(value, 24)
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(value, ptr_add(value, 16))

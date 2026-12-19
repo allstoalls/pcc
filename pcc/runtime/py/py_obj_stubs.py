@@ -23,6 +23,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYMEMORYVIEWOBJECT_BASE_OFFSET,
     PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
+    PYBYTEARRAYOBJECT_BLOCK_OFFSET,
+    PYBYTEARRAYOBJECT_CAPACITY_OFFSET,
+    PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
     PYBYTEARRAYOBJECT_DATA_OFFSET,
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
@@ -1295,6 +1298,10 @@ def _buffer_fill(slots, mode: int) -> int:
         pcc_gc_store_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET), load_ptr(source, 0))
         if py_err_occurred() != 0:
             return -1
+        # A nested view retains its immediate base, which already owns the
+        # export. Only the view directly retaining the bytearray counts it.
+        if _type_of(load_ptr(source, 0)) == PY_TYPE_BYTEARRAY:
+            _bytearray_view_export(load_ptr(source, 0), 1)
         return 0
     if ptr_is_null(load_ptr(source, 0)) != 0:
         return _buffer_new_raw(slots, null(), 0, mode)
@@ -1379,6 +1386,7 @@ def _bytearray_new_raw(data, byte_len: int):
     store_i64(p, 0, 1)
     store_i32(p, 8, PY_TYPE_BYTEARRAY)  # PY_TYPE_BYTEARRAY
     store_i64(p, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, byte_len)
+    store_i64(p, PYBYTEARRAYOBJECT_CAPACITY_OFFSET, byte_len)
     payload = _bytes_data(p)
     if not ptr_is_null(data) and byte_len > 0:
         memcpy(payload, data, byte_len)
@@ -1393,6 +1401,9 @@ def _bytes_data(obj):
     if tag == PY_TYPE_BYTES:
         return ptr_add(obj, PYBYTESOBJECT_DATA_OFFSET)
     if tag == PY_TYPE_BYTEARRAY:
+        block = load_ptr(obj, PYBYTEARRAYOBJECT_BLOCK_OFFSET)
+        if not ptr_is_null(block):
+            return ptr_add(block, _BUFFER_BYTES)
         return ptr_add(obj, PYBYTEARRAYOBJECT_DATA_OFFSET)
     if tag == PY_TYPE_MEMORYVIEW:
         base = pcc_gc_load_ptr(obj, ptr_add(obj, 16))
@@ -1797,11 +1808,9 @@ def _bytearray_length_exact(o) -> int:
 
 
 def _bytearray_lock(o) -> None:
-    """Lock bytearray ``o``'s length and inline payload for one transaction.
+    """Lock bytearray length, active storage and exports for a transaction.
 
-    A bytearray keeps its bytes inline behind an exact-fit allocation, so no
-    transaction replaces its storage; only the length shrinks in place. In
-    container mode (GC0 without the provenance probe) every transaction that
+    In container mode (GC0 without the provenance probe) every transaction that
     writes the payload in place or reads a (length, bytes) pair holds ``o``'s
     container lock, item reads and writes alone; a graph-lock holder takes it
     through py_bytearray_payload_lock. Otherwise this is the graph lock. The
@@ -1818,6 +1827,18 @@ def _bytearray_unlock(o) -> None:
         pcc_container_unlock(o)
         return
     pcc_py_gc_minor_graph_unlock()
+
+
+def _bytearray_view_export(base, delta: int) -> None:
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, base)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    _bytearray_lock(base)
+    current = load_ptr(slot, 0)
+    count: int = load_i64(current, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+    store_i64(current, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count + delta)
+    _bytearray_unlock(current)
+    pcc_gc_frame_leave_local(slot)
 
 
 @c_abi_export("py_bytearray_payload_lock")
@@ -2597,75 +2618,160 @@ def py_bytearray_extend(o, iterable):
         py_raise_owned(py_exc_new(3, cstr("bytearray.extend argument must be iterable")))
         return null()
 
-    an: int = py_bytes_len(o)
-    ad = _bytes_data(o)
-    bn: int = 0
-    bd = _bytes_data(iterable)
-    tmp = null()
-    if ptr_is_null(bd) != 0:
-        tag: int = _type_of(iterable)
+    # Root the receiver before iterating. A callback can mutate it, so
+    # sample its length and live storage only after RHS conversion.
+    borrowed = stack_alloc(2 * _BUFFER_BYTES)
+    store_ptr(borrowed, 0, o)
+    store_ptr(borrowed, _BUFFER_BYTES, iterable)
+    pcc_gc_frame_enter(global_addr("pcc_bytearray_append_borrowed_map"), borrowed)
+    slots = stack_alloc(_BUFFER_COUNT * _BUFFER_BYTES)
+    _buffer_open_owned(slots)
+    status: int = _buffer_copy(slots, _BUFFER_SOURCE, ptr_add(borrowed, _BUFFER_BYTES), 1)
+    source = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
+    if status == 0:
+        arg = load_ptr(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
+        tag: int = _type_of(arg)
         if tag == PY_TYPE_STR:
-            py_raise_owned(py_exc_new(3, cstr("expected iterable of integers; got: 'str'")))
-            return null()
-        if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
-            tmp = _bytes_from_int_sequence(iterable, 1)
+            status = _buffer_error(3, cstr("expected iterable of integers; got: 'str'"))
+        elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+            status = _buffer_unwrap_leaf(slots)
+            if status > 0:
+                status = _buffer_error(2, cstr("operation forbidden on released memoryview object"))
         else:
-            tmp = _bytearray_from_iterable(iterable)
-        if py_err_occurred() != 0:
-            return null()
-        if ptr_is_null(tmp) == 0:
-            bd = _bytes_data(tmp)
-            bn = py_bytes_len(tmp)
-        if ptr_is_null(bd) != 0:
-            if ptr_is_null(tmp) == 0:
-                py_decref(tmp)
-            py_raise_owned(
-                py_exc_new(
-                    3,
-                    cstr(
-                        "bytearray.extend argument must be bytes-like or an int sequence"
-                    ),
-                )
-            )
-            return null()
-    else:
-        bn = py_bytes_len(iterable)
+            if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
+                store_ptr(source, 0, _bytes_from_int_sequence(arg, 1))
+            else:
+                store_ptr(source, 0, _bytearray_from_iterable(arg))
+            status = _buffer_adopt(slots, _BUFFER_LEAF)
+    if status == 0:
+        status = _bytearray_contiguous_commit(
+            borrowed, source, 9223372036854775807, 9223372036854775807)
+    if status == 0:
+        store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, _bytearray_mutation_result())
+        status = _buffer_adopt(slots, _BUFFER_RESULT)
+    return _buffer_finish_owned(borrowed, 2, slots, status)
 
-    if ptr_is_null(ad) != 0 or an < 0 or bn < 0:
-        if ptr_is_null(tmp) == 0:
-            py_decref(tmp)
-        py_raise_owned(
-            py_exc_new(
-                3,
-                cstr("bytearray.extend argument must be bytes-like or an int sequence"),
-            )
-        )
-        return null()
-    if an > 9223372036854775807 - bn:
-        if ptr_is_null(tmp) == 0:
-            py_decref(tmp)
-        py_raise_owned(py_exc_new(15, cstr("bytearray too large")))
-        return null()
 
-    total: int = an + bn
-    out = _bytearray_new_raw(null(), total)
-    if ptr_is_null(out) != 0:
-        if ptr_is_null(tmp) == 0:
-            py_decref(tmp)
+# A positive commit result requests a new capacity. A negative result
+# reports either a failed check or ownership transfer of the reservation.
+_BYTEARRAY_ADOPTED = -1
+_BYTEARRAY_EXPORTED = -4
+_BYTEARRAY_OVERFLOW = -3
+_BYTEARRAY_MAX_CAPACITY = 9223372036854775798  # link word and trailing NUL
+
+
+def _bytearray_replace_locked(target, leaf, raw_lo: int, raw_hi: int,
+                              byte: int, block, reserved: int) -> int:
+    length: int = _bytearray_length_exact(target)
+    start: int = _bytes_normalize_lo(raw_lo, length, 1)
+    stop: int = _bytes_normalize_lo(raw_hi, length, 1)
+    if stop < start:
+        stop = start
+    span: int = stop - start
+    count: int = 1
+    if byte < 0:
+        count = load_i64(leaf, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    if count != span and load_i64(target, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+        return _BYTEARRAY_EXPORTED
+    if count < 0 or length - span > _BYTEARRAY_MAX_CAPACITY - count:
+        return _BYTEARRAY_OVERFLOW
+    total: int = length - span + count
+    capacity: int = load_i64(target, PYBYTEARRAYOBJECT_CAPACITY_OFFSET)
+    if total > length and total > capacity and reserved < total:
+        # Geometric growth bounds the entire chain of borrowed blocks by
+        # twice the final capacity. No allocator or callback under a lock.
+        if capacity <= 4611686018427387899:
+            doubled: int = capacity * 2
+            if doubled < 16:
+                doubled = 16
+            if doubled > total:
+                return doubled
+        return total
+
+    data = _bytes_data(target)
+    result: int = 0
+    if total > length and total > capacity:
+        destination = ptr_add(block, _BUFFER_BYTES)
+        if length > 0:
+            memcpy(destination, data, length)
+        store_ptr(block, 0, load_ptr(target, PYBYTEARRAYOBJECT_BLOCK_OFFSET))
+        data = destination
+        result = _BYTEARRAY_ADOPTED
+    if count != span and stop < length:
+        memmove(ptr_add(data, start + count), ptr_add(data, stop), length - stop)
+    if byte >= 0:
+        store_i8(data, start, byte)
+    elif count > 0:
+        # If leaf is target, count == length. The tail starts at or past
+        # the original prefix after the shift. Copy that prefix with memmove
+        # before publishing a new block or length.
+        if ptr_eq(target, leaf) != 0:
+            if start != 0:
+                memmove(ptr_add(data, start), data, count)
+        else:
+            memcpy(ptr_add(data, start), _bytes_data(leaf), count)
+    store_i8(data, total, 0)
+    if result == _BYTEARRAY_ADOPTED:
+        store_ptr(target, PYBYTEARRAYOBJECT_BLOCK_OFFSET, block)
+        store_i64(target, PYBYTEARRAYOBJECT_CAPACITY_OFFSET, reserved)
+    store_i64(target, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, total)
+    return result
+
+
+def _bytearray_replace(receiver, source, raw_lo: int, raw_hi: int, byte: int) -> int:
+    # Both arguments are registered slots. The single-byte case aliases
+    # them. In container mode neither lock acquisition can park.
+    block = null()
+    reserved: int = 0
+    status: int = 1
+    while status > 0:
+        if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+            target = load_ptr(receiver, 0)
+            leaf = load_ptr(source, 0)
+            pcc_container_lock_pair(target, leaf)
+            status = _bytearray_replace_locked(target, leaf, raw_lo, raw_hi, byte, block, reserved)
+            pcc_container_unlock_pair(target, leaf)
+        else:
+            pcc_py_gc_minor_graph_lock()
+            target = pcc_gc_resolve_borrowed_root_slot_unlocked(receiver, 0)
+            leaf = target
+            if byte < 0:
+                leaf = load_ptr(source, 0)
+            status = _bytearray_replace_locked(target, leaf, raw_lo, raw_hi, byte, block, reserved)
+            pcc_py_gc_minor_graph_unlock()
+        if status != _BYTEARRAY_ADOPTED and ptr_is_null(block) == 0:
+            py_mem_free(block)
+        if status > 0:
+            reserved = status
+            block = py_mem_alloc(_BUFFER_BYTES + reserved + 1)
+            if ptr_is_null(block) != 0:
+                return _buffer_error(19, cstr("bytearray: out of memory"))
+    if status == _BYTEARRAY_EXPORTED:
+        return _bytearray_export_error()
+    if status == _BYTEARRAY_OVERFLOW:
+        return _buffer_error(15, cstr("bytearray too large"))
+    return 0
+
+
+def _bytearray_export_error() -> int:
+    return _buffer_error(62, cstr("Existing exports of data: object cannot be re-sized"))
+
+
+def _bytearray_mutation_result():
+    result = global_load_ptr("py_None")
+    py_incref(result)
+    return result
+
+
+def _bytearray_insert_byte(o, at: int, byte: int):
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    status: int = _bytearray_replace(slot, slot, at, at, byte)
+    pcc_gc_frame_leave_local(slot)
+    if status != 0:
         return null()
-    dst = _bytes_data(out)
-    if ptr_is_null(dst) != 0:
-        if ptr_is_null(tmp) == 0:
-            py_decref(tmp)
-        return null()
-    if an > 0:
-        memcpy(dst, ad, an)
-    if bn > 0:
-        memcpy(ptr_add(dst, an), bd, bn)
-    store_i8(dst, total, 0)
-    if ptr_is_null(tmp) == 0:
-        py_decref(tmp)
-    return out
+    return _bytearray_mutation_result()
 
 
 @c_abi_export("py_bytearray_append")
@@ -2717,35 +2823,11 @@ def _bytearray_append_byte(o, byte: int):
         py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
         return null()
 
-    an: int = py_bytes_len(o)
-    ad = _bytes_data(o)
-    if ptr_is_null(ad) != 0 or an < 0:
-        py_raise_owned(py_exc_new(3, cstr("bytearray.append target must be bytearray")))
-        return null()
-    if an > 9223372036854775806:
-        py_raise_owned(py_exc_new(15, cstr("bytearray too large")))
-        return null()
-
-    total: int = an + 1
-    out = _bytearray_new_raw(null(), total)
-    if ptr_is_null(out) != 0:
-        return null()
-    dst = _bytes_data(out)
-    if ptr_is_null(dst) != 0:
-        return null()
-    if an > 0:
-        memcpy(dst, ad, an)
-    store_i8(dst, an, byte)
-    store_i8(dst, total, 0)
-    return out
+    return _bytearray_insert_byte(o, 9223372036854775807, byte)
 
 
 @c_abi_export("py_bytearray_insert")
 def py_bytearray_insert(o, index, item):
-    # bytearray.insert(index, byte): grow by one, shifting the tail right, and
-    # store ``byte`` at the CPython-clamped index (negative adds len, then
-    # clamp into [0, len]). Inline data[] has no spare room, so growth rebuilds
-    # a fresh object; the frontend re-binds the target (same as append).
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("bytearray.insert target must be bytearray")))
         return null()
@@ -2764,37 +2846,7 @@ def py_bytearray_insert(o, index, item):
         py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
         return null()
 
-    an: int = py_bytes_len(o)
-    ad = _bytes_data(o)
-    if ptr_is_null(ad) != 0 or an < 0:
-        py_raise_owned(py_exc_new(3, cstr("bytearray.insert target must be bytearray")))
-        return null()
-    if an > 9223372036854775806:
-        py_raise_owned(py_exc_new(15, cstr("bytearray too large")))
-        return null()
-
-    at: int = py_int_value_i64(index)
-    if at < 0:
-        at = at + an
-        if at < 0:
-            at = 0
-    if at > an:
-        at = an
-
-    total: int = an + 1
-    out = _bytearray_new_raw(null(), total)
-    if ptr_is_null(out) != 0:
-        return null()
-    dst = _bytes_data(out)
-    if ptr_is_null(dst) != 0:
-        return null()
-    if at > 0:
-        memcpy(dst, ad, at)
-    store_i8(dst, at, byte)
-    if an > at:
-        memcpy(ptr_add(dst, at + 1), ptr_add(ad, at), an - at)
-    store_i8(dst, total, 0)
-    return out
+    return _bytearray_insert_byte(o, py_int_value_i64(index), byte)
 
 
 _BYTEARRAY_EMPTY = -1
@@ -2829,8 +2881,8 @@ def _bytearray_shrink_locked(current, at: int, clear: int) -> int:
     data = _bytes_data(current)
     result: int = 0
     new_length: int = 0
+    length: int = load_i64(current, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)
     if clear == 0:
-        length: int = load_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET)
         if length <= 0:
             result = _BYTEARRAY_EMPTY
         else:
@@ -2838,13 +2890,17 @@ def _bytearray_shrink_locked(current, at: int, clear: int) -> int:
                 at = at + length
             if at < 0 or at >= length:
                 result = _BYTEARRAY_INDEX_OUT_OF_RANGE
+            elif load_i64(current, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+                return _BYTEARRAY_EXPORTED
             else:
                 result = load_i8(data, at) & 255
                 new_length = length - 1
                 if at < new_length:
                     memmove(ptr_add(data, at), ptr_add(data, at + 1), new_length - at)
+    elif length > 0 and load_i64(current, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+        return _BYTEARRAY_EXPORTED
     if result >= 0:
-        store_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET, new_length)
+        store_i64(current, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, new_length)
         store_i8(data, new_length, 0)
     return result
 
@@ -2852,6 +2908,8 @@ def _bytearray_shrink_locked(current, at: int, clear: int) -> int:
 def _bytearray_take_locked(current, taken, length: int, count: int) -> int:
     if load_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET) != length:
         return 1
+    if load_i64(current, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+        return _BYTEARRAY_EXPORTED
     data = _bytes_data(current)
     rest: int = length - count
     if count > 0:
@@ -2872,6 +2930,8 @@ def py_bytearray_take(o, taken, length: int, count: int) -> int:
         pcc_container_lock(o)
         moved: int = _bytearray_take_locked(o, taken, length, count)
         pcc_container_unlock(o)
+        if moved == _BYTEARRAY_EXPORTED:
+            return _bytearray_export_error()
         return moved
     # As in _bytearray_shrink: publish the receiver before a wait that may park.
     slot = stack_alloc(_BUFFER_BYTES)
@@ -2882,6 +2942,8 @@ def py_bytearray_take(o, taken, length: int, count: int) -> int:
         pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), taken, length, count)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave_local(slot)
+    if result == _BYTEARRAY_EXPORTED:
+        return _bytearray_export_error()
     return result
 
 
@@ -2890,7 +2952,8 @@ def py_bytearray_clear(o) -> None:
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("clear() requires a bytearray")))
         return
-    _bytearray_shrink(o, 0, 1)
+    if _bytearray_shrink(o, 0, 1) == _BYTEARRAY_EXPORTED:
+        _bytearray_export_error()
 
 
 @c_abi_export("py_bytearray_pop")
@@ -2904,6 +2967,9 @@ def py_bytearray_pop(o, index):
     if ptr_is_null(index) == 0 and _type_of(index) == PY_TYPE_INT:
         at = py_int_value_i64(index)
     result: int = _bytearray_shrink(o, at, 0)
+    if result == _BYTEARRAY_EXPORTED:
+        _bytearray_export_error()
+        return null()
     if result == _BYTEARRAY_EMPTY:
         py_raise_owned(py_exc_new(5, cstr("pop from empty bytearray")))
         return null()
@@ -2950,6 +3016,8 @@ def py_dealloc_memoryview(o) -> None:
         pcc_memoryview_free_owned_buffer(buffer_view)
     base = pcc_gc_load_ptr(o, ptr_add(o, 16))
     if not ptr_is_null(base):
+        if _type_of(base) == PY_TYPE_BYTEARRAY:
+            _bytearray_view_export(base, -1)
         py_decref(base)
     pcc_gc_free_object_memory(o)
 
@@ -3976,6 +4044,7 @@ def _bytearray_store_item_locked(current, i: int, byte: int) -> int:
 
 
 def _bytearray_delete_selected(o, lo: int, hi: int, step: int, length: int) -> int:
+    data = _bytes_data(o)
     write: int = 0
     read: int = 0
     while read < length:
@@ -3988,11 +4057,11 @@ def _bytearray_delete_selected(o, lo: int, hi: int, step: int, length: int) -> i
             if read <= lo and read > hi and ((lo - read) % neg_step) == 0:
                 selected = 1
         if selected == 0:
-            store_i8(o, 24 + write, load_i8(o, 24 + read))
+            store_i8(data, write, load_i8(data, read))
             write = write + 1
         read = read + 1
-    store_i64(o, 16, write)
-    store_i8(o, 24 + write, 0)
+    store_i64(o, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, write)
+    store_i8(data, write, 0)
     return 0
 
 
@@ -4010,31 +4079,34 @@ def _bytearray_delete_contiguous(o, lo, hi) -> int:
         # The container lock never parks and container mode never relocates,
         # so the caller's borrowed receiver needs no root slot.
         pcc_container_lock(o)
-        _bytearray_delete_contiguous_locked(o, raw_lo, raw_hi)
+        status: int = _bytearray_delete_contiguous_locked(o, raw_lo, raw_hi)
         pcc_container_unlock(o)
-        return 0
+        return status
     slot = stack_alloc(_BUFFER_BYTES)
     store_ptr(slot, 0, o)
     pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
     pcc_py_gc_minor_graph_lock()
-    _bytearray_delete_contiguous_locked(
+    result: int = _bytearray_delete_contiguous_locked(
         pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), raw_lo, raw_hi)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave_local(slot)
-    return 0
+    return result
 
 
-def _bytearray_delete_contiguous_locked(target, raw_lo: int, raw_hi: int) -> None:
+def _bytearray_delete_contiguous_locked(target, raw_lo: int, raw_hi: int) -> int:
     length: int = load_i64(target, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)
     start: int = _bytes_normalize_lo(raw_lo, length, 1)
     stop: int = _bytes_normalize_lo(raw_hi, length, 1)
     if stop > start:
+        if load_i64(target, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+            return _BYTEARRAY_EXPORTED
         data = _bytes_data(target)
         if stop < length:
             memmove(ptr_add(data, start), ptr_add(data, stop), length - stop)
         new_length: int = length - (stop - start)
         store_i64(target, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, new_length)
         store_i8(data, new_length, 0)
+    return 0
 
 
 def _bytearray_delete_extended(o, lo, hi, step: int) -> int:
@@ -4043,28 +4115,31 @@ def _bytearray_delete_extended(o, lo, hi, step: int) -> int:
         # The container lock never parks and container mode never relocates,
         # so the caller's borrowed receiver needs no root slot.
         pcc_container_lock(o)
-        _bytearray_delete_extended_locked(o, lo, hi, step)
+        status: int = _bytearray_delete_extended_locked(o, lo, hi, step)
         pcc_container_unlock(o)
-        return 0
+        return status
     slot = stack_alloc(_BUFFER_BYTES)
     store_ptr(slot, 0, o)
     pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
     pcc_py_gc_minor_graph_lock()
-    _bytearray_delete_extended_locked(
+    result: int = _bytearray_delete_extended_locked(
         pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), lo, hi, step)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave_local(slot)
-    return 0
+    return result
 
 
-def _bytearray_delete_extended_locked(o, lo, hi, step: int) -> None:
+def _bytearray_delete_extended_locked(o, lo, hi, step: int) -> int:
     # The bounds are ints or None (no callback reads them).
     length: int = load_i64(o, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET)
     lo_v: int = _bytes_slice_lo(lo, length, step)
     hi_v: int = _bytes_slice_hi(hi, length, step)
     lo_v = _bytes_normalize_lo(lo_v, length, step)
     hi_v = _bytes_normalize_hi(hi, hi_v, length, step)
-    _bytearray_delete_selected(o, lo_v, hi_v, step, length)
+    if (step > 0 and lo_v < hi_v) or (step < 0 and lo_v > hi_v):
+        if load_i64(o, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+            return _BYTEARRAY_EXPORTED
+    return _bytearray_delete_selected(o, lo_v, hi_v, step, length)
 
 
 @c_abi_export("py_bytearray_del_slice")
@@ -4076,9 +4151,14 @@ def py_bytearray_del_slice(o, lo, hi, step) -> int:
         step_v = py_int_value_i64(step)
         if step_v == 0:
             return -1
+    status: int = 0
     if step_v == 1:
-        return _bytearray_delete_contiguous(o, lo, hi)
-    return _bytearray_delete_extended(o, lo, hi, step_v)
+        status = _bytearray_delete_contiguous(o, lo, hi)
+    else:
+        status = _bytearray_delete_extended(o, lo, hi, step_v)
+    if status == _BYTEARRAY_EXPORTED:
+        return _bytearray_export_error()
+    return status
 
 
 def _bytearray_extended_commit(receiver, source, scratch, raw_lo: int, raw_hi: int,
@@ -4138,45 +4218,7 @@ def _bytearray_extended_commit(receiver, source, scratch, raw_lo: int, raw_hi: i
 
 
 def _bytearray_contiguous_commit(receiver, source, raw_lo: int, raw_hi: int) -> int:
-    # The RHS leaf is already owned or is the independent converted bytes.
-    # Recompute bounds after conversion: __index__ may have changed the target.
-    # In container mode the receiver's and the leaf's locks (one when they
-    # alias) exclude their item writers and shrinkers.
-    container: int = load_i32(global_addr("pcc_gc_list_container_mode"), 0)
-    target = load_ptr(receiver, 0)
-    leaf = load_ptr(source, 0)
-    if container != 0:
-        pcc_container_lock_pair(target, leaf)
-    else:
-        pcc_py_gc_minor_graph_lock()
-        target = pcc_gc_resolve_borrowed_root_slot_unlocked(receiver, 0)
-    length: int = load_i64(target, PYBYTESOBJECT_BYTE_LEN_OFFSET)
-    count: int = load_i64(leaf, PYBYTESOBJECT_BYTE_LEN_OFFSET)
-    start: int = _bytes_normalize_lo(raw_lo, length, 1)
-    stop: int = _bytes_normalize_lo(raw_hi, length, 1)
-    span: int = stop - start
-    if span < 0:
-        span = 0
-    result: int = 0
-    if count > span:
-        result = -1  # Existing inline representation cannot grow.
-    elif ptr_eq(target, leaf) == 0:
-        data = _bytes_data(target)
-        if count > 0:
-            memcpy(ptr_add(data, start), _bytes_data(leaf), count)
-        if count < span:
-            if stop < length:
-                memmove(ptr_add(data, start + count), ptr_add(data, stop), length - stop)
-            new_length: int = length - (span - count)
-            store_i64(target, PYBYTESOBJECT_BYTE_LEN_OFFSET, new_length)
-            store_i8(data, new_length, 0)
-    # A non-growing contiguous assignment from this very leaf is an identity:
-    # source length == target length, and count <= span <= target length.
-    if container != 0:
-        pcc_container_unlock_pair(target, leaf)
-    else:
-        pcc_py_gc_minor_graph_unlock()
-    return result
+    return _bytearray_replace(receiver, source, raw_lo, raw_hi, -1)
 
 
 def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
@@ -4221,8 +4263,7 @@ def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
     reserved: int = 0
     while status == 0:
         if step == 1:
-            if _bytearray_contiguous_commit(borrowed, source, raw_lo, raw_hi) != 0:
-                status = _buffer_error(11, cstr("bytearray slice assignment cannot grow the object in place"))
+            status = _bytearray_contiguous_commit(borrowed, source, raw_lo, raw_hi)
             break
         need: int = _bytearray_extended_commit(borrowed, source, scratch, raw_lo, raw_hi, step, reserved)
         if need <= 0:
@@ -4261,13 +4302,9 @@ def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
 def py_bytearray_set_slice(o, lo, hi, step, replacement) -> int:
     """``ba[lo:hi:step] = replacement``, in place.
 
-    A bytearray keeps its bytes inline at offset 24 behind an exact-fit
-    allocation (``_bytearray_new_raw``), so the stored length can shrink but
-    cannot grow.  A step-1 replacement longer than the span it replaces would
-    need a reallocation this slot cannot publish -- every other reference
-    would keep pointing at the old object -- so it is refused loudly instead
-    of silently truncating. Both paths consume the prepared RHS under the
-    snapshot lock; this does not install an active-export resize policy.
+    Contiguous stores share the append/extend transaction. Conversion
+    precedes locking. A reservation retries with both live lengths and
+    recomputes the bounds before publishing the length and storage.
     """
     if _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(
@@ -4895,10 +4932,9 @@ def _format_set_str(o):
 
 
 def _format_bytes_str(o):
-    # bytes repr: b'...' with \\ \' \n \r \t and \xNN escapes.  Data @24,
-    # byte_len @16.  Mirrors py_print_fmt.py::_format_bytes but builds a PyStr.
+    # Mirrors py_print_fmt.py::_format_bytes but builds a PyStr.
     n: int = load_i64(o, 16)
-    data = ptr_add(o, 24)
+    data = _bytes_data(o)
     buf = py_mem_alloc(n * 4 + 8)
     if ptr_is_null(buf):
         return null()

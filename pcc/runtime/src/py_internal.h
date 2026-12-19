@@ -205,6 +205,7 @@ static inline int32_t py_header_flags_update(
 void py_dealloc_int(PyObject *o);
 void py_dealloc_float(PyObject *o);
 void py_dealloc_str(PyObject *o);
+void py_dealloc_bytearray(PyObject *o);
 void py_dealloc_list(PyObject *o);
 void py_dealloc_tuple(PyObject *o);
 void py_dealloc_dict(PyObject *o);
@@ -637,6 +638,12 @@ typedef struct {
 typedef struct {
     PyObjectHeader h;
     int64_t byte_len;
+    /* Borrowers obtain the live payload through py_bytes_data_ptr. An
+     * unexpanded bytearray owns data[] directly. A growth block contains
+     * its previous block pointer and capacity + 1 bytes of storage. */
+    void *block;
+    int64_t capacity;
+    int64_t exports;
     char data[];
 } PyByteArrayObject;
 

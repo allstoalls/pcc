@@ -103,6 +103,7 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
 pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -457,7 +458,9 @@ def _stringlike_data(o):
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_STR:
         return ptr_add(o, PYSTROBJECT_DATA_OFFSET)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTEARRAY:
+        return py_bytes_data_ptr(o)
+    if tag == PY_TYPE_BYTES:
         return ptr_add(o, PYBYTESOBJECT_DATA_OFFSET)
     return null()
 

@@ -64,6 +64,8 @@ def native_stores(monkeypatch):
     data_offset = 37  # Deliberately not a baked-in object layout.
 
     def abi_constant(name):
+        if name == "object.bytearray.block_offset":
+            return 21
         assert name == "object.bytearray.data_offset"
         return data_offset
 
@@ -82,9 +84,18 @@ def native_stores(monkeypatch):
     monkeypatch.setattr(elf, "_NATIVE_PATCH_WORDS", True)
     monkeypatch.setattr(elf, "sys", SimpleNamespace(byteorder="little"))
     monkeypatch.setattr(elf, "abi_constant", abi_constant)
+    monkeypatch.setattr(elf, "load_ptr", lambda image, at: 0 if at == 21 else pytest.fail("block"))
+    monkeypatch.setattr(elf, "ptr_is_null", lambda p: p == 0)
     monkeypatch.setattr(elf, "store_i32", lambda b, o, v: store(b, o, v, 32))
     monkeypatch.setattr(elf, "store_i64", lambda b, o, v: store(b, o, v, 64))
     return calls
+
+
+def test_external_bytearray_block_uses_live_slice(native_stores, monkeypatch):
+    monkeypatch.setattr(elf, "load_ptr", lambda image, at: 1)
+    target = bytearray(8)
+    elf._write_int(target, 2, 0x12345678, 32, False)
+    assert target == b"\0\0xV4\x12\0\0" and not native_stores
 
 
 _SCALARS = [

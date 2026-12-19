@@ -23,6 +23,8 @@ def _raw_words(monkeypatch):
     calls = []
 
     def abi_constant(name):
+        if name == "object.bytearray.block_offset":
+            return 16
         assert name in ("object.bytes.data_offset", "object.bytearray.data_offset")
         return 24
 
@@ -38,6 +40,8 @@ def _raw_words(monkeypatch):
 
     monkeypatch.setattr(executable, "_NATIVE_PATCH_WORDS", True)
     monkeypatch.setattr(executable, "abi_constant", abi_constant)
+    monkeypatch.setattr(executable, "load_ptr", lambda buf, at: 0 if at == 16 else pytest.fail("block"))
+    monkeypatch.setattr(executable, "ptr_is_null", lambda p: p == 0)
     monkeypatch.setattr(executable, "load_i64", load64)
     monkeypatch.setattr(executable, "store_i64", store64)
     monkeypatch.setattr(executable, "load_i32", lambda b, o: struct.unpack_from("<i", b, o - 24)[0])
@@ -48,6 +52,17 @@ def _raw_words(monkeypatch):
 
 def _forbidden_struct(*args):
     pytest.fail("valid native scalar patch allocated a struct result")
+
+
+def test_external_bytearray_block_uses_struct(monkeypatch):
+    calls = _raw_words(monkeypatch)
+    monkeypatch.setattr(executable, "load_ptr", lambda buf, at: 1)
+    buf = bytearray(8)
+    executable._write_patch_u64(buf, 0, 0x0000112233445566)
+    assert executable._read_patch_signed64(buf, 0) == 0x0000112233445566
+    executable._write_patch_word(buf, 2, 0x33221100)
+    assert executable._read_patch_word(buf, 2) == 0x33221100
+    assert buf == b"fU\x00\x11\x22\x33\x00\x00" and not calls
 
 
 @pytest.mark.parametrize("offset", (0, 1, 8))

@@ -42,6 +42,7 @@ from pcc.unsafe import (
 
 # The data operand is a raw native buffer address, never an object.
 _py_bytes_new: "extern" = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
+_py_bytes_data: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 
 
 MAX_WBITS = 15
@@ -124,8 +125,7 @@ def _resolve_deflate_symbols(handle: int) -> tuple[int, int, int, int]:
 
 
 def _bytes_data(data) -> int:
-    # pcc bytes and bytearray share byte_len@16 followed by inline data@24.
-    return ptr_add(data, 24)
+    return _py_bytes_data(data)
 
 
 def _grow_compression_output(stream: int, output: int, capacity: int) -> tuple[int, int]:

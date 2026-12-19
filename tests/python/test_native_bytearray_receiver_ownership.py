@@ -17,10 +17,10 @@ from pcc.frontends.python.pipeline import compile_python
     ("extend", "b''", 0, "local"),
     ("append", "120", 64, "local"),
     ("insert", "0, 120", 64, "local"),
-    pytest.param("extend", "b''", 0, "parameter", marks=pytest.mark.xfail(
-        strict=True,
-        reason="Owned bytearray replacements of a borrowed parameter are not tracked",
-    )),
+    ("extend", "b''", 0, "parameter"),
+    ("extend", "b'x'", 64, "parameter"),
+    ("append", "120", 64, "parameter"),
+    ("insert", "0, 120", 64, "parameter"),
 ])
 def test_bytearray_receiver_does_not_retain_old_buffers(
     tmp_path, pcc_runtime_archive, method, argument, growth, receiver,

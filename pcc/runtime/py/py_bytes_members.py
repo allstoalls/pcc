@@ -1341,9 +1341,12 @@ def _take_bytes_member(receiver, args):
         taken = py_bytes_new(null(), count)
         if ptr_is_null(taken) != 0:
             return null()
-        if py_bytearray_take(receiver, taken, length, count) == 0:
+        status: int = py_bytearray_take(receiver, taken, length, count)
+        if status == 0:
             return taken
         py_decref(taken)
+        if status < 0:
+            return null()
 
 
 @c_abi_export("py_bytes_member_call")

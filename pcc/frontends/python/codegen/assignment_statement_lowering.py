@@ -2321,8 +2321,8 @@ class AssignmentStatementLoweringMixin:
                 # generic augassign store below never released the previous
                 # owned value (a 20k-char ``cur += ch`` loop retained 299 MB,
                 # tests/python/test_ownership_str_iadd_and_len_call_result.py).
-                # The current bytearray helper also returns a replacement;
-                # that NEW reference needs the same owned-slot transfer.
+                # The bytearray in-place operator returns a NEW reference
+                # to the same object and needs the same owned-slot transfer.
                 combined = BinOp(
                     span=stmt.span,
                     ty=stmt.target.ty,

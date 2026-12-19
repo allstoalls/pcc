@@ -1100,6 +1100,7 @@ int64_t   py_bytes_rfind(PyObject *src, PyObject *needle);
 int64_t   py_bytes_count(PyObject *src, PyObject *needle);
 PyObject *py_bytes_split(PyObject *src, PyObject *sep);
 PyObject *py_bytes_partition(PyObject *src, PyObject *sep);
+/* Mutate the existing bytearray. Return a new reference to None, or NULL on error. */
 PyObject *py_bytearray_extend(PyObject *o, PyObject *iterable);
 PyObject *py_bytearray_append(PyObject *o, PyObject *item);
 PyObject *py_bytearray_insert(PyObject *o, PyObject *index, PyObject *item);

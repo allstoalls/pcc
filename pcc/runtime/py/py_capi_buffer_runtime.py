@@ -33,6 +33,9 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
+    PYBYTEARRAYOBJECT_CAPACITY_OFFSET,
+    PYBYTEARRAYOBJECT_DATA_OFFSET,
+    PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_MEMORYVIEW,
@@ -79,6 +82,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
@@ -157,16 +161,18 @@ def _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) -> c_ptr:
 def _bytearray_from_memory(data, length: int) -> c_ptr:
     if length < 0:
         length = 0
-    # This factory reserves 48 bytes plus one for the trailing NUL.
-    if length > 9223372036854775807 - 49:
+    overhead: int = PYBYTEARRAYOBJECT_DATA_OFFSET + 1
+    if length > 9223372036854775807 - overhead:
         py_raise_owned(py_exc_new(19, cstr("byte count is too large")))
         return null()
-    total: int = 48 + length + 1
+    total: int = overhead + length
     obj = pcc_gc_alloc(total, PY_TYPE_BYTEARRAY, 0)  # PY_TYPE_BYTEARRAY
     if ptr_is_null(obj):
-        py_raise_owned(py_exc_new(19, cstr("bytearray: out of memory")))
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(19, cstr("bytearray: out of memory")))
         return null()
     store_i64(obj, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, length)
+    store_i64(obj, PYBYTEARRAYOBJECT_CAPACITY_OFFSET, length)
     payload = py_bytes_data_ptr(obj)
     if length > 0 and not ptr_is_null(data):
         memcpy(payload, data, length)
@@ -279,6 +285,9 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     py_bytearray_payload_lock(lease_owner)
     buf = py_bytes_data_ptr(lease_owner)
     length: int = load_i64(lease_owner, 16)
+    if load_i32(lease_owner, 8) == PY_TYPE_BYTEARRAY:
+        count: int = load_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+        store_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count + 1)
     py_bytearray_payload_unlock(lease_owner)
     readonly: int = 1 if load_i32(lease_owner, 8) == PY_TYPE_BYTES else 0
     store_i64(meta, 0, length)  # shape

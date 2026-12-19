@@ -40,6 +40,7 @@ __pcc_freestanding__ = True
 py_dealloc_int = extern("py_dealloc_int", (c_ptr,), c_void)
 py_dealloc_float = extern("py_dealloc_float", (c_ptr,), c_void)
 py_dealloc_str = extern("py_dealloc_str", (c_ptr,), c_void)
+py_dealloc_bytearray = extern("py_dealloc_bytearray", (c_ptr,), c_void)
 py_dealloc_list = extern("py_dealloc_list", (c_ptr,), c_void)
 py_dealloc_tuple = extern("py_dealloc_tuple", (c_ptr,), c_void)
 py_dealloc_described_layout = extern("py_dealloc_described_layout", (c_ptr,), c_void)
@@ -457,6 +458,8 @@ def _dealloc_unreachable(obj) -> None:
         py_dealloc_float(obj)
     elif tag == abi_constant("object.type.str"):
         py_dealloc_str(obj)
+    elif tag == abi_constant("object.type.bytearray"):
+        py_dealloc_bytearray(obj)
     elif tag == abi_constant("object.type.list"):
         py_dealloc_list(obj)
     elif tag == abi_constant("object.type.tuple"):

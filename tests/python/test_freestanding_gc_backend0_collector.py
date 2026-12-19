@@ -95,6 +95,7 @@ RAW_IMPORTS = {
     "py_dealloc_memoryview",
     "py_dealloc_set",
     "py_dealloc_str",
+    "py_dealloc_bytearray",
     "py_dealloc_task",
     "py_dealloc_tuple",
     "py_dealloc_described_layout",

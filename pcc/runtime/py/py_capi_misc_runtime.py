@@ -18,7 +18,9 @@ Constants (inlined per the pcc-Python runtime-module contract):
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_STR, PY_TYPE_BYTEARRAY, PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
+)
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -71,6 +73,8 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 # the slot keeps its reference, so storing NULL hands it to the caller.
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+py_bytearray_payload_lock = extern("py_bytearray_payload_lock", (c_ptr,), c_void)
+py_bytearray_payload_unlock = extern("py_bytearray_payload_unlock", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 
 # One main interpreter + thread state (single-interpreter no-libpython path).
@@ -235,6 +239,12 @@ def PyBuffer_Release(view) -> None:
                 global_store_ptr("pcc_capi_buffer_lease_head", nxt)
             else:
                 store_ptr(previous, 32, nxt)
+            leaf = load_ptr(node, 16)
+            if load_i32(leaf, 8) == PY_TYPE_BYTEARRAY:
+                py_bytearray_payload_lock(leaf)
+                count: int = load_i64(leaf, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+                store_i64(leaf, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count - 1)
+                py_bytearray_payload_unlock(leaf)
         pcc_py_gc_minor_graph_unlock()
         if not ptr_is_null(node):
             free_c(node)

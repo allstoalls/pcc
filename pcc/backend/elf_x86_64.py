@@ -25,7 +25,7 @@ import sys
 from dataclasses import dataclass, field
 
 from pcc.unsafe import (
-    abi_constant, load_i32, load_i64, null, ptr_is_null, store_i32, store_i64,
+    abi_constant, load_i32, load_i64, load_ptr, null, ptr_is_null, store_i32, store_i64,
 )
 
 from .precise_stackmap import (
@@ -1137,6 +1137,7 @@ def _write_int(image: bytearray, offset: int, value: int, bits: int, signed: boo
         and type(image) is bytearray and type(offset) is int
         and type(value) is int and type(bits) is int and type(signed) is bool
         and bits in (32, 64) and 0 <= offset <= len(image) - bits // 8
+        and ptr_is_null(load_ptr(image, abi_constant("object.bytearray.block_offset")))
     ):
         # Pass the rooted object itself, not a retained derived payload pointer.
         # store_i32 truncates its signed-i64 operand to the low 32 bits; an

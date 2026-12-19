@@ -53,7 +53,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "PyFloatObject": ("value",),
     "PyComplexObject": ("real", "imag"),
     "PyBytesObject": ("byte_len", "data"),
-    "PyByteArrayObject": ("byte_len", "data"),
+    "PyByteArrayObject": ("byte_len", "block", "capacity", "exports", "data"),
     "PyMemoryViewObject": ("base",),
     "PyCpyHandleObject": ("foreign_ref", "c_owners"),
     "PyStrObject": ("byte_len", "cp_len", "hash", "data"),

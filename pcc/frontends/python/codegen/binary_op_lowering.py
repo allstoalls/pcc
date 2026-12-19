@@ -652,11 +652,7 @@ class BinaryOpLoweringMixin:
                 and isinstance(lhs_ty, DynType)
             )
         ):
-            result = self.builder.call(
-                self.runtime["py_bytes_concat"],
-                [lhs, rhs],
-                name=self._fresh("bytes.concat"),
-            )
+            result = self._emit_object_binop_call("py_bytes_concat", lhs, rhs, "bytes.concat")
             # The runtime returns a NEW bytes/bytearray. Register the actual
             # owner so assignment and discarded expressions consume it even
             # when their static result type is more precise than DynType.
@@ -736,6 +732,20 @@ class BinaryOpLoweringMixin:
                 [rhs, lhs_obj],
                 name=self._fresh("str.rep"),
             )
+        if (
+            op == "*"
+            and self._binop_inplace_code is not None
+            and isinstance(lhs_ty, ByteArrayType)
+            and isinstance(rhs_ty, (IntType, BoolType, DynType))
+        ):
+            rhs_obj = marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, rhs, rhs_ty
+            )
+            result = self._emit_object_binop_call("py_obj_mul", lhs, rhs_obj, "bytearray.repeat")
+            if rhs_obj is not rhs:
+                self.builder.call(self.runtime["py_decref"], [rhs_obj])
+            self._note_owned_object_value(result)
+            return result
         if (
             op == "*"
             and isinstance(lhs_ty, (BytesType, ByteArrayType))

@@ -75,6 +75,7 @@ py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -282,8 +283,8 @@ def _write_quote(quote: int) -> None:
 
 
 def _format_bytes(o) -> None:
-    data = ptr_add(o, 24)
     n: int = load_i64(o, 16)
+    data = py_bytes_data_ptr(o)
     quote: int = _repr_quote(data, n)
     _write_lit(cstr("b"), 1)
     _write_quote(quote)
@@ -320,8 +321,7 @@ def _format_bytes(o) -> None:
 
 
 def _format_bytearray(o) -> None:
-    # bytearray repr: bytearray(b'...'); byte escaping is identical to bytes
-    # (same layout: byte_len @16, data @24), wrapped in bytearray( ... ).
+    # Both payloads use the same quoting and escaping.
     _write_lit(cstr("bytearray("), 10)
     _format_bytes(o)
     _write_lit(cstr(")"), 1)

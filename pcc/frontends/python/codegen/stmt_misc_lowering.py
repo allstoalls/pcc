@@ -88,12 +88,7 @@ class StmtMiscLoweringMixin:
         )
         self._emit_post_call_err_check(span)
         self._gc_release_if_owned(arg_obj, arg_expr)
-        self._store_unpack_target(
-            target,
-            result,
-            ByteArrayType(name="bytearray"),
-            value_is_owned=True,
-        )
+        self.builder.call(self.runtime["py_decref"], [result])
         self._gc_release_if_owned(recv_obj, target)
 
     def _emit_dyn_attr_bytearray_extend_stmt(self, expr: Call, target: Attr) -> bool:
@@ -130,12 +125,7 @@ class StmtMiscLoweringMixin:
         )
         self._emit_post_call_err_check(expr.span)
         self._gc_release_if_owned(arg_obj, expr.args[0])
-        self._store_unpack_target(
-            target,
-            result,
-            ByteArrayType(name="bytearray"),
-            value_is_owned=True,
-        )
+        self.builder.call(self.runtime["py_decref"], [result])
         self.builder.branch(done_bb)
 
         self.builder.position_at_end(not_bytearray_bb)
@@ -195,12 +185,7 @@ class StmtMiscLoweringMixin:
         )
         self._emit_post_call_err_check(span)
         self._gc_release_if_owned(arg_obj, arg_expr)
-        self._store_unpack_target(
-            target,
-            result,
-            ByteArrayType(name="bytearray"),
-            value_is_owned=True,
-        )
+        self.builder.call(self.runtime["py_decref"], [result])
         self._gc_release_if_owned(recv_obj, target)
 
     def _maybe_emit_bytearray_insert_stmt(self, expr: Call) -> bool:
@@ -224,9 +209,6 @@ class StmtMiscLoweringMixin:
     def _emit_bytearray_insert_store(
         self, target, index_expr, value_expr, span
     ) -> None:
-        # bytearray.insert(index, byte) grows the buffer, so the runtime helper
-        # rebuilds a fresh object; re-bind the target to the result (same model
-        # as append/extend). The index/value objects are consumed by the call.
         recv_obj = self._emit_as_object(target)
         index_obj = self._emit_as_object(index_expr)
         value_obj = self._emit_as_object(value_expr)
@@ -238,12 +220,7 @@ class StmtMiscLoweringMixin:
         self._emit_post_call_err_check(span)
         self._gc_release_if_owned(index_obj, index_expr)
         self._gc_release_if_owned(value_obj, value_expr)
-        self._store_unpack_target(
-            target,
-            result,
-            ByteArrayType(name="bytearray"),
-            value_is_owned=True,
-        )
+        self.builder.call(self.runtime["py_decref"], [result])
         self._gc_release_if_owned(recv_obj, target)
 
     def _emit_dyn_attr_bytearray_append_stmt(self, expr: Call, target: Attr) -> bool:
@@ -280,12 +257,7 @@ class StmtMiscLoweringMixin:
         )
         self._emit_post_call_err_check(expr.span)
         self._gc_release_if_owned(arg_obj, expr.args[0])
-        self._store_unpack_target(
-            target,
-            result,
-            ByteArrayType(name="bytearray"),
-            value_is_owned=True,
-        )
+        self.builder.call(self.runtime["py_decref"], [result])
         self.builder.branch(done_bb)
 
         self.builder.position_at_end(not_bytearray_bb)

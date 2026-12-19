@@ -11,7 +11,8 @@ Public object type tags come from the generated ``py_abi_constants`` module.
 
 Object layouts:
     PyStrObject:  byte_len@16 (i64), cp_len@24, hash@32 (i64, -1=unset), data@40
-    PyBytesObject/PyByteArrayObject: byte_len@16 (i64), data@24
+    PyBytesObject: byte_len@16 (i64), data@24
+    PyByteArrayObject: byte_len@16 (i64), payload via py_bytes_data_ptr
     PyMemoryViewObject: base@16 (ptr)
     PyListObject: length@16   (i64),  capacity@24, items@32 (ptr)
     PyTupleObject: len@16     (i64),  items[]@24  (flex)

@@ -85,11 +85,16 @@ def _memoryview_write_owned_buffer(obj, buffer_view) -> i64:
     # Every public field is written explicitly. In particular, refresh must
     # never clear internal@72, even temporarily: concurrent refreshes could
     # otherwise lose the cache's private exporter root/lease record.
-    store_ptr(
-        buffer_view,
-        0,
-        ptr_add(exporter, abi_constant("object.bytes.data_offset")),
-    )  # buf
+    # This collector boundary handles only exact leaves. A live view
+    # prevents resize, so both the storage selection and length are stable.
+    payload = ptr_add(exporter, abi_constant("object.bytes.data_offset"))
+    if exporter_tag == abi_constant("object.type.bytearray"):
+        block = load_ptr(exporter, abi_constant("object.bytearray.block_offset"))
+        if ptr_is_null(block) != 0:
+            payload = ptr_add(exporter, abi_constant("object.bytearray.data_offset"))
+        else:
+            payload = ptr_add(block, abi_constant("object.pointer.size"))
+    store_ptr(buffer_view, 0, payload)
     store_ptr(buffer_view, 8, base)  # derived alias; base@16 owns it
     store_i64(buffer_view, 16, length)
     store_i64(buffer_view, 24, 1)  # itemsize

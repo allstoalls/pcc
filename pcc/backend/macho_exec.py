@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from pcc.unsafe import (
     abi_constant, darwin_libsystem_symbol, free, load_i8, load_i32, load_i64,
-    malloc, null, ptr_is_null, store_i8, store_i32, store_i64,
+    load_ptr, malloc, null, ptr_is_null, store_i8, store_i32, store_i64,
 )
 
 from . import macho_spec as spec
@@ -203,7 +203,9 @@ def validate_executable_imports(image: bytes) -> None:
 
 
 def _read_patch_word(data: bytearray, offset: int) -> int:
-    if not _NATIVE_PATCH_WORDS or offset < 0 or offset > len(data) - 4:
+    if (not _NATIVE_PATCH_WORDS or offset < 0 or offset > len(data) - 4
+            or type(data) is not bytearray
+            or not ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset")))):
         return struct.unpack_from("<I", data, offset)[0]
     return load_i32(data, abi_constant("object.bytearray.data_offset") + offset) & 0xFFFFFFFF
 
@@ -212,6 +214,8 @@ def _write_patch_word(data: bytearray, offset: int, value: int) -> None:
     if (
         not _NATIVE_PATCH_WORDS or offset < 0 or offset > len(data) - 4
         or value < 0 or value > 0xFFFFFFFF
+        or type(data) is not bytearray
+        or not ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset")))
     ):
         struct.pack_into("<I", data, offset, value)
         return
@@ -224,6 +228,7 @@ def _read_patch_signed64(data: bytearray, offset: int) -> int:
         not _NATIVE_PATCH_WORDS or sys.byteorder != "little"
         or type(data) is not bytearray or type(offset) is not int
         or offset < 0 or offset > len(data) - 8
+        or not ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset")))
     ):
         return struct.unpack_from("<q", data, offset)[0]
     return load_i64(data, abi_constant("object.bytearray.data_offset") + offset)
@@ -242,6 +247,7 @@ def _write_patch_u64(data: bytearray, offset: int, value: int) -> None:
         or type(data) is not bytearray or type(offset) is not int
         or type(value) is not int or offset < 0 or offset > len(data) - 8
         or value < 0 or value >= (1 << 64)
+        or not ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset")))
     ):
         struct.pack_into("<Q", data, offset, value)
         return

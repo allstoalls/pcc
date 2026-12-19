@@ -51,6 +51,8 @@ def test_object_slot_freestanding_abi_is_generated_from_header_layout():
         "object.dict_entry.value_offset": "DICTENTRY_VALUE_OFFSET",
         "object.bytes.byte_len_offset": "PYBYTESOBJECT_BYTE_LEN_OFFSET",
         "object.bytes.data_offset": "PYBYTESOBJECT_DATA_OFFSET",
+        "object.bytearray.block_offset": "PYBYTEARRAYOBJECT_BLOCK_OFFSET",
+        "object.bytearray.data_offset": "PYBYTEARRAYOBJECT_DATA_OFFSET",
         "object.class.attrs_offset": "PYCLASSOBJECT_ATTRS_OFFSET",
         "object.class.del_method_offset": "PYCLASSOBJECT_DEL_METHOD_OFFSET",
         "object.class.metaclass_offset": "PYCLASSOBJECT_METACLASS_OFFSET",

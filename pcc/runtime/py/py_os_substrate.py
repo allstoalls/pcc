@@ -72,6 +72,7 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 arc4random_buf = extern("arc4random_buf", (c_ptr, c_size_t), c_void)
 read_sys = extern("pcc_platform_read", (c_int64, c_ptr, c_int64), c_int64)
@@ -502,8 +503,8 @@ def py_os_write(fd: int, data) -> int:
             length = load_i64(curr, 16)
             break
         elif tag == PY_TYPE_BYTEARRAY:  # PY_TYPE_BYTEARRAY
-            ptr = ptr_add(curr, 24)
             length = load_i64(curr, 16)
+            ptr = py_bytes_data_ptr(curr)
             break
         elif tag == PY_TYPE_MEMORYVIEW:  # PY_TYPE_MEMORYVIEW
             # base pointer is at offset 16

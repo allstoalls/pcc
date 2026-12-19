@@ -28,6 +28,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,
+    PY_TYPE_MEMORYVIEW,
     PY_TYPE_NONE,
     PY_TYPE_SET,
     PY_TYPE_STR,
@@ -171,6 +172,7 @@ py_obj_rshift = extern("py_obj_rshift", (c_ptr, c_ptr), c_ptr)
 py_obj_pow = extern("py_obj_pow", (c_ptr, c_ptr), c_ptr)
 py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_set_intersection_update = extern("py_set_intersection_update", (c_ptr, c_ptr), c_void)
@@ -1413,12 +1415,10 @@ def _same_object(a):
 
 
 def _sequence_inplace(a, b, op_code: int, handled):
-    """``list`` ``+=`` and ``*=``: CPython's sequence slots.
+    """List and bytearray augmented addition and repetition.
 
     The right operand's reflected method runs first, as binary_op1 tries it
     before PyNumber_InPlaceAdd/Multiply reach sq_inplace_concat/repeat.
-    (A native bytearray is replaced, not resized, by its mutators, so it
-    keeps the binary operator.)
     """
     if _is_user_instance(b) != 0:
         reflected = cstr("__radd__") if op_code == 0 else cstr("__rmul__")
@@ -1428,6 +1428,18 @@ def _sequence_inplace(a, b, op_code: int, handled):
             store_i64(handled, 0, 1)
             return result
     if op_code == 0:
+        if _type_of(a) == PY_TYPE_BYTEARRAY:
+            # In-place concatenation accepts buffers. The extend method
+            # additionally accepts arbitrary integer iterables.
+            tag: int = _type_of(b)
+            if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
+                return null()
+            store_i64(handled, 0, 1)
+            extended = py_bytearray_extend(a, b)
+            if ptr_is_null(extended) != 0:
+                return null()
+            py_decref(extended)
+            return _same_object(a)
         store_i64(handled, 0, 1)
         py_list_extend(a, b)
         if py_err_occurred() != 0:
@@ -1450,7 +1462,7 @@ def _sequence_inplace(a, b, op_code: int, handled):
 def _builtin_inplace(a, b, op_code: int, handled):
     """In-place slots of builtin mutable types; ``handled`` set when applied."""
     at: int = _type_of(a)
-    if at == PY_TYPE_LIST and (op_code == 0 or op_code == 2):
+    if (at == PY_TYPE_LIST or at == PY_TYPE_BYTEARRAY) and (op_code == 0 or op_code == 2):
         return _sequence_inplace(a, b, op_code, handled)
     if (at == PY_TYPE_SET and py_set_is_frozen(a) == 0
             and (op_code == 1 or op_code == 6 or op_code == 7 or op_code == 8)):

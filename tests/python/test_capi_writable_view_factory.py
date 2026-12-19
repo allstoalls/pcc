@@ -15,10 +15,10 @@ CAPI = RUNTIME.with_name("py_capi_buffer_runtime.py")
 
 
 @pytest.mark.parametrize("data,length", ((b"\x00\xffQ", 3), (None, 0), (None, 3)))
-def test_c_factory_reserves_its_own_footprint_and_initializes_the_logical_leaf(data, length):
+@pytest.mark.parametrize("padding", (3, 24, 32))
+def test_c_factory_reserves_its_own_footprint_and_initializes_the_logical_leaf(data, length, padding):
     model = BufferModel(relocate=True)
     ns = model.ns
-    padding = 3  # Modeled only: bytes and bytearray no longer have the same data offset.
     ns["PYBYTEARRAYOBJECT_DATA_OFFSET"] = ns["PYBYTESOBJECT_DATA_OFFSET"] + padding
     load_functions(RUNTIME, {"py_bytes_data_ptr"}, ns)
     load_functions(CAPI, {"_bytearray_from_memory"}, ns)
@@ -37,11 +37,12 @@ def test_c_factory_reserves_its_own_footprint_and_initializes_the_logical_leaf(d
         model.raw[source][:] = data
     result = ns["_bytearray_from_memory"](source, length)
     model.store(model.external, 8, result)
-    assert allocations == [(48 + length + 1, ns["PY_TYPE_BYTEARRAY"], 0)]
+    assert allocations == [(24 + padding + length + 1, ns["PY_TYPE_BYTEARRAY"], 0)]
+    assert result[0].capacity == length and result[0].block is None
     assert result[0].length == length and result[0].refs == 1
     # Only the logical bytes and their NUL may be written. A private null
     # source reserves uninitialized bytes; the public C API rejects null/positive.
-    expected = bytearray(b"\xa5" * (48 + length + 1 - 24))
+    expected = bytearray(b"\xa5" * (padding + length + 1))
     if data is not None:
         expected[padding:padding + length] = data
         assert bytes(model.raw[source]) == data

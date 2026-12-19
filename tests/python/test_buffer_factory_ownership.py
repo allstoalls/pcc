@@ -31,6 +31,11 @@ class BufferModel:
             PY_TYPE_INT=1, PY_TYPE_BOOL=2, PY_TYPE_BYTES=9, PY_TYPE_BYTEARRAY=10,
             PY_TYPE_MEMORYVIEW=11, PY_TYPE_LIST=6, PY_TYPE_TUPLE=7,
             PYMEMORYVIEWOBJECT_BASE_OFFSET=16, PYBYTESOBJECT_DATA_OFFSET=24,
+            # This model keeps its variable payload separate from these
+            # three header words. Synthetic offsets let the layout probes
+            # move data independently and catch bytes-only addressing.
+            PYBYTEARRAYOBJECT_DATA_OFFSET=24, PYBYTEARRAYOBJECT_BLOCK_OFFSET=-24,
+            PYBYTEARRAYOBJECT_CAPACITY_OFFSET=-16, PYBYTEARRAYOBJECT_EXPORTS_OFFSET=-8,
             PYOBJECTHEADER_FLAGS_OFFSET=12, PYOBJECTHEADER_TYPE_TAG_OFFSET=8,
             PY_FLAG_GC_PINNED=64,
             null=lambda: None, ptr_is_null=lambda value: value is None,
@@ -80,6 +85,7 @@ class BufferModel:
         obj = _Object(name)
         obj.tag, obj.data, obj.base, obj.buffer, obj.length = tag, bytearray(), None, None, 0
         obj.payload, obj.value = [], 0
+        obj.block, obj.capacity, obj.exports = None, 0, 0
         obj.initialized_fields = {"base", "buffer"}
         self.objects.append(obj)
         value = obj.pointer()
@@ -153,6 +159,8 @@ class BufferModel:
         self.check(ptr)
         obj = ptr[0]
         off = offset + (ptr[2] if len(ptr) == 3 else 0)
+        if obj.tag == 10 and off in (-24, -16, -8):
+            return {-24: obj.block, -16: obj.capacity, -8: obj.exports}[off]
         if off == 0:
             return obj.refs
         if off == 8:
@@ -181,6 +189,9 @@ class BufferModel:
         self.check(ptr)
         obj = ptr[0]
         off = offset + (ptr[2] if len(ptr) == 3 else 0)
+        if obj.tag == 10 and off in (-24, -16, -8):
+            setattr(obj, {-24: 'block', -16: 'capacity', -8: 'exports'}[off], value)
+            return
         if off == 0:
             obj.refs = value
         elif off == 8:
@@ -501,34 +512,29 @@ def test_buffer_failure_keeps_primary_error_through_free_and_owner_cleanup(kind,
 @pytest.mark.parametrize('function', ('py_bytearray_extend',))
 @pytest.mark.parametrize('failure', ('index-error', 'allocation-error', 'range-error'))
 def test_sequence_conversion_consumers_preserve_the_original_error(function, failure):
-    primary = {
-        'index-error': RuntimeError('index callback'),
-        'allocation-error': MemoryError('conversion allocation'),
-        'range-error': ValueError('byte range'),
-    }[failure]
-    state = {'pending': None, 'raised': 0}
+    model = BufferModel('bytearray', relocate=False)
+    primary = model.error(*{
+        'index-error': (7, 'index callback'),
+        'allocation-error': (19, 'conversion allocation'),
+        'range-error': (2, 'byte range'),
+    }[failure])
+    receiver = model.source
+    sequence = model.new('replacement', 6)
+    model.store(model.external, 8, sequence)
+
     def convert(value, mutable):
-        assert value == 'replacement' and mutable == 1
-        state['pending'] = primary
+        assert value is sequence and mutable == 1
+        model.pending = primary
         return None
-    def raise_owned(error):
-        state['raised'] += 1
-        state['pending'] = error
-    namespace = {
-        'PY_TYPE_BYTEARRAY': 10, 'PY_TYPE_LIST': 6, 'PY_TYPE_TUPLE': 7,
-        'null': lambda: None, 'ptr_is_null': lambda value: value is None,
-        '_type_of': lambda value: 10 if value == 'receiver' else 6,
-        'py_bytes_len': lambda value: 3, 'load_i64': lambda value, offset: 3,
-        '_bytes_data': lambda value: 'data' if value == 'receiver' else None,
-        '_bytes_is_none_or_null': lambda value: value is None,
-        '_bytes_from_int_sequence': convert,
-        'py_err_occurred': lambda: state['pending'] is not None,
-        'py_raise_owned': raise_owned, 'py_exc_new': lambda kind, text: (kind, text),
-        'cstr': lambda value: value,
-    }
-    _functions(RUNTIME, {function}, namespace)
-    assert namespace[function]('receiver', 'replacement') is None
-    assert state['pending'] is primary and state['raised'] == 0
+
+    addr = model.ns['global_addr']
+    model.ns.update(_bytes_from_int_sequence=convert,
+                    global_addr=lambda name: -2 if name == 'pcc_bytearray_append_borrowed_map' else addr(name))
+    _functions(RUNTIME, {function}, model.ns)
+    assert model.ns[function](receiver, sequence) is None
+    assert model.pending is primary and model.raises == 0
+    assert model.content(receiver) == b'ABC'
+    assert model.frames == {model.external: 2} and sequence[0].refs == 1
 
 
 @pytest.mark.parametrize('step', (None, -1))

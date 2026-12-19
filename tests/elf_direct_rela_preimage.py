@@ -12,12 +12,28 @@ OLD_CLEANUP = '            del relocation_sources\n'
 
 
 ARCHIVE_OWNER_SHA256 = 'f3c0dc16bddaf0c5a9d5ffecfaed593cf7d540557f3734b4f9a0ce0f34e38e23'
+BLOCK_OWNER_SHA256 = '1df728c6ed7b1924df8223912a6bdfc0e4df2f81a4c8782b05d6c4f21b3a9ae2'
+BLOCK_CHECK = '        and ptr_is_null(load_ptr(image, abi_constant("object.bytearray.block_offset")))\n'
+BLOCK_IMPORT = 'load_i32, load_i64, load_ptr, null, ptr_is_null, store_i32, store_i64,'
 ARCHIVE_PARAMETER = '    archives: list[bytes] | tuple[bytes, ...] = (),'
 PREVIOUS_ARCHIVE_PARAMETER = '    archives: list[bytes] = (),'
 
 
+def without_bytearray_block_check(source):
+    """Restore the exact inline-storage owner for historical controls."""
+    if BLOCK_CHECK not in source:
+        return source
+    assert hashlib.sha256(source.encode()).hexdigest() == BLOCK_OWNER_SHA256
+    assert source.count(BLOCK_CHECK) == source.count(BLOCK_IMPORT) == 1
+    source = source.replace(BLOCK_CHECK, "")
+    source = source.replace(BLOCK_IMPORT, BLOCK_IMPORT.replace("load_ptr, ", ""))
+    assert hashlib.sha256(source.encode()).hexdigest() == ARCHIVE_OWNER_SHA256
+    return source
+
+
 def without_archive_sequence_annotations(source):
     """Restore the exact pre-annotation owner before checking the RELA delta."""
+    source = without_bytearray_block_check(source)
     if ARCHIVE_PARAMETER not in source:
         return source
     assert hashlib.sha256(source.encode()).hexdigest() == ARCHIVE_OWNER_SHA256

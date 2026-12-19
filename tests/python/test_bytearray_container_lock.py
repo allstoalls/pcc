@@ -160,7 +160,8 @@ def _functions(heap, names):
     namespace = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     namespace.update(_module_constants(STUBS_SOURCE, [
         "_BUFFER_BYTES", "_BYTEARRAY_EMPTY", "_BYTEARRAY_INDEX_OUT_OF_RANGE",
-        "_BYTEARRAY_BYTE_OUT_OF_RANGE",
+        "_BYTEARRAY_BYTE_OUT_OF_RANGE", "_BYTEARRAY_EXPORTED",
+        "_BYTEARRAY_MAX_CAPACITY", "_BYTEARRAY_ADOPTED", "_BYTEARRAY_OVERFLOW",
     ]))
     namespace.update({
         "load_i32": heap.load, "load_i64": heap.load, "load_ptr": heap.load,
@@ -259,7 +260,8 @@ def test_shrinking_writers(container_mode):
 
 
 COMMIT_NAMES = ["_bytearray_extended_commit", "_bytearray_contiguous_commit",
-                "_bytes_normalize_lo"]
+                "_bytes_normalize_lo", "_bytearray_replace", "_bytearray_replace_locked",
+                "_bytearray_length_exact"]
 
 
 @pytest.mark.parametrize("container_mode", [1, 0])

@@ -2430,6 +2430,7 @@ def _cross_object_signatures_part_11():
     "py_weakref_invalidate": (("c_ptr",), "c_void"),
     "py_dealloc_float": (("c_ptr",), "c_void"),
     "py_dealloc_str": (("c_ptr",), "c_void"),
+    "py_dealloc_bytearray": (("c_ptr",), "c_void"),
     "py_dealloc_list": (("c_ptr",), "c_void"),
     "py_dealloc_tuple": (("c_ptr",), "c_void"),
     "py_dealloc_described_layout": (("c_ptr",), "c_void"),

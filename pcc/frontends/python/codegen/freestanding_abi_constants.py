@@ -1,8 +1,11 @@
 """Generated freestanding ABI constants. Do not edit by hand."""
 
 ABI_CONSTANTS: dict[str, int] = {
+    'object.bytearray.block_offset': 24,
     'object.bytearray.byte_len_offset': 16,
-    'object.bytearray.data_offset': 24,
+    'object.bytearray.capacity_offset': 32,
+    'object.bytearray.data_offset': 48,
+    'object.bytearray.exports_offset': 40,
     'object.bytes.byte_len_offset': 16,
     'object.bytes.data_offset': 24,
     'object.class.attrs_offset': 104,

@@ -42,6 +42,7 @@ from pcc.unsafe import (
 
 # The data operand is a raw native buffer address, never an object.
 _py_bytes_new: "extern" = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
+_py_bytes_data: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 
 FORMAT_AUTO = 0
 FORMAT_XZ = 1
@@ -140,7 +141,7 @@ def _encoder_symbols(handle: int) -> tuple[int, int, int]:
 
 
 def _bytes_data(data) -> int:
-    return ptr_add(data, 24)
+    return _py_bytes_data(data)
 
 
 class LZMADecompressor:

@@ -140,6 +140,9 @@ py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 py_memoryview_exporter = extern("py_memoryview_exporter", (c_ptr,), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
+py_bytearray_append = extern("py_bytearray_append", (c_ptr, c_ptr), c_ptr)
+py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
+py_bytearray_insert = extern("py_bytearray_insert", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_complex_from_parts = extern("py_complex_from_parts", (c_ptr, c_ptr), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -4573,8 +4576,15 @@ def _bound_method_operation(tag: int, name) -> int:
     elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         if strcmp(name, cstr("find")) == 0:
             return 31
-        if tag == PY_TYPE_BYTEARRAY and strcmp(name, cstr("pop")) == 0:
-            return 32
+        if tag == PY_TYPE_BYTEARRAY:
+            if strcmp(name, cstr("pop")) == 0:
+                return 32
+            if strcmp(name, cstr("append")) == 0:
+                return 35
+            if strcmp(name, cstr("extend")) == 0:
+                return 36
+            if strcmp(name, cstr("insert")) == 0:
+                return 37
     elif tag == PY_TYPE_SET:
         if strcmp(name, cstr("add")) == 0:
             return 41
@@ -4659,6 +4669,12 @@ def _bound_method_name(operation: int):
         return cstr("__next__")
     if operation == 34:
         return cstr("__iter__")
+    if operation == 35:
+        return cstr("append")
+    if operation == 36:
+        return cstr("extend")
+    if operation == 37:
+        return cstr("insert")
     if operation == 41:
         return cstr("add")
     if operation == 42:
@@ -4707,7 +4723,9 @@ def _bound_method_arity(operation: int) -> int:
         return 201
     if operation == 10 or operation == 11 or operation == 21 or operation == 23 or operation == 25:
         return 111
-    if operation == 22:
+    if operation == 35 or operation == 36:
+        return 111
+    if operation == 22 or operation == 37:
         return 322
     if operation == 33 or operation == 34:
         return 400
@@ -4757,6 +4775,8 @@ def _bound_method_arity_error(operation: int, kind: int, minimum: int,
     if kind == 0 or kind == 1:
         if operation < 20:
             at = _cstr_append(message, at, cstr("dict."))
+        elif operation == 35 or operation == 36:
+            at = _cstr_append(message, at, cstr("bytearray."))
         elif operation < 40:
             at = _cstr_append(message, at, cstr("list."))
         else:
@@ -4926,6 +4946,13 @@ def _bound_method_body(slots, tokens) -> int:
         result = py_obj_next(receiver)
     elif operation == 34:
         result = py_obj_iter(receiver)
+    elif operation == 35:
+        result = py_bytearray_append(receiver, argument)
+    elif operation == 36:
+        result = py_bytearray_extend(receiver, argument)
+    elif operation == 37:
+        result = py_bytearray_insert(receiver, argument,
+                                     load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE))
     elif operation == 32:
         # Only omission means "last". An explicit argument must implement
         # __index__ and fit Py_ssize_t before the existing shrink kernel runs.

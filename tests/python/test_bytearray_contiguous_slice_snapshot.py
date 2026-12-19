@@ -1,4 +1,4 @@
-"""Ordinary equal/shrinking bytearray slices; growth and export policy are separate."""
+"""Atomic contiguous slice replacement across aliasing and size changes."""
 
 import pytest
 
@@ -92,11 +92,10 @@ def test_contiguous_payload_tail_and_length_share_the_snapshot_lock():
     assert not active and not model.leases and not model.raw
 
 
-def test_contiguous_growth_still_rejects_without_writing():
-    # This is a native representation limitation, deliberately not asserted
-    # as a CPython match. It is a status-only error after unlocking.
+def test_contiguous_growth_failure_does_not_write():
+    # Errors must be delivered with no locks held and no partial publication.
     for form in ("self", "mutable", "frozen"):
-        model = _slice_model()
+        model = _slice_model("raw-allocation")
         v = _content(model.source, b"ABCD")
         rhs = v if form == "self" else _content(model.new(form, 9 if form == "frozen" else 10), b"xy")
         held = []
@@ -107,7 +106,8 @@ def test_contiguous_growth_still_rejects_without_writing():
                         pcc_py_gc_minor_graph_unlock=held.pop, py_exc_new=error)
         assert model.ns["py_bytearray_set_slice"](v, _integer(model, 2), _integer(model, 3),
                                                   _integer(model, 1), rhs) == -1
-        assert model.pending[0].kind == 11 and model.content(v) == b"ABCD"
+        assert model.pending[0].kind == 19 and model.content(v) == b"ABCD"
+        assert v[0].block is None
         assert not held and not model.leases and not model.raw
 
 

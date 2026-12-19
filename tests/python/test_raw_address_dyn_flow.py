@@ -106,6 +106,12 @@ def main():
     print("zlib-stream", zd.decompress(z) + zd.flush() == data)
     co = zlib.compressobj()
     print("zlib-obj", zlib.decompress(co.compress(data) + co.flush()) == data)
+    grown = bytearray()
+    alias = grown
+    grown.extend(data)
+    print("grown", alias is grown, bz2.decompress(bz2.compress(alias)) == data,
+          lzma.decompress(lzma.compress(alias)) == data,
+          zlib.decompress(zlib.compress(alias)) == data)
     for sample in (b"", b"a", data):
         print(zlib.crc32(sample), zlib.adler32(sample), zlib.adler32(sample, 7))
 

@@ -6,11 +6,8 @@ assignment on type ByteArrayType not supported", which blocked
 construction patches headers and section payloads through exactly that
 statement.
 
-``py_bytearray_set_slice`` mutates in place.  A bytearray keeps its bytes
-inline at offset 24 behind an exact-fit allocation, so the length can shrink
-but not grow; a step-1 replacement longer than the span it replaces is
-refused rather than truncated, and that limit is pinned by its own test
-below so it cannot be mistaken for working.
+``py_bytearray_set_slice`` preserves the receiver and all aliases across
+both growth and compaction.
 
 CPython is the oracle for every supported shape, including the negative-step
 extended slice, where the replacement's first byte belongs at the first
@@ -22,7 +19,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
 
 
 _SOURCE = '''
@@ -113,18 +109,6 @@ def test_bytearray_slice_stores_match_cpython(tmp_path):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "A bytearray stores its bytes inline behind an exact-fit "
-        "pcc_gc_alloc(24 + n + 1), so a step-1 slice store that needs more "
-        "room than it frees cannot grow in place, and reallocating would "
-        "leave every other reference pointing at the old object.  "
-        "py_bytearray_set_slice raises NotImplementedError instead of "
-        "truncating; CPython prints b'aXYZcd'.  Growing needs the bytearray "
-        "representation to gain a separate data pointer and capacity."
-    ),
-)
 def test_bytearray_slice_store_can_grow(tmp_path):
     out = _build_and_run(tmp_path, "bytearray_slice_grow", _GROW_SOURCE)
     assert out.splitlines() == ["b'aXYZcd'"]

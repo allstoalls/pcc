@@ -43,6 +43,7 @@ from pcc.unsafe import (
 
 # The data operand is a raw native buffer address, never an object.
 _py_bytes_new: "extern" = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
+_py_bytes_data: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 
 _BZ_STREAM_SIZE = 80
 _MAX_NATIVE_INPUT = 0xFFFFFFFF
@@ -103,7 +104,7 @@ def _compress_symbols(handle: int) -> tuple[int, int, int]:
 
 
 def _bytes_data(data) -> int:
-    return ptr_add(data, 24)
+    return _py_bytes_data(data)
 
 
 def _total_out(stream: int) -> int:
