@@ -196,11 +196,16 @@ files = [
     "tests/python/test_indexed_receipt_native_protocol.py",
     "tests/python/test_industrial_cross_module_abi.py",
     "tests/python/test_large_class_field_index_native.py",
+    # Run 50507758457 shared batch 010 overlapped these native compiler
+    # owners with six pytest workers and reached 1,109,872,640 bytes.
+    "tests/python/test_linux_indexed_boundary_real.py",
     "tests/python/test_live_module_direct_call.py",
     "tests/python/test_llvm_capi_direct_indexed_kernel.py",
+    "tests/python/test_macho_packed_relocation_call.py",
     "tests/python/test_method_dyn_parameter_abi.py",
     "tests/python/test_native_local_from_import_values.py",
     "tests/python/test_native_local_module_function_replacement.py",
+    "tests/python/test_native_module_attr_pointer_storage.py",
     "tests/python/test_native_sealed_pool.py",
     "tests/python/test_pcc_json_whole_string_paths.py",
 ]

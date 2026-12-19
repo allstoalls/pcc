@@ -431,6 +431,15 @@ def generate(self):
     generated = original_generate(self)
     assert self.module.triple == target
     observed["targets"].append(self.module.triple)
+    if mode not in ("validate", "text-control"):
+        # mem2reg,sroa now build the indexed module directly. A subsequent
+        # parse would be a second observation and fail the route assertion.
+        assert not generated
+        assert self.module._direct_indexed_passes == ("mem2reg", "sroa")
+        observed["indexed_targets"].append(self._direct_indexed_module.triple)
+        if mode == "direct":
+            from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
+            encode_indexed_module_file(manifest + ".pidx", self._direct_indexed_module)
     return generated
 
 def parse(source):
@@ -478,22 +487,9 @@ raise SystemExit(status)
 '''
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("target,mode", [
-    (TARGET, "direct"),
-    (TARGET, "validate"),
-    (TARGET, "text-control"),
-    (TARGET, "assembly"),
-    (TARGET, "sidecar"),
-    ("arm64-apple-darwin", "direct"),
-    ("x86_64-unknown-linux-gnu", "direct"),
-    ("x86_64-pc-windows-msvc", "direct"),
-])
-def test_worker_uses_structured_linux_elf_and_preserves_other_routes(tmp_path, target, mode):
+def _worker_probe(tmp_path, source, target, mode):
     from pcc.frontends.python import pipeline
 
-    source = tmp_path / "probe.py"
-    source.write_text("def add(a: int, b: int) -> int:\n    return a + b\nprint(add(20, 22))\n")
     manifest = tmp_path / "worker.manifest"
     result = tmp_path / "result.tsv"
     receipt = tmp_path / "route.json"
@@ -530,6 +526,24 @@ def test_worker_uses_structured_linux_elf_and_preserves_other_routes(tmp_path, t
     observed = json.loads(receipt.read_text())
     assert observed["targets"] == [target]
     assert observed["indexed_targets"] == [target]
+    return observed
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("target,mode", [
+    (TARGET, "direct"),
+    (TARGET, "validate"),
+    (TARGET, "text-control"),
+    (TARGET, "assembly"),
+    (TARGET, "sidecar"),
+    ("arm64-apple-darwin", "direct"),
+    ("x86_64-unknown-linux-gnu", "direct"),
+    ("x86_64-pc-windows-msvc", "direct"),
+])
+def test_worker_uses_structured_linux_elf_and_preserves_other_routes(tmp_path, target, mode):
+    source = tmp_path / "probe.py"
+    source.write_text("def add(a: int, b: int) -> int:\n    return a + b\nprint(add(20, 22))\n")
+    observed = _worker_probe(tmp_path, source, target, mode)
     structured = mode == "direct" and target in (TARGET, "arm64-apple-darwin")
     streamed = mode == "direct" and target.startswith("x86_64-")
     assert observed["transport"] == ([[True, True]] if structured else [])
@@ -546,16 +560,35 @@ def test_worker_uses_structured_linux_elf_and_preserves_other_routes(tmp_path, t
         assert not (tmp_path / "module_0.direct.pco").exists()
     else:
         payload = (tmp_path / "module_0.direct.pco").read_bytes()
+        optimize = target in (TARGET, "arm64-apple-darwin")
+        if mode == "direct":
+            from pcc.backend.self_backend_indexed_codec import decode_indexed_module_file
+
+            assert (tmp_path / "module_0.ll").read_bytes() == b""
+            # Compare the object transport against the text assembler with
+            # exactly the same post-promotion input. The LLVM-text optimizer
+            # has a different slot allocator, so qualify it independently.
+            module = decode_indexed_module_file(str(tmp_path / "worker.manifest.pidx"))
+            assert module.triple == target
+            assert payload == target_objects.encode_assembly_object(
+                target_objects.emit_indexed_assembly(module, optimize=optimize), target,
+            )
+            ir_dir = tmp_path / "text-oracle"
+            ir_dir.mkdir()
+            reference = _worker_probe(ir_dir, source, target, "text-control")
+            assert reference["assembly"] == 1
+        else:
+            ir_dir = tmp_path
+        source_ir = (ir_dir / "module_0.ll").read_text()
+        assert (ir_dir / "module_0.direct.pco").read_bytes() == target_objects.encode_assembly_object(
+            target_objects.emit_indexed_assembly(
+                parse_self_backend_module(source_ir), optimize=optimize,
+            ), target,
+        )
         if target == TARGET:
             obj = parse_relocatable(payload)
             assert obj.machine == EM_AARCH64
             assert any(s.name == ".pcc_stackmaps" and s.data for s in obj.sections)
-            source_ir = (tmp_path / "module_0.ll").read_text()
-            expected = target_objects.encode_assembly_object(
-                target_objects.emit_indexed_assembly(parse_self_backend_module(source_ir), optimize=True),
-                target,
-            )
-            assert payload == expected
         elif target == "arm64-apple-darwin":
             from pcc.backend.native_object import decode_packed_native_object
 
@@ -567,9 +600,3 @@ def test_worker_uses_structured_linux_elf_and_preserves_other_routes(tmp_path, t
                 assert parse_object(payload).sections
             else:
                 assert parse_relocatable(payload).machine == 62
-            # The streamed sections equal the text route's object.
-            source_ir = (tmp_path / "module_0.ll").read_text()
-            assert payload == target_objects.encode_assembly_object(
-                target_objects.emit_indexed_assembly(parse_self_backend_module(source_ir), optimize=False),
-                target,
-            )
