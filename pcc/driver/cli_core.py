@@ -1024,8 +1024,8 @@ def _execute_python_path(
                 gpu_backend=compile_gpu_backend,
                 target_triple=target_triple,
                 backend=backend,
-                link_args=forwarded_link_args,
-                object_inputs=object_inputs,
+                link_args=tuple(forwarded_link_args),
+                object_inputs=tuple(object_inputs),
             )
         except ObservedCompileError as exc:
             raise PyPipelineError(exc.formatted) from exc
@@ -1611,8 +1611,8 @@ def _cli_main_impl(argv=None) -> int:
                     backend=compile_backend,
                     gpu_backend=compile_gpu_backend,
                     target_triple=target_triple_raw,
-                    link_args=forwarded_link_args,
-                    object_inputs=object_inputs,
+                    link_args=tuple(forwarded_link_args),
+                    object_inputs=tuple(object_inputs),
                 )
             except ObservedCompileError as exc:
                 raise PyPipelineError(exc.formatted) from exc

@@ -140,10 +140,12 @@ def test_full_python_compile_options_survive_public_dispatch(monkeypatch, tmp_pa
     source.write_text("print(1)\n")
     assert launcher.main([
         "--target", "x86_64-unknown-linux-gnu", "--link-arg=-lm",
+        "--link-arg=first.o", "--link-arg=-lz", "--link-arg=second.obj", "--link-arg=-lm",
         "--gpu-backend", "none", str(source), "-o", str(tmp_path / "app"),
     ]) == 0
     assert calls[0]["target_triple"] == "x86_64-unknown-linux-gnu"
-    assert calls[0]["link_args"] == ["-lm"]
+    assert calls[0]["link_args"] == ("-lm", "-lz", "-lm")
+    assert calls[0]["object_inputs"] == ("first.o", "second.obj")
     assert calls[0]["backend"] == "self"
 
 
