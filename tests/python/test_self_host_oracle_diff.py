@@ -5034,13 +5034,9 @@ def test_pcc1_bare_reraise_preserves_active_exception(
     assert cpython.returncode == 0
     assert pcc1.returncode == cpython.returncode
     cpython_lines = cpython.stdout.splitlines()
-    pcc1_lines = pcc1.stdout.splitlines()
     assert cpython_lines[0] == "outer caught inner"
-    assert pcc1_lines[0] == cpython_lines[0]
-    # The runtime's existing message starts with lower-case ``no`` while
-    # CPython starts with ``No``.  This probe owns handler-stack cleanup, not
-    # that separate diagnostic-capitalization parity boundary.
-    assert pcc1_lines[1].lower() == cpython_lines[1].lower()
+    assert "No active exception to reraise" in cpython_lines[1]
+    assert pcc1.stdout == cpython.stdout
     assert pcc1.stderr == cpython.stderr
 
 
