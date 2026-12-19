@@ -109,8 +109,18 @@ PROGRAM = textwrap.dedent('''\
             return Hook(self.value)
         def __deepcopy__(self, memo):
             gc.collect()
+            assert isinstance(memo, dict)
             events.append('deepcopy')
             return Hook(self.value + 1)
+    class Node:
+        def __init__(self):
+            self.children = []
+        def __deepcopy__(self, memo):
+            result = Node()
+            memo[id(self)] = result
+            gc.collect()
+            result.children = copy.deepcopy(self.children, memo)
+            return result
     class Broken:
         def __deepcopy__(self, memo):
             gc.collect()
@@ -142,6 +152,28 @@ PROGRAM = textwrap.dedent('''\
         cycle_copy = take(value=copy.deepcopy(cycle))
         assert cycle_copy is not cycle
         assert cycle_copy[0] is cycle_copy
+        node = Node()
+        node.children.extend([node, inner, inner])
+        replacement = [11]
+        memo = {id(inner): replacement}
+        other = take(value=copy.deepcopy(node, memo=memo))
+        assert other is not node
+        assert other.children[0] is other
+        assert other.children[1] is replacement
+        assert other.children[2] is replacement
+        assert memo[id(node)] is other
+        assert memo[id(node.children)] is other.children
+        assert copy.deepcopy(node, memo) is other
+        assert memo[id(memo)][-1] is node
+        assert copy.deepcopy(inner, None) is not inner
+        atoms = (1, "same")
+        assert copy.deepcopy(atoms) is atoms
+        loop = []
+        pair = (loop, atoms)
+        loop.append(pair)
+        linked = copy.deepcopy(pair, {})
+        assert linked is not pair and linked[0][0] is linked
+        assert linked[1] is atoms
         holder = Holder(source)
         nested = take(value=[copy.deepcopy(holder.value)])
         assert nested[0][0] is not inner
@@ -188,6 +220,7 @@ def test_copy_native_control_emits_owned_ir(tmp_path):
     (tmp_path / "program.ll").write_text(text)
     _assert_immediate_publication(text, "py_copy_copy")
     _assert_immediate_publication(text, "py_copy_deepcopy")
+    _assert_immediate_publication(text, "py_copy_deepcopy_memo")
     assert "strict.nolib.stub" not in text
 
 

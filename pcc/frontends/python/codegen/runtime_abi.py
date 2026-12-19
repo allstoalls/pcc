@@ -583,6 +583,7 @@ def _runtime_signatures_part_15():
     "py_json_dumps_ex": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_copy_copy": (_PYOBJ, [_PYOBJ], False),
     "py_copy_deepcopy": (_PYOBJ, [_PYOBJ], False),
+    "py_copy_deepcopy_memo": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_pickle_dumps": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_pickle_loads": (_PYOBJ, [_PYOBJ], False),
     "py_os_urandom": (_PYOBJ, [_PYOBJ], False),

@@ -1012,6 +1012,13 @@ class NativeModuleAliasMixin:
         kwargs: tuple[tuple[str, Expr], ...],
         expr: Call,
     ) -> Optional[ir.Value]:
+        if kind == "copy.deepcopy":
+            if len(args) == 2 and not kwargs:
+                return self._emit_owned_operand_runtime_call(expr, "py_copy_deepcopy_memo", 2)
+            if len(args) == 1 and len(kwargs) == 1 and kwargs[0][0] == "memo":
+                return self._emit_owned_operand_runtime_call(
+                    expr, "py_copy_deepcopy_memo", 2, operand_exprs=(args[0], kwargs[0][1]),
+                )
         if kwargs:
             return None
         if kind == "copy.copy" and len(args) == 1:

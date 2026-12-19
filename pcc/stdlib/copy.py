@@ -16,4 +16,4 @@ def copy(x):
 
 def deepcopy(x, memo=None):
     """Recursive copy through the pcc runtime's memoizing primitive."""
-    return _native_copy.deepcopy(x)
+    return _native_copy.deepcopy(x, memo)

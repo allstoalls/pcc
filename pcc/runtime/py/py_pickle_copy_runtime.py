@@ -18,7 +18,6 @@ from pcc.unsafe import (
     cstr,
     define_global_i64,
     define_global_ptr_null,
-    free,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -34,7 +33,6 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
-    realloc,
     stack_alloc,
     store_i8,
     store_i64,
@@ -63,6 +61,9 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_obj_id = extern("py_obj_id", (c_ptr,), c_int64)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
@@ -288,71 +289,49 @@ def _call_binary(method, self_obj, arg):
     return result
 
 
-# Memo layout: key pointer array, value pointer array, len, capacity.
-def _memo_init(memo) -> None:
-    store_ptr(memo, 0, null())
-    store_ptr(memo, 8, null())
-    store_i64(memo, 16, 0)
-    store_i64(memo, 24, 0)
-
-
-def _memo_dispose(memo) -> None:
-    keys = load_ptr(memo, 0)
-    values = load_ptr(memo, 8)
-    if ptr_is_null(keys) == 0:
-        free(keys)
-    if ptr_is_null(values) == 0:
-        free(values)
-    _memo_init(memo)
-
-
-def _memo_get(memo, key):
-    if ptr_is_null(memo) != 0 or ptr_is_null(key) != 0:
+def _memo_get(memo, obj):
+    # Python hooks and the native copier must agree on id(obj) and share
+    # a single namespace, including entries installed before this call.
+    key = py_int_from_i64(py_obj_id(obj))
+    if ptr_is_null(key) != 0:
         return null()
-    keys = load_ptr(memo, 0)
-    values = load_ptr(memo, 8)
-    length: int = load_i64(memo, 16)
-    i: int = 0
-    while i < length:
-        if ptr_eq(load_ptr(keys, i * 8), key) != 0:
-            value = load_ptr(values, i * 8)
-            py_incref(value)
-            return value
-        i = i + 1
-    return null()
+    found = py_dict_get(memo, key)
+    py_decref(key)
+    return found
 
 
-def _memo_set(memo, key, value) -> int:
-    if ptr_is_null(memo) != 0 or ptr_is_null(key) != 0 or ptr_is_null(value) != 0:
+def _memo_set(memo, obj, value) -> int:
+    """Publish the destination before descending and retain the source.
+
+    The caller can reuse its memo across calls. Keep source identities alive
+    under id(memo), as copy._keep_alive does, so addresses cannot be reused.
+    """
+    key = py_int_from_i64(py_obj_id(obj))
+    if ptr_is_null(key) != 0:
         return -1
-    keys = load_ptr(memo, 0)
-    values = load_ptr(memo, 8)
-    length: int = load_i64(memo, 16)
-    i: int = 0
-    while i < length:
-        if ptr_eq(load_ptr(keys, i * 8), key) != 0:
-            store_ptr(values, i * 8, value)
-            return 0
-        i = i + 1
-    capacity: int = load_i64(memo, 24)
-    if length >= capacity:
-        new_capacity: int = 16
-        if capacity > 0:
-            new_capacity = capacity * 2
-        new_keys = realloc(keys, new_capacity * 8)
-        if ptr_is_null(new_keys) != 0:
-            return -1
-        store_ptr(memo, 0, new_keys)
-        keys = new_keys
-        new_values = realloc(values, new_capacity * 8)
-        if ptr_is_null(new_values) != 0:
-            return -1
-        store_ptr(memo, 8, new_values)
-        values = new_values
-        store_i64(memo, 24, new_capacity)
-    store_ptr(keys, length * 8, key)
-    store_ptr(values, length * 8, value)
-    store_i64(memo, 16, length + 1)
+    py_dict_set(memo, key, value)
+    py_decref(key)
+    if py_err_occurred() != 0:
+        return -1
+    owner = py_int_from_i64(py_obj_id(memo))
+    if ptr_is_null(owner) != 0:
+        return -1
+    sources = py_dict_get(memo, owner)
+    if ptr_is_null(sources) != 0 and py_err_occurred() == 0:
+        sources = py_list_new(1)
+        if ptr_is_null(sources) == 0:
+            py_dict_set(memo, owner, sources)
+    py_decref(owner)
+    if ptr_is_null(sources) != 0:
+        return -1
+    if py_err_occurred() == 0:
+        if _type_of(sources) == PY_TYPE_LIST:
+            py_list_append(sources, obj)
+        else:
+            py_raise_owned(py_exc_new(3, cstr("deepcopy memo keep-alive entry must be a list")))
+    py_decref(sources)
+    if py_err_occurred() != 0:
+        return -1
     return 0
 
 
@@ -414,13 +393,15 @@ def _copy_deep_tuple(obj, memo):
     out = py_tuple_new(length)
     if ptr_is_null(out) != 0:
         return null()
-    if _memo_set(memo, obj, out) != 0:
-        py_decref(out)
-        return null()
+    # A Python hook can inspect memo. Do not expose a partially initialized
+    # tuple. A recursive path through a mutable child may finish it first.
+    changed: int = 0
     i: int = 0
     while i < length:
         item = py_tuple_get(obj, i)
         item_copy = _copy_object_deep(item, memo)
+        if ptr_eq(item, item_copy) == 0:
+            changed = 1
         if ptr_is_null(item) == 0:
             py_decref(item)
         if ptr_is_null(item_copy) != 0:
@@ -429,6 +410,17 @@ def _copy_deep_tuple(obj, memo):
         py_tuple_set_item(out, i, item_copy)
         py_decref(item_copy)
         i = i + 1
+    recursive = _memo_get(memo, obj)
+    if ptr_is_null(recursive) == 0 or py_err_occurred() != 0:
+        py_decref(out)
+        return recursive
+    if changed == 0:
+        py_decref(out)
+        py_incref(obj)
+        return obj
+    if _memo_set(memo, obj, out) != 0:
+        py_decref(out)
+        return null()
     return out
 
 
@@ -627,9 +619,12 @@ def _copy_instance(obj, memo, deep: int):
     else:
         deepcopy_method = _lookup_method(obj, cstr("__deepcopy__"))
         if ptr_is_null(deepcopy_method) == 0:
-            return _call_binary(
-                deepcopy_method, obj, global_load_ptr("py_None")
-            )
+            copied = _call_binary(deepcopy_method, obj, memo)
+            if ptr_is_null(copied) == 0 and ptr_eq(copied, obj) == 0:
+                if _memo_set(memo, obj, copied) != 0:
+                    py_decref(copied)
+                    return null()
+            return copied
     if _is_exception_instance(obj) != 0:
         out = _copy_exception_new(obj, cls, memo, deep)
         if ptr_is_null(out) != 0:
@@ -735,7 +730,7 @@ def _copy_object_deep(obj, memo):
         py_incref(obj)
         return obj
     memo_value = _memo_get(memo, obj)
-    if ptr_is_null(memo_value) == 0:
+    if ptr_is_null(memo_value) == 0 or py_err_occurred() != 0:
         return memo_value
     if tag == PY_TYPE_LIST:
         return _copy_deep_list(obj, memo)
@@ -760,11 +755,22 @@ def py_copy_copy(obj):
 
 @c_abi_export("py_copy_deepcopy")
 def py_copy_deepcopy(obj):
-    memo = stack_alloc(32)
-    _memo_init(memo)
+    memo = py_dict_new()
+    if ptr_is_null(memo) != 0:
+        return null()
     result = _copy_object_deep(obj, memo)
-    _memo_dispose(memo)
+    py_decref(memo)
     return result
+
+
+@c_abi_export("py_copy_deepcopy_memo")
+def py_copy_deepcopy_memo(obj, memo):
+    if ptr_eq(memo, global_load_ptr("py_None")) != 0:
+        return py_copy_deepcopy(obj)
+    if ptr_is_null(memo) != 0 or _type_of(memo) != PY_TYPE_DICT:
+        py_raise_owned(py_exc_new(3, cstr("deepcopy memo must be a dict")))
+        return null()
+    return _copy_object_deep(obj, memo)
 
 
 def _pickle_call_class(callable_obj, args):
