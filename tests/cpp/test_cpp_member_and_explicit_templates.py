@@ -169,9 +169,13 @@ template <int N> struct V { typedef int I; int k; virtual int f() { return N; } 
 int cpp_test_entry() { Box<int> b(4); int r = b.both(); r = r * 10 + b.plus(2.5); r += Box<int>::id<long>(6) + Box<int>::id('a'); V<5> v; v.k = 0; return r + v.g(); }
 '''),
 )
+MEMBER_USE = (
+    'enum class E { A, B }; struct S { template <E f, typename T> T g(T a) { return a; } int v; }; '
+    'int f() { S s; return s.g<E::A>(1); }'
+)
 ADMITTED = (
     'enum class E { A, B }; template <E e> struct S { int v; template <E f> int g() { return (int)f + v; } int h() { return g<E::B>(); } }; int f() { S<E::A> s = {1}; return s.h(); }',
-    'enum class E { A, B }; struct S { template <E f, typename T> T g(T a) { return a; } int v; }; int f() { S s; return s.g<E::A>(1); }',
+    MEMBER_USE,
     'enum class E { A, B }; struct S { int v; template <E f> int g() { return h<f>() + 1; } template <E f> int h() { return (int)f; } }; int f() { S s; return s.g<E::B>(); }',
     'template <typename T> struct S { T v; template <typename U> U g(U a) { return a + v; } }; int f() { S<int> s = {2}; return s.g(3) + (int)s.g(2.5); }',
     'enum class E { A, B }; template <E e> int t(int x); template <> int t<E::A>(int x); int f() { return 1; } template <> int t<E::A>(int x) { return x; }',
@@ -244,15 +248,23 @@ def test_former_gaps_are_admitted(source):
 
 @pytest.mark.parametrize('source,code', INVALID)
 def test_invalid_programs_are_rejected(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
+    for target in ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'):
+        with pytest.raises(CppDiagnostic) as error:
+            CppParser(target_triple=target).parse(units(source, target)[0][1])
+        assert error.value.code == code, source
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
+# Both remaining targets reject external-ODR instantiation before entering
+# the body. Check the same valid member call admitted by the other two.
+@pytest.mark.parametrize('target,source,code', [
+    ('arm64-apple-darwin', source, code) for source, code in GAPS
+] + [
+    (target, MEMBER_USE, 'cpp.unsupported.external-odr')
+    for target in ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc')
+])
+def test_unimplemented_forms_stay_diagnosed(target, source, code):
     with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
+        CppParser(target_triple=target).parse(units(source, target)[0][1])
     assert error.value.code == code
 
 
