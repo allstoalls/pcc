@@ -1274,15 +1274,25 @@ class CEvaluator(object):
                 for unit in units
             ]
 
-        # Imported here, not at module scope: a compiled pcc1 has no
-        # ``concurrent.futures``, and a module-level import made this whole
-        # module -- and with it the entire C driver -- unreachable there
-        # ("ImportError: No module named 'concurrent.futures'").  The serial
-        # branch above already covers the single-unit case pcc1 takes for one
-        # translation unit, so the dependency belongs on the parallel edge.
+        max_workers = min(jobs, len(units))
+        if sys.implementation.name == "pcc":
+            # Native threads execute independent frontend jobs concurrently.
+            # Use the same bounded, ordered join as native object emission.
+            # An explicit C worker count is independent of the link budget.
+            from pcc.backend.macho_parallel import ordered_parallel_map
+
+            def compile_unit(unit):
+                return _compile_translation_unit_artifact_job(
+                    unit, base_dir, use_system_cpp, include_dirs, cpp_args,
+                    cache_dir, use_compile_cache, frontend_opt_level,
+                    self.backend_sig, self.target_triple,
+                )
+
+            return ordered_parallel_map(units, compile_unit, jobs=max_workers)
+
+        # CPython uses processes for CPU-bound parsing and code generation.
         from concurrent.futures import ProcessPoolExecutor
 
-        max_workers = min(jobs, len(units))
         with ProcessPoolExecutor(max_workers=max_workers) as executor:
             return list(
                 executor.map(
