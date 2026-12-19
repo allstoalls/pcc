@@ -468,15 +468,23 @@ tokens or borrowing Python garbage collection semantics.
 
 ### NumPy sources that do not compile
 
-Eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
+At `192a63367`, eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
 ([census](../scripts/numpy_compile_census.py)). Each one needs more than the
 header that its error names:
 
 | Source | Reported | What it needs |
 | --- | --- | --- |
 | Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. Its headers also use `<inttypes.h>`, `<time.h>`, declarations in `hwy/base.h` and SIMD templates. |
-| `unique.cpp` | `<stdexcept>` | `throw`, `try` and `catch`, `<unordered_map>`, `<unordered_set>`, `std::function` and vectors of classes |
-| `_pocketfft_umath.cpp` | `<stdexcept>` | `try` and `catch`, `<memory>`, vectors made from initializer lists and array classes with destructors |
+| `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
+| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, vectors made from initializer lists, array classes with destructors, `try` and `catch` |
+
+Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
+exercise construction from a C string, copy construction, reference assignment,
+virtual `what()` and normal cleanup. The message stays alive after the original
+buffer and exception go out of scope. Allocation failure terminates the program.
+String constructors, throwing and stack unwinding remain open. An independent
+message copy example emitted an x86-64 Linux object. On Linux arm64 it reached
+the existing [external ODR linkage restriction](../pcc/backend/definition_linkage.py).
 
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.

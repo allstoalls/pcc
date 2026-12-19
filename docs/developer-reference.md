@@ -311,6 +311,10 @@ reached the upstream compiler check. Two steps needed `<stdexcept>` and
 nine Cython-generated C inputs needed `compile.h`. The census read those
 nine files from an existing build. Running Cython remains a separate check.
 
+The C++ rerun at `192a63367` still emitted 19/27 objects. After
+`<stdexcept>`, `unique.cpp` reached `<unordered_map>` and the FFT extension
+reached `<memory>`. Reproduce this subset with `--only .cpp.o --only .cc.o`.
+
 The remaining work follows these checks in order.
 
 1. Start with `--only abort.cc` to isolate Highway's header dependencies.
