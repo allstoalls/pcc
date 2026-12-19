@@ -490,18 +490,33 @@ def test_oracle_platform_and_executable_name(monkeypatch, system, machine, admit
     assert oracle._stage_filename("pcc2") == ("pcc2.exe" if system == "win32" else "pcc2")
 
 
-def test_oracle_checks_windows_python_imports(monkeypatch, tmp_path):
-    from scripts import verify_nolibpython
+def test_oracle_checks_windows_python_imports(tmp_path):
+    import struct
+
     from tests.python import test_self_host_oracle_diff as oracle
+    from tests.python.test_platform_bootstrap_failure_receipts import _pe_image
 
     binary = tmp_path / "pcc2.exe"
-    binary.write_bytes(b"MZ")
-    monkeypatch.setattr(oracle, "sys", SimpleNamespace(platform="win32"))
-    imports = ["kernel32.dll"]
-    monkeypatch.setattr(verify_nolibpython, "linked_libraries", lambda data: imports)
+    image = bytearray(_pe_image())
+    # The second section maps the import directory at RVA 0x2000 to 1024.
+    struct.pack_into("<I", image, 1024 + 12, 0x2040)
+    image[1088:1101] = b"kernel32.dll\0"
+    binary.write_bytes(image)
     assert not oracle._links_libpython(binary)
-    imports.append("Python315.dll")
+    image[1088:1102] = b"Python315.dll\0"
+    binary.write_bytes(image)
     assert oracle._links_libpython(binary)
+
+
+def test_oracle_accepts_static_elf_and_rejects_malformed_headers(tmp_path):
+    from tests.python import test_self_host_oracle_diff as oracle
+
+    binary = tmp_path / "pcc1"
+    binary.write_bytes(b"\x7fELF\x02\x01" + bytes(58))
+    assert not oracle._links_libpython(binary)
+    binary.write_bytes(b"\x7fELF" + bytes(60))
+    with pytest.raises(ValueError, match="ELF class"):
+        oracle._links_libpython(binary)
 
 
 def test_self_host_oracle_stages_are_shared_across_xdist_workers():

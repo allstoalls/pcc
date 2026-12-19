@@ -4306,11 +4306,21 @@ def _supported_self_host() -> bool:
     return False
 
 
+def _marker_oracle_dir() -> Path | None:
+    report = os.environ.get("PCC_MARKER_REPORT_DIR")
+    if not report:
+        return None
+    if not os.environ.get("PCC_CI_STAGE1_MANIFEST"):
+        pytest.fail("CI self-host chain requires a Stage1 admission manifest")
+    return Path(report) / "self-host-oracle"
+
+
 def _shared_self_host_oracle_dir(tmp_path_factory, worker_id: str) -> Path:
     """Return one source-addressed artifact directory for every worker/run."""
 
     del tmp_path_factory, worker_id
-    return cached_self_host_oracle_dir()
+    # Keep CI stages in the fresh run directory, isolated from local caches.
+    return _marker_oracle_dir() or cached_self_host_oracle_dir()
 
 
 def _stage_filename(name: str) -> str:
@@ -4318,6 +4328,9 @@ def _stage_filename(name: str) -> str:
 
 
 def _selected_pcc1_receipt_path(pcc1: Path) -> Path:
+    directory = _marker_oracle_dir()
+    if directory is not None:
+        return directory / pcc1_receipt_path(pcc1).name
     if os.environ.get("PCC1_BINARY"):
         return Path(
             os.environ.get("PCC1_RECEIPT", str(pcc1_receipt_path(pcc1)))
@@ -4329,6 +4342,27 @@ def _selected_pcc1_receipt_path(pcc1: Path) -> Path:
 def pcc1_self_host_binary(tmp_path_factory, worker_id):
     if not _supported_self_host():
         pytest.fail(f"unsupported self-host platform {sys.platform}/{platform.machine()}")
+    if _marker_oracle_dir() is not None:
+        from scripts.ci_pytest_markers import admitted_stage1
+
+        for key in ("PCC1_BINARY", "PCC1_RECEIPT", "PCC2_BINARY", "PCC3_BINARY"):
+            if os.environ.get(key):
+                pytest.fail(f"refuse {key} override for the CI self-host chain")
+        pcc1 = admitted_stage1(
+            REPO_ROOT,
+            Path(os.environ["PCC_CI_STAGE1_MANIFEST"]),
+            Path(os.environ["PCC_RUNTIME_ARCHIVE"]),
+        )
+        assert pcc1.resolve(strict=True) == Path(os.environ["PCC_TEST_COMPILER"]).resolve(strict=True)
+        assert not _links_libpython(pcc1), "admitted Stage1 unexpectedly links libpython"
+        receipt = _selected_pcc1_receipt_path(pcc1)
+        identities = dict(
+            source_key=self_host_source_key(),
+            object_cache_identity=self_backend_object_cache_key(),
+        )
+        write_pcc1_receipt(pcc1, receipt, **identities)
+        verify_pcc1_receipt(pcc1, receipt, **identities)
+        return pcc1
     explicit_pcc1 = os.environ.get("PCC1_BINARY")
     if explicit_pcc1:
         pcc1 = Path(explicit_pcc1).resolve()
@@ -4501,31 +4535,14 @@ def test_000_self_host_oracle_stage_cache_warmup(
 
 
 def _links_libpython(binary: Path) -> bool:
-    if sys.platform == "win32":
-        from scripts.verify_nolibpython import linked_libraries
+    from scripts.verify_nolibpython import PythonLinkageError, check_native_linkage
 
-        imports = linked_libraries(binary.read_bytes())
-        return any(re.fullmatch(r"(?:lib)?python[0-9._a-z]*[.]dll", name.lower())
-                   for name in imports)
-    cmd = (
-        ["otool", "-L", str(binary)]
-        if sys.platform == "darwin"
-        else [
-            "ldd",
-            str(binary),
-        ]
-    )
-    result = subprocess.run(
-        cmd,
-        cwd=str(REPO_ROOT),
-        env=_child_env(),
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    text = result.stdout + result.stderr
-    return "libpython" in text or "Python.framework" in text
+    # Owned Linux images are static. ldd rejects these even when valid.
+    try:
+        check_native_linkage(binary)
+    except PythonLinkageError:
+        return True
+    return False
 
 
 def _signature_stripped_copy(src: Path, dst: Path) -> Path:
