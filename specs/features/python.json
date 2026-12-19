@@ -291,6 +291,11 @@
       "id": "capi.dict-update",
       "title": "Validating extension keyword dictionaries",
       "url": "https://docs.python.org/3.15/c-api/dict.html#c.PyDict_Update"
+    },
+    {
+      "id": "capi.pycfunction",
+      "title": "C function objects and callback inputs",
+      "url": "https://docs.python.org/3.15/c-api/structures.html#c.PyCFunction_NewEx"
     }
   ],
   "features": [
@@ -2230,6 +2235,47 @@
       "tests": [
         "tests/python/test_capi_cython_options.py::test_cpython_option_helpers",
         "tests/python/test_capi_cython_options.py::test_native_option_helpers"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-callbacks",
+      "title": "C function objects and callback inputs",
+      "chapter_ids": [
+        "capi.pycfunction"
+      ],
+      "scope": "Construct bound functions from static method definitions with PyCFunction_New and PyCFunction_NewEx. Keep receiver identity and module metadata through collection. Check exception classes and instances and copy sized byte arrays including embedded nulls.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "3b534caed16d4997ee58df1156a6621ba7883063",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
+            "sha256": "7e359858f805d84b923e2ec0e87ec6717fd03f776e804ec567b2c8e9c1d601a6"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_exc_runtime.py",
+            "sha256": "9d2c774857561f34d37b8d061a44cf2878b121b5d632a0f4dd0fdd66f49bbaae"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_method_bridge_runtime.py",
+            "sha256": "e5cc6f136a78784ae18d11c5b058342410ea8df56f621f32b7d37c9249bedc6d"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "46620c497fe523ed1e64d09f74d5c0f519d6d49abb56896669e865924029ff63"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "e9e4ad35ad030ecd4496791703f536921b3cd69f4d3a9009af4da7340f4c5cfe"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_cython_callbacks.py::test_cpython_callback_objects",
+        "tests/python/test_capi_cython_callbacks.py::test_native_callback_objects"
       ],
       "diagnostics": [],
       "evidence": []
