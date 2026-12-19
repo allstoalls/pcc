@@ -1449,6 +1449,11 @@ def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
         return load_ptr(type_obj, 328)
     if slot == 80:  # Py_tp_finalize
         return load_ptr(type_obj, 400)
+    if slot == 1 or slot == 2:
+        buffer = load_ptr(type_obj, 168)  # tp_as_buffer
+        if ptr_is_null(buffer):
+            return null()
+        return load_ptr(buffer, (slot - 1) * 8)
     if slot == 3 or slot == 4 or slot == 5:
         # Like CPython, a slot in a missing sub-table reads as NULL.
         mapping = load_ptr(type_obj, 120)  # tp_as_mapping
@@ -1474,9 +1479,14 @@ def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
 
 
 # PyHeapTypeObject (fake-libc layout, 912 bytes): ht_type@0 is the 416-byte
-# PyTypeObject, as_mapping@736, as_sequence@760.  As in CPython, a spec type
-# carries its own method tables, and tp_as_mapping / tp_as_sequence point at
-# them once the spec gives a slot from that table.
+# PyTypeObject, as_mapping@736, as_sequence@760, as_buffer@840. A spec
+# type carries its own method tables once the spec gives a slot from them.
+
+
+def _spec_type_buffer(type_obj) -> c_ptr:
+    table = ptr_add(type_obj, 840)
+    store_ptr(type_obj, 168, table)  # tp_as_buffer
+    return table
 def _spec_type_mapping(type_obj) -> c_ptr:
     table = ptr_add(type_obj, 736)
     store_ptr(type_obj, 120, table)  # tp_as_mapping
@@ -1587,8 +1597,6 @@ def _inherit_metatype_slots(type_obj) -> None:
     _inherit_slot(type_obj, base, 160)  # tp_setattro
     _inherit_slot(type_obj, base, 192)  # tp_traverse
     _inherit_slot(type_obj, base, 200)  # tp_clear
-    _inherit_slot(type_obj, base, 280)  # tp_descr_get
-    _inherit_slot(type_obj, base, 288)  # tp_descr_set
     _inherit_slot(type_obj, base, 304)  # tp_init
     _inherit_slot(type_obj, base, 320)  # tp_new
 
@@ -2011,6 +2019,8 @@ def _type_from_spec(spec, bases) -> c_ptr:
             store_ptr(type_obj, 328, pfunc)  # tp_free
         elif slot_id == 80:
             store_ptr(type_obj, 400, pfunc)  # tp_finalize
+        elif slot_id == 1 or slot_id == 2:
+            store_ptr(_spec_type_buffer(type_obj), (slot_id - 1) * 8, pfunc)
         elif slot_id == 3:
             store_ptr(_spec_type_mapping(type_obj), 16, pfunc)  # mp_ass_subscript
         elif slot_id == 4:
@@ -2036,6 +2046,15 @@ def _type_from_spec(spec, bases) -> c_ptr:
     if not ptr_is_null(bases) and _spec_bases_base(type_obj, bases) != 0:
         free_c(type_obj)
         return null()
+    parent = load_ptr(type_obj, 264)
+    if not ptr_is_null(parent):
+        _inherit_slot(type_obj, parent, 280)  # tp_descr_get
+        _inherit_slot(type_obj, parent, 288)  # tp_descr_set
+        parent_buffer = load_ptr(parent, 168)
+        if not ptr_is_null(parent_buffer):
+            table = _spec_type_buffer(type_obj)
+            _inherit_slot(table, parent_buffer, 0)
+            _inherit_slot(table, parent_buffer, 8)
     _inherit_metatype_slots(type_obj)
     if ptr_is_null(load_ptr(type_obj, 320)):  # tp_new
         store_ptr(type_obj, 320, function_addr("PyType_GenericNew"))

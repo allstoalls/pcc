@@ -41,6 +41,7 @@ from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, exte
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
+    call_c_abi,
     cstr,
     define_global_i32,
     define_global_ptr_null,
@@ -66,6 +67,8 @@ from pcc.unsafe import (
 )
 
 py_type_of = extern("pcc_py_type_of", (c_ptr,), c_int64)
+pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
+PyType_GetSlot = extern("PyType_GetSlot", (c_ptr, c_int32), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
@@ -176,6 +179,9 @@ def PyObject_CheckBuffer(obj) -> int:
     store_i32(ro_ptr, 0, 1)
     if not ptr_is_null(_buffer_data(obj, buf_ptr, len_ptr, ro_ptr)):
         return 1
+    type_obj = pcc_capi_cext_type_for_object(obj)
+    if not ptr_is_null(type_obj) and not ptr_is_null(PyType_GetSlot(type_obj, 1)):
+        return 1
     return 0
 
 
@@ -229,6 +235,16 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     registered: int = _buffer_get_open_roots(obj, flags, roots)
     pcc_thread_no_park_exit()
     if registered == _GET_UNSUPPORTED:
+        # The exporter fills the complete view, including its own opaque
+        # internal pointer and one strong reference in view->obj. Call it
+        # outside the graph lock and the no-park region.
+        type_obj = pcc_capi_cext_type_for_object(obj)
+        if not ptr_is_null(type_obj):
+            getbuffer = PyType_GetSlot(type_obj, 1)  # Py_bf_getbuffer
+            if not ptr_is_null(getbuffer):
+                result = stack_alloc(4)
+                call_c_abi(getbuffer, "i32", ("ptr", "ptr", "i32"), (obj, view, flags), result)
+                return load_i32(result, 0)
         _type_error(cstr("object does not support buffer protocol"))
         return -1
     if registered == _GET_READONLY:

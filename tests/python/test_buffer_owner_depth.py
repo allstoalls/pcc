@@ -49,6 +49,7 @@ class BufferModel:
             global_load_ptr=self.globals.__getitem__,
             global_store_ptr=self.globals.__setitem__,
             pcc_gc_load_ptr=self.edge,
+            pcc_capi_cext_type_for_object=lambda obj: 0,
             pcc_gc_pin=lambda p: self.pin(p, True),
             pcc_gc_unpin=lambda p: self.pin(p, False),
             pcc_py_gc_minor_graph_lock=lambda: self.lock(True),

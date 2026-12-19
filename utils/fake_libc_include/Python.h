@@ -449,6 +449,8 @@ typedef struct PyType_Spec {
 
 /* CPython 3.14 typeslots.h values; PyType_FromSpec and PyType_GetSlot in
  * pcc/runtime/py/py_capi_type_runtime.py key on these numbers. */
+#define Py_bf_getbuffer 1
+#define Py_bf_releasebuffer 2
 #define Py_mp_ass_subscript 3
 #define Py_mp_length 4
 #define Py_mp_subscript 5

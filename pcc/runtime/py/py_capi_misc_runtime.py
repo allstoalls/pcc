@@ -24,6 +24,7 @@ from pcc.unsafe import (
     abi_constant,
     call_i32_ptr1,
     call_i64_ptr_i64_i64_ptr,
+    call_void_ptr2,
     cstr,
     darwin_libsystem_symbol,
     define_global_i64_array,
@@ -53,6 +54,8 @@ py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
 py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
+pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
+PyType_GetSlot = extern("PyType_GetSlot", (c_ptr, c_int32), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -190,29 +193,38 @@ def PyDictProxy_New(mapping) -> c_ptr:
 def PyBuffer_Release(view) -> None:
     if ptr_is_null(view):
         return
+    obj = load_ptr(view, 8)
+    if ptr_is_null(obj):
+        return
+    type_obj = pcc_capi_cext_type_for_object(obj)
+    if not ptr_is_null(type_obj):
+        # An extension owns view->internal. Never read it as PccBufferMeta
+        # or free it, even when the exporter has no release callback.
+        release = PyType_GetSlot(type_obj, 2)  # Py_bf_releasebuffer
+        if not ptr_is_null(release):
+            call_void_ptr2(release, obj, view)
+        store_ptr(view, 8, null())
+        py_decref(obj)
+        return
     internal = load_ptr(view, 72)  # Py_buffer.internal
     if not ptr_is_null(internal):
-        lease_owner = load_ptr(internal, 16)
-        if not ptr_is_null(lease_owner):
-            pcc_py_gc_minor_graph_lock()
-            node = global_load_ptr("pcc_capi_buffer_lease_head")
-            previous = null()
-            while not ptr_is_null(node) and ptr_eq(node, internal) == 0:
-                previous = node
-                node = load_ptr(node, 32)
-            if ptr_eq(node, internal):
-                nxt = load_ptr(internal, 32)
-                if ptr_is_null(previous):
-                    global_store_ptr("pcc_capi_buffer_lease_head", nxt)
-                else:
-                    store_ptr(previous, 32, nxt)
-            pcc_py_gc_minor_graph_unlock()
-    obj = load_ptr(view, 8)  # Py_buffer.obj at offset 8 (buf at 0)
-    if not ptr_is_null(obj):
-        py_decref(obj)
-    if not ptr_is_null(internal):
-        free_c(internal)
+        pcc_py_gc_minor_graph_lock()
+        node = global_load_ptr("pcc_capi_buffer_lease_head")
+        previous = null()
+        while not ptr_is_null(node) and ptr_eq(node, internal) == 0:
+            previous = node
+            node = load_ptr(node, 32)
+        if not ptr_is_null(node):
+            nxt = load_ptr(node, 32)
+            if ptr_is_null(previous):
+                global_store_ptr("pcc_capi_buffer_lease_head", nxt)
+            else:
+                store_ptr(previous, 32, nxt)
+        pcc_py_gc_minor_graph_unlock()
+        if not ptr_is_null(node):
+            free_c(node)
     memset(view, 0, 80)
+    py_decref(obj)
 
 
 define_global_ptr_null("pcc_capi_sys_flags")
