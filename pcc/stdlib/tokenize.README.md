@@ -5,9 +5,8 @@ CPython 3.15.0's `Lib/tokenize.py` with three changes:
 
 - pcc has no `lazy import`, so `_colorize` is imported eagerly;
 - `tokenize.open` detects the encoding and then opens the file with the
-  builtin `open` in text mode, because pcc has no `io.TextIOWrapper` over a
-  binary file yet; the file reads, and reports `name`, `mode` and `encoding`,
-  as CPython's does;
+  builtin `open` in text mode. The resulting file reports `name`, `mode`
+  and `encoding` as CPython's does.
 - `_get_token_colors` returns a `dict`, because pcc has no `frozendict`.
 
 `_tokenize.py` stands in for CPython's C module `_tokenize`

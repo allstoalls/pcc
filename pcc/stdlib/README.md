@@ -17,7 +17,7 @@ not rebuilding all of CPython.
 | `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
 | `os` | skeleton | env, getcwd, exists, path submodule |
 | `os.path` | skeleton | join, basename, dirname, exists |
-| `io` | port | `StringIO` and `BytesIO` as CPython's C implementation behaves; `open` is `builtins.open`; no `TextIOWrapper` over a binary stream yet |
+| `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
 | `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |

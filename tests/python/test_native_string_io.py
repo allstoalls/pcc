@@ -69,3 +69,53 @@ def _outputs(tmp_path, name, program):
 def test_in_memory_streams_match_cpython(tmp_path):
     expected, native = _outputs(tmp_path, "streams", _STREAMS)
     assert native == expected
+
+
+_TEXT_WRAPPER = r'''
+import io
+
+for newline in (None, "", "\n", "\r", "\r\n"):
+    raw = io.BytesIO(b"one\r\ntwo\rthree\nlast")
+    with io.TextIOWrapper(raw, encoding="utf-8", errors=None, newline=newline) as f:
+        print(f.buffer is raw, f.encoding, f.errors, f.read(1))
+        print(f.seek(0), f.readline(2), f.readlines(), f.newlines)
+    print(raw.closed, f.closed)
+    f.close()
+
+for data, codec in (
+    (b"z" * 8191 + b"\r\nlast", "utf-8"),
+    (b"z" * 8191 + b"\xf0\x9f\x8c\x8d\nlast", "utf-8"),
+    (b"z\x00" * 4095 + b"\x3c\xd8\x0d\xdf\n\x00a\x00", "utf-16-le"),
+):
+    with io.TextIOWrapper(io.BytesIO(data), encoding=codec) as f:
+        line = f.readline()
+        print(len(line), repr(line[-3:]), f.tell(), repr(f.read()))
+
+raw = io.BytesIO()
+text = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n")
+print(text.write("abc\n"), raw.getvalue())
+text.flush()
+print(raw.getvalue(), text.tell())
+print(text.seek(0), text.read())
+print(text.detach() is raw, raw.closed)
+try:
+    text.read()
+except ValueError:
+    print("detached")
+
+with open("source.bin", "wb") as out:
+    out.write(b"\xef\xbb\xbfsource\r\nline\n")
+raw = open("source.bin", "rb")
+raw.read(2)
+raw.seek(0)
+with io.TextIOWrapper(raw, encoding="utf-8") as stream:
+    if stream.read(1) != "\ufeff":
+        stream.seek(0)
+    print(stream.read(4), stream.read(4096), stream.read())
+print(raw.closed)
+'''
+
+
+def test_text_wrapper_over_binary_streams_matches_cpython(tmp_path):
+    expected, native = _outputs(tmp_path, "text_wrapper", _TEXT_WRAPPER)
+    assert native == expected
