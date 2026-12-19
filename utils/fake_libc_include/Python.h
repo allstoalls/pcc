@@ -606,6 +606,7 @@ extern PyTypeObject PyType_Type, PyBaseObject_Type, PyTuple_Type, PyList_Type,
 /* --- numpy full-core long-tail C-API decls (B-P0-PKG, 2026-05-29). */
 PyObject *_PyDict_GetItem_KnownHash(PyObject *mp, PyObject *key, Py_hash_t hash);
 int PyDict_Merge(PyObject *a, PyObject *b, int override);
+int PyDict_Update(PyObject *target, PyObject *source);
 PyObject *PyDict_Copy(PyObject *mp);
 PyObject *PyDictProxy_New(PyObject *mapping);
 PyObject *PySlice_New(PyObject *start, PyObject *stop, PyObject *step);
@@ -779,6 +780,8 @@ PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
 typedef struct PyCodeObject PyCodeObject;
 typedef struct _is PyInterpreterState;
 PyInterpreterState *PyInterpreterState_Main(void);
+PyInterpreterState *PyInterpreterState_Get(void);
+int64_t PyInterpreterState_GetID(PyInterpreterState *interp);
 /* Complete PyThreadState enough for numpy's subinterpreter guard
  * (`PyThreadState_Get()->interp != PyInterpreterState_Main()`); only the interp
  * field is read. Extension-compile only. */
@@ -1325,6 +1328,7 @@ Py_ssize_t PyByteArray_Size(PyObject *obj);
 #define PyByteArray_AS_STRING(obj) PyByteArray_AsString((obj))
 #define PyByteArray_GET_SIZE(obj) PyByteArray_Size((obj))
 
+int PyArg_ValidateKeywordArguments(PyObject *kwargs);
 int PyArg_ParseTuple(PyObject *args, const char *format, ...);
 int PyArg_ParseTupleAndKeywords(
     PyObject *args,

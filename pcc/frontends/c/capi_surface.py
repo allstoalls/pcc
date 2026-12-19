@@ -447,6 +447,10 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyObject_GenericGetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_GenericSetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("Py_Version", "pylifecycle.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyInterpreterState_Get", "pystate.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyInterpreterState_GetID", "pystate.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyArg_ValidateKeywordArguments", "modsupport.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyDict_Update", "dictobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_HasAttr", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_HasAttrString", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(

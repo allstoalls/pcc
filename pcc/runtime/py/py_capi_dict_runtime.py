@@ -18,7 +18,7 @@ Owned surface (stable C ABI names):
   PyDict_PopString, PyDict_DelItem, PyDict_DelItemString, PyDict_Size,
   PyDict_Contains, PyDict_ContainsString, PyDict_Next, PyDict_Keys,
   PyDict_Values, PyDict_Items, PyDict_Clear, PyDict_Check,
-  PyDict_CheckExact, PyDict_Copy, PyDict_Merge
+  PyDict_CheckExact, PyDict_Copy, PyDict_Merge, PyDict_Update
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 Private exception codes remain owned by the dictionary C-API contract.
@@ -70,6 +70,7 @@ py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
 py_dict_values = extern("py_dict_values", (c_ptr,), c_ptr)
 py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
+py_dict_update_mapping = extern("py_dict_update_mapping", (c_ptr, c_ptr), c_int64)
 py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
 py_dict_entry_key_at = extern("py_dict_entry_key_at", (c_ptr, c_int64), c_ptr)
 py_dict_entry_value_at = extern("py_dict_entry_value_at", (c_ptr, c_int64), c_ptr)
@@ -435,6 +436,11 @@ def PyDict_Copy(mp):
     return copy
 
 
+@c_abi_typed_export("PyDict_Update", "i32", ("ptr", "ptr"))
+def PyDict_Update(target, source) -> int:
+    return PyDict_Merge(target, source, 1)
+
+
 @c_abi_typed_export("PyDict_Merge", "i32", ("ptr", "ptr", "i32"))
 def PyDict_Merge(a, b, override: int) -> int:
     if ptr_is_null(a) or ptr_is_null(b):
@@ -448,8 +454,7 @@ def PyDict_Merge(a, b, override: int) -> int:
     if not ptr_is_null(source):
         b = source
     if override != 0:
-        py_dict_update(a, b)
-        return 0
+        return py_dict_update_mapping(a, b)
     pos = stack_alloc(8)
     store_i64(pos, 0, 0)
     key_slot = stack_alloc(8)

@@ -9,7 +9,7 @@ written with the matching store intrinsic.
 Owned surface (stable C ABI names):
 
   PyArg_ParseTuple, PyArg_ParseTupleAndKeywords, PyArg_UnpackTuple,
-  PyArg_VaParseTupleAndKeywords
+  PyArg_VaParseTupleAndKeywords, PyArg_ValidateKeywordArguments
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 Private exception codes remain owned by the C-API argument contract:
@@ -23,6 +23,7 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE
 from pcc.extern import (
     c_abi_typed_export,
     c_abi_variadic_export,
+    c_int32,
     c_int64,
     c_ptr,
     c_void,
@@ -60,6 +61,9 @@ py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 # A str, int or float subclass instance holds its exact value in a payload
 # slot: py_str_payload borrows the str (NULL for anything but a str), and
 # py_number_payload the int or float (the value itself for an exact one).
+py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
+PyDict_Next = extern("PyDict_Next", (c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -74,6 +78,21 @@ pcc_capi_typecheck = extern("pcc_capi_typecheck", (c_ptr, c_ptr), c_int64)
 
 def _type_error(message) -> None:
     py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
+
+
+@c_abi_typed_export("PyArg_ValidateKeywordArguments", "i32", ("ptr",))
+def PyArg_ValidateKeywordArguments(kwargs) -> int:
+    if py_dict_check(kwargs) == 0:
+        PyErr_BadInternalCall()
+        return 0
+    position = stack_alloc(8)
+    key = stack_alloc(8)
+    store_i64(position, 0, 0)
+    while PyDict_Next(kwargs, position, key, null()) != 0:
+        if ptr_is_null(py_str_payload(load_ptr(key, 0))):
+            _type_error(cstr("keywords must be strings"))
+            return 0
+    return 1
 
 
 def _value_error(message) -> None:

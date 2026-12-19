@@ -8,7 +8,8 @@ Owned surface (stable C ABI names):
 
   PyException_SetCause, PyException_SetContext, PyException_GetTraceback,
   PyException_SetTraceback,
-  PyInterpreterState_Main, PyThreadState_Get, PyThreadState_GetFrame,
+  PyInterpreterState_Main, PyInterpreterState_Get, PyInterpreterState_GetID,
+  PyThreadState_Get, PyThreadState_GetFrame,
   PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release
 
 Constants (inlined per the pcc-Python runtime-module contract):
@@ -117,6 +118,20 @@ def PyException_SetTraceback(self_obj, tb) -> int:
 @c_abi_typed_export("PyInterpreterState_Main", "ptr", ())
 def PyInterpreterState_Main() -> c_ptr:
     return global_addr("pcc_capi_main_interp")
+
+
+@c_abi_typed_export("PyInterpreterState_Get", "ptr", ())
+def PyInterpreterState_Get() -> c_ptr:
+    return PyInterpreterState_Main()
+
+
+@c_abi_typed_export("PyInterpreterState_GetID", "i64", ("ptr",))
+def PyInterpreterState_GetID(interp) -> int:
+    # One identity for the single interpreter shared by all attached threads.
+    if ptr_eq(interp, PyInterpreterState_Main()):
+        return 0
+    py_raise_owned(py_exc_new(7, cstr("unrecognized interpreter")))
+    return -1
 
 
 @c_abi_typed_export("PyThreadState_Get", "ptr", ())

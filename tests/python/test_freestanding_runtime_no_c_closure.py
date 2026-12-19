@@ -2748,6 +2748,7 @@ def test_c_api_dict_runtime_is_owned_by_pcc_python(
         "PyDict_CheckExact",
         "PyDict_Copy",
         "PyDict_Merge",
+        "PyDict_Update",
     ):
         assert owners[symbol] == expected_owner, symbol
 
@@ -3372,6 +3373,8 @@ def test_c_api_misc_surface_is_owned_by_pcc_python(
         "PyException_GetTraceback",
         "PyException_SetTraceback",
         "PyInterpreterState_Main",
+        "PyInterpreterState_Get",
+        "PyInterpreterState_GetID",
         "PyThreadState_Get",
         "PyThreadState_GetFrame",
         "PyFrame_GetBack",
@@ -3850,6 +3853,7 @@ def test_c_api_arg_surface_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_arg_runtime.o"}
     for symbol in (
+        "PyArg_ValidateKeywordArguments",
         "PyArg_ParseTuple",
         "PyArg_ParseTupleAndKeywords",
         "PyArg_UnpackTuple",

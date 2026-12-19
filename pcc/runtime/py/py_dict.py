@@ -2230,6 +2230,9 @@ def _dict_slot_pair(slots, tokens, element: int) -> int:
     return 0
 
 
+_DICT_SLOT_CAPI_MAPPING = 2
+
+
 def _dict_slot_update_protocol(slots, tokens, mapping_only: int) -> int:
     # Ordinary keys attribute lookup intentionally honors properties,
     # instance attributes and __getattr__; it is not special-method lookup.
@@ -2237,6 +2240,10 @@ def _dict_slot_update_protocol(slots, tokens, mapping_only: int) -> int:
               py_obj_getattr(load_ptr(slots, 2 * C_POINTER_SIZE), cstr("keys")))
     mapping: int = 0
     if ptr_is_null(load_ptr(slots, 3 * C_POINTER_SIZE)) != 0:
+        # PyDict_Update requires a mapping and propagates the lookup's
+        # AttributeError. The Python display and update protocols differ.
+        if mapping_only == _DICT_SLOT_CAPI_MAPPING:
+            return -1
         if py_err_occurred() != 0:
             if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
                 return -1
@@ -2551,6 +2558,16 @@ def py_dict_update_slots(dict_slot, source_slot) -> int:
 def py_dict_merge_mapping_slots(dict_slot, source_slot) -> int:
     """Dictionary display **source: overwrite, never iterate pairs."""
     return _dict_slot_update_bound(dict_slot, source_slot, 0, 1)
+
+
+@c_abi_export("py_dict_update_mapping")
+def py_dict_update_mapping(dst, src) -> int:
+    """Admit the C API's borrowed operands before any mapping callback."""
+    dst_slot = stack_alloc(C_POINTER_SIZE)
+    src_slot = stack_alloc(C_POINTER_SIZE)
+    store_ptr(dst_slot, 0, dst)
+    store_ptr(src_slot, 0, src)
+    return _dict_slot_update_bound(dst_slot, src_slot, 1, _DICT_SLOT_CAPI_MAPPING)
 
 
 @c_abi_export("py_dict_setdefault_slots")
