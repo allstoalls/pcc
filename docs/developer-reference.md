@@ -462,7 +462,7 @@ The [buffer exporter](../tests/python/test_capi_buffer_slots.py) covers
 inherited get and release callbacks. A [traversal test](../tests/python/test_gc_update_referents.py)
 checks that a pointer cast in `Py_VISIT` preserves the original slot.
 
-At `273576377`, object generation for the reference `_sfc64.pyx.c`
+At `9fc9e652b`, object generation for the reference `_sfc64.pyx.c`
 reached `_Complex_I`. The same pass reported 23 calls without prototypes,
 including `PyTraceBack_Here` and `Py_CompileString`. Keep these reference
 inputs separate from the unmodified census and from native Cython output.

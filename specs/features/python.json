@@ -1966,7 +1966,7 @@
       "scope": "Exchange the pending exception with native code. Fetch and restore an exception instance with its traceback, preserve cached traceback identity, reject a non-traceback and clear with None. This covers normalized exception triples. Handled exceptions have separate state.",
       "implementation": {
         "status": "supported",
-        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_exc_runtime.py",
@@ -2012,7 +2012,7 @@
       "scope": "Recover descriptor getter and setter pointers on a spec type and use them to read and replace a Python instance dictionary. Check Py_Version against the C ABI version in Python.h, the PySendResult constants and the callback types used by Cython. General descriptor dispatch is outside this test.",
       "implementation": {
         "status": "supported",
-        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
@@ -2061,7 +2061,7 @@
       "scope": "Pass *args and **kwargs through the runtime binder for super calls on a declared parent. Check defaults, keyword-only arguments, scalar results, side effects, repeated arguments and unexpected keywords.",
       "implementation": {
         "status": "supported",
-        "source_revision": "44903df395ca01a482cc17d4ffb6b57f9d248c9a",
+        "source_revision": "07813cd08eec36f18e34d0fa5aebdb64a25a2e14",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
@@ -2086,7 +2086,7 @@
       "scope": "Install and inherit getbuffer and releasebuffer slots on spec types. Honor a read-only exporter, keep its view alive and call release exactly once. The exporter owns its internal pointer. This check does not exercise arbitrary memoryview slicing.",
       "implementation": {
         "status": "supported",
-        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
@@ -2124,7 +2124,7 @@
       "scope": "Visit an addressable pointer field through pointer casts in the owned C frontend. Evaluate the operand once and give the garbage collector the actual slot. Reject temporary values and integer conversions. Ordinary address-of still requires an lvalue.",
       "implementation": {
         "status": "supported",
-        "source_revision": "27357637755b93bbfebe91af1db7fffeef2d1650",
+        "source_revision": "9fc9e652b91654b748360790a59b79b7c3ee20fd",
         "sources": [
           {
             "path": "pcc/frontends/c/codegen/c_codegen.py",
