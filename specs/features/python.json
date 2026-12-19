@@ -201,6 +201,11 @@
       "id": "capi.mutex",
       "title": "Synchronization primitives",
       "url": "https://docs.python.org/3.15/c-api/init.html#c.PyMutex_Lock"
+    },
+    {
+      "id": "capi.warnings",
+      "title": "Issuing warnings",
+      "url": "https://docs.python.org/3.15/c-api/exceptions.html#c.PyErr_WarnEx"
     }
   ],
   "features": [
@@ -1555,6 +1560,37 @@
         "tests/python/test_capi_mutex.py::test_owned_mutex_extension",
         "tests/python/test_capi_mutex.py::test_cpython_mutex_reference",
         "tests/python/test_capi_thread_attach.py::test_gilstate_attaches_and_save_thread_detaches_on_five_collectors"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-warnings",
+      "title": "C API warnings and Python filters",
+      "chapter_ids": [
+        "capi.warnings"
+      ],
+      "scope": "PyErr_WarnEx and PyErr_WarnFormat use the compiled warnings module for recording, ignoring and promotion to exceptions. NULL categories select RuntimeWarning. Standalone C runtime clients without a Python module report to standard error. Source locations and the existing format buffer limits remain outside this scope.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "974a8290a9dcd7e11d45a55b50e0052364f0e571",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "4135ef09806b8ce06a4c69b0cf539c4af9fe83b62d2f51058764e3532843652d"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_exc_runtime.py",
+            "sha256": "f486c900c9dcdd2e6092d6bec59b72a1cfabdc12d7eb331afdfbf929681ce457"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_warnings.py::test_cpython_warning_reference",
+        "tests/python/test_capi_warnings.py::test_owned_warning_extension",
+        "tests/python/test_freestanding_runtime_no_c_closure.py::test_c_api_exception_surface_raises_and_catches_from_native",
+        "tests/python/test_py_multi_file_compile.py::MultiFileCompileTests::test_c_api_warning_references_pull_in_the_filter_module"
       ],
       "diagnostics": [],
       "evidence": []

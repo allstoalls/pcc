@@ -314,7 +314,7 @@ objects with Apple clang 21 and the system linker. The four float and double
 on 40,400 outputs with strides of one and two elements, including NaNs and
 signed zeros. This exercised the loops outside the Python extension.
 
-The full scalar census at `4cb10eefb` on the same platform emitted 160 of
+The full scalar census at `974a8290a` on the same platform emitted 160 of
 177 objects. The 113 C and 17 C++ objects in `_core` leave seven C++ gaps.
 The other targets emitted 28/37 C and 2/3 C++ objects. Six Highway steps
 reached the upstream compiler check. After
@@ -333,13 +333,14 @@ The remaining work follows these checks in order.
 4. Repeat the generators and compilation with a matching Stage1 compiler.
    Have `pcc1` produce a loadable extension and run NumPy's tests on the resulting package.
 
-At `4cb10eefb`, the owned linker had 129 of Meson's 136 objects for
+At `974a8290a`, the owned linker had 129 of Meson's 136 objects for
 `_multiarray_umath` on macOS arm64. The other successful core object belongs
 to `_simd`. The inputs defined `PyInit__multiarray_umath`. Compared with 102
 undefined names at `1cd595e72`, `loops_minmax` supplied 64 and the private C++
 allocation defaults supplied two. Both the archive check and the separate
 extension import check found the same 36 remaining names. The check exited
-with status 1 and produced no library.
+with status 1 and produced no library. All 160 objects matched the earlier
+`4cb10eefb` run byte for byte.
 
 | Symbols | Owner |
 | --- | --- |
@@ -356,12 +357,21 @@ inside `Py_BEGIN_ALLOW_THREADS`. Host pcc compiled and linked the extension
 and its caller. The output matched a separate CPython run. Contended waits
 retry after a short sleep and do not guarantee fairness.
 
-Several functions still lack behavior that matters to NumPy.
+The [extension warning tests](../tests/python/test_capi_warnings.py) exercise
+`PyErr_WarnEx` and `PyErr_WarnFormat` with the compiled `warnings` module.
+They check recording, ignoring a category, formatting, a null category
+and raising a warning as an exception. The C API defaults to `RuntimeWarning`.
+An additional macOS arm64 run at `974a8290a` linked the census object for
+NumPy's unchanged `gil_utils.c` into the test extension. Routing the first
+warning through `npy_gil_warning` preserved the CPython output. The native
+caller and extension loaded without libpython. This exercised one NumPy
+helper independently of the main extension.
 
-- `PyErr_WarnEx` and `PyErr_WarnFormat` drop the warning. NumPy's tests check
-  many warnings.
-- `PyErr_CheckSignals` does not look for signals, and
-  `PyException_SetTraceback` keeps no traceback.
+The compiler includes the filter module when an extension references the
+warning functions. Standalone C programs without that module write warnings
+to standard error. The Python port still reports `<pcc>` for source locations,
+and the C formatter still uses a 2048-byte buffer. `PyErr_CheckSignals` does
+not look for signals, and `PyException_SetTraceback` keeps no traceback.
 
 NumPy's build runs seven Python scripts before it compiles any C:
 `process_src_template.py` expands the `.c.src` and `.h.src` templates,
