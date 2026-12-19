@@ -7,9 +7,15 @@ import analysis cannot silently drift apart.
 from __future__ import annotations
 
 
+_STRING_CONSTANTS = frozenset({
+    "ascii_lowercase", "ascii_uppercase", "ascii_letters", "digits", "hexdigits",
+    "octdigits", "punctuation", "whitespace", "printable",
+})
+
 COMPILE_TIME_ONLY_IMPORT_FROMS = {
     "abc": frozenset({"ABC", "abstractmethod"}),
     "dataclasses": frozenset({"dataclass", "field", "replace"}),
+    "string": _STRING_CONSTANTS,
 }
 
 
@@ -226,7 +232,9 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # sys: direct attributes retain builtin dispatch. Passing the module
     # itself to hasattr (as traceback.print_last does) needs its live object
     # in the executable closure. Keep shallow IR export graphs unchanged.
-    {"os", "platform", "subprocess", "contextvars", "contextlib", "functools",
+    # string constants use direct lowering. Template and capwords need
+    # the module's Python definitions in both import modes.
+    {"os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
      "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect", "sys"}
 )
 
@@ -282,6 +290,8 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
     value although the module has a compiled provider. The weakref provider
     holds only WeakSet: ``from weakref import ref`` must name the runtime's
     true weak reference, exactly as ``weakref.ref(...)`` does."""
+    if module_name == "string":
+        return attribute in _STRING_CONSTANTS
     return module_name == "weakref" and attribute in _WEAKREF_DISPATCH_OWNED
 
 
@@ -290,7 +300,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"os", "platform", "subprocess", "contextvars", "contextlib", "functools",
+    {"os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
      "json", "math", "time", "shlex", "weakref"}
 )
 
@@ -339,19 +349,7 @@ NATIVE_IMPORT_FROMS = {
         }
     ),
     "functools": frozenset({"partial"}),
-    "string": frozenset(
-        {
-            "ascii_lowercase",
-            "ascii_uppercase",
-            "ascii_letters",
-            "digits",
-            "hexdigits",
-            "octdigits",
-            "punctuation",
-            "whitespace",
-            "printable",
-        }
-    ),
+    "string": _STRING_CONSTANTS,
     "math": frozenset(
         {
             "floor",

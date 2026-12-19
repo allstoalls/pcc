@@ -66,6 +66,17 @@ def test_recursive_import_skips_py_cpy_import():
     )
 
 
+def _assert_native_ascii_lowercase(ir_text):
+    from pcc.backend.self_backend_parse import decode_llvm_c_string
+
+    assert "call ptr @py_cpy_import" not in ir_text
+    assert "@.cpy.mod.string" not in ir_text
+    constants = re.findall(r'c"(?:[^"\\]|\\[0-9A-Fa-f]{2})*"', ir_text)
+    assert b"abcdefghijklmnopqrstuvwxyz\0" in [
+        decode_llvm_c_string(value) for value in constants
+    ]
+
+
 def test_pcc_stdlib_constant_import_stays_native():
     """``import string`` should use the pcc/stdlib port and resolve
     exported literal constants without CPython module fallback."""
@@ -75,14 +86,7 @@ def test_pcc_stdlib_constant_import_stays_native():
             return string.ascii_lowercase
         """)
     ir_text = _compile_to_ll(program, "rec_import_string_on", recursive=True)
-    assert "call ptr @py_cpy_import" not in ir_text
-    assert "@.cpy.mod.string" not in ir_text
-    from pcc.backend.self_backend_parse import decode_llvm_c_string
-
-    constants = re.findall(r'c"(?:[^"\\]|\\[0-9A-Fa-f]{2})*"', ir_text)
-    assert b"abcdefghijklmnopqrstuvwxyz\0" in [
-        decode_llvm_c_string(value) for value in constants
-    ]
+    _assert_native_ascii_lowercase(ir_text)
 
 
 def test_pcc_stdlib_from_import_constant_stays_native():
@@ -100,9 +104,7 @@ def test_pcc_stdlib_from_import_constant_stays_native():
         "rec_from_import_string_const_on",
         recursive=True,
     )
-    assert "call ptr @py_cpy_import" not in ir_text
-    assert "@.cpy.mod.string" not in ir_text
-    assert "abcdefghijklmnopqrstuvwxyz" in ir_text
+    _assert_native_ascii_lowercase(ir_text)
 
 
 def test_dotted_pcc_stdlib_import_routes_to_native_submodule():

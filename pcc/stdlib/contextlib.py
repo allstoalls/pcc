@@ -1,10 +1,4 @@
-"""pcc.stdlib.contextlib — narrow ``contextlib`` skeleton.
-
-Notable gap: ``@contextmanager`` needs generator support in pcc's
-codegen to lower the yield suspension. Until that lands, the runtime
-fallback below uses CPython's own contextlib; a native replacement
-will ship with P6C.3's generator work.
-"""
+"""Compiled context managers. Static @contextmanager uses compiler lowering."""
 
 from __future__ import annotations
 
@@ -20,6 +14,19 @@ class nullcontext:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         return False
+
+
+class closing:
+    """Return the resource itself and call close on every exit."""
+
+    def __init__(self, thing):
+        self.thing = thing
+
+    def __enter__(self):
+        return self.thing
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.thing.close()
 
 
 class suppress:
