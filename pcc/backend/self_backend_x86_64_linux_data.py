@@ -247,6 +247,8 @@ def emit_global_initializer(global_: GlobalDef, module_symbols: PreparedModuleSy
 
 def _tls_initializer_is_zero(global_: GlobalDef) -> bool:
     init = global_.initializer.strip()
+    if global_.type.is_struct:
+        return init == "zeroinitializer"
     if global_.type.is_int:
         if init in {"false", "zeroinitializer"}:
             return True
@@ -265,6 +267,32 @@ def _tls_initializer_is_zero(global_: GlobalDef) -> bool:
             except ValueError:
                 return False
     return False
+
+
+def _integer_tls_record(ty: TypeDesc, initializer: str) -> bool:
+    """The ordinary struct emitter can lay out these fields without relocations."""
+    if not ty.is_struct or not ty.fields:
+        return False
+    for field in ty.fields:
+        if not field.is_int or field.width not in (1, 8, 16, 32, 64):
+            return False
+    initializer = initializer.strip()
+    if initializer == "zeroinitializer":
+        return True
+    if not initializer.startswith("{") or not initializer.endswith("}"):
+        return False
+    items = split_top_level(initializer[1:-1])
+    if len(items) != len(ty.fields):
+        return False
+    for field, item in zip(ty.fields, items):
+        words = item.split()
+        if len(words) != 2 or words[0] != "i" + str(field.width):
+            return False
+        if field.width == 1 and words[1] in ("true", "false"):
+            continue
+        if re.fullmatch(r"-?[0-9]+", words[1]) is None:
+            return False
+    return True
 
 
 def validate_x86_tls_global(global_: GlobalDef) -> None:
@@ -337,9 +365,11 @@ def validate_x86_tls_global(global_: GlobalDef) -> None:
         return
     if global_.type.is_ptr and _tls_initializer_is_zero(global_):
         return
+    if _integer_tls_record(global_.type, global_.initializer):
+        return
     raise BackendUnavailable(
         f"{_X86_TLS_DIAGNOSTIC_PREFIX} supports scalar integers and null "
-        f"pointers only for {global_.name!r}, got {global_.type.describe()} "
+        f"pointers or flat integer records for {global_.name!r}, got {global_.type.describe()} "
         f"initialized by {global_.initializer!r}"
     )
 

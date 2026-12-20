@@ -622,6 +622,43 @@ entry:
     assert "DWORD PTR tls_init[rip]" not in asm_text
 
 
+def test_x86_64_tls_integer_record_uses_natural_layout_and_separate_zero_fill():
+    assembly = emit_x86_64_linux_asm('''
+target triple = "x86_64-unknown-linux-gnu"
+%Pair = type { i8, i32 }
+@flags = thread_local global %Pair { i8 45, i32 42 }, align 4
+@empty = thread_local global %Pair zeroinitializer, align 4
+define ptr @get() {
+entry:
+  ret ptr @flags
+}
+'''.strip())
+    assert '.section .tdata,"awT",@progbits' in assembly
+    assert '.section .tbss,"awT",@nobits' in assembly
+    assert '.size flags, 8' in assembly
+    assert 'flags:\n  .byte 45\n  .zero 3\n  .long 42' in assembly
+    assert 'empty:\n  .zero 8' in assembly
+    assert 'flags@gottpoff[rip]' in assembly
+
+
+@pytest.mark.parametrize("element, value", (
+    ("i24", "i24 1"), ("i32", "i32 undef"), ("ptr", "ptr null"),
+    ("i64", "i64 ptrtoint (ptr @flags to i64)"), ("i32", "i8 42"),
+))
+def test_x86_64_tls_records_reject_unproved_initializer_fields(element, value):
+    source = f'''
+target triple = "x86_64-unknown-linux-gnu"
+%State = type {{ {element} }}
+@flags = thread_local global %State {{ {value} }}, align 8
+define ptr @get() {{
+entry:
+  ret ptr @flags
+}}
+'''
+    with pytest.raises(BackendUnavailable, match="flat integer records"):
+        emit_x86_64_linux_asm(source.strip())
+
+
 def test_self_backend_bootstrap_parsers_avoid_unowned_regex_constructs():
     assert self_backend_parse._thread_local_models(
         "internal thread_local(initialexec) unnamed_addr ",
