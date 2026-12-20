@@ -12,6 +12,7 @@ BASE = dict(backend=None, emit_llvm_only=False, python_library=False,
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
+    monkeypatch.delenv("PCC_MACHO_SEMANTIC_LAYOUT", raising=False)
     for name in NAMES + ("PCC_PYTHON_IR_PASSES", "PCC_BACKEND", "PCC_GPU_BACKEND"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
@@ -68,3 +69,67 @@ def test_an_explicit_inline_error_edge_choice_is_kept_with_the_route(monkeypatch
     assert os.environ["PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"] == value
     modes.restore_direct_indexed_route(chosen)
     assert os.environ["PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"] == value
+
+
+@pytest.mark.parametrize("options,env,expected", [
+    ({}, {}, ("1", "1", "1")),
+    ({"emit_llvm_only": True}, {}, (None, None, None)),
+    ({"target_triple": "aarch64-unknown-linux-gnu"}, {}, (None, None, None)),
+    ({}, {"PCC_GPU_BACKEND": "metal"}, (None, None, None)),
+    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "enabled"}, (None, None, None)),
+    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "invalid"}, (None, None, None)),
+    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "off"}, ("1", "1", "1")),
+    ({}, {"PCC_PYTHON_IR_PASSES": "quick"}, (None, None, None)),
+    ({}, {NAMES[0]: "0"}, ("0", None, None)),
+    ({}, {NAMES[1]: "0"}, (None, "0", None)),
+    ({}, {NAMES[2]: "0"}, ("1", "1", "0")),
+])
+def test_public_multi_route_covers_the_closure_and_restores_on_error(
+    monkeypatch, tmp_path, options, env, expected,
+):
+    from pcc.frontends.python import pipeline
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    before = tuple(os.environ.get(key) for key in NAMES)
+    observed = []
+
+    def closure(paths, names, **kwargs):
+        observed.append((paths, names, tuple(os.environ.get(key) for key in NAMES)))
+        raise pipeline.PyPipelineError("closure failed")
+
+    monkeypatch.setattr(pipeline, "_prepare_multi_source_compile_closure", closure)
+    paths = ["entry.py", "helper.py"]
+    with pytest.raises(pipeline.PyPipelineError, match="closure failed"):
+        pipeline.compile_python_multi(paths, str(tmp_path / "output"), backend="self", **options)
+    assert observed == [(paths, ["entry", "helper"], expected)]
+    assert tuple(os.environ.get(key) for key in NAMES) == before
+
+
+@pytest.mark.parametrize("gpu,expected", [
+    ("none", ("1", "1", "1")),
+    ("metal", (None, None, None)),
+])
+def test_single_file_package_keeps_its_selected_route(monkeypatch, tmp_path, gpu, expected):
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "entry.py"
+    entry.write_text("import helper\nprint(helper.value)\n")
+    helper = tmp_path / "helper.py"
+    helper.write_text("value = 42\n")
+    observed = []
+
+    def closure(*args, **kwargs):
+        return [str(entry), str(helper)], ["entry", "helper"], False
+
+    def worker(paths, names, **kwargs):
+        observed.append((names, bool(kwargs["artifact_dir"]),
+                         tuple(os.environ.get(key) for key in NAMES)))
+        raise pipeline.PyPipelineError("worker failed")
+
+    monkeypatch.setattr(pipeline, "_prepare_single_source_compile_closure", closure)
+    monkeypatch.setattr(pipeline, "_compile_python_multi_codegen_parallel", worker)
+    with pytest.raises(pipeline.PyPipelineError, match="worker failed"):
+        pipeline.compile_python(str(entry), str(tmp_path / "output"), gpu_backend=gpu)
+    assert observed == [(["entry", "helper"], gpu == "none", expected)]
+    assert not any(name in os.environ for name in NAMES)

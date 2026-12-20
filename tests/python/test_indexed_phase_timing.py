@@ -1048,7 +1048,7 @@ def test_mock_elf_tail_keeps_operation_and_cleanup_error_precedence(
 def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
     monkeypatch, enabled, failure, secondary, error_type, sink_failure,
 ):
-    function = _source_function("pcc/frontends/python/pipeline.py", "compile_python_multi")
+    function = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
     branch = next(node for node in function.body if isinstance(node, ast.If) and _has_phase(node, "runtime_verify"))
     operations, ticks = [], []
     error, secondary_error = error_type("original operation"), error_type("original cleanup")
@@ -1174,7 +1174,7 @@ def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
 @pytest.mark.parametrize("policy", (False, True))
 @pytest.mark.parametrize("defer", ("", "PCC_DEFER_SELF_LINK_PLAN", "PCC_DEFER_FRONTEND_CODEGEN_PLAN"))
 def test_coordinator_construction_uses_existing_direct_policy_on_supported_hosts(monkeypatch, platform, direct, policy, defer):
-    function = _source_function("pcc/frontends/python/pipeline.py", "compile_python_multi")
+    function = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
     blocks = [node for node in ast.walk(function) if isinstance(node, ast.If)
               and isinstance(node.test, ast.Name) and node.test.id == "direct_emit"
               and any(isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
@@ -1202,7 +1202,7 @@ def test_coordinator_construction_uses_existing_direct_policy_on_supported_hosts
 
 @pytest.mark.parametrize("failure", ("policy", "construct"))
 def test_coordinator_setup_baseexception_cannot_change_build(monkeypatch, failure):
-    function = _source_function("pcc/frontends/python/pipeline.py", "compile_python_multi")
+    function = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
     block = next(node for node in ast.walk(function) if isinstance(node, ast.If)
                  and isinstance(node.test, ast.Name) and node.test.id == "direct_emit"
                  and "CoarsePhaseTiming" in ast.unparse(node))

@@ -151,6 +151,13 @@ def select_direct_indexed_route(
     )
     if gpu != "none":
         return []
+    # The Mach-O policy records per-module linkage and attributes from IR.
+    from pcc.frontends.python import pipeline_semantic_layout
+
+    if pipeline_semantic_layout.requires_ir_text(
+        os.environ.get(pipeline_semantic_layout.MODE_ENV, "")
+    ):
+        return []
     # Keep explicit pipelines outside the indexed tier on their text owner.
     from pcc.frontends.python.pipeline_pass_config import (
         indexed_slot_passes, resolve_python_ir_pass_names,

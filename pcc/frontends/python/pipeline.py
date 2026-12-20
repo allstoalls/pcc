@@ -2865,14 +2865,14 @@ def _compile_python_routed(
                 "direct indexed assembly mode does not yet own GPU host lowering"
             )
         entry = _first_string(auto_mods)
-        compile_python_multi(
+        _compile_python_multi_routed(
             auto_srcs,
             out_path,
             verbose=verbose,
             emit_llvm_only=False,
             entry_module=entry,
             module_names=auto_mods,
-                ir_scaffold_mode=ir_scaffold_mode,
+            ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             target_triple=target_triple,
             recursive_stdlib=effective_recursive_stdlib,
@@ -2890,14 +2890,14 @@ def _compile_python_routed(
     # py_cpy_import for natively-compiled modules.
     if effective_recursive_stdlib and len(auto_srcs) == 1:
         entry = _first_string(auto_mods)
-        compile_python_multi(
+        _compile_python_multi_routed(
             auto_srcs,
             out_path,
             verbose=verbose,
             emit_llvm_only=emit_llvm_only,
             entry_module=entry,
             module_names=auto_mods,
-                ir_scaffold_mode=ir_scaffold_mode,
+            ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             target_triple=target_triple,
             recursive_stdlib=True,
@@ -2919,14 +2919,14 @@ def _compile_python_routed(
                 "auto multi-file package compile: " + _join_strings(auto_mods, ", "),
             )
         entry = _first_string(auto_mods)
-        compile_python_multi(
+        _compile_python_multi_routed(
             auto_srcs,
             out_path,
             verbose=verbose,
             emit_llvm_only=emit_llvm_only,
             entry_module=entry,
             module_names=auto_mods,
-                ir_scaffold_mode=ir_scaffold_mode,
+            ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             target_triple=target_triple,
             recursive_stdlib=effective_recursive_stdlib,
@@ -4099,18 +4099,10 @@ def compile_python_multi(
     object_inputs: tuple[str, ...] = (),
     profile: Optional[dict] = None,
 ) -> None:
-    if verbose:
-        print(
-            f"ENTRY: compile_python_multi(src_paths={src_paths}, out_path={out_path}, module_names={module_names})"
-        )
     """Compile multiple ``.py`` files into a single native executable.
 
-    This is the infrastructure step for #138.5 three-stage
-    bootstrap. Each source file is parsed, type-inferred, and
-    lowered to LLVM IR independently; the resulting ``.ll`` files
-    are handed to clang together so that cross-module symbol
-    references — declared as ``external`` by each module's codegen
-    — are resolved at link time.
+    Use the same host executable route as ``compile_python``. Each module
+    lowers separately and the self linker resolves cross-module references.
 
     Parameters
     ----------
@@ -4139,6 +4131,56 @@ def compile_python_multi(
     target_triple:
         Optional explicit target applied consistently to every emitted module.
     """
+    route = _select_direct_indexed_route(
+        backend=backend,
+        emit_llvm_only=emit_llvm_only,
+        python_library=False,
+        target_triple=target_triple,
+        gpu_backend=None,
+    )
+    try:
+        _compile_python_multi_routed(
+            src_paths,
+            out_path,
+            verbose=verbose,
+            emit_llvm_only=emit_llvm_only,
+            entry_module=entry_module,
+            module_names=module_names,
+            ir_scaffold_mode=ir_scaffold_mode,
+            backend=backend,
+            target_triple=target_triple,
+            recursive_stdlib=recursive_stdlib,
+            runtime_archive=runtime_archive,
+            link_args=link_args,
+            object_inputs=object_inputs,
+            profile=profile,
+        )
+    finally:
+        _restore_direct_indexed_route(route)
+
+
+def _compile_python_multi_routed(
+    src_paths,
+    out_path: str,
+    *,
+    verbose: bool = False,
+    emit_llvm_only: bool = False,
+    entry_module: Optional[str] = None,
+    module_names=None,
+    ir_scaffold_mode: Optional[str] = None,
+    backend: Optional[str] = None,
+    target_triple: Optional[str] = None,
+    recursive_stdlib: bool = False,
+    runtime_archive: Optional[str] = None,
+    link_args: tuple[str, ...] = (),
+    object_inputs: tuple[str, ...] = (),
+    profile: Optional[dict] = None,
+) -> None:
+    """Keep the caller's route, including an explicit GPU host selection."""
+    if verbose:
+        print(
+            f"ENTRY: compile_python_multi(src_paths={src_paths}, out_path={out_path}, module_names={module_names})"
+        )
     object_inputs = _admit_python_object_inputs(
         object_inputs, out_path, target_triple, backend, emit_llvm_only,
     )

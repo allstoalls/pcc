@@ -123,7 +123,7 @@ def emit_branch_codes():
     source = Path(targets.__file__).with_name("pipeline.py").read_text()
     tree = ast.parse(source)
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                    and node.name == "compile_python_multi")
+                    and node.name == "_compile_python_multi_routed")
     branches = [node for node in function.body if isinstance(node, ast.If)
                 and isinstance(node.test, ast.Name) and node.test.id == "emit_llvm_only"
                 and any(isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)

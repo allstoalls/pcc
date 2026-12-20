@@ -372,7 +372,7 @@ def test_auto_package_compile_propagates_explicit_runtime_archive(
     def fake_compile_python_multi(*args, **kwargs):
         captured.update(kwargs)
 
-    monkeypatch.setattr(pipeline, "compile_python_multi", fake_compile_python_multi)
+    monkeypatch.setattr(pipeline, "_compile_python_multi_routed", fake_compile_python_multi)
     pipeline.compile_python(
         str(entry),
         str(tmp_path / "out"),

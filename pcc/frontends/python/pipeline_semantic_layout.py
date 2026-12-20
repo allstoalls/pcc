@@ -28,6 +28,11 @@ class FrontendSemanticLayoutError(ValueError):
     """Frontend semantic policy is malformed or requested out of scope."""
 
 
+def requires_ir_text(raw_mode: object) -> bool:
+    """Keep requested policy and invalid modes on the linker policy path."""
+    return str(raw_mode or "").strip().lower() not in _FALSE_VALUES
+
+
 def semantic_layout_enabled(
     raw_mode: object,
     *,

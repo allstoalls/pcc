@@ -150,10 +150,14 @@ def test_self_backend_large_ir_memory_budget_remains_overridable(monkeypatch):
 
 
 def test_compiled_self_backend_large_ir_bounds_concurrency(monkeypatch):
+    from pcc.frontends.python import pipeline_self_backend_config as config
+
     monkeypatch.delenv("PCC_SELF_BACKEND_JOBS", raising=False)
     monkeypatch.delenv("PCC_OUTER_PARALLELISM", raising=False)
     monkeypatch.delenv("PCC_SELF_BACKEND_SPLIT_THRESHOLD_BYTES", raising=False)
     monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
+    # Model CPU-only selection independently of the pytest process's guard.
+    monkeypatch.setattr(config, "worker_tree_budget_bytes", lambda raw: 0)
 
     # Large inputs bound the lane to LARGE_INPUT_CONCURRENCY instead of
     # collapsing to one worker: the old any-large->1 rule serialized all 525
@@ -178,6 +182,22 @@ def test_compiled_self_backend_large_ir_bounds_concurrency(monkeypatch):
         )
         == 2
     )
+
+
+@pytest.mark.parametrize("broker", [False, True])
+def test_compiled_safe_inputs_require_a_live_broker_at_the_coordinator_floor(monkeypatch, broker):
+    from pcc.frontends.python import pipeline_self_backend_config as config
+
+    monkeypatch.delenv("PCC_SELF_BACKEND_JOBS", raising=False)
+    monkeypatch.delenv("PCC_OUTER_PARALLELISM", raising=False)
+    monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(config, "worker_tree_budget_bytes", lambda raw: 1024**3)
+    monkeypatch.setattr(config, "native_backend_emit_broker_enabled", lambda: broker)
+    if broker:
+        assert pipeline._self_backend_jobs_for_ir_texts(["a", "b"], native_worker=True) == 2
+    else:
+        with pytest.raises(config.FrontendWorkerContractError, match="leaves no child memory"):
+            pipeline._self_backend_jobs_for_ir_texts(["a", "b"], native_worker=True)
 
 
 def test_compiled_self_backend_explicit_jobs_override_large_ir_cap(monkeypatch):
@@ -776,9 +796,22 @@ def test_compile_python_emit_llvm_applies_python_ir_pass_pipeline(
     assert "; pass marker" in out.read_text(encoding="utf-8")
 
 
+@pytest.fixture(params=["default", "text"])
+def executable_link_owner(monkeypatch, request):
+    for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
+                "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "PCC_PYTHON_IR_PASSES",
+                "PCC_GPU_BACKEND", "PCC_DIRECT_INDEXED_NATIVE_OBJECT"):
+        monkeypatch.delenv(key, raising=False)
+    if request.param == "text":
+        monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
+        return "_link_with_self_backend_ir_texts"
+    return "_link_with_self_backend_direct_artifacts"
+
+
 def test_compile_python_link_args_reach_only_the_final_native_link(
     tmp_path,
     monkeypatch,
+    executable_link_owner,
 ):
     monkeypatch.setattr(pipeline, "_explicit_runtime_archive", lambda archive, **_kwargs: archive)
     src = tmp_path / "main.py"
@@ -799,7 +832,7 @@ def test_compile_python_link_args_reach_only_the_final_native_link(
     ):
         link_calls.append(tuple(kwargs.get("extra_link_args", ())))
 
-    monkeypatch.setattr(pipeline, "_link_with_self_backend_ir_texts", fake_link_native)
+    monkeypatch.setattr(pipeline, executable_link_owner, fake_link_native)
 
     pipeline.compile_python(
         str(src),
@@ -821,6 +854,7 @@ def test_compile_python_link_args_reach_only_the_final_native_link(
 def test_compile_python_package_link_args_reach_the_multi_file_link(
     tmp_path,
     monkeypatch,
+    executable_link_owner,
 ):
     monkeypatch.setattr(pipeline, "_explicit_runtime_archive", lambda archive, **_kwargs: archive)
     package = tmp_path / "pkg"
@@ -853,7 +887,7 @@ def test_compile_python_package_link_args_reach_the_multi_file_link(
     ):
         link_calls.append(tuple(kwargs.get("extra_link_args", ())))
 
-    monkeypatch.setattr(pipeline, "_link_with_self_backend_ir_texts", fake_link_native)
+    monkeypatch.setattr(pipeline, executable_link_owner, fake_link_native)
 
     pipeline.compile_python(
         str(entry),
@@ -1087,6 +1121,8 @@ def test_compile_python_multi_reuses_export_pass_ast(tmp_path, monkeypatch):
 
 
 def test_parallel_frontend_codegen_uses_shared_export_context(tmp_path, monkeypatch):
+    # This worker model publishes LLVM text records.
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
     entry = tmp_path / "entry.py"
     helper = tmp_path / "helper.py"
     entry.write_text("def main() -> int:\n    return 0\n\nmain()\n", encoding="utf-8")
@@ -1241,6 +1277,7 @@ def test_parallel_frontend_codegen_uses_shared_export_context(tmp_path, monkeypa
 def test_self_backend_native_compile_defaults_to_bounded_python_ir_pass_manifest(
     tmp_path,
     monkeypatch,
+    executable_link_owner,
 ):
     entry = tmp_path / "entry.py"
     helper = tmp_path / "helper.py"
@@ -1248,6 +1285,18 @@ def test_self_backend_native_compile_defaults_to_bounded_python_ir_pass_manifest
     helper.write_text("def value() -> int:\n    return 3\n", encoding="utf-8")
     out = tmp_path / "program.out"
     defaults = []
+    linked = []
+
+    def link(inputs, out_path, runtime_archive, verbose, **kwargs):
+        if executable_link_owner == "_link_with_self_backend_direct_artifacts":
+            from pcc.frontends.python.pipeline_frontend_worker_execution import (
+                _direct_owned_pass_names,
+            )
+            for name, kind, path in inputs:
+                assert kind == "PCO" and os.path.getsize(path)
+                assert _direct_owned_pass_names(name) == ["mem2reg", "sroa"]
+                linked.append(name)
+        out.write_text("linked", encoding="utf-8")
 
     def fake_pipeline_many(
         module_ir_texts,
@@ -1277,13 +1326,7 @@ def test_self_backend_native_compile_defaults_to_bounded_python_ir_pass_manifest
             "linked", encoding="utf-8"
         ),
     )
-    monkeypatch.setattr(
-        pipeline,
-        "_link_with_self_backend_ir_texts",
-        lambda ir_texts, out_path, runtime_archive, verbose, **_kwargs: out.write_text(
-            "linked", encoding="utf-8"
-        ),
-    )
+    monkeypatch.setattr(pipeline, executable_link_owner, link)
 
     pipeline.compile_python_multi(
         [str(entry), str(helper)],
@@ -1293,7 +1336,12 @@ def test_self_backend_native_compile_defaults_to_bounded_python_ir_pass_manifest
         entry_module="pkg.entry",
     )
 
-    assert defaults == ["default"]
+    assert out.read_text(encoding="utf-8") == "linked"
+    if executable_link_owner == "_link_with_self_backend_direct_artifacts":
+        assert defaults == []
+        assert linked == ["pkg.entry", "pkg.helper"]
+    else:
+        assert defaults == ["default"]
 
 
 def test_self_backend_emit_llvm_defaults_to_bounded_python_ir_pass_manifest(
