@@ -50,8 +50,8 @@ A quick map of where pcc currently stands on each data-model area:
 | Context managers (`with`) | focused D4 contract passes, including multi-manager, suppression, `contextmanager`, and `async with` | `async_with_lowering.py`, `tests/python/test_context_manager_full.py` |
 | `async with` | focused contract passes | `async_with_lowering.py`, `tests/python/test_async_await.py`, `tests/python/test_context_manager_full.py` |
 | `__format__` / format-spec mini-language | focused D6 contract passes for builtin specs, user `__format__`, and default rejection | `format_lowering.py`, `py_format.c`, `tests/python/test_format_protocol.py` |
-| `__reduce__` / pickle support | focused D7 contract passes for native pickle/copy round trips | `native_modules.py`, `py_pickle_copy.c`, `tests/python/test_pickle_copy.py` |
-| `__copy__` / `__deepcopy__` | focused D7 contract passes | `native_modules.py`, `py_pickle_copy.c`, `tests/python/test_pickle_copy.py` |
+| `__reduce__` / pickle support | focused D7 contract passes for native pickle/copy round trips | `native_modules.py`, `py_pickle_copy_runtime.py`, `tests/python/test_pickle_copy.py` |
+| `__copy__` / `__deepcopy__` | focused D7 contract covers hooks, unset slots, aliases and cycles | `py_class.py`, `py_pickle_copy_runtime.py`, `tests/python/test_pickle_copy.py` |
 | `importlib.import_module` dynamic | focused D8 contract passes for known native modules and module exports without libpython | `native_modules.py`, `pipeline.py`, `tests/python/test_dynamic_import.py` |
 | `inspect.signature` / introspection | focused D8 contract passes for local user functions, getsource, getmro, isfunction/isclass/ismethod | `native_modules.py`, `tests/python/test_inspect_protocol.py` |
 | Reflected operators (`__radd__` etc.) | focused D5 protocol edge contract passes | `py_obj_ops_dispatch.c`, `compare_membership_lowering.py`, `tests/python/test_protocol_edges.py` |
@@ -381,7 +381,10 @@ Acceptance:
   cases.
 - `copy.deepcopy(nested_dict_of_user_classes)` produces a
   fresh deeply-cloned graph.
-- `tests/data_model/test_pickle_copy.py` covers the round trips.
+- [Copy and pickle tests](../../tests/python/test_pickle_copy.py) cover the round trips.
+  The default state of a slotted object omits unbound fields. Both copies
+  preserve an explicitly stored `None`. A deep copy also preserves shared
+  children and redirects a self-reference to the new object.
 
 Risk: pickle protocol is large. The minimum is "round-trip basic
 types"; full opcode coverage (memos, persistent IDs, etc.) is a

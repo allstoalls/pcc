@@ -77,7 +77,9 @@ py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_copy_builtin_payload = extern("py_instance_copy_builtin_payload", (c_ptr, c_ptr), c_void)
-py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
+py_instance_load_stored_field = extern(
+    "py_instance_load_stored_field", (c_ptr, c_int64, c_ptr), c_int64,
+)
 py_instance_set_field = extern("py_instance_set_field", (c_ptr, c_int32, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -661,9 +663,15 @@ def _copy_instance(obj, memo, deep: int):
     fields_in_dict: int = py_instance_fields_in_dict(obj)
     if fields_in_dict != 0:
         n_fields = 0
+    field_out = stack_alloc(C_POINTER_SIZE)
     i: int = 0
     while i < n_fields:
-        value = py_instance_get_field(obj, i)
+        # An empty slot is absent from the saved state. Ordinary attribute
+        # lookup here would synthesize a class default or raise AttributeError.
+        if py_instance_load_stored_field(obj, i, field_out) != 0:
+            py_decref(out)
+            return null()
+        value = load_ptr(field_out, 0)
         if ptr_is_null(value) == 0:
             copied = value
             if deep != 0:

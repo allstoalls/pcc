@@ -3552,6 +3552,26 @@ def py_instance_get_field(inst, idx: int):
     return v
 
 
+@c_abi_export("py_instance_load_stored_field")
+def py_instance_load_stored_field(inst, idx: int, out) -> int:
+    """Read an instance state slot without performing attribute lookup.
+
+    A successful read owns the value in out. NULL means the slot is unbound.
+    The caller handles dictionary-backed state separately.
+    """
+    if not _ptr_is_instance(inst) or idx < 0:
+        py_raise_owned(py_exc_new(3, cstr("invalid instance state field")))
+        return -1
+    inst = inst
+    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        py_raise_owned(py_exc_new(3, cstr("invalid instance state field")))
+        return -1
+    return _instance_field_load(
+        inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, out,
+    )
+
+
 def _instance_unbound_field_read(inst, cls, idx: int):
     """A read of field `idx` whose slot is empty: the value from the dict
     holding the instance's fields, else the ordinary lookup (class default,

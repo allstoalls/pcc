@@ -18,7 +18,13 @@ Sub-protocols covered:
 from __future__ import annotations
 
 import subprocess
+import sys
 import textwrap
+
+import pytest
+
+from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+
 
 def _compile_and_run(
     tmp_path, source: str, *, backend: str = "self"
@@ -85,6 +91,69 @@ def test_deepcopy_recurses(tmp_path):
     assert result.stdout.strip().split("\n") == [
         "[[1, 2], [3, 4]]", "[[1, 2, 99], [3, 4]]",
     ]
+
+
+def _copy_state_reference():
+    # copy and pickle's default object state includes only populated slots.
+    # https://docs.python.org/3/library/pickle.html#object.__getstate__
+    source = """
+        import copy
+
+        class Node:
+            __slots__ = ("left", "unset", "right", "empty", "parent", "__weakref__")
+
+            def __init__(self):
+                self.left = []
+                self.right = self.left
+                self.empty = None
+                self.parent = self
+
+        def check(node, original):
+            print(node is original, node.left is original.left, node.left is node.right)
+            print(node.parent is original, node.parent is node, node.empty is None)
+            try:
+                print(node.unset)
+            except AttributeError:
+                print("absent")
+
+        def main():
+            node = Node()
+            check(copy.copy(node), node)
+            clone = copy.deepcopy(node)
+            check(clone, node)
+            node.unset = 42
+            check(copy.deepcopy(node), node)
+            check(clone, node)
+
+        if __name__ == "__main__":
+            main()
+    """
+    source = textwrap.dedent(source).lstrip()
+    reference = subprocess.run(
+        [sys.executable, "-I", "-c", source],
+        capture_output=True, text=True, check=True, timeout=10,
+    )
+    assert reference.stderr == ""
+    return source, reference.stdout
+
+
+def test_copy_preserves_unbound_slots_and_memo(tmp_path):
+    source, expected = _copy_state_reference()
+    result = _compile_and_run(tmp_path, source)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected
+    assert result.stderr == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_native_copy_state_matches_cpython(
+    tmp_path, capfd, request, python_program_compiler, explicit_owned_runtime,
+):
+    source, expected = _copy_state_reference()
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(source, expected, tmp_path, python_program_compiler,
+                         mode, explicit_owned_runtime, capfd, provenance_probe="2")
 
 
 def test_deepcopy_handles_cycle(tmp_path):
