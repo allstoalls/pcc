@@ -1,0 +1,57 @@
+// C++17 [iosfwd.syn]. Stream class declarations and character aliases.
+// Definitions of narrow output and buffering live in <ostream> and <streambuf>.
+#ifndef _PCC_CXX_IOSFWD
+#define _PCC_CXX_IOSFWD
+namespace std {
+template<class CharT> struct char_traits;
+template<class T> class allocator;
+class ios_base;
+template<class CharT, class Traits = char_traits<CharT> > class basic_ios;
+template<class CharT, class Traits = char_traits<CharT> > class basic_streambuf;
+template<class CharT, class Traits = char_traits<CharT> > class basic_istream;
+template<class CharT, class Traits = char_traits<CharT> > class basic_ostream;
+template<class CharT, class Traits = char_traits<CharT> > class basic_iostream;
+template<class CharT, class Traits = char_traits<CharT>, class Allocator = allocator<CharT> >
+class basic_stringbuf;
+template<class CharT, class Traits = char_traits<CharT>, class Allocator = allocator<CharT> >
+class basic_istringstream;
+template<class CharT, class Traits = char_traits<CharT>, class Allocator = allocator<CharT> >
+class basic_ostringstream;
+template<class CharT, class Traits = char_traits<CharT>, class Allocator = allocator<CharT> >
+class basic_stringstream;
+template<class CharT, class Traits = char_traits<CharT> > class basic_filebuf;
+template<class CharT, class Traits = char_traits<CharT> > class basic_ifstream;
+template<class CharT, class Traits = char_traits<CharT> > class basic_ofstream;
+template<class CharT, class Traits = char_traits<CharT> > class basic_fstream;
+template<class CharT, class Traits = char_traits<CharT> > class istreambuf_iterator;
+template<class CharT, class Traits = char_traits<CharT> > class ostreambuf_iterator;
+
+using ios = basic_ios<char>;
+using streambuf = basic_streambuf<char>;
+using istream = basic_istream<char>;
+using ostream = basic_ostream<char>;
+using iostream = basic_iostream<char>;
+using stringbuf = basic_stringbuf<char>;
+using istringstream = basic_istringstream<char>;
+using ostringstream = basic_ostringstream<char>;
+using stringstream = basic_stringstream<char>;
+using filebuf = basic_filebuf<char>;
+using ifstream = basic_ifstream<char>;
+using ofstream = basic_ofstream<char>;
+using fstream = basic_fstream<char>;
+
+using wios = basic_ios<wchar_t>;
+using wstreambuf = basic_streambuf<wchar_t>;
+using wistream = basic_istream<wchar_t>;
+using wostream = basic_ostream<wchar_t>;
+using wiostream = basic_iostream<wchar_t>;
+using wstringbuf = basic_stringbuf<wchar_t>;
+using wistringstream = basic_istringstream<wchar_t>;
+using wostringstream = basic_ostringstream<wchar_t>;
+using wstringstream = basic_stringstream<wchar_t>;
+using wfilebuf = basic_filebuf<wchar_t>;
+using wifstream = basic_ifstream<wchar_t>;
+using wofstream = basic_ofstream<wchar_t>;
+using wfstream = basic_fstream<wchar_t>;
+}
+#endif

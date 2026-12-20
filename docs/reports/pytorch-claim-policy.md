@@ -96,6 +96,11 @@ This exercises the generated binaries and the host driver. The new
 the updated driver. The [paired driver test](../../tests/python/test_package_configure_header.py)
 checks its output and error handling with external tools unavailable.
 
+Using each renderer's output and the owned `<iosfwd>`, `<streambuf>`
+and `<ostream>` headers as explicit include inputs, both compilers
+reached the missing `<memory>` header in `c10/core/ScalarType.cpp`.
+The original translation unit was unchanged.
+
 Neither path has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,
 strides, view aliasing, reductions, matrix multiplication, gradients,

@@ -5,7 +5,7 @@
 #define _PCC_CXX_OSTREAM
 #include <streambuf>
 namespace std {
-template<class CharT, class Traits = char_traits<CharT> >
+template<class CharT, class Traits>
 class basic_ostream {
     using __buffer = basic_streambuf<CharT, Traits>;
     __buffer *__buf;
@@ -51,7 +51,6 @@ class basic_ostream {
     basic_ostream &operator<<(unsigned long __v) { return __decimal(__v, false); }
     basic_ostream &operator<<(unsigned long long __v) { return __decimal(__v, false); }
 };
-using ostream = basic_ostream<char>;
 
 inline ostream &operator<<(ostream &__out, char __c) { return __out.put(__c); }
 inline ostream &operator<<(ostream &__out, signed char __c) {

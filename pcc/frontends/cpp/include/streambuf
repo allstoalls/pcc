@@ -3,12 +3,12 @@
 #ifndef _PCC_CXX_STREAMBUF
 #define _PCC_CXX_STREAMBUF
 #include <cstddef>
+#include <iosfwd>
 #include <type_traits>
 namespace std {
 using streamsize = ptrdiff_t;
-template<class CharT> struct char_traits;
 
-template<class CharT, class Traits = char_traits<CharT> >
+template<class CharT, class Traits>
 class basic_streambuf {
     static_assert(is_same<CharT, char>::value, "only narrow output buffers are supported");
     static_assert(is_same<Traits, char_traits<char> >::value, "custom traits are not supported");
@@ -42,6 +42,5 @@ class basic_streambuf {
         return __i;
     }
 };
-using streambuf = basic_streambuf<char>;
 }
 #endif
