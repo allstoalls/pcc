@@ -15,7 +15,7 @@ from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_bindi
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
-from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation
+from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation, augmented_scalar_changes_type
 
 
 _I1 = ir.IntType(1)
@@ -119,6 +119,8 @@ def _collect_local_binding_types(stmts, out, hidden=frozenset()) -> None:
                 stmt.target.ty,
                 out,
             )
+            if isinstance(stmt.target, Name) and augmented_scalar_changes_type(stmt):
+                out.append((stmt.target.ident, DynType(name="dyn")))
         elif isinstance(stmt, ImportFrom):
             # A native from-import binds a Python object in the executing
             # function, even when another write to this name is a raw scalar.

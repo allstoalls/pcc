@@ -210,7 +210,14 @@ class PrintLoweringMixin:
             self._gc_release_if_owned(obj, arg)
             return
         if isinstance(arg_ty, FloatType):
-            self._emit_print_float_value(value)
+            # A local that can change numeric type has object storage even
+            # on an edge where inference says float. Only a physical double
+            # can be passed to py_float_from_f64.
+            if isinstance(value.type, ir.PointerType):
+                self.builder.call(self.runtime["py_print"], [value])
+                self._gc_release_if_owned(value, arg)
+            else:
+                self._emit_print_float_value(value)
             return
         if isinstance(arg_ty, BoolType):
             obj = marshal.marshal_to_object(

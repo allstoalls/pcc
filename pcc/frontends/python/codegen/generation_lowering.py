@@ -11,7 +11,7 @@ from pcc.frontends.c.codegen.c_varargs import postprocess_varargs_ir
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Raise, DynType, ExprStmt, For, FuncDef, If, ImportFrom, Module, Name, Stmt, StrLit, Try, While, With
-from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr
+from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_scalar_changes_type
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
@@ -210,14 +210,17 @@ def _iter_module_import_froms(stmt: Stmt):
             pending.extend(getattr(current, field, ()))
 
 
-def _iter_module_for_target_names(stmt: Stmt):
-    """Loop targets bind the module namespace, including unpacked leaves."""
+def _iter_module_object_target_names(stmt: Stmt):
+    """Reserve loop bindings and promoted augmented results before scalar writes."""
     pending = [stmt]
     while pending:
         current = pending.pop()
         if isinstance(current, (FuncDef, ClassDef)):
             continue
-        if isinstance(current, For):
+        if isinstance(current, AugAssign) and isinstance(current.target, Name):
+            if augmented_scalar_changes_type(current):
+                yield current.target.ident
+        elif isinstance(current, For):
             targets = [current.target]
             while targets:
                 target = targets.pop()
@@ -661,11 +664,11 @@ class GenerationLoweringMixin:
                     self._module_del_target_names = set()
                 self._module_del_target_names.add(binding_name)
 
-        # Reserve loop bindings before an earlier scalar assignment can
+        # Reserve object bindings before an earlier scalar assignment can
         # choose narrower storage. Zero iterations must leave the prior binding
         # unchanged, or leave an absent name unbound.
         for stmt in self.ast_module.body:
-            for binding_name in _iter_module_for_target_names(stmt):
+            for binding_name in _iter_module_object_target_names(stmt):
                 self._ensure_module_global_name(binding_name, DynType(name="dyn"))
                 if getattr(self, "_module_del_target_names", None) is None:
                     self._module_del_target_names = set()

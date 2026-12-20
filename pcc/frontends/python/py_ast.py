@@ -345,6 +345,22 @@ class AugAssign(Stmt):
     value: Expr
 
 
+def augmented_scalar_changes_type(stmt: AugAssign) -> bool:
+    """The type of a name in an AugAssign describes its incoming value.
+
+    Reserve space for a promoted Python result even when no later assignment
+    reveals its type. Explicit machine integers keep their fixed ABI.
+    """
+    incoming = stmt.target.ty
+    if isinstance(incoming, IntType) and incoming.name == "int":
+        return stmt.op == "/=" or isinstance(stmt.value.ty, (FloatType, ComplexType))
+    if isinstance(incoming, BoolType):
+        return not (stmt.op in ("&=", "|=", "^=") and isinstance(stmt.value.ty, BoolType))
+    if isinstance(incoming, FloatType) and incoming.name == "float":
+        return isinstance(stmt.value.ty, ComplexType)
+    return False
+
+
 @dataclass(frozen=True)
 class ExprStmt(Stmt):
     expr: Expr
