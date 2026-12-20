@@ -391,7 +391,10 @@ file.
 ### Class members and declarations used by C-style headers
 
 Explicit conversion functions to arithmetic types work when defined in the
-class, as do comparison operators. A `static constexpr` integral member is used
+class, as do comparison operators. An explicit `operator bool` participates
+in conditions, built-in logical operators and direct initialization of
+`bool`. Ordinary copy initialization still requires an implicit conversion.
+A `static constexpr` integral member is used
 by value: taking its address or binding a reference to it is diagnosed. Where
 the object format has no weak data (Mach-O), the same rule covers static members
 of class templates and inline variable templates. One declaration may hold
@@ -521,8 +524,8 @@ stream operations and position types still need implementations.
 The owned [memory header](../pcc/frontends/cpp/include/memory) implements
 single-object `unique_ptr` with the default deleter. The
 [lifetime tests](../tests/cpp/test_cpp_unique_ptr.py) cover dereference,
-member access, release, reset, member swap and destruction. Arrays, moves,
-custom deleters, boolean conversion and shared ownership remain open.
+member access, boolean conversion, release, reset, member swap and destruction.
+Arrays, moves, custom deleters and shared ownership remain open.
 The shared and weak pointer templates currently support declarations only.
 
 The six original translation units now reach the compiler check at

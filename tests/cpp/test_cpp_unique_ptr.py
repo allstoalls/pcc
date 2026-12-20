@@ -36,12 +36,12 @@ int cpp_test_entry() {
     {
         std::unique_ptr<Tracked> first(new Tracked(&log, 3));
         std::unique_ptr<Tracked> second;
-        if (second.get() != nullptr) return 1;
+        if (second.get() != nullptr || second || !first) return 1;
         second.swap(first);
-        if (first.get() != nullptr || second->digit != 3) return 2;
+        if (first.get() != nullptr || first || !second || second->digit != 3) return 2;
         (*second).digit = 4;
         first.reset(second.release());
-        if (second.get() != nullptr || log != 0) return 3;
+        if (second.get() != nullptr || second || !first || log != 0) return 3;
         first.reset(new Tracked(&log, 2));
         if (log != 4 || first.get()->digit != 2) return 5;
     }
@@ -147,7 +147,7 @@ def test_reference_lifetime(name, tmp_path):
     ("std::unique_ptr<int, long> p;", "cpp.static-assertion-failed"),
     ("std::unique_ptr<int> p = new int(1);", "cpp.unsupported.constructor-list-initialization"),
     ("std::unique_ptr<void> p;", "cpp.invalid-reference-type"),
-    ("std::unique_ptr<int> p; if (p) return;", "cpp.unsupported.class-conversions"),
+    ("std::unique_ptr<int> p; bool b = p;", "cpp.unsupported.class-values"),
     ("std::shared_ptr<int> p;", "cpp.incomplete-class"),
 ])
 def test_unsupported_or_copying_owners_are_rejected(body, code):

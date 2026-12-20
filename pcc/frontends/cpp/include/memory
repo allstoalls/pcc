@@ -33,6 +33,7 @@ public:
     ~unique_ptr() { delete __ptr; }
 
     pointer get() const { return __ptr; }
+    explicit operator bool() const { return __ptr != nullptr; }
     pointer operator->() const { return __ptr; }
     T& operator*() const { return *__ptr; }
 

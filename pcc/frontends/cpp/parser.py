@@ -1112,6 +1112,11 @@ class CppParser:
             expression = select(self, expression, dtype, coord)
         expression = self._nullptr_rvalue(self._decay_array(expression))
         if is_class_type(dtype) or is_class_type(expression.dtype):
+            if contextual and dtype == "bool" and is_class_type(expression.dtype):
+                from pcc.frontends.cpp.conversion_functions import convert as convert_class
+                converted = convert_class(self, expression, "bool", coord)
+                if converted is not None:
+                    return converted.node
             from pcc.frontends.cpp.class_values import same_class_value
             value = same_class_value(self, expression, dtype) if is_class_type(dtype) else None
             if value is None:
@@ -2453,7 +2458,7 @@ class CppParser:
             if self._peek().value == ")" or self._is_type(self._peek()):
                 self._unsupported(self._peek(), "block function declarations")
             expression = select(self, self._expression(), dtype, name.coord)
-            self._require_value(expression)
+            self._require_value(expression, allow_class=unqualified(dtype) == "bool")
             init = self._convert(expression, dtype, name.coord, contextual=True)
             initializer = expression
             direct_initializer = True
@@ -2966,9 +2971,16 @@ class CppParser:
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
             from pcc.frontends.cpp.operators import call
             called = call(self, operator, (lhs, rhs), coord)
-            if called is None:
+            if called is not None:
+                return called
+            if operator not in ("&&", "||"):
                 raise CppDiagnostic("cpp.unsupported.class-operators", "class operator lookup/conversion is not implemented", coord)
-            return called
+            # Keep both conversions inside the short-circuit expression.
+            # A skipped right operand must not execute its conversion.
+            if is_class_type(lhs.dtype):
+                lhs = Expression(self._convert(lhs, "bool", coord, contextual=True), "bool")
+            if is_class_type(rhs.dtype):
+                rhs = Expression(self._convert(rhs, "bool", coord, contextual=True), "bool")
         self._require_value(lhs)
         self._require_value(rhs)
         left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
@@ -3461,6 +3473,8 @@ class CppParser:
                 called = call(self, operator, (expression,), coord)
                 if called is not None:
                     return called
+                if operator == "!":
+                    expression = Expression(self._convert(expression, "bool", coord, contextual=True), "bool")
         self._require_value(expression, allow_class=operator == "&", object_address=operator == "&")
         if operator in ("&", "*"):
             if (self.parsing_template and getattr(self, 'class_template_method', None) is None

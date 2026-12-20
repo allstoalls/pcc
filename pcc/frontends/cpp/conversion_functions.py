@@ -1,9 +1,9 @@
 """Explicit conversion functions to arithmetic types, defined in the class.
 
-N4659 [class.conv.fct], [over.match.conv], [expr.static.cast]/4. Only an
-explicit cast can select an `explicit` function, and only when its type is the
-destination type, so these functions never add candidates to an implicit
-conversion, an operator or an overloaded call. Conversion functions without
+N4659 [class.conv.fct], [over.match.conv], [expr.static.cast]/4, [conv]/4.
+An explicit cast selects the function for its exact target. Contextual
+conversion to bool can likewise select an explicit operator bool. Ordinary
+implicit conversions do not gain a candidate. Conversion functions without
 `explicit`, and those that produce pointers, references or classes, stay
 unsupported. Itanium ABI 5.1.5.3 names them `cv <type>`.
 """

@@ -19,6 +19,34 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('contextual-bool', 42, r'''
+struct Choice {
+    int *calls;
+    bool state;
+    explicit operator bool() const { ++*calls; return state; }
+    explicit operator int() const { return 100; }
+};
+int cpp_test_entry() {
+    int calls = 0;
+    const Choice yes{&calls, true}, no{&calls, false};
+    if (no && yes) return 1;
+    if (!(yes || no)) return 2;
+    if (calls != 2) return 3;
+    if (!yes || no) return 4;
+    bool direct(yes);
+    if (!direct || calls != 5) return 5;
+    int result = yes ? 36 : 0;
+    return result + calls;
+}
+'''),
+    ('negation-prefers-member', 42, r'''
+struct Choice {
+    int n;
+    explicit operator bool() const { return true; }
+    bool operator!() const { return true; }
+};
+int cpp_test_entry() { const Choice c{42}; return !c ? c.n : 1; }
+'''),
     ('explicit-conversions-and-comparisons', 227, r'''
 typedef unsigned short u16; typedef unsigned int u32;
 namespace np{ class Half final{public: Half()=default;
@@ -70,6 +98,9 @@ int read(const int&r){return r;}
 int cpp_test_entry(){return *p()*10000+*q()*1000+read(width<double>)*100+(p()==&width<double>)*10+read(constant<int,7>::value);}'''),
 )
 INVALID = (
+    ('explicit-bool-copy', 'struct S{int i;explicit operator bool()const{return true;}};void f(S s){bool v=s;}'),
+    ('explicit-bool-return', 'struct S{int i;explicit operator bool()const{return true;}};bool f(S s){return s;}'),
+    ('explicit-int-is-not-bool', 'struct S{int i;explicit operator int()const{return 1;}};void f(S s){if(s){}}'),
     ('explicit-conversion-is-not-implicit',
      'struct S{int n;explicit operator int()const{return 1;}};int f(){S s{2};return s;}'),
     ('static-assert-in-a-namespace',
