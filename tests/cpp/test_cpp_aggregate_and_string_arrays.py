@@ -46,7 +46,7 @@ int cpp_test_entry() {
     ('array-header', 37494, r'''
 #include <array>
 struct P { int a; int *b; };
-int total(std::array<int, 4> const &v) { int s = 0; for (const int *p = v.begin(); p != v.end(); ++p) s = s * 10 + *p; return s; }
+int total(std::array<int, 4> const &v) { int s = 0; for (auto p = v.begin(); p != v.end(); ++p) s = s * 10 + *p; return s; }
 int cpp_test_entry() {
   std::array<int, 4> a; a.fill(2); a[1] = 7; a.back() = 5; a.front()++;
   std::array<P, 2> q; int z = 9; q[0].a = 4; q[1].b = &z; *q[1].b += 1;
