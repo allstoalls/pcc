@@ -965,6 +965,22 @@ unproved potentially-throwing D1. Tests distinguish a genuine
 expression evaluation, constructor/deallocation exception specifications,
 throw/catch, unwinding and the runtime termination path remain separate.
 
+### Destruction in a derived class
+
+The [single-inheritance checks](../tests/cpp/test_cpp_single_inheritance.py)
+exercise [class.dtor] and [except.ctor]. A derived class with external
+linkage and one nontrivial base destructor supports an implicit public
+destructor with the same access checks, deletion rules and cleanup order
+as a defaulted definition. A nonvirtual destructor needs no vtable slot.
+Its body is emitted only on use.
+
+Failure in the first direct base call leaves no constructed predecessor
+when it is the entire initialization and has no temporary cleanup.
+This case is supported without assuming the call cannot throw.
+Unproved effects after successful base construction still need partial
+cleanup and remain `explicitly_unimplemented` under
+`cpp.unsupported.destructor-subobjects`.
+
 ### Implicit and defaulted virtual destructors
 
 For an ordinary class with a single polymorphic base, an inherited virtual

@@ -791,9 +791,18 @@ def _parse_class_definition(parser, keyword, dtype):
     from pcc.frontends.cpp.inheritance import check_using_declarations
     check_using_declarations(definition)
     from pcc.frontends.cpp.virtual_functions import base_without_destructor
-    if definition.polymorphic and base_without_destructor(definition):
-        from pcc.frontends.cpp.default_destructors import declare_implicit_virtual_destructor
-        definition.method_declarations.append(declare_implicit_virtual_destructor(parser, definition))
+    if definition.destructor is None and definition.base is not None:
+        # [class.dtor] A derived guard still owns the cleanup of its
+        # non-virtual base. Reuse the checked defaulted member and request
+        # its body on the same evaluated uses as an explicit default.
+        virtual = definition.polymorphic and base_without_destructor(definition)
+        base_dtor = definition.base.dtype.definition.destructor
+        if (virtual or (base_dtor is not None
+                        and not getattr(base_dtor, "destructor_trivial", False)
+                        and not definition.dtype.internal_linkage)):
+            from pcc.frontends.cpp.default_destructors import declare_implicit_destructor
+            definition.method_declarations.append(
+                declare_implicit_destructor(parser, definition, virtual=virtual))
     # A deleted D1 cannot override a non-deleted base D1. Check that rule
     # on the complete member list before checking constructor capabilities.
     from pcc.frontends.cpp.default_destructors import bind_definition, require_usable

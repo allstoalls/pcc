@@ -439,10 +439,38 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
     return c_ast.FuncDef(declaration, None, body, coord)
 
 
+def _only_base_initialization(symbol, body, construction_calls, selected_destructors):
+    """[except.ctor] A failed first base construction has no live predecessor.
+
+    Only a single direct base invocation qualifies. No subsequent member
+    initialization, local lifetime or constructor-body effects may follow
+    it. The call remains potentially throwing for every caller.
+    """
+    definition = symbol.class_owner.definition
+    base = definition.base
+    if (base is None or definition.members or len(selected_destructors) != 1
+            or len(body.block_items) != 1 or len(construction_calls) != 1):
+        return False
+    call = body.block_items[0]
+    target = construction_calls.get(call)
+    if (not isinstance(call, c_ast.FuncCall) or target is None
+            or target.class_owner is not base.dtype
+            or selected_destructors[0][1] is not base.dtype.definition.destructor):
+        return False
+    # No argument cleanup (in particular no materialized temporary).
+    for value in call.args.exprs[1:]:
+        while isinstance(value, c_ast.Cast):
+            value = value.expr
+        if not isinstance(value, (c_ast.Constant, c_ast.ID)):
+            return False
+    return True
+
+
 def finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, coord):
     """One effect owner for bound C1 definitions and replayed class Patterns."""
     closed = closed_construction_body(body, construction_calls, parser.nonthrowing_calls)
-    if selected_destructors and not closed:
+    if (selected_destructors and not closed
+            and not _only_base_initialization(symbol, body, construction_calls, selected_destructors)):
         from pcc.frontends.cpp.construction_state import defer_candidate
         if not symbol.nonthrowing and defer_candidate(parser, symbol, body, coord):
             # The original C1 obligation remains pending until the exact

@@ -6,7 +6,7 @@ N4659 [class.derived], [class.member.lookup], [class.access.base]/1-5,
 (base at offset 0, empty-base optimization, no tail-padding reuse of a POD
 base). User-provided derived constructors construct the base first and
 destructors destroy it last. Virtual and multiple bases and implicit derived
-special members stay explicit capability boundaries; polymorphic bases are
+constructors stay explicit capability boundaries. Polymorphic bases are
 covered by test_cpp_polymorphic_inheritance.py.
 """
 import os
@@ -21,6 +21,20 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 TARGET = "x86_64-unknown-linux-gnu"
 
 PROGRAMS = {
+    "implicit-derived-destructor":
+        "struct B{B(){}~B(){}};struct D:B{D(){}};"
+        "int main(){D d;return 42;}",
+    "implicit-guard-restores-on-return":
+        "bool mode=true;int calls=0;"
+        "struct Guard{bool saved;Guard(bool v):saved(mode){mode=v;}"
+        "~Guard(){mode=saved;++calls;}};"
+        "struct Disable:Guard{Disable():Guard(false){}};"
+        "int work(){Disable guard;if(mode)return 0;return 40;}"
+        "int main(){int value=work();return value+calls+mode;}",
+    "implicit-derived-protected-base-cleanup":
+        "int calls=0;struct B{B(){} protected: ~B(){++calls;}};"
+        "class D:public B{public:D(){}};"
+        "int main(){{D d;{D d2;}}return calls+40;}",
     "inherited-data-and-method":
         "struct B{int x;int get()const{return x;}};struct D:B{int y;};"
         "int main(){D d;d.x=40;d.y=2;return d.get()+d.y;}",
@@ -150,12 +164,10 @@ def test_invalid_inheritance_originals_are_ordinary_errors(name):
     assert caught.value.code == code
 
 
-# Implicit special members of a derived class are not synthesized.
+# Implicit construction still requires a separate synthesis path.
 SYNTHESIS_GAPS = {
     "implicit-derived-constructor": ("struct B{int x;B(){x=1;}};struct D:B{};int f(){D d;return d.x;}",
                                      "cpp.unsupported.constructor-subobjects"),
-    "implicit-derived-destructor": ("struct B{B(){}~B(){}};struct D:B{D(){}};",
-                                    "cpp.unsupported.destructor-subobjects"),
 }
 
 
@@ -165,6 +177,38 @@ def test_implicit_derived_special_members_stay_explicit_gaps(name):
     with pytest.raises(CppDiagnostic) as caught:
         lower(source)
     assert caught.value.code == code
+
+
+def test_implicit_derived_destructor_is_only_emitted_on_use():
+    source = "struct B{B(){}~B(){}};struct D:B{D(){}};"
+    assert not any("_ZN1DD1Ev(" in line for line in lower(source).splitlines() if line.startswith("define "))
+    ir = lower(source + "void f(){D d;}")
+    assert any("_ZN1DD1Ev(" in line for line in ir.splitlines() if line.startswith("define "))
+    assert any("_ZN1BD1Ev(" in line for line in ir.splitlines() if "call " in line)
+
+
+def test_implicit_derived_destructor_keeps_unknown_post_base_effects_rejected():
+    with pytest.raises(CppDiagnostic) as error:
+        lower("void risky(); struct B{B(){}~B(){}};struct D:B{D(){risky();}};")
+    assert error.value.code == "cpp.unsupported.destructor-subobjects"
+
+
+def test_potentially_throwing_first_base_does_not_prove_enclosing_constructor():
+    from pcc.frontends.cpp import CppParser
+    source = "struct B{B(bool);~B(){}};struct D:B{D():B(false){}};"
+    parser = CppParser()
+    parser.parse(source)
+    definition = parser.scope.names["D"].dtype.definition
+    ctor, = definition.constructors.overloads
+    assert not ctor.nonthrowing and not ctor.closed_construction_body
+    assert definition.destructor.destructor_implicit
+    # With no earlier live object, failure of the first construction
+    # invokes no derived destructor. A placement expression still needs
+    # the stronger proof to own its failure path.
+    assert "_ZN1DC1Ev" in lower(source + "void f(){ D object; }")
+    with pytest.raises(CppDiagnostic) as error:
+        lower("#include <new>\n" + source + "void f(){ long long raw[4]; new(raw) D(); }")
+    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
 
 
 @pytest.mark.parametrize("name", GAPS)

@@ -16,8 +16,8 @@ class DefaultedDestructorDefinition(DeferredMethod):
     """A completed declaration whose body is needed only on evaluated use."""
 
 
-def declare_implicit_virtual_destructor(parser, definition):
-    """Declare the public final overrider of an inherited virtual D1."""
+def declare_implicit_destructor(parser, definition, *, virtual):
+    """Declare a public inline D1. Only virtual overriders need a table slot."""
     from pcc.frontends.cpp.destructors import declaration, declare_destructor
     from pcc.frontends.cpp.sema import Scope
     from pcc.frontends.cpp.virtual_functions import declare_destructor as declare_virtual
@@ -27,7 +27,8 @@ def declare_implicit_virtual_destructor(parser, definition):
     symbol.destructor_implicit = True
     projection, this = declaration(parser, symbol)
     parser.function_projection_names.add(symbol.c_name)
-    declare_virtual(definition, symbol, projection, None, (), symbol.coord)
+    if virtual:
+        declare_virtual(definition, symbol, projection, None, (), symbol.coord)
     defer_definition(definition, symbol, Scope(definition.scope), projection, this)
     return projection
 
