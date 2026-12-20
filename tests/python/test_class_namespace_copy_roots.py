@@ -43,6 +43,7 @@ class NamespaceMemory(DictMemory):
             'py_class_write_namespace_key_slots': self.publish_key,
             'py_class_abort_definition_slots': self.abort_class,
             'py_class_new_abi': self.class_new,
+            'py_frame_top': lambda: None,
             'py_class_init_abc': self.init_abc,
             'py_class_init_subclass': self.init_subclass,
             '_ptr_is_class': lambda value: isinstance(value, Object) and value.alive and value.tag == abi.PY_TYPE_CLASS,
@@ -76,7 +77,7 @@ class NamespaceMemory(DictMemory):
                                                      '_dict_read_lock', '_dict_read_unlock'}),
             ('py_class.py', ('_class_apply_',), {'_special_open', '_special_copy', '_special_adopt',
                 '_special_drop', '_special_close', '_special_error', '_special_publish',
-                'py_class_apply_namespace_dict', '_class_new_from_objects_body',
+                'py_class_apply_namespace_dict', '_class_new_from_objects_body', '_class_new_default_module',
                 '_class_new_from_objects', 'py_class_new_from_objects',
                 '_class_write_acquire_namespace', '_class_read_namespace_body', 'py_class_read_namespace_slots'}),
         ):

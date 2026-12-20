@@ -441,6 +441,18 @@ class Custom(Leaf):
     def __dir__(self):
         return ["z", "z", "a"]
 
+def unchanged(cls):
+    return cls
+
+@unchanged
+class Lexical:
+    __static_attributes__ = ("overridden",)
+    def describe(self):
+        self.z = self.a = 2
+        self.__hidden = 1
+        self._Lexical__literal = 3
+        self.counter += 1
+
 def main():
     item = Leaf()
     print(Base.__firstlineno__, Base.__static_attributes__, Leaf.__static_attributes__)
@@ -461,8 +473,14 @@ def main():
     print(dir(Slotted()))
     print(dir(Custom()))
     print(sorted(object.__dir__(Custom())))
-    dynamic = type("Dynamic", (), {"label": 3})
+    namespace = {"label": 3}
+    dynamic = type("Dynamic", (), namespace)
     print(dir(dynamic()))
+    print(dynamic.__module__, "__module__" in namespace)
+    override = type("Override", (), {"__module__": "elsewhere"})
+    print(override.__module__, type("Child", (override,), {}).__module__)
+    print(type("Explicit", (), {"__module__": None}).__module__ is None)
+    print(Lexical.__firstlineno__, Lexical.__static_attributes__)
 
 main()
 '''

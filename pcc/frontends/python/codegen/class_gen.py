@@ -2240,7 +2240,7 @@ class ClassInfo:
         self.class_attrs: dict[str, tuple[ir.GlobalVariable, Type]] = {}
         self.class_attr_values: dict[str, Expr] = {}
         self.class_attr_initializers: list[tuple[str, Expr]] = []
-        self.static_attribute_names: list[str] = []
+        self.firstlineno = 1
         self.methods: dict[str, ir.Function] = {}
         self.method_defs: list[tuple[str, FuncDef]] = []
         self.init_fn: Optional[ir.Function] = None
@@ -3243,20 +3243,16 @@ class ClassLowering:
         # and class-level annotations. Ensure __slots__ are added first.
         self._collect_fields_and_declare_methods(cd, info)
         if not info.valueclass:
+            first_span = original_cd.decorators[0].span if original_cd.decorators else cd.span
+            info.firstlineno = first_span.line if first_span is not None else 1
             if "__firstlineno__" not in info.class_attrs:
                 self._declare_class_attr(info, "__firstlineno__", IntLit(
                     span=cd.span, ty=IntType(name="int"),
-                    value=cd.span.line if cd.span is not None else 1,
+                    value=info.firstlineno,
                 ))
             if "__static_attributes__" not in info.class_attrs:
-                str_type = StrType(name="str")
-                static_names = tuple(
-                    StrLit(span=cd.span, ty=str_type, value=name)
-                    for name in sorted(info.static_attribute_names)
-                )
                 self._declare_class_attr(info, "__static_attributes__", TupleExpr(
-                    span=cd.span, ty=TupleType(name="tuple", elems=tuple(str_type for _ in static_names)),
-                    elems=static_names,
+                    span=cd.span, ty=TupleType(name="tuple", elems=()), elems=(),
                 ))
         source_module_name = self.parent.ast_module.name
         if module_has_contract(source_module_name, PY_AST_FIELD_ORDER_CONTRACT):
@@ -4343,10 +4339,6 @@ class ClassLowering:
                 and target.obj.ident == "self"
             ):
                 return
-            # type.__static_attributes__ records the lexical spelling of
-            # self writes even when the layout is not known until runtime.
-            if target.name not in info.static_attribute_names:
-                info.static_attribute_names.append(target.name)
             if info.dynamic_layout:
                 return
             field_name = _mangle_private_name(cd.name, target.name)
@@ -8605,7 +8597,7 @@ class ClassLowering:
             "__qualname__",
             self.parent._emit_str_literal(self._class_source_qualname(cd)),
         )
-        first_lineno = cd.span.line if cd.span is not None else 1
+        first_lineno = info.firstlineno
         first_lineno_expr = IntLit(
             span=cd.span,
             ty=IntType(name="int"),
@@ -8667,7 +8659,10 @@ class ClassLowering:
                     self.parent.env.pop(name, None)
                 else:
                     self.parent.env[name] = old_env
-        self._emit_namespace_setitem(ns_obj, ns_info, "__static_attributes__", self.parent._emit_empty_tuple("namespace.static.attrs"))
+        if "__static_attributes__" not in precomputed:
+            self._emit_namespace_setitem(
+                ns_obj, ns_info, "__static_attributes__", self.parent._emit_empty_tuple("namespace.static.attrs"),
+            )
         return precomputed
 
     def _emit_prepared_namespace_statements(self, cd, info, ns_obj, ns_info, precomputed, method_objects):

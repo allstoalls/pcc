@@ -79,6 +79,7 @@ from pcc.frontends.python.py_ast import (
     Subscript,
     Try,
     TupleExpr,
+    TupleType,
     While,
     With,
 )
@@ -545,6 +546,61 @@ def _event_needs_function(statement, declared, global_names, in_function):
     else:
         _declared_reads(statement, global_names, False, class_reads, nested_reads)
     return len(class_reads) > 0
+
+
+def _record_self_target(target, names):
+    if isinstance(target, Attr):
+        if isinstance(target.obj, Name) and target.obj.ident == "self":
+            names.add(target.name)
+    elif isinstance(target, (TupleExpr, ListExpr)):
+        for item in target.elems:
+            _record_self_target(item, names)
+
+
+def with_static_attributes(body):
+    """Lower the implicit end-of-class store before private-name mangling.
+
+    CPython records the spelling of Store targets on the name self, even
+    inside a nested function. Augmented writes use a load context, and a
+    nested class starts its own collection. Synthetic dataclass methods
+    are generated later and must not contribute to this tuple.
+    """
+    names = set()
+    explicit = False
+    pending = list(body)
+    while pending:
+        stmt = pending.pop()
+        if isinstance(stmt, Assign) and stmt.has_value:
+            for target in stmt.targets:
+                if isinstance(target, Name) and target.ident == "__static_attributes__":
+                    explicit = True
+                _record_self_target(target, names)
+        elif isinstance(stmt, FuncDef):
+            pending.extend(stmt.body)
+        elif isinstance(stmt, (If, While, For)):
+            if isinstance(stmt, For):
+                _record_self_target(stmt.target, names)
+            pending.extend(stmt.body)
+            pending.extend(stmt.else_body)
+        elif isinstance(stmt, With):
+            for item in stmt.items:
+                _record_self_target(item[1], names)
+            pending.extend(stmt.body)
+        elif isinstance(stmt, Try):
+            pending.extend(stmt.body)
+            for handler in stmt.handlers:
+                pending.extend(handler.body)
+            pending.extend(stmt.else_body)
+            pending.extend(stmt.finally_body)
+    if not names and not explicit:
+        # The normal empty-tuple publication also handles empty bodies.
+        return body
+    span = body[-1].span
+    string = StrType("str")
+    values = tuple(StrLit(span, string, name) for name in sorted(names))
+    ty = TupleType("tuple", tuple(string for _ in values))
+    target = Name(span, ty, "__static_attributes__")
+    return tuple(body) + (Assign(span, (target,), TupleExpr(span, ty, values)),)
 
 
 def lower_class_body_statements(class_name, body, in_function):

@@ -12,6 +12,31 @@ from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 
 
+def test_static_attributes_use_store_context_before_name_mangling():
+    source = '''class Sample:
+    def method(self, values):
+        self.__hidden = self._Sample__literal = 1
+        self.counter += 1
+        self.annotation: int
+        self.first, self.second = values
+        for self.item in values:
+            pass
+        with values as self.entered:
+            pass
+        def inner():
+            self.nested = 0
+        class Other:
+            def save(self):
+                self.other = 1
+'''
+    expected = {}
+    exec(source, expected)
+    module = parse_and_lift(source, "class_namespace.py", "class_namespace")
+    binding = module.body[0].body[-1]
+    assert binding.targets[0].ident == "__static_attributes__"
+    assert tuple(element.value for element in binding.value.elems) == expected["Sample"].__static_attributes__
+
+
 def _emit(source, target_triple=""):
     module = infer_module(parse_and_lift(source, "class_namespace.py", "class_namespace"))
     codegen = L1CodeGen(module, ir_scaffold_mode="on")

@@ -231,6 +231,8 @@ py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_mark_class_namespace = extern("py_dict_mark_class_namespace", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_frame_top = extern("py_frame_top", (), c_ptr)
+py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
@@ -8338,7 +8340,15 @@ _CLASS_OBJECTS_NAMESPACE = 3
 _CLASS_OBJECTS_BASE_SNAPSHOT = 4
 _CLASS_OBJECTS_BASE_ITEM = 5
 _CLASS_OBJECTS_METACLASS = 6
+_CLASS_OBJECTS_ATTRS = 7
+_CLASS_OBJECTS_KEY = 8
+_CLASS_OBJECTS_MODULE = 9
+_CLASS_OBJECTS_ABSENT = 10
 _CLASS_OBJECTS_RESULT = 12
+
+# py_recursion_runtime's native activation and static code descriptor.
+_CLASS_OBJECTS_RECORD_DESC = 8
+_CLASS_OBJECTS_DESC_MODULE = 0
 
 define_global_i32("pcc_class_objects_borrowed_map", -4)
 define_global_i32("pcc_class_objects_result_map", 1)
@@ -8362,6 +8372,39 @@ def _class_mark_builtin_roles(cls) -> None:
                 or (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0):
             py_class_mark_builtin_container_subclass(cls)
         index = index + 1
+
+
+def _class_new_default_module(slots: c_ptr, tokens: c_ptr) -> int:
+    """Copy globals()['__name__'] into the new class before subclass hooks.
+
+    Only the copied namespace matters. An inherited __module__ cannot
+    supply this binding, and even an explicit None must win over globals.
+    """
+    record = py_frame_top()
+    if ptr_is_null(record) != 0:
+        return 0
+    cls = ptr_add(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)
+    if _special_copy(slots, tokens, _CLASS_OBJECTS_ATTRS,
+                     ptr_add(load_ptr(cls, 0), PYCLASSOBJECT_ATTRS_OFFSET), 0) != 0:
+        return -1
+    key = ptr_add(slots, _CLASS_OBJECTS_KEY * C_POINTER_SIZE)
+    store_ptr(key, 0, py_str_new(cstr("__module__"), 10))
+    if _class_apply_adopt(slots, tokens, _CLASS_OBJECTS_KEY) != 0:
+        return -1
+    module = ptr_add(slots, _CLASS_OBJECTS_MODULE * C_POINTER_SIZE)
+    if py_dict_get_default_slots(ptr_add(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE),
+                                 key, ptr_add(slots, _CLASS_OBJECTS_ABSENT * C_POINTER_SIZE),
+                                 module) != 0:
+        return -1
+    if ptr_is_null(load_ptr(module, 0)) == 0:
+        return _special_adopt(slots, tokens, _CLASS_OBJECTS_MODULE)
+    desc = load_ptr(record, _CLASS_OBJECTS_RECORD_DESC)
+    store_ptr(module, 0, py_module_attr_get(load_ptr(desc, _CLASS_OBJECTS_DESC_MODULE), cstr("__name__")))
+    if _special_adopt(slots, tokens, _CLASS_OBJECTS_MODULE) != 0 or py_err_occurred() != 0:
+        return -1
+    if ptr_is_null(load_ptr(module, 0)) != 0:
+        return 0
+    return py_class_write_namespace_slots(cls, cstr("__module__"), module, 0)
 
 
 def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
@@ -8432,6 +8475,8 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         py_class_set_metaclass(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE), metatype)
     status: int = _class_apply_namespace_bound(ptr_add(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE),
                                               ptr_add(slots, _CLASS_OBJECTS_NAMESPACE * C_POINTER_SIZE), 0)
+    if status == 0:
+        status = _class_new_default_module(slots, tokens)
     if status != 0:
         # This fresh class has not escaped. Its partially installed namespace
         # may refer back to it, so detach it now instead of leaving the cycle

@@ -876,6 +876,9 @@ def _populate_static_native_exports_2(out):
         ),
     }
     out["pcc.frontends.python.class_body_statements"] = {
+        "with_static_attributes": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+        ),
         "lower_class_body_statements": _function_export(
             ("dyn",),
             (("dyn",), ("dyn",), ("dyn",)),
