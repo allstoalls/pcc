@@ -10,14 +10,19 @@ It is package-name agnostic on purpose: the package, the driver source, and the
 expected output are parameters, and there is no per-package branching. The
 pure-Python ``wheel`` gate uses it to prove the mechanism is generic (a second,
 unrelated distribution flows through the same pipeline as numpy); the numpy gate
-reuses the identical helper (缝合) with only those three parameters changed.
+also uses this helper with a prebuilt site and a pinned extension.
 """
 from __future__ import annotations
 
-import os
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
+from typing import Literal
+
+from scripts.bootstrap_parity import native_environment
+from scripts.verify_nolibpython import check_native_linkage
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -89,7 +94,7 @@ def install_pcc_native(
 
 
 def compile_run_assert_no_libpython(
-    pcc1: Path,
+    compiler: Path | Literal["pcc0"],
     tmp_path: Path,
     *,
     driver_src: str,
@@ -99,66 +104,56 @@ def compile_run_assert_no_libpython(
     runtime_site: str = "",
     compile_timeout: int = 600,
     run_timeout: int = 120,
+    expected_extensions: tuple[Path, ...] = (),
 ) -> dict:
-    """Compile ``driver_src`` with a no-libpython pcc1, run it, assert output.
+    """Build from the requested site and run with host tools disabled.
 
-    The reusable run layer of the skeleton, independent of how the site was
-    produced: pass ``compile_site`` (os.pathsep-joined) whether it came from a
-    fresh pcc-native install (pure-Python wheel gate) or a prebuilt site (numpy
-    gate). Asserts pcc1 compile ok, the binary prints exactly ``expected_stdout``,
-    and ``otool -L`` shows no libpython / python3 edge. ``runtime_site`` defaults
-    to "" to prove the artifact is self-contained (closed-world lowering compiles
-    the imported modules in).
+    The caller selects either pcc0 or a specific native compiler. A missing
+    pcc1 is a failure. On Darwin the loader trace also identifies the exact
+    extensions used by a program when the caller supplies them.
     """
     main = tmp_path / "driver.py"
     main.write_text(driver_src, encoding="utf-8")
     app = tmp_path / "app"
+    env = dict(
+        os.environ, PCC_PACKAGE_SITE=compile_site,
+        PCC_NO_AUTO_PCC1="1", PCC_OWNED_STDLIB_ONLY="1",
+    )
+    if compiler == "pcc0":
+        command = [sys.executable, "-m", "pcc"]
+    else:
+        executable = compiler.resolve(strict=True)
+        check_native_linkage(executable)
+        command = [str(executable)]
+        env = native_environment(env, tmp_path)
+        env["PYTHONPATH"] = ""
+    build = subprocess.run(
+        [*command, "--backend", "self", "--ir-scaffold=on", "--no-cache", str(main), "-o", str(app)],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=compile_timeout,
+    )
+    assert build.returncode == 0, (compiler, label, build.stdout, build.stderr)
+    assert app.is_file(), f"{compiler} produced no binary for {label!r}"
+    check_native_linkage(app)
 
-    env = os.environ.copy()
-    env.pop("LC_ALL", None)
-    env["PCC_PACKAGE_SITE"] = compile_site
-    compile_proc = subprocess.run(
-        [
-            str(pcc1),
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(main),
-            "-o",
-            str(app),
-        ],
-        text=True,
-        capture_output=True,
-        timeout=compile_timeout,
-        env=env,
+    isolated = native_environment({"PYTHONPATH": "", "PCC_PACKAGE_SITE": runtime_site}, tmp_path)
+    trace_loads = sys.platform == "darwin" and bool(expected_extensions)
+    if trace_loads:
+        isolated["DYLD_PRINT_LIBRARIES"] = "1"
+    result = subprocess.run(
+        [str(app)], cwd=tmp_path, env=isolated, capture_output=True, text=True, timeout=run_timeout,
     )
-    assert compile_proc.returncode == 0, (
-        f"pcc1 compile of {label!r} driver failed:\n"
-        f"{compile_proc.stdout}\n{compile_proc.stderr}"
-    )
-    assert app.is_file(), f"pcc1 produced no binary for {label!r}"
-
-    run_env = os.environ.copy()
-    run_env.pop("LC_ALL", None)
-    run_env["PCC_HOST_PYTHON"] = "/usr/bin/false"
-    run_env["PYTHONPATH"] = ""
-    run_env["PCC_PACKAGE_SITE"] = runtime_site
-    run_proc = subprocess.run(
-        [str(app)], text=True, capture_output=True, timeout=run_timeout, env=run_env
-    )
-    assert run_proc.returncode == 0, (
-        f"pcc1-built {label!r} binary exited {run_proc.returncode}:\n"
-        f"{run_proc.stdout}\n{run_proc.stderr}"
-    )
-    assert run_proc.stdout.strip() == expected_stdout, run_proc.stdout
-
-    otool = subprocess.run(
-        ["otool", "-L", str(app)], text=True, capture_output=True, timeout=60
-    )
-    assert otool.returncode == 0, otool.stderr
-    lowered = otool.stdout.lower()
-    assert "libpython" not in lowered, otool.stdout
-    assert "python3" not in lowered, otool.stdout
+    assert result.returncode == 0, (compiler, label, result.stdout, result.stderr)
+    assert result.stdout == expected_stdout + "\n", (compiler, label, result.stdout)
+    if trace_loads:
+        loaded = [line for line in result.stderr.splitlines() if line.startswith("dyld[")]
+        for extension in expected_extensions:
+            assert any(line.endswith(" " + str(extension)) for line in loaded), result.stderr
+        assert not any("libpython" in line.lower() or "/python.framework/" in line.lower()
+                       for line in loaded), loaded
+    if expected_extensions:
+        diagnostics = [line for line in result.stderr.splitlines()
+                       if not (trace_loads and line.startswith("dyld["))]
+        assert not diagnostics, diagnostics
     return {"app": app}
 
 
