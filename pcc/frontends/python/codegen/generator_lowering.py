@@ -311,6 +311,15 @@ def function_qualname(host, fd, class_info) -> str:
     return hoisted.get(fd.name) or _source_name(fd)
 
 
+def emit_generator_context_leaves(host, ctx) -> None:
+    """Detach the two stack records installed by this resume activation."""
+    if "handled_owner" in ctx:
+        for record in (ctx["handled_owner"], ctx["handled_boundary"]):
+            host.builder.call(
+                host.runtime["py_handled_context_pop"], [host._as_gc_ptr(record)],
+            )
+
+
 def emit_generator_terminal_frame_clear(host) -> None:
     """Retire only the heap cells of this compiler-owned generator frame.
 

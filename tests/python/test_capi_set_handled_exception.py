@@ -1,5 +1,6 @@
 """Exception handling state (Python/C API, Exception Handling, Python 3.15)."""
 import os
+import re
 
 import pytest
 
@@ -97,6 +98,14 @@ def main():
         print(next(gen), sys.exception() is outer)
         print(next(gen), sys.exception() is outer)
         gen.close()
+        print("closed", sys.exception() is outer)
+        gen = child(outer, old)
+        print(next(gen), sys.exception() is outer)
+        try:
+            gen.throw(ArithmeticError("thrown"))
+        except ArithmeticError as error:
+            print("thrown", str(error))
+        print("escaped", sys.exception() is outer)
     print("before", sys.exception() is old)
     try:
         try:
@@ -124,11 +133,31 @@ inherited again True True
 resumed True
 restored True
 3 True
+closed True
+inherited True
+1 True
+thrown thrown
+escaped True
 before True
 finally True
 propagated original
 empty True
 """
+
+
+def test_generator_error_exit_detaches_its_handled_context():
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    source = "def stream():\n    yield 1\n    raise ValueError('escaped')\n"
+    module = infer_module(parse_and_lift(source, "state.py", "state"))
+    ir = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
+    resume = ir.split("@user_state_stream__gen_resume(ptr %gen, ptr %frame) {", 1)[1].split("\n}", 1)[0]
+    records = re.findall(r"@py_handled_context_push\(ptr (%handled\.(?:base|boundary)\.[\w.]+),", resume)
+    assert len(records) == 2
+    error = resume.split("\nerr.exit:", 1)[1].split("\nerr.finish:", 1)[0]
+    assert re.findall(r"@py_handled_context_pop\(ptr (%[\w.]+)\)", error) == records[::-1]
 
 
 @pytest.mark.integration

@@ -34,7 +34,9 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.generator_lowering import emit_generator_terminal_frame_clear
+from pcc.frontends.python.codegen.generator_lowering import (
+    emit_generator_context_leaves, emit_generator_terminal_frame_clear,
+)
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
 from pcc.frontends.python.codegen.stmt_dispatch_lowering import statement_bound_names
@@ -2288,6 +2290,9 @@ class ExceptionLoweringMixin:
                 self.runtime["py_gen_set_done"],
                 [self._generator_current_object(self._generator_ctx_stack[-1])],
             )
+            # Escaping throw() and close() take err.exit, bypassing both
+            # normal resume exits. Restore the caller before retiring slots.
+            emit_generator_context_leaves(self, self._generator_ctx_stack[-1])
             emit_generator_terminal_frame_clear(self)
         # Keep terminal releases before every frame_leave, including slots
         # discovered after an earlier error edge. Generator completion still
