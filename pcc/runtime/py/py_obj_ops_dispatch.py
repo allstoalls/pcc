@@ -6066,7 +6066,8 @@ def py_obj_getattr_maybe(o, name):
     return py_obj_getattr(o, name)
 
 
-def _builtin_attr_name_text(name):
+@c_abi_export("py_builtin_attr_name_text")
+def py_builtin_attr_name_text(name):
     """C text of a str (or str subclass) attribute name; NULL after TypeError."""
     payload = py_str_payload(name)
     if ptr_is_null(payload) == 0:
@@ -6092,7 +6093,7 @@ def _builtin_attr_name_text(name):
 @c_abi_export("py_builtin_hasattr")
 def py_builtin_hasattr(o, name) -> int:
     """hasattr(o, name): 1 or 0; -1 with any exception but AttributeError."""
-    text = _builtin_attr_name_text(name)
+    text = py_builtin_attr_name_text(name)
     if ptr_is_null(text) != 0:
         return -1
     got = py_obj_getattr_maybe(o, text)

@@ -70,8 +70,9 @@ def probe():
     calls = [re.search(r'call [^\n]*@user_binding_' + symbol + r'\(', body) for symbol in ('receiver', 'name', 'default')]
     assert all(calls)
     assert calls[0].start() < calls[1].start() < calls[2].start()
-    assert calls[2].start() < body.index('@py_obj_type_tag(')
-    assert body.index('@py_obj_type_tag(') < body.index('@py_str_utf8(')
+    validation = body.index('@py_builtin_attr_name_text(')
+    assert calls[2].start() < validation < body.index('@py_obj_getattr_with_default(')
+    assert '@py_err_occurred(' in body[validation:body.index('@py_obj_getattr_with_default(')]
 
 
 @pytest.mark.parametrize('defaulted', (False, True))
@@ -302,7 +303,40 @@ def main():
 main()
 '''
 
+PROGRAMS['str-subclass'] = '''import gc
+class Name(str):
+    def __str__(self):
+        raise AssertionError("unexpected string conversion")
+class Receiver:
+    @property
+    def marker(self):
+        gc.collect()
+        return self
+def main():
+    obj = Receiver()
+    token = object()
+    name = Name("extra")
+    setattr(obj, name, token)
+    assert getattr(obj, name) is token
+    assert getattr(obj, Name("marker"), None) is obj
+    assert hasattr(obj, Name("extra"))
+    delattr(obj, Name("extra"))
+    assert getattr(obj, name, token) is token
+    assert not hasattr(obj, name)
+    events = []
+    try:
+        setattr(obj, 77, events.append(1))
+    except TypeError as error:
+        assert str(error) == "attribute name must be string, not 'int'"
+    else:
+        raise AssertionError("accepted integer name")
+    assert events == [1]
+    print("GETATTR_STR_SUBCLASS_OK")
+main()
+'''
+
 EXPECTED = {
+    'str-subclass': 'GETATTR_STR_SUBCLASS_OK\n',
     'exceptions': 'GETATTR_EXCEPTIONS_OK\n',
     'ownership': 'GETATTR_OWNERSHIP_OK\n',
     'validation-order': 'GETATTR_VALIDATION_ORDER_OK\n',

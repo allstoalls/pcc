@@ -180,6 +180,7 @@ def _runtime_signatures_part_3():
     "py_obj_raise_not_iterable": (_VOID, [_PYOBJ], False),
     "py_builtin_format": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_builtin_hasattr": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_builtin_attr_name_text": (_CSTR, [_PYOBJ], False),
     }
 
 

@@ -393,7 +393,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_sys_exit_value",
     "_emit_owned_module_name_lookup",
     "_emit_module_name_lookup_into",
-    "_emit_owned_literal_attribute_mutation",
+    "_emit_owned_attribute_mutation",
     "_emit_native_builtin_callable_type_error",
     "_emit_native_builtin_callable_value",
     "_emit_native_func_adapter",

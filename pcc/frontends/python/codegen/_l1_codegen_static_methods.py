@@ -195,7 +195,7 @@ def _part_13(out):
     _append_method(out, '_emit_sys_exit_value', (('self', 'pos', False), ('expr', 'pos', True)))
     _append_method(out, '_emit_owned_module_name_lookup', (('self', 'pos', False), ('expr', 'pos', False), ('builtin_fallback_tag', 'pos', True), ('builtin_fallback', 'pos', True)))
     _append_method(out, '_emit_module_name_lookup_into', (('self', 'pos', False), ('expr', 'pos', False), ('output', 'pos', False), ('builtin_fallback_tag', 'pos', True), ('builtin_fallback', 'pos', True)))
-    _append_method(out, '_emit_owned_literal_attribute_mutation', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
+    _append_method(out, '_emit_owned_attribute_mutation', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
     _append_method(out, '_emit_native_builtin_callable_type_error', (('self', 'pos', False), ('builder', 'pos', False), ('message', 'pos', False), ('name', 'pos', False), ('suffix', 'pos', False)))
 
 

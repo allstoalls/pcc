@@ -90,40 +90,14 @@ class BuiltinTypeAttrLoweringMixin:
             cleanup = self._slot_call_cleanup_block(tuple(roots), target)
             self._try_err_block = cleanup
             self._cpy_operand_cleanup_block = cleanup
-            if name_root is not None:
-                # Validate only after every source argument has run. A name
-                # is a native string value, never an implicit str() coercion.
-                name_tag = self._slot_call_runtime_call(
-                    "py_obj_type_tag", (name_root,), span=expr.span,
-                )
-                valid_name = self.current_function.append_basic_block(self._fresh("getattr.name.valid"))
-                invalid_name = self.current_function.append_basic_block(self._fresh("getattr.name.invalid"))
-                self.builder.cbranch(
-                    self.builder.icmp_signed("==", name_tag, ir.Constant(_I64, PY_TYPE_STR)),
-                    valid_name, invalid_name,
-                )
-                self.builder.position_at_end(invalid_name)
-                self._emit_builtin_exception_and_branch(
-                    "TypeError", "attribute name must be string", expr.span,
-                )
-                self.builder.position_at_end(valid_name)
-            name_token = None
             if name_root is None:
                 name_ptr = self._attr_name_ptr(name_expr.value)
             else:
-                # The C string is an interior pointer. Keep its string owner
-                # leased through lookup, including receiver lease acquisition,
-                # user callbacks and publication of the returned object.
-                # One collector: an address lease is token 0 and its release answers 0.
-                name_token = ir.Constant(_I64, 0)
-                self._slot_call_check_status(name_token, "getattr name lease", expr.span)
-                self._try_err_block = self._slot_call_cleanup_block(
-                    (), cleanup, ((name_root, name_token),),
-                )
-                self._cpy_operand_cleanup_block = self._try_err_block
-                name_ptr = self.builder.call(
-                    self.runtime["py_str_utf8"], [self.builder.load(name_root)],
-                    name=self._fresh("getattr.name.utf8"),
+                # The rooted name keeps both a str subclass and its immutable
+                # payload alive through lookup and any descriptor callbacks.
+                # Validate after evaluating the default, without calling str().
+                name_ptr = self._slot_call_runtime_call(
+                    "py_builtin_attr_name_text", (name_root,), span=expr.span,
                 )
             # The shared producer immediately stores the NEW result in the
             # output root, then transfers TLS into pending before releasing
@@ -141,12 +115,6 @@ class BuiltinTypeAttrLoweringMixin:
                     "py_obj_getattr", (receiver,), result_slot=output,
                     suffix_args=(name_ptr,), span=expr.span, exception_slot=pending,
                 )
-            if name_root is not None:
-                # One collector: an address lease is token 0 and its release answers 0.
-                released = ir.Constant(_I64, 0)
-                self._try_err_block = cleanup
-                self._cpy_operand_cleanup_block = cleanup
-                self._slot_call_check_status(released, "getattr name lease release", expr.span)
             failed = self.current_function.append_basic_block(self._fresh("getattr.failed"))
             present = self.current_function.append_basic_block(self._fresh("getattr.present"))
             done = self.current_function.append_basic_block(self._fresh("getattr.done"))
@@ -245,7 +213,7 @@ class BuiltinTypeAttrLoweringMixin:
             name=self._fresh(label),
         )
 
-    def _emit_owned_literal_attribute_mutation(self, expr, runtime_name):
+    def _emit_owned_attribute_mutation(self, expr, runtime_name):
         """Keep mutation operands owned, then publish its ordinary None value."""
         sink = self._slot_call_result_sink(expr)
         output = sink
@@ -263,10 +231,12 @@ class BuiltinTypeAttrLoweringMixin:
             roots.append(obj)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            # Literal names are immutable static C strings. Dynamic names
-            # retain their explicit existing route until its string owner and
-            # runtime type validation have an equivalent slot contract.
-            name_ptr = self._attr_name_ptr(expr.args[1].value)
+            name_root = None
+            if not isinstance(expr.args[1], StrLit):
+                name_root = self._emit_slot_call_operand(expr.args[1], "attribute.mutation.name")
+                roots.append(name_root)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
             operands = (obj,)
             order = ()
             if runtime_name == "py_obj_setattr":
@@ -276,6 +246,12 @@ class BuiltinTypeAttrLoweringMixin:
                 order = (0, 2, 1)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
+            if name_root is None:
+                name_ptr = self._attr_name_ptr(expr.args[1].value)
+            else:
+                name_ptr = self._slot_call_runtime_call(
+                    "py_builtin_attr_name_text", (name_root,), span=expr.span,
+                )
             status = self._slot_call_runtime_call(
                 runtime_name, operands, suffix_args=(name_ptr,),
                 argument_order=order, span=expr.span,
@@ -296,12 +272,12 @@ class BuiltinTypeAttrLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
 
     def _emit_setattr_builtin(self, expr: Call) -> ir.Value:
-        if (isinstance(expr.args[1], StrLit)
-                and not self._expr_looks_cpython(expr.args[0])
+        if (not self._expr_looks_cpython(expr.args[0])
+                and not self._expr_looks_cpython(expr.args[1])
                 and not self._is_valueclass_payload_type(expr.args[0].ty)
                 and not (isinstance(expr.args[0], Name)
                          and expr.args[0].ident in getattr(self, "_native_module_aliases", {}))):
-            return self._emit_owned_literal_attribute_mutation(expr, "py_obj_setattr")
+            return self._emit_owned_attribute_mutation(expr, "py_obj_setattr")
         target = expr.args[0]
         if isinstance(target, Name):
             module_name = getattr(self, "_native_module_aliases", {}).get(target.ident)
@@ -347,12 +323,12 @@ class BuiltinTypeAttrLoweringMixin:
         return self._emit_none_literal()
 
     def _emit_delattr_builtin(self, expr: Call) -> ir.Value:
-        if (isinstance(expr.args[1], StrLit)
-                and not self._expr_looks_cpython(expr.args[0])
+        if (not self._expr_looks_cpython(expr.args[0])
+                and not self._expr_looks_cpython(expr.args[1])
                 and not self._is_valueclass_payload_type(expr.args[0].ty)
                 and not (isinstance(expr.args[0], Name)
                          and expr.args[0].ident in getattr(self, "_native_module_aliases", {}))):
-            return self._emit_owned_literal_attribute_mutation(expr, "py_obj_delattr")
+            return self._emit_owned_attribute_mutation(expr, "py_obj_delattr")
         obj = self._emit_as_object(expr.args[0])
         name_ptr = self._emit_attr_name_ptr_arg(
             expr.args[1],

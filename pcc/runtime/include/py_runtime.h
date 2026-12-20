@@ -1338,6 +1338,7 @@ int64_t   py_weak_key_dict_len(PyObject *dict);
 void      py_dealloc_weakref(PyObject *ref);
 PyObject *py_obj_getattr(PyObject *o, const char *name);
 PyObject *py_obj_getattr_with_default(PyObject *o, PyObject *fallback, const char *name);
+const char *py_builtin_attr_name_text(PyObject *name); /* borrowed while name is owned */
 PyObject *py_obj_load_method(PyObject *obj, const char *name, PyObject **out_self);
 PyObject *py_obj_call_method(PyObject *method, PyObject *self_obj, PyObject *args);
 PyObject *py_obj_call_loaded_method(PyObject *method, PyObject *receiver, PyObject *args,
