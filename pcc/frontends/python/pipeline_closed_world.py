@@ -926,8 +926,8 @@ def _closed_world_raw_dotted_path(expr, aliases: dict):
     return path
 
 
-def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool) -> list:
-    """``(module path, name)`` for each attribute a module assigns on a module.
+def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool) -> tuple:
+    """Return module attribute writes and whether any receiver changes class.
 
     Cython's Pipeline runs ``Options.cimport_from_pyx = False`` on the module
     that ``from . import Options`` binds, and its CmdLine runs
@@ -1017,6 +1017,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
                 if text.isidentifier():
                     setattr_writes.append((call.args[0], text))
     writes: list = []
+    changes_class = False
     while targets:
         target = targets.pop()
         target_type = type(target)
@@ -1025,14 +1026,18 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
         elif target_type is _PPStarred:
             targets.append(target.value)
         elif target_type is _PPAttr:
+            if target.name == "__class__":
+                changes_class = True
             path = _closed_world_raw_dotted_path(target.obj, aliases)
             if path is not None:
                 writes.append((path, target.name))
     for receiver, name in setattr_writes:
+        if name == "__class__":
+            changes_class = True
         path = _closed_world_raw_dotted_path(receiver, aliases)
         if path is not None:
             writes.append((path, name))
-    return writes
+    return writes, changes_class
 
 
 def _closed_world_assignable_scalar_globals(native_exports, annotated_globals,

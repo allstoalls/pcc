@@ -1210,6 +1210,9 @@ def _populate_static_native_exports_3(out):
     # Standalone consumers need that domain across import, iteration and
     # subsequent statement-field reads just as the closed-world build does.
     out["pcc.frontends.python.pipeline_exports"] = {
+        "class_reassignment_fields": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+        ),
         "instance_field_assignment_statements": _function_export(
             ("list", ("dyn",)),
             (("dyn",),),

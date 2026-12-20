@@ -2328,6 +2328,7 @@ class ClassLowering:
         # (class identity, field) -> whether every subclass keeps the slot.
         self._field_slot_stability: dict[tuple[str, str], bool] = {}
         self._assigned_attribute_names = None
+        self._reassignment_fields = None
         # Module-scope names bound by value statements; see
         # _module_runtime_base_flags.
         self._module_value_names = None
@@ -3218,6 +3219,15 @@ class ClassLowering:
         info.dataclass_init_args = self._dataclass_init_args.get(cd.name)
         info.dataclass_generated_init = self._dataclass_generated_init.get(cd.name, False)
         info.valueclass = valueclass
+        if self._reassignment_fields is None:
+            self._reassignment_fields = {}
+            if self.method_name_assigned_in_module("__class__"):
+                from pcc.frontends.python.pipeline_exports import class_reassignment_fields
+
+                self._reassignment_fields = class_reassignment_fields(self.parent.ast_module.body)
+        if not runtime_bases:
+            for shared_name in self._reassignment_fields.get(cd.name, ()):
+                fields_ordered[shared_name] = True
         info.field_names = list(fields_ordered.keys())
         if expanded:
             info.expanded_cd = cd
@@ -4337,6 +4347,7 @@ class ClassLowering:
                 _is_ast_node(target, Attr)
                 and _is_ast_node(target.obj, Name)
                 and target.obj.ident == "self"
+                and target.name != "__class__"
             ):
                 return
             if info.dynamic_layout:
@@ -9360,6 +9371,8 @@ class ClassLowering:
         static fast path. The common no-override case keeps the fast path,
         so emitted IR is unchanged there.
         """
+        if self._reassignment_fields and info.name in self._reassignment_fields:
+            return True
         attr_name = self.mangle_private_attr_name(info, attr_name)
         for other in self.classes.values():
             if other is info:
@@ -9420,6 +9433,8 @@ class ClassLowering:
         below the hinted receiver class, and when nothing in the module
         rebinds, deletes or shadows the name (method_name_assigned_in_module).
         """
+        if self._reassignment_fields and info.name in self._reassignment_fields:
+            return True
         if self.method_name_assigned_in_module(method_name):
             return True
         native_exports = self.parent._native_module_exports

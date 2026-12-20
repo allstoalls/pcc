@@ -4375,6 +4375,104 @@ def _instance_assign_dict(inst, cls, value) -> int:
     return 0
 
 
+define_global_i32("pcc_reclass_inputs_map", -2)
+define_global_i32("pcc_reclass_previous_map", 1)
+py_cleanup_one_root_preserving_exception = extern(
+    "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void,
+)
+
+
+def _mutable_instance_class(cls) -> int:
+    """Exclude builtin layouts, whose trailing owners have separate contracts."""
+    flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & (PY_FLAG_IMMORTAL | _EXCEPTION_SUBCLASS_CLASS_FLAG | PY_FLAG_CLASS_DICT_SUBCLASS
+                 | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return 0
+    if py_builtin_type_class_tag(cls) != -2:
+        return 0
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 1
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(owner)
+        if tag != -1 and tag != -2:
+            return 0
+        index = index + 1
+    return 1
+
+
+def _same_instance_layout(old, new) -> int:
+    # GC traversal and deallocation derive their bounds from the current
+    # class. Compare the complete physical layout before changing any owner.
+    count: int = load_i32(old, PYCLASSOBJECT_N_FIELDS_OFFSET)
+    if (count < 0 or count != load_i32(new, PYCLASSOBJECT_N_FIELDS_OFFSET)
+            or load_i32(old, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET) != load_i32(new, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET)
+            or _instance_storage_slot_count(old) != count + 1):
+        return 0
+    difference: int = load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) ^ load_i32(new, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (difference & (PY_FLAG_CLASS_SLOTS_ONLY | _SLOT_FIELDS_CLASS_FLAG)) != 0:
+        return 0
+    left = load_ptr(old, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    right = load_ptr(new, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    if count > 0 and (ptr_is_null(left) != 0 or ptr_is_null(right) != 0):
+        return 0
+    index: int = 0
+    while index < count:
+        offset: int = index * C_POINTER_SIZE
+        if _strs_eq(load_ptr(left, offset), load_ptr(right, offset)) == 0:
+            return 0
+        index = index + 1
+    return 1
+
+
+def _instance_change_class_body(inputs, previous) -> int:
+    new = load_ptr(inputs, C_POINTER_SIZE)
+    if ptr_is_null(new) != 0:
+        py_raise_owned(py_exc_new(3, cstr("can't delete __class__ attribute")))
+        return -1
+    if not _ptr_is_class(new):
+        _object_typed_error(cstr("__class__ must be set to a class, not '"), new, cstr("' object"))
+        return -1
+    if _instance_field_load(load_ptr(inputs, 0), PYINSTANCEOBJECT_CLS_OFFSET, previous) != 0:
+        return -1
+    old = load_ptr(previous, 0)
+    if (ptr_is_null(old) != 0 or _mutable_instance_class(old) == 0
+            or _mutable_instance_class(load_ptr(inputs, C_POINTER_SIZE)) == 0):
+        py_raise_owned(py_exc_new(3, cstr(
+            "__class__ assignment only supported for mutable types or ModuleType subclasses")))
+        return -1
+    if _same_instance_layout(load_ptr(previous, 0), load_ptr(inputs, C_POINTER_SIZE)) == 0:
+        parts = stack_alloc(5 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("__class__ assignment: '"))
+        store_ptr(parts, C_POINTER_SIZE, load_ptr(load_ptr(inputs, C_POINTER_SIZE), PYCLASSOBJECT_NAME_OFFSET))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' object layout differs from '"))
+        store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(load_ptr(previous, 0), PYCLASSOBJECT_NAME_OFFSET))
+        store_ptr(parts, 4 * C_POINTER_SIZE, cstr("'"))
+        _super_raise_message(3, parts, 5)
+        return -1
+    # Keep the allocation tag. The runtime reads the Python type, methods,
+    # attribute cache keys and finalizer from the instance's class owner.
+    inst = load_ptr(inputs, 0)
+    pcc_gc_store_field_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET), load_ptr(inputs, C_POINTER_SIZE))
+    return 0
+
+
+def _instance_change_class(inst, value) -> int:
+    inputs = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(inputs, 0, inst)
+    store_ptr(inputs, C_POINTER_SIZE, value)
+    pcc_gc_frame_enter(global_addr("pcc_reclass_inputs_map"), inputs)
+    previous = stack_alloc(C_POINTER_SIZE)
+    store_ptr(previous, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_reclass_previous_map"), previous)
+    status: int = _instance_change_class_body(inputs, previous)
+    py_cleanup_one_root_preserving_exception(previous)
+    pcc_gc_frame_leave(previous)
+    pcc_gc_frame_leave(inputs)
+    return status
+
+
 @c_abi_export("py_instance_setattr")
 def py_instance_setattr(inst, name, value) -> int:
     if not _ptr_is_instance(inst):
@@ -4415,6 +4513,8 @@ def py_instance_setattr(inst, name, value) -> int:
             py_decref(class_attr)
             return rc
         py_decref(class_attr)
+    if _cstr_is_dunder_class(name) != 0:
+        return _instance_change_class(inst, value)
     idx: int = _lookup_field_index(cls, name)
     if idx >= 0:
         n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
@@ -4465,6 +4565,8 @@ def py_instance_delattr(inst, name) -> int:
             py_decref(class_attr)
             return rc
         py_decref(class_attr)
+    if _cstr_is_dunder_class(name) != 0:
+        return _instance_change_class(inst, null())
     idx: int = _lookup_field_index(cls, name)
     if idx >= 0:
         n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)

@@ -564,6 +564,76 @@ def instance_field_assignment_statements(body):
     return result
 
 
+def class_reassignment_fields(body):
+    """Plan a common inferred storage prefix for local class transitions.
+
+    A field inferred from an ordinary self write is an implementation detail,
+    not a Python slot. A direct self.__class__ = Other can therefore require
+    space for names written by *either* class, in the same order. Inherited
+    slots precede this prefix. The runtime checks the final layouts again.
+    """
+    from pcc.frontends.python.py_ast import (
+        Assign, Attr, AugAssign, ClassDef, FuncDef, ListExpr, Name, TupleExpr,
+    )
+
+    classes = {}
+    for statement in body:
+        if not isinstance(statement, ClassDef):
+            continue
+        if _class_is_dataclass(statement) or _class_is_valueclass(statement):
+            continue
+        declared_slots = False
+        for member in statement.body:
+            if isinstance(member, Assign):
+                for target in member.targets:
+                    if isinstance(target, Name) and target.ident == "__slots__":
+                        declared_slots = True
+        if not declared_slots:
+            classes[statement.name] = statement
+    fields = {}
+    edges = {}
+    for owner, cls in classes.items():
+        fields[owner] = set()
+        for method in cls.body:
+            if not isinstance(method, FuncDef):
+                continue
+            for write in instance_field_assignment_statements(method.body):
+                targets = [write.target] if isinstance(write, AugAssign) else list(write.targets)
+                while targets:
+                    target = targets.pop()
+                    if isinstance(target, (TupleExpr, ListExpr)):
+                        targets.extend(target.elems)
+                        continue
+                    if not (isinstance(target, Attr) and isinstance(target.obj, Name)
+                            and target.obj.ident == "self"):
+                        continue
+                    if target.name != "__class__":
+                        fields[owner].add(target.name)
+                    elif isinstance(write, Assign) and isinstance(write.value, Name):
+                        other = write.value.ident
+                        if other in classes and other != owner:
+                            edges.setdefault(owner, set()).add(other)
+                            edges.setdefault(other, set()).add(owner)
+    result = {}
+    for origin in edges:
+        if origin in result:
+            continue
+        members = set()
+        pending = [origin]
+        layout = set()
+        while pending:
+            name = pending.pop()
+            if name in members:
+                continue
+            members.add(name)
+            layout.update(fields[name])
+            pending.extend(edges[name])
+        ordered = tuple(sorted(layout))
+        for name in members:
+            result[name] = ordered
+    return result
+
+
 def _export_default_is_native_typed_int_shape(expr) -> bool:
     from pcc.frontends.python.py_ast import BoolLit as _BoolLit
     from pcc.frontends.python.py_ast import IntLit as _IntLit

@@ -187,18 +187,22 @@ def build_closed_world_context(
                 + str(ex)
             )
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
-        module_attribute_writes.extend(_closed_world_raw_module_attribute_writes(
+        raw_writes, changes_class = _closed_world_raw_module_attribute_writes(
             raw_mod, mod_name, os.path.basename(src) == "__init__.py",
-        ))
+        )
+        module_attribute_writes.extend(raw_writes)
+        # A method outside __init__ may tie two layouts together. Every
+        # worker must export the same fields as the defining module.
+        full_lift = lift_index_set is None or module_index in lift_index_set or changes_class
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
-            if lift_index_set is None or module_index in lift_index_set:
+            if full_lift:
                 ast_mod = _lift_module(raw_mod, src, mod_name)
             else:
                 ast_mod = _closed_world_shallow_lift_module(raw_mod, src, mod_name)
             _profile_end(profile, "build_closed_world_context_lift_raw", lift_t, mod_name)
             ast_mod = _finish_lifted_module(ast_mod)
-        elif lift_index_set is None or module_index in lift_index_set:
+        elif full_lift:
             ast_mod = _finish_lifted_module(_lift_module(raw_mod, src, mod_name))
         else:
             ast_mod = _finish_lifted_module(_closed_world_shallow_lift_module(raw_mod, src, mod_name))
@@ -216,6 +220,11 @@ def build_closed_world_context(
         top_level_class_names = set()
         top_level_valueclass_names = set()
         ast_body = _py_ast_field_value(ast_mod, "body", ())
+        reassignment_fields = {}
+        if changes_class:
+            from pcc.frontends.python.pipeline_exports import class_reassignment_fields
+
+            reassignment_fields = class_reassignment_fields(ast_body)
         raw_pointer_names = raw_pointer_annotation_names(ast_mod)
         str_default_cells = _export_module_defines_str_default_cells(ast_body)
         manual_pointer_abi = source_declares_freestanding_module(source) or source_declares_runtime_port_module(source)
@@ -760,6 +769,8 @@ def build_closed_world_context(
                 for inherited in class_field_defs.get(base_ident, ()):
                     field_defs[inherited["name"]] = inherited
 
+            for shared_name in reassignment_fields.get(stmt_name, ()):
+                field_names[shared_name] = True
             methods = []
             for body_stmt in stmt_body:
                 if _closed_world_is_node(body_stmt, _Assign):
@@ -919,6 +930,8 @@ def build_closed_world_context(
                             target_name = mangle_private_name(
                                 stmt_name, _py_ast_field_value(target, "name", ""),
                             )
+                            if target_name == "__class__":
+                                continue
                             field_names[target_name] = True
                             # Constructor ownership is independent of method
                             # source order and of whether exports can infer its

@@ -5610,6 +5610,7 @@ def _class_fields_from_def(
                         not isinstance(target, Attr)
                         or not isinstance(target.obj, Name)
                         or _name_ident(target.obj) != "self"
+                        or target.name == "__class__"
                     ):
                         continue
                     if trace_fields:
