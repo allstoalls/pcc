@@ -42,6 +42,14 @@ class StdlibModuleStatus:
 
 
 _STATUSES: Dict[str, StdlibModuleStatus] = {
+    "compression.zstd": StdlibModuleStatus(
+        "compression.zstd",
+        MODE_NATIVE_DYNAMIC,
+        "one-shot frame compression, parameter bounds and strategies with target libzstd",
+        ("tests/python/test_native_zstd.py",),
+        ("Requires libzstd 1.x with ZSTD_compress2 on Linux or macOS.",
+         "Dictionaries, streaming and decompression are outside this subset."),
+    ),
     "sys": StdlibModuleStatus(
         "sys",
         MODE_NATIVE_DYNAMIC,
