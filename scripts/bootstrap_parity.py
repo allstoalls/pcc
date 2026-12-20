@@ -174,9 +174,11 @@ def _checked_pass_report(report, label):
     for name, row in passes.items():
         if not isinstance(row, dict) or row.get("failures") != 0:
             raise ValueError(f"{label} failed optimization pass {name}: {str(row)[:640]}")
-    for name in ("canonicalize", "alloc-decision", "ssa-loop-phi"):
+    for name in ("canonicalize", "alloc-decision", "ssa-loop-phi", "loop-rotate"):
         if not passes.get(name, {}).get("runs"):
             raise ValueError(f"{label} did not run optimization pass {name}")
+    if stats.get("loop-rotate.rotate", 0) < 1:
+        raise ValueError(f"{label} did not rotate the array walk")
     return {
         **report,
         "passes": {name: {k: v for k, v in row.items() if k != "total_time_ms"}
@@ -195,6 +197,7 @@ def _optimizer_parity(compiler, directory, native):
     code = (
         "struct Counter { int number; bool present; };\n"
         "void init(Counter *self) { self->number = 0; self->present = false; }\n"
+        "int length(const int *a) { int i = 0; while (a[i]) { ++i; } return i; }\n"
         "int main() { Counter val; init(&val); return val.present; }\n"
     )
     source.write_text(code, encoding="utf-8")

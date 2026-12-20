@@ -78,6 +78,7 @@ def test_native_and_host_emit_and_run_the_same_c_inputs(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("drift", [
     "timing", "failed", "absent", "skipped", "stat", "wrong-request", "ir", "disabled",
+    "unrotated", "unset-slot",
 ])
 def test_optimization_barrier_checks_real_reports_and_ir(tmp_path, monkeypatch, drift):
     from pcc.frontends.c.evaluator.native_artifact import run_native_c_artifact
@@ -104,6 +105,12 @@ def test_optimization_barrier_checks_real_reports_and_ir(tmp_path, monkeypatch, 
             metric.update(failures=1, last_status="ran", last_detail="")
         elif drift == "absent":
             del report["passes"]["alloc-decision"]
+        elif drift == "unrotated":
+            report["stats"]["loop-rotate.rotate"] = 0
+        elif drift == "unset-slot":
+            report["passes"]["loop-rotate"].update(
+                failures=1, last_detail="AttributeError: unbound slot",
+            )
         elif drift == "skipped":
             report["passes"]["ssa-loop-phi"].update(runs=0, skips=1)
         elif drift == "stat":
