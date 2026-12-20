@@ -1,5 +1,5 @@
 // C++17 [streambuf.virt.put], [streambuf.pub.put], [streambuf.virt.buffer].
-// Narrow output. No input area, locale or seeking.
+// Narrow get and put areas. No locale or seeking.
 #ifndef _PCC_CXX_STREAMBUF
 #define _PCC_CXX_STREAMBUF
 #include <cstddef>
@@ -10,13 +10,41 @@ using streamsize = ptrdiff_t;
 
 template<class CharT, class Traits>
 class basic_streambuf {
-    static_assert(is_same<CharT, char>::value, "only narrow output buffers are supported");
+    static_assert(is_same<CharT, char>::value, "only narrow buffers are supported");
     static_assert(is_same<Traits, char_traits<char> >::value, "custom traits are not supported");
     CharT *__first;
     CharT *__current;
     CharT *__last;
+    CharT *__gfirst;
+    CharT *__gnext;
+    CharT *__glast;
  protected:
-    basic_streambuf() : __first(nullptr), __current(nullptr), __last(nullptr) {}
+    basic_streambuf() : __first(nullptr), __current(nullptr), __last(nullptr),
+                        __gfirst(nullptr), __gnext(nullptr), __glast(nullptr) {}
+    void setg(CharT *__begin, CharT *__next, CharT *__end) {
+        __gfirst = __begin;
+        __gnext = __next;
+        __glast = __end;
+    }
+    CharT *eback() const { return __gfirst; }
+    CharT *gptr() const { return __gnext; }
+    CharT *egptr() const { return __glast; }
+    void gbump(int __n) { __gnext += __n; }
+    virtual int underflow() { return -1; }
+    virtual int uflow() {
+        if (underflow() == -1) return -1;
+        return static_cast<unsigned char>(*__gnext++);
+    }
+    virtual streamsize showmanyc() { return 0; }
+    virtual streamsize xsgetn(CharT *__s, streamsize __n) {
+        streamsize __i = 0;
+        while (__i < __n) {
+            int __ch = sbumpc();
+            if (__ch == -1) break;
+            __s[__i++] = static_cast<CharT>(__ch);
+        }
+        return __i;
+    }
     void setp(CharT *__begin, CharT *__end) {
         __first = __begin;
         __current = __begin;
@@ -38,6 +66,23 @@ class basic_streambuf {
     typedef CharT char_type;
     typedef Traits traits_type;
     typedef int int_type;
+    streamsize in_avail() {
+        if (__gnext == __glast) return showmanyc();
+        return __glast - __gnext;
+    }
+    int sgetc() {
+        if (__gnext == __glast) return underflow();
+        return static_cast<unsigned char>(*__gnext);
+    }
+    int sbumpc() {
+        if (__gnext == __glast) return uflow();
+        return static_cast<unsigned char>(*__gnext++);
+    }
+    int snextc() {
+        if (sbumpc() == -1) return -1;
+        return sgetc();
+    }
+    streamsize sgetn(CharT *__s, streamsize __n) { return xsgetn(__s, __n); }
     int sputc(CharT __c) {
         if (__current == __last) return overflow(static_cast<unsigned char>(__c));
         *__current++ = __c;

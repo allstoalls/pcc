@@ -1,0 +1,66 @@
+// C++17 [stringbuf], [ostringstream]. Narrow streams and the initial sequence.
+// Extraction by value, positioning, movement and locale operations are pending.
+#ifndef _PCC_CXX_SSTREAM
+#define _PCC_CXX_SSTREAM
+#include <ios>
+#include <ostream>
+#include <string>
+namespace std {
+template<class CharT, class Traits, class Allocator>
+class basic_stringbuf : public streambuf {
+    static_assert(is_same<CharT, char>::value, "only narrow string buffers are supported");
+    static_assert(is_same<Traits, char_traits<char> >::value, "custom traits are not supported");
+    static_assert(is_same<Allocator, allocator<char> >::value, "custom allocators are not supported");
+    char *__storage;
+    size_t __length;
+    size_t __capacity;
+    ios_base::openmode __mode;
+ protected:
+    int overflow(int __c = -1) override {
+        if ((__mode & ios_base::out) == 0) return -1;
+        if (__c == -1) return 0;
+        size_t __read = 0;
+        if (gptr() != nullptr) __read = gptr() - eback();
+        if (__length == __capacity) {
+            if (__capacity > size_t(-1) / 2) return -1;
+            size_t __next = __capacity == 0 ? 16 : __capacity * 2;
+            char *__fresh = static_cast<char *>(::operator new(__next));
+            for (size_t __i = 0; __i < __length; ++__i) __fresh[__i] = __storage[__i];
+            ::operator delete(__storage);
+            __storage = __fresh;
+            __capacity = __next;
+        }
+        __storage[__length++] = static_cast<char>(__c);
+        if ((__mode & ios_base::in) != 0)
+            setg(__storage, __storage + __read, __storage + __length);
+        return __c;
+    }
+ public:
+    using allocator_type = Allocator;
+    basic_stringbuf() : __storage(nullptr), __length(0), __capacity(0),
+                        __mode(ios_base::in | ios_base::out) {}
+    explicit basic_stringbuf(ios_base::openmode __which)
+        : __storage(nullptr), __length(0), __capacity(0), __mode(__which) {}
+    basic_stringbuf(const basic_stringbuf &) = delete;
+    basic_stringbuf &operator=(const basic_stringbuf &) = delete;
+    ~basic_stringbuf() { ::operator delete(__storage); }
+};
+
+template<class CharT, class Traits, class Allocator>
+class basic_ostringstream : public ostream {
+    static_assert(is_same<CharT, char>::value, "only narrow output is supported");
+    static_assert(is_same<Traits, char_traits<char> >::value, "custom traits are not supported");
+    static_assert(is_same<Allocator, allocator<char> >::value, "custom allocators are not supported");
+    stringbuf __buffer;
+ public:
+    using allocator_type = Allocator;
+    basic_ostringstream() : ostream(&__buffer), __buffer(ios_base::out) {}
+    explicit basic_ostringstream(ios_base::openmode __which)
+        : ostream(&__buffer), __buffer(__which | ios_base::out) {}
+    basic_ostringstream(const basic_ostringstream &) = delete;
+    basic_ostringstream &operator=(const basic_ostringstream &) = delete;
+    ~basic_ostringstream() {}
+    stringbuf *rdbuf() const { return const_cast<stringbuf *>(&__buffer); }
+};
+}
+#endif

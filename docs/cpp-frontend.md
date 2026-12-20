@@ -529,9 +529,14 @@ locales, floating formatting and exception masks remain outside this subset.
 
 The [stream declaration tests](../tests/cpp/test_cpp_iosfwd.py) check
 `<iosfwd>` aliases on four targets. Including `<ostream>` later completes
-the same narrow stream and buffer types. Other stream declarations
-support pointers and references. File streams, string streams, wide
-stream operations and position types still need implementations.
+the same narrow stream and buffer types. The
+[string stream tests](../tests/cpp/test_cpp_string_streams.py) write through
+`ostringstream` and `stringbuf`, read embedded zeros and unsigned bytes and
+check the input position after growth. Buffers own their storage and
+respect the input and output bits of the initial open mode. The
+initially empty narrow streams still lack `str()` value transport,
+seeking, putback and moves. File streams, wide stream operations and
+position types also remain open.
 
 The owned [memory header](../pcc/frontends/cpp/include/memory) implements
 single-object `unique_ptr` with the default deleter. The

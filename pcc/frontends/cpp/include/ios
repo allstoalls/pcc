@@ -1,0 +1,22 @@
+// C++17 [ios.openmode]. Other facilities of ios_base are still incomplete.
+#ifndef _PCC_CXX_IOS
+#define _PCC_CXX_IOS
+#include <iosfwd>
+namespace std {
+class ios_base {
+ protected:
+    ios_base() {}
+ public:
+    typedef unsigned int openmode;
+    static constexpr openmode app = 1;
+    static constexpr openmode ate = 2;
+    static constexpr openmode binary = 4;
+    static constexpr openmode in = 8;
+    static constexpr openmode out = 16;
+    static constexpr openmode trunc = 32;
+    ios_base(const ios_base &) = delete;
+    ios_base &operator=(const ios_base &) = delete;
+    virtual ~ios_base() {}
+};
+}
+#endif
