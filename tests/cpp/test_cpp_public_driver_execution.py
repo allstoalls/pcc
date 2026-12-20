@@ -1,13 +1,16 @@
-"""Actual public CLI object emission and owned ELF execution (host compiler).
+"""Actual public CLI object emission and owned native execution (host compiler).
 
 No pcc1/bootstrap or full-runtime final-link qualification is implied. A tiny
-owned startup adapter calls the public main symbol and returns its exit status.
+owned ELF adapter or Darwin LC_MAIN calls main and returns its exit status.
 """
 import subprocess
 
 import pytest
 
 from tests.cpp.owned_execution import Execution, assert_exact, run_executable
+from tests.cpp.platform_execution import (
+    link_main_object, linux_x86_main_object as link_object, native_target,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -32,21 +35,12 @@ CASES = [
 ]
 
 
-def link_object(data):
-    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
-    from pcc.backend.x86_64_asm_driver import assemble_file
-    startup = assemble_file(
-        ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
-        "  call main\n  mov edi,eax\n  mov rax,60\n  syscall\n"
-    )
-    return link_static_executable([startup, parse_relocatable(data)], entry="_start")
-
-
 @pytest.mark.parametrize("name,source,expected", CASES)
 def test_public_cli_emits_stable_owned_cpp_object_and_executes(tmp_path, monkeypatch, name, source, expected):
     from pcc.driver.cli_core import cli_main
     unit = tmp_path / (name + ".cpp")
     unit.write_text(source)
+    target = native_target()
     objects = []
     for index in range(2):
         output = tmp_path / (str(index) + ".o")
@@ -55,11 +49,11 @@ def test_public_cli_emits_stable_owned_cpp_object_and_executes(tmp_path, monkeyp
                 pytest.fail("public object emission spawned an external tool")
             patch.setattr(subprocess, "Popen", forbidden)
             assert cli_main([str(unit), "--emit-obj", str(output),
-                             "--no-cache", "-O0", "--target=" + "x86_64-unknown-linux-gnu"]) == 0
+                             "--no-cache", "-O0", "--target=" + target]) == 0
         objects.append(output.read_bytes())
     assert objects[0] == objects[1]
     executable = tmp_path / "owned"
-    executable.write_bytes(link_object(objects[0]))
+    executable.write_bytes(link_main_object(objects[0], target))
     executable.chmod(0o700)
     actual = run_executable(executable)
     assert_exact(actual, Execution(expected, b"", b""))
@@ -89,15 +83,16 @@ def test_cpp_dependency_public_route_never_uses_system_cpp(tmp_path, monkeypatch
     main.write_text('int helper(int x); int main(){return helper(41);}')
     helper.write_text('int helper(int x){return x+1;}')
     output = tmp_path / 'combined.o'
+    target = native_target()
     with monkeypatch.context() as patch:
         def forbidden(*args, **kwargs):
             pytest.fail('C++ dependency path invoked an external tool')
         patch.setattr(CEvaluator, '_system_cpp', forbidden)
         patch.setattr(subprocess, 'Popen', forbidden)
         assert cli_main([str(main), '--depends-on', str(helper), '--jobs', '1',
-                         '--emit-obj', str(output), '--no-cache', '-O0']) == 0
+                         '--emit-obj', str(output), '--no-cache', '-O0', '--target=' + target]) == 0
     executable = tmp_path / 'owned-dependency'
-    executable.write_bytes(link_object(output.read_bytes()))
+    executable.write_bytes(link_main_object(output.read_bytes(), target))
     executable.chmod(0o700)
     actual = run_executable(executable)
     assert_exact(actual, Execution(42, b'', b''))

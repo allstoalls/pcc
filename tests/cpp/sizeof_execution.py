@@ -13,9 +13,10 @@ import subprocess
 import traceback
 
 from tests.cpp.owned_execution import (
-    Execution, assert_exact, compile_host_cpp, compile_reference_cpp,
+    Execution, assert_exact, compile_reference_cpp,
     run_executable, write_host_executable,
 )
+from tests.cpp.platform_execution import compile_native_cpp
 
 TARGET = 'x86_64-unknown-linux-gnu'
 
@@ -44,8 +45,8 @@ def execute_row_pair(tmp_path, monkeypatch, units, value=42):
             def forbidden(*args, **kwargs):
                 raise AssertionError('owned sizeof compilation invoked an external build tool')
             guard.setattr(subprocess, 'Popen', forbidden)
-            first = compile_host_cpp(units)
-            second = compile_host_cpp(units)
+            first = compile_native_cpp(units)
+            second = compile_native_cpp(units)
     except Exception as error:
         owned_error = error
         (tmp_path / 'owned-build-error.txt').write_text(traceback.format_exc())

@@ -235,22 +235,22 @@ def owned_executable(source, monkeypatch):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.driver.project import TranslationUnit
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-    from tests.cpp.owned_execution import TARGET
-    from tests.cpp.test_cpp_public_driver_execution import link_object
+    from tests.cpp.platform_execution import link_main_object, native_target
+    target = native_target()
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):
             raise AssertionError('owned header program invoked external tools')
         guard.setattr(subprocess, 'Popen', forbidden)
 
         def compile_original():
-            return CEvaluator(backend='self', target_triple=TARGET).compile_translation_units(
+            return CEvaluator(backend='self', target_triple=target).compile_translation_units(
                 [TranslationUnit('original.cpp', None, source)], use_system_cpp=False,
                 frontend_opt_level=0, use_compile_cache=False)
         first = compile_original()
         assert first == compile_original()
-        obj = emit_owned_object(first[0][1], TARGET)
-        assert obj == emit_owned_object(first[0][1], TARGET)
-        return link_object(obj)
+        obj = emit_owned_object(first[0][1], target)
+        assert obj == emit_owned_object(first[0][1], target)
+        return link_main_object(obj, target)
 
 
 @pytest.mark.integration

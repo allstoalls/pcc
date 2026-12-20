@@ -1,8 +1,8 @@
-"""Host-owned C++ emission for Linux x86_64 and Darwin arm64 tests.
+"""Host-owned C++ emission for Linux x86_64, Linux arm64 and Darwin arm64 tests.
 
 This is not native pcc1. External compilers are reference owners only. Cross
 objects are deliberately separate from linking/running on the actual target.
-The existing Linux adapter and its assertions remain unchanged.
+Linux x86_64 uses the existing ELF adapter.
 """
 
 from dataclasses import dataclass
@@ -19,7 +19,8 @@ from tests.cpp.owned_execution import (
 )
 
 DARWIN_TARGET = "arm64-apple-darwin"
-TARGETS = (LINUX_TARGET, DARWIN_TARGET)
+LINUX_ARM_TARGET = "aarch64-unknown-linux-gnu"
+TARGETS = (LINUX_TARGET, LINUX_ARM_TARGET, DARWIN_TARGET)
 
 
 @dataclass(frozen=True)
@@ -34,9 +35,11 @@ def native_target() -> str:
     machine = platform.machine()
     if sys.platform == "linux" and machine in ("x86_64", "AMD64"):
         return LINUX_TARGET
+    if sys.platform == "linux" and machine in ("arm64", "aarch64"):
+        return LINUX_ARM_TARGET
     if sys.platform == "darwin" and machine == "arm64":
         return DARWIN_TARGET
-    raise RuntimeError("C++ execution requires Linux x86_64 or Darwin arm64")
+    raise RuntimeError("C++ execution requires Linux x86_64, Linux arm64 or Darwin arm64")
 
 
 def compile_target_objects(units, *, target: str) -> TargetObjects:
@@ -102,14 +105,66 @@ def darwin_observer_object(entry: str) -> bytes:
     return emit_object(sections, undefined=undefined)
 
 
+def linux_arm_executable(objects, entry, *, observe):
+    """Call the original entry. Optionally publish the complete four-byte result."""
+    from pcc.backend.arm64_elf_driver import assemble_file
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", entry):
+        raise ValueError("invalid C++ observer entry symbol")
+    assembly = (
+        ".section __TEXT,__text,regular,pure_instructions\n"
+        ".p2align 2\n.globl _start\n_start:\n"
+        f"  bl {entry}\n"
+    )
+    if observe:
+        assembly += (
+            "  sub sp, sp, #16\n  str w0, [sp]\n"
+            "  mov x0, #1\n  mov x1, sp\n  mov x2, #4\n  mov x8, #64\n  svc #0\n"
+            "  cmp x0, #4\n  b.ne Lwrite_failed\n  ldr w0, [sp]\n  b Ldone\n"
+            "Lwrite_failed:\n  mov w0, #125\nLdone:\n"
+        )
+    assembly += "  mov x8, #93\n  svc #0\n"
+    return link_static_executable(
+        [assemble_file(assembly), *(parse_relocatable(obj) for obj in objects)], entry="_start",
+    )
+
+
+def linux_x86_main_object(data):
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+    from pcc.backend.x86_64_asm_driver import assemble_file
+
+    startup = assemble_file(
+        ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
+        "  call main\n  mov edi,eax\n  mov rax,60\n  syscall\n"
+    )
+    return link_static_executable([startup, parse_relocatable(data)], entry="_start")
+
+
+def link_main_object(data, target):
+    """Link a program defining main, with no extra writes to stdout."""
+    if target == DARWIN_TARGET:
+        from pcc.backend.macho_exec import link_executable
+
+        return link_executable([data])
+    if target == LINUX_ARM_TARGET:
+        return linux_arm_executable((data,), "main", observe=False)
+    if target == LINUX_TARGET:
+        return linux_x86_main_object(data)
+    raise ValueError("unsupported C++ test target: " + target)
+
+
 def compile_native_cpp(units) -> HostArtifact:
     """Own emission/link/signing on the real host, never a reference fallback."""
     target = native_target()
     if target == LINUX_TARGET:
         return compile_host_cpp(units)
+    compiled = compile_target_objects(units, target=target)
+    if target == LINUX_ARM_TARGET:
+        executable = linux_arm_executable(compiled.objects, compiled.entry_symbol, observe=True)
+        return HostArtifact(compiled.ir, compiled.objects, executable)
     from pcc.backend.macho_exec import link_executable
 
-    compiled = compile_target_objects(units, target=target)
     observer = darwin_observer_object(compiled.entry_symbol)
     executable = link_executable([observer, *compiled.objects])
     return HostArtifact(

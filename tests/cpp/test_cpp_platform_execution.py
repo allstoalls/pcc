@@ -25,11 +25,13 @@ from tests.cpp.owned_execution import (
 )
 from tests.cpp.platform_execution import (
     DARWIN_TARGET,
+    LINUX_ARM_TARGET,
     LINUX_TARGET,
     TARGETS,
     compile_native_cpp,
     compile_target_objects,
     darwin_observer_object,
+    linux_arm_executable,
     native_target,
 )
 from tests.cpp.test_cpp_class_semantics import CLASS_CASES
@@ -165,7 +167,7 @@ def _record_run(binary, directory, expected, owner, target):
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
 def test_cpp_platform_cross_objects(tmp_path, monkeypatch, target, name, source, value):
-    """Real object emission for both targets, explicitly no load/run claim."""
+    """Check each target's object format before running any native cases."""
     units = ((name + ".cpp", source),)
     with monkeypatch.context() as guard:
         guard.setattr(subprocess, "Popen", _forbidden_process)
@@ -182,10 +184,10 @@ def test_cpp_platform_cross_objects(tmp_path, monkeypatch, target, name, source,
             assert {"_main", "_write", "_" + compiled.entry_symbol} <= symbols
             (tmp_path / "observer.o").write_bytes(observer)
         else:
-            assert target == LINUX_TARGET
+            machine = {LINUX_TARGET: 62, LINUX_ARM_TARGET: 183}[target]
             for obj in compiled.objects:
                 assert obj[:6] == b"\x7fELF\x02\x01"
-                assert struct.unpack_from("<H", obj, 18)[0] == 62
+                assert struct.unpack_from("<H", obj, 18)[0] == machine
     (tmp_path / "source.cpp").write_text(source)
     _save_objects(tmp_path, compiled)
     (tmp_path / "cross-object.json").write_text(json.dumps({
@@ -288,6 +290,8 @@ def test_cpp_platform_rejects_unknown_target_before_emission(monkeypatch):
 def test_cpp_platform_rejects_observer_symbol_injection():
     with pytest.raises(ValueError, match=r"invalid C\+\+ observer entry"):
         darwin_observer_object("entry\nret")
+    with pytest.raises(ValueError, match=r"invalid C\+\+ observer entry"):
+        linux_arm_executable((), "entry\nret", observe=True)
 
 
 def test_cpp_platform_timeout_keeps_partial_observation(tmp_path, monkeypatch):
