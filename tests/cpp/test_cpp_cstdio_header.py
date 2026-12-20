@@ -79,16 +79,16 @@ VA_LIST_STORAGE_UNITS=(('original.cpp','#include <cstdio>\n'+ORIGINAL_VA_LIST_ST
 
 def test_preserved_va_list_storage_original_is_real_trivial_record_array():
     from pcc.frontends.c.ast import c_ast
-    from tests.cpp.owned_execution import compile_host_cpp
+    from tests.cpp.owned_execution import TARGET, compile_host_cpp
     from tests.cpp.test_cpp_cstdarg import owned_units
-    parser=CppParser()
-    tree=parser.parse(preprocess_cpp(VA_LIST_STORAGE_UNITS[0][1]))
+    units = owned_units(VA_LIST_STORAGE_UNITS)
+    parser = CppParser(target_triple=TARGET)
+    tree = parser.parse(units[0][1])
     function=next(node for node in tree.ext if isinstance(node,c_ast.FuncDef))
     storage=function.body.block_items[0]
     assert isinstance(storage,c_ast.Decl) and storage.name=='args' and storage.init is None
     assert isinstance(storage.type,c_ast.ArrayDecl) and storage.type.dim.value=='1'
     assert storage.type.type.type.name==parser.scope.names['__pcc_sysv_va_list'].dtype.c_tag
-    units=owned_units(VA_LIST_STORAGE_UNITS)
     assert compile_host_cpp(units)==compile_host_cpp(units)
 
 

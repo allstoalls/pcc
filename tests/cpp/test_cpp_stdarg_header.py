@@ -13,6 +13,7 @@ import pytest
 from pcc.frontends.cpp import CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.owned_execution import (
+    TARGET,
     Execution,
     compile_host_cpp,
     compile_reference_cpp,
@@ -38,8 +39,8 @@ BODY = (
 @pytest.mark.parametrize('header', HEADERS)
 def test_stdarg_header_preserves_one_nominal_cursor_and_owned_emission(header, owned_only):
     source = header + BODY
-    parser = CppParser()
-    lowered = preprocess_cpp(source)
+    parser = CppParser(target_triple=TARGET)
+    lowered = preprocess_cpp(source, target_triple=TARGET)
     parser.parse(lowered)
     owner = parser.scope.names['__pcc_sysv_va_list'].dtype
     alias = parser.scope.names['va_list'].dtype
@@ -59,7 +60,7 @@ def test_stdarg_originals_execute_against_real_cpp17_reference(header, tmp_path,
         def forbidden(*args, **kwargs):
             raise AssertionError('owned stdarg build invoked an external process')
         guard.setattr(subprocess, 'Popen', forbidden)
-        artifact = compile_host_cpp((('stdarg.cpp', preprocess_cpp(source)),))
+        artifact = compile_host_cpp((('stdarg.cpp', preprocess_cpp(source, target_triple=TARGET)),))
         write_host_executable(artifact, tmp_path / 'owned')
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler

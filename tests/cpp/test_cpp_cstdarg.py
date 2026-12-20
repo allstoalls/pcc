@@ -18,7 +18,7 @@ from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from pcc.frontends.cpp.types import PointerType, mangle_function
 from tests.cpp.owned_execution import (
-    Execution, compile_host_cpp, compile_reference_cpp, write_host_executable,
+    TARGET, Execution, compile_host_cpp, compile_reference_cpp, write_host_executable,
 )
 from tests.cpp.test_cpp_class_execution import record_execution
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -42,8 +42,12 @@ PROGRAMS=(
 )
 
 
+def preprocess_sysv(source):
+    return preprocess_cpp(source, target_triple=TARGET)
+
+
 def owned_units(units):
-    return tuple((name,preprocess_cpp(source)) for name,source in units)
+    return tuple((name, preprocess_sysv(source)) for name, source in units)
 
 
 @pytest.mark.parametrize('name,source',PROGRAMS,ids=[p[0] for p in PROGRAMS])
@@ -72,8 +76,8 @@ def test_cstdarg_originals_execute_against_explicit_cpp17_reference(name,source,
 
 
 def test_header_va_list_alias_and_builtin_ast_keep_the_real_record_pointer():
-    parser=CppParser()
-    tree=parser.parse(preprocess_cpp(HEADER+'int take(int tag,...){va_list ap;va_list copy;va_start(ap,tag);va_copy(copy,ap);int n=va_arg(copy,int);va_end(copy);va_end(ap);return n;}'))
+    parser=CppParser(target_triple=TARGET)
+    tree=parser.parse(preprocess_sysv(HEADER+'int take(int tag,...){va_list ap;va_list copy;va_start(ap,tag);va_copy(copy,ap);int n=va_arg(copy,int);va_end(copy);va_end(ap);return n;}'))
     owner=parser.scope.names['__pcc_sysv_va_list'].dtype
     alias=parser.scope.names['va_list'].dtype
     assert alias.bound==1 and alias.element is owner
@@ -102,12 +106,12 @@ def test_header_va_list_alias_and_builtin_ast_keep_the_real_record_pointer():
 def test_va_arg_projection_is_typed_prvalue_not_an_assignable_dereference():
     source=HEADER+'int f(int n,...){va_list ap;va_start(ap,n);va_arg(ap,int)=7;va_end(ap);return 0;}'
     with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(preprocess_cpp(source))
+        CppParser(target_triple=TARGET).parse(preprocess_sysv(source))
     assert error.value.code=='cpp.not-lvalue'
 
 
 def test_record_one_past_address_has_no_array_element_fetch_projection():
-    parser=CppParser()
+    parser=CppParser(target_triple=TARGET)
     tree=parser.parse(dict(PROGRAMS)['record-one-past-address'])
     arrays=[]
     class Arrays(c_ast.NodeVisitor):
@@ -133,7 +137,7 @@ def test_record_one_past_address_has_no_array_element_fetch_projection():
 ))
 def test_varargs_invalid_or_unimplemented_contracts_fail_before_emission(body,code):
     with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(preprocess_cpp(HEADER+body))
+        CppParser(target_triple=TARGET).parse(preprocess_sysv(HEADER+body))
     assert error.value.code==code
 
 
@@ -146,7 +150,7 @@ def test_varargs_invalid_or_unimplemented_contracts_fail_before_emission(body,co
 ))
 def test_record_array_storage_does_not_claim_nontrivial_or_static_lifetimes(source,code):
     with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
+        CppParser(target_triple=TARGET).parse(source)
     assert error.value.code==code
 
 
@@ -213,8 +217,8 @@ def test_effectful_array_decay_retains_address_without_fetching_cursor_bytes():
     # This is the original crash input, not a simple-ap replacement. Each
     # intrinsic cursor cast must directly use choose's once-evaluated result.
     source=dict(PROGRAMS)['effectful-argument-cursor']
-    parser=CppParser()
-    tree=parser.parse(preprocess_cpp(source))
+    parser=CppParser(target_triple=TARGET)
+    tree=parser.parse(preprocess_sysv(source))
     calls=[]
     def visit(node):
         if isinstance(node,c_ast.FuncCall) and isinstance(node.name,c_ast.ID):
