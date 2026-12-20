@@ -18,6 +18,19 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('integral-template-default', 42, r'''
+#include <cstddef>
+template<typename T> struct Width {
+    static constexpr std::size_t count = 1;
+    static constexpr bool active = true;
+    static constexpr T converted = 2;
+};
+static_assert(Width<int>::count == 1, "");
+static_assert(Width<bool>::converted, "");
+int cpp_test_entry() {
+    return Width<long>::count + Width<char>::converted + Width<int>::active + 38;
+}
+'''),
     ('limits-of-each-type', 918168, r'''
 template <typename T> struct limits;
 static inline float below() { return -1.5f; }
@@ -110,8 +123,9 @@ ADMITTED = (
 )
 INVALID = (
     ('template<class T> struct L{static constexpr int x=3;};\nconstexpr int L<int>::x;\nint g(){return L<int>::x;}', 'cpp.unsupported.class-template-static-constant'),
-    ('template<class T> struct L{static constexpr int x=3;};\nconstexpr long L<int>::x;\nint g(){return L<int>::x;}', 'cpp.unsupported.class-template-static-constant'),
-    ('template<class T> struct L{static constexpr int x=3;};\nconstexpr int L<int>::y;\nint g(){return L<int>::x;}', 'cpp.unsupported.class-template-static-constant'),
+    ('template<class T> struct L{static constexpr int x=3;};\nconstexpr long L<int>::x;\nint g(){return L<int>::x;}', 'cpp.conflicting-object-type'),
+    ('template<class T> struct L{static constexpr int x=3;};\nconstexpr int L<int>::y;\nint g(){return L<int>::x;}', 'cpp.no-matching-member'),
+    ('template<class T> struct L{static constexpr int x=3;};\nconst int L<int>::x=4;', 'cpp.unsupported.explicit-specializations'),
     ('template<class T> struct L;\ntemplate<> struct L<int>{static int x;};\nint L<int>::x;int L<int>::x;', 'cpp.redefinition'),
     ('template<class T> struct L;\ntemplate<> struct L<int>{static int x;};\nlong L<int>::x;', 'cpp.conflicting-object-type'),
     ('template<class T> struct L;\ntemplate<> struct L<int>{static const int x;};\nconst int L<int>::x;', 'cpp.const-initializer'),

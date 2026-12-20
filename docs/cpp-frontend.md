@@ -445,7 +445,11 @@ in conditions, built-in logical operators and direct initialization of
 A `static constexpr` integral member is used
 by value: taking its address or binding a reference to it is diagnosed. Where
 the object format has no weak data (Mach-O), the same rule covers static members
-of class templates and inline variable templates. One declaration may hold
+of class templates and inline variable templates. A class template member
+may take its initial value from an integral template parameter or a known
+integral constant. The [template tests](../tests/cpp/test_cpp_class_template_static_constants.py)
+check that separate specializations own distinct objects on ELF and that
+`sizeof` does not instantiate their storage. One declaration may hold
 several declarators. Static functions inside `extern "C"`, `typedef enum`,
 elaborated types, local classes of data members, declarations of class objects
 defined elsewhere, and `<sys/types.h>` on macOS arm64 are accepted.

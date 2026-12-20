@@ -89,11 +89,17 @@ def test_unevaluated_specialization_does_not_emit_storage():
     assert not any(getattr(node,"definition_linkage","")=="external_odr_data" for node in ast.ext)
 
 
+def test_dependent_access_is_checked_at_instantiation():
+    tree = parse("template<class T> class P{static constexpr int n=0;};"
+                 "template<class T> inline constexpr int v=P<T>::n;")
+    assert not any(getattr(node, "definition_linkage", "") == "external_odr_data" for node in tree.ext)
+
+
 @pytest.mark.parametrize("source,code", [
     (PREFIX+"int f(){traits::int_v<int> = false;return 0;}", "cpp.const-assignment"),
     ("template<class T> inline constexpr bool v=v<T>;int f(){return v<int>;}", "cpp.invalid-constexpr-initializer"),
-    ("template<class T> class P{static constexpr int n=0;};template<class T> inline constexpr int v=P<T>::n;",
-     "cpp.unsupported.class-template-static-constant"),
+    ("template<class T> class P{static constexpr int n=0;};template<class T> inline constexpr int v=P<T>::n;"
+     "int f(){return v<int>;}", "cpp.member-access"),
     ("template<int N> class P{static constexpr int n=N;};template<class T> struct D:P<42>{};"
      "template<class T> inline constexpr int v=D<T>::n;int f(){return v<int>;}", "cpp.member-access"),
     ("template<class T> inline constexpr bool v=__is_trivially_copyable(T);struct C{C(){}};int f(){return v<C>;}",

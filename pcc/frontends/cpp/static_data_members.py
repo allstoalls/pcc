@@ -291,6 +291,11 @@ def _define(parser, name, dtype, storage, owner, constexpr):
     if not same_type(unqualified(symbol.dtype), unqualified(dtype)) or not same_type(symbol.dtype, dtype):
         raise CppDiagnostic("cpp.conflicting-object-type",
                             "static data member definition has a different type", coord)
+    if getattr(symbol, "template_static_constant", False):
+        # A lazily instantiated inline definition already belongs to the
+        # primary template. A plain qualified definition cannot replace it.
+        raise CppDiagnostic("cpp.unsupported.class-template-static-constant",
+                            "specializing a template member requires an explicit specialization", coord)
     if getattr(symbol, "constexpr_member", False):
         return _redeclare_constant(parser, symbol, storage, coord)
     if constexpr is not None:

@@ -3163,7 +3163,15 @@ class CppParser:
             self.cursor.take()
             if not self._is_type(self._peek()):
                 return False
-            self._type(check_lowering=False)
+            requires_type = self._peek().value == "typename"
+            try:
+                self._type(check_lowering=False)
+            except CppDiagnostic as error:
+                # In sizeof(C<T>::member), lookup may find a value. Let
+                # the unevaluated expression path perform access checks.
+                if error.code == "cpp.template-member-not-type" and not requires_type:
+                    return False
+                raise
             if self._peek().value != "(":
                 return self._peek().value in (")", "*", "&", "&&", "[")
             # Distinguish sizeof(int(42)) (a functional-cast expression) from

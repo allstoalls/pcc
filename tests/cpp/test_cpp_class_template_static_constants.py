@@ -88,6 +88,18 @@ def parse(source):
     return parser.parse(source, "original.cpp")
 
 
+def test_literal_member_identity_and_lazy_storage():
+    ast = parse("""
+        template<class T> struct S { static constexpr int value=7; };
+        const int *x = &S<int>::value;
+        const int *y = &S<long>::value;
+        const int *z = &S<int>::value;
+        int f(){ return sizeof(S<char>::value); }
+    """)
+    names = [node.name for node in ast.ext if getattr(node, "definition_linkage", "") == "external_odr_data"]
+    assert sorted(names) == ["_ZN1SIiE5valueE", "_ZN1SIlE5valueE"]
+
+
 def test_definition_bound_constant_and_real_object_identity():
     ast = parse(LEFT)
     definitions = [node for node in ast.ext

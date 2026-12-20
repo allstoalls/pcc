@@ -1,8 +1,8 @@
 """N4659 [dcl.constexpr], [class.static.data], [temp.inst].
 
 One real inline const integral object per class-template specialization.
-Initial support is a definition initialized directly by an integral non-type
-template parameter. Keep the parsed typed binding, not source substitution.
+The initializer can name an integral non-type template parameter or have
+a known integral value. Keep the typed expression for each specialization.
 The class has no additional instance storage. Qualified reads, constant
 proofs, references and addresses select the same canonical symbol. Layout
 merely declares it; only a potentially evaluated use instantiates storage.
@@ -42,8 +42,12 @@ def parse_static_constant(parser, owner, access):
     parser._expect("=")
     expression = parse_array_bound(parser, owner)
     parser._require_value(expression)
-    if not isinstance(expression.node, Pattern) or expression.node.kind != "template-value":
-        unsupported(name.coord, "static constexpr template member initializer requires a direct integral template parameter")
+    node = expression.node
+    # A bool literal is an integer converted to bool in the typed pattern.
+    # Reuse the proof without assuming a particular literal node shape.
+    known_integer = parser.types.integral(expression.dtype) and parser._constant_fact(expression).status == KNOWN
+    if not isinstance(node, Pattern) or (node.kind != "template-value" and not known_integer):
+        unsupported(name.coord, "expected an integral constant or a direct integral template parameter")
     parser._expect(";")
     symbol = Symbol(name.value, "template-static-constant", name.coord, dtype=qualify_const(dtype))
     symbol.class_owner, symbol.access = owner.injected, access
