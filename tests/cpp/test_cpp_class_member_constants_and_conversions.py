@@ -19,6 +19,24 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('template-assignment-sequencing', 42, r'''
+template<class T> struct Owner {
+    T value;
+    Owner &operator=(const Owner &other) { value = other.value; return *this; }
+    Owner &operator=(const T *p) { value = *p; return *this; }
+};
+int trace = 0;
+const Owner<int> &right(const Owner<int> &b) { trace = trace*10 + 1; return b; }
+Owner<int> &left(Owner<int> &a, Owner<int> &b) { trace = trace*10 + 2; b.value = 40; return a; }
+int cpp_test_entry() {
+    Owner<int> a{1}, b{2};
+    Owner<int> &result = (left(a, b) = right(b));
+    if (&result != &a || trace != 12 || a.value != 40) return 1;
+    const int v = 2;
+    b = &v;
+    return a.value + b.value;
+}
+'''),
     ('contextual-bool', 42, r'''
 struct Choice {
     int *calls;

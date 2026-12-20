@@ -252,36 +252,54 @@ def assign_list(parser, lhs, coord):
     return assign(parser, lhs, temporary(parser, owner, coord), coord)
 
 
-def _user_copy_assignment(parser, lhs, rhs, coord):
-    """[expr.ass]/1, [over.ass]. Borrow the RHS before evaluating the receiver."""
-    from pcc.frontends.cpp.members import call_member
+def _user_assignment(parser, lhs, rhs, coord):
+    """[expr.ass]/1, [over.ass]. Capture the RHS before evaluating the receiver."""
+    from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.references import bind, call_result, ordinary_class_result_context
     from pcc.frontends.cpp.types import PointerType
 
     owner = unqualified(lhs.dtype)
     if (not isinstance(owner, ClassType) or owner.definition is None or
-            getattr(owner, "template_origin", None) is not None or
-            not ordinary_class_result_context(parser) or not lhs.lvalue or not rhs.lvalue or
-            unqualified(rhs.dtype) is not owner):
+            not ordinary_class_result_context(parser) or not lhs.lvalue):
         return None
+    copied = rhs.lvalue and unqualified(rhs.dtype) is owner
+    if not copied:
+        if not array_type(rhs.dtype) and not pointer_type(rhs.dtype):
+            return None
+        rhs = parser._decay_array(rhs)
     group = owner.definition.scope.names.get("operator=")
-    if group is None or len(group.overloads) != 1:
+    if group is None or not group.overloads or any(m.template_parameters for m in group.overloads):
         return None
     method = group.overloads[0]
-    if method.template_parameters or getattr(method, "deleted", False):
+    receiver = parser._unary_expression('&', lhs, coord)
+    if len(group.overloads) > 1:
+        # Rank on the original RHS before capturing its address. Instantiated
+        # class templates can offer both a copy and an unrelated overload.
+        method = select_member_overload(parser, group, receiver, [rhs], coord)
+    if getattr(method, "deleted", False) or method.dtype != ReferenceType(owner):
+        return None
+    if (getattr(owner, "template_origin", None) is not None
+            and getattr(method, "class_template_instance", None) is None):
+        # A declaration alone may suppress implicit copies without providing
+        # an assignment implementation. Only request an actual member body.
         return None
     parameter, = method.parameters
-    if (not isinstance(parameter, ReferenceType) or parameter.rvalue or
-            unqualified(parameter.referent) is not owner or method.dtype != ReferenceType(owner)):
-        return None
-    # Capture an address, not the value. The receiver can change the object
-    # to which this reference is bound, and the method must see that change.
     name = parser._fresh_projection_name("__pcc_cpp_rhs_address_")
-    source = bind(parser, rhs, parameter, coord, allow_class=True)
-    capture = parser._decl(name, PointerType(parameter.referent), coord, source)
-    argument = Expression(c_ast.UnaryOp('*', c_ast.ID(name, coord), coord), parameter.referent, True)
-    receiver = parser._unary_expression('&', lhs, coord)
+    if copied:
+        if (not isinstance(parameter, ReferenceType) or parameter.rvalue
+                or unqualified(parameter.referent) is not owner):
+            return None
+        # The receiver can change the object bound to the reference.
+        source = bind(parser, rhs, parameter, coord, allow_class=True)
+        capture = parser._decl(name, PointerType(parameter.referent), coord, source)
+        argument = Expression(c_ast.UnaryOp('*', c_ast.ID(name, coord), coord), parameter.referent, True)
+    elif pointer_type(parameter):
+        # An ordinary pointer argument captures the pointer value itself.
+        capture = parser._decl(name, rhs.dtype, coord, rhs.node)
+        argument = Expression(c_ast.ID(name, coord), rhs.dtype)
+    else:
+        return None
     result = call_member(parser, group, receiver, [argument], coord)
     address = c_ast.StmtExpr(c_ast.Compound([capture, result.discarded_node], coord), coord)
     return call_result(address, method.dtype, coord, allow_class=True)
@@ -290,7 +308,7 @@ def _user_copy_assignment(parser, lhs, rhs, coord):
 def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
     from pcc.frontends.cpp.parser import Expression
-    explicit = _user_copy_assignment(parser, lhs, rhs, coord)
+    explicit = _user_assignment(parser, lhs, rhs, coord)
     if explicit is not None:
         return explicit
     value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None

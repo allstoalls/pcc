@@ -72,10 +72,20 @@ def _balanced_end(tokens, index):
     return index
 
 
-def _operator_ahead(tokens, index):
+def _operator_ahead(tokens, index, owner):
     """Whether the member at `index` declares an operator that this lane owns."""
+    start = index
     while tokens[index].value not in (";", "{", "(", "=") and tokens[index].kind != "EOF":
         if tokens[index].value == "operator":
+            if tokens[index + 1].value == "=":
+                # Retain an in-class definition returning the injected
+                # class by reference. The declaration-only copy owner must
+                # continue to handle private, deliberately undefined copies.
+                if index < start + 2 or tokens[index - 2].value != owner or tokens[index - 1].value != "&":
+                    return False
+                clause = _parameters_ahead(tokens, index + 2)
+                return (clause is not None and tokens[clause[1]].value == ")"
+                        and tokens[clause[1] + 1].value == "{")
             return tokens[index + 1].value not in ("[", "=", "new", "delete")
         index += 1
     return False
@@ -166,7 +176,7 @@ def belongs(parser, pattern, partial):
         value, following = tokens[start].value, tokens[start + 1].value
         if value in ("typedef", "template", "explicit") or value == "constexpr" and following != "static":
             return True
-        if _operator_ahead(tokens, start) or _class_template_member(parser, tokens, start):
+        if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
         if _deleted_ahead(tokens, start) or _reference_parameter_ahead(tokens, start, pattern.name):
             return True
