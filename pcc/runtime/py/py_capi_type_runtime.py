@@ -1408,6 +1408,11 @@ def PyType_Ready(type_obj) -> int:
     _inherit_metatype_slots(type_obj)
     _inherit_lifecycle_slot(type_obj, 384)  # tp_del
     _inherit_lifecycle_slot(type_obj, 400)  # tp_finalize
+    # Static types also call Py_TYPE(self)->tp_free from tp_dealloc.
+    # Preserve an explicit callback and inherit one before publishing READY.
+    _inherit_lifecycle_slot(type_obj, 328)  # tp_free
+    if ptr_is_null(load_ptr(type_obj, 328)):
+        store_ptr(type_obj, 328, function_addr("pcc_capi_type_default_free"))
     tp_alloc: c_ptr = load_ptr(type_obj, 312)
     if ptr_is_null(tp_alloc):
         base = load_ptr(type_obj, 264)  # tp_base
@@ -1555,8 +1560,8 @@ def _spec_type_sequence(type_obj) -> c_ptr:
 
 @c_abi_typed_export("pcc_capi_type_default_free", "void", ("ptr",))
 def pcc_capi_type_default_free(op) -> None:
-    # tp_free of a spec type whose base has none: object's tp_free,
-    # PyObject_Del, which is PyObject_Free.
+    # During tp_dealloc the runtime still owns the body. PyObject_Free
+    # leaves that object for the outer deallocator to retire once.
     PyObject_Free(op)
 
 
@@ -2165,12 +2170,6 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
         store_ptr(type_obj, 320, function_addr("PyType_GenericNew"))
     if ptr_is_null(load_ptr(type_obj, 312)):  # tp_alloc
         store_ptr(type_obj, 312, function_addr("PyType_GenericAlloc"))
-    if ptr_is_null(load_ptr(type_obj, 328)):  # tp_free, inherited as in CPython
-        base = load_ptr(type_obj, 264)  # tp_base
-        if not ptr_is_null(base) and not ptr_is_null(load_ptr(base, 328)):
-            store_ptr(type_obj, 328, load_ptr(base, 328))
-        else:
-            store_ptr(type_obj, 328, function_addr("pcc_capi_type_default_free"))
     if PyType_Ready(type_obj) < 0:
         free_c(type_obj)
         return null()
