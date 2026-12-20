@@ -1,0 +1,28 @@
+// C++17 [bad.cast], [bad.typeid]. The exception objects have ordinary
+// lifetimes. RTTI expressions and the type_info definition remain unavailable.
+#ifndef _PCC_CXX_TYPEINFO
+#define _PCC_CXX_TYPEINFO
+#include <exception>
+
+namespace std {
+class type_info;
+
+#define _PCC_TYPE_EXCEPTION(_Type, _Text)                                 \
+class _Type : public exception {                                          \
+ public:                                                                  \
+    _Type() noexcept : exception() {}                                     \
+    _Type(const _Type &__other) noexcept : exception(__other) {}          \
+    _Type &operator=(const _Type &__other) {                              \
+        exception *__base = this;                                         \
+        __base->operator=(__other);                                       \
+        return *this;                                                     \
+    }                                                                     \
+    ~_Type() override {}                                                  \
+    const char *what() const override { return _Text; }                   \
+};
+
+_PCC_TYPE_EXCEPTION(bad_cast, "std::bad_cast")
+_PCC_TYPE_EXCEPTION(bad_typeid, "std::bad_typeid")
+#undef _PCC_TYPE_EXCEPTION
+}
+#endif

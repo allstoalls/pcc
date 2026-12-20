@@ -65,7 +65,36 @@ int cpp_test_entry() {
 }
 """
 
-PROGRAMS = {"messages": MESSAGES, "order": ORDER}
+TYPE_ERRORS = """
+#include <typeinfo>
+#include <typeinfo>
+#include <cstring>
+const std::type_info *identity(const std::type_info &value) { return &value; }
+bool same_message(const std::exception &a, const std::exception &b) {
+    const char *text = a.what();
+    return text && *text && strcmp(text, b.what()) == 0;
+}
+int cpp_test_entry() {
+    std::bad_cast a;
+    std::bad_cast b(a);
+    std::bad_typeid c;
+    std::bad_typeid d(c);
+    if (!same_message(a, b) || !same_message(c, d)) return 1;
+    if (&(a = b) != &a || &(c = d) != &c) return 2;
+    a = a;
+    d = d;
+    return same_message(a, b) && same_message(c, d) ? 42 : 3;
+}
+"""
+
+PROGRAMS = {"messages": MESSAGES, "order": ORDER, "type_errors": TYPE_ERRORS}
+
+
+def test_type_info_has_no_invented_layout():
+    source = "#include <typeinfo>\nstd::type_info instance;"
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(TARGET).parse(preprocess_cpp(source, target_triple=TARGET))
+    assert error.value.code == "cpp.incomplete-class"
 
 
 @pytest.mark.parametrize("name", PROGRAMS)

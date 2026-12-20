@@ -500,6 +500,11 @@ check calls, stored addresses and strong overrides in both link orders,
 with and without an intermediate relocatable link. Writable weak objects
 and thread-local weak definitions remain unsupported on this path.
 
+The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
+ordinary construction, copying, assignment and virtual messages for
+`bad_cast` and `bad_typeid`. A reference or pointer may name `type_info`.
+Its layout, runtime type identification and throwing remain open.
+
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.
 The owned `<ostream>` and `<streambuf>` support narrow characters, strings and
