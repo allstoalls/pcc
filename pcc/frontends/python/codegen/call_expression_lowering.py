@@ -110,13 +110,30 @@ def _source_call_with_caller_namespaces(host, expr):
     both globals and locals. Keep the normal wrapper diagnostic when the
     caller frame cannot be represented completely.
     """
-    if (not expr.args or len(expr.args) > 3 or expr.kwargs
+    if (not expr.args or len(expr.args) > 3
             or host._has_unpacked_operands(expr.args, expr.kwargs)
             or host._runtime_port_module or host._freestanding_module
             or getattr(host, "_class_namespace_context", None) is not None):
         return expr
     for argument in expr.args[1:]:
         if not isinstance(argument, NoneLit):
+            return expr
+    # Literal None has no side effects and asks for the same defaults as
+    # omission. Invalid, duplicate and dynamically valued arguments still
+    # go through the wrapper's ordinary argument binding.
+    have_globals = len(expr.args) >= 2
+    have_locals = len(expr.args) >= 3
+    have_closure = False
+    for keyword, value in expr.kwargs:
+        if not isinstance(value, NoneLit):
+            return expr
+        if keyword == "globals" and not have_globals:
+            have_globals = True
+        elif keyword == "locals" and not have_locals:
+            have_locals = True
+        elif keyword == "closure" and expr.func.ident == "exec" and not have_closure:
+            have_closure = True
+        else:
             return expr
     if host.current_func_def is not None and snapshot_local_bindings(host) is None:
         return expr

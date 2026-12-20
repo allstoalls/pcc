@@ -209,6 +209,10 @@ _SOURCES = {
             "        return sum(values[0])\n"
             "    return sum(values[0], values[1])\n"),
     # Their module parses and runs source text; see _pcc_eval.
+    "compile": ((),
+                "def " + BUILTIN_VALUE_PREFIX + "compile(*args, **kwargs):\n"
+                "    import _pcc_eval\n"
+                "    return _pcc_eval.run_compile(args, kwargs)\n"),
     "eval": ((),
              "def " + BUILTIN_VALUE_PREFIX + "eval(*args, **kwargs):\n"
              "    import _pcc_eval\n"
@@ -302,7 +306,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("eval", "exec")
+_WRAPPER_ONLY = ("compile", "eval", "exec")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:

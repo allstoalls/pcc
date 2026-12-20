@@ -202,7 +202,7 @@ def _iter_source_import_specs_with_scope_state(
     ``_typing`` for one that uses typing's run-time classes,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit`` and
-    ``_pcc_eval`` for one that names ``eval`` or ``exec`` or calls a
+    ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
     out: list[str] = []
     if _source_uses_builtin_generic_alias(source):
@@ -213,7 +213,7 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_audit")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
-    if _source_names_builtin(source, ("eval", "exec")) or ".exec_module(" in source:
+    if _source_names_builtin(source, ("compile", "eval", "exec")) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
     lines = _source_import_lines_with_scope_state(source, top_level_only, scope_state)

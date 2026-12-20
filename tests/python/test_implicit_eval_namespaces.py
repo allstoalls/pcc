@@ -26,6 +26,13 @@ def run(n, flag):
         maybe = token
     print(eval("n + global_value"), eval("token") is token)
     print(eval("'maybe' in locals()"))
+    print(eval("token", locals=None, globals=None) is token)
+    print(eval("n", None, locals=None))
+    exec("n = 200", closure=None, locals=None)
+    try:
+        eval("token", None, globals=None)
+    except TypeError:
+        print("duplicate")
     initial = n
     exec("n = 100")
     print(n == initial, eval("n") == n)
@@ -53,6 +60,18 @@ print(obj.compute(4))
 print(shadow(lambda source: 3, lambda source: 8), hidden(13, 17))
 print(eval("7 * 9", {}))
 print(eval("-" + "9" * 32) == -(10**32 - 1))
+
+def indirect(call, text):
+    try:
+        print(call(text))
+    except Exception as exc:
+        print(type(exc).__name__)
+
+for text in ("1 + 5 * 4", "2j + 3", "~2j", "~2.5", "1 // 0", "1 +"):
+    indirect(eval, text)
+for op in ("+", "-", "~"):
+    indirect(eval, op + "b'abc'")
+    indirect(eval, op + "'abc'")
 '''
 
 
@@ -63,8 +82,13 @@ def test_implicit_eval_builds_caller_namespaces_only_where_needed():
     nested = _function(_emit("def probe():\n    before = locals()\n    return eval((saved := 'saved'))\n"))
     assert "locals.dict" in nested and "globals.dict" in nested
     assert "strict.nolib.stub" not in nested
+    defaults = _function(_emit("def probe(x):\n    return eval('x', globals=None, locals=None)\n"))
+    assert "locals.dict" in defaults and "globals.dict" in defaults
     for source in ("def probe(eval):\n    return eval('x')\n",
                    "def probe(x):\n    return eval('x', {'x': x})\n",
+                   "def probe(x):\n    return eval('x', None, globals=None)\n",
+                   "def probe(x):\n    return eval('x', closure=None)\n",
+                   "def probe(x):\n    return eval('x', globals={'x': x})\n",
                    "def probe(source):\n    return eval(*source)\n",
                    "def probe():\n    return eval()\n",
                    "def probe(x):\n    return abs(x)\n"):

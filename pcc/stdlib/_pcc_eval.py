@@ -5,7 +5,8 @@ run time is parsed here with pcc's own Python parser and interpreted by walking
 the parser's tree. Compiled extensions can use the same parser and retain
 the analyzed tree across calls to PyEval_EvalCode.
 
-``run_eval`` and ``run_exec`` take the builtins' arguments; ``run_source_file``
+The compile, eval and exec wrappers call ``run_compile``, ``run_eval`` and
+``run_exec`` with the builtins' arguments. ``run_source_file``
 runs a module's source file for a source loader's ``exec_module``. Names resolve as in
 CPython: the source is module-level code, whose names are looked up in
 ``locals``, then ``globals``, then ``__builtins__``; a function, lambda or
@@ -17,14 +18,15 @@ of ``super`` raises one when it runs. Annotations are accepted and dropped.
 The compiled representation carries source metadata and no bytecode.
 For direct calls without explicit namespaces the compiler supplies the
 module dictionary and, in an optimized function, a fresh locals snapshot.
-Calls that reach the wrapper without a caller namespace raise
-NotImplementedError.
+An indirect eval without a caller namespace can still evaluate closed
+expressions. Name access and nested scopes need the caller's real namespace.
 """
 
 from __future__ import annotations
 
 import importlib
 import operator
+import os
 import sys
 
 from pcc.frontends.python.py_lex import LexError
@@ -64,12 +66,9 @@ def _source_text(source, name):
     if isinstance(source, str):
         text = source
     elif isinstance(source, (bytes, bytearray, memoryview)):
-        try:
-            text = bytes(source).decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise SyntaxError("(unicode error) " + str(error)) from None
-        if text.startswith("﻿"):
-            text = text[1:]
+        text = _decode_source(bytes(source))
+    elif name == "compile":
+        raise TypeError("compile() arg 1 must be a string, bytes or AST object")
     else:
         raise TypeError(name + "() arg 1 must be a string, bytes or code object")
     if "\0" in text:
@@ -224,6 +223,7 @@ def _mangled(class_name, name):
 
 
 _TARGET_NOUNS = {
+    _Tuple: "tuple", _List: "list", _None: "None", _Starred: "starred",
     _Num: "literal", _ComplexNum: "literal", _Str: "literal", _Bytes: "literal",
     _Call: "function call", _BinOp: "expression", _UnaryOp: "expression",
     _BoolOp: "expression", _Compare: "comparison",
@@ -251,6 +251,7 @@ class _Analysis:
         self.blocks = {}
         self.constants = {}
         self.unresolved = []
+        self.has_dispatch = False
 
     def fail(self, node, message):
         line = getattr(node, "line", 1)
@@ -274,8 +275,19 @@ class _Analysis:
         elif kind is _Assign:
             self.assignment(node, names)
         elif kind is _AugAssign:
-            if type(node.target) not in (_Name, _Attr, _Subscript):
-                self.fail(node, "invalid syntax")
+            target = node.target
+            shape = type(target)
+            if (shape not in (_Name, _Attr, _Subscript)
+                    or (shape is _Name and target.ident == "...")):
+                if shape is _Comp:
+                    noun = _COMPREHENSION_NOUNS[target.kind]
+                elif shape is _Bool:
+                    noun = "True" if target.value else "False"
+                elif shape is _Name:
+                    noun = "ellipsis"
+                else:
+                    noun = _TARGET_NOUNS.get(shape, "expression")
+                self.fail(target, "'" + noun + "' is an illegal expression for augmented assignment")
             self.target(node.target, names, "assign to", False)
             self.expression(node.value, names)
         elif kind is _If:
@@ -534,9 +546,11 @@ class _Analysis:
         elif kind is _Str or kind is _Bytes or kind is _Num or kind is _ComplexNum:
             self.constants[id(node)] = self.constant(node)
         elif kind is _Attr:
+            self.has_dispatch = True
             self.expression(node.obj, names)
             node.name = _mangled(names.class_name, node.name)
         elif kind is _Call:
+            self.has_dispatch = True
             self.expression(node.func, names)
             self.arguments(node, node.args, names)
         elif kind is _BinOp or kind is _Compare:
@@ -1898,6 +1912,10 @@ def _super(*args):
     raise NotImplementedError("super() in evaluated source is not supported yet")
 
 
+def _compile(*args, **kwargs):
+    return run_compile(args, kwargs)
+
+
 def _eval(*args, **kwargs):
     return run_eval(args, kwargs)
 
@@ -1929,7 +1947,7 @@ _BUILTINS = {
     "NotImplemented": NotImplemented,
     "abs": abs, "all": all, "any": any, "ascii": ascii, "bin": bin, "bool": bool,
     "bytearray": bytearray, "bytes": bytes, "callable": callable, "chr": chr,
-    "classmethod": classmethod, "complex": complex, "delattr": delattr,
+    "classmethod": classmethod, "compile": _compile, "complex": complex, "delattr": delattr,
     "dict": dict, "dir": _dir, "divmod": divmod, "enumerate": enumerate,
     "eval": _eval, "exec": _exec, "filter": filter, "float": float,
     "format": format, "frozenset": frozenset, "getattr": getattr,
@@ -2054,6 +2072,78 @@ def compile_string(source, filename, start):
     return _Code(block, expression, filename, "<module>", "<module>", 1)
 
 
+_COMPILE_PARAMETERS = (
+    "source", "filename", "mode", "flags", "dont_inherit", "optimize", "module", "_feature_version",
+)
+
+
+def _compile_int(value):
+    value = operator.index(value)
+    if value < -2147483648 or value > 2147483647:
+        raise OverflowError("Python int too large to convert to C int")
+    return value
+
+
+def run_compile(args, kwargs):
+    """Bind CPython's compile arguments before parsing reusable source."""
+    count = len(args)
+    total = count + len(kwargs)
+    if total > 8:
+        raise TypeError("compile() takes at most 8 arguments (" + str(total) + " given)")
+    if count > 6:
+        raise TypeError("compile() takes at most 6 positional arguments (" + str(count) + " given)")
+    values = [None, None, None, 0, False, -1, None, -1]
+    for index in range(count):
+        values[index] = args[index]
+    for index in range(count, 3):
+        name = _COMPILE_PARAMETERS[index]
+        if name not in kwargs:
+            raise TypeError("compile() missing required argument '" + name
+                            + "' (pos " + str(index + 1) + ")")
+    for name in kwargs:
+        if name not in _COMPILE_PARAMETERS:
+            raise TypeError("compile() got an unexpected keyword argument '" + name + "'")
+        position = _COMPILE_PARAMETERS.index(name)
+        if position < count:
+            raise TypeError("argument for compile() given by name ('" + name
+                            + "') and position (" + str(position + 1) + ")")
+        values[position] = kwargs[name]
+    filename = os.fsdecode(values[1])
+    if "\0" in filename:
+        raise ValueError("embedded null character")
+    mode = values[2]
+    if not isinstance(mode, str):
+        raise TypeError("compile() argument 'mode' must be str, not "
+                        + ("None" if mode is None else _type_name(mode)))
+    if "\0" in mode:
+        raise ValueError("embedded null character")
+    flags = _compile_int(values[3])
+    # The truth conversion can itself call user code or raise.
+    bool(values[4])
+    optimize = _compile_int(values[5])
+    module = values[6]
+    if module is not None and not isinstance(module, str):
+        raise TypeError("compile() argument 'module' must be str or None, not " + _type_name(module))
+    _compile_int(values[7])
+    # CPython 3.15's compiler, future and obsolete flag bits. Distinguish
+    # invalid input from valid options the owned parser cannot implement.
+    if flags & ~0x1fef610:
+        raise ValueError("compile(): unrecognised flags")
+    if optimize < -1 or optimize > 2:
+        raise ValueError("compile(): invalid optimize value")
+    if mode == "func_type":
+        if not (flags & 0x400):
+            raise ValueError("compile() mode 'func_type' requires flag PyCF_ONLY_AST")
+        raise NotImplementedError("compile() does not produce AST objects yet")
+    if mode not in ("exec", "eval", "single"):
+        raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
+    if mode == "single":
+        raise NotImplementedError("compile() does not support interactive input yet")
+    if flags or optimize > 0 or module is not None:
+        raise NotImplementedError("compile() does not support flags, optimization or module names yet")
+    return compile_string(values[0], filename, 258 if mode == "eval" else 257)
+
+
 def getframe(depth=0, /):
     """The callable exposed through the sys module to C extensions."""
     return sys._getframe(max(0, operator.index(depth)) + 1)
@@ -2095,12 +2185,22 @@ def eval_code(code, global_names, local_names):
 
 
 def _evaluate(source, global_names, local_names):
-    if "__builtins__" not in global_names:
+    if global_names is not None and "__builtins__" not in global_names:
         global_names["__builtins__"] = _BUILTINS
     if type(source) is _Code:
+        if global_names is None:
+            _needs_globals("eval")
         return eval_code(source, global_names, local_names)
     text = _source_text(source, "eval").lstrip(" \t")
     tree, analysis, names = _compile_block(text, _FILENAME, True)
+    # A first-class eval may cross a call site that has no frame snapshot.
+    # Use the full analysis before executing even the first operand. A
+    # binding can write back, another block can capture the namespace, and
+    # a descriptor or call can dispatch to code that observes its caller.
+    # Leave absent namespaces absent. Never substitute an empty dictionary.
+    if global_names is None and (names.used or names.bound or analysis.blocks
+                                 or analysis.has_dispatch):
+        _needs_globals("eval")
     scope = _ModuleScope(names, global_names, local_names)
     return _Interpreter(analysis, tree).value(tree, scope)
 
@@ -2138,20 +2238,25 @@ def _declared_encoding(source):
     return None
 
 
-def run_source_file(source, filename, namespace):
-    """Run the bytes of a module's source file in the module's namespace."""
+def _decode_source(source):
+    """Apply the same encoding rules to byte strings and files."""
+    bom = source.startswith(b"\xef\xbb\xbf")
+    if bom:
+        source = source[3:]
     encoding = _declared_encoding(source)
-    if source.startswith(b"\xef\xbb\xbf"):
-        if encoding is not None and encoding.lower().replace("_", "-") not in ("utf-8", "utf8"):
-            raise SyntaxError("encoding problem: " + encoding + " with BOM")
-        encoding = "utf-8-sig"
+    if bom and encoding is not None and encoding.lower().replace("_", "-") not in ("utf-8", "utf8"):
+        raise SyntaxError("encoding problem: " + encoding + " with BOM")
     try:
-        text = source.decode(encoding or "utf-8")
+        return source.decode(encoding or "utf-8")
     except LookupError:
         raise SyntaxError("unknown encoding: " + encoding) from None
     except UnicodeDecodeError as error:
         raise SyntaxError("(unicode error) " + str(error)) from None
-    _execute(text, namespace, namespace, filename)
+
+
+def run_source_file(source, filename, namespace):
+    """Run the bytes of a module's source file in the module's namespace."""
+    _execute(_decode_source(source), namespace, namespace, filename)
 
 
 def _bound_arguments(name, args, kwargs, keywords):
@@ -2195,9 +2300,7 @@ def run_eval(args, kwargs):
         "eval", args, kwargs, ("globals", "locals"))
     if local_names is not None and not _is_mapping(local_names):
         raise TypeError("locals must be a mapping")
-    if global_names is None:
-        _needs_globals("eval")
-    if not isinstance(global_names, dict):
+    if global_names is not None and not isinstance(global_names, dict):
         raise TypeError("globals must be a dict or a frozendict")
     if local_names is None:
         local_names = global_names

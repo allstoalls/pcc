@@ -38,6 +38,84 @@ def _load_interpreter():
 _INTERPRETER = _load_interpreter()
 
 
+@pytest.mark.parametrize(("args", "kwargs"), [
+    ((), {}), (("x",), {}), (("x", "f"), {}),
+    (("pass", "f", "exec"), {"source": "pass"}),
+    (("pass", "f", "exec"), {"bad": True}),
+    (("pass", "f", "exec", 0, 1, 0, None), {}),
+    (("pass", "f", "exec", 0, 1, 0, None, None, None), {}),
+    ((1, "f", "exec"), {}), (("a", 1, "exec"), {}),
+    (("a", "f", 1), {}), (("a", "f", None), {}),
+    (("a", "f", "bad"), {}), (("a", "f", "func_type"), {}),
+    (("a", "f", "eval", 1), {}), (("a", "f", "eval", -1), {}),
+    (("a", "f", "eval"), {"module": 1}),
+    (("a", "f", "eval"), {"optimize": 3}),
+    (("a", "f", "eval"), {"_feature_version": None}),
+    (("a", "f", "eval"), {"flags": 1 << 43}),
+    (("a\0", "f", "eval"), {}), (("a", "f\0", "eval"), {}),
+    (("a", "f", "eval\0"), {}),
+    (("x, b += 3", "bad.py", "exec"), {}),
+    (("[a] += 1", "bad.py", "exec"), {}),
+    (("func() += 1", "bad.py", "exec"), {}),
+    (("None += 2", "bad.py", "exec"), {}),
+])
+def test_compile_argument_and_syntax_errors_match_cpython(args, kwargs):
+    with pytest.raises(Exception) as reference:
+        compile(*args, **kwargs)
+    with pytest.raises(type(reference.value)) as actual:
+        _INTERPRETER.run_compile(args, kwargs)
+    assert str(actual.value) == str(reference.value)
+    if isinstance(reference.value, SyntaxError):
+        assert actual.value.filename == reference.value.filename
+        assert actual.value.lineno == reference.value.lineno
+
+
+@pytest.mark.parametrize("source", [
+    "x + 'hé'", b"# coding: latin1\nx + 'h\xe9'", b"\xef\xbb\xbfx + 'h\xc3\xa9'",
+    bytearray("x + 'hé'", "utf8"), memoryview("x + 'hé'".encode()),
+])
+def test_compile_source_uses_fresh_namespaces_and_file_encoding(source):
+    api = _INTERPRETER
+    args = dict(source=source, filename=Path("here.py"), mode="eval", dont_inherit=True)
+    code = api.run_compile((), args)
+    expected = compile(**args)
+    assert code.co_filename == expected.co_filename
+    for prefix in ("1", "2"):
+        assert api.run_eval((code, {"x": prefix}), {}) == eval(expected, {"x": prefix})
+    assert api.run_eval(("eval(compile('x + 1', 'f', 'eval'))", {"x": 5}), {}) == 6
+
+
+@pytest.mark.parametrize("args", [
+    ("1", "f", "single"), ("1", "f", "eval", 0x400), ("1", "f", "exec", 0, 0, 1),
+])
+def test_unimplemented_compile_modes_are_explicit(args):
+    with pytest.raises(NotImplementedError):
+        _INTERPRETER.run_compile(args, {})
+
+
+@pytest.mark.parametrize("text", [
+    "1 + 5 * 4", "not False", "(None, True, 1j + 3)", "{'x': [3, 4]}['x'][1]",
+    "+b'abc'", "-'abc'", "~2j", "~2.5", "1 // 0", "1 +", b"0xff << 2",
+])
+def test_indirect_eval_without_namespace_matches_closed_expression(text):
+    def observe(call):
+        try:
+            return "value", call(text)
+        except Exception as exc:
+            return "error", type(exc)
+
+    assert observe(_INTERPRETER._eval) == observe(eval)
+
+
+@pytest.mark.parametrize("text", [
+    "0 and missing", "globals()", "(lambda: 12)", "(answer := 42)",
+    "[x for x in ()]", "(1).real", "1 // 0 + callback()",
+])
+def test_indirect_eval_does_not_make_up_a_missing_frame(text):
+    with pytest.raises(NotImplementedError, match="globals dictionary"):
+        _INTERPRETER._eval(text)
+
+
 def test_compiled_code_keeps_analysis_but_uses_fresh_namespaces(monkeypatch):
     api = _INTERPRETER
     expr = api.compile_string("x + len(names)", "test_expr.py", 258)
@@ -89,6 +167,7 @@ def test_compile_diagnostic_keeps_source_filename(source, start):
     with pytest.raises(SyntaxError) as other:
         _INTERPRETER._evaluate("1 +", {}, {})
     assert other.value.filename == "<string>"
+
 
 # pcc's parser rejects these sources too, with a less specific message or at
 # another line than CPython's.

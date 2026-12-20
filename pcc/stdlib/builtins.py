@@ -9,7 +9,7 @@ globals().update({
     "False": False, "True": True, "None": None, "NotImplemented": NotImplemented,
     "abs": abs, "all": all, "any": any, "ascii": ascii, "bin": bin,
     "bool": bool, "bytearray": bytearray, "bytes": bytes, "callable": callable,
-    "chr": chr, "classmethod": classmethod, "complex": complex,
+    "chr": chr, "classmethod": classmethod, "compile": compile, "complex": complex,
     "delattr": delattr, "dict": dict, "divmod": divmod, "enumerate": enumerate,
     "eval": eval, "exec": exec, "filter": filter, "float": float,
     "format": format, "frozenset": frozenset, "getattr": getattr,
