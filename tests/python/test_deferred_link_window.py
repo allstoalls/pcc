@@ -116,6 +116,9 @@ def test_pressure_blocks_admission_but_never_deadlocks(
 
 def test_pressure_ladder_suspends_then_resumes(tmp_path: Path, monkeypatch):
     tool = _load_tool()
+    # Exercise the default scheduler window regardless of the test runner's
+    # external RSS guard. The workers are sleeping shell scripts.
+    monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
     worker = _fake_worker(tmp_path, sleep_s=0.4)
     manifests = _manifests(tmp_path, [f"m{i}" for i in range(3)])
     calls = {"n": 0}
@@ -139,6 +142,7 @@ def test_pressure_ladder_suspends_then_resumes(tmp_path: Path, monkeypatch):
     # Three fresh 1 GiB floors fit the 7 GiB ceiling, so all three are
     # running when the burst arrives; the ladder must stop every runnable
     # worker but the oldest in that same poll, not one per poll.
+    assert stats["soft_ceiling_bytes"] == 7 << 30
     assert stats["suspensions"] == 2
     assert stats["resumes"] >= 1
 
@@ -259,18 +263,9 @@ def test_worker_floor_tracks_ast_size_and_caps():
     assert 2 * tool._worker_floor_bytes(4_400_000) <= 7 * gib
 
 
-# PCC_GC_BACKEND is no longer read (item 2 (d), one collector): a stale
-# value, or none, leaves the one collector's floor.
-@pytest.mark.parametrize("stale_env", [None, "0", "3"])
-def test_indexed_emit_floor_uses_exact_sidecar_bytes_and_covers_measured_peaks(
-    tmp_path: Path, monkeypatch, stale_env,
-):
+def test_indexed_emit_floor_uses_exact_sidecar_bytes_and_covers_measured_peaks(tmp_path: Path):
     from pcc.frontends.python.deferred_frontend_schedule import indexed_pco_floor_bytes
 
-    if stale_env is None:
-        monkeypatch.delenv("PCC_GC_BACKEND", raising=False)
-    else:
-        monkeypatch.setenv("PCC_GC_BACKEND", stale_env)
     tool = _load_tool()
     samples = (
         ("tiny", 17_038, False, 28_327_936),
@@ -297,7 +292,7 @@ def test_indexed_emit_floor_uses_exact_sidecar_bytes_and_covers_measured_peaks(
             # The PCO peaks here were the envelope of collectors 1-4, which
             # are gone. The one collector's PCO floor is checked against its
             # own 392-worker corpus in test_deferred_frontend_schedule.py.
-            assert floor == indexed_pco_floor_bytes(size, 0)
+            assert floor == indexed_pco_floor_bytes(size)
 
 
 def test_indexed_frontend_floor_covers_the_complete_v48_boundary_samples():

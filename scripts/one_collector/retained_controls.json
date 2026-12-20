@@ -1,12 +1,4 @@
 {
-  "tests/python/test_deferred_frontend_schedule.py::test_closure_floor_applies_to_gc0_only": {
-    "fingerprint": "49c231691e1e0a0d03ce6cd1e774e67a57f3f882eb9bdc08eecef1a97ba0298f",
-    "reason": "Exercises legacy numeric reservation formula of explicit persisted scheduler input, as still implemented by indexed_frontend_floor_bytes; does not select a runtime."
-  },
-  "tests/python/test_deferred_frontend_schedule.py::test_other_collectors_keep_the_legacy_frontend_reservation": {
-    "fingerprint": "3821278fca7e225f7ac3afb6f39e50e3e027c91271032687ef4b4fbdea0be6f6",
-    "reason": "Exercises legacy numeric reservation formula of explicit persisted scheduler input, as still implemented by indexed_frontend_floor_bytes; does not select a runtime."
-  },
   "tests/python/test_freestanding_module.py::test_freestanding_readonly_gc_registry_is_a_static_pcc1_import": {
     "fingerprint": "6201b0aa697f10cd9910d5484cae6700083559d0cd645022155b2fe2a798e1b9",
     "reason": "Negative ABI import: explicitly rejected unverified externally declared metric or deleted read-only getter."
