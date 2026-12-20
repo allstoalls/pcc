@@ -391,6 +391,12 @@ file.
 
 ### Class members and declarations used by C-style headers
 
+For arm64 macOS, the owned C++ preprocessor searches a
+[target-specific directory](../pcc/frontends/cpp/include-darwin/TargetConditionals.h)
+for CPU, OS and runtime macros. The [platform tests](../tests/cpp/test_cpp_target_conditionals.py)
+compare the supported definitions against the installed SDK and check
+that `__has_include` respects the selected target and `-nostdinc`.
+
 Explicit conversion functions to arithmetic types work when defined in the
 class, as do comparison operators. An explicit `operator bool` participates
 in conditions, built-in logical operators and direct initialization of
