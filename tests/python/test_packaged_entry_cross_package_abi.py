@@ -74,6 +74,86 @@ def test_explicit_package_closure_retains_package_initializer_children(tmp_path,
     assert len(sources) == len(modules)
 
 
+def _deferred_sibling(tmp_path, statement):
+    suite = tmp_path / "suite"
+    package = suite / "drivers"
+    package.mkdir(parents=True)
+    (suite / "__init__.py").write_text("")
+    (package / "__init__.py").write_text(
+        "def optional():\n"
+        "    from suite.drivers.other import unavailable\n"
+    )
+    (suite / "optional.py").write_text("raise AssertionError('unrequested')\n")
+    (package / "phantom.py").write_text("raise AssertionError('literal')\n")
+    (package / "other.py").write_text("raise AssertionError('unrequested')\n")
+    (package / "reader.py").write_text(
+        'print("loaded")\n'
+        'def value():\n'
+        '    return 42\n'
+    )
+    driver = package / "driver.py"
+    call = "read()" if "import value" in statement else "read.value()"
+    driver.write_text(
+        "class Driver:\n"
+        "    def run(self):\n"
+        "        " + statement + "\n"
+        "        return " + call + "\n"
+        "    def optional(self):\n"
+        "        from suite.optional import unavailable\n"
+        "        return 'from suite.drivers.phantom import missing'\n"
+    )
+    entry = tmp_path / "entry.py"
+    entry.write_text(
+        'from suite.drivers.driver import Driver\n'
+        'print("ready")\n'
+        'print(Driver().run(), Driver().run())\n'
+    )
+    return [str(driver), str(entry)], ["suite.drivers.driver", "entry"]
+
+
+@pytest.mark.parametrize("statement", [
+    "from suite.drivers.reader import value as read",
+    "from suite.drivers import reader as read",
+    "import suite.drivers.reader as read",
+])
+def test_multi_source_retains_deferred_siblings_only(tmp_path, monkeypatch, statement):
+    sources, names = _deferred_sibling(tmp_path, statement)
+    site = tmp_path / "site"
+    shadow = site / "suite" / "drivers"
+    shadow.mkdir(parents=True)
+    (shadow / "reader.py").write_text("raise AssertionError('shadowed')\n")
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+    paths, modules = _collect_multi_source_relative_closure(sources, names)
+    assert len(paths) == len(modules) == len(set(modules))
+    assert set(modules) == {*names, "suite", "suite.drivers", "suite.drivers.reader"}
+    assert paths[modules.index("suite.drivers.reader")] == str(tmp_path / "suite/drivers/reader.py")
+
+
+def test_supplied_sibling_still_needs_its_regular_parent_packages(tmp_path):
+    sources, names = _deferred_sibling(tmp_path, "from suite.drivers.reader import value as read")
+    reader = tmp_path / "suite/drivers/reader.py"
+    paths, modules = _collect_multi_source_relative_closure(
+        [sources[0], str(reader)], [names[0], "suite.drivers.reader"],
+    )
+    assert len(paths) == len(modules) == 4
+    assert set(modules) == {"suite", "suite.drivers", names[0], "suite.drivers.reader"}
+
+
+def test_multi_source_initializes_a_deferred_sibling_at_the_import(tmp_path, pcc_runtime_archive):
+    import sys
+    from pcc.frontends.python.pipeline import compile_python_multi
+
+    sources, names = _deferred_sibling(tmp_path, "from suite.drivers.reader import value as read")
+    reference = subprocess.run([sys.executable, sources[1]], capture_output=True, timeout=15)
+    assert (reference.returncode, reference.stdout, reference.stderr) == (0, b"ready\nloaded\n42 42\n", b"")
+    output = tmp_path / "sibling"
+    compile_python_multi(sources, str(output), entry_module="entry", module_names=names,
+                         backend="self", runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(output)], env=dict(os.environ, PATH="/nonexistent"),
+                            capture_output=True, timeout=15)
+    assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, b"")
+
+
 def test_packaged_entry_abi_provider_executes_all_collectors(
     tmp_path, monkeypatch, pcc_runtime_archive,
 ):

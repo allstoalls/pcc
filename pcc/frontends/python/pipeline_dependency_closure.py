@@ -240,6 +240,7 @@ def _top_level_import_targets(
     script_dir: Optional[str] = None,
     importer_src: Optional[str] = None,
     include_declared: bool = False,
+    sibling_package: str = "",
 ) -> list[tuple[str, str]]:
     source = _without_attribute_and_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)
@@ -339,6 +340,23 @@ def _top_level_import_targets(
         for imported_name in imported_names:
             if imported_name and imported_name != "*":
                 add_candidate(module_spec + "." + imported_name)
+    # An absolute reference to a direct sibling needs the same source as
+    # its relative spelling, even in a method body. Only admit immediate
+    # children here. Imported packages outside the current package and
+    # optional subtrees retain their module-scope admission rules. The
+    # runtime import still controls the first execution of the module.
+    if top_level_only and sibling_package and sibling_package in masked_source:
+        prefix = sibling_package + "."
+        for name in _iter_source_import_specs(masked_source, top_level_only=False):
+            if name.startswith(prefix) and "." not in name[len(prefix):]:
+                add_candidate(name)
+        for name, items in _iter_source_import_from_specs(masked_source, top_level_only=False):
+            if name == sibling_package:
+                for item in items:
+                    if item and item != "*" and "." not in item:
+                        add_candidate(prefix + item)
+            elif name.startswith(prefix) and "." not in name[len(prefix):]:
+                add_candidate(name)
     if include_declared:
         # Templates and other non-Python resources can hold imports that
         # have no literal in the entry's AST. Resolve requested source names
@@ -662,8 +680,10 @@ def _collect_multi_source_relative_closure(
     bootstrap compiler closure, including top-level package initializers.
     Module-scope absolute imports follow ordinary local/project/package-site
     resolution, including other packages that provide native ABI exports.
-    Absolute imports inside dependency functions stay lazy. Ambient stdlib and
-    third-party lookup remains the separate provider-admission path.
+    Explicit modules also retain function-local references to their direct
+    siblings. Discovered dependency modules retain their original lazy
+    absolute-import boundary. Ambient stdlib and third-party lookup remains
+    the separate provider-admission path.
 
     When ``recursive_stdlib=True`` (Issue 11.B.1), also pulls in any
     pure-Python stdlib module that's transitively imported by the seed
@@ -706,6 +726,11 @@ def _collect_multi_source_relative_closure(
             consumed_unsafe_imports=consumed_unsafe_imports,
             script_dir=script_dir,
             importer_src=src_path,
+            sibling_package=(
+                _join_dotted_parts(_package_parts_for_module(src_path, mod_name))
+                if queue_i <= len(src_paths) and "." in mod_name and not consumed_unsafe_imports
+                else ""
+            ),
         )
         targets.extend(
             _package_import_targets(
