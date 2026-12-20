@@ -3658,85 +3658,64 @@ class ClassLowering:
     ) -> FuncDef:
         span = cd.span
         bool_ty = BoolType(name="bool")
-        if field_names:
-            lhs = self._dataclass_field_tuple(span, "self", field_names)
-            rhs = self._dataclass_field_tuple(span, "other", field_names)
-            result: Expr = Compare(
-                span=span,
-                ty=bool_ty,
-                op=op,
-                lhs=lhs,
-                rhs=rhs,
-            )
-        else:
-            result = BoolLit(span=span, ty=bool_ty, value=(op in ("==", "<=", ">=")))
-        body = (Return(span=span, value=result),)
+        dynamic = DynType(name="dyn")
+        self_name = Name(span=span, ty=dynamic, ident="self")
+        other_name = Name(span=span, ty=dynamic, ident="other")
+        # Follow Lib/dataclasses.py. A class mismatch must permit the
+        # reflected comparison, including for classes with no fields.
+        same_class = Compare(
+            span=span, ty=bool_ty, op="is",
+            lhs=self._dataclass_other_attr(span, "__class__"),
+            rhs=self._dataclass_self_attr(span, "__class__"),
+        )
+        prefix = ()
         if method_name == "__eq__":
-            # CPython's generated dataclass equality first requires the same
-            # concrete class.  Without this guard, enabling runtime instance
-            # equality made unrelated compiler AST dataclasses call the left
-            # synthetic method and immediately read ``other.<field>`` (for
-            # example ``other.obj``), producing the systemic stage-2
-            # ``AttributeError: obj`` lift failure.
-            type_func = Name(
-                span=span,
-                ty=DynType(name="dyn"),
-                ident="type",
-            )
-            same_class = Compare(
-                span=span,
-                ty=bool_ty,
-                op="is",
-                lhs=Call(
-                    span=span,
-                    ty=DynType(name="dyn"),
-                    func=type_func,
-                    args=(
-                        Name(
-                            span=span,
-                            ty=DynType(name="dyn"),
-                            ident="self",
-                        ),
-                    ),
-                    kwargs=(),
-                    builtin_callee=True,
-                ),
-                rhs=Call(
-                    span=span,
-                    ty=DynType(name="dyn"),
-                    func=type_func,
-                    args=(
-                        Name(
-                            span=span,
-                            ty=DynType(name="dyn"),
-                            ident="other",
-                        ),
-                    ),
-                    kwargs=(),
-                    builtin_callee=True,
-                ),
-            )
-            body = (
+            prefix = (
                 If(
                     span=span,
-                    cond=same_class,
-                    body=(Return(span=span, value=result),),
-                    else_body=(
-                        Return(
-                            span=span,
-                            value=BoolLit(span=span, ty=bool_ty, value=False),
-                        ),
-                    ),
+                    cond=Compare(span=span, ty=bool_ty, op="is", lhs=self_name, rhs=other_name),
+                    body=(Return(span=span, value=BoolLit(span=span, ty=bool_ty, value=True)),),
+                    else_body=(),
                 ),
             )
+            # a == b and c == d must not look up c or d on a false
+            # result. Preserve that result object and truth-test it once.
+            # A tuple would also skip __eq__ on identical field objects.
+            result: Expr = BoolLit(span=span, ty=bool_ty, value=True)
+            for index in range(len(field_names) - 1, -1, -1):
+                field_name = field_names[index]
+                term = Compare(
+                    span=span, ty=dynamic, op="==",
+                    lhs=self._dataclass_self_attr(span, field_name),
+                    rhs=self._dataclass_other_attr(span, field_name),
+                )
+                if index == len(field_names) - 1:
+                    result = term
+                else:
+                    result = BoolExpr(span=span, ty=dynamic, op="and", left=term, right=result)
+        else:
+            result = Compare(
+                span=span, ty=dynamic, op=op,
+                lhs=self._dataclass_field_tuple(span, "self", field_names),
+                rhs=self._dataclass_field_tuple(span, "other", field_names),
+            )
+        body = prefix + (
+            If(
+                span=span, cond=same_class,
+                body=(Return(span=span, value=result),),
+                else_body=(
+                    Return(span=span, value=Name(span=span, ty=dynamic, ident="NotImplemented")),
+                ),
+            ),
+        )
         return FuncDef(
             span=span,
             name=method_name,
             args=(
                 Arg("self", None, None, "pos", False),
-                Arg("other", DynType(name="dyn"), None, "pos", False),
+                Arg("other", dynamic, None, "pos", False),
             ),
-            return_ty=bool_ty,
+            return_ty=dynamic,
             body=body,
             decorators=(),
             is_method=True,
