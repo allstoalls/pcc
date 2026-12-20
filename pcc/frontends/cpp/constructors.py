@@ -379,14 +379,14 @@ def lower_base_initializer(parser, definition, this, initializer, *, constructio
                              object_type=base, access_object=definition.dtype)]
 
 
-def _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body):
+def _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body, initializers):
     """[dcl.constexpr], [class.base.init] for integral member construction.
 
     Check the bound initializers, including defaults, after class completion.
     Every member gets a literal or a by-value parameter. All-zero arguments
     therefore witness a valid constant initialization. Nonconstant callers
-    still invoke the ordinary C1 body. This does not evaluate class objects
-    for a required constant expression.
+    still invoke the ordinary C1 body. Keep the bound parameter positions
+    and constant facts separately for required static initialization.
     """
     message = "constexpr constructor requires complete integral initialization and an empty body"
     if (getattr(definition, "base", None) is not None or definition.polymorphic
@@ -405,6 +405,22 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
         if isinstance(value, c_ast.ID) and value.name in parameters:
             continue
         raise CppDiagnostic("cpp.unsupported.classes", message, store.coord)
+    from pcc.frontends.cpp.constants import converted_fact, known
+    positions = {param.name: i for i, param in enumerate(declaration.type.args.params[1:])}
+    bindings = []
+    for member in definition.members:
+        index = None
+        if member not in initializers:
+            fact = getattr(member, "default_initializer_fact", None)
+        elif initializers[member] is None:
+            fact = known(unqualified(member.dtype), 0, member.coord)
+        else:
+            expression = initializers[member]
+            if isinstance(expression.node, c_ast.ID):
+                index = positions.get(expression.node.name)
+            fact = converted_fact(parser._constant_fact(expression), member.dtype, parser.types, member.coord)
+        bindings.append((index, fact))
+    symbol.constexpr_member_initializers = tuple(bindings)
 
 
 def bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, coord):
@@ -426,7 +442,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
                                           construction_calls=construction_calls)
         body = parser._block(new_scope=False)
         if symbol.constexpr:
-            _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body)
+            _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body, initializers)
         body.block_items = stores + body.block_items
     finally:
         parser.scope = parent

@@ -506,6 +506,9 @@ class Scope:
                     raise CppDiagnostic("cpp.unsupported.tag-hiding",
                                         "object/tag dual name lookup is not implemented", symbol.coord)
                 raise CppDiagnostic("cpp.redeclaration", "object name conflicts with a declaration", symbol.coord)
+            if getattr(previous, "thread_local", False) != getattr(symbol, "thread_local", False):
+                raise CppDiagnostic("cpp.invalid-storage-specifier",
+                                    "object declarations must agree on thread_local", symbol.coord)
             # A later declaration may complete this object's outer bound.
             # Keep the incomplete type itself intact for aliases and other
             # objects. Different element types or known bounds still conflict.

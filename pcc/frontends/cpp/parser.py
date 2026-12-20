@@ -364,6 +364,11 @@ class CppParser:
             elif value == "static_assert":
                 from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
                 parse_static_assert(self)
+            elif (value in ("constinit", "thread_local")
+                  and self.cursor.tokens[self.cursor.position + 1].value ==
+                  ("thread_local" if value == "constinit" else "constinit")):
+                from pcc.frontends.cpp.objects import parse_constinit_thread_local
+                declarations.append(parse_constinit_thread_local(self))
             elif value in ("using", "typedef"):
                 self._alias(declarations)
             elif value == "template" and explicit_instantiation_ahead(self):
@@ -3518,9 +3523,12 @@ class CppParser:
                               discarded_known=class_glvalue,
                               discarded_node=expression.node if class_glvalue else None,
                               discarded_fact=self._constant_fact(expression) if class_glvalue else None,
-                              constant_fact=glvalue_fact(dtype, self.types, coord) if operator == "*" else None,
+                              constant_fact=(glvalue_fact(dtype, self.types, coord) if operator == "*"
+                                             else not_constant(dtype, "address depends on the current thread", coord)
+                                             if getattr(expression.symbol, "thread_local", False) else None),
                               static_address=(expression.static_address if operator == "&" and function_type(
                                                   expression.dtype) else expression.symbol if operator == "&"
+                                              and not getattr(expression.symbol, "thread_local", False)
                                               and (getattr(expression.symbol, "namespace_object", False)
                                                    or getattr(expression.symbol, "static_data_member", False))
                                               else None))

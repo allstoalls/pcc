@@ -9,8 +9,9 @@ scalars, or an array of either, takes explicit braces, which can complete its
 bound. dynamic_initialization.py owns a value that is proven not to be constant.
 Pure C++-linkage extern declarations of complete ordinary classes and external
 array declarations without initializers create no storage.
-Other class objects and lifetimes, inline/TLS, block extern/static and
-dependent object declarations stay explicit gaps.
+Internal constinit thread_local definitions use a constant template
+with no dynamic initialization or thread-exit cleanup. Other TLS, inline
+objects, block extern/static and dependent declarations stay explicit gaps.
 
 Rules: N4659 [basic.def], [basic.link], [basic.start.static], [dcl.init].
 ABI: https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling
@@ -257,6 +258,92 @@ def check_static_record(dtype, coord):
     if not trivial_special_members(dtype):
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                             "a static class object requires a class with trivial special members", coord)
+
+
+def _constant_class_initializer(parser, owner, coord):
+    """C++17 same-type prvalue initialization, with no temporary or copy."""
+    from pcc.frontends.cpp.constructors import parse_constructor_argument
+    from pcc.frontends.cpp.default_arguments import expand
+    from pcc.frontends.cpp.default_constructors import require_usable
+    from pcc.frontends.cpp.sema import resolve_overload
+
+    parser._expect("=")
+    constructed = parser._type(check_lowering=False)
+    if unqualified(constructed) is not owner:
+        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                            "constant construction requires a same-type initializer", coord)
+    parser._expect("(")
+    args = []
+    if parser._peek().value != ")":
+        while True:
+            args.append(parse_constructor_argument(parser))
+            if not parser._accept(","):
+                break
+    parser._expect(")")
+    definition = owner.definition
+    selected = resolve_overload(definition.constructors, [arg.dtype for arg in args],
+                                parser.types, coord, [arg.null_pointer for arg in args],
+                                [arg.lvalue or arg.assignment_result for arg in args])
+    parser.scope.check_member_access(selected, coord)
+    require_usable(selected, coord, object_type=owner)
+    bindings = getattr(selected, "constexpr_member_initializers", None)
+    if (not selected.constexpr or bindings is None or len(bindings) != len(definition.members)
+            or definition.destructor is not None):
+        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                            "constant construction needs a proven constructor and trivial destruction", coord)
+    args = expand(parser, selected, args, coord)
+    # Every argument is evaluated, including ones unused by any member.
+    arguments = [static_value(parser, arg, target, coord)[1]
+                 for arg, target in zip(args, selected.parameters)]
+    values = []
+    for member, (index, fact) in zip(definition.members, bindings):
+        if index is not None:
+            fact = converted_fact(arguments[index], member.dtype, parser.types, member.coord)
+        if fact is None or fact.status != KNOWN:
+            raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
+                                "member value is not a target constant", member.coord)
+        values.append(parser._enum_constant_expression(member.dtype, fact.value, coord).node)
+    return c_ast.InitList(values, coord)
+
+
+def parse_constinit_thread_local(parser):
+    """[dcl.constinit] and [basic.stc.thread] for internal namespace definitions.
+
+    Other TUs may require an ABI-specific initialization wrapper for a TLS
+    name. Only admit internal definitions with constant data and no exit
+    action, and keep thread duration distinct from ordinary static storage.
+    """
+    first = parser.cursor.take()
+    parser._expect("thread_local" if first.value == "constinit" else "constinit")
+    if not parser.scope.internal_linkage or parser.language_linkage == "C":
+        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                            "constinit thread_local requires an internal namespace", first.coord)
+    dtype = parser._type(check_lowering=False)
+    name, dtype = parser._declarator(dtype)
+    coord = name.coord
+    if is_class_type(dtype):
+        require_complete(dtype, coord)
+    elif not parser.types.integral(dtype):
+        raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
+                            "thread storage needs an integral or constant class initializer", coord)
+    symbol = Symbol(name.value, "value", coord, dtype=dtype)
+    symbol.thread_local = True
+    symbol.requested_language_linkage = parser.language_linkage
+    parser.scope.declare_namespace_object(symbol, True)
+    declaration = parser._decl(symbol.c_name, dtype, coord)
+    symbol.object_declaration = declaration
+    parser.namespace_objects.append(symbol)
+    if parser._peek().value != "=":
+        raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
+                            "constinit thread_local requires an explicit initializer", coord)
+    if is_class_type(dtype):
+        declaration.init = _constant_class_initializer(parser, unqualified(dtype), coord)
+    else:
+        declaration.init, _ = static_initializer(parser, dtype, coord)
+    parser._expect(";")
+    declaration.storage = ["static", "thread_local"]
+    symbol.initialization_complete = True
+    return declaration
 
 
 def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, constexpr=False):

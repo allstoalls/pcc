@@ -306,7 +306,8 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | Construction | Status | Boundary |
 | --- | --- | --- |
 | In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
-| Required constant evaluation of constructed class objects | explicitly_unimplemented | Class objects cannot yet supply a constant initializer. Other constructor bodies, separate `constexpr` declarations and conversion functions remain diagnosed under `cpp.unsupported.classes`. |
+| Internal `constinit thread_local` objects | supported | An integral initializer or same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
+| General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies, separate `constexpr` declarations and conversion functions remain diagnosed under `cpp.unsupported.classes`. |
 
 For [class.bit], named `bool` fields of literal width one are supported in
 non-union classes. They share unsigned byte storage, starting with the low
@@ -319,6 +320,23 @@ Other widths and types, compound updates, glvalue selection by address
 and temporary materialization for a const reference remain
 `explicitly_unimplemented`. The first three use `cpp.unsupported.classes`
 and the last uses `cpp.unsupported.reference-temporaries`.
+
+The [thread storage tests](../tests/cpp/test_cpp_constinit_thread_local.py)
+use C++20 [dcl.constinit] as the reference for this extension. Both orders
+of the two leading specifiers work in an unnamed namespace. The initializer
+binds the selected constructor by overload and uses its parameter positions
+and default member values in declaration order. A thread-local address is
+never a static address constant. External TLS, thread-exit actions and
+unproved class initializers remain `explicitly_unimplemented` under
+`cpp.unsupported.static-class-lifetime` or
+`cpp.unsupported.static-initialization-analysis`.
+
+The [gradient mode program](../tests/cpp/fixtures/pytorch_grad_mode.cpp)
+links with PyTorch's original `c10/core/AutogradState.cpp` and
+`c10/core/GradMode.cpp`. It checks the six initial flags, nested guard
+cleanup and whole-object replacement. On Darwin it also creates four
+pthreads and checks that each has a separate state. The expected process
+status is 42. This probe covers only the state and guards.
 
 ### Pointers to functions
 

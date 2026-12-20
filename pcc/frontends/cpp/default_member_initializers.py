@@ -72,6 +72,10 @@ def bind(parser, definition):
                 unsupported(parser._peek().coord)
             parser._require_value(expression)
             member.default_initializer_node = parser._convert(expression, member.dtype, member.coord)
+            if parser.types.integral(member.dtype):
+                from pcc.frontends.cpp.constants import converted_fact
+                member.default_initializer_fact = converted_fact(
+                    parser._constant_fact(expression), member.dtype, parser.types, member.coord)
             member.default_initializer_receivers = tuple(parser.default_initializer_receivers)
     finally:
         (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
