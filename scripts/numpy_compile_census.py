@@ -4,7 +4,7 @@
 By default this measures compilation only. It runs pcc's C and C++ frontends and self
 backend, for the machine it runs on, over every source in an existing Meson
 build's compile_commands.json. On Darwin arm64 --link-runtime also checks
-the _multiarray_umath link using the host pcc linker. It does not import
+_multiarray_umath and _umath_linalg using the host pcc linker. It does not import
 or run NumPy. Supply --cython to regenerate selected Cython inputs with
 a native compiler before emitting their objects.
 
@@ -83,6 +83,43 @@ def use_scalar_configuration(source, generated):
             shutil.copyfile(rendered, header)
 
 
+def _macos_sdk_defines(tokens, build):
+    """Recover the SDK availability level lost when replaying with owned headers.
+
+    Availability.h derives this ceiling from the SDK, independently of the
+    deployment target. NumPy checks it before choosing its Fortran ABI.
+    """
+    macro = "__MAC_OS_X_VERSION_MAX_ALLOWED"
+    if any(flag.split("=", 1)[0] in ("-D" + macro, "-U" + macro) for flag in tokens):
+        return []
+    paths = []
+    for i, flag in enumerate(tokens):
+        if flag == "-isysroot" and i + 1 < len(tokens):
+            paths = [tokens[i + 1]]
+            break
+        if flag == "-F" and i + 1 < len(tokens):
+            paths.append(tokens[i + 1])
+        elif flag.startswith("-F") and len(flag) > 2:
+            paths.append(flag[2:])
+    versions = set()
+    for path in paths:
+        root = build / path
+        sdk = next((p for p in (root, *root.parents) if p.suffix == ".sdk"), None)
+        if sdk is None or not (sdk / "SDKSettings.json").is_file():
+            continue
+        settings = json.loads((sdk / "SDKSettings.json").read_text())
+        if not settings.get("CanonicalName", "").startswith("macosx"):
+            continue
+        version = settings.get("Version", "")
+        if not re.fullmatch(r"[0-9]+\.[0-9]{1,2}(?:\.[0-9]{1,2})?", version):
+            raise ValueError(f"invalid macOS SDK version in {sdk}")
+        major, minor, patch = (list(map(int, version.split("."))) + [0])[:3]
+        versions.add(major * 10000 + minor * 100 + patch)
+    if len(versions) > 1:
+        raise ValueError("conflicting macOS SDK versions in compile command")
+    return [f"-D{macro}={versions.pop()}"] if versions else []
+
+
 def read_units(build, generated):
     """Return the recorded C and C++ compilations, reading generated files from the copy."""
     from scripts.numpy_head_gate import _is_historical_core_surface
@@ -108,7 +145,8 @@ def read_units(build, generated):
             "group": "core" if _is_historical_core_surface(entry["output"]) else "other",
             "includes": [path for path in dict.fromkeys(includes) if "Python.framework" not in path],
             "defines": [token for token in tokens
-                        if token.startswith("-D") and not DROPPED_DEFINE.match(token)],
+                        if token.startswith("-D") and not DROPPED_DEFINE.match(token)]
+                       + _macos_sdk_defines(tokens, build),
         })
     return units
 
@@ -218,7 +256,7 @@ def core_framework_args(build, module_target):
     return args
 
 
-def check_core_link(objects, missing, target, runtime, capi, out, link_args=()):
+def check_extension_link(name, objects, missing, target, runtime, capi, out, link_args=()):
     """Compare archive resolution with what a separate extension can import."""
     from pcc.backend.macho_exec import _libsystem_exports_symbol, prepare_executable_object
     from pcc.backend.macho_shared import framework_imports, link_shared_library
@@ -228,7 +266,7 @@ def check_core_link(objects, missing, target, runtime, capi, out, link_args=()):
         return {s.name for s in merged.symbols if not s.section_index and not s.weak_reference
                 and not _libsystem_exports_symbol(s.name)}
 
-    init = "_PyInit__multiarray_umath"
+    init = "_PyInit_" + name
     inputs, exports = darwin_shared_inputs(objects, target, export_symbols=(init,))
     # A static resolution check can pull in private runtime definitions.
     # A separate dylib may import only the verified C API from its host.
@@ -250,10 +288,10 @@ def check_core_link(objects, missing, target, runtime, capi, out, link_args=()):
         "unavailable_imports": unavailable, "defines_init": has_init, "status": "blocked",
     }
     if not missing and has_init and not unresolved and not unavailable:
-        image = link_shared_library([extension], target=target, identity="_multiarray_umath",
+        image = link_shared_library([extension], target=target, identity=name,
                                     export_symbols=exports, host_import_symbols=sorted(imports & capi),
                                     link_args=link_args)
-        (out / "_multiarray_umath.dylib").write_bytes(image)
+        (out / (name + ".dylib")).write_bytes(image)
         result.update(status="linked", image_sha256=hashlib.sha256(image).hexdigest())
     return result
 
@@ -262,7 +300,7 @@ def revision():
     def git(*arguments):
         return subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True,
                               check=True).stdout.strip()
-    modified = git("status", "--porcelain", "--untracked-files=no", "--", "pcc", "utils")
+    modified = git("status", "--porcelain", "--untracked-files=no", "--", "pcc", "utils", "scripts/numpy*.py")
     return git("rev-parse", "HEAD") + ("-modified" if modified else "")
 
 
@@ -288,7 +326,7 @@ def main(argv=None):
     parser.add_argument("--cython-limited-api", metavar="VERSION",
                         help="add Py_LIMITED_API to regenerated units, for example 0x030e0000")
     parser.add_argument("--link-runtime", type=Path, metavar="ARCHIVE",
-                        help="check the full Darwin arm64 core link using a verified pcc runtime")
+                        help="check Darwin arm64 core and linalg links using a verified pcc runtime")
     options = parser.parse_args(argv)
     if (options.cython_reference or options.cython_limited_api or options.cython_zstd) and not options.cython:
         parser.error("Cython replay options require --cython")
@@ -298,15 +336,20 @@ def main(argv=None):
     if options.link_runtime:
         from pcc.backend.macho_shared import validate_link_args, validate_target
         from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
-        from scripts.numpy_head_gate import build_plan, validate_plan
+        from scripts.numpy_head_gate import MODULE_NAME, build_plan, module_link_inputs, validate_plan
 
         if options.only:
             parser.error("--link-runtime requires the entire census without --only")
         validate_target(target)
         plan = build_plan(source)
         validate_plan(plan)
-        link_args = core_framework_args(build, plan.module_target)
-        validate_link_args(link_args)
+        extensions = {
+            "link": (MODULE_NAME, plan.module_target, plan.link_closure_outputs),
+            "linalg_link": ("_umath_linalg", *module_link_inputs(build, "_umath_linalg")),
+        }
+        frameworks = {key: core_framework_args(build, module) for key, (_, module, _) in extensions.items()}
+        for args in frameworks.values():
+            validate_link_args(args)
         archive = Path(ensure_target_runtime(str(ROOT / "pcc/runtime"), target,
                                              explicit_archive=str(options.link_runtime)))
         runtime = archive.read_bytes()
@@ -343,9 +386,10 @@ def main(argv=None):
     if options.cython:
         report["cython"] = replay
     if options.link_runtime:
-        objects, missing = core_inputs(plan.link_closure_outputs, rows, out / "objects")
-        report["claim"] = "object emission and host pcc core link check, no import or execution"
-        report["link"] = check_core_link(objects, missing, target, runtime, capi, out, link_args)
+        report["claim"] = "object emission and host pcc core and linalg link checks, no import or execution"
+        for key, (name, _, outputs) in extensions.items():
+            objects, missing = core_inputs(outputs, rows, out / "objects")
+            report[key] = check_extension_link(name, objects, missing, target, runtime, capi, out, frameworks[key])
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):
@@ -356,12 +400,13 @@ def main(argv=None):
     for reason, count in reasons.most_common():
         print(f"{count:4} {reason[:200]}")
     if options.link_runtime:
-        link = report["link"]
-        print(f"core link {link['status']}, {link['objects']}/{len(plan.link_closure_outputs)} objects, "
-              f"{len(link['framework_imports'])} framework imports, "
-              f"{len(link['archive_unresolved'])} unresolved with runtime, "
-              f"{len(link['unavailable_imports'])} unavailable imports")
-        if link["status"] != "linked":
+        for key, (name, _, outputs) in extensions.items():
+            link = report[key]
+            print(f"{name} link {link['status']}, {link['objects']}/{len(outputs)} objects, "
+                  f"{len(link['framework_imports'])} framework imports, "
+                  f"{len(link['archive_unresolved'])} unresolved with runtime, "
+                  f"{len(link['unavailable_imports'])} unavailable imports")
+        if any(report[key]["status"] != "linked" for key in extensions):
             raise SystemExit(1)
     if options.cython and any(row["status"] == "generation-failed" for row in rows):
         raise SystemExit(1)

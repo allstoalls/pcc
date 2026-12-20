@@ -108,6 +108,57 @@ def test_scalar_configuration_preserves_the_requested_blas_abi(recorded_build, t
     assert first["defines"] == ["-DKEPT=1", *flags]
 
 
+def test_mac_sdk_availability_follows_meson_framework_path(recorded_build, tmp_path):
+    sdk = tmp_path / "Platform SDKs" / "MacOSX.sdk"
+    sdk.mkdir(parents=True)
+    settings = sdk / "SDKSettings.json"
+    settings.write_text(json.dumps({"Version": "14.2", "CanonicalName": "macosx14.2"}))
+    framework = sdk / "System/Library/Frameworks/Accelerate.framework"
+    database = recorded_build / "compile_commands.json"
+    rows = json.loads(database.read_text())
+    flags = ["-F" + str(framework), "-DACCELERATE_NEW_LAPACK", "-DBLAS_SYMBOL_SUFFIX=$NEWLAPACK"]
+    rows[0]["command"] += " " + shlex.join(flags)
+    rows[1]["command"] += " " + shlex.join([*flags, "-D__MAC_OS_X_VERSION_MAX_ALLOWED=120000"])
+    database.write_text(json.dumps(rows))
+    first, override, unrelated, _ = census.read_units(recorded_build, tmp_path)
+    assert first["defines"] == ["-DKEPT=1", *flags[1:], "-D__MAC_OS_X_VERSION_MAX_ALLOWED=140200"]
+    assert override["defines"] == ["-DKEPT=1", *flags[1:], "-D__MAC_OS_X_VERSION_MAX_ALLOWED=120000"]
+    assert unrelated["defines"] == ["-DKEPT=1"]
+
+
+def test_sdk_versions_are_local_to_the_requested_target(tmp_path):
+    for version in ("12.3", "14.0"):
+        root = tmp_path / f"MacOSX{version}.sdk"
+        root.mkdir()
+        (root / "SDKSettings.json").write_text(json.dumps({
+            "Version": version, "CanonicalName": "macosx" + version,
+        }))
+    flags = ["-F", "MacOSX12.3.sdk/System/Library/Frameworks", "-FMacOSX14.0.sdk"]
+    with pytest.raises(ValueError, match="conflicting macOS SDK"):
+        census._macos_sdk_defines(flags, tmp_path)
+    assert census._macos_sdk_defines([*flags, "-isysroot", "MacOSX12.3.sdk"], tmp_path) == [
+        "-D__MAC_OS_X_VERSION_MAX_ALLOWED=120300"]
+    assert census._macos_sdk_defines([*flags, "-U__MAC_OS_X_VERSION_MAX_ALLOWED"], tmp_path) == []
+
+
+def test_linalg_inputs_follow_their_own_meson_target_and_math_archive(tmp_path):
+    from scripts.numpy_head_gate import module_link_inputs
+
+    info = tmp_path / "meson-info"
+    info.mkdir()
+    names = ("_multiarray_umath", "_umath_linalg")
+    (info / "intro-targets.json").write_text(json.dumps([
+        {"name": name + ".test", "type": "shared module", "filename": [str(tmp_path / (name + ".so"))]}
+        for name in names
+    ]))
+    (tmp_path / "build.ninja").write_text(
+        "build _multiarray_umath.so: link core.o | math.a\n"
+        "build _umath_linalg.so: link linalg.o xerbla.o | math.a\n"
+        "build math.a: archive half.o math.o\n")
+    assert module_link_inputs(tmp_path, "_umath_linalg") == (
+        "_umath_linalg.so", ("linalg.o", "xerbla.o", "half.o", "math.o"))
+
+
 def test_framework_args_belong_to_the_selected_link_only(tmp_path):
     (tmp_path / "meson-info").mkdir()
     info = tmp_path / "meson-info/intro-targets.json"
@@ -168,7 +219,8 @@ def test_core_link_distinguishes_private_archive_symbols_and_host_exports(tmp_pa
     image = tmp_path / "_multiarray_umath.dylib"
 
     def check(capi, missing=()):
-        return census.check_core_link([caller], missing, host_target_triple(), runtime, capi, tmp_path)
+        return census.check_extension_link("_multiarray_umath", [caller], missing, host_target_triple(),
+                                           runtime, capi, tmp_path)
 
     blocked = check(set())
     assert blocked["archive_unresolved"] == []
@@ -179,6 +231,15 @@ def test_core_link_distinguishes_private_archive_symbols_and_host_exports(tmp_pa
     assert linked["needs_host_capi"] == ["_PyExample"]
     assert linked["status"] == "linked"
     assert parse_signature(image.read_bytes()).exec_seg_flags == 0
+    linalg = tmp_path / "_umath_linalg.dylib"
+    wrong = census.check_extension_link("_umath_linalg", [caller], [], host_target_triple(),
+                                        runtime, {"_PyExample"}, tmp_path)
+    assert wrong["status"] == "blocked" and not wrong["defines_init"] and not linalg.exists()
+    umath = compile_object("linalg", "int PyInit__umath_linalg(void) { return 0; }")
+    result = census.check_extension_link("_umath_linalg", [umath], [], host_target_triple(),
+                                         runtime, set(), tmp_path)
+    assert result["status"] == "linked"
+    assert parse_signature(linalg.read_bytes()).exec_seg_flags == 0
 
 
 @pytest.mark.pcc_gate(unavailable=None if host_target_triple() == "arm64-apple-darwin"
@@ -204,10 +265,10 @@ def test_core_link_separates_framework_from_capi_and_missing_symbols(tmp_path):
     """)
     runtime = write_archive([("api.o", compiled("api", "int PyExample(void) { return 42; }"))])
     args = ([obj], [], host_target_triple(), runtime, {"_PyExample"}, tmp_path)
-    blocked = census.check_core_link(*args)
+    blocked = census.check_extension_link("_multiarray_umath", *args)
     assert blocked["status"] == "blocked"
     assert blocked["archive_unresolved"] == blocked["unavailable_imports"] == ["_cblas_ddot$NEWLAPACK"]
-    linked = census.check_core_link(*args, link_args=("-framework", "Accelerate"))
+    linked = census.check_extension_link("_multiarray_umath", *args, link_args=("-framework", "Accelerate"))
     assert linked["status"] == "linked"
     assert linked["framework_imports"] == ["_cblas_ddot$NEWLAPACK"]
     assert linked["needs_host_capi"] == ["_PyExample"]

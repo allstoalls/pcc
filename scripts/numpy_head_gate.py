@@ -143,7 +143,7 @@ def _ninja_edges(path: Path) -> dict[str, tuple[str, ...]]:
     return edges
 
 
-def _module_target(intro_path: Path, meson_build: Path) -> str:
+def _module_target(intro_path: Path, meson_build: Path, name: str) -> str:
     entries = _read_json(intro_path)
     if not isinstance(entries, list):
         raise GateError(f"Meson target list is not an array: {intro_path}")
@@ -151,14 +151,14 @@ def _module_target(intro_path: Path, meson_build: Path) -> str:
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("type") != "shared module":
             continue
-        if not str(entry.get("name", "")).startswith(MODULE_NAME + "."):
+        if not str(entry.get("name", "")).startswith(name + "."):
             continue
         filenames = entry.get("filename")
         if isinstance(filenames, list):
             candidates.extend(Path(str(item)) for item in filenames)
     if len(candidates) != 1:
         raise GateError(
-            f"expected one Meson {MODULE_NAME} shared module, got {candidates}"
+            f"expected one Meson {name} shared module, got {candidates}"
         )
     try:
         return str(candidates[0].resolve().relative_to(meson_build.resolve()))
@@ -191,6 +191,12 @@ def _collect_object_closure(
         raise GateError(f"module target is missing from build.ninja: {target}")
     visit(target)
     return tuple(objects)
+
+
+def module_link_inputs(build: Path, name: str) -> tuple[str, tuple[str, ...]]:
+    """Resolve the named extension and its ordered object inputs, including archives."""
+    target = _module_target(build / "meson-info" / "intro-targets.json", build, name)
+    return target, _collect_object_closure(target, _ninja_edges(build / "build.ninja"))
 
 
 def _metadata_identity(pkg_info: Path) -> tuple[str, str]:
@@ -341,8 +347,7 @@ def build_plan(source_root: Path) -> GatePlan:
         by_output[output] = action
         actions.append(action)
 
-    target = _module_target(intro_targets, meson_build)
-    link_outputs = _collect_object_closure(target, _ninja_edges(build_ninja))
+    target, link_outputs = module_link_inputs(meson_build, MODULE_NAME)
     missing = [output for output in link_outputs if output not in by_output]
     if missing:
         raise GateError(f"link closure has no compile commands: {missing[:5]}")
