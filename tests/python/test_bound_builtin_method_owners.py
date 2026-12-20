@@ -54,6 +54,53 @@ def _call(model, receiver, operation, *arguments):
 
 
 @pytest.mark.parametrize('relocate', (False, True))
+@pytest.mark.parametrize('kind,mode', (
+    (0, 'bind'), (0, 'class'), (2, 'bind'), (2, 'class'),
+    (0, 'both-none'), (2, 'both-none'), (0, 'omitted-none'),
+))
+def test_descriptor_get_retains_function_or_method(relocate, kind, mode):
+    model = BoundMethodMemory(relocate=relocate)
+    fn = model.new(ABI['PY_TYPE_FUNC'], kind)
+    instance = model.new(ABI['PY_TYPE_INSTANCE'], 'receiver')
+    owner = model.new(ABI['PY_TYPE_CLASS'], 'class')
+    none = model.globals['py_None']
+    inputs = {'bind': (instance,), 'class': (none, owner),
+              'both-none': (none, none), 'omitted-none': (none,)}
+    def bind(function, obj, name):
+        model.park()
+        return model.new(ABI['PY_TYPE_FUNC'], 2, 'method', (function, obj), pending=True)
+    model.env.update(py_func_kind=lambda obj: model.object(obj)['data'], py_instance_bind_method=bind)
+    result, baseline = _call(model, fn, model.env['_BOUND_METHOD_FUNCTION_GET'], *inputs[mode])
+    if mode.endswith('none'):
+        assert result is None and model.pending == 'error-3'
+    elif kind == 2 or mode == 'class':
+        assert result.identity == fn.identity and model.pending is None
+    else:
+        assert model.object(result)['children'] == [fn.identity, instance.identity]
+        assert model.pending is None
+    model.check(result, baseline)
+
+
+@pytest.mark.parametrize('failure,lease_failure,error', (
+    ('method', None, 'method-error'), ('item-1', None, 'item-error'),
+    ('item-2', None, 'item-error'), ('item-3', None, 'item-error'),
+    (None, 'method', 'lease-error'), (None, 'input', 'lease-error'),
+))
+def test_descriptor_get_failure_releases_acquired_owners(failure, lease_failure, error):
+    model = BoundMethodMemory(relocate=True, failure=failure, lease_failure=lease_failure)
+    fn = model.new(ABI['PY_TYPE_FUNC'], 0)
+    instance = model.new(ABI['PY_TYPE_INSTANCE'], 'receiver')
+    def bind(function, obj, name):
+        model.park()
+        return model.new(ABI['PY_TYPE_FUNC'], 2, 'method', (function, obj), pending=True)
+    model.env.update(py_func_kind=lambda obj: model.object(obj)['data'], py_instance_bind_method=bind)
+    result, baseline = _call(model, fn, model.env['_BOUND_METHOD_FUNCTION_GET'],
+                             instance, model.globals['py_None'])
+    assert result is None and model.pending == error
+    model.check(result, baseline)
+
+
+@pytest.mark.parametrize('relocate', (False, True))
 @pytest.mark.parametrize('failure', (None, 'reverse'))
 def test_void_method_returns_none_and_releases_every_owner(relocate, failure):
     model = BoundMethodMemory(relocate=relocate, failure=failure)

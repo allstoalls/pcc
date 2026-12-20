@@ -4463,6 +4463,7 @@ _BOUND_METHOD_RESULT = 6
 _BOUND_METHOD_ERROR = 7
 _BOUND_METHOD_SLOT_COUNT = 8
 _BOUND_METHOD_INPUT_COUNT = 2
+_BOUND_METHOD_FUNCTION_GET = 39
 
 define_global_i32("pcc_bound_method_borrowed_map", -2)
 define_global_i32("pcc_bound_method_owned_map", 8)
@@ -4645,6 +4646,8 @@ def _bound_method_operation(tag: int, name) -> int:
 
 
 def _bound_method_name(operation: int):
+    if operation == _BOUND_METHOD_FUNCTION_GET:
+        return cstr("__get__")
     if operation == 1:
         return cstr("get")
     if operation == 2:
@@ -4735,7 +4738,7 @@ def _bound_method_arity(operation: int) -> int:
     # 0 "takes no arguments", 1 "takes exactly one argument",
     # 2 "expected at least/at most", 3 "expected N arguments", 4 the same
     # without the method's name, as CPython's slot wrappers say it.
-    if operation == 1 or operation == 5:
+    if operation == 1 or operation == 5 or operation == _BOUND_METHOD_FUNCTION_GET:
         return 212
     if operation == 7 or operation == 32:
         return 201
@@ -4872,7 +4875,22 @@ def _bound_method_body(slots, tokens) -> int:
     argument = load_ptr(slots, _BOUND_METHOD_ARG0 * C_POINTER_SIZE)
     result = null()
     returns_none: int = 0
-    if operation == 1 or operation == 5:
+    if operation == _BOUND_METHOD_FUNCTION_GET:
+        # CPython wrap_descr_get rejects two missing arguments before
+        # invoking either func_descr_get or method_descr_get. A bound
+        # method keeps its original receiver even when passed another.
+        missing: int = ptr_eq(argument, global_load_ptr("py_None"))
+        if missing != 0:
+            owner = load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE)
+            if nargs == 1 or ptr_eq(owner, global_load_ptr("py_None")) != 0:
+                py_raise_owned(py_exc_new(3, cstr("__get__(None, None) is invalid")))
+                return -1
+        if missing != 0 or py_func_kind(receiver) == 2:
+            py_incref(receiver)
+            result = receiver
+        else:
+            result = py_instance_bind_method(receiver, argument, cstr("method"))
+    elif operation == 1 or operation == 5:
         status: int = 0
         if operation == 1:
             status = py_dict_get_default_slots(
@@ -5665,6 +5683,8 @@ def _py_obj_getattr_impl(o, name, fallback):
             py_decref(key)
             if ptr_is_null(value) == 0:
                 return value
+        if strcmp(name, cstr("__get__")) == 0 and py_func_kind(o) != 1:
+            return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
         if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2:
             # A bound method answers __self__ and __func__ itself and every
             # other attribute from its function, as CPython's method type
