@@ -66,8 +66,9 @@ def _load_functions(namespace, filename, names, prefix=(), constants=()):
 
 
 class FindMemory(str_support.StringMemory):
-    def __init__(self, phase="callback", **kwargs):
+    def __init__(self, phase="callback", *, grown=False, **kwargs):
         super().__init__(phase=phase, **kwargs)
+        self.grown = grown
         self.maps.update({
             "pcc_bound_method_borrowed_map": -2,
             "pcc_bound_method_owned_map": 8,
@@ -88,7 +89,7 @@ class FindMemory(str_support.StringMemory):
         _load_functions(self.ns, "py_class.py", {"py_bytes_payload"})
         _load_functions(self.ns, "py_obj_stubs.py", {
             "_type_of", "_bytes_data", "_bytearray_length_exact", "py_bytes_len", "py_bytes_find_range",
-        })
+        }, constants=("_BUFFER_BYTES",))
         _load_functions(self.ns, "py_obj_ops_dispatch.py", {
             "_py_bound_method", "_py_bound_method_entry", "_cstr_append",
         }, prefix=("_bound_method_",), constants=("_BOUND_METHOD_",))
@@ -102,9 +103,24 @@ class FindMemory(str_support.StringMemory):
         if type(value) in (bytes, bytearray):
             tag = abi.PY_TYPE_BYTES if type(value) is bytes else abi.PY_TYPE_BYTEARRAY
             obj = self.make(value, tag)
-            obj.fields.update({12: 0, 16: len(value)})
+            payload = obj
+            if tag == abi.PY_TYPE_BYTES:
+                obj.fields[abi.PYBYTESOBJECT_BYTE_LEN_OFFSET] = len(value)
+                start = abi.PYBYTESOBJECT_DATA_OFFSET
+            else:
+                obj.fields[abi.PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET] = len(value)
+                obj.fields[abi.PYBYTEARRAYOBJECT_CAPACITY_OFFSET] = len(value)
+                obj.fields[abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET] = 0
+                obj.fields[abi.PYBYTEARRAYOBJECT_BLOCK_OFFSET] = None
+                start = abi.PYBYTEARRAYOBJECT_DATA_OFFSET
+                if self.grown:
+                    payload = Block()
+                    payload.fields[0] = None  # No retired predecessor.
+                    obj.fields[abi.PYBYTEARRAYOBJECT_BLOCK_OFFSET] = payload
+                    start = self.ns["_BUFFER_BYTES"]
             for index, byte in enumerate(value):
-                obj.fields[24 + index] = byte
+                payload.fields[start + index] = byte
+            payload.fields[start + len(value)] = 0
             return obj
         if type(value) is memoryview:
             assert value.contiguous and value.nbytes == len(value.obj), (
@@ -204,6 +220,15 @@ def test_actual_find_bodies_match_cpython_windows(receiver):
             actual = FindMemory().invoke_find(receiver, needle, *window)
             expected = _outcome(lambda: receiver.find(needle, *window))
             assert actual == expected, (receiver, needle, window, actual, expected)
+
+
+@pytest.mark.parametrize("phase", ("copy", "acquire", "callback", "release"))
+def test_find_resolves_grown_receiver_and_needle_after_relocation(phase):
+    receiver = bytearray(b"\xffa\x00ab\x00ab")
+    for needle in (bytearray(b"\x00ab"), memoryview(bytearray(b"\x00ab"))):
+        for start in (0, 3, len(receiver)):
+            actual = FindMemory(phase, grown=True).invoke_find(receiver, needle, start)
+            assert actual == ("value", receiver.find(needle, start))
 
 
 @pytest.mark.parametrize("receiver", (b"abcabc", bytearray(b"abcabc"), "abcabc"))
