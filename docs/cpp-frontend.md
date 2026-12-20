@@ -112,6 +112,15 @@ symbol names. [Restricted pointer tests](../tests/cpp/test_cpp_restricted_pointe
 also check that `restrict` remains an ordinary C++ identifier. Restricted
 references and member function qualifiers remain outside this support.
 
+Named non-template records accept `alignas` on the class declaration.
+The strongest nonzero request up to 16 bytes applies to the complete
+record, including arrays and derived records with empty bases. The
+[layout tests](../tests/cpp/test_cpp_record_alignment.py) compare actual
+member addresses and array stride with a separate C++17 build. A request
+below the natural alignment is invalid (`cpp.invalid-alignment`). Larger
+requests still need extended storage support
+(`cpp.unsupported.extended-alignment`).
+
 C++17 assignment sequences the RHS before the LHS. Computed lvalues lower to an
 owned statement-expression containing one converted RHS temporary and one LHS
 evaluation; C's existing assignment policy is unchanged. Assignment result

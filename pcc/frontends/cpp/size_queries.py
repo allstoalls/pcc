@@ -17,6 +17,17 @@ from pcc.frontends.cpp.types import (
 )
 
 
+def _record_layout(dtype, size, alignment):
+    requested = dtype.requested_alignment
+    alignment = max(alignment, dtype.empty_base_alignment)
+    if requested:
+        if requested < alignment:
+            raise CppDiagnostic("cpp.invalid-alignment",
+                                "alignas cannot weaken a class's natural alignment", dtype.coord)
+        alignment = requested
+    return CAbiScalarLayout(-(-size // alignment) * alignment, alignment)
+
+
 def object_layout(dtype, types, coord):
     if isinstance(dtype, ReferenceType):
         return object_layout(dtype.referent, types, coord)
@@ -44,7 +55,7 @@ def object_layout(dtype, types, coord):
             # [class.union]/2: every member starts at offset 0.
             alignment = max([1] + [field.alignment for field in fields])
             size = max([1] + [field.size for field in fields])
-            return CAbiScalarLayout(-(-size // alignment) * alignment, alignment)
+            return _record_layout(plain, size, alignment)
         from pcc.frontends.cpp.inheritance import base_specifier, is_empty_class
         specifier = base_specifier(plain.definition)
         if specifier is not None and not is_empty_class(specifier.dtype):
@@ -54,7 +65,7 @@ def object_layout(dtype, types, coord):
         if owns_vptr(plain.definition):
             fields.insert(0, pointer_scalar_layout())
         record = natural_record_layout(fields, minimum_size=1)
-        return CAbiScalarLayout(record.size, record.alignment)
+        return _record_layout(plain, record.size, record.alignment)
     if isinstance(plain, ArrayType):
         if plain.bound is None:
             raise CppDiagnostic("cpp.invalid-sizeof", "sizeof cannot apply to an array of unknown bound", coord)

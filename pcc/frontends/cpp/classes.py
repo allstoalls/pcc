@@ -63,6 +63,8 @@ class ClassType:
         self.definition = None
         # Fixed by the first declaration's class-key ([dcl.type.elab]/3).
         self.is_union = False
+        self.requested_alignment = 0
+        self.empty_base_alignment = 0
         # A class-virt-specifier belongs to this canonical nominal identity,
         # not a spelling, typedef, projected C tag or individual declaration.
         self.is_final = False
@@ -96,7 +98,12 @@ def require_complete(dtype, coord):
 def c_record(dtype, declarations, coord):
     """The C record of a class: a union's members share offset 0."""
     record = c_ast.Union if getattr(dtype, "is_union", False) else c_ast.Struct
-    return record(dtype.c_tag, declarations, coord)
+    attributes = ()
+    alignment = max(dtype.requested_alignment, dtype.empty_base_alignment)
+    if declarations is not None and alignment:
+        amount = c_ast.Constant("int", str(alignment), coord)
+        attributes = (c_ast.GnuAttribute("aligned", [amount], coord),)
+    return record(dtype.c_tag, declarations, coord, attributes=attributes)
 
 
 def c_class_type(name, dtype, coord):
@@ -422,6 +429,8 @@ def _forward_declaration(dtype, coord):
 def elaborated_type_ahead(parser):
     """A class-key whose name is used as a type, not declared or defined here."""
     tokens, index = parser.cursor.tokens, parser.cursor.position + 1
+    if tokens[index].value == "alignas":
+        return False
 
     def scope_separator(at):
         if tokens[at].value == "::":
@@ -560,6 +569,36 @@ def _unnamed_typedef(parser, keyword, declarations):
     return dtype
 
 
+def _class_alignment(parser):
+    """[dcl.align] The strictest nonzero alignment applies to the record."""
+    from pcc.frontends.cpp.constants import KNOWN
+    from pcc.frontends.cpp.size_queries import alignment
+
+    requested = 0
+    while parser._peek().value == "alignas":
+        token = parser.cursor.take()
+        if parser._sizeof_type_id_ahead():
+            expression = alignment(parser, token)
+        else:
+            parser._expect("(")
+            expression = parser._expression()
+            parser._expect(")")
+        fact = expression.constant_fact
+        if (not parser.types.integral_operand(expression.dtype)
+                or fact is None or fact.status != KNOWN):
+            raise CppDiagnostic("cpp.invalid-alignment",
+                                "alignas requires a type or integral constant expression", token.coord)
+        value = fact.value
+        if value < 0 or value & (value - 1):
+            raise CppDiagnostic("cpp.invalid-alignment",
+                                "alignment must be zero or a power of two", token.coord)
+        if value > 16:
+            raise CppDiagnostic("cpp.unsupported.extended-alignment",
+                                "class alignment above 16 bytes requires extended storage support", token.coord)
+        requested = max(requested, value)
+    return requested
+
+
 def parse_class(parser):
     """Parse an ordinary namespace-scope or member class declaration."""
     parser.last_class_definition = None
@@ -570,8 +609,18 @@ def parse_class(parser):
         _unsupported(keyword, "class template semantics are not implemented")
     if parser.scope.kind not in ("namespace", "class"):
         _unsupported(keyword, "local and nested class semantics are not implemented")
+    requested = _class_alignment(parser) if parser._peek().value == "alignas" else 0
     name = parser._identifier()
     dtype = _declare_class(parser, keyword, name)
+    if requested:
+        if ((dtype.complete or dtype.requested_alignment)
+                and requested != dtype.requested_alignment):
+            raise CppDiagnostic("cpp.invalid-alignment",
+                                "class declarations specify different alignments", name.coord)
+        dtype.requested_alignment = requested
+    elif dtype.requested_alignment and parser._peek().value != ";":
+        raise CppDiagnostic("cpp.invalid-alignment",
+                            "class definition omits the declared alignment", name.coord)
     if parser._accept(";"):
         return _forward_declaration(dtype, name.coord)
     declaration = _parse_class_definition(parser, keyword, dtype)
@@ -817,7 +866,7 @@ def _parse_class_definition(parser, keyword, dtype):
         # After every member prototype and before any published body.
         from pcc.frontends.cpp.virtual_functions import complete_class
         definition.method_declarations.extend(complete_class(parser, definition))
-    if any(array_type(member.dtype) for member in definition.members):
+    if dtype.requested_alignment or any(array_type(member.dtype) for member in definition.members):
         from pcc.frontends.cpp.size_queries import sizeof_type
         sizeof_type(dtype, parser.types, dtype.coord)
     # Complete deletion/triviality before binding any deferred expression:

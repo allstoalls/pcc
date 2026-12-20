@@ -298,6 +298,11 @@ def check_derived_definition(definition):
         # nonempty non-dynamic base after it; conversions would need an offset.
         unsupported("a nonempty non-polymorphic base of a polymorphic class is not at offset 0", coord)
     if is_empty_class(base):
+        # An empty base has no leading storage field, but its alignment
+        # still constrains this record and any further derived classes.
+        definition.dtype.empty_base_alignment = max(
+            base.requested_alignment, base.empty_base_alignment,
+        )
         # [intro.object]/8: two distinct objects of the same type cannot share
         # an address, which Itanium resolves by moving the empty base.
         if definition.members and is_class_type(definition.members[0].dtype):
