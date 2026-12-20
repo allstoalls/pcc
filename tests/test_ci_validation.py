@@ -2434,7 +2434,17 @@ def test_cpp_reference_partial_owner_exact_two_worker_batch_and_prior_lanes():
     authored = []
     for _label, file, function, nodes in run.CPP_REFERENCE_EXACT_OWNERS:
         assert file not in compile_files
-        for node in nodes:
+        tree = ast.parse((ROOT / file).read_text())
+        case, = [entry for entry in tree.body if isinstance(entry, ast.FunctionDef)
+                 and entry.name == function]
+        assert "pytest.mark.parametrize('name', POSITIVE)" in {
+            ast.unparse(mark) for mark in case.decorator_list}
+        programs, = [entry.value for entry in tree.body if isinstance(entry, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == "POSITIVE"
+                             for target in entry.targets)]
+        declared = tuple(f"{file}::{function}[{ast.literal_eval(key)}]" for key in programs.keys)
+        assert declared == nodes
+        for node in declared:
             entry = row(file, 0, lane="reference")
             entry.update(nodeid=node, canonical_nodeid=node, function=function)
             authored.append(entry)
@@ -2446,7 +2456,9 @@ def test_cpp_reference_partial_owner_exact_two_worker_batch_and_prior_lanes():
     assert [x for batch in plan for x in batch] == [x for batch in before for x in batch]
     scheduled = {x["canonical_nodeid"]:run.campaign_batch_workers(batch,"cpp","reference",compile_files,workers,platform="linux-x86_64") for batch in plan for x in batch}
     assert all(scheduled[x] == 2 for _label, _file, _function, nodes in run.CPP_REFERENCE_EXACT_OWNERS for x in nodes)
-    assert len([batch for batch in plan if len(batch) == 6 and all(x["canonical_nodeid"] in (run.CPP_REFERENCE_PARTIAL_OWNER_NODES + run.CPP_REFERENCE_BASE_OWNER_NODES) for x in batch)]) == 2
+    for _label, file, _function, nodes in run.CPP_REFERENCE_EXACT_OWNERS:
+        owned, = [batch for batch in plan if any(entry["file"] == file for entry in batch)]
+        assert tuple(entry["canonical_nodeid"] for entry in owned) == nodes
     assert scheduled[authored[-2]["canonical_nodeid"]] == 6
     assert scheduled[authored[-1]["canonical_nodeid"]] == 2  # old compile owner unchanged
     assert run.campaign_batches(authored,"cpp","reference",compile_files=compile_files,platform="macos-arm64") == before

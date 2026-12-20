@@ -37,6 +37,7 @@ def test_alignment_with_owned_headers(tmp_path, monkeypatch):
 
 
 @pytest.mark.xdist_group(name="cpp-darwin-native")
+@pytest.mark.pcc_source_group(legacy="cpp-darwin-native", name="cpp-darwin-owned")
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_alignment_with_independent_platform_headers(tmp_path):
     assert run_reference_cpp((("align.cpp", SOURCE),), tmp_path) == 42

@@ -473,7 +473,8 @@ CPP_REFERENCE_PARTIAL_OWNER_FILE = "tests/cpp/test_cpp_compile_time_class_partia
 CPP_REFERENCE_PARTIAL_OWNER_FUNCTION = "test_compile_time_class_partial_same_original_execution"
 CPP_REFERENCE_PARTIAL_OWNER_NODES = tuple(
     CPP_REFERENCE_PARTIAL_OWNER_FILE + "::" + CPP_REFERENCE_PARTIAL_OWNER_FUNCTION + "[" + name + "]"
-    for name in ("repeated-type-identity", "pointer-typedef-identity", "bool-partial-type-alias",
+    for name in ("pointer-pattern", "nested-const-pointer", "const-removal", "repeated-nested-parameter",
+                 "repeated-type-identity", "pointer-typedef-identity", "bool-partial-type-alias",
                  "disjoint-fixed-nttp-partials", "qualified-value-as-nttp", "member-alias-primary")
 )
 

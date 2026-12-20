@@ -32,7 +32,11 @@ def test_cpp_adds_exact_mac_owner_without_replacing_whole_linux_lanes():
     assert result["source_platform"]
     assert result["matrix_platform"]["include"] == [
         {"domain": "cpp", "lane": lane, "platform": "macos-arm64", "runner": "macos-15"}
-        for lane in ("ordinary", "reference")]
+        for lane in ("integration", "ordinary", "reference")]
+    # Both Darwin integration checks invoke the host clang++ directly.
+    # Neither consumes the Linux integration runner's native Stage1 bundle.
+    assert not plan.requires_native_inputs("cpp", "integration", platform="macos-arm64")
+    assert result["matrix_platform_host"]["include"] == result["matrix_platform"]["include"]
     assert result["ownership_manifest_sha256"] == hashlib.sha256(
         (ROOT / "scripts/data/ci_validation_owners.json").read_bytes()).hexdigest()
     assert result["matrix_native"]["include"] == [{"domain": "cpp", "lane": "integration"}]

@@ -358,7 +358,8 @@ def test_cpp_replay_uses_actual_campaign_reference_and_integration_policy(tmp_pa
     assert [batch['workers'] for batch in ordinary['batches']] == [6]
     assert [batch['workers'] for batch in integration['batches']] == [2]
     assert [batch['workers'] for batch in reference['batches']] == [2, 2]
-    assert len(reference['batches'][0]['outcomes']) == len(reference['batches'][1]['outcomes']) == 6
+    assert [sorted(row['nodeid'] for row in batch['outcomes']) for batch in reference['batches']] == [
+        sorted(nodes) for _, _, _, nodes in runner.CPP_REFERENCE_EXACT_OWNERS]
     # Neither an extra inventory in a narrow reference batch nor an absent
     # inventory in an integration-only compile batch may become a PASS.
     reference_inventory = directories[('reference', 'linux-x86_64')] / 'batch-000/inventory/gw2.json'

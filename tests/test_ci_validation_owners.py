@@ -21,21 +21,35 @@ MAC = "macos-arm64"
 ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
-    "aggregate_and_string_arrays": 6, "alias_templates": 1, "atomic_header": 3,
-    "c_compatibility_headers": 1, "c_header_declarations": 3, "class_member_constants_and_conversions": 4,
-    "block_function_declarations": 1, "call_and_initialization_gaps": 4, "class_prvalues": 4, "class_values": 17, "constant_packs": 2,
-    "constant_static_members": 1,
+    "aggregate_and_string_arrays": 6, "alias_templates": 2, "atomic_header": 3,
+    "block_function_declarations": 1, "c_compatibility_headers": 1, "c_header_declarations": 3,
+    "call_and_initialization_gaps": 4, "class_member_constants_and_conversions": 7,
+    "class_prvalues": 4, "class_values": 18, "constant_packs": 2, "constant_static_members": 2,
     "declarator_lists": 5, "deleted_functions": 1, "dependent_alias_templates": 1, "dependent_template_bases": 1,
     "dollar_identifiers": 1, "dynamic_initialization": 1, "empty_class_values": 2,
     "enum_casts_and_inline_functions": 2,
     "function_pointers": 8, "function_template_arguments": 3, "function_template_ordering": 1, "goto": 1, "inline_functions_across_units": 1,
-    "member_and_explicit_templates": 4,
-    "member_pointers": 1, "mutex_and_vector_headers": 2, "nested_casts_and_array_parameters": 1, "null_macro": 1,
+    "integer_formats": 1, "max_alignment": 2, "member_and_explicit_templates": 4,
+    "member_pointers": 1, "memory_builtins": 1, "minmax": 6, "mutex_and_vector_headers": 2,
+    "nested_casts_and_array_parameters": 1, "null_macro": 1,
     "parameter_member_types": 3, "pointer_templates": 1,
-    "retained_class_templates": 7, "returned_lists_and_function_names": 1, "sign_traits": 1,
+    "record_alignment": 1, "restricted_pointers": 1, "retained_class_templates": 10,
+    "returned_lists_and_function_names": 1, "sign_traits": 1,
     "specialization_bound_templates": 6, "static_class_arrays": 2, "static_tables_and_instantiations": 6,
     "static_variable_templates": 1, "tag_dispatch_templates": 1,
     "template_addresses": 2}
+
+
+def cpp_case_suffixes(tree, mark):
+    """Use literal dictionary keys or the declared name in each program tuple."""
+    table = ast.unparse(mark.args[1])
+    assert table in {"PROGRAMS", "CASES"}
+    values, = [node.value for node in tree.body if isinstance(node, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == table for t in node.targets)]
+    keys = values.keys if isinstance(values, ast.Dict) else [program.elts[0] for program in values.elts]
+    names = [ast.literal_eval(key) for key in keys]
+    assert names and len(names) == len(set(names))
+    return [f"[{name}]" for name in names]
 
 
 def cpp_darwin_feature_rows():
@@ -50,9 +64,6 @@ def cpp_darwin_feature_rows():
     for stem, count in CPP_DARWIN_FEATURES.items():
         module = f"tests/cpp/test_cpp_{stem}.py"
         tree = ast.parse((ROOT / module).read_text())
-        programs = [ast.literal_eval(program.elts[0]) for node in tree.body if isinstance(node, ast.Assign)
-                    and any(isinstance(target, ast.Name) and target.id == "PROGRAMS" for target in node.targets)
-                    for program in node.value.elts]
         native = 0
         for function in (node for node in tree.body if isinstance(node, ast.FunctionDef)
                          and node.name.startswith("test_")):
@@ -71,8 +82,7 @@ def cpp_darwin_feature_rows():
                 assert ast.unparse(marks["pytest.mark.pcc_source_group"]) == (
                     "pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')")
                 if "pytest.mark.parametrize" in marks:
-                    assert ast.unparse(marks["pytest.mark.parametrize"].args[1]) == "PROGRAMS"
-                    suffixes = [f"[{name}]" for name in programs]
+                    suffixes = cpp_case_suffixes(tree, marks["pytest.mark.parametrize"])
                 native += len(suffixes)
             for suffix in suffixes:
                 node = module + "::" + function.name + suffix
@@ -154,23 +164,34 @@ def cpp_darwin_rows():
                              "gates": [{"unavailable": "Darwin required"}] if is_native else [],
                              "selected_by_repository": not is_native,
                              "reference_activity": registry.get(module, {}).get(name, "unknown")})
-    # Stream and exception programs have dictionary parameter IDs. Only
-    # their native executions require Mach-O, not the Linux reference tests.
-    for stem, name in (("ostream", "test_native_output"), ("stdexcept", "test_owned_execution")):
+    # Standalone Darwin executions can use dictionary keys as pytest IDs.
+    # Their Linux reference counterparts remain on the default platform.
+    for stem, count in {
+        "iosfwd": 1, "optional": 3, "ostream": 6, "stdexcept": 4,
+        "streambuf_dispatch": 3, "string_storage": 5, "string_streams": 4,
+        "string_view": 3, "target_conditionals": 1, "unique_ptr": 3,
+    }.items():
         module = f"tests/cpp/test_cpp_{stem}.py"
         tree = ast.parse((ROOT / module).read_text())
-        programs, = [node.value for node in tree.body if isinstance(node, ast.Assign)
-                     and any(isinstance(t, ast.Name) and t.id == "PROGRAMS" for t in node.targets)]
-        function, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name]
-        assert [ast.unparse(mark) for mark in function.decorator_list] == [
-            "pytest.mark.parametrize('name', PROGRAMS)", "pytest.mark.pcc_gate(unavailable=UNAVAILABLE)"]
-        for key in programs.keys:
-            node = f"{module}::{name}[{ast.literal_eval(key)}]"
-            rows.append({"file": module, "function": name, "nodeid": node, "canonical_nodeid": node,
-                         "lane": classify(module, name, False, registry), "groups": [],
-                         "gates": [{"unavailable": "requires an arm64 Darwin host for owned Mach-O execution"}],
-                         "selected_by_repository": False,
-                         "reference_activity": registry.get(module, {}).get(name, "unknown")})
+        native = 0
+        for function in (node for node in tree.body if isinstance(node, ast.FunctionDef)):
+            marks = {ast.unparse(mark.func): mark for mark in function.decorator_list if isinstance(mark, ast.Call)}
+            gate = marks.get("pytest.mark.pcc_gate")
+            if not gate or ast.unparse(gate.keywords[0].value) != "UNAVAILABLE":
+                continue
+            assert all(ast.unparse(mark).startswith(("pytest.mark.parametrize(", "pytest.mark.pcc_gate("))
+                       for mark in function.decorator_list)
+            parameter = marks.get("pytest.mark.parametrize")
+            suffixes = cpp_case_suffixes(tree, parameter) if parameter else [""]
+            native += len(suffixes)
+            for suffix in suffixes:
+                node = f"{module}::{function.name}{suffix}"
+                rows.append({"file": module, "function": function.name, "nodeid": node, "canonical_nodeid": node,
+                             "lane": classify(module, function.name, False, registry), "groups": [],
+                             "gates": [{"unavailable": "requires an arm64 Darwin host for owned Mach-O execution"}],
+                             "selected_by_repository": False,
+                             "reference_activity": registry.get(module, {}).get(function.name, "unknown")})
+        assert native == count, module
     # These standalone Darwin variadic executions carry one pcc_gate and no
     # pcc_source_group. On the Linux inventory they are deselected with the
     # gate's reason; parse/error probes remain ordinary obligations.
@@ -322,19 +343,19 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     grouped_native = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-owned"]]
     vararg_native = [entry for entry in cpp_rows if entry["file"] == "tests/cpp/test_cpp_darwin_varargs.py"]
     sdk_native = [entry for entry in cpp_rows if entry["file"] == "tests/cpp/test_cpp_stdint_header.py"]
-    library_native = [entry for entry in cpp_rows if entry["file"] in {
-        "tests/cpp/test_cpp_ostream.py", "tests/cpp/test_cpp_stdexcept.py"}]
-    assert len(library_native) == 5
+    library_native = [entry for entry in cpp_rows if not entry["groups"] and entry["gates"]
+                      and entry not in vararg_native and entry not in sdk_native]
+    assert len(library_native) == 33
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 144 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 165 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 94
+    assert len(grouped_native) == 165 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 214 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 99
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}
-    assert len(with_reference) == 3
+    assert len(with_reference) == 4
     assert [rule for rule in actual["overrides"] if rule["domain"] == "cpp" and rule["lane"] == "ordinary"] == [
         {"domain": "cpp", "lane": "ordinary", "nodeid": node, "platforms": [MAC], "tools": {MAC: required[node]}}
         for node in native_ids]
@@ -344,14 +365,40 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     all_rows = [*cpp_rows, {"file": sdk_file, "function": sdk_function, "nodeid": sdk["nodeid"],
                           "canonical_nodeid": sdk["nodeid"], "lane": "reference", "groups": [], "gates": [],
                           "selected_by_repository": False, "reference_activity": "external-reference"}]
+    integration = []
+    for module, name, gate in (
+        ("tests/cpp/test_cpp_cfenv_header.py", "test_darwin_exception_flags_match_cpp17_reference",
+         "platforms=('darwin',), machines=('arm64', 'aarch64')"),
+        ("tests/cpp/test_cpp_target_conditionals.py", "test_conditionals_agree_with_the_installed_macos_sdk",
+         "unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE"),
+    ):
+        tree = ast.parse((ROOT / module).read_text())
+        case, = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+        assert [ast.unparse(m) for m in case.decorator_list] == [
+            "pytest.mark.integration", f"pytest.mark.pcc_gate({gate})"]
+        node = module + "::" + name
+        integration.append(dict(row(name, lane="integration", selected=False), file=module,
+                                nodeid=node, canonical_nodeid=node))
+    all_rows.extend(integration)
     frozen = copy.deepcopy(all_rows)
+    sdk_owner = owners.partition(all_rows, actual, "cpp", "integration", LINUX)
+    assert sdk_owner["transfers"] == [
+        dict(domain="cpp", lane="integration", nodeid=case["nodeid"], platform=MAC, tools=["clang++"])
+        for case in integration]
+    integration_modules = {entry["file"] for entry in integration}
+    integration_rows = [entry for entry in all_rows if entry["file"] in integration_modules]
+    mac_integration = owners.partition(integration_rows, actual, "cpp", "integration", MAC, complete=False)
+    assert mac_integration["local_nodeids"] == [case["nodeid"] for case in integration]
     linux = owners.partition(all_rows, actual, "cpp", "ordinary", LINUX)
     assert linux["local_nodeids"] == sorted(entry["canonical_nodeid"] for entry in cpp_rows
                                            if entry["lane"] == "ordinary" and entry not in native)
     assert linux["transfers"] == [dict(domain="cpp", lane="ordinary", nodeid=node, platform=MAC, tools=required[node])
                                     for node in native_ids]
     assert all_rows == frozen
-    mac_rows = copy.deepcopy(cpp_rows)
+    # Collect every node of each owned module, including other lanes.
+    ordinary_modules = {entry["file"] for entry in native}
+    mixed_rows = [entry for entry in all_rows if entry["file"] in ordinary_modules]
+    mac_rows = copy.deepcopy(mixed_rows)
     for entry in mac_rows:
         if entry in native:
             entry.update(selected_by_repository=True, gates=[{"unavailable": None}])
@@ -361,11 +408,11 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     assert owners.owner_modules(actual, "cpp", "ordinary", MAC) == sorted({entry["file"] for entry in native})
 
     # The routing declaration never satisfies an unavailable prerequisite.
-    unavailable = owners.partition(cpp_rows, actual, "cpp", "ordinary", MAC, complete=False)
+    unavailable = owners.partition(mixed_rows, actual, "cpp", "ordinary", MAC, complete=False)
     unrun = [dict(entry, status="UNRUN_PREREQUISITE") for entry in cpp_rows
              if entry["canonical_nodeid"] in unavailable["local_nodeids"] and not entry["selected_by_repository"]]
-    assert len(unrun) == 165 and [entry["canonical_nodeid"] for entry in unrun] == native_ids
-    assert run.campaign_status({"batches": [], "unrun": unrun, "lane_count": 165,
+    assert len(unrun) == len(native_ids) and [entry["canonical_nodeid"] for entry in unrun] == native_ids
+    assert run.campaign_status({"batches": [], "unrun": unrun, "lane_count": len(native_ids),
                                 "coverage": unavailable}) == "INCOMPLETE_UNRUN"
 
     # Neither an omitted/wrong owner nor bypassing the explicit source-only
