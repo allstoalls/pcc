@@ -560,6 +560,13 @@ keeps the source object live through the call. A pointer parameter receives
 the pointer value. Custom traits and allocators, static class lifetimes,
 checked access, and allocation failure exceptions remain open.
 
+The [view tests](../tests/cpp/test_cpp_string_view.py) exercise C++17
+borrowed narrow and wide ranges, embedded zeros, removal at either end,
+single-character search and swapping. Views retain their original pointers.
+An identical type imported again by a later header remains visible from
+the template definition that first saw it. This subset excludes checked
+access, custom traits, comparisons and conversion from an owning string.
+
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
 Repeat with `--only abort.cc`. Keep the original compiler check active.
