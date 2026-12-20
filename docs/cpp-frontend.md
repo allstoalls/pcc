@@ -518,6 +518,13 @@ the same narrow stream and buffer types. Other stream declarations
 support pointers and references. File streams, string streams, wide
 stream operations and position types still need implementations.
 
+The owned [memory header](../pcc/frontends/cpp/include/memory) implements
+single-object `unique_ptr` with the default deleter. The
+[lifetime tests](../tests/cpp/test_cpp_unique_ptr.py) cover dereference,
+member access, release, reset, member swap and destruction. Arrays, moves,
+custom deleters, boolean conversion and shared ownership remain open.
+The shared and weak pointer templates currently support declarations only.
+
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
 Repeat with `--only abort.cc`. Keep the original compiler check active.

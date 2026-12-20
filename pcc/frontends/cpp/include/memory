@@ -1,0 +1,57 @@
+// C++17 [unique.ptr.single], [unique.ptr.dltr.dflt], [util.smartptr].
+// Single objects and default deletion. Custom deleters, array owners and
+// move operations require additional class template and reference support.
+#ifndef _PCC_CXX_MEMORY
+#define _PCC_CXX_MEMORY
+#include <cstddef>
+#include <type_traits>
+#include <new>
+
+namespace std {
+template<class T> class allocator;
+template<class T> class shared_ptr;
+template<class T> class weak_ptr;
+template<class T> class enable_shared_from_this;
+
+template<class T> struct default_delete {
+    void operator()(T* __p) const { delete __p; }
+};
+
+template<class T, class D = default_delete<T> >
+class unique_ptr {
+    static_assert(is_same<D, default_delete<T> >::value, "custom deleters are not supported");
+    T* __ptr;
+public:
+    using element_type = T;
+    using pointer = T*;
+    using deleter_type = D;
+
+    unique_ptr() : __ptr(nullptr) {}
+    explicit unique_ptr(pointer __p) : __ptr(__p) {}
+    unique_ptr(const unique_ptr&) = delete;
+    unique_ptr& operator=(const unique_ptr&) = delete;
+    ~unique_ptr() { delete __ptr; }
+
+    pointer get() const { return __ptr; }
+    pointer operator->() const { return __ptr; }
+    T& operator*() const { return *__ptr; }
+
+    pointer release() {
+        pointer __old = __ptr;
+        __ptr = nullptr;
+        return __old;
+    }
+    void reset(pointer __next) {
+        pointer __old = __ptr;
+        __ptr = __next;
+        delete __old;
+    }
+    void reset() { reset(nullptr); }
+    void swap(unique_ptr& __other) {
+        pointer __old = __ptr;
+        __ptr = __other.__ptr;
+        __other.__ptr = __old;
+    }
+};
+}
+#endif
