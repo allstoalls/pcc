@@ -577,13 +577,11 @@ class CompareMembershipLoweringMixin:
         if complex_order is not None:
             return complex_order
 
-        # ``==``/``!=`` with a complex operand: py_obj_eq has no complex
-        # case, so two equal-valued complex boxes fell through to its
-        # identity-only default and compared unequal. Compare the
-        # (real, imag) component pairs instead.
-        complex_eq = self._emit_complex_value_equality(expr)
-        if complex_eq is not None:
-            return complex_eq
+        # Preserve both operands across callbacks. Static and dynamic
+        # complex equality share the exact integer and NaN rules.
+        if expr.op in ("==", "!=") and (
+                isinstance(expr.lhs.ty, ComplexType) or isinstance(expr.rhs.ty, ComplexType)):
+            return self._emit_owned_predicate(expr, False, object_compare=True)
 
         # Exact pointer-form ints need the source-aware ownership contract
         # even when ordinary locals use the boxed-int ABI.  Check this before
@@ -1036,9 +1034,9 @@ class CompareMembershipLoweringMixin:
             lhs_exact = isinstance(expr.lhs, StrLit)
             rhs_exact = isinstance(expr.rhs, StrLit)
             if lhs_exact and rhs_exact:
-                return self._emit_owned_string_predicate(expr, False)
+                return self._emit_owned_predicate(expr, False)
             dynamic_operand = "rhs" if lhs_exact else ("lhs" if rhs_exact else "both")
-            return self._emit_owned_string_predicate(
+            return self._emit_owned_predicate(
                 expr, False, object_compare=True, dynamic_operand=dynamic_operand,
             )
 
@@ -1069,13 +1067,13 @@ class CompareMembershipLoweringMixin:
         if self._is_object(lhs_ty) and self._is_object(rhs_ty):
             # direct valueclass constructors must project to boxed
             # valueboxes here (value equality), not identity instances
-            return self._emit_owned_string_predicate(expr, False, object_compare=True)
+            return self._emit_owned_predicate(expr, False, object_compare=True)
 
         if isinstance(lhs_ty, ClassType) or isinstance(rhs_ty, ClassType):
             # A class/scalar comparison may run either operand's protocol.
             # Keep evaluated owners alive through RHS effects and callbacks,
             # and retire them on both success and exception edges.
-            return self._emit_owned_string_predicate(expr, False, object_compare=True)
+            return self._emit_owned_predicate(expr, False, object_compare=True)
 
         lhs = self._emit_expr(expr.lhs)
         rhs = self._emit_expr(expr.rhs)
@@ -1330,14 +1328,14 @@ class CompareMembershipLoweringMixin:
         result.add_incoming(generic, generic_end)
         return result
 
-    def _emit_owned_string_predicate(
+    def _emit_owned_predicate(
         self,
         expr: Compare,
         contains: bool,
         object_compare: bool = False,
         dynamic_operand: str = "",
     ) -> ir.Value:
-        """Consume transient strings and preserve the LHS through RHS effects.
+        """Consume transient operands and preserve the LHS through RHS effects.
 
         ``dynamic_operand`` ("lhs"/"rhs"/"both") names the operands of an
         object comparison that may not be exact strs; any other is one.
@@ -1414,7 +1412,7 @@ class CompareMembershipLoweringMixin:
         # callbacks. The generic equality contract also permits a non-string
         # dynamic object to implement __eq__ against the string; an exact
         # str compares natively.
-        return self._emit_owned_string_predicate(
+        return self._emit_owned_predicate(
             expr, False, object_compare=True, dynamic_operand=dynamic_operand,
         )
 
@@ -1447,66 +1445,6 @@ class CompareMembershipLoweringMixin:
             open_dead_continuation=True,
         )
         return ir.Constant(_I1, 0)
-
-    def _emit_complex_value_equality(self, expr: Compare) -> Optional[ir.Value]:
-        """``==``/``!=`` when an operand is statically complex.
-
-        CPython compares complex numbers component-wise
-        (``complex(1, 2) == complex(1, 2)`` is True). ``py_obj_eq`` has no
-        PY_TYPE_COMPLEX case, so without this path two equal-valued boxes
-        reached its identity-only default and compared unequal. A
-        non-complex int/float/bool side coerces exactly as the runtime's
-        py_complex_real/py_complex_imag helpers do (real=value, imag=0.0).
-        Non-numeric other sides (str, list, ...) stay on the generic object
-        path, which is already unequal-by-type.
-        """
-        if expr.op not in ("==", "!="):
-            return None
-        lhs_ty = expr.lhs.ty
-        rhs_ty = expr.rhs.ty
-        if not isinstance(lhs_ty, ComplexType) and not isinstance(rhs_ty, ComplexType):
-            return None
-        numeric = (ComplexType, IntType, FloatType, BoolType)
-        if not isinstance(lhs_ty, numeric) or not isinstance(rhs_ty, numeric):
-            return None
-        lhs_obj = self._emit_as_object(expr.lhs)
-        rhs_obj = self._emit_as_object(expr.rhs)
-        lhs_re = self._emit_complex_component_f64(lhs_obj, "py_complex_real", "re.l")
-        lhs_im = self._emit_complex_component_f64(lhs_obj, "py_complex_imag", "im.l")
-        rhs_re = self._emit_complex_component_f64(rhs_obj, "py_complex_real", "re.r")
-        rhs_im = self._emit_complex_component_f64(rhs_obj, "py_complex_imag", "im.r")
-        re_eq = self.builder.fcmp_ordered(
-            "==", lhs_re, rhs_re, name=self._fresh("complex.eq.re")
-        )
-        im_eq = self.builder.fcmp_ordered(
-            "==", lhs_im, rhs_im, name=self._fresh("complex.eq.im")
-        )
-        eq = self.builder.and_(re_eq, im_eq, name=self._fresh("complex.eq"))
-        if expr.op == "!=":
-            return self.builder.not_(eq, name=self._fresh("complex.ne"))
-        return eq
-
-    def _emit_complex_component_f64(
-        self, obj: ir.Value, helper: str, label: str
-    ) -> ir.Value:
-        """One (real or imag) component of ``obj`` as a raw double.
-
-        ``py_complex_real``/``py_complex_imag`` return an owned boxed float
-        (and coerce int/float/bool operands); unbox it and release the
-        temporary box.
-        """
-        box = self.builder.call(
-            self.runtime[helper],
-            [obj],
-            name=self._fresh(f"complex.{label}.box"),
-        )
-        part = self.builder.call(
-            self.runtime["py_float_to_f64"],
-            [box],
-            name=self._fresh(f"complex.{label}"),
-        )
-        self.builder.call(self.runtime["py_decref"], [box])
-        return part
 
     def _emit_valueclass_payload_eq(self, expr: Compare) -> Optional[ir.Value]:
         if expr.op not in ("==", "!="):
@@ -1895,7 +1833,7 @@ class CompareMembershipLoweringMixin:
             isinstance(expr.rhs, StrLit)
             and isinstance(expr.lhs, StrLit)
         ):
-            return self._emit_owned_string_predicate(expr, True)
+            return self._emit_owned_predicate(expr, True)
 
         # Evaluate each operand once, in Python order. Preserve the original
         # domain until the container is known: a late CPython container must

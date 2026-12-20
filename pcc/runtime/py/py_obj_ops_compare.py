@@ -31,6 +31,7 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
+from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
 from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYMEMORYVIEWOBJECT_BASE_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
 from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
 from pcc.unsafe import (
@@ -44,6 +45,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     is_tagged_int,
+    load_f64,
     load_i8,
     load_i32,
     load_i64,
@@ -61,6 +63,7 @@ from pcc.unsafe import (
     store_i64,
     strlen,
     untag_int,
+    wrapping_mul_i64,
 )
 
 py_int_value_i64     = extern("py_int_value_i64",     (c_ptr,),                    c_int64)
@@ -692,6 +695,21 @@ def py_obj_ne_value(a, b) -> int:
     return 1 if equal == 0 else 0
 
 
+def _complex_numeric_equal(z, other, tag: int) -> int:
+    """Return -1 to defer to the other object's comparison protocol."""
+    real: float = load_f64(z, PYCOMPLEXOBJECT_REAL_OFFSET)
+    imag: float = load_f64(z, PYCOMPLEXOBJECT_IMAG_OFFSET)
+    if tag == PY_TYPE_COMPLEX:
+        return 1 if (real == load_f64(other, PYCOMPLEXOBJECT_REAL_OFFSET)
+                     and imag == load_f64(other, PYCOMPLEXOBJECT_IMAG_OFFSET)) else 0
+    if tag == PY_TYPE_FLOAT:
+        return 1 if imag == 0.0 and real == py_float_to_f64(other) else 0
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        # Converting a wide integer to double can lose low bits or overflow.
+        return 1 if imag == 0.0 and py_int_f64_cmp(other, real) == 0 else 0
+    return -1
+
+
 @c_abi_export("py_obj_eq_value")
 def py_obj_eq_value(a, b) -> int:
     if ptr_is_null(a) != 0:
@@ -707,7 +725,7 @@ def py_obj_eq_value(a, b) -> int:
         return _slice_compare_bit(a, b, 2)
     if ptr_eq(a, b) != 0:
         # A live weakref delegates even self-comparison to its referent.
-        if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_INSTANCE
+        if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_COMPLEX and ta != PY_TYPE_INSTANCE
                 and ta != PY_TYPE_WEAKREF and ta < PY_TYPE_USER_CLASS_START):
             return 1
 
@@ -770,6 +788,15 @@ def py_obj_eq_value(a, b) -> int:
             if py_int_f64_cmp(a, py_float_to_f64(b)) == 0:
                 return 1
             return 0
+
+    if ta == PY_TYPE_COMPLEX:
+        answer: int = _complex_numeric_equal(a, b, tb)
+        if answer >= 0:
+            return answer
+    elif tb == PY_TYPE_COMPLEX:
+        reflected: int = _complex_numeric_equal(b, a, ta)
+        if reflected >= 0:
+            return reflected
 
     if _is_bytes_like_tag(ta) != 0:
         if _is_bytes_like_tag(tb) != 0:
@@ -969,6 +996,13 @@ def py_obj_hash(o) -> int:
         return _hash_bigint(o)
     if tag == PY_TYPE_FLOAT:                      # FLOAT
         return _hash_f64_bits(load_i64(o, PYFLOATOBJECT_VALUE_OFFSET), o)
+    if tag == PY_TYPE_COMPLEX:
+        # CPython's 64-bit numeric hash. A zero imaginary component must
+        # agree with every equal float, integer and boolean dictionary key.
+        real_hash: int = _hash_f64_bits(load_i64(o, PYCOMPLEXOBJECT_REAL_OFFSET), o)
+        imag_hash: int = _hash_f64_bits(load_i64(o, PYCOMPLEXOBJECT_IMAG_OFFSET), o)
+        combined: int = real_hash + wrapping_mul_i64(imag_hash, 1000003)
+        return -2 if combined == -1 else combined
     if tag == PY_TYPE_STR:                      # STR — FNV-1a with cache @32
         cached: int = load_i64(o, PYSTROBJECT_HASH_OFFSET)
         if cached != -1:

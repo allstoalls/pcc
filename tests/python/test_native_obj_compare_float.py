@@ -101,11 +101,11 @@ def test_runtime_object_comparison_has_one_behavior_owner():
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
 
-    # The object-vs-object path moved into ``_emit_owned_string_predicate``
+    # The object-vs-object path moved into ``_emit_owned_predicate``
     # (it adds operand ownership); it must still delegate to the owner rather
     # than re-select the runtime symbols.
     predicate_source = textwrap.dedent(
-        inspect.getsource(CompareMembershipLoweringMixin._emit_owned_string_predicate)
+        inspect.getsource(CompareMembershipLoweringMixin._emit_owned_predicate)
     )
     predicate_strings = {
         node.value
