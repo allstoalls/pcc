@@ -24,11 +24,17 @@ def declaration_serial():
     return _serials[0]
 
 
+def _next_declaration_serial():
+    # A namespace using-declaration or using-directive changes lookup
+    # even if it reuses existing symbols without allocating a new one.
+    _serials[0] += 1
+    return _serials[0]
+
+
 class Symbol:
     def __init__(self, name, kind, coord, c_name=None, arity=None,
                  dtype="int", parameters=None):
-        _serials[0] += 1
-        self.serial = _serials[0]
+        self.serial = _next_declaration_serial()
         self.name = name
         self.kind = kind
         self.coord = coord
@@ -414,7 +420,7 @@ class Scope:
         if namespace not in self.using_directives:
             self.using_directives.append(namespace)
             if self.kind == "namespace":
-                self.directive_serials[namespace] = declaration_serial()
+                self.directive_serials[namespace] = _next_declaration_serial()
 
     def add_using_declaration(self, symbol, coord):
         if symbol.name in self.forbidden_redeclarations:
@@ -442,11 +448,16 @@ class Scope:
                         raise CppDiagnostic("cpp.using-declaration-conflict",
                                             "imported function conflicts with a local declaration", coord)
         merged = self._merge([s for s in (previous, symbol) if s is not None], symbol.name, coord)
+        # [namespace.udecl] Reimporting a type that is already visible does
+        # not move its point of declaration past a retained template body.
+        # Function groups still need a new snapshot when overloads change.
+        if previous is merged and merged.kind == "type":
+            return
         if merged.kind == "function":
             snapshot = Symbol(symbol.name, "function", coord)
             snapshot.overloads = list(merged.overloads)
             merged = snapshot
-        self.using_serials[symbol.name] = declaration_serial()
+        self.using_serials[symbol.name] = _next_declaration_serial()
         self.names[symbol.name] = merged
 
     def lookup_lexical(self, name):

@@ -19,6 +19,23 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('repeated-using-keeps-first-visibility', 42, r'''
+namespace common { using Size = unsigned long; }
+namespace owner {
+    using common::Size;
+    template<class T> struct View {
+        typedef T value_type;
+        Size count;
+        int size() const { return int(count); }
+    };
+    using common::Size;
+}
+int cpp_test_entry() {
+    owner::View<int> view;
+    view.count = 42;
+    return view.size();
+}
+'''),
     ('member-arrow-chain', 42, r'''
 struct Item { int n; int read() const { return n; } };
 struct Cursor {
@@ -341,6 +358,24 @@ GAPS = (
 
 def units(source, target='arm64-apple-darwin'):
     return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
+
+
+def test_repeated_using_does_not_make_a_late_type_visible_earlier():
+    source = """
+namespace common { using Size = unsigned long; }
+namespace owner {
+    template<class T> struct View {
+        typedef T value_type;
+        Size count;
+    };
+    using common::Size;
+    using common::Size;
+}
+int f() { return sizeof(owner::View<int>); }
+"""
+    with pytest.raises(CppDiagnostic) as rejected:
+        CppParser().parse(source)
+    assert rejected.value.code == "cpp.unsupported.dependent-lookup"
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

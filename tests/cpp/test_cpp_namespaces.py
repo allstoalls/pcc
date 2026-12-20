@@ -225,3 +225,19 @@ def test_original_namespace_function_template_retains_declaring_scope():
     assert origin.owner is namespace
     assert origin.defined and origin.pattern is not None
     assert not tree.ext  # An unused template must not force an instantiation.
+
+
+def test_using_directive_has_a_distinct_first_point_of_visibility():
+    parser = CppParser()
+    parser.parse("namespace source { using counter = unsigned; } using namespace source;")
+    receiver = parser.scope
+    source = receiver.names["source"].namespace_scope
+    value = source.names["counter"]
+    before = value.serial
+    after = receiver.directive_serials[source]
+    assert after > before
+    receiver.add_using_directive(source)
+    receiver.definition_horizon = before
+    assert receiver.lookup("counter") is None
+    receiver.definition_horizon = after
+    assert receiver.lookup("counter") is value
