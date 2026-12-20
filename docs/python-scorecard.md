@@ -1,4 +1,49 @@
-# pcc vs Codon — 8-axis scorecard
+# Python semantics and native evidence
+
+## Current assessment on 2026-12-20
+
+The April scorecard below measured a compiler that could fall back to
+libpython. Its 106/137 result cannot establish native compatibility.
+The current native target requires an independent CPython 3.15.0 oracle,
+host pcc0 and self-hosted pcc1. Both compilers must build the same input
+with the self backend. Check exit status, stdout, stderr and native
+linkage before comparing speed. An identical self-host pair can reproduce
+the same semantic error.
+
+| Evidence | Observed scope | Remaining work |
+| --- | --- | --- |
+| [Feature inventory](../specs/features/python.json) | 57 bounded entries at `a6be1e267`, including 50 marked supported | Six explicitly unimplemented entries and one missing identifier entry. The inventory itself is incomplete. |
+| [Replacement contract](compat/pcc1-cpython-replacement-matrix.json) | 26 surfaces marked supported and unverified, five excluded | Execute the obligations per surface and keep exclusions visible. |
+| Paired manifests for [programs](../tests/host_pcc_pcc1_parity_manifest.json), [corpus](../tests/host_pcc_pcc1_corpus_parity_manifest.json) and [intent](../tests/host_pcc_pcc1_intent_parity_manifest.json) | 175, 177 and 296 candidate entries respectively | Each manifest is an input list. Check actual executions and retain every missing result. |
+| [Local arm64 builds](status.md) | On macOS and Linux, the ten-program sample at `222b507d5` matched CPython with both compilers | Expand the sample independently of the compiler byte comparison. |
+| [CPython Lib/test](../scripts/cpython_conformance/run.py) | At CPython `v3.15.0`, the harness collected and passed 6 unary, 31 boolean and 7 augmented-assignment cases on the reference interpreter | Native results need the same plan, a successful compile and a completed replay for each compiler. |
+
+The six explicit gaps concern annotation scopes, lazy aliases, builtin
+container bases, owned module bases, abstract decorator values and
+unlowered subscripted bases. The ledger records narrow scopes. Inspect
+the failing source before treating any one entry as a language-wide gap.
+The first dynamic lookup probe uses the implicit caller namespaces of
+`eval` in CPython's `test_unary`. It exercises the source operand,
+locals snapshot, global resolution and dynamic integer arithmetic together.
+
+### Protecting existing behavior and cost
+
+1. Save the source and runtime digests, target, compiler identities,
+   worker counts and cache state. Keep the baseline cases and their
+   statuses. The harness distinguishes a reference-only run from an
+   attempted native build with zero passing cases. An absent rate has no
+   place in release statistics.
+2. Run the previous passing cases as well as the new regression. A change
+   to a scoped builtin must keep shadowing, argument evaluation order,
+   alias identity, exception cleanup and collection observable. Compare
+   emitted code for unrelated calls and keep cold paths out of hot loops.
+3. Compare at least five alternating pairs and an independently rebuilt
+   unchanged control for performance changes. Retain both full-stage
+   wall times, process-tree RSS, and the independent service benchmarks.
+   A faster subset cannot compensate for a missing case or a new fallback.
+   See the [validation workflow](validation-workflow.md).
+
+## Historical April 2026 comparison with Codon
 
 Per `docs/plans/python-frontend-plan.md` §Positioning. Measured
 2026-04-20 after Phase 4 CPython-fallback landed.

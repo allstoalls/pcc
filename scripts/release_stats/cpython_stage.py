@@ -37,6 +37,19 @@ def _summary(run_dir: Path, identity: dict) -> dict:
     measured = _measured_revision(run_dir, harness_identity)
     if not measured:
         raise ValueError("imported CPython run has no measured pcc revision: " + str(run_dir))
+    if (summary.get("baseline_only") or harness_identity.get("baseline_only")
+            or summary.get("compatibility_rate") is None):
+        raise ValueError("imported CPython run has no measured native rate")
+    if not summary.get("identity") or summary["identity"] != harness_identity.get("key"):
+        raise ValueError("CPython summary and harness identities differ")
+    if "baseline_only" not in summary:
+        # Older baseline-only runs wrote a numeric zero. Inspect the
+        # original per-module records before accepting any such report.
+        for module, _, _ in summary["per_module"]:
+            record = read_json(run_dir / "results" / (module + ".json"))
+            if (record.get("identity") != summary["identity"]
+                    or record.get("native", {}).get("skipped") == "baseline only"):
+                raise ValueError("unverified native measurement for " + module)
     identity = dict(identity, pcc={"revision": measured, "source": "harness run",
                                    "modified_paths": None})
     # The run's own completion time, not when this summary was made.

@@ -214,6 +214,25 @@ def test_imported_conformance_without_source_identity_is_not_relabelled(tmp_path
         cpython_stage._summary(tmp_path, _stage("cpython")["identity"])
 
 
+def test_conformance_import_requires_a_native_measurement_with_matching_identity(tmp_path):
+    run = tmp_path / "summary.json"
+    (tmp_path / "identity.json").write_text(json.dumps({"pcc_head": "abc", "key": "run"}))
+    run.write_text(json.dumps({"totals": {}, "baseline_only": True, "compatibility_rate": 0}))
+    with pytest.raises(ValueError, match="no measured native rate"):
+        cpython_stage._summary(tmp_path, _stage("cpython")["identity"])
+    run.write_text(json.dumps({"totals": {}, "identity": "other", "compatibility_rate": 1}))
+    with pytest.raises(ValueError, match="identities differ"):
+        cpython_stage._summary(tmp_path, _stage("cpython")["identity"])
+    run.write_text(json.dumps({"totals": {}, "identity": "run", "compatibility_rate": 0,
+                               "per_module": [["test_one", 1, 0]]}))
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "test_one.json").write_text(json.dumps({
+        "identity": "run", "native": {"skipped": "baseline only"},
+    }))
+    with pytest.raises(ValueError, match="unverified native measurement"):
+        cpython_stage._summary(tmp_path, _stage("cpython")["identity"])
+
+
 def _sdist_bytes(kind, names):
     """Synthetic data only: never install, import or execute an archived file."""
     content = b"raise RuntimeError('archive contents must not execute')\n"

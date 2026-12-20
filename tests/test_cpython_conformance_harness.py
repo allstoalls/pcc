@@ -9,6 +9,7 @@ case compiles that module with pcc and replays the baseline plan.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import textwrap
@@ -190,6 +191,53 @@ def test_runner_accounts_every_case_status_under_cpython(tmp_path):
     assert result["baseline"]["test.test_synthetic.Basic.test_failing_cleanup"][1] == \
         "a cleanup function raised"
     assert result["score"]["baseline_success"] == 2  # test_pass and test_expected_failure
+    summary = harness.summarize(paths, "key", baseline_only=True)
+    assert summary["compatibility_rate"] is None
+    assert summary["totals"]["native_success"] is None
+    assert summary["per_module"] == [["test_synthetic", 2, None]]
+    assert "Native compatibility was not measured" in harness.summary_markdown(summary)
+    with pytest.raises(ValueError, match="mode mismatch"):
+        harness.summarize(paths, "key", baseline_only=False)
+
+
+def test_summarizing_a_saved_baseline_preserves_the_original_identity(tmp_path):
+    harness = _harness()
+    paths = _paths(harness, tmp_path / "out")
+    saved = {"pcc_head": "previous-compiler"}
+    key = harness.identity_key(saved)
+    path = paths["out"] / "identity.json"
+    harness._write_json(path, {**saved, "key": key})
+    original = path.read_bytes()
+    baseline = {"m.C.test_one": ["PASS", ""]}
+    harness._write_json(paths["results"] / "m.json", {
+        "module": "m", "identity": key, "plan": [["C", "m.C", ["test_one"]]],
+        "baseline": baseline, "native": {"skipped": "baseline only"},
+        "native_cases": {}, "score": harness.score(baseline, {}),
+    })
+    assert harness.main(["--cpython-src", str(tmp_path), "--out", str(paths["out"]),
+                         "--summarize-only"]) == 0
+    report = json.loads((paths["out"] / "summary.json").read_text())
+    assert report["compatibility_rate"] is None and report["baseline_only"]
+    assert report["totals"]["baseline_cases"] == 1
+    assert path.read_bytes() == original
+
+
+def test_zero_success_and_missing_measurements_are_distinct(tmp_path):
+    harness = _harness()
+    paths = _paths(harness, tmp_path)
+    assert harness.summarize(paths, "run")["compatibility_rate"] is None
+    base = {"m.C.test_one": ["PASS", ""]}
+    harness._write_json(paths["results"] / "m.json", {
+        "module": "m", "identity": "run", "plan": [["C", "m.C", ["test_one"]]],
+        "baseline": base, "native": {"compile": {"error": "unsupported"}},
+        "native_cases": {}, "score": harness.score(base, {}),
+    })
+    summary = harness.summarize(paths, "run")
+    assert summary["compatibility_rate"] == 0.0
+    assert summary["modules_compile_failed"] == [["m", "unsupported"]]
+    assert "0.00%" in harness.summary_markdown(summary)
+    with pytest.raises(ValueError, match="mode mismatch"):
+        harness.summarize(paths, "run", baseline_only=True)
 
 
 def test_score_counts_only_baseline_successes():

@@ -139,6 +139,7 @@ def identity(args) -> dict:
         "pcc_diff_sha256": _sha256_bytes(diff),
         "pcc_untracked": untracked.splitlines(),
         "pcc_command": args.pcc,
+        "baseline_only": args.baseline_only,
         "runtime_archive": str(archive) if archive else "",
         "runtime_archive_sha256": _sha256_file(Path(archive)) if archive else "",
         "cpython_src": str(args.cpython_src),
@@ -381,11 +382,16 @@ def category(detail: str) -> str:
     return text[:160]
 
 
-def summarize(paths: dict, key: str) -> dict:
+def summarize(paths: dict, key: str, *, baseline_only: bool | None = None) -> dict:
     results = []
     for path in sorted(paths["results"].glob("*.json")):
         value = json.loads(path.read_text(encoding="utf-8"))
         if value.get("identity") == key:
+            skipped = value.get("native", {}).get("skipped") == "baseline only"
+            if baseline_only is None:
+                baseline_only = skipped  # Pre-mode identities need their result records.
+            if skipped != baseline_only:
+                raise ValueError("conformance measurement mode mismatch for " + path.name)
             results.append(value)
     totals = {"modules": len(results), "baseline_cases": 0, "baseline_success": 0,
               "native_success": 0, "native_unreported": 0}
@@ -419,17 +425,23 @@ def summarize(paths: dict, key: str) -> dict:
             failure_categories[name] = failure_categories.get(name, 0) + 1
         per_module.append([result["module"], module_score["baseline_success"],
                            module_score["native_success"]])
-    rate = (totals["native_success"] / totals["baseline_success"]) if totals["baseline_success"] else 0.0
+    rate = None
+    if baseline_only:
+        totals["native_success"] = totals["native_unreported"] = None
+    elif totals["baseline_success"]:
+        rate = round(totals["native_success"] / totals["baseline_success"], 6)
     summary = {
         "identity": key,
         "totals": totals,
-        "compatibility_rate": round(rate, 6),
+        "baseline_only": bool(baseline_only),
+        "compatibility_rate": rate,
         "modules_without_baseline": no_baseline,
         "modules_compile_failed": compile_failed,
         "modules_native_incomplete": native_crashed,
         "compile_failure_categories": sorted(compile_categories.items(), key=lambda item: -item[1]),
         "case_failure_categories": sorted(failure_categories.items(), key=lambda item: -item[1]),
-        "per_module": sorted(per_module, key=lambda item: item[2] - item[1]),
+        "per_module": ([[name, count, None] for name, count, _ in per_module] if baseline_only
+                       else sorted(per_module, key=lambda item: item[2] - item[1])),
     }
     _write_json(paths["out"] / "summary.json", summary)
     (paths["out"] / "summary.md").write_text(summary_markdown(summary), encoding="utf-8")
@@ -438,6 +450,24 @@ def summarize(paths: dict, key: str) -> dict:
 
 def summary_markdown(summary: dict) -> str:
     totals = summary["totals"]
+    if summary["baseline_only"]:
+        lines = [
+            "# CPython Lib/test baseline",
+            "",
+            f"Run `{summary['identity']}` collected {totals['baseline_cases']} cases across "
+            f"{totals['modules']} modules. CPython passed {totals['baseline_success']} cases.",
+            "Native compatibility was not measured.",
+            "",
+            "## CPython successes per module",
+            "",
+        ]
+        for module, expected, _ in summary["per_module"]:
+            lines.append(f"- {module} — {expected}")
+        for module, error in summary["modules_without_baseline"]:
+            lines.append(f"- {module} — missing baseline ({error})")
+        return "\n".join(lines) + "\n"
+    rate = summary["compatibility_rate"]
+    display = "undefined (no baseline successes)" if rate is None else f"{rate * 100:.2f}%"
     lines = [
         "# CPython Lib/test conformance",
         "",
@@ -449,7 +479,7 @@ def summary_markdown(summary: dict) -> str:
         f"(of {totals['baseline_cases']} collected)",
         f"- of those, succeeding natively: {totals['native_success']} "
         f"(unreported natively: {totals['native_unreported']})",
-        f"- compatibility rate: {summary['compatibility_rate'] * 100:.2f}%",
+        f"- compatibility rate: {display}",
         "",
         "## Compile failures by cause (CPython-succeeding cases lost)",
         "",
@@ -501,13 +531,21 @@ def main(argv=None) -> int:
              "results": out / "results", "bin": out / "bin"}
     for name in ("results", "work", "bin"):
         paths[name].mkdir(parents=True, exist_ok=True)
+    if args.summarize_only:
+        # Summarization must not retag saved runs after a compiler change.
+        recorded = json.loads((out / "identity.json").read_text(encoding="utf-8"))
+        key = recorded.pop("key")
+        if key != identity_key(recorded):
+            parser.error("recorded conformance identity does not match its key")
+        mode = recorded.get("baseline_only")
+        if args.baseline_only and mode is False:
+            parser.error("recorded run includes native execution")
+        summary = summarize(paths, key, baseline_only=True if args.baseline_only else mode)
+        print(json.dumps(summary["totals"]), summary["compatibility_rate"])
+        return 0
     run_identity = identity(args)
     key = identity_key(run_identity)
     _write_json(out / "identity.json", {"key": key, **run_identity})
-    if args.summarize_only:
-        summary = summarize(paths, key)
-        print(json.dumps(summary["totals"]), summary["compatibility_rate"])
-        return 0
     stage(args.cpython_src, paths["stage"])
     modules = args.modules or discover_modules(args.cpython_src)
     pending = []
@@ -526,6 +564,9 @@ def main(argv=None) -> int:
         native = result.get("native", {})
         note = native.get("skipped") or native.get("compile", {}).get("error") or \
             native.get("run", {}).get("error") or ""
+        if args.baseline_only:
+            print(f"{result['module']} CPython successes={module_score['baseline_success']}", flush=True)
+            return
         print(f"{result['module']}: {module_score['native_success']}/"
               f"{module_score['baseline_success']} {note[:160]}", flush=True)
 
@@ -549,8 +590,10 @@ def main(argv=None) -> int:
                 result = future.result()
                 if result is not None:
                     report(result)
-    summary = summarize(paths, key)
-    print(json.dumps(summary["totals"]), f"rate={summary['compatibility_rate'] * 100:.2f}%", flush=True)
+    summary = summarize(paths, key, baseline_only=args.baseline_only)
+    rate = summary["compatibility_rate"]
+    print(json.dumps(summary["totals"]), "rate=unmeasured" if rate is None else f"rate={rate * 100:.2f}%",
+          flush=True)
     return 0
 
 
