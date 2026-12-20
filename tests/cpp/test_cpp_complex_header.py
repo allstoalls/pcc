@@ -89,7 +89,18 @@ def test_real_compatibility_header_preserves_lookup_and_reserved_guards(suffix, 
     assert 'int user_owned_header;' in text and 'class complex;' not in text
 
 
-@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
+def test_linux_arm64_inline_members_have_weak_linkage():
+    parser = parse(HEAD + 'double placeholder(std::complex<double>*);', 'aarch64-unknown-linux-gnu')
+    overloads = parser.scope.names['std'].namespace_scope.names['norm'].overloads
+    scalar = [f for f in overloads if not f.template_parameters]
+    assert len(scalar) == len(INTEGER) + 3
+    for function in scalar:
+        assert function.defined == (function.parameters[0] != 'long double')
+        if function.defined:
+            assert function.definition_linkage == 'external_odr'
+
+
+@pytest.mark.parametrize('target', ('x86_64-pc-windows-msvc',))
 def test_target_without_external_odr_keeps_declarations_not_strong_fallback(target):
     parser = parse(HEAD + 'double placeholder(std::complex<double>*);', target)
     overloads = parser.scope.names['std'].namespace_scope.names['norm'].overloads

@@ -12,7 +12,7 @@ from .arm64_asm_driver import assemble_file as assemble_sections
 from .elf_x86_64 import (
     EM_AARCH64, ElfError, ElfObject, ElfRelocation, ElfSection, ElfSymbol,
     SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHN_UNDEF,
-    SHT_NOBITS, SHT_PROGBITS, STB_GLOBAL, STB_LOCAL, STT_FUNC,
+    SHT_NOBITS, SHT_PROGBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC,
     STT_NOTYPE, STT_OBJECT, STT_TLS, STV_DEFAULT, STV_HIDDEN,
 )
 
@@ -60,13 +60,20 @@ def from_sections(sections, undefined=()) -> ElfObject:
     for index, section in enumerate(sections, 1):
         name, flags = _section_spec(section)
         for symbol in section.symbols:
-            if symbol.weak_definition:
-                raise ElfError("external_odr function definitions unavailable for AArch64 ELF")
             kind = STT_TLS if flags & SHF_TLS else (
                 STT_FUNC if flags & SHF_EXECINSTR else STT_OBJECT
             )
-            record = ElfSymbol(symbol.name, index, symbol.offset, 0,
-                               STB_GLOBAL if symbol.external else STB_LOCAL,
+            binding = STB_GLOBAL if symbol.external else STB_LOCAL
+            if symbol.weak_definition:
+                # The shared encoder leaves a named relocation even for a
+                # call in the defining unit. ELF chooses the winning symbol
+                # for that call and for every address taken in other units.
+                if not symbol.external or not symbol.name:
+                    raise ElfError("AArch64 ELF weak definitions require a named external symbol")
+                if name not in (".text", ".rodata", ".data.rel.ro"):
+                    raise ElfError("unsupported AArch64 ELF weak definition section: " + name)
+                binding = STB_WEAK
+            record = ElfSymbol(symbol.name, index, symbol.offset, 0, binding,
                                kind, STV_HIDDEN if symbol.private_external else STV_DEFAULT)
             (public if symbol.external else local).append(record)
             if kind == STT_TLS:

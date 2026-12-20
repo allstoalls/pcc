@@ -93,15 +93,16 @@ def test_ordinary_wire_omits_marker_and_legacy_module_remains_readable(tmp_path,
     assert path.read_bytes() == first_bytes
 
 
-@pytest.mark.parametrize("target", [TARGET, "amd64-linux", "arm64-apple-darwin", "aarch64-apple-macosx15.0"])
+@pytest.mark.parametrize("target", [TARGET, "amd64-linux", "arm64-apple-darwin", "aarch64-apple-macosx15.0",
+                                    "aarch64-unknown-linux-gnu", "arm64-linux-musl"])
 def test_capability_uses_owned_target_contract(target):
     assert supports_external_odr_function_definitions(target)
 
 
-@pytest.mark.parametrize("target", ["aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-linux-windows-msvc", "arm64-notapple-darwinjunk"])
+@pytest.mark.parametrize("target", ["arm64-linuxjunk", "x86_64-pc-windows-msvc", "x86_64-linux-windows-msvc", "arm64-notapple-darwinjunk"])
 def test_unsupported_targets_are_not_admitted(target):
     assert not supports_external_odr_function_definitions(target)
-    diagnostic = ("unsupported C target ABI" if target == "arm64-notapple-darwinjunk"
+    diagnostic = ("unsupported C target ABI" if target in ("arm64-notapple-darwinjunk", "arm64-linuxjunk")
                   else "external_odr.*unavailable")
     with pytest.raises(ValueError, match=diagnostic):
         _module("int f(void) { return 7; }", target=target)
@@ -302,5 +303,14 @@ def test_aarch64_elf_section_api_cannot_silently_drop_weak_definition():
     section = Section("__text", "__TEXT", b"\xc0\x03\x5f\xd6",
                       flags=macho_spec.S_ATTR_PURE_INSTRUCTIONS | macho_spec.S_ATTR_SOME_INSTRUCTIONS,
                       symbols=(TextSymbol("f", 0, weak_definition=True),))
-    with pytest.raises(elf.ElfError, match="external_odr.*unavailable"):
-        from_sections([section])
+    obj = from_sections([section])
+    assert obj.machine == elf.EM_AARCH64
+    assert obj.symbols[1].binding == elf.STB_WEAK
+    assert obj.symbols[1].type == elf.STT_FUNC
+    local = Section("__text", "__TEXT", section.data, flags=section.flags,
+                    symbols=(TextSymbol("f", 0, external=False, weak_definition=True),))
+    with pytest.raises(elf.ElfError, match="named external"):
+        from_sections([local])
+    for name in ("__data", "__thread_data"):
+        with pytest.raises(elf.ElfError, match="weak definition section"):
+            from_sections([Section(name, "__DATA", b"1234", symbols=section.symbols)])

@@ -77,7 +77,7 @@ const int *addr(void) { return &value.key; }
     assert ".weak_definition _value" in emit_aarch64_darwin_asm(str(module))
 
 
-@pytest.mark.parametrize("target", ["aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+@pytest.mark.parametrize("target", ["x86_64-pc-windows-msvc"])
 def test_target_capability_is_explicit(target):
     with pytest.raises(CodegenError, match="external_odr data.*unavailable"):
         _module("const int value=7;", target)

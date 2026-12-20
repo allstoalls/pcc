@@ -492,9 +492,13 @@ Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/
 exercise construction from a C string, copy construction, reference assignment,
 virtual `what()` and normal cleanup. The message stays alive after the original
 buffer and exception go out of scope. Allocation failure terminates the program.
-String constructors, throwing and stack unwinding remain open. An independent
-message copy example emitted an x86-64 Linux object. On Linux arm64 it reached
-the existing [external ODR linkage restriction](../pcc/backend/definition_linkage.py).
+String constructors, throwing and stack unwinding remain open.
+
+The AArch64 Linux ELF writer preserves weak definitions for functions and
+read-only objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
+check calls, stored addresses and strong overrides in both link orders,
+with and without an intermediate relocatable link. Writable weak objects
+and thread-local weak definitions remain unsupported on this path.
 
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.

@@ -254,13 +254,17 @@ def test_invalid_programs_are_rejected(source, code):
         assert error.value.code == code, source
 
 
-# Both remaining targets reject external-ODR instantiation before entering
-# the body. Check the same valid member call admitted by the other two.
+def test_linux_arm64_admits_the_same_external_member_call():
+    target = 'aarch64-unknown-linux-gnu'
+    CppParser(target_triple=target).parse(units(MEMBER_USE, target)[0][1])
+
+
+# COFF still needs its own external-ODR representation.
 @pytest.mark.parametrize('target,source,code', [
     ('arm64-apple-darwin', source, code) for source, code in GAPS
 ] + [
     (target, MEMBER_USE, 'cpp.unsupported.external-odr')
-    for target in ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc')
+    for target in ('x86_64-pc-windows-msvc',)
 ])
 def test_unimplemented_forms_stay_diagnosed(target, source, code):
     with pytest.raises(CppDiagnostic) as error:
