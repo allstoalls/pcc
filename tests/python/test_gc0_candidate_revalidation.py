@@ -67,6 +67,81 @@ static PyObject *finalize(PyObject *self) {
     return py_None;
 }
 
+static int graph_case(int mask, int roots, int wide) {
+    /* Each list owns itself, so no unrooted vertex can disappear by ordinary
+     * decref before the candidate pass. Add edges after candidate discovery. */
+    PyObject *nodes[69];
+    uintptr_t identities[69];
+    char retained[70];
+    Candidate batch[69];
+    void *handles[3] = {0, 0, 0};
+    int size = wide ? 69 : 3;
+    for (int i = 0; i < size; ++i) {
+        nodes[i] = py_list_new(0);
+        if (!nodes[i]) return fail(41);
+        identities[i] = (uintptr_t)nodes[i];
+        retained[i] = '0';
+        py_list_append(nodes[i], nodes[i]);
+    }
+    retained[size] = 0;
+    for (int i = 0; i < size; ++i)
+        batch[size - 1 - i] = record(nodes[i]);
+    if (wide) {
+        /* Exceed the 64-item inline worklist. Its oldest child is the
+         * only path to 67. The last vertex stays disconnected. */
+        for (int j = 1; j <= 66; ++j) py_list_append(nodes[0], nodes[j]);
+        py_list_append(nodes[1], nodes[67]);
+    } else {
+        int bit = 1;
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                if (i == j) continue;
+                if (mask & bit) {
+                    py_list_append(nodes[i], nodes[j]);
+                    py_list_append(nodes[i], nodes[j]);
+                }
+                bit <<= 1;
+            }
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (roots & (1 << i)) {
+            handles[i] = pcc_gc_scheduler_root_register_handle(&nodes[i]);
+            if (!handles[i]) return fail(42);
+        }
+    }
+    for (int i = 0; i < size; ++i) py_decref(nodes[i]);
+    int removed = (int)pcc_gc_backend0_collect_candidates(batch, size);
+    if (!clean_context() || py_err_occurred()) return fail(43);
+    /* Equal totals can hide the loss of one live vertex in exchange for
+     * a dead one. Inspect owned snapshot entries under the same stop. Do
+     * not dereference a freed vertex or compare an expired C pointer. */
+    PyObject *live = py_gc_get_objects();
+    if (!live) return fail(49);
+    int64_t length = py_list_len(live);
+    for (int64_t k = 0; k < length; ++k) {
+        PyObject *obj = py_list_get(live, k);
+        if (!obj || obj == live) return fail(50);
+        for (int j = 0; j < size; ++j) {
+            if ((uintptr_t)obj == identities[j]) {
+                if (retained[j] != '0') return fail(51);
+                retained[j] = '1';
+            }
+        }
+        py_decref(obj);
+    }
+    py_decref(live);
+    if (!clean_context() || py_err_occurred()) return fail(52);
+    for (int i = 0; i < 3; ++i)
+        if (handles[i]) pcc_gc_scheduler_root_unregister_handle(handles[i]);
+    release_view();
+    int rest = (int)py_gc_collect();
+    if (!clean_context() || py_err_occurred()) return fail(44);
+    printf("graph %d %d %d %d %d %s\n", size, mask, roots, removed, rest, retained);
+    if (removed < 0 || rest < 0 || removed + rest != size) return fail(45);
+    return 0;
+}
+
 int main(void) {
     if (pcc_threads_enabled() != 1) return fail(2);
     py_gc_disable();
@@ -185,6 +260,11 @@ int main(void) {
     /* The ordinary full-heap entry still collects objects outside any subset. */
     child = py_list_new(0); py_list_append(child, child); py_decref(child);
     if (py_gc_collect() < 1 || !clean_context()) return fail(27);
+    for (int mask = 0; mask < 64; ++mask)
+        for (int roots = 0; roots < 8; ++roots)
+            if (graph_case(mask, roots, 0)) return fail(46);
+    if (graph_case(0, 1, 1)) return fail(47);
+    if (pcc_gc_tracking_materialized || pcc_thread_owns_stopped_world()) return fail(48);
     puts("GC0_CANDIDATE_REVALIDATION_OK");
     return 0;
 }
@@ -195,6 +275,7 @@ int main(void) {
 def test_native_candidate_revalidation_preserves_current_roots_and_resurrection(tmp_path, pcc_runtime_archive):
     from pcc.proof.candidate_revalidation import retain
     from tests.owned_c_execution import compile_owned_c_with_runtime
+    from tests.proof.reachability_support import replay_graph
 
     source = tmp_path / 'candidate_revalidation.c'
     source.write_text(PROBE)
@@ -213,5 +294,11 @@ def test_native_candidate_revalidation_preserves_current_roots_and_resurrection(
             for rooted in (0, 1):
                 kept = retain(True, internal + external, internal, False, bool(rooted), False)
                 expected.append(f"edges {internal} {external} {rooted} {int(not kept)}\n")
+    for edges in range(64):
+        for roots in range(8):
+            live = replay_graph(edges, roots)
+            bitmap = ''.join('1' if i in live else '0' for i in range(3))
+            expected.append(f"graph 3 {edges} {roots} {3 - len(live)} {len(live)} {bitmap}\n")
+    expected.append('graph 69 0 1 1 68 ' + '1' * 68 + '0\n')
     expected.append('GC0_CANDIDATE_REVALIDATION_OK\n')
     assert (run.returncode, run.stdout, run.stderr) == (0, ''.join(expected), '')

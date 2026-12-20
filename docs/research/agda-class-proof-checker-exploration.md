@@ -468,5 +468,46 @@ finalizer ordering or the safety of every interleaving. The native probes
 exercise parts of that boundary. Compiling the checker with pcc1 remains a
 separate P3 check.
 
+### Preserving a path through the candidate graph
+
+The [reachability model](../../pcc/proof/reachability.py) separates the
+collector's sequence of slot visits from a witness that a particular
+strong path occurs in that sequence. For example, if A is a registered
+root, visiting A → B, an unrelated weak slot and then B → C marks C.
+Visiting B → C before A → B need not do so. The collector must revisit
+B's outgoing edge after it reaches B.
+
+`keep_registered_path` proves that a witnessed endpoint is marked after
+replay for every vector length, initial bitmap and visit sequence. The
+induction preserves earlier marks through arbitrary intervening visits.
+`weak_unchanged` proves that a weak visit alone leaves the bitmap intact.
+The checker accepted 61 declarations across the three modules in this
+example. The [negative tests](../../tests/proof/test_reachability.py)
+reject three invalid witnesses and five changes to the propagation rules.
+
+```sh
+uv run python -m pcc.proof check pcc/proof/reachability.py
+uv run pytest -x tests/proof/test_reachability.py
+uv run pytest -x -m integration tests/python/test_gc0_candidate_revalidation.py
+```
+
+The [native probe](../../tests/python/test_gc0_candidate_revalidation.py)
+adds edges after recording candidates. It compares 64 directed graphs on
+three self-cycles with all eight choices of root set. Each selected edge
+is stored twice. An independent search checks the model. A separate
+69-object graph forces worklist growth and leaves one isolate. The
+probe compares the identities present in an owned snapshot before
+unregistering the roots, then checks the remaining collection count.
+
+On macOS arm64 the pcc0 and pcc1 compilers at `a32b8b81b` each built
+the same C probe against the threaded runtime. Both binaries linked
+only libSystem. Each ran three times. All six runs returned zero with
+empty stderr and all 546 expected lines, including the 32 original
+count cases and the 513 graph cases. The checker ran on host CPython.
+
+The theorem assumes that the visitor reports the current strong edges in
+the required order. Proving that the worklist produces such a trace,
+including across a concurrent handover, remains open.
+
 [arena]: https://arena.lean-lang.org/
 [rpylean]: https://arena.lean-lang.org/checker/rpylean/
