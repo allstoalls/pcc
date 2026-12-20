@@ -356,7 +356,7 @@ def declare_instances(parser, owner, definition, arguments):
         if getattr(origin, 'destructor', False):
             # A virtual base destructor makes this specialization's virtual.
             from pcc.frontends.cpp.virtual_functions import declare_destructor as declare_virtual_destructor
-            declare_virtual_destructor(definition, symbol, declaration, virtual, specifiers, False, origin.coord)
+            declare_virtual_destructor(definition, symbol, declaration, virtual, specifiers, origin.coord)
         elif not getattr(origin, 'constructor', False):
             from pcc.frontends.cpp.virtual_functions import declare_virtual
             declare_virtual(definition, symbol, virtual, specifiers, pure, origin.coord)

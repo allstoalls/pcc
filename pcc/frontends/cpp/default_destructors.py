@@ -16,6 +16,22 @@ class DefaultedDestructorDefinition(DeferredMethod):
     """A completed declaration whose body is needed only on evaluated use."""
 
 
+def declare_implicit_virtual_destructor(parser, definition):
+    """Declare the public final overrider of an inherited virtual D1."""
+    from pcc.frontends.cpp.destructors import declaration, declare_destructor
+    from pcc.frontends.cpp.sema import Scope
+    from pcc.frontends.cpp.virtual_functions import declare_destructor as declare_virtual
+
+    symbol = declare_destructor(definition, definition.dtype)
+    symbol.access = "public"
+    symbol.destructor_implicit = True
+    projection, this = declaration(parser, symbol)
+    parser.function_projection_names.add(symbol.c_name)
+    declare_virtual(definition, symbol, projection, None, (), symbol.coord)
+    defer_definition(definition, symbol, Scope(definition.scope), projection, this)
+    return projection
+
+
 def defer_definition(definition, symbol, scope, declaration, this):
     if symbol.internal_linkage:
         raise CppDiagnostic('cpp.unsupported.class-linkage',
@@ -37,7 +53,8 @@ def bind_definition(definition):
         return
     from pcc.frontends.cpp.member_initialization import requires_destruction
     base = getattr(definition, 'base', None)
-    symbol.destructor_trivial = not (any(requires_destruction(member.dtype) for member in definition.members)
+    symbol.destructor_trivial = not (getattr(symbol, "method_virtual", False)
+                                     or any(requires_destruction(member.dtype) for member in definition.members)
                                      or base is not None and requires_destruction(base.dtype))
     symbol.destructor_deleted = _member_deletion(definition)
 

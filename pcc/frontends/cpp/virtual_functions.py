@@ -242,7 +242,7 @@ def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord, 
     definition.virtual_functions.append(symbol)
 
 
-def declare_destructor(definition, symbol, declaration, virtual_token, specifiers, defaulted, coord):
+def declare_destructor(definition, symbol, declaration, virtual_token, specifiers, coord):
     """A destructor is virtual if declared so or if a base destructor is virtual."""
     overridden = overridden_destructor(definition)
     if "override" in specifiers and overridden is None:
@@ -254,8 +254,6 @@ def declare_destructor(definition, symbol, declaration, virtual_token, specifier
         return
     if overridden is not None:
         _check_final(overridden, coord)
-    if defaulted:
-        _unsupported(coord, "defaulted virtual destructors require table-requested definitions")
     symbol.method_virtual = True
     symbol.method_pure = False
     symbol.method_final = "final" in specifiers

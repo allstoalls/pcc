@@ -101,8 +101,6 @@ def bind_exception_specification(definition):
     if symbol is not None:
         symbol.nonthrowing = nonthrowing
     # Even an implicitly-declared destructor overrides a virtual base D1.
-    # Missing support for implicitly synthesized virtual D1 bodies remains a
-    # separate lowering boundary in complete_class.
     from pcc.frontends.cpp.virtual_functions import overridden_destructor
     check_override_exception_specification(overridden_destructor(definition), nonthrowing,
                                            definition.dtype.coord if symbol is None else symbol.coord)
@@ -221,7 +219,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
     if not outside:
         from pcc.frontends.cpp.virtual_functions import declare_destructor as declare_virtual_destructor
         declare_virtual_destructor(definition, symbol, function_declaration, virtual_token, specifiers,
-                                   defaulted, name.coord)
+                                   name.coord)
     if defaulted:
         from pcc.frontends.cpp.default_destructors import defer_definition
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)

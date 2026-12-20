@@ -778,6 +778,19 @@ def _parse_class_definition(parser, keyword, dtype):
         parser.scope = parent
     from pcc.frontends.cpp.inheritance import check_using_declarations
     check_using_declarations(definition)
+    from pcc.frontends.cpp.virtual_functions import base_without_destructor
+    if definition.polymorphic and base_without_destructor(definition):
+        from pcc.frontends.cpp.default_destructors import declare_implicit_virtual_destructor
+        definition.method_declarations.append(declare_implicit_virtual_destructor(parser, definition))
+    # A deleted D1 cannot override a non-deleted base D1. Check that rule
+    # on the complete member list before checking constructor capabilities.
+    from pcc.frontends.cpp.default_destructors import bind_definition, require_usable
+    destructor = definition.destructor
+    defaulted_overrider = (getattr(destructor, "destructor_defaulted", False)
+                           and getattr(destructor, "overridden", None) is not None)
+    if defaulted_overrider:
+        bind_definition(definition)
+        require_usable(destructor, destructor.coord)
     definition.finish()
     if definition.polymorphic:
         # After every member prototype and before any published body.
@@ -788,8 +801,8 @@ def _parse_class_definition(parser, keyword, dtype):
         sizeof_type(dtype, parser.types, dtype.coord)
     # Complete deletion/triviality before binding any deferred expression:
     # even an unevaluated D1 call in a class default argument checks deletion.
-    from pcc.frontends.cpp.default_destructors import bind_definition
-    bind_definition(definition)
+    if not defaulted_overrider:
+        bind_definition(definition)
     if enclosing is None:
         _prepare_completed_class_tree(parser, definition)
         _bind_completed_class_tree(parser, definition)
@@ -919,6 +932,14 @@ def _bind_completed_class_tree(parser, definition):
     bind_definitions(parser, definition)
     from pcc.frontends.cpp.inline_methods import bind_methods
     bind_methods(parser, definition)
+    # A non-pure virtual destructor is ODR-used through the table even
+    # when no local variable of this class is constructed. Complete its
+    # body after the member declarations, access and effects are bound.
+    destructor = definition.destructor
+    if (getattr(destructor, "method_virtual", False)
+            and getattr(destructor, "destructor_defaulted", False)):
+        from pcc.frontends.cpp.default_destructors import request_definition
+        request_definition(parser, destructor, destructor.coord)
     from pcc.frontends.cpp.member_templates import bind_member_templates
     bind_member_templates(parser, definition)
 

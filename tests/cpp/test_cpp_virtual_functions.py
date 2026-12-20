@@ -25,6 +25,9 @@ UPSTREAM_MEMPOOL = (b'class MemPool\r\n{\r\npublic:\r\n    MemPool() {}\r\n    v
                     b'    virtual void Free( void* ) = 0;\r\n    virtual void SetTracked() = 0;\r\n};\r\n')
 WIDGET = 'struct W{W(int v);virtual int get() const;int v;};'
 CASES = (
+    ('defaulted-virtual-destructor',
+     'struct D{D(){} virtual ~D()=default;};'
+     'int cpp_test_entry(){D d;return 42;}'),
     ('pointer-call-uses-table',
      'struct Counter{Counter(int v):value(v){} virtual int get() const {return value;} int value;};'
      'int read(const Counter*c){return c->get();}int cpp_test_entry(){Counter c(42);return read(&c);}'),
@@ -91,7 +94,6 @@ INVALID = (
 # The implicit and defaulted default-constructor rows moved verbatim to
 # tests/cpp/test_cpp_implicit_polymorphic_constructors.py (now positive).
 DEFERRED = (
-    ('defaulted-virtual-destructor', 'struct D{D(){} virtual ~D()=default;};'),
     ('variadic-virtual-member', 'struct S{S(){} virtual int f(int,...);};'),
     ('virtual-operator-member', 'struct S{S(){} virtual S& operator=(const S&);};'),
 )

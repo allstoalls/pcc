@@ -5,8 +5,8 @@ N4659 [class.virtual]/2,4,7-8 (overriders, final, covariant returns),
 and [class.mem] (virt-specifiers); Itanium C++ ABI 2.4 (a dynamic single
 base is the primary base: offset 0, shared table pointer) and 2.5.2 (the
 primary base's entries first, overriders in place, then the new virtual
-functions in declaration order). Implicit or defaulted virtual destructors,
-implicit constructors, slicing copies, a nonempty non-dynamic base under a
+functions in declaration order). Implicit constructors of dependent bases,
+slicing copies, a nonempty non-dynamic base under a
 new table pointer and tail-padding reuse stay explicit capability boundaries.
 """
 import os
@@ -61,6 +61,14 @@ PROGRAMS = {
     "virtual-destructor-order":
         "int log=0;struct B{B(){} virtual ~B(){log=log*10+2;}};struct D:B{D(){} ~D(){log=log*10+1;}};"
         "int main(){{D d;}return log;}",
+    "implicit-virtual-destructor":
+        "int log=0;struct B{B(){} virtual ~B(){log=log*10+2;}};"
+        "struct M{M(){} ~M(){log=log*10+4;}};class D:public B{M m;public:D():m(){} private:};"
+        "int main(){{D d;}return log;}",
+    "defaulted-virtual-destructor":
+        "int log=0;struct B{B(){} virtual ~B(){log=log*10+2;}};"
+        "struct M{M(){} ~M(){log=log*10+4;}};struct D:B{M m;D():m(){} ~D() override=default;};"
+        "int main(){{D d;}return log;}",
     "primary-base-layout":
         "struct B{B(){} virtual int f(){return 0;}};struct D:B{int x;D(){}};int main(){return sizeof(D)*2+10;}",
     "empty-base-under-new-table-pointer":
@@ -80,6 +88,18 @@ INVALID = {
          "cpp.override-final"),
     "overriding-final-destructor":
         ("struct B{B(){} virtual ~B() final{}};struct D:B{D(){} ~D(){}};", "cpp.override-final"),
+    "implicit-overrider-of-final-destructor":
+        ("struct B{B(){} virtual ~B() final{}};struct D:B{D(){}};", "cpp.override-final"),
+    "defaulted-overrider-of-final-destructor":
+        ("struct B{B(){} virtual ~B() final{}};struct D:B{D(){} ~D()=default;};", "cpp.override-final"),
+    "implicit-overrider-with-private-base-destructor":
+        ("struct B{B(){} private: virtual ~B(){}};struct D:B{D();};", "cpp.invalid-destructor"),
+    "implicit-overrider-with-deleted-member-destructor":
+        ("struct B{B(){} virtual ~B(){}};struct M{~M()=delete;};struct D:B{M m;D();};",
+         "cpp.invalid-destructor"),
+    "defaulted-overrider-with-private-member-destructor":
+        ("struct B{B(){} virtual ~B(){}};class M{~M(){}};struct D:B{M m;D();~D()=default;};",
+         "cpp.invalid-destructor"),
     "different-return-type":
         ("struct B{B(){} virtual int f(){return 0;}};struct D:B{D(){} long f(){return 1;}};",
          "cpp.invalid-override-return"),
@@ -99,10 +119,6 @@ INVALID = {
         ("struct B{virtual int f()=0;};struct D:B{D(){}};int g(){D d;return 0;}", "cpp.abstract-class"),
 }
 GAPS = {
-    "implicit-virtual-destructor":
-        ("struct B{B(){} virtual ~B(){}};struct D:B{D(){}};", "cpp.unsupported.virtual-functions"),
-    "defaulted-virtual-destructor":
-        ("struct B{B(){} virtual ~B(){}};struct D:B{D(){} ~D()=default;};", "cpp.unsupported.virtual-functions"),
     # D's implicit default constructor is now synthesized; constructing its
     # base B (which has a constructor) from it is the remaining gap.
     "implicit-derived-constructor":
@@ -142,6 +158,17 @@ def table_object(ir, tag):
 
 def function_body(ir, name):
     return re.search(r"define [^\n]*@%s\([^\n]*\{\n(.*?)\n\}" % re.escape(name), ir, re.S).group(1)
+
+
+@pytest.mark.parametrize("source", [
+    "struct B{B(){} virtual ~B(){}};struct D:B{D(){}};",
+    "struct B{B(){} virtual ~B(){}};struct D:B{D(){} ~D()=default;};",
+])
+def test_virtual_table_owns_defaulted_d1_without_direct_use(source):
+    ir = lower(source)
+    assert table_object(ir, "1D") == ["@_ZN1DD1Ev", "null"]
+    body = function_body(ir, "_ZN1DD1Ev")
+    assert body.index("vtable_object") < body.index("@_ZN1BD1Ev")
 
 
 def test_derived_table_extends_the_primary_base_table_in_place():

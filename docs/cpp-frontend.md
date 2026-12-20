@@ -917,8 +917,23 @@ Normal automatic cleanup and non-polymorphic delete also reject an
 unproved potentially-throwing D1. Tests distinguish a genuine
 `noexcept(false)` contract from absence of body proof. General exception
 expression evaluation, constructor/deallocation exception specifications,
-implicit virtual D1 synthesis, throw/catch, unwinding and the runtime
-termination path are not qualified by this change.
+throw/catch, unwinding and the runtime termination path remain separate.
+
+### Implicit and defaulted virtual destructors
+
+For an ordinary class with a single polymorphic base, an inherited virtual
+destructor introduces a public implicit final overrider when the class
+declares none (N4659 [class.dtor], [class.virtual]). An explicitly defaulted
+virtual destructor retains its declared access. Both forms occupy the
+complete-object D1 slot. The table requires a definition even when no
+direct call appears in the translation unit. Class completion checks final
+overriders, exception specifications and subobject access before requesting
+the deferred body. It destroys members in reverse order, then the base.
+
+The [inheritance tests](../tests/cpp/test_cpp_polymorphic_inheritance.py)
+check table contents and compare cleanup order with C++17. Polymorphic
+delete, general unwinding and implicit virtual destruction of class template
+specializations remain separate capabilities.
 
 ### User-provided constructor exception specifications
 
