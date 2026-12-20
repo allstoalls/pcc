@@ -116,10 +116,33 @@ uv run python -m pcc --backend self --no-cache --target arm64-apple-darwin \
 
 The 7,056-byte object had SHA-256
 `722d23ef836176c93233ef6fcf3770c94e35dd8626e08a130a8c4c27642a8988`.
-It still required `c10::AutogradState::get_tls_state()`. The next source,
-`c10/core/AutogradState.cpp`, stopped at `constinit thread_local`. The
-matching pcc1 compilation and an execution test of the linked guard are
-both outstanding.
+It still required `c10::AutogradState::get_tls_state()`. At that revision
+`c10/core/AutogradState.cpp` stopped at `constinit thread_local`.
+
+On macOS arm64 at `ab26ed92c`, pcc0 compiled and linked both unmodified
+sources with the [gradient mode probe](../../tests/cpp/fixtures/pytorch_grad_mode.cpp).
+Use the same configured headers, source tree and an empty output directory.
+
+```sh
+uv run python -m pcc --backend self --no-cache --jobs 1 -O2 \
+    "--cpp-arg=-I$CFG" "--cpp-arg=-I$CFG/aten/src" \
+    "--cpp-arg=-I$PCC/pcc/frontends/cpp/include" "--cpp-arg=-I$SRC" \
+    "$PCC/tests/cpp/fixtures/pytorch_grad_mode.cpp" \
+    --depends-on "$SRC/c10/core/AutogradState.cpp" \
+    --depends-on "$SRC/c10/core/GradMode.cpp" -o "$OUT/grad"
+for run in 1 2 3 4 5
+do
+    status=0
+    env PATH=/nonexistent "$OUT/grad" || status=$?
+    test "$status" -eq 42 || exit 1
+done
+```
+
+The executable linked only libSystem. All five runs returned 42, matching
+an independent C++20 reference. Each checked nested guard restoration,
+assignment of the thread-local state and four newly created pthreads with
+independent flags and state addresses. The pcc0 build used the self backend
+with subprocesses disabled. The matching pcc1 execution is pending.
 
 Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,

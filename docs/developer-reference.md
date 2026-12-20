@@ -375,9 +375,28 @@ the same Cython sources on CPython. This exercises the
 [bytes subclass](../tests/python/test_builtin_call_semantics.py) and
 [docstring indentation](../tests/python/test_inspect_cleandoc.py) fixes.
 With the PCC C API headers and `Py_LIMITED_API=0x030e0000`, pcc0 emitted
-nine arm64 objects without implicit declarations. This replay used an
-existing Meson configuration. A fresh Meson build, pcc1 replay, extension
-linking, imports and the upstream suite remain open.
+nine arm64 objects without implicit declarations.
+
+On the same platform a native pcc1 also built Cython 3.2.4 with its self
+backend and no host compiler or Python interpreter on the tool path.
+That Cython executable linked only libSystem and used a separately built
+libzstd at run time. All nine outputs matched the CPython reference
+byte for byte, including the 3,133,983 bytes for `_generator.pyx`.
+The same pcc1 compiled all nine files to arm64 Mach-O objects.
+
+| Local compiler snapshot | Native Cython SHA-256 | Generated C files | Objects |
+| --- | --- | ---: | ---: |
+| pcc0 at `1c9424bb6` | `080e0bbe69dfe8519473a040d4312e43b219897acb9a72efd411c8c74518858f` | 9/9 | 9/9 |
+| pcc1 at `8211d64bb` | `f09eabc386bf2497d715e5604edbe41cc4c0e83aae06e544458bb2ec98c891d0` | 9/9 | 9/9 |
+
+The pcc1 SHA-256 was `dee171a6975e00b84f86b2ae4d6b0aea566f6794f8712aff3a15645b41eb0483`.
+Its runtime archive SHA-256 was `428a0da90b6c9edf9767da0539531c9bf838fc71ddaef14ff9f4acc3611d526d`.
+Eight objects were byte-identical across these two snapshots. Ten bytes
+in `_bounded_integers` differed in stack offsets in the signed and unsigned
+64-bit broadcast routines. This pcc1 predates the missing-prototype
+diagnostic check. Repeat both builds on one revision and configuration
+before claiming compiler parity. Both used existing Meson rules. A clean
+Meson build, extension linking, imports and the upstream suite remain open.
 
 The remaining work follows these checks in order.
 
@@ -387,7 +406,8 @@ The remaining work follows these checks in order.
 2. Link the updated extension, check its imports and exercise warnings and mutexes.
 3. Generate the Cython sources from the original inputs and run the stock Meson build.
 4. Repeat the generators and compilation with a matching Stage1 compiler.
-   Have `pcc1` produce a loadable extension and run NumPy's tests on the resulting package.
+   Test each compiler's loadable extensions and run NumPy's own tests on
+   each independently built package.
 
 At `fd4ce8479`, the owned linker had 129 of Meson's 136 objects for
 `_multiarray_umath` on macOS arm64. The other successful core object belongs

@@ -334,29 +334,30 @@ uv run pcc env info --json
 ```
 
 With `pcc1` on PATH, install a package with `pcc1 -m pip install PACKAGE`.
-Install and compile in the same environment: `uv run` or an active virtual
-environment can select a different one. NumPy and PyTorch still need native
-qualification with both compilers. See
+Install and compile in the same environment. `uv run` or an active virtual
+environment can select a different one. See
 [package environments](docs/developer-reference.md#install-application-packages-into-one-environment).
 
 ### Python package support
 
 Package compatibility is experimental. There is **no verified overall package
-support percentage**: installing or discovering a package is not evidence that
-its imports or application workloads execute natively under pcc1.
+support percentage**. Each package needs separate import and execution checks
+after installation.
 
 Pure-Python packages still depend on the implemented Python and standard-library
 semantics. General compatibility with CPython binary wheels and extension
 packages must not be assumed.
 
 The [qualification catalog](docs/compat/pcc1-cpython-replacement-workloads.json)
-pins the upstream sources. Each column records a separate native build.
+lists the target workloads. The last two columns show what each compiler
+has demonstrated on macOS arm64. **Neither NumPy nor PyTorch has passed
+native package qualification with either compiler.**
 
-| Package | Workload | pcc0 | pcc1 |
+| Package | Target workload | pcc0 evidence | pcc1 evidence |
 |---|---|---|---|
 | pproxy 1.9.5 | Pure-Python service | Unverified | Unverified |
-| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | Partial compilation | Unverified |
-| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | C entry and [GradMode objects](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) only | C entry object only |
+| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | Partial scalar build and 9 random-module objects | 9 random-module objects |
+| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | C entry object and [gradient mode and thread isolation probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | C entry object only |
 | simplejson 4.1.1 | Native extension | Unverified | Unverified |
 
 NumPy and PyTorch require **both pcc0 and pcc1** to build and link the
@@ -367,37 +368,38 @@ libpython. Prebuilt CPython wheels and mixed-toolchain builds cannot qualify
 either column. The [PyTorch strict-native checks](docs/reports/pytorch-claim-policy.md)
 track CPU execution separately from accelerator support.
 
-This is how many C and C++ compile steps of NumPy's build produce an object with
-pcc on macOS arm64, without SIMD code:
+### NumPy build progress
+
+At `fd4ce8479`, pcc0 emitted **160 of 177 objects** in a scalar build
+on macOS arm64. The [core link](docs/developer-reference.md#numpy-and-other-packages)
+had 129 of its 136 inputs and 20 unresolved names. No extension was produced.
 
 | NumPy 2.4.4 compile steps | C | C++ |
 |---|---|---|
-| `_core` extension | 113 of 113 | 17 of 24 |
+| `_core` targets | 113 of 113 | 17 of 24 |
 | Other extensions and tests | 28 of 37 | 2 of 3 |
 
-The [full scalar count](docs/developer-reference.md#numpy-and-other-packages)
-at `fd4ce8479` covers object emission by pcc0. In a separate macOS arm64 check,
-pcc0 built a native Cython 3.2.4. It regenerated all nine `numpy.random` C
-files byte for byte against Cython running on CPython. All nine compiled to
-objects with pcc0. These separate results do not change the table above.
+In separate macOS arm64 runs, pcc0 and pcc1 each built a native Cython 3.2.4.
+Both regenerated all nine `numpy.random` C files byte for byte against
+Cython on CPython and compiled the results into nine objects each. The
+[Cython checks](docs/developer-reference.md#numpy-and-other-packages) used
+different compiler revisions and an existing Meson configuration. One object
+differed. These runs do not change the 177-step count.
 
-**NumPy is not supported yet.** The [remaining work](docs/developer-reference.md#numpy-and-other-packages)
-includes compiling these files with `pcc1` and completing both native test runs
-on macOS arm64.
+An [earlier object-code comparison](https://github.com/allstoalls/pcc/blob/b466088c257ccb69962ee9533654da63dd7e448e/README.md#packages)
+used CPython 3.11.14, Apple's linker and Apple clang for six sources.
+It recorded 46,687 matching test outcomes against an all-clang build.
+This mixed build contributes no native package passes.
 
-As a check of the object code only, the objects were also tested in CPython
-3.11.14, with Apple's linker and Apple clang for the six sources that pcc does
-not compile. NumPy's tests gave the same 46,687 outcomes as with clang objects
-only.
-
-The C++ files that compile are `halffloat.cpp`, `clip.cpp`, `tokenize.cpp`,
+The C++ files that compiled in the scalar count include `halffloat.cpp`, `clip.cpp`, `tokenize.cpp`,
 `einsum.cpp`, `string_ufuncs.cpp`, `stringdtype_ufuncs.cpp`, the string
 `casts.cpp`, `special_integer_comparisons.cpp`, `dispatching.cpp`,
 `npy_hashtable.cpp`, `selection.cpp`, `binsearch.cpp`, `umath_linalg.cpp` and
 the quicksort, mergesort, timsort, heapsort and radixsort sources. Each gave the
 same results as an Apple clang build of the same file, without fused
-multiply-add for `umath_linalg.cpp`. Of the other eight C++ steps, six need the
-Highway SIMD library and two need C++ exceptions. You can [repeat the
+multiply-add for `umath_linalg.cpp`. Of the [eight remaining C++ steps](docs/cpp-frontend.md#numpy-sources-that-do-not-compile),
+six use Highway. The others need hash containers, C++ exceptions and
+additional standard library support. You can [repeat the
 count](docs/developer-reference.md#numpy-and-other-packages) on your own build.
 
 Native support claims must identify the package version, platform, pcc1/runtime
