@@ -573,13 +573,13 @@ class TemplateIdPattern:
 
 
 def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patterns=False,
-                   allow_default_patterns=False):
+                   allow_default_patterns=False, *, partial_pattern=False):
     alias_owner = getattr(parser, 'class_template_member_alias', False)
     previous_function = parser.template_function
     if alias_owner:
         parser.template_function = alias_owner
     try:
-        explicit = parser._explicit_template_arguments(allow_class_types=True)
+        explicit = parser._explicit_template_arguments(allow_class_types=True, partial_pattern=partial_pattern)
     finally:
         parser.template_function = previous_function
     if pattern.variadic:

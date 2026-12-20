@@ -4,6 +4,29 @@ from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.test_cpp_class_template_enums import lower
 
 POSITIVE={
+ 'pointer-pattern':'template<class T> struct A{};template<class T> struct A<T*>{};'
+                   'int main(){return 41+sizeof(A<int*>);}',
+ 'nested-const-pointer':"""
+    template<class T> struct Pick {enum {value=0};};
+    template<class T> struct Pick<T*> {enum {value=1};};
+    template<class T> struct Pick<const T*> {enum {value=2};};
+    template<class T> struct Pick<T**> {enum {value=3};};
+    template<class T> struct Pick<T* const> {enum {value=4};};
+    int main() {
+        return 32 + Pick<int*>::value + Pick<const int*>::value
+                  + Pick<int**>::value + Pick<int* const>::value + Pick<int>::value;
+    }""",
+ 'const-removal':"""
+    template<class T> struct Strip { using type=T; };
+    template<class T> struct Strip<const T> { using type=T; };
+    using Value=typename Strip<const int>::type;
+    using Pointer=typename Strip<int *const>::type;
+    int main(){Value n=41;Pointer p=&n;*p+=1;return n;}""",
+ 'repeated-nested-parameter':"""
+    template<class T,class U> struct Same {enum{value=0};};
+    template<class T> struct Same<const T*,T> {enum{value=2};};
+    int main(){return 40+Same<const int*,int>::value+Same<const int*,long>::value
+        +Same<int*,int>::value;}""",
  'repeated-type-identity':'template<class T,class U> struct Same{enum{value=0};};template<class T> struct Same<T,T>{enum{value=1};};int main(){return 40+Same<int,int>::value+Same<const int,const int>::value+Same<int,unsigned int>::value;}',
  'pointer-typedef-identity':'using P=int*;template<class T,class U> struct Same{enum{value=0};};template<class T> struct Same<T,T>{enum{value=1};};int main(){return 40+Same<P,int*>::value+Same<const int*,const int*>::value+Same<int*,const int*>::value;}',
  'bool-partial-type-alias':'template<bool B,class T,class F> struct Cond{using type=T;};template<class T,class F> struct Cond<false,T,F>{using type=F;};using A=typename Cond<true,int,unsigned char>::type;using B=typename Cond<false,unsigned char,int>::type;int main(){A a=20;B b=22;return a+b;}',
@@ -14,7 +37,9 @@ POSITIVE={
 NEGATIVE={
  'not-more-specialized':'template<class T,class U> struct A{};template<class T,class U> struct A<T,U>{};',
  'missing-primary':'template<class T> struct A<T,T>{};',
- 'deduction-not-direct':'template<class T> struct A{};template<class T> struct A<T*>{};',
+ 'undeducible-nested':'template<class T> struct A{};template<class T,class U> struct A<T*>{};',
+ 'duplicate-nested':'template<class T>struct A{};template<class T>struct A<const T*>{};template<class U>struct A<const U*>{};',
+ 'late-nested':'template<class T>struct A{}; A<const int*>* p; template<class U>struct A<const U*>{};',
  'duplicate-partial':'template<class T,class U> struct A{};template<class T> struct A<T,T>{};template<class U> struct A<U,U>{};',
  'overlap-not-ordered':'template<class T,class U> struct A{};template<class T> struct A<T,T>{using type=int;};template<class U> struct A<int,U>{using type=int;};using B=typename A<int,int>::type;',
  'private-member-alias':'template<class T> class A{using type=T;};using B=typename A<int>::type;',

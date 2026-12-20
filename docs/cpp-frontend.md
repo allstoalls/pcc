@@ -250,6 +250,13 @@ that names its own specialization are diagnosed.
 
 ### Class templates and member templates bound per specialization
 
+[Class partial specializations](../tests/cpp/test_cpp_compile_time_class_partials.py)
+can deduce a type through `const` and pointer layers and compare repeated
+parameters by identity. For example, `const T*` wins over `T*` for a pointer
+to const. The frontend deduces the type patterns in both directions and
+diagnoses incomparable matches. Ordering overlapping parameter packs or
+dependent value patterns remains unimplemented.
+
 A class template keeps its body tokens, and each specialization is parsed as an
 ordinary class (`retained_class_templates.py`), when it uses one of these forms:
 operators other than `[]` and `=`, member templates, `typedef`, `explicit` or

@@ -1,11 +1,12 @@
-"""Bounded data-free class partial patterns; no guessing partial ordering.
+"""Structural deduction for data-free class partial specializations.
 
-Supports direct template-parameter slots, repeated type identities, and
-concrete type/integral slots. Overlapping matching partials are explicit gaps;
-no token rewriting, different nominal type, or use-site name lookup.
+Direct and nested parameters use the same bindings. Compare matching
+type patterns by deduction in both directions. Incomparable matches and
+overlapping pack patterns remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, IntegralArgument, dependent, same_type, type_key
+from pcc.frontends.cpp.types import ConstType, PointerType
 
 
 def unsupported(coord, message):
@@ -20,7 +21,8 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
     primary = previous.dtype
     if any(getattr(param, 'default_type', None) is not None for param in parameters):
         unsupported(name.coord, 'partial class template defaults are not implemented')
-    args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True)
+    args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
+                          partial_pattern=True)
     expansion = bool(args) and args[-1] is pack and pack is not None
     if pack is not None and not expansion:
         # [temp.class.spec]/8.3 and [temp.deduct.type]/5: nothing would deduce it.
@@ -31,7 +33,11 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
     if len(args) != len(primary.parameters) and not primary.variadic:
         unsupported(name.coord, 'partial class template requires complete direct argument list')
     seen = set()
+    constrained = False
     for arg in args:
+        while isinstance(arg, (ConstType, PointerType)):
+            constrained = True
+            arg = arg.base if isinstance(arg, ConstType) else arg.pointee
         if isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
                 unsupported(name.coord, 'partial class template argument has foreign parameter identity')
@@ -40,7 +46,8 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
             unsupported(name.coord, 'nested dependent partial class patterns require recursive deduction')
     if seen != set(range(len(parameters))):
         unsupported(name.coord, 'all partial template parameters must be directly deducible')
-    if len(seen) == len(args) and expansion == primary.variadic and len(args) == len(primary.parameters):
+    if (not constrained and len(seen) == len(args) and expansion == primary.variadic
+            and len(args) == len(primary.parameters)):
         unsupported(name.coord, 'partial template must constrain at least one primary argument')
     key = tuple(type_key(arg) for arg in args) + (expansion,)
     if any(tuple(type_key(arg) for arg in old.partial_arguments) + (old.argument_expansion,) == key
@@ -65,6 +72,15 @@ def match(partial, arguments):
         return None
     bindings = [None] * len(partial.parameters)
     for pattern, actual in zip(partial.partial_arguments, arguments):
+        while isinstance(pattern, (ConstType, PointerType)):
+            if isinstance(pattern, ConstType):
+                if not isinstance(actual, ConstType):
+                    return None
+                pattern, actual = pattern.base, actual.base
+            else:
+                if not isinstance(actual, PointerType) or pattern.restricted != actual.restricted:
+                    return None
+                pattern, actual = pattern.pointee, actual.pointee
         if isinstance(pattern, (TypeParameter, ValueParameter)):
             if isinstance(pattern, ValueParameter) != isinstance(actual, IntegralArgument):
                 return None
@@ -75,6 +91,16 @@ def match(partial, arguments):
         elif not same_type(pattern, actual):
             return None
     return tuple(bindings) + tuple(arguments[count:])
+
+
+def _more_specialized(candidate, other):
+    """[temp.class.order] A narrower type pattern deduces only one way."""
+    if (candidate.argument_expansion or other.argument_expansion
+            or any(isinstance(param, ValueParameter)
+                   for param in (*candidate.parameters, *other.parameters))):
+        return False
+    return (match(other, candidate.partial_arguments) is not None
+            and match(candidate, other.partial_arguments) is None)
 
 
 def select(primary, arguments, coord):
@@ -90,5 +116,9 @@ def select(primary, arguments, coord):
     if len(full) == 1:
         return full[0]
     if len(matches) > 1:
+        for candidate, bindings in matches:
+            if all(candidate is other or _more_specialized(candidate, other)
+                   for other, _ in matches):
+                return candidate, bindings
         unsupported(coord, 'overlapping class partial specializations require partial ordering')
     return matches[0] if matches else (primary, arguments)
