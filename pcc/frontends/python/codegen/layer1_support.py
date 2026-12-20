@@ -342,6 +342,9 @@ def _populate_static_native_exports_0(out):
         name: _class_export(name, fields)
         for name, fields in _PY_AST_STATIC_CLASS_FIELDS.items()
     }
+    out["pcc.frontends.python.py_ast"]["is_python_scalar_annotation"] = _function_export(
+        ("bool",), (("dyn",),), (_export_arg("annotation", ("dyn",)),),
+    )
     out["pcc.frontends.python.py_ast"]["assignment_storage_annotation"] = _function_export(
         ("dyn",), (("dyn",), ("dyn",), ("bool",)),
         (_export_arg("annotation", ("dyn",)), _export_arg("value", ("dyn",)),

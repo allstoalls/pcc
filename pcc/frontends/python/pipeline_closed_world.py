@@ -258,6 +258,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
 
         names = {}
         types = {}
+        none_defaults = {}
 
         def append_fields(source_info) -> None:
             for field_name in source_info.get("field_names", ()):
@@ -283,7 +284,21 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
             if base_info.get("runtime_layout", False):
                 runtime_layout = True
             append_fields(base_info)
+            for name in base_info.get("class_none_defaults", ()):
+                none_defaults[name] = True
         append_fields(info)
+        # Inherited class attributes can be observed before an instance
+        # assignment or after deletion. Only join actual Python scalar
+        # fields. The encoded width alone cannot distinguish raw C scalars.
+        for name in info.pop("default_overrides", ()):
+            none_defaults.pop(name, None)
+        for name in info.get("class_none_defaults", ()):
+            none_defaults[name] = True
+        if none_defaults and not info.get("valueclass", False):
+            info["class_none_defaults"] = tuple(none_defaults)
+        for name in info.pop("scalar_default_candidates", ()):
+            if name in none_defaults and name in types:
+                types[name] = ("dyn",)
 
         init = None
         for method in info.get("methods", ()):

@@ -431,6 +431,9 @@ def test_native_static_ast_mirrors_keep_initializer_presence():
     helper = exports['pcc.frontends.python.py_ast']['assignment_storage_annotation']
     assert helper['kind'] == 'function'
     assert [item['name'] for item in helper['call_sig']] == ['annotation', 'value', 'has_value']
+    scalar = exports['pcc.frontends.python.py_ast']['is_python_scalar_annotation']
+    assert scalar['return_ty'] == ('bool',)
+    assert [item['name'] for item in scalar['call_sig']] == ['annotation']
 
 
 def test_static_parse_node_schemas_match_their_dataclasses():

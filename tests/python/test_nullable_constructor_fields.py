@@ -108,6 +108,38 @@ def test_none_class_default_survives_scalar_writes(tmp_path, default_first, scal
     assert dict(exports["holder"]["Holder"]["field_types"])["value"] == ("dyn",)
 
 
+@pytest.mark.parametrize("base", ["Base", "Alias", "provider.Base"])
+@pytest.mark.parametrize("override", ["", "    value: int\n", "    value = 4\n"])
+def test_inherited_none_is_visible_before_instance_writes(tmp_path, base, override):
+    provider = tmp_path / "provider.py"
+    provider.write_text("class Base:\n    value = None\n", encoding="utf-8")
+    source = {
+        "Base": provider.read_text(encoding="utf-8"),
+        "Alias": "from provider import Base as Alias\n",
+        "provider.Base": "import provider\n",
+    }[base]
+    source += f"class Middle({base}):\n    pass\nclass Leaf(Middle):\n" + override
+    source += "    def set_value(self, n: int):\n        self.value = n\n"
+    source += "    def read(self):\n        return self.value\n"
+    path = tmp_path / "consumer.py"
+    path.write_text(source, encoding="utf-8")
+    paths, names = [str(path)], ["consumer"]
+    if base != "Base":
+        paths.append(str(provider))
+        names.append("provider")
+    _, exports, _ = build_closed_world_context(paths, names)
+    external = {k: v for k, v in exports.items() if k != "consumer"}
+    typed = infer_module(parse_and_lift(source, str(path), "consumer"),
+                         external_exports=external, own_exports=exports["consumer"])
+    leaf = next(n for n in typed.body if isinstance(n, ClassDef) and n.name == "Leaf")
+    read = next(m for m in leaf.body if isinstance(m, FuncDef) and m.name == "read")
+    expected = "int" if "=" in override else "dyn"
+    assert read.body[0].value.ty.name == expected
+    assert dict(exports["consumer"]["Leaf"]["field_types"])["value"][0] == expected
+    assert "value" not in exports["consumer"]["Middle"]["field_names"]
+    assert "value" not in exports[names[-1]]["Base"]["field_names"]
+
+
 def test_none_class_default_native_identity(tmp_path, pcc_runtime_archive, python_program_compiler):
     program = tmp_path / "defaults.py"
     program.write_text("""\
@@ -128,7 +160,21 @@ class Decision(Base):
             self.enabled = fallback or 1
         return self.enabled
 
+class Inherited:
+    value = None
+
+class Descendant(Inherited):
+    def write(self, value: int):
+        self.value = value
+
 def run():
+    item = Descendant()
+    assert item.value is None and item.value is getattr(item, "value")
+    assert "value" not in item.__dict__
+    item.write(17)
+    assert item.value == 17 and Inherited.value is Descendant.value is None
+    del item.value
+    assert item.value is None
     default = Decision()
     default.force(False)
     assert default.select(False) is not True

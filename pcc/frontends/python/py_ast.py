@@ -321,6 +321,11 @@ class Assign(Stmt):
     has_value: bool = True
 
 
+def is_python_scalar_annotation(annotation: Optional[Type]) -> bool:
+    """A Python scalar that must be boxed when a default can be None."""
+    return annotation is not None and annotation.name in ("int", "float", "bool", "complex")
+
+
 def assignment_storage_annotation(annotation: Optional[Type], value: Expr,
                                   has_value: bool) -> Optional[Type]:
     """Keep annotation metadata separate from a nullable scalar value lane.
@@ -328,8 +333,7 @@ def assignment_storage_annotation(annotation: Optional[Type], value: Expr,
     Ordinary Python annotations do not prevent explicit None initialization.
     Raw machine scalar names are deliberately excluded from this widening.
     """
-    if (has_value and isinstance(value, NoneLit) and annotation is not None
-            and annotation.name in ("int", "float", "bool", "complex")):
+    if has_value and isinstance(value, NoneLit) and is_python_scalar_annotation(annotation):
         return DynType(name="dyn")
     return annotation
 

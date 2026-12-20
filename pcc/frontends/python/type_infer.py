@@ -1114,6 +1114,9 @@ class _InferCtx:
         # whose schema is ``dyn`` while their annotation is ``T | None`` with
         # a class ``T``. Filled by ``_class_fields_from_def``.
         self.nullable_field_payloads: dict = {}
+        # Class defaults can affect a descendant without reserving a field
+        # in the declaring class. Store only effective names, never values.
+        self.class_none_defaults: dict = {}
         # local name -> (receiver parameter, field name) for locals bound once
         # in the current function, by ``local = receiver.field``.
         # Set/restored per-FuncDef in ``_infer_funcdef``.
@@ -5491,12 +5494,13 @@ def _derived_layout_extends(
 
 
 def _class_fields_from_def(
-    ctx: _InferCtx, stmt: ClassDef
+    ctx: _InferCtx, stmt: ClassDef, bases: tuple[ClassType, ...] = (),
 ) -> tuple[tuple[str, Type], ...]:
     from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements
     from pcc.frontends.python.pipeline_exports import _class_is_dataclass, export_dataclass_factory_default
     from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
-    from pcc.frontends.python.py_ast import assignment_storage_annotation
+    from pcc.frontends.python.py_ast import assignment_storage_annotation, is_python_scalar_annotation
+    from pcc.frontends.python.private_names import mangle_private_name
     import os
     import sys
 
@@ -5504,7 +5508,16 @@ def _class_fields_from_def(
 
     fields: list[tuple[str, Type]] = []
     nullable_scalar_fields: set[str] = set()
-    class_none_defaults = {}
+    class_none_defaults: set[str] = set()
+    for base in bases:
+        owner = _class_type_module(base)
+        base_name = _class_type_name(base)
+        if not owner or owner == _ctx_module_name(ctx):
+            class_none_defaults.update(ctx.class_none_defaults.get(base_name, ()))
+        else:
+            exported = ctx.external_exports.get(owner, {}).get(base_name)
+            if isinstance(exported, dict):
+                class_none_defaults.update(exported.get("class_none_defaults", ()))
     # field name -> its annotated class, or None once annotations disagree
     annotated_object_fields: dict = {}
     # field name -> the ordinary class a class-body declaration names
@@ -5515,10 +5528,14 @@ def _class_fields_from_def(
         if trace_fields:
             print("FIELD body", stmt.name, type(body_stmt).__name__, getattr(body_stmt, "name", ""), file=sys.stderr)
         if isinstance(body_stmt, Assign):
-            if body_stmt.has_value and isinstance(body_stmt.value, NoneLit):
+            if body_stmt.has_value:
                 for target in body_stmt.targets:
                     if isinstance(target, Name):
-                        class_none_defaults[target.ident] = body_stmt.value
+                        default_name = mangle_private_name(stmt.name, target.ident)
+                        if isinstance(body_stmt.value, NoneLit):
+                            class_none_defaults.add(default_name)
+                        else:
+                            class_none_defaults.discard(default_name)
             body_annotation = _annotation_or_none(body_stmt)
             if body_annotation is None:
                 continue
@@ -5700,12 +5717,12 @@ def _class_fields_from_def(
         # A scalar write does not prove that an instance has shadowed a
         # class default. Keep None observable before the write and through
         # the class itself, regardless of where the method was declared.
+        ctx.class_none_defaults[stmt.name] = class_none_defaults
         if class_none_defaults:
             for index, (name, ty) in enumerate(fields):
-                if name in class_none_defaults:
-                    fields[index] = (name, assignment_storage_annotation(
-                        ty, class_none_defaults[name], True,
-                    ))
+                if (mangle_private_name(stmt.name, name) in class_none_defaults
+                        and is_python_scalar_annotation(ty)):
+                    fields[index] = (name, TYPE_DYN)
     # A field kept ``dyn`` because it may hold None still declares the class
     # of every other value it holds; ``_narrow_scope_for_not_none`` uses it.
     payloads: dict = {}
@@ -9590,7 +9607,7 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
             if _class_has_valueclass_decorator(stmt):
                 _validate_valueclass_shape(ctx, stmt)
             bases = _class_bases_from_def(ctx, stmt)
-            fields = _class_fields_from_def(ctx, stmt)
+            fields = _class_fields_from_def(ctx, stmt, bases)
             properties = _class_properties_from_def(ctx, stmt)
             cls_ty = _make_class_type(
                 stmt.name,

@@ -75,7 +75,7 @@ def build_closed_world_context(
     _profile_counter(profile, "build_closed_world_context_entered", len(src_paths))
     import_t = _profile_begin(profile)
     from pcc.frontends.python.py_ast import Assign as _Assign
-    from pcc.frontends.python.py_ast import assignment_storage_annotation
+    from pcc.frontends.python.py_ast import assignment_storage_annotation, is_python_scalar_annotation
     from pcc.frontends.python.py_ast import Attr as _Attr
     from pcc.frontends.python.py_ast import BinOp as _BinOp
     from pcc.frontends.python.py_ast import BoolLit as _BoolLit
@@ -699,6 +699,7 @@ def build_closed_world_context(
             constructor_value_fields = set()
             declared_field_annotations = {}
             class_none_defaults = {}
+            default_overrides = {}
             for declared_stmt in stmt_body:
                 if (
                     _closed_world_is_node(declared_stmt, _FuncDef)
@@ -772,12 +773,16 @@ def build_closed_world_context(
                             body_value, dataclasses_field_binding_names(ast_mod),
                         )
                     for target in _py_ast_field_value(body_stmt, "targets", ()):
-                        if (_closed_world_is_node(body_value, _NoneLit)
-                                and _closed_world_is_node(target, _Name)):
+                        if body_value is not None and _closed_world_is_node(target, _Name):
                             default_name = mangle_private_name(
                                 stmt_name, _py_ast_field_value(target, "ident", ""),
                             )
-                            class_none_defaults[default_name] = body_value
+                            if _closed_world_is_node(body_value, _NoneLit):
+                                class_none_defaults[default_name] = body_value
+                            else:
+                                class_none_defaults.pop(default_name, None)
+                                if stmt_bases:
+                                    default_overrides[default_name] = True
                         if (
                             _closed_world_is_node(target, _Name)
                             and _py_ast_field_value(target, "ident", "") == "__slots__"
@@ -1217,6 +1222,21 @@ def build_closed_world_context(
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
             }
+            if not class_is_valueclass:
+                # Retain defaults independently of the storage layout until
+                # qualified bases and re-exported classes have been resolved.
+                if class_none_defaults:
+                    exports[stmt_name]["class_none_defaults"] = tuple(class_none_defaults)
+                if default_overrides:
+                    exports[stmt_name]["default_overrides"] = tuple(default_overrides)
+                if stmt_bases:
+                    candidates = []
+                    for field_def in field_defs:
+                        ann = field_def.get("annotation")
+                        if is_python_scalar_annotation(ann):
+                            candidates.append(field_def["name"])
+                    if candidates:
+                        exports[stmt_name]["scalar_default_candidates"] = tuple(candidates)
         # Only verified module imports can qualify an annotation prefix.
         # Do this before sharing export dictionaries with re-exporters: their
         # identically spelled aliases belong to a different lexical owner.
