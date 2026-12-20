@@ -43,6 +43,31 @@ def _outcome(find, source, key):
     return result, _state(source)
 
 
+def test_repeated_mix_uses_current_capacity_and_observer(monkeypatch):
+    root, source, work, _checks = _tables()
+    key = next(k for k in range(1, 100) if packed._mix64(k) & 8)
+    for capacity in (8, 16):
+        source.buffer = bytearray(capacity * packed._SOURCE.size)
+        slot = packed._mix64(key) & (capacity - 1)
+        packed._SOURCE.pack_into(source.buffer, slot * packed._SOURCE.size, key, capacity)
+        assert source.find(key) == (capacity, slot)
+        assert source._last_key == key
+    observer_slot = slot ^ 1
+    seen = []
+
+    def changed(value):
+        seen.append(value)
+        return observer_slot
+
+    monkeypatch.setattr(packed, "_mix64", changed)
+    assert source.find(key) == (-1, observer_slot)
+    assert seen == [key]
+    assert (work.operations, work.steps, work.max_probe) == (3, 3, 1)
+    source.close()
+    root.close()
+    assert source._last_key is None
+
+
 @pytest.mark.parametrize("key", (1, 3, 0xFFFFFFFFFFFF))
 @pytest.mark.parametrize("present", (False, True))
 def test_first_slot_reads_current_mapping_without_a_collision_iterator(monkeypatch, key, present):

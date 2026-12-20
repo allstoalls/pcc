@@ -34,6 +34,9 @@ def _mix64(value):
     return (value ^ (value >> 31)) & _MASK64
 
 
+_SOURCE_MIX = _mix64
+
+
 def _root_hash(words):
     # Count is deliberately absent. Different-count, same-digest candidates
     # must still visit the original comparison-work check in FIFO order.
@@ -80,7 +83,8 @@ class _IndexWork:
 
     def probe(self, depth):
         self.charge()
-        self.max_probe = max(self.max_probe, depth)
+        if depth > self.max_probe:
+            self.max_probe = depth
 
     def allocate(self, size):
         if size < 0 or size > self.allocation_limit - self.allocated_bytes:
@@ -227,11 +231,13 @@ class _RootIndex:
 class _SourceIndex:
     """Half-full 16-byte slots; key zero is empty (nonempty ranges only)."""
 
-    __slots__ = ("buffer", "used", "budget", "work", "admit")
+    __slots__ = ("buffer", "used", "budget", "work", "admit", "_last_key", "_last_mix")
 
     def __init__(self, budget, work, admit):
         self.buffer = None
         self.used = 0
+        self._last_key = None
+        self._last_mix = 0
         self.budget, self.work, self.admit = budget, work, admit
 
     def owned_bytes(self):
@@ -243,7 +249,16 @@ class _SourceIndex:
             return -1, -1
         capacity = len(self.buffer) // _SOURCE.size
         mask = capacity - 1
-        slot = _mix64(key) & mask
+        # Adjacent safepoints often describe the same source range. Only
+        # reuse the pure integer mix. Reapply the current mask after growth
+        # and always charge and read the live slot, even on a repeat.
+        if type(key) is int and _mix64 is _SOURCE_MIX and 0 < key <= 0xFFFFFFFFFFFF:
+            if key != self._last_key:
+                self._last_mix = _mix64(key)
+                self._last_key = key
+            slot = self._last_mix & mask
+        else:
+            slot = _mix64(key) & mask
         # A first-slot hit or miss needs no collision iterator. Allocate
         # one only after a collision; still charge before every row read.
         # This reads the current table, never a memoized source mapping.
@@ -313,4 +328,6 @@ class _SourceIndex:
 
     def close(self):
         self.buffer = self.admit = None
+        self._last_key = None
+        self._last_mix = 0
         self.used = 0
