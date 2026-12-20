@@ -75,9 +75,8 @@ def test_current_numpy_plan_locks_historical_surface_and_real_link_closure() -> 
     assert len(plan.source_sha256) == 64
 
 
-@pytest.mark.pcc_gate(unavailable=_MESON_REASON)
-def test_package_executor_dry_plan_replays_only_multiarray_umath_closure() -> None:
-    report = execute_build_actions(
+def _core_dry_plan(**options):
+    return execute_build_actions(
         "numpy",
         ROOT / "projects" / "numpy-2.4.4",
         execute=False,
@@ -88,8 +87,30 @@ def test_package_executor_dry_plan_replays_only_multiarray_umath_closure() -> No
             "build/pcc-package/m2-dry/"
             "_multiarray_umath.pcc3-pcc_native-macosx_14_0_arm64.so"
         ),
+        **options,
     )
 
+
+@pytest.mark.pcc_gate(unavailable=_MESON_REASON)
+def test_owned_plan_preserves_core_inputs_without_delegating_to_host_tools() -> None:
+    report = _core_dry_plan()
+    plan = numpy_gate.build_plan(ROOT / "projects" / "numpy-2.4.4")
+    assert report["toolchain"]["owner"] == "pcc"
+    assert tuple(report["meson_target_replay"]["objects"]) == plan.link_closure_outputs
+    actions = report["actions"]
+    assert sum(a["kind"] == "c_compile" for a in actions) == 112
+    assert sum(a["kind"] == "cxx_compile" for a in actions) == 24
+    assert not any(a["kind"] == "native_link" for a in actions)
+    assert not report["ok"]
+    codes = {d["code"] for d in report["diagnostics"]}
+    assert "PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE" in codes
+    assert "PCC-PKG-OWNED-GENERATED-COMMAND-UNAVAILABLE" in codes
+
+
+@pytest.mark.pcc_gate(unavailable=_MESON_REASON)
+def test_package_executor_dry_plan_replays_only_multiarray_umath_closure() -> None:
+    # This reference checks the external C++ link command without running it.
+    report = _core_dry_plan(build_mode="host")
     assert report["ok"] is True
     compile_actions = [
         action
