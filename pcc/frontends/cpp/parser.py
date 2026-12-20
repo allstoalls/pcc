@@ -853,12 +853,16 @@ class CppParser:
         from pcc.frontends.cpp.references import lvalue_reference
         return lvalue_reference(dtype, token.coord)
 
-    def _abstract_pointer_type(self, dtype, *, partial_pattern=False):
+    def _abstract_pointer_type(self, dtype, *, partial_pattern=False, class_argument=False):
         while self._peek().value in ("*", "&", "&&"):
             token = self.cursor.take()
             if token.value == '*':
                 dtype = self._pointer(dtype, token, parse_cv_qualifiers(self.cursor, pointer=True),
                                       allow_template_type_id=partial_pattern)
+            elif class_argument:
+                from pcc.frontends.cpp.references import lvalue_reference, rvalue_reference
+                make_reference = rvalue_reference if token.value == "&&" else lvalue_reference
+                dtype = make_reference(dtype, token.coord)
             else:
                 dtype = self._reference(dtype, token)
         return dtype
@@ -3752,7 +3756,8 @@ class CppParser:
         return call_result(call, selected.dtype, coord, allow_class=ordinary_class_result_context(self),
                            selected=selected)
 
-    def _explicit_template_arguments(self, allow_class_types=False, *, partial_pattern=False):
+    def _explicit_template_arguments(self, allow_class_types=False, *, partial_pattern=False,
+                                     class_argument=False):
         """Parse type-ids or typed expressions, never re-lex or replace tokens.
 
         The expression parser itself owns nested parentheses and function calls.
@@ -3776,7 +3781,8 @@ class CppParser:
                 try:
                     with self.cursor.tentative():
                         self._abstract_pointer_type(self._type(check_lowering=False),
-                                                    partial_pattern=partial_pattern)
+                                                    partial_pattern=partial_pattern,
+                                                    class_argument=class_argument)
                         is_type_argument = self._peek().value in (",", ">", ">>")
                         if self._peek().value == "[":
                             raise CppDiagnostic("cpp.unsupported.template-type-arguments",
@@ -3800,7 +3806,8 @@ class CppParser:
                     is_type_argument = False
             if is_type_argument:
                 dtype = self._abstract_pointer_type(self._type(check_lowering=False),
-                                                    partial_pattern=partial_pattern)
+                                                    partial_pattern=partial_pattern,
+                                                    class_argument=class_argument)
                 if (not allow_class_types and (
                         not isinstance(dtype, TypeParameter)
                         and not self.types.arithmetic_operand(dtype) and dtype != "void"

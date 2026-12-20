@@ -251,9 +251,12 @@ that names its own specialization are diagnosed.
 ### Class templates and member templates bound per specialization
 
 [Class partial specializations](../tests/cpp/test_cpp_compile_time_class_partials.py)
-can deduce a type through `const` and pointer layers and compare repeated
-parameters by identity. For example, `const T*` wins over `T*` for a pointer
-to const. The frontend deduces the type patterns in both directions and
+can deduce a type through `const`, pointer and reference layers and compare
+repeated parameters by identity. For example, `const T*` wins over `T*`
+for a pointer to const. A class template distinguishes `T&` from `T&&`
+in deduction, member aliases and mangled names. Binding an rvalue
+reference to a temporary still requires lifetime support.
+The frontend deduces the type patterns in both directions and
 diagnoses incomparable matches. Ordering overlapping parameter packs or
 dependent value patterns remains unimplemented.
 

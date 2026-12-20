@@ -6,7 +6,7 @@ overlapping pack patterns remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, IntegralArgument, dependent, same_type, type_key
-from pcc.frontends.cpp.types import ConstType, PointerType
+from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType
 
 
 def unsupported(coord, message):
@@ -35,9 +35,12 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
     seen = set()
     constrained = False
     for arg in args:
-        while isinstance(arg, (ConstType, PointerType)):
+        while isinstance(arg, (ConstType, PointerType, ReferenceType)):
             constrained = True
-            arg = arg.base if isinstance(arg, ConstType) else arg.pointee
+            if isinstance(arg, ReferenceType):
+                arg = arg.referent
+            else:
+                arg = arg.base if isinstance(arg, ConstType) else arg.pointee
         if isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
                 unsupported(name.coord, 'partial class template argument has foreign parameter identity')
@@ -72,8 +75,12 @@ def match(partial, arguments):
         return None
     bindings = [None] * len(partial.parameters)
     for pattern, actual in zip(partial.partial_arguments, arguments):
-        while isinstance(pattern, (ConstType, PointerType)):
-            if isinstance(pattern, ConstType):
+        while isinstance(pattern, (ConstType, PointerType, ReferenceType)):
+            if isinstance(pattern, ReferenceType):
+                if not isinstance(actual, ReferenceType) or pattern.rvalue != actual.rvalue:
+                    return None
+                pattern, actual = pattern.referent, actual.referent
+            elif isinstance(pattern, ConstType):
                 if not isinstance(actual, ConstType):
                     return None
                 pattern, actual = pattern.base, actual.base

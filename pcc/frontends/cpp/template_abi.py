@@ -66,7 +66,7 @@ def mangle_template_type(dtype, substitutions):
     if isinstance(dtype, TypeParameter):
         encoded = 'T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_'
     elif isinstance(dtype, ReferenceType):
-        encoded = 'R' + mangle_template_type(dtype.referent, substitutions)
+        encoded = ('O' if dtype.rvalue else 'R') + mangle_template_type(dtype.referent, substitutions)
     elif restrict_qualified(dtype):
         prefix = 'rK' if isinstance(dtype, ConstType) else 'r'
         encoded = prefix + mangle_template_type(unqualified(dtype), substitutions)

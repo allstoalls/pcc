@@ -191,7 +191,7 @@ def dependent(dtype):
 
 def type_key(dtype):
     if isinstance(dtype, ReferenceType):
-        return ("lvalue-reference", type_key(dtype.referent))
+        return ("rvalue-reference" if dtype.rvalue else "lvalue-reference", type_key(dtype.referent))
     if isinstance(dtype, ConstType):
         return ("const", type_key(dtype.base))
     if isinstance(dtype, PointerType):
@@ -218,8 +218,8 @@ def same_type(lhs, rhs):
 def substitute(dtype, arguments, instantiate_class=None):
     from pcc.frontends.cpp.types import qualify_const
     if isinstance(dtype, ReferenceType):
-        from pcc.frontends.cpp.references import lvalue_reference
-        return lvalue_reference(substitute(dtype.referent, arguments, instantiate_class), None)
+        from pcc.frontends.cpp.references import substitute_reference
+        return substitute_reference(dtype, substitute(dtype.referent, arguments, instantiate_class), None)
     if isinstance(dtype, ConstType):
         return qualify_const(substitute(dtype.base, arguments, instantiate_class))
     if isinstance(dtype, PointerType):
@@ -362,7 +362,8 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
     if exact and isinstance(formal, (ReferenceType, ConstType, PointerType)) and dependent(formal):
         if type(formal) is not type(actual):
             return False
-        inner = {ReferenceType: 'referent', ConstType: 'base', PointerType: 'pointee'}[type(formal)]
+        inner = 'referent' if isinstance(formal, ReferenceType) else (
+            'base' if isinstance(formal, ConstType) else 'pointee')
         return _deduce_type_pattern(getattr(formal, inner), getattr(actual, inner), bindings, explicit_count, True)
     if isinstance(formal, ReferenceType):
         actual = actual.referent if isinstance(actual, ReferenceType) else actual

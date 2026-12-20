@@ -165,7 +165,7 @@ class ReferenceType:
 
 
 class RvalueReferenceType(ReferenceType):
-    """`T &&`, so far only as a parameter of a deleted function, which no call binds."""
+    """`T &&` in a type argument or the signature of a deleted function."""
 
     rvalue = True
 

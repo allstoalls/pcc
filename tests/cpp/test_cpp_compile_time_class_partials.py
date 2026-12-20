@@ -4,6 +4,26 @@ from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.test_cpp_class_template_enums import lower
 
 POSITIVE={
+ 'reference-kind':"""
+    template<class T> struct Kind { enum {value=0}; };
+    template<class T> struct Kind<T&> { enum {value=1}; };
+    template<class T> struct Kind<T&&> { enum {value=2}; };
+    template<class T> struct Kind<const T&> { enum {value=3}; };
+    int main() {
+        return 36 + Kind<int>::value + Kind<int&>::value
+                  + Kind<int&&>::value + Kind<const int&>::value;
+    }""",
+ 'remove-reference':"""
+    template<class T> struct Strip { using type=T; };
+    template<class T> struct Strip<T&> { using type=T; };
+    template<class T> struct Strip<T&&> { using type=T; };
+    template<class T> using Bare = typename Strip<T>::type;
+    template<class T, class U> struct Same { enum { value = 0 }; };
+    template<class T> struct Same<T,T> { enum { value = 1 }; };
+    int main() {
+        return 40 + Same<Bare<const int&&>,const int>::value
+                  + Same<Bare<int*&>,int*>::value + Same<int&&,int&>::value;
+    }""",
  'pointer-pattern':'template<class T> struct A{};template<class T> struct A<T*>{};'
                    'int main(){return 41+sizeof(A<int*>);}',
  'nested-const-pointer':"""
@@ -35,6 +55,19 @@ POSITIVE={
  'member-alias-primary':'template<class T> struct A{using type=T;};using B=typename A<int>::type;int main(){B x=42;return x;}',
 }
 NEGATIVE={
+ 'reference-void':'template<class T> struct A{}; A<void&&> a;',
+ 'reference-pointer':'template<class T> struct A{}; A<int&*> a;',
+ 'reference-collision':'template<class T> struct A{};template<class T> struct A<T&&>{};template<class U> struct A<U&&>{};',
+ 'aliased-rvalue-binding':"""
+    template<class T> struct Id { using type = T; };
+    using R = typename Id<int&&>::type;
+    int main() { int value = 42; R alias = value; return alias; }
+    """,
+ 'aliased-rvalue-lifetime':"""
+    template<class T> struct Id { using type = T; };
+    using R = typename Id<int&&>::type;
+    int main() { R alias = 42; return alias; }
+    """,
  'not-more-specialized':'template<class T,class U> struct A{};template<class T,class U> struct A<T,U>{};',
  'missing-primary':'template<class T> struct A<T,T>{};',
  'undeducible-nested':'template<class T> struct A{};template<class T,class U> struct A<T*>{};',
@@ -55,6 +88,18 @@ def test_compile_time_class_partial_and_alias_lower(name):
 @pytest.mark.parametrize('name',NEGATIVE)
 def test_unqualified_or_invalid_partial_is_fail_closed(name):
     with pytest.raises(CppDiagnostic):lower(NEGATIVE[name])
+
+
+def test_reference_kind_survives_class_argument_mangling():
+    # Itanium C++ ABI 5.1.5.3, reference type encodings R and O.
+    ir = lower("""
+        template<class T> struct Kind {};
+        void foo(Kind<int&> x) {}
+        void foo(Kind<int&&> x) {}
+    """)
+    assert "@_Z3foo4KindIRiE(" in ir
+    assert "@_Z3foo4KindIOiE(" in ir
+
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name',POSITIVE)

@@ -22,8 +22,14 @@ from pcc.frontends.cpp.types import (
 
 
 def rvalue_reference(referent, coord):
-    """`T &&` as a parameter of a deleted function."""
+    """Form the type of an rvalue reference without binding an object."""
     return RvalueReferenceType(lvalue_reference(referent, coord).referent)
+
+
+def substitute_reference(pattern, referent, coord):
+    """Rebuild the reference kind carried by a dependent declaration."""
+    make_reference = rvalue_reference if pattern.rvalue else lvalue_reference
+    return make_reference(referent, coord)
 
 
 def lvalue_reference(referent, coord):
@@ -139,6 +145,12 @@ def compare(source, first, second, types, null_pointer=False):
 
 def bind(parser, expression, destination, coord, *, allow_class=False):
     reject_pending('reference binding', coord, expression)
+    if destination.rvalue:
+        if expression.lvalue:
+            raise CppDiagnostic('cpp.invalid-reference-binding',
+                                'an rvalue reference cannot bind directly to an lvalue', coord)
+        raise CppDiagnostic('cpp.unsupported.references',
+                            'binding an rvalue reference needs temporary lifetime tracking', coord)
     if getattr(expression, "bit_field", False):
         if isinstance(destination.referent, ConstType):
             raise CppDiagnostic('cpp.unsupported.reference-temporaries',

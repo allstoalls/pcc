@@ -579,7 +579,9 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
     if alias_owner:
         parser.template_function = alias_owner
     try:
-        explicit = parser._explicit_template_arguments(allow_class_types=True, partial_pattern=partial_pattern)
+        explicit = parser._explicit_template_arguments(
+            allow_class_types=True, partial_pattern=partial_pattern, class_argument=True,
+        )
     finally:
         parser.template_function = previous_function
     if pattern.variadic:
@@ -723,8 +725,10 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
     if isinstance(dtype, ConstType):
         return qualify_const(substitute_member(dtype.base, arguments, instance, coord, parser))
     if isinstance(dtype, ReferenceType):
-        from pcc.frontends.cpp.references import lvalue_reference
-        return lvalue_reference(substitute_member(dtype.referent, arguments, instance, coord, parser), coord)
+        from pcc.frontends.cpp.references import substitute_reference
+        return substitute_reference(
+            dtype, substitute_member(dtype.referent, arguments, instance, coord, parser), coord,
+        )
     if isinstance(dtype, PointerType):
         pointee = substitute_member(dtype.pointee, arguments, instance, coord, parser)
         if isinstance(unqualified(pointee), ReferenceType):
