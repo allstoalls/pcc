@@ -43,6 +43,21 @@ def local_bound_flag(host, name):
     return getattr(host, "_owned_local_flag_slots", {}).get(".bound." + name)
 
 
+def module_locals_are_globals(host):
+    """PEP 667 gives a module's top-level code its live global namespace.
+
+    A class suite can execute in the module initializer's IR function, but
+    its prepared namespace is distinct. Nested functions keep their own
+    snapshot and binding rules.
+    """
+    return (
+        host.current_func_def is None and host.current_class is None
+        and getattr(host, "_class_body_scope", None) is None
+        and getattr(host, "_class_namespace_context", None) is None
+        and not host._generator_ctx_stack
+    )
+
+
 def snapshot_local_bindings(host):
     """Source bindings represented by ordinary local slots, in declaration order.
 

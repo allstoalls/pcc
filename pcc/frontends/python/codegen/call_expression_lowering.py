@@ -63,7 +63,11 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
     builtin_call_is_rebound,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, snapshot_local_bindings
+from pcc.frontends.python.codegen.local_bound_lowering import (
+    local_bound_flag,
+    module_locals_are_globals,
+    snapshot_local_bindings,
+)
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
     boxed_int_formal_conversion_has_owner,
@@ -1711,7 +1715,8 @@ class CallExpressionLoweringMixin:
             if len(expr.args) == 1:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum", 2)
-        if name == "locals" and not expr.args and not expr.kwargs:
+        if (name == "locals" and not expr.args and not expr.kwargs
+                and not module_locals_are_globals(self)):
             if not expr.builtin_callee and self._iterator_builtin_is_shadowed(name):
                 return self._emit_runtime_bound_user_call(
                     expr, name, None, self._storage_ir_type(expr.ty),
@@ -1719,7 +1724,8 @@ class CallExpressionLoweringMixin:
             bindings = snapshot_local_bindings(self)
             if bindings is not None:
                 return self._emit_locals_snapshot(expr, bindings)
-        if (name == "globals" and not expr.args and not expr.kwargs
+        if ((name == "globals" or (name == "locals" and module_locals_are_globals(self)))
+                and not expr.args and not expr.kwargs
                 and (expr.builtin_callee or (not self._iterator_builtin_is_shadowed(name)
                                              and name not in self._native_builtin_value_aliases))):
             previous = self._current_try_err_block()

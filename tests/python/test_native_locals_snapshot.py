@@ -1,10 +1,20 @@
-"""PEP 667 snapshots in ordinary functions, including Cython's formatting shape."""
+"""PEP 667 function snapshots and live module namespace dictionaries."""
 import os
 import subprocess
 import sys
 
 
-SOURCE = '''def describe(buffer, enabled):
+SOURCE = '''module_item = object()
+namespace = locals()
+print(namespace is globals(), namespace is locals(), namespace["module_item"] is module_item)
+locals()["published"] = module_item
+print(globals()["published"] is module_item)
+try:
+    __import__("unavailable_locals_probe.command", globals(), locals(), ["one", "two"])
+except ModuleNotFoundError:
+    print("unavailable")
+
+def describe(buffer, enabled):
     if enabled:
         rank = 3
     first = locals()
@@ -72,6 +82,8 @@ def test_snapshot_has_no_deferred_calls():
     ir = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
     assert "strict.nolib.stub" not in ir
     assert "locals.dict" in ir
+    assert "call ptr (ptr) @py_cpy_import(" not in ir
+    assert "call ptr (ptr) @py_cpy_call_noargs(" not in ir
 
 
 def test_locals_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
