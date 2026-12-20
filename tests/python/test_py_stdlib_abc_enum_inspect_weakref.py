@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect as host_inspect
+
 from pcc.stdlib import abc
 from pcc.stdlib import enum
 from pcc.stdlib import inspect
@@ -55,7 +57,8 @@ def test_inspect_signature_predicates_members_and_docs():
     assert list(sig.parameters.keys()) == ["a", "b"]
     assert inspect.isfunction(f)
     assert inspect.isroutine(f)
-    assert inspect.getdoc(f) == "doc"
+    # The space at the end of a one-line docstring survives cleandoc.
+    assert inspect.getdoc(f) == host_inspect.getdoc(f) == "doc "
 
     class C:
         x = 1

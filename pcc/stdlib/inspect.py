@@ -281,18 +281,34 @@ def getattr_static(obj, attr, default=_empty):
 
 
 def cleandoc(doc):
-    if doc is None:
-        return ""
-    lines = str(doc).expandtabs().splitlines()
-    while lines and lines[0].strip() == "":
-        lines.pop(0)
-    while lines and lines[-1].strip() == "":
-        lines.pop()
-    return "\n".join(line.strip() for line in lines)
+    """Remove the common margin after the first line (PEP 257)."""
+    lines = doc.expandtabs().split("\n")
+    margin = -1
+    for index in range(1, len(lines)):
+        line = lines[index]
+        body = line.lstrip(" ")
+        if body:
+            width = len(line) - len(body)
+            if margin < 0 or width < margin:
+                margin = width
+    lines[0] = lines[0].lstrip(" ")
+    if margin > 0:
+        for index in range(1, len(lines)):
+            lines[index] = lines[index][margin:]
+    # A space-only line can still carry indentation after the common
+    # margin is removed. Discard only genuinely empty boundary lines.
+    first = 0
+    end = len(lines)
+    while first < end and not lines[first]:
+        first += 1
+    while end > first and not lines[end - 1]:
+        end -= 1
+    return "\n".join(lines[first:end])
 
 
 def getdoc(obj):
-    return cleandoc(getattr(obj, "__doc__", None))
+    doc = getattr(obj, "__doc__", None)
+    return cleandoc(doc) if isinstance(doc, str) else None
 
 
 def unwrap(func, *, stop=None):
