@@ -1,9 +1,8 @@
-"""Keep the class and identity of literal IntEnum members during lifting.
+"""Keep the identity of literal Enum and IntEnum members during lifting.
 
-An integer constant alone loses member methods and aliases outside the
-declaring module. Build the integer subclass using the ordinary int payload
-and attribute paths. Only a statically bound enum.IntEnum and a class body
-of literal integers and methods qualify for this expansion.
+Scalar replacement loses member methods, names and aliases once a member
+escapes its declaration. Allocate each distinct member once with its
+ordinary payload and use metaclass dispatch for iteration over the class.
 """
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ _STR = pa.StrType("str")
 
 
 def _member_value(expr):
-    if isinstance(expr, pa.IntLit):
+    if isinstance(expr, (pa.IntLit, pa.StrLit, pa.BoolLit)):
         return expr.value
     if isinstance(expr, pa.UnaryOp) and expr.op == "-" and isinstance(expr.operand, pa.IntLit):
         return -expr.operand.value
@@ -24,6 +23,10 @@ def _member_value(expr):
 def _lookup_method(cls, comparisons):
     span = cls.span
     value = pa.Name(span, _DYN, "value")
+    owner = pa.Name(span, _DYN, "cls")
+    actual = pa.Call(span, _DYN, pa.Name(span, _DYN, "type"), (value,))
+    same_class = pa.Compare(span, _DYN, "is", actual, owner)
+    comparisons.insert(0, pa.If(span, same_class, (pa.Return(span, value),)))
     text = pa.Call(span, _DYN, pa.Name(span, _DYN, "repr"), (value,))
     message = pa.BinOp(span, _DYN, "+", text, pa.StrLit(span, _STR, " is not a valid " + cls.name))
     error = pa.Call(span, _DYN, pa.Name(span, _DYN, "ValueError"), (message,))
@@ -39,23 +42,61 @@ def _member_property(span, name):
                       (pa.Name(span, _DYN, "property"),))
 
 
-def _member_text(cls, name):
+def _member_text(cls, name, payload):
     span = cls.span
     receiver = pa.Name(span, _DYN, "self")
-    number = pa.Attr(span, _DYN, receiver, "_value_")
-    text = pa.Call(span, _DYN, pa.Name(span, _DYN, "str"), (number,))
+    value = pa.Attr(span, _DYN, receiver, "_value_")
+    label = pa.Attr(span, _DYN, receiver, "_name_")
     if name == "__repr__":
         prefix = pa.StrLit(span, _STR, "<" + cls.name + ".")
-        label = pa.Attr(span, _DYN, receiver, "_name_")
+        text = pa.Call(span, _DYN, pa.Name(span, _DYN, "repr"), (value,))
         result = pa.BinOp(span, _DYN, "+", prefix, label)
         for part in (pa.StrLit(span, _STR, ": "), text, pa.StrLit(span, _STR, ">")):
             result = pa.BinOp(span, _DYN, "+", result, part)
         text = result
+    elif payload == "int":
+        text = pa.Call(span, _DYN, pa.Name(span, _DYN, "str"), (value,))
+    else:
+        text = pa.BinOp(span, _DYN, "+", pa.StrLit(span, _STR, cls.name + "."), label)
     args = (pa.Arg("self", None, None, "pos"),)
     return pa.FuncDef(span, name, args, None, (pa.Return(span, text),))
 
 
-def _expand(cls):
+def _enum_type(span, meta_name):
+    """The iteration order excludes aliases. Lookup by name includes them."""
+    owner = pa.Name(span, _DYN, "cls")
+    key = pa.Name(span, _DYN, "key")
+    ordered = pa.Attr(span, _DYN, owner, "_pcc_enum_members_")
+    names = pa.Attr(span, _DYN, owner, "_member_map_")
+    values = pa.Attr(span, _DYN, owner, "_pcc_enum_values_")
+    unary = (pa.Arg("cls", None, None, "pos"),)
+    binary = unary + (pa.Arg("key", None, None, "pos"),)
+    iteration = pa.Call(span, _DYN, pa.Name(span, _DYN, "iter"), (ordered,))
+    length = pa.Call(span, _DYN, pa.Name(span, _DYN, "len"), (ordered,))
+    lookup = pa.Subscript(span, _DYN, names, key)
+    contains = pa.BoolExpr(span, _DYN, "or", pa.Compare(span, _DYN, "in", key, ordered),
+                           pa.Compare(span, _DYN, "in", key, values))
+    methods = (
+        pa.FuncDef(span, "__iter__", unary, None, (pa.Return(span, iteration),)),
+        pa.FuncDef(span, "__len__", unary, None, (pa.Return(span, length),)),
+        pa.FuncDef(span, "__getitem__", binary, None, (pa.Return(span, lookup),)),
+        pa.FuncDef(span, "__contains__", binary, None, (pa.Return(span, contains),)),
+    )
+    return pa.ClassDef(span, meta_name, (pa.Name(span, _DYN, "type"),), (), methods)
+
+
+def _is_auto(expr, auto_names, modules, counts):
+    if not isinstance(expr, pa.Call) or expr.args or expr.kwargs:
+        return False
+    fn = expr.func
+    if isinstance(fn, pa.Name):
+        return fn.ident in auto_names and counts.get(fn.ident) == 1
+    if isinstance(fn, pa.Attr) and fn.name == "auto" and isinstance(fn.obj, pa.Name):
+        return fn.obj.ident in modules and counts.get(fn.obj.ident) == 1
+    return False
+
+
+def _expand(cls, payload, meta_name, auto_names, modules, counts):
     if cls.decorators or cls.keywords:
         return None
     seen = set()
@@ -63,9 +104,15 @@ def _expand(cls):
     body = []
     comparisons = []
     assignments = []
+    ordered = []
+    values = []
+    names = []
+    next_auto = 1
+    owner = pa.Name(cls.span, _DYN, cls.name)
     for stmt in cls.body:
         if isinstance(stmt, pa.FuncDef):
-            if stmt.name in ("__new__", "__init__", "name", "value") or stmt.name in seen:
+            if (stmt.name in ("__new__", "__init__", "_missing_", "_generate_next_value_", "name", "value")
+                    or stmt.name in seen):
                 return None
             seen.add(stmt.name)
             body.append(stmt)
@@ -79,26 +126,43 @@ def _expand(cls):
         if not isinstance(target, pa.Name) or target.ident.startswith("_"):
             return None
         name = target.ident
-        number = _member_value(stmt.value)
-        if number is None or name in seen or name in ("name", "value"):
+        expression = stmt.value
+        if _is_auto(expression, auto_names, modules, counts):
+            func = expression.func
+            binding = func.ident if isinstance(func, pa.Name) else func.obj.ident
+            if binding in seen or next_auto is None or payload == "str":
+                return None
+            expression = pa.IntLit(stmt.span, pa.IntType("int"), next_auto)
+        value = _member_value(expression)
+        if value is None or name in seen or name in ("name", "value"):
             return None
+        if payload == "int" and type(value) is not int:
+            return None
+        if payload == "str" and type(value) is not str:
+            return None
+        if isinstance(value, str):
+            next_auto = None
+        elif next_auto is not None:
+            next_auto = value + 1 if not first else max(next_auto, value + 1)
         seen.add(name)
         span = stmt.span
-        owner = pa.Name(span, _DYN, cls.name)
         member = pa.Attr(span, _DYN, owner, name)
-        if number in first:
-            assignments.append(pa.Assign(span, (member,), pa.Attr(span, _DYN, owner, first[number])))
+        names.append((pa.StrLit(span, _STR, name), member))
+        if value in first:
+            assignments.append(pa.Assign(span, (member,), pa.Attr(span, _DYN, owner, first[value])))
             continue
-        first[number] = name
+        first[value] = name
+        ordered.append(member)
+        values.append(expression)
         # Construct once without calling the lookup method, then publish
         # the member's two attributes through the normal instance namespace.
-        create = pa.Attr(span, _DYN, pa.Name(span, _DYN, "int"), "__new__")
-        instance = pa.Call(span, _DYN, create, (owner, stmt.value))
+        create = pa.Attr(span, _DYN, pa.Name(span, _DYN, payload), "__new__")
+        instance = pa.Call(span, _DYN, create, (owner,) if payload == "object" else (owner, expression))
         assignments.append(pa.Assign(span, (member,), instance))
         assignments.append(pa.Assign(span, (pa.Attr(span, _DYN, member, "_name_"),),
                                      pa.StrLit(span, _STR, name)))
-        assignments.append(pa.Assign(span, (pa.Attr(span, _DYN, member, "_value_"),), stmt.value))
-        match = pa.Compare(span, _DYN, "==", pa.Name(span, _DYN, "value"), stmt.value)
+        assignments.append(pa.Assign(span, (pa.Attr(span, _DYN, member, "_value_"),), expression))
+        match = pa.Compare(span, _DYN, "==", pa.Name(span, _DYN, "value"), expression)
         existing = pa.Attr(span, _DYN, pa.Name(span, _DYN, "cls"), name)
         comparisons.append(pa.If(span, match, (pa.Return(span, existing),)))
     if not first:
@@ -108,45 +172,78 @@ def _expand(cls):
     body.append(_member_property(cls.span, "value"))
     for name in ("__repr__", "__str__"):
         if name not in seen:
-            body.append(_member_text(cls, name))
-    base = pa.Name(cls.span, _DYN, "int")
-    result = [pa.ClassDef(cls.span, cls.name, (base,), (), tuple(body))]
+            body.append(_member_text(cls, name, payload))
+    span = cls.span
+    if payload == "object" and "__hash__" not in seen and "__eq__" not in seen:
+        label = pa.Attr(span, _DYN, pa.Name(span, _DYN, "self"), "_name_")
+        hashed = pa.Call(span, _DYN, pa.Name(span, _DYN, "hash"), (label,))
+        args = (pa.Arg("self", None, None, "pos"),)
+        body.append(pa.FuncDef(span, "__hash__", args, None, (pa.Return(span, hashed),)))
+    bases = () if payload == "object" else (pa.Name(span, _DYN, payload),)
+    keywords = (("metaclass", pa.Name(span, _DYN, meta_name)),)
+    result = [pa.ClassDef(span, cls.name, bases, keywords, tuple(body))]
     result.extend(assignments)
+    for attr, items in (("_pcc_enum_members_", ordered), ("_pcc_enum_values_", values)):
+        target = pa.Attr(span, _DYN, owner, attr)
+        result.append(pa.Assign(span, (target,), pa.TupleExpr(span, _DYN, tuple(items))))
+    mapping = pa.DictExpr(span, _DYN, tuple(names))
+    result.append(pa.Assign(span, (pa.Attr(span, _DYN, owner, "_member_map_"),), mapping))
     return result
 
 
 def lower_intenum_classes(module):
     """Only expand module classes after the unique binding of their base."""
-    aliases = set()
+    aliases = {}
+    auto_names = set()
     modules = set()
     counts = None
+    meta_name = ""
     result = []
     for stmt in module.body:
         if isinstance(stmt, pa.ImportFrom) and not stmt.level and stmt.module == "enum":
             for name, alias in stmt.names:
-                if name == "IntEnum":
-                    aliases.add(alias or name)
+                if name in ("Enum", "IntEnum"):
+                    aliases[alias or name] = name
+                elif name == "auto":
+                    auto_names.add(alias or name)
         elif isinstance(stmt, pa.Import):
             for name, alias in stmt.names:
                 if name == "enum":
                     modules.add(alias or name)
-        elif isinstance(stmt, pa.ClassDef) and len(stmt.bases) == 1:
-            base = stmt.bases[0]
+        elif isinstance(stmt, pa.ClassDef) and len(stmt.bases) in (1, 2):
+            base = stmt.bases[-1]
             binding = ""
+            family = ""
             if isinstance(base, pa.Name) and base.ident in aliases:
                 binding = base.ident
-            elif (isinstance(base, pa.Attr) and base.name == "IntEnum"
+                family = aliases[binding]
+            elif (isinstance(base, pa.Attr) and base.name in ("Enum", "IntEnum")
                   and isinstance(base.obj, pa.Name) and base.obj.ident in modules):
                 binding = base.obj.ident
+                family = base.name
+            payload = "int" if family == "IntEnum" else "object"
+            if len(stmt.bases) == 2:
+                mixin = stmt.bases[0]
+                if family != "Enum" or not isinstance(mixin, pa.Name) or mixin.ident != "str":
+                    result.append(stmt)
+                    continue
+                payload = "str"
             if binding:
                 if counts is None:
                     from pcc.frontends.python.pipeline_exports import scope_binding_counts
                     counts = scope_binding_counts(module.body)
                 if counts.get(binding) == 1 and not any(
-                    key in counts for key in ("int", "property", "repr", "str", "ValueError")
+                    key in counts for key in ("int", "property", "repr", "str", "ValueError",
+                                              "object", "type", "iter", "len", "hash")
                 ):
-                    expanded = _expand(stmt)
+                    candidate = meta_name or "_pcc_literal_enum_type"
+                    while candidate in counts:
+                        candidate += "_"
+                    expanded = _expand(stmt, payload, candidate, auto_names, modules, counts)
                     if expanded is not None:
+                        if not meta_name:
+                            meta_name = candidate
+                            result.append(_enum_type(stmt.span, meta_name))
                         result.extend(expanded)
                         continue
         result.append(stmt)
