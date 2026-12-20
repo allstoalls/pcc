@@ -509,5 +509,42 @@ The theorem assumes that the visitor reports the current strong edges in
 the required order. Proving that the worklist produces such a trace,
 including across a concurrent handover, remains open.
 
+### Rechecking a changed graph after handover
+
+The [handover proof](../../pcc/proof/handover.py) combines the two results.
+For either a current borrowed root or at least one counted external owner,
+the collector marks every endpoint with a current strong path witness.
+The earlier selection can be arbitrary. It cannot substitute an old count
+for the one observed with the world stopped. The [negative checks](../../tests/proof/test_handover.py)
+drop a root, lose an external count, restrict publication to unselected
+objects or subtract a collector hold unconditionally.
+
+The [native test](../../tests/python/test_gc_handover_revalidation.py)
+starts with four isolated old self-cycles. It requires discovery to hand all
+four to the young collector, then reacquires them through weak references
+and adds A → B → C. With no root the young pass reclaims four. With a
+counted owner or borrowed scheduler root at A it reclaims D, preserves
+the identities of A, B and C, then reclaims all three after release.
+The concurrent case checks for a positive worker batch count after
+acquiring the worker's completion flag. The serial control requires zero.
+
+On macOS arm64 the [C program](../../tests/python/fixtures/gc_revalidate_handover.c)
+ran against the threaded runtime from `a32b8b81b`. Each compiler built a
+binary linked only to libSystem. Three runs for each of the six cases per
+compiler matched the model. The [dual-compiler test](../../tests/python/test_gc_handover_revalidation.py)
+also passed all twelve cases on each of macOS arm64 and Linux arm64
+using the runtime and compilers at `8211d64bb`. Linux ran in an isolated
+arm64 container. The test checks the exact live bitmap and both
+reclamation counts.
+The proof assumes a coherent current view.
+The test exercises one ordering of mutations. Neither establishes race
+freedom, completeness of root discovery or progress under every schedule.
+
+```sh
+uv run python -m pcc.proof check pcc/proof/handover.py
+uv run pytest -x tests/proof/test_handover.py
+uv run pytest -x -m integration tests/python/test_gc_handover_revalidation.py
+```
+
 [arena]: https://arena.lean-lang.org/
 [rpylean]: https://arena.lean-lang.org/checker/rpylean/
