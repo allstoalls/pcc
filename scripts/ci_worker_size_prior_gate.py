@@ -336,7 +336,9 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
               'tests/python/test_worker_observation_scope.py',
               'tests/python/test_lambda_rejection_diagnostics.py',
               'tests/python/test_lambda_scaffold_capture_owner.py')
-# Expected default-marker inventory: 87 modules, 3883 ordinary raw nodes.
+# Expected default-marker inventory: 87 modules, 3887 ordinary raw nodes.
+# Run 50565650650: all six Linux arm64 and six Windows x64 witnesses add
+# the copy, acquire, callback and release cases for grown find operands.
 # All six Linux arm64 and six Darwin arm64 witnesses agree on 117 strict
 # tar registry checks. Retain the platform-specific UNRUN accounting.
 # Single-collector migration replaces 117 retired relocation tests with one
@@ -362,7 +364,7 @@ HOST_COUNTS = (
     92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
     116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7,
     44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54,
-    35, 23, 36, 36, 5, 41, 11, 23, 10, 65, 7, 92, 20, 2,
+    35, 23, 36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2,
     13, 33, 30,
 )
 PHASES = ("preflight", "stage1", "pcc1")

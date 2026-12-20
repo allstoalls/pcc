@@ -118,7 +118,7 @@ def test_default_command_retains_project_xdist(tmp_path):
         'tests/python/test_str_len_protocol.py',
         'tests/python/test_worker_observation_scope.py',
     )
-    assert gate.HOST_COUNTS[72:85] == (36, 36, 5, 41, 11, 23, 10, 65, 7, 92, 20, 2, 13)
+    assert gate.HOST_COUNTS[72:85] == (36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2, 13)
     assert gate.HOST_FILES[85:] == ("tests/python/test_lambda_rejection_diagnostics.py",
                                      "tests/python/test_lambda_scaffold_capture_owner.py")
     assert gate.HOST_COUNTS[85:] == (33, 30)
@@ -132,7 +132,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text().count(
         '      - "tests/python/test_runtime_abi_chunking.py"') == 2
     assert len(gate.HOST_FILES) == len(set(gate.HOST_FILES)) == len(gate.HOST_COUNTS) == 87
-    assert sum(gate.HOST_COUNTS) == 3883 and sum(gate.HOST_COUNTS[:85]) == 3820
+    assert sum(gate.HOST_COUNTS) == 3887 and sum(gate.HOST_COUNTS[:85]) == 3824
     assert sum(gate.HOST_COUNTS[:72]) == 3459
     assert sum(gate.HOST_COUNTS[:70]) == 3401
     assert sum(gate.HOST_COUNTS[:65]) == 3221
@@ -194,12 +194,12 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
                               collection_witness=True) == inventory_nodes
     assert json.loads((tmp_path / "collection-accounting.json").read_text()) == {
-        "universe_count": 3883, "selected_passed_count": 3883,
+        "universe_count": 3887, "selected_passed_count": 3887,
         "platform_unrun": [], "worker_witnesses": 6,
     }
     # A complete report cannot pass stale counts or omit the new module. Dropping
     # the added nodes from every witness/report still fails the fixed receipt.
-    for index, old_count in ((31, 115), (50, 42), (51, 31), (0, 106), (0, 115), (18, 24), (65, 14), (69, 84), (54, 21), (56, 43), (74, 10), (58, 0), (20, 89), (28, 84), (28, 89), (2, 291), (2, 327), (2, 349), (21, 55), (12, 433), (12, 447), (54, 18), (84, 11), (85, 0), (85, 32), (86, 0), (86, 26)):
+    for index, old_count in ((79, 65), (31, 115), (50, 42), (51, 31), (0, 106), (0, 115), (18, 24), (65, 14), (69, 84), (54, 21), (56, 43), (74, 10), (58, 0), (20, 89), (28, 84), (28, 89), (2, 291), (2, 327), (2, 349), (21, 55), (12, 433), (12, 447), (54, 18), (84, 11), (85, 0), (85, 32), (86, 0), (86, 26)):
         old_counts = list(gate.HOST_COUNTS)
         old_counts[index] = old_count
         put(tmp_path, inventory_reports(inventory_nodes))
@@ -2548,7 +2548,7 @@ def test_platform_gates_follow_verified_runtime_and_stop_on_failure(tmp_path, mo
                 assert name == "linux-elf-owner"
                 assert nodes == [gate.ELF_OWNER_NODE] and counts is None
         elif name == "default-xdist":
-            assert nodes == gate.HOST_FILES and counts == (150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17, 4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55, 92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7, 44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54, 35, 23) + (36, 36, 5, 41, 11, 23, 10, 65, 7, 92, 20, 2, 13, 33, 30) and not integration
+            assert nodes == gate.HOST_FILES and counts == (150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17, 4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55, 92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7, 44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54, 35, 23) + (36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2, 13, 33, 30) and not integration
         else:
             assert name == "strict-closure" and integration
         if name == failing:
