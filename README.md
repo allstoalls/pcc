@@ -377,9 +377,9 @@ imported NumPy 2.4.4, added a scalar to an array and fitted a quadratic.
 Their output matched CPython. Neither program loaded libpython. Both used
 an existing PCC-native `_multiarray_umath`. The [linear algebra check](docs/developer-reference.md#numpy-and-other-packages)
 also passed with `_umath_linalg` rebuilt from each compiler's objects by
-the host PCC linker. The optional reference-count audit exposed a
-static descriptor and an exception export that require further work.
-A clean core build and the upstream tests are also required.
+the host PCC linker. The optional reference-count audit still reports
+an unregistered static descriptor. A clean core build and the upstream
+tests are also required.
 
 With those compilers and the scalar replay at `9d3418272`, pcc0 and
 pcc1 each emitted **169 of 177 objects**. All 169 pairs matched

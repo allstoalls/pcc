@@ -356,6 +356,11 @@
       "id": "capi.scalar-conversion",
       "title": "Number protocol conversion slots",
       "url": "https://docs.python.org/3.15/c-api/number.html#c.PyNumber_Float"
+    },
+    {
+      "id": "capi.exception-exports",
+      "title": "Standard exception objects",
+      "url": "https://docs.python.org/3.15/c-api/exceptions.html#standard-exceptions"
     }
   ],
   "features": [
@@ -2825,6 +2830,35 @@
       "tests": [
         "tests/python/test_capi_scalar_int.py::test_cpython_scalar_int",
         "tests/python/test_capi_scalar_int.py::test_native_scalar_int"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-exception-exports",
+      "title": "Identity of builtin exception classes exported by a native extension",
+      "chapter_ids": [
+        "capi.exception-exports"
+      ],
+      "scope": "A dynamically loaded extension can publish each declared PyExc_* object in its module dictionary. C retrieval preserves pointer identity and compiled Python observes the corresponding builtin class, including the IOError alias of OSError.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "a96a111a053548e26145acb903793a55a143d3d6",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_exc_runtime.py",
+            "sha256": "c3513818d6af93a26ec7fb6149d20da1de26012de6d2e3ebdd030b8a26913937"
+          },
+          {
+            "path": "pcc/runtime/py/py_extension_loader_runtime.py",
+            "sha256": "1172338c723049bb996a22130071e40a74c4d9f1f7308d527327454158215f04"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_exception_exports.py::test_cpython_exception_exports",
+        "tests/python/test_capi_exception_exports.py::test_native_exception_exports"
       ],
       "diagnostics": [],
       "evidence": []

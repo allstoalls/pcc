@@ -100,8 +100,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    checks without libpython. Both still used a prebuilt `_multiarray_umath`.
    All six inputs for `_umath_linalg` matched byte for byte across compilers.
    Both programs passed again with their own `_umath_linalg` built by the host
-   PCC linker. Independent pcc1 linking remains open. The extra reference-count
-   audit flagged static `DOUBLE_Descr` and a raw `PyExc_Exception` token.
+   PCC linker. Independent pcc1 linking remains open. The
+   [exception export check](../tests/python/test_capi_exception_exports.py)
+   verifies the identity of all 38 declared exceptions after `a96a111a0`.
+   The extra reference-count audit still flags static `DOUBLE_Descr`.
    With the same compilers at `9d3418272`, both runs emitted 169/177 scalar
    objects, including 113/113 C and 17/24 C++ in `_core`. All 169 pairs matched
    byte for byte, including all 15 pairs that differed at `8b4a33783`.

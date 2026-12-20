@@ -329,6 +329,17 @@ The audit later aborted when a dictionary slot contained the raw
 `PyExc_Exception` token. The core publishes this value under `error`.
 The successful runs above used the default reference-count settings.
 
+At `a96a111a0`, the extension loader publishes the cached builtin exception
+classes before running library constructors. The [exception export test](../tests/python/test_capi_exception_exports.py)
+checks all 38 declared names from both C and Python, including the
+`IOError` alias. Both pcc0 and the previously built pcc1 passed with
+the rebuilt runtime archive (SHA-256
+`a27ac13661c245777f671c49e940d8273f40e1ce20858846d8223deab396120d`).
+Relinking a pcc0 NumPy application with this runtime eliminated the
+dictionary abort. The audit still reported the static descriptor and
+the application printed the expected results. The new runtime has yet
+to pass a fresh two-compiler package run and bootstrap.
+
 #### Source compilation and linking
 
 [`numpy_compile_census.py`](../scripts/numpy_compile_census.py) counts the
