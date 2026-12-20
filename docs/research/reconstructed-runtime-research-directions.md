@@ -391,6 +391,43 @@ can still reproduce the same erroneous program twice.
 | macOS arm64 | 492,933,608 | `eb6219f66843ce49605f0ec098fd032e5d921ff4859c1647af6a7653108ed441` |
 | Linux arm64 | 317,700,132 | `f43e4bd6d94eb1be36d5ae29c7102bb8785eb919f75390596469182b47ab159d` |
 
+### Local arm64 audit on 2026-12-20
+
+The next complete capture for [#200](https://github.com/allstoalls/pcc/issues/200)
+used `a32b8b81b0dd555bf25a04e7234288d8fce691f2` with compiler tree
+`7ddb74c66bd6134fead2127ab8a259d9387b3ab4`. Both stages used the self backend,
+the same frozen sources and configuration, disabled frontend and object caches,
+ten worker slots and a 16 GiB process-tree limit. Each produced 834 direct
+native objects with zero assembly fallbacks. The macOS binaries linked only
+libSystem. The Linux binaries were static ELF files.
+
+| Target | Stage1 inside driver | Stage2 inside driver | Stage1 whole process tree | Stage2 whole process tree | Bytes per compiler |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| macOS arm64 | 484.507 s | 815.833 s | 484.775 s | 843.837 s | 492,954,504 |
+| Linux arm64 container | 426.865 s | 863.188 s | 427.062 s | 881.366 s | 317,725,604 |
+
+Both clocks include smoke and parity. Whole-stage time also includes driver
+startup and the existing Stage1 revalidation on a resumed Stage2. The
+process-tree RSS sampler sums resident pages, including shared executable
+mappings in each process. macOS peaked at 7,251,869,696 and 5,539,135,488
+bytes. Linux peaked at 5,321,682,944 and 6,574,899,200 bytes. Both time
+comparisons and the Linux RSS comparison failed.
+
+| Target | Shared SHA-256 of pcc1 and pcc2 |
+| --- | --- |
+| macOS arm64 | `d0b1890b304e1c1a26a89bdb6689d9617342a8471dfcf0902b02ef9ea614db7b` |
+| Linux arm64 | `679d03eba6539621d0ff48d4a0a21d8d668d80b18f007bc1da98bb9b91c982cb` |
+
+On each target the byte comparison, all 834 ASTs, all 834 target objects
+and the ten program comparisons passed. The capture contains no second host
+control or intermediate IR. These checks cover the observed inputs only.
+A later integration snapshot at `d56c8e54d` retained the original modules
+and added `pcc.frontends.python.intenum_classes` and
+`pcc.package.configure_header`. Stage1 passed smoke and emitted 836 direct
+objects on each target in 489.999 s on macOS and 460.495 s on Linux,
+including the driver. The earlier Stage2 evidence applies only to its own
+834-module snapshot.
+
 ## 10. Test infrastructure concepts
 
 These gate stack-map steps 3 and 4 and address the brittle IR-text pins:
