@@ -533,6 +533,16 @@ elements, separate presence and value bits, reference access, emplacement,
 reset, swap and `value_or`. The checked accessor `value()`, `nullopt`,
 non-trivial elements and exception handling still require implementation.
 
+The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
+and wide strings in independent, contiguous, null-terminated buffers.
+[String tests](../tests/cpp/test_cpp_string_storage.py) cover counted input,
+embedded zeros, copying, element and iterator access, swap, reserve and
+appending a range that aliases the old allocation. The assignment operator
+captures its right operand before evaluating the destination. A reference
+keeps the source object live through the call. A pointer parameter receives
+the pointer value. Custom traits and allocators, static class lifetimes,
+checked access, and allocation failure exceptions remain open.
+
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
 Repeat with `--only abort.cc`. Keep the original compiler check active.

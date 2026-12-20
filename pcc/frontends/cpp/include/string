@@ -1,14 +1,142 @@
-// Bounded C++17 <string> declaration surface (N4659 [string.syn]).
-// These are canonical templates and aliases, not a dummy string class:
-// storage, allocation, constructors, methods and exceptions require a
-// future basic_string owner. Incomplete instances fail closed.
+// C++17 [basic.string], [string.cons], [string.accessors], [string.append].
+// Contiguous, independently owned text. No small-string ABI is assumed.
 #ifndef _PCC_CXX_STRING
 #define _PCC_CXX_STRING
+#include <cstddef>
+#include <cstdlib>
+#include <new>
+#include <type_traits>
 namespace std {
 template<class CharT> struct char_traits;
 template<class T> class allocator;
 template<class CharT, class Traits = char_traits<CharT>,
-         class Allocator = allocator<CharT> > class basic_string;
+         class Allocator = allocator<CharT> >
+class basic_string {
+    static_assert(is_same<CharT, char>::value || is_same<CharT, wchar_t>::value,
+                  "unsupported string character type");
+    static_assert(is_same<Traits, char_traits<CharT> >::value, "custom string traits are not supported");
+    static_assert(is_same<Allocator, allocator<CharT> >::value, "custom string allocators are not supported");
+    CharT *__data;
+    size_t __size;
+    size_t __capacity;
+
+    size_t __length(const CharT *__s) const {
+        size_t __n = 0;
+        while (__s[__n]) ++__n;
+        return __n;
+    }
+    CharT *__allocate(size_t __n) const {
+        if (__n >= size_t(-1) / sizeof(CharT)) ::abort();
+        return static_cast<CharT *>(::operator new((__n + 1) * sizeof(CharT)));
+    }
+    void __init(const CharT *__s, size_t __n) {
+        __data = __allocate(__n);
+        for (size_t __i = 0; __i < __n; ++__i) __data[__i] = __s[__i];
+        __data[__n] = 0;
+        __size = __n;
+        __capacity = __n;
+    }
+
+public:
+    using value_type = CharT;
+    using traits_type = Traits;
+    using allocator_type = Allocator;
+    using size_type = size_t;
+    using reference = CharT &;
+    using const_reference = const CharT &;
+    using iterator = CharT *;
+    using const_iterator = const CharT *;
+
+    basic_string() { __init(nullptr, 0); }
+    basic_string(const CharT *__s) { __init(__s, __length(__s)); }
+    basic_string(const CharT *__s, size_t __n) { __init(__s, __n); }
+    basic_string(const basic_string &__other) { __init(__other.__data, __other.__size); }
+    ~basic_string() { ::operator delete(__data); }
+
+    basic_string &operator=(const basic_string &__other) {
+        if (this != &__other) {
+            basic_string __copy(__other);
+            swap(__copy);
+        }
+        return *this;
+    }
+    basic_string &operator=(const CharT *__text) {
+        basic_string __copy(__text);
+        swap(__copy);
+        return *this;
+    }
+    void swap(basic_string &__other) {
+        CharT *__p = __data;
+        size_t __n = __size;
+        size_t __cap = __capacity;
+        __data = __other.__data;
+        __size = __other.__size;
+        __capacity = __other.__capacity;
+        __other.__data = __p;
+        __other.__size = __n;
+        __other.__capacity = __cap;
+    }
+    size_t size() const { return __size; }
+    size_t length() const { return __size; }
+    size_t capacity() const { return __capacity; }
+    bool empty() const { return __size == 0; }
+    const CharT *c_str() const { return __data; }
+    CharT *data() { return __data; }
+    const CharT *data() const { return __data; }
+    iterator begin() { return __data; }
+    const_iterator begin() const { return __data; }
+    iterator end() { return __data + __size; }
+    const_iterator end() const { return __data + __size; }
+    reference operator[](size_t __i) { return __data[__i]; }
+    const_reference operator[](size_t __i) const { return __data[__i]; }
+    reference front() { return *__data; }
+    const_reference front() const { return *__data; }
+    reference back() { return __data[__size - 1]; }
+    const_reference back() const { return __data[__size - 1]; }
+
+    void clear() {
+        __size = 0;
+        __data[0] = 0;
+    }
+    void reserve(size_t __n) {
+        if (__n <= __capacity) return;
+        CharT *__next = __allocate(__n);
+        for (size_t __i = 0; __i <= __size; ++__i) __next[__i] = __data[__i];
+        ::operator delete(__data);
+        __data = __next;
+        __capacity = __n;
+    }
+    basic_string &append(const CharT *__s, size_t __n) {
+        if (__n > size_t(-1) - __size) ::abort();
+        size_t __required = __size + __n;
+        if (__required > __capacity) {
+            // The source can be a subrange of this string. Retain the old
+            // storage until both parts have been copied.
+            size_t __next_size = __required;
+            if (__capacity <= (size_t(-1) / sizeof(CharT) - 1) / 2 &&
+                2 * __capacity > __required) __next_size = 2 * __capacity;
+            CharT *__next = __allocate(__next_size);
+            for (size_t __i = 0; __i < __size; ++__i) __next[__i] = __data[__i];
+            for (size_t __i = 0; __i < __n; ++__i) __next[__size + __i] = __s[__i];
+            ::operator delete(__data);
+            __data = __next;
+            __capacity = __next_size;
+        } else {
+            // A valid overlapping source can include the terminating zero.
+            for (size_t __i = __n; __i > 0; --__i) __data[__size + __i - 1] = __s[__i - 1];
+        }
+        __size = __required;
+        __data[__size] = 0;
+        return *this;
+    }
+    basic_string &append(const CharT *__s) { return append(__s, __length(__s)); }
+    basic_string &append(const basic_string &__other) { return append(__other.__data, __other.__size); }
+    void push_back(CharT __c) { append(&__c, 1); }
+    void pop_back() { __data[--__size] = 0; }
+    basic_string &operator+=(CharT __c) { push_back(__c); return *this; }
+    basic_string &operator+=(const CharT *__s) { return append(__s); }
+    basic_string &operator+=(const basic_string &__other) { return append(__other); }
+};
 using string = basic_string<char>;
 using wstring = basic_string<wchar_t>;
 #if defined(__cpp_unicode_characters) && __cpp_unicode_characters >= 200704L

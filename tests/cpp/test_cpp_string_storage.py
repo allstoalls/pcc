@@ -1,0 +1,135 @@
+"""N4659 [basic.string], [string.cons], [string.append], [string.accessors]."""
+
+import pytest
+
+from pcc.backend.owned_object_emit import emit_owned_object
+from pcc.driver.project import TranslationUnit
+from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+from pcc.frontends.cpp import CppDiagnostic
+from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.darwin_execution import (
+    REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
+)
+from tests.cpp.test_cpp_owned_execution import owned_only
+from tests.cpp.test_cpp_string_declaration import parse
+
+
+HEADER = "#include <string>\n#include <string>\n"
+PROGRAMS = {
+    "pointer-assignment": HEADER + """
+int order = 0;
+const char *right(const std::string &s) { order = order * 10 + 1; return s.c_str() + 2; }
+std::string &left(std::string &s) { order = order * 10 + 2; return s; }
+int cpp_test_entry() {
+    std::string text;
+    text = "abcde";
+    std::string &result = (left(text) = right(text));
+    if (order != 12 || &text != &result) return 1;
+    if (text.size() != 3 || text[0] != 'c' || text[2] != 'e') return 2;
+    return 42;
+}
+""",
+    "lifetime": HEADER + """
+int cpp_test_entry() {
+    std::string result;
+    if (!result.empty() || result.size() || result.c_str()[0]) return 1;
+    {
+        char local[] = "alpha";
+        std::string first(local);
+        local[0] = 'x';
+        if (first[0] != 'a') return 2;
+        std::string second(first);
+        second.front() = 'o';
+        if (first.front() != 'a' || second.front() != 'o') return 3;
+        std::string &assigned = (result = second);
+        second.clear();
+        if (&assigned != &result || result.size() != 5 || result.front() != 'o') return 4;
+    }
+    result = result;
+    const std::string &c = result;
+    if (c.c_str()[5] != 0 || c.back() != 'a' || c.data() != &c[0]) return 5;
+    if (c.data() != &*c.begin() || c.end() - c.begin() != 5) return 6;
+    return c.length() + 37;
+}
+""",
+    "alias": HEADER + """
+int cpp_test_entry() {
+    std::string a("abc");
+    a.append(a.data() + 1, 2);
+    if (a.size() != 5 || a[3] != 'b' || a[4] != 'c') return 1;
+    a.reserve(24);
+    if (a.capacity() < 24 || a.c_str()[5]) return 2;
+    a.append(a.data() + 2, 4);
+    if (a.size() != 9 || a[5] != 'c' || a[6] != 'b' || a[7] != 'c') return 3;
+    if (a[8] != 0 || a.c_str()[9]) return 4;
+    a.pop_back();
+    a.push_back('!');
+    a.append(a);
+    if (a[17] != '!' || a.size() != 18 || a.c_str()[18]) return 5;
+    a += a;
+    a += "five!";
+    a += '.';
+    if (a.back() != '.' || a.c_str()[42]) return 6;
+    return a.size();
+}
+""",
+    "counted": HEADER + r"""
+int cpp_test_entry() {
+    std::string text("ab\0cd", 5);
+    if (text.length() != 5 || text[2] != 0 || text[4] != 'd' || text[5] != 0) return 1;
+    std::string other;
+    other.swap(text);
+    if (!text.empty() || text.data()[0]) return 2;
+    for (int i = 0; i < 37; ++i) other.push_back('x');
+    return other.size();
+}
+""",
+    "wide": HEADER + """
+int cpp_test_entry() {
+    std::wstring w;
+    w.push_back(42);
+    w.push_back(1024);
+    std::wstring copy(w);
+    w.clear();
+    if (copy.size() != 2 || copy[1] != 1024 || copy[2] != 0 || w.size() != 0) return 1;
+    return copy[0];
+}
+""",
+}
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+@pytest.mark.parametrize("name", PROGRAMS)
+def test_string_lifetime_darwin(name, tmp_path, monkeypatch):
+    source = preprocess_cpp(PROGRAMS[name], target_triple=TARGET, source_name="storage.cpp")
+    assert run_owned_cpp([("storage.cpp", source)], tmp_path, monkeypatch) == 42
+
+
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+@pytest.mark.parametrize("name", PROGRAMS)
+def test_string_lifetime_reference(name, tmp_path):
+    assert run_reference_cpp([("storage.cpp", PROGRAMS[name])], tmp_path) == 42
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"])
+@pytest.mark.parametrize("name", PROGRAMS)
+def test_owned_string_linux_object(name, target, owned_only):
+    evaluator = CEvaluator(target_triple=target, backend="self")
+    units = evaluator.compile_translation_units(
+        [TranslationUnit("storage.cpp", None, PROGRAMS[name])], use_compile_cache=False,
+        use_system_cpp=False, frontend_opt_level=0,
+    )
+    ir = units[0][1]
+    obj = emit_owned_object(ir, target)
+    assert obj[:4] == b"\x7fELF" and obj == emit_owned_object(ir, target)
+
+
+@pytest.mark.parametrize("decl", [
+    "std::basic_string<int> text;",
+    "std::basic_string<char, int> text;",
+    "std::basic_string<char, std::char_traits<char>, int> text;",
+])
+def test_unknown_string_storage_policies_rejected(decl):
+    with pytest.raises(CppDiagnostic) as error:
+        parse(HEADER + "void f() {" + decl + "}")
+    assert error.value.code == "cpp.static-assertion-failed"

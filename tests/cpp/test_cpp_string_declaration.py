@@ -1,4 +1,4 @@
-"""Real canonical C++17 string template declarations, not string storage."""
+"""Canonical C++17 string template declarations and lazy class completion."""
 from pathlib import Path
 import subprocess
 
@@ -94,12 +94,18 @@ extern "C" int entry(void) { std::string* value=nullptr; return classify(value);
     assert emit_owned_object(ir,TARGET)
 
 
-@pytest.mark.parametrize("tail", ("std::string value;", "int f(){return sizeof(std::string);}",
+@pytest.mark.parametrize("tail", ("int f(){return sizeof(std::string);}",
                                   "int f(){std::string s;return 0;}",
                                   "int f(std::string* s){return s->size();}"))
-def test_string_storage_and_operations_stay_closed(tail):
-    with pytest.raises(CppDiagnostic):
-        parse("#include <string>\n"+tail)
+def test_string_operations_complete_the_canonical_declaration(tail):
+    parser = parse("#include <string>\n" + tail)
+    assert parser.scope.names["std"].namespace_scope.names["string"].dtype.complete
+
+
+def test_string_with_static_lifetime_stays_closed():
+    with pytest.raises(CppDiagnostic) as error:
+        parse("#include <string>\nstd::string value;")
+    assert error.value.code == "cpp.unsupported.static-class-lifetime"
 
 
 @pytest.mark.parametrize("source,code", (
