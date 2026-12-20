@@ -34,7 +34,7 @@ def capture_row_execution(binary):
     return actual
 
 
-def execute_row_pair(tmp_path, monkeypatch, units, value=42):
+def execute_row_pair(tmp_path, monkeypatch, units, value=42, *, reference_standard='c++17'):
     originals = tmp_path / 'originals'
     originals.mkdir()
     for filename, source in units:
@@ -74,7 +74,8 @@ def execute_row_pair(tmp_path, monkeypatch, units, value=42):
     try:
         with monkeypatch.context() as guard:
             guard.setattr(subprocess, 'run', observe_reference_build)
-            oracle = compile_reference_cpp(units, tmp_path / 'reference', compiler=compiler)
+            oracle = compile_reference_cpp(units, tmp_path / 'reference', compiler=compiler,
+                                           standard=reference_standard)
         reference = capture_row_execution(oracle)
     except Exception:
         (tmp_path / 'reference-build-or-run-error.txt').write_text(traceback.format_exc())

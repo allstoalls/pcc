@@ -180,8 +180,11 @@ def compile_reference_cpp(
     *,
     compiler: str,
     timeout: float = 30,
+    standard: str = "c++17",
 ) -> Path:
-    """Development oracle only: same source bytes, explicit C++17 options."""
+    """Development oracle only, using the unchanged source and a named standard."""
+    if standard not in ("c++17", "c++20"):
+        raise ValueError("unsupported reference standard")
     if not units:
         raise ValueError("C++ project has no translation units")
     directory.mkdir()
@@ -211,7 +214,7 @@ def compile_reference_cpp(
     result = subprocess.run(
         [
             compiler,
-            "-std=c++17",
+            "-std=" + standard,
             "-pedantic-errors",
             "-O0",
             *paths,
@@ -225,7 +228,7 @@ def compile_reference_cpp(
         cwd=directory,
     )
     assert result.returncode == 0, (
-        f"explicit C++17 reference compilation failed ({result.returncode}): "
+        f"explicit {standard.upper()} reference compilation failed ({result.returncode}): "
         f"stdout={result.stdout!r}, stderr={result.stderr!r}"
     )
     assert binary.is_file(), "reference compiler did not produce an executable"

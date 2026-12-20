@@ -155,6 +155,7 @@ class Expression:
         self.symbol = symbol
         self.null_pointer = null_pointer
         self.assignment_result = assignment_result
+        self.bit_field = False
         self.constant_fact = constant_fact
         # Typed evaluation plan for discarding a class/nullptr_t glvalue,
         # without fetching its stored value. None is a proven effect-free
@@ -2768,6 +2769,8 @@ class CppParser:
         return lhs
 
     def _compound_assignment_expression(self, operator, lhs, rhs, coord):
+        if getattr(lhs, "bit_field", False):
+            raise CppDiagnostic("cpp.unsupported.classes", "compound bit-field assignment needs a single receiver", coord)
         reject_pending('compound assignment', coord, lhs, rhs)
         if array_type(lhs.dtype):
             raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
@@ -2860,9 +2863,11 @@ class CppParser:
             node = c_ast.StmtExpr(c_ast.Compound([temporary, assignment], coord), coord)
         else:
             node = c_ast.Assignment("=", lhs.node, converted, coord)
-        return Expression(node, lhs.dtype, assignment_result=True,
-                          constant_fact=not_constant(unqualified(lhs.dtype),
-                                                     "modification of a runtime object", coord))
+        result = Expression(node, lhs.dtype, assignment_result=True,
+                            constant_fact=not_constant(unqualified(lhs.dtype),
+                                                       "modification of a runtime object", coord))
+        result.bit_field = getattr(lhs, "bit_field", False)
+        return result
 
     def _binary(self, minimum, template_argument=False):
         lhs = self._unary()
@@ -3213,6 +3218,8 @@ class CppParser:
                 self._expect(")")
             else:
                 expression = self._unary()
+                if getattr(expression, "bit_field", False):
+                    raise CppDiagnostic("cpp.invalid-sizeof", "sizeof cannot apply to a bit-field", token.coord)
                 if expression.symbol is not None and expression.symbol.kind == "function":
                     raise CppDiagnostic("cpp.invalid-sizeof", "sizeof cannot apply to a function or overload set", token.coord)
                 dtype = expression.dtype
@@ -3460,6 +3467,8 @@ class CppParser:
 
     def _unary_expression(self, operator, expression, coord):
         reject_pending('unary operator', coord, expression)
+        if operator == "&" and getattr(expression, "bit_field", False):
+            raise CppDiagnostic("cpp.not-lvalue", "cannot take the address of a bit-field", coord)
         if operator == "&" and expression.qualified_member is not None:
             raise CppDiagnostic("cpp.unsupported.member-pointers",
                                 "qualified member address requires a pointer-to-member type and representation", coord)
@@ -4105,6 +4114,7 @@ class CppParser:
                 # mutable-member checks; sizeof must not admit writes to const.
                 result = member_access(self, self._implicit_object(symbol.class_owner, token.coord), "->", token)
             result.decltype_entity = symbol.dtype
+            result.bit_field = getattr(symbol, "bool_bit_field", False)
             if name.global_scope or len(name.parts) > 1:
                 result.qualified_member = symbol
             return result

@@ -25,12 +25,21 @@ def object_layout(dtype, types, coord):
         raise CppDiagnostic("cpp.invalid-sizeof", "sizeof requires a complete object type, not void or a function", coord)
     if is_class_type(plain):
         require_complete(plain, coord)
-        # All admitted classes project to this natural record. Unsupported
-        # bases, bit-fields and attributes never reach here. A polymorphic
+        # All admitted classes project to this natural record. Consecutive
+        # one-bit bool members share bytes as in the C projection. A polymorphic
         # class's leading table pointer is its first field, as in
         # ClassDefinition.c_declaration, which also adds the one-byte
         # empty-class field matched by the minimum size.
-        fields = [object_layout(member.dtype, types, member.coord) for member in plain.definition.members]
+        fields = []
+        bits = 0
+        for member in plain.definition.members:
+            if getattr(member, "bool_bit_field", False):
+                if bits == 0:
+                    fields.append(CAbiScalarLayout(1, 1))
+                bits = (bits + 1) % 8
+            else:
+                bits = 0
+                fields.append(object_layout(member.dtype, types, member.coord))
         if plain.is_union:
             # [class.union]/2: every member starts at offset 0.
             alignment = max([1] + [field.alignment for field in fields])

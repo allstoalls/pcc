@@ -308,6 +308,18 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
 | Required constant evaluation of constructed class objects | explicitly_unimplemented | Class objects cannot yet supply a constant initializer. Other constructor bodies, separate `constexpr` declarations and conversion functions remain diagnosed under `cpp.unsupported.classes`. |
 
+For [class.bit], named `bool` fields of literal width one are supported in
+non-union classes. They share unsigned byte storage, starting with the low
+bit on the supported little-endian targets. Member expressions and assignment
+conversions retain the C++ type `bool`. The [layout and execution tests](../tests/cpp/test_cpp_boolean_bit_fields.py)
+compare size, bytes, constructors and updates with a C++17 reference. The
+default member initializer on a bit-field is a C++20 extension and has a
+separate C++20 reference. The preprocessor still advertises C++17.
+Other widths and types, compound updates, glvalue selection by address
+and temporary materialization for a const reference remain
+`explicitly_unimplemented`. The first three use `cpp.unsupported.classes`
+and the last uses `cpp.unsupported.reference-temporaries`.
+
 ### Pointers to functions
 
 Pointers to functions are objects, members, array elements, parameters and

@@ -28,6 +28,9 @@ def _cast(parser, node, dtype, coord):
 
 
 def _address(expression, coord):
+    if getattr(expression, "bit_field", False):
+        raise CppDiagnostic("cpp.unsupported.classes",
+                            "bit-field selection needs an address-free glvalue", coord)
     node = expression.node
     return node.expr if isinstance(node, c_ast.UnaryOp) and node.op == '*' else c_ast.UnaryOp('&', node, coord)
 

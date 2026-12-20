@@ -330,11 +330,16 @@ class ClassDefinition:
 
     def c_declaration(self, project_type):
         require_complete(self.dtype, self.dtype.coord)
+        # The C frontend represents _Bool as an i1 value. A bool bit-field
+        # occupies one bit of an unsigned byte allocation unit. Its C++
+        # semantic type, member conversions and overloads remain bool.
         declarations = [
             c_ast.Decl(
                 member.c_name, [], [], [],
-                project_type(member.c_name, member.dtype, member.coord),
-                None, None, member.coord,
+                project_type(member.c_name, "unsigned char" if getattr(member, "bool_bit_field", False)
+                             else member.dtype, member.coord),
+                None, c_ast.Constant("int", "1", member.coord)
+                if getattr(member, "bool_bit_field", False) else None, member.coord,
             )
             for member in self.members
         ]
@@ -757,9 +762,15 @@ def _parse_class_definition(parser, keyword, dtype):
                     _append_member(definition, parser._function(member_definition=definition))
                     function_member = True
                     break
-                if parser._peek().value in ("{", ":"):
-                    _unsupported(parser._peek(), "braced default member initializers and bit-fields are not implemented")
+                if parser._peek().value == "{":
+                    _unsupported(parser._peek(), "braced default member initializers are not implemented")
+                bit_field = parser._accept(":")
+                if bit_field is not None:
+                    if (dtype.is_union or unqualified(member_type) != "bool"
+                            or parser._accept("1") is None or parser._peek().value not in ("=", ",", ";")):
+                        _unsupported(bit_field, "only named one-bit bool fields in non-union classes are implemented")
                 symbol = definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
+                symbol.bool_bit_field = bit_field is not None
                 if dtype.is_union and parser._peek().value == "=":
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
                 if parser._accept("="):
@@ -1111,6 +1122,7 @@ def member_access(parser, expression, operator, member):
     node = c_ast.StructRef(expression.node, operator, c_ast.ID(symbol.c_name, member.coord), member.coord)
     result = type(expression)(node, result_type, lvalue=True, decltype_entity=symbol.dtype,
                               constant_fact=glvalue_fact(result_type, parser.types, member.coord))
+    result.bit_field = getattr(symbol, "bool_bit_field", False)
     if is_class_type(result_type) or unqualified(result_type) == "nullptr":
         # Selecting a class or nullptr_t subobject as a glvalue does not load that object.
         # Keep only evaluation required by its base, with the nominal/member

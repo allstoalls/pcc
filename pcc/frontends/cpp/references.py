@@ -137,6 +137,12 @@ def compare(source, first, second, types, null_pointer=False):
 
 def bind(parser, expression, destination, coord, *, allow_class=False):
     reject_pending('reference binding', coord, expression)
+    if getattr(expression, "bit_field", False):
+        if isinstance(destination.referent, ConstType):
+            raise CppDiagnostic('cpp.unsupported.reference-temporaries',
+                                'binding a bit-field requires a separate temporary', coord)
+        raise CppDiagnostic('cpp.invalid-reference-binding',
+                            'a non-const lvalue reference cannot bind to a bit-field', coord)
     from pcc.frontends.cpp.classes import is_class_type
     if expression.assignment_result:
         raise CppDiagnostic('cpp.unsupported.references',
