@@ -2004,6 +2004,19 @@ def _expand_native_extension_module_object_ports(
                 if "warnings" not in seen:
                     _admit_native_extension_stdlib_port("warnings", ordered_srcs, ordered_mods, seen)
                 continue
+            # An extension can compile source without a Python eval/exec
+            # expression in its importer. Include the same owned parser.
+            if module_name in ("Py_CompileString", "_Py_CompileString",
+                               "PyEval_EvalCode", "_PyEval_EvalCode",
+                               "PySys_GetObject", "_PySys_GetObject"):
+                if module_name in ("PySys_GetObject", "_PySys_GetObject"):
+                    if c_string_names is None:
+                        c_string_names = _native_extension_c_string_names(extension_path)
+                    if "_getframe" not in c_string_names:
+                        continue
+                if "_pcc_eval" not in seen:
+                    _admit_native_extension_stdlib_port("_pcc_eval", ordered_srcs, ordered_mods, seen)
+                continue
             # A dotted spelling plus a source provider under an explicit
             # package root is the minimum evidence that a binary token is a
             # module dependency rather than a C symbol or diagnostic word.

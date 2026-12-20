@@ -10,7 +10,8 @@ Owned surface (stable C ABI names):
   PyException_SetTraceback,
   PyInterpreterState_Main, PyInterpreterState_Get, PyInterpreterState_GetID,
   PyThreadState_Get, PyThreadState_GetFrame,
-  PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release
+  PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release,
+  Py_CompileString, PyEval_EvalCode, PySys_GetObject
 
 Constants (inlined per the pcc-Python runtime-module contract):
   PY_EXC_TYPEERROR = 3
@@ -19,6 +20,7 @@ Constants (inlined per the pcc-Python runtime-module contract):
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PY_TYPE_STR, PY_TYPE_BYTEARRAY, PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
 )
 
@@ -30,6 +32,7 @@ from pcc.unsafe import (
     call_void_ptr2,
     cstr,
     darwin_libsystem_symbol,
+    define_global_i32,
     define_global_i64_array,
     define_global_i8,
     define_global_ptr_null,
@@ -43,6 +46,7 @@ from pcc.unsafe import (
     load_ptr,
     memset,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
     stack_alloc,
@@ -295,12 +299,129 @@ def PyTuple_GetSlice(tuple_obj, lo: int, hi: int) -> c_ptr:
     return result
 
 
+# --- Source compilation and evaluation --------------------------------
+
+pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
+pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
+
+# The first three owners are either the decoded source, filename and mode,
+# or the code, globals and locals copied from the C caller's borrowed frame.
+_EVAL_INPUTS = 3
+_EVAL_MODULE = 3
+_EVAL_FUNCTION = 4
+_EVAL_ARGS = 5
+_EVAL_RESULT = 6
+_EVAL_ERROR = 7
+_EVAL_COUNT = 8
+define_global_i32("pcc_capi_eval_borrowed_map", -3)
+define_global_i32("pcc_capi_eval_owned_map", _EVAL_COUNT)
+
+
+def _eval_lookup(slots, name) -> int:
+    mod = ptr_add(slots, _EVAL_MODULE * C_POINTER_SIZE)
+    store_ptr(mod, 0, py_compiled_module_import_by_name(cstr("_pcc_eval")))
+    if ptr_is_null(load_ptr(mod, 0)):
+        if ptr_is_null(py_current_exception()):
+            py_raise_owned(py_exc_new(20, cstr("no compiled _pcc_eval module")))
+        return -1
+    store_ptr(slots, _EVAL_FUNCTION * C_POINTER_SIZE, py_obj_getattr(load_ptr(mod, 0), name))
+    if ptr_is_null(load_ptr(slots, _EVAL_FUNCTION * C_POINTER_SIZE)):
+        return -1
+    return 0
+
+
+def _eval_call(slots, name) -> int:
+    if _eval_lookup(slots, name) != 0:
+        return -1
+    args = ptr_add(slots, _EVAL_ARGS * C_POINTER_SIZE)
+    store_ptr(args, 0, py_tuple_new(_EVAL_INPUTS))
+    if ptr_is_null(load_ptr(args, 0)):
+        return -1
+    index: int = 0
+    while index < _EVAL_INPUTS:
+        # The tuple retains its own reference. Reload after each barrier.
+        py_tuple_set_item(load_ptr(args, 0), index, load_ptr(slots, index * C_POINTER_SIZE))
+        index = index + 1
+    return py_obj_call_slots(ptr_add(slots, _EVAL_FUNCTION * C_POINTER_SIZE), args, null(),
+                             ptr_add(slots, _EVAL_RESULT * C_POINTER_SIZE))
+
+
+def _eval_finish(slots, borrowed, status: int) -> c_ptr:
+    if status != 0:
+        py_runtime_error_if_unset(cstr("source evaluation"), cstr("call failed"))
+    error = ptr_add(slots, _EVAL_ERROR * C_POINTER_SIZE)
+    py_tls_exc_swap_slot(error)
+    index: int = _EVAL_RESULT
+    while index >= 0:
+        if index != _EVAL_RESULT or status != 0:
+            pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
+        index = index - 1
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(slots)
+    if not ptr_is_null(borrowed):
+        pcc_gc_frame_leave(borrowed)
+    return pcc_gc_take_slot(ptr_add(slots, _EVAL_RESULT * C_POINTER_SIZE))
+
+
+@c_abi_typed_export("Py_CompileString", "ptr", ("ptr", "ptr", "i32"))
+def Py_CompileString(source, filename, start: int) -> c_ptr:
+    if ptr_is_null(source) or ptr_is_null(filename):
+        _type_error(cstr("source and filename are required"))
+        return null()
+    slots = stack_alloc(_EVAL_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _EVAL_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_capi_eval_owned_map"), slots)
+    store_ptr(slots, 0, PyUnicode_FromString(source))
+    if ptr_is_null(load_ptr(slots, 0)):
+        return _eval_finish(slots, null(), -1)
+    store_ptr(slots, C_POINTER_SIZE, PyUnicode_FromString(filename))
+    if ptr_is_null(load_ptr(slots, C_POINTER_SIZE)):
+        return _eval_finish(slots, null(), -1)
+    store_ptr(slots, 2 * C_POINTER_SIZE, py_int_from_i64(start))
+    if ptr_is_null(load_ptr(slots, 2 * C_POINTER_SIZE)):
+        return _eval_finish(slots, null(), -1)
+    return _eval_finish(slots, null(), _eval_call(slots, cstr("compile_string")))
+
+
+@c_abi_typed_export("PyEval_EvalCode", "ptr", ("ptr", "ptr", "ptr"))
+def PyEval_EvalCode(code, global_names, local_names) -> c_ptr:
+    borrowed = stack_alloc(_EVAL_INPUTS * C_POINTER_SIZE)
+    store_ptr(borrowed, 0, code)
+    store_ptr(borrowed, C_POINTER_SIZE, global_names)
+    if ptr_is_null(local_names):
+        local_names = global_names
+    store_ptr(borrowed, 2 * C_POINTER_SIZE, local_names)
+    pcc_gc_frame_enter(global_addr("pcc_capi_eval_borrowed_map"), borrowed)
+    slots = stack_alloc(_EVAL_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _EVAL_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_capi_eval_owned_map"), slots)
+    index: int = 0
+    while index < _EVAL_INPUTS:
+        offset: int = index * C_POINTER_SIZE
+        if ptr_is_null(load_ptr(borrowed, offset)):
+            _type_error(cstr("code and globals are required"))
+            return _eval_finish(slots, borrowed, -1)
+        if pcc_gc_root_copy_borrowed(ptr_add(slots, offset), ptr_add(borrowed, offset)) < 0:
+            return _eval_finish(slots, borrowed, -1)
+        index = index + 1
+    return _eval_finish(slots, borrowed, _eval_call(slots, cstr("eval_code")))
+
+
 # --- PyUnicode_Format / PySys_GetObject -------------------------------
 
 py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr)
 PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
-PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_int64)
 
@@ -329,6 +450,24 @@ def _sys_flags_class() -> c_ptr:
 def PySys_GetObject(name) -> c_ptr:
     if ptr_is_null(name):
         return null()
+    if _cstr_eq(name, cstr("_getframe")) != 0:
+        # PySys_GetObject borrows the module's reference and preserves any
+        # raised exception, even if the module is unavailable.
+        slots = stack_alloc(_EVAL_COUNT * C_POINTER_SIZE)
+        memset(slots, 0, _EVAL_COUNT * C_POINTER_SIZE)
+        pcc_gc_frame_enter(global_addr("pcc_capi_eval_owned_map"), slots)
+        error = ptr_add(slots, _EVAL_ERROR * C_POINTER_SIZE)
+        py_tls_exc_swap_slot(error)
+        _eval_lookup(slots, cstr("getframe"))
+        # A compiled module attribute is a stable cell. Drop the new
+        # reference from getattr while the module and error are rooted.
+        reader = load_ptr(slots, _EVAL_FUNCTION * C_POINTER_SIZE)
+        pcc_gc_store_root(ptr_add(slots, _EVAL_FUNCTION * C_POINTER_SIZE), null())
+        pcc_gc_store_root(ptr_add(slots, _EVAL_MODULE * C_POINTER_SIZE), null())
+        py_clear_exception()
+        py_tls_exc_swap_slot(error)
+        pcc_gc_frame_leave(slots)
+        return reader
     if _cstr_eq(name, cstr("flags")) != 0:
         flags = global_addr("pcc_capi_sys_flags")
         current = load_ptr(flags, 0)

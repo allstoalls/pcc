@@ -2,7 +2,8 @@
 
 A native program holds no bytecode interpreter. Source text that only exists at
 run time is parsed here with pcc's own Python parser and interpreted by walking
-the parser's tree. A program that names neither builtin links none of this.
+the parser's tree. Compiled extensions can use the same parser and retain
+the analyzed tree across calls to PyEval_EvalCode.
 
 ``run_eval`` and ``run_exec`` take the builtins' arguments; ``run_source_file``
 runs a module's source file for a source loader's ``exec_module``. Names resolve as in
@@ -13,15 +14,17 @@ generator expression in it sees only ``globals`` and its enclosing functions.
 Not supported, each with a NotImplementedError before any of the source runs:
 generator and async functions, type parameters and ``type`` statements. A call
 of ``super`` raises one when it runs. Annotations are accepted and dropped.
-There are no code objects. For direct calls without explicit namespaces,
-the compiler supplies the module dictionary and, in an optimized function,
-a fresh locals snapshot. Calls that reach the wrapper without a caller
-namespace raise NotImplementedError.
+The compiled representation carries source metadata and no bytecode.
+For direct calls without explicit namespaces the compiler supplies the
+module dictionary and, in an optimized function, a fresh locals snapshot.
+Calls that reach the wrapper without a caller namespace raise
+NotImplementedError.
 """
 
 from __future__ import annotations
 
 import importlib
+import operator
 import sys
 
 from pcc.frontends.python.py_lex import LexError
@@ -37,26 +40,24 @@ from pcc.frontends.python.py_parse import (
 from pcc.frontends.python.string_escapes import decode_escapes
 
 _FILENAME = "<string>"
-# The file a syntax error names: the source file being run, else "<string>".
-_error_filename = _FILENAME
 
 
 # ------------------------------------------------------------------ source
 
 
-def _error_details(text, line, column):
+def _error_details(text, line, column, filename):
     """The second argument of a SyntaxError: file, line, 1-based column, text."""
     lines = text.split("\n")
     shown = lines[line - 1] if 0 < line <= len(lines) else ""
-    return (_error_filename, line, column, shown, line, column)
+    return (filename, line, column, shown, line, column)
 
 
-def _syntax_error(message, text, line, column):
-    return SyntaxError(message, _error_details(text, line, column))
+def _syntax_error(message, text, line, column, filename):
+    return SyntaxError(message, _error_details(text, line, column, filename))
 
 
-def _indentation_error(message, text, line, column):
-    return IndentationError(message, _error_details(text, line, column))
+def _indentation_error(message, text, line, column, filename):
+    return IndentationError(message, _error_details(text, line, column, filename))
 
 
 def _source_text(source, name):
@@ -81,7 +82,7 @@ def _source_text(source, name):
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
 
 
-def _bracket_failure(tokens, text):
+def _bracket_failure(tokens, text, filename):
     """The SyntaxError for an unmatched bracket of ``tokens``, or None."""
     opened = []
     for token in tokens:
@@ -92,22 +93,22 @@ def _bracket_failure(tokens, text):
         elif token.text in _CLOSERS:
             if not opened:
                 return _syntax_error(
-                    "unmatched '" + token.text + "'", text, token.line, token.col)
+                    "unmatched '" + token.text + "'", text, token.line, token.col, filename)
             opener = opened.pop()
             if opener.text != _CLOSERS[token.text]:
                 message = ("closing parenthesis '" + token.text + "' does not match "
                            "opening parenthesis '" + opener.text + "'")
                 if opener.line != token.line:
                     message += " on line " + str(opener.line)
-                return _syntax_error(message, text, token.line, token.col)
+                return _syntax_error(message, text, token.line, token.col, filename)
     if opened:
         opener = opened[-1]
         return _syntax_error(
-            "'" + opener.text + "' was never closed", text, opener.line, opener.col)
+            "'" + opener.text + "' was never closed", text, opener.line, opener.col, filename)
     return None
 
 
-def _lexer_failure(message, text):
+def _lexer_failure(message, text, filename):
     # The lexer's messages start with "<file>:<line>:".
     line = 1
     fields = message.split(":")
@@ -115,35 +116,35 @@ def _lexer_failure(message, text):
         line = int(fields[1])
     if "inconsistent indentation" in message:
         return _indentation_error(
-            "unindent does not match any outer indentation level", text, line, 1)
+            "unindent does not match any outer indentation level", text, line, 1, filename)
     if "unterminated triple-quoted" in message:
         return _syntax_error("unterminated triple-quoted string literal (detected at line "
-                             + str(line) + ")", text, line, 1)
+                             + str(line) + ")", text, line, 1, filename)
     if "unterminated string" in message:
         return _syntax_error("unterminated string literal (detected at line "
-                             + str(line) + ")", text, line, 1)
-    return _syntax_error("invalid syntax", text, line, 1)
+                             + str(line) + ")", text, line, 1, filename)
+    return _syntax_error("invalid syntax", text, line, 1, filename)
 
 
-def _parser_failure(message, parser, text):
-    failure = _bracket_failure(parser.tokens, text)
+def _parser_failure(message, parser, text, filename):
+    failure = _bracket_failure(parser.tokens, text, filename)
     if failure is not None:
         return failure
     token = parser._peek()
     if token.kind == "INDENT":
-        return _indentation_error("unexpected indent", text, token.line, token.col)
+        return _indentation_error("unexpected indent", text, token.line, token.col, filename)
     if "expected INDENT" in message:
         return _indentation_error(
-            "expected an indented block", text, token.line, token.col)
-    return _syntax_error("invalid syntax", text, token.line, token.col)
+            "expected an indented block", text, token.line, token.col, filename)
+    return _syntax_error("invalid syntax", text, token.line, token.col, filename)
 
 
-def _expression_tree(parser, text):
+def _expression_tree(parser, text, filename):
     """The expression list that is all of ``text``."""
     parser._skip_newlines()
     first = parser._peek()
     if first.kind == "EOF":
-        raise _syntax_error("invalid syntax", text, 0, 0)
+        raise _syntax_error("invalid syntax", text, 0, 0, filename)
     item = parser._parse_list_item()
     token = parser._peek()
     if token.kind == "OP" and token.text == ",":
@@ -156,30 +157,30 @@ def _expression_tree(parser, text):
         item = _Tuple(elems=items, line=first.line)
     elif type(item) is _Starred or first.text == "yield" or (
             type(item) is _Assign and first.kind == "NAME"):
-        raise _syntax_error("invalid syntax", text, first.line, first.col)
+        raise _syntax_error("invalid syntax", text, first.line, first.col, filename)
     parser._skip_newlines()
     token = parser._peek()
     if token.kind != "EOF":
-        failure = _bracket_failure(parser.tokens, text)
+        failure = _bracket_failure(parser.tokens, text, filename)
         if failure is None:
-            failure = _syntax_error("invalid syntax", text, token.line, token.col)
+            failure = _syntax_error("invalid syntax", text, token.line, token.col, filename)
         raise failure
     return item
 
 
-def _parsed(text, expression):
+def _parsed(text, expression, filename=_FILENAME):
     parser = None
     failure = None
     try:
         parser = Parser(text, _FILENAME)
         if expression:
-            return _expression_tree(parser, text)
+            return _expression_tree(parser, text, filename)
         return parser.parse_module().body
     except (ParseError, LexError) as error:
         if parser is None:
-            failure = _lexer_failure(str(error), text)
+            failure = _lexer_failure(str(error), text, filename)
         else:
-            failure = _parser_failure(str(error), parser, text)
+            failure = _parser_failure(str(error), parser, text, filename)
     raise failure
 
 
@@ -244,7 +245,8 @@ class _Analysis:
     keyed by the ``id`` of a node, so the tree must outlive them.
     """
 
-    def __init__(self, text):
+    def __init__(self, text, filename=_FILENAME):
+        self.filename = filename
         self.text = text
         self.blocks = {}
         self.constants = {}
@@ -253,7 +255,7 @@ class _Analysis:
     def fail(self, node, message):
         line = getattr(node, "line", 1)
         column = getattr(node, "col", 0) + 1
-        raise _syntax_error(message, self.text, line, column)
+        raise _syntax_error(message, self.text, line, column, self.filename)
 
     def unsupported(self, what):
         raise NotImplementedError(
@@ -761,7 +763,7 @@ class _ModuleScope:
             return self.global_names[name]
         except KeyError:
             pass
-        builtins = self.global_names.get("__builtins__")
+        builtins = self.global_names.get("__builtins__", _BUILTINS)
         if isinstance(builtins, dict):
             try:
                 return builtins[name]
@@ -1217,6 +1219,7 @@ class _Interpreter:
         self.constants = analysis.constants
         # The analysis keys its results by the identity of the tree's nodes.
         self.tree = tree
+        self.frame = None
 
     # ------------------------------------------------------- statements
 
@@ -1778,6 +1781,17 @@ class _Interpreter:
     def call(self, node, scope):
         function = self.value(node.func, scope)
         positional, keywords = self.arguments(function, node.args, scope)
+        if (self.frame is not None and function is getframe
+                and not keywords and len(positional) <= 1 and scope.kind == "module"):
+            frame = self.frame
+            frame.f_lineno = frame.f_code.co_firstlineno + node.line - 1
+            depth = operator.index(positional[0]) if positional else 0
+            while depth > 0:
+                frame = frame.f_back
+                if frame is None:
+                    raise ValueError("call stack is not deep enough")
+                depth -= 1
+            return frame
         if not node.args:
             # The builtins that read the calling block.
             if function is _globals:
@@ -1973,34 +1987,132 @@ _BUILTINS = {
 # ------------------------------------------------------------- entry points
 
 
+def _compile_block(text, filename, expression):
+    tree = _parsed(text, expression, filename)
+    analysis = _Analysis(text, filename)
+    names = _Names("module", None)
+    if expression:
+        analysis.expression(tree, names)
+    else:
+        analysis.block(tree, names)
+    analysis.finish()
+    return tree, analysis, names
+
+
+class _Code:
+    """Reusable module-level source and its analysis, independent of a namespace."""
+
+    def __init__(self, block, expression, filename, name, qualname, first):
+        self._block = block
+        self._expression = expression
+        self._filename = filename
+        self._name = name
+        self._qualname = qualname
+        self._first = first
+
+    @property
+    def co_filename(self):
+        return self._filename
+
+    @property
+    def co_name(self):
+        return self._name
+
+    @property
+    def co_qualname(self):
+        return self._qualname
+
+    @property
+    def co_firstlineno(self):
+        return self._first
+
+    def replace(self, **changes):
+        for key in changes:
+            value = changes[key]
+            if key in ("co_filename", "co_name", "co_qualname"):
+                if not isinstance(value, str):
+                    raise TypeError("replace() argument '" + key + "' must be str, not "
+                                    + ("None" if value is None else type(value).__name__))
+            elif key != "co_firstlineno":
+                raise TypeError("replace() got an unexpected keyword argument '" + key + "'")
+        first = operator.index(changes.get("co_firstlineno", self._first))
+        if first < -2147483648 or first > 2147483647:
+            raise OverflowError("Python int too large to convert to C int")
+        if first < 0:
+            raise ValueError("co_firstlineno must be a positive integer")
+        return _Code(self._block, self._expression, changes.get("co_filename", self._filename),
+                     changes.get("co_name", self._name), changes.get("co_qualname", self._qualname), first)
+
+
+def compile_string(source, filename, start):
+    """Compile file and expression inputs using the Python source parser."""
+    if start not in (257, 258):
+        raise NotImplementedError("only Py_file_input and Py_eval_input are supported")
+    expression = start == 258
+    text = _source_text(source, "compile")
+    block = _compile_block(text, filename, expression)
+    return _Code(block, expression, filename, "<module>", "<module>", 1)
+
+
+def getframe(depth=0, /):
+    """The callable exposed through the sys module to C extensions."""
+    return sys._getframe(max(0, operator.index(depth)) + 1)
+
+
+class _FrameSnapshot:
+    """Host-side model for the writable frame snapshots of native programs."""
+
+
+def eval_code(code, global_names, local_names):
+    if type(code) is not _Code:
+        raise TypeError("PyEval_EvalCode requires a code object")
+    if not isinstance(global_names, dict):
+        raise TypeError("globals must be a dict")
+    if local_names is None:
+        local_names = global_names
+    if not _is_mapping(local_names):
+        raise TypeError("locals must be a mapping")
+    tree, analysis, names = code._block
+    scope = _ModuleScope(names, global_names, local_names)
+    interpreter = _Interpreter(analysis, tree)
+    if sys.implementation.name == "pcc":
+        # A fresh native snapshot is detached from the active stack. Its
+        # caller is already the caller of this evaluation, across the C ABI.
+        frame = sys._getframe()
+    else:
+        frame = _FrameSnapshot()
+        frame.f_back = sys._getframe(1)
+    frame.f_code = code
+    frame.f_globals = global_names
+    frame.f_locals = local_names
+    frame.f_lineno = code.co_firstlineno
+    frame.f_lasti = -1
+    interpreter.frame = frame
+    if code._expression:
+        return interpreter.value(tree, scope)
+    interpreter.run(tree, scope)
+    return None
+
+
 def _evaluate(source, global_names, local_names):
     if "__builtins__" not in global_names:
         global_names["__builtins__"] = _BUILTINS
+    if type(source) is _Code:
+        return eval_code(source, global_names, local_names)
     text = _source_text(source, "eval").lstrip(" \t")
-    tree = _parsed(text, True)
-    analysis = _Analysis(text)
-    names = _Names("module", None)
-    analysis.expression(tree, names)
-    analysis.finish()
+    tree, analysis, names = _compile_block(text, _FILENAME, True)
     scope = _ModuleScope(names, global_names, local_names)
     return _Interpreter(analysis, tree).value(tree, scope)
 
 
 def _execute(source, global_names, local_names, filename=_FILENAME):
-    global _error_filename
     if "__builtins__" not in global_names:
         global_names["__builtins__"] = _BUILTINS
-    saved = _error_filename
-    _error_filename = filename
-    try:
-        text = _source_text(source, "exec")
-        tree = _parsed(text, False)
-        analysis = _Analysis(text)
-        names = _Names("module", None)
-        analysis.block(tree, names)
-        analysis.finish()
-    finally:
-        _error_filename = saved
+    if type(source) is _Code:
+        eval_code(source, global_names, local_names)
+        return None
+    text = _source_text(source, "exec")
+    tree, analysis, names = _compile_block(text, filename, False)
     scope = _ModuleScope(names, global_names, local_names)
     _Interpreter(analysis, tree).run(tree, scope)
 

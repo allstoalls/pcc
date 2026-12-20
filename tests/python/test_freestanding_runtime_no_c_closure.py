@@ -3756,11 +3756,10 @@ def test_c_api_cext_dispatch_is_owned_by_pcc_python(
 def test_c_api_sys_getobject_and_unicode_format_are_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
-    """PySys_GetObject / PyUnicode_Format must be owned by
-    py_capi_misc_runtime.o."""
+    """The source evaluator and system helpers use the owned runtime."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_misc_runtime.o"}
-    for symbol in ("PySys_GetObject", "PyUnicode_Format"):
+    for symbol in ("PySys_GetObject", "PyUnicode_Format", "Py_CompileString", "PyEval_EvalCode"):
         assert owners[symbol] == expected_owner, symbol
 
 

@@ -403,6 +403,10 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyException_GetTraceback", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyException_SetTraceback", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyTraceBack_Here", "traceback.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("Py_CompileString", "pythonrun.h", CApiPriority.RUNTIME_CORE, True,
+               "Uses the owned source parser and its supported input modes."),
+    CApiSymbol("PyEval_EvalCode", "ceval.h", CApiPriority.RUNTIME_CORE, True,
+               "Evaluates code objects from the owned source parser."),
     CApiSymbol(
         "PyObject_Call",
         "abstract.h",

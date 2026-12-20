@@ -37,6 +37,59 @@ def _load_interpreter():
 
 _INTERPRETER = _load_interpreter()
 
+
+def test_compiled_code_keeps_analysis_but_uses_fresh_namespaces(monkeypatch):
+    api = _INTERPRETER
+    expr = api.compile_string("x + len(names)", "test_expr.py", 258)
+    assign = api.compile_string("answer = x + 2", "test_file.py", 257)
+    monkeypatch.setattr(api, "_parsed", lambda *args: pytest.fail("parsed a second time"))
+    global_names = {"x": 10, "names": (1, 2)}
+    local_names = {"x": 20}
+    assert api.eval_code(expr, global_names, local_names) == 22
+    assert api.eval_code(expr, global_names, None) == 12
+    assert api.eval_code(assign, global_names, local_names) is None
+    assert local_names == {"x": 20, "answer": 22}
+    assert global_names == {"x": 10, "names": (1, 2)}
+    with pytest.raises(NameError):
+        api.eval_code(expr, {"__builtins__": {}, "x": 2}, {})
+    assert api.run_eval((expr, global_names), {}) == 12
+    assert api.run_exec((assign, global_names), {}) is None
+    assert global_names["answer"] == 12
+
+
+def test_eval_frame_tracks_the_actual_callable_and_replaced_location():
+    api = _INTERPRETER
+    expr = api.compile_string("\nprobe()", "initial.py", 258)
+    changed = expr.replace(co_name="load", co_filename="module.pyx", co_firstlineno=301)
+    assert (expr.co_name, expr.co_firstlineno, expr.co_filename) == ("<module>", 1, "initial.py")
+    assert (changed.co_name, changed.co_qualname, changed.co_filename) == ("load", "<module>", "module.pyx")
+    assert api.eval_code(changed, {}, {"probe": lambda: 7}) == 7
+    global_names = {"probe": api.getframe}
+    local_names = {}
+    frame = api.eval_code(changed, global_names, local_names)
+    assert frame.f_code is changed and frame.f_lineno == 302
+    assert frame.f_locals is local_names and frame.f_globals is global_names
+    with pytest.raises(AttributeError):
+        changed.co_name = "immutable"
+    with pytest.raises(TypeError):
+        expr.replace(co_name=None)
+    with pytest.raises(ValueError):
+        expr.replace(co_firstlineno=-1)
+    with pytest.raises(OverflowError):
+        expr.replace(co_firstlineno=1 << 32)
+    with pytest.raises(TypeError):
+        expr.replace(not_a_field=1)
+
+
+@pytest.mark.parametrize("source, start", (("(", 258), ("return 1", 257), ("1 +", 258), ("'", 258)))
+def test_compile_diagnostic_keeps_source_filename(source, start):
+    with pytest.raises(SyntaxError) as failure:
+        _INTERPRETER.compile_string(source, "bad:name.py", start)
+    assert failure.value.filename == "bad:name.py"
+    with pytest.raises(SyntaxError) as other:
+        _INTERPRETER._evaluate("1 +", {}, {})
+    assert other.value.filename == "<string>"
+
 # pcc's parser rejects these sources too, with a less specific message or at
 # another line than CPython's.
 _WORDING = {

@@ -897,6 +897,8 @@ int _PyLong_AsInt(PyObject *obj);
 int _PyLong_Sign(PyObject *v);
 PyObject **_PyObject_GetDictPtr(PyObject *obj);
 PyObject *PySys_GetObject(const char *name);
+PyObject *Py_CompileString(const char *source, const char *filename, int start);
+PyObject *PyEval_EvalCode(PyObject *code, PyObject *globals, PyObject *locals);
 PyThreadState *PyThreadState_Get(void);
 #define PyThreadState_GET() PyThreadState_Get()
 int PyTraceMalloc_Track(unsigned int domain, uintptr_t ptr, size_t size);
