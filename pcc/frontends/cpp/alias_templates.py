@@ -19,18 +19,20 @@ from pcc.frontends.cpp.sema import Symbol, declaration_serial
 
 
 class AliasTemplatePattern:
-    variadic = False
-
-    def __init__(self, name, parameters, scope, coord):
+    def __init__(self, name, parameters, scope, coord, pack):
         self.name, self.parameters, self.scope, self.coord = name, parameters, scope, coord
         self.type_id, self.definition_serial = (), None
+        # An unnamed pack still requires binding and checking each argument.
+        self.variadic = pack is not None
+        if self.variadic:
+            self.pack_name, self.pack_type = pack
 
 
 def unsupported(coord, message):
     raise CppDiagnostic("cpp.unsupported.alias-templates", message, coord)
 
 
-def parse_declaration(parser, parameters, parent, member_definition):
+def parse_declaration(parser, parameters, parent, member_definition, pack=None):
     """`using name = type-id;` after its template-head."""
     keyword = parser._expect("using")
     if member_definition is not None or parent.kind != "namespace":
@@ -41,7 +43,7 @@ def parse_declaration(parser, parameters, parent, member_definition):
     if parser._peek().value in ("[", "__attribute__"):
         unsupported(name.coord, "attributes of an alias template are not implemented")
     parser._expect("=")
-    pattern = AliasTemplatePattern(name.value, tuple(parameters), parent, name.coord)
+    pattern = AliasTemplatePattern(name.value, tuple(parameters), parent, name.coord, pack)
     start, depth = parser.cursor.position, 0
     while depth or parser._peek().value != ";":
         token = parser.cursor.take()
@@ -84,7 +86,9 @@ def names_alias(parser, token):
 
 def _type_id(parser, pattern, arguments, dependent):
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    from pcc.frontends.cpp.variadic_templates import declare_pack
     scope = parameter_scope(pattern.scope, pattern.parameters, arguments)
+    declare_pack(scope, pattern, arguments)
     saved = enter(parser, pattern.type_id, scope, scope, pattern.definition_serial)
     try:
         parser.class_array_alias = True

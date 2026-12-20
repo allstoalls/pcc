@@ -246,9 +246,12 @@ Member function templates of such a class, and those with a parameter of
 enumeration type in any class, are bound the same way
 (`retained_member_templates.py`). They must be defined inside the class.
 
-A parameter pack of a class template may hold types or integral and enumeration
+A trailing parameter pack of a class or namespace alias template may hold
+types or integral and enumeration
 constants. Expansions work in template argument lists, and `sizeof...` counts a
-pack. Function templates have no packs of constants yet. Alias
+pack. Unnamed packs such as the one in C++17 `std::void_t` still check
+each supplied argument. Substitution failure in dependent detection idioms
+remains open. Function templates have no packs of constants yet. Alias
 templates work in namespaces, not in classes (`alias_templates.py`). In
 `const C name = expression`, where `C` is a class template, the arguments come
 from an expression that already is a specialization of `C`. Deduction from

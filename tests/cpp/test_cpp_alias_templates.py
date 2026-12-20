@@ -15,6 +15,21 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('alias-pack', 42, r'''
+#include <type_traits>
+template<class... T> struct Count { int size(){return (int)sizeof...(T);} };
+template<class H, class... T> using WithHead = Count<H, T...>;
+template<class... T> using Forward = WithHead<int, T...>;
+template<int... N> using Words = int[sizeof...(N) + 1];
+static_assert(std::is_same<std::void_t<>, void>::value, "empty");
+static_assert(std::is_same<std::void_t<int, long, const char *>, void>::value, "many");
+static_assert(std::is_same<Forward<int, bool>, Count<int, int, bool>>::value, "order");
+int cpp_test_entry() {
+    Forward<> one;
+    WithHead<int, char, long> three;
+    return one.size() * 10 + three.size() * 8 + sizeof(Words<5, 8>) - sizeof(Words<>);
+}
+'''),
     ('alias-templates', 50760, r'''
 enum class E { A, B };
 template <typename T> struct V { T *p; int n; explicit V(T *q, int m) { p = q; n = m; } int at(int i) { return (int)p[i] * n; } };
@@ -68,6 +83,10 @@ ADMITTED = (
     'template <typename T> using P = T *; template <typename T> int f(P<T> p) { return *p; } int main() { int x = 0; return f(&x); }',
 )
 INVALID = (
+    ('template<class... T> using Pack = int; Pack<1> x;', 'cpp.template-argument-kind'),
+    ('template<int... N> using Pack = int; Pack<char> x;', 'cpp.template-argument-kind'),
+    ('template<class H, class... T> using Pack = H; Pack<> x;', 'cpp.template-argument-count'),
+    ('template<class T, class... T> using Pack = int;', 'cpp.redeclaration'),
     ('template <typename T> using P = T *; int main() { P<int, int> p = 0; return p != 0; }', 'cpp.template-argument-count'),
     ('template <typename T> using P = T *; int main() { P<> p = 0; return p != 0; }', 'cpp.template-argument-count'),
     ('template <typename T> using P = T *; int main() { P p = 0; return p != 0; }', 'cpp.invalid-template-name'),

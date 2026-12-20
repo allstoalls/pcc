@@ -1,6 +1,6 @@
 """Templates with one parameter pack ([temp.variadic]).
 
-A class template's pack is its last parameter, of types or of constants of one
+A class or alias template's pack is its last parameter, of types or of constants of one
 integral or enumeration type. The body of the template is kept as tokens and
 bound for each specialization (retained_class_templates.py), where the pack
 names the remaining arguments. `sizeof...(P)`, an expansion `pattern...` in a
@@ -45,6 +45,10 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
         from pcc.frontends.cpp.types import is_enum_type
         if dependent(pack_type) or not parser.types.integral(pack_type) and not is_enum_type(pack_type):
             unsupported(ellipsis.coord, "only packs of integral or enumeration constants are implemented")
+    if parser._peek().value == "using":
+        from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias
+        parse_alias(parser, parameters, parent, member_definition, pack=(pack, pack_type))
+        return
     if parser._peek().value not in ("class", "struct"):
         if parameters or pack is None or pack_type is not None:
             unsupported(ellipsis.coord)
