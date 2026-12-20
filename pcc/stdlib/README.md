@@ -50,6 +50,7 @@ not rebuilding all of CPython.
 | `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
 | `enum` | skeleton+ | Enum/IntEnum, auto, unique, iteration/value lookup |
+| Literal `IntEnum` subclasses | finite port | Direct module definitions with integer literals preserve member methods, aliases and value lookup. Custom construction and decorated classes are outside this lowering. |
 | `inspect` | skeleton | signature, predicates including isbuiltin, dynamic getmro, getmembers/getdoc/unwrap |
 | `weakref` | provider | builtin dispatch owns ref/proxy and the no-argument weak dictionaries; WeakSet from `_weakrefset` |
 | `_weakrefset` | port | CPython 3.15 `Lib/_weakrefset.py` over the native `ref` |
