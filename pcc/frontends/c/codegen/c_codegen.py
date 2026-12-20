@@ -2043,7 +2043,15 @@ class CCodeGenerator(
         return value.replace('\\n', '\n').replace('\\t', '\t')
 
     def _codegen_asm_instruction(self, node):
-        from pcc.frontends.c.codegen.c_asm import aarch64_scalar_minmax
+        from pcc.frontends.c.codegen.c_asm import aarch64_prefetch, aarch64_scalar_minmax
+
+        prefetch = aarch64_prefetch(node, str(self.module.triple))
+        if prefetch is not None:
+            operand, write, locality = prefetch
+            # A Q operand names memory. Evaluate the address exactly once,
+            # even with postincrement, without dereferencing the pointer.
+            self._emit_data_prefetch(self._codegen_lvalue_address(operand), write, locality)
+            return None, None
 
         decoded = aarch64_scalar_minmax(node, str(self.module.triple))
         if decoded is None:
@@ -5747,7 +5755,7 @@ class CCodeGenerator(
             if callee == "__builtin_assume":
                 return ir.Constant(int64_t, 0), None
             if callee == "__builtin_prefetch":
-                return ir.Constant(int64_t, 0), None
+                return self._codegen_builtin_prefetch(node)
             if callee == "__builtin_unreachable":
                 return self._codegen_builtin_unreachable(node)
             if callee == "__builtin_classify_type":
@@ -6420,6 +6428,34 @@ class CCodeGenerator(
             raise CodegenError("pointer slot requires a stored pointer")
         self._set_expr_ir_type(node, address.type)
         return address, None
+
+    def _emit_data_prefetch(self, address, write, locality):
+        intrinsic = self._get_or_declare_intrinsic(
+            "llvm.prefetch.p0", ir.VoidType(), [voidptr_t, int32_t, int32_t, int32_t],
+        )
+        self.builder.call(intrinsic, [
+            self.builder.bitcast(address, voidptr_t), ir.Constant(int32_t, write),
+            ir.Constant(int32_t, locality), ir.Constant(int32_t, 1),
+        ])
+
+    def _codegen_builtin_prefetch(self, node):
+        args = node.args.exprs if node.args else []
+        if not 1 <= len(args) <= 3:
+            raise CodegenError(f"{node.coord}: __builtin_prefetch expects one to three arguments")
+        options = [0, 3]
+        for i, arg in enumerate(args[1:]):
+            value = self._eval_const_numeric(arg, integer_constant=True)
+            if not isinstance(value, int) or not 0 <= value <= (1 if i == 0 else 3):
+                raise CodegenError(f"{node.coord}: invalid __builtin_prefetch option")
+            options[i] = value
+        address, _ = self.codegen(args[0])
+        if not isinstance(address.type, ir.PointerType):
+            raise CodegenError(f"{node.coord}: __builtin_prefetch requires a pointer")
+        # Even on targets without a hint instruction the address expression
+        # must execute, including any observable calls or side effects.
+        if str(self.module.triple).startswith(("aarch64-", "arm64-")):
+            self._emit_data_prefetch(address, options[0], options[1])
+        return None, None
 
     def _codegen_builtin_expect(self, node):
         if not node.args or not node.args.exprs:

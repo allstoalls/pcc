@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from . import arm64_encode as encoder
+from .arm64_instruction import encode_prefetch_base
 from .arm64_encode_producer import encode_producer_immediate, encode_producer_registers, encode_producer_fp_immediate
 from .self_backend_aarch64_semantics import (
     OPCODE_NAMES, CONDITION_NAMES, SYSTEM_NAMES, SHIFT_NAMES,
@@ -79,6 +80,12 @@ def encode_semantic_instruction(opcode_id: int, operands: list[CompilerInt4]) ->
         else:
             word = encoder.encode_emitted_branch_base_parts(mnemonic, register)
             kind = encoder.STRUCTURED_FIXUP_BRANCH26 if mnemonic == "b" else encoder.STRUCTURED_FIXUP_BRANCH19
+    elif mnemonic == "prfm":
+        if (count != 3 or operands[0].first != TOKEN_IMMEDIATE
+                or operands[1].first != TOKEN_ADDRESS or operands[1].second != ADDRESS_BASE
+                or operands[1].third != 1):
+            raise encoder.EncodeError("typed prefetch requires a hint and a bare base")
+        word = encode_prefetch_base(semantic_immediate_value(operands[0]), _gpr(operands[2], allow_sp=True))
     elif mnemonic in ("ldp", "stp"):
         if count not in (4, 5) or operands[2].first != TOKEN_ADDRESS:
             raise encoder.EncodeError("typed pair operands are invalid")

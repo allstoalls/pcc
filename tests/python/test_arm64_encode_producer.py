@@ -18,6 +18,32 @@ from pcc.backend.arm64_encode_producer import (
 )
 
 
+@pytest.mark.parametrize("hint, word", [(0, 0xF9800120), (2, 0xF9800122), (20, 0xF9800134)])
+def test_prefetch_matches_text_and_typed_reencoding(hint, word):
+    from pcc.backend import self_backend_aarch64_darwin_mem as mem
+    from pcc.backend.self_backend_aarch64_semantic_encode import encode_semantic_instruction
+
+    text = mem.emitted_prefetch_line(hint)
+    assert assemble_text(text + "\n").code == word.to_bytes(4, "little")
+    mem.begin_direct_instruction_capture(capture_semantics=True)
+    try:
+        assert mem.emitted_prefetch_line(hint) == mem.DIRECT_INSTRUCTION_PLACEHOLDER
+        assert mem.borrow_direct_instruction_records().get4_unchecked(0).first == word
+        owner = mem.borrow_direct_instruction_semantics()
+        header = owner.require_header(0)
+        tokens = [owner.operand(0, index) for index in range(header.fourth)]
+        assert encode_semantic_instruction(header.first, tokens).first == word
+    finally:
+        mem.end_direct_instruction_capture()
+
+
+@pytest.mark.parametrize("operand", ["#32, [x1]", "#-1, [sp]", "#0, [w0]", "#0, [xzr]",
+                                     "#0, [x0, #8]", "#1, [x0]!", "#0, [x0], #1"])
+def test_prefetch_rejects_unsupported_operands(operand):
+    with pytest.raises(EncodeError):
+        assemble_text("  prfm " + operand + "\n")
+
+
 @pytest.mark.parametrize("args, text, word", [
     (("add", "x9", "x10", "x11"), "add x9, x10, x11", 0x8B0B0149),
     (("add", "x9", "x10", "x11", "", 3), "add x9, x10, x11, lsl #3", 0x8B0B0D49),

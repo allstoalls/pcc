@@ -153,6 +153,70 @@ def _compile_asm(source, target):
     return units[0][1]
 
 
+# GCC Extended Asm, AArch64 Q constraint, and Arm ARM PRFM (immediate).
+# Each hint must evaluate its address expression once without loading data.
+PREFETCH = """
+int main(void) {
+    int a[5] = {1, 2, 3, 4, 42};
+    int *p = a;
+    __asm__ __volatile__("prfm pldl1keep, %0" :: "Q"(*p++));
+    asm("prfm pldl2keep, %[slot]" :: [slot] "Q"(*p++));
+    __builtin_prefetch(p++, 1, 1);
+    __builtin_prefetch(p++, 0, 0);
+    return *p;
+}
+"""
+
+
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu"])
+def test_aarch64_prefetch_hints_reach_owned_code(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    ir = _compile_asm(PREFETCH, target)
+    assert sum("call void" in line and "@llvm.prefetch.p0" in line for line in ir.splitlines()) == 4
+    image = emit_owned_object(ir, target)
+    for word in (0xF9800120, 0xF9800122, 0xF9800134, 0xF9800121):
+        assert word.to_bytes(4, "little") in image
+
+
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"))
+def test_aarch64_prefetch_evaluates_each_address_once():
+    assert CEvaluator(backend="self").evaluate(PREFETCH, use_compile_cache=False) == 42
+
+
+def test_builtin_prefetch_keeps_side_effects():
+    source = "int main(void){ int a[2]={1,42}; int *p=a; __builtin_prefetch(p++); return *p; }"
+    assert CEvaluator(backend="self").evaluate(source, use_compile_cache=False) == 42
+
+
+@pytest.mark.parametrize("template", [
+    'asm("prfm pldl1keep, %0" :: "r"(p))',
+    'asm("prfm pldl1keep, %1" :: "Q"(*p))',
+    'asm("prfm pldl1keep, %0; nop" :: "Q"(*p))',
+    'asm("prfm pldl1keep, %0" :: "Q"(*p) : "memory")',
+    'asm("prfm invalid, %0" :: "Q"(*p))',
+])
+def test_unknown_prefetch_templates_fail_closed(template):
+    with pytest.raises(CodegenError, match="inline assembly templates"):
+        _compile_asm("void f(int *p) { " + template + "; }", "arm64-apple-darwin")
+
+
+def test_prefetch_asm_requires_aarch64():
+    with pytest.raises(CodegenError, match="inline assembly templates"):
+        _compile_asm(PREFETCH, "x86_64-unknown-linux-gnu")
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"), probe=lambda: reference_compiler() is not None)
+def test_aarch64_prefetch_matches_reference(tmp_path):
+    unit = tmp_path / "prefetch.c"
+    binary = tmp_path / "reference"
+    unit.write_text(PREFETCH)
+    subprocess.run([reference_compiler(), "-std=gnu11", "-O0", str(unit), "-o", str(binary)],
+                   check=True, timeout=20)
+    expected = subprocess.run([str(binary)], timeout=10).returncode
+    assert expected == CEvaluator(backend="self").evaluate(PREFETCH, use_compile_cache=False) == 42
+
+
 @pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu"])
 def test_scalar_minmax_propagates_nan_in_ir(target):
     ir = _compile_asm(MINMAX, target)

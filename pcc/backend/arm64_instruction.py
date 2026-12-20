@@ -22,6 +22,13 @@ def encode_emitted_nop_parts() -> int:
     return 0xD503201F
 
 
+def encode_prefetch_base(hint: int, base: int) -> int:
+    """A64 PRFM (unsigned immediate), with an unmodified base and imm12=0."""
+    if not 0 <= hint < 32 or not 0 <= base < 32:
+        raise EncodeError("invalid AArch64 prefetch hint or base register")
+    return 0xF9800000 | (base << 5) | hint
+
+
 # --- operand parsing --------------------------------------------------------
 
 _XREG_ALIASES = {"fp": 29, "lr": 30}
@@ -903,6 +910,14 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
 
     if lse_atomic_kind(mn):
         return _encode_lse_atomic(mn, ops, line)
+
+    if mn == "prfm":
+        if len(ops) != 2 or not ops[0].startswith("#"):
+            raise EncodeError(f"prfm expects a numeric hint and [Xn]: {line!r}")
+        base, imm, mode = _mem(ops[1])
+        if imm or mode or (base == 31 and ops[1].strip() != "[sp]"):
+            raise EncodeError(f"prfm requires a bare base address: {line!r}")
+        return encode_prefetch_base(_imm(ops[0]), base)
 
     if mn == "dmb":
         if len(ops) != 1 or ops[0].strip().lower() != "ish":

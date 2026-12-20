@@ -23,6 +23,28 @@ def is_empty_template(node):
             and "goto" not in node.qualifiers and not _text(node.template).strip())
 
 
+def aarch64_prefetch(node, target):
+    """Recognize an A64 data prefetch with one GNU Q (base-only) operand."""
+    if (not target.startswith(("aarch64-", "arm64-")) or node.outputs
+            or node.clobbers or len(node.inputs) != 1
+            or any(q not in ("volatile", "__volatile", "__volatile__") for q in node.qualifiers)):
+        return None
+    constraint, expression, name = node.inputs[0]
+    fields = _text(node.template).split(None, 1)
+    if _text(constraint) != "Q" or len(fields) != 2 or fields[0].lower() != "prfm":
+        return None
+    operands = [part.strip() for part in fields[1].split(",")]
+    if len(operands) != 2 or not (operands[1] == "%0" or name and operands[1] == "%[" + name + "]"):
+        return None
+    hint = operands[0].lower()
+    if hint[:3] not in ("pld", "pst"):
+        return None
+    locality = {"l1keep": 3, "l2keep": 2, "l3keep": 1, "l1strm": 0}.get(hint[3:])
+    if locality is None:
+        return None
+    return expression, int(hint.startswith("pst")), locality
+
+
 def aarch64_scalar_minmax(node, target):
     """Decode one A64 FMIN or FMAX with GNU named or numbered FP registers.
 

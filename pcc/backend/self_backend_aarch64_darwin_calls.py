@@ -50,6 +50,7 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_global_address_lines,
     emitted_indirect_branch_line,
     emitted_memory_instruction_line,
+    emitted_prefetch_line,
     emitted_move_register_line,
     emitted_movewide_instruction_line,
     emitted_pair_instruction_line,
@@ -2702,6 +2703,19 @@ def emit_call_instruction(
         )
     if not is_indirect and callee == DYNAMIC_ALLOCA_INTRINSIC:
         return emit_dynamic_alloca_call(func, dest, args, module_symbols)
+    if not is_indirect and callee in ("llvm.prefetch.p0", "llvm.prefetch.p0i8"):
+        if (len(args) != 4 or not ret_type.is_void or not args[0][0].is_ptr
+                or any(not ty.is_int or ty.width != 32 for ty, _ in args[1:])
+                or args[1][1] not in ("0", "1") or args[2][1] not in ("0", "1", "2", "3")
+                or args[3][1] != "1"):
+            raise BackendUnavailable("expected a pointer and constant data prefetch options")
+        # Arm ARM PRFM <prfop> encodes PLD/PST, level and KEEP/STRM.
+        hint = (1, 4, 2, 0)[int(args[2][1])]
+        if args[1][1] == "1":
+            hint += 16
+        lines = materialize_pointer(func, args[0][1], 9, module_symbols)
+        lines.append(emitted_prefetch_line(hint))
+        return lines
     if not is_indirect and callee.startswith("llvm.trap"):
         if args:
             raise BackendUnavailable(

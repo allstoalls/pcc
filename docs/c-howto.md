@@ -115,6 +115,12 @@ definitions. Attributes without semantic effect here (`noinline`, `unused`,
 `format`, ...) are ignored. See `pcc/frontends/c/codegen/c_gnu_attributes.py`
 for the complete attribute policy.
 
+On AArch64 a single `prfm` accepts one base-only `"Q"` memory input
+and no outputs or clobbers. Data read and write hints support L1, L2 and
+L3 KEEP and L1 STRM. For example, `asm volatile("prfm pldl2keep, %0" :: "Q"(*p++))`
+advances the pointer once without reading the pointee. The same address
+evaluation rule applies to `__builtin_prefetch` on every target.
+
 An empty `asm` template evaluates each operand once and assigns tied inputs
 to their outputs. On AArch64, one scalar `fmin` or `fmax` instruction can
 use a write-only `"=w"` output and two `"w"` inputs. Use `%s` for three

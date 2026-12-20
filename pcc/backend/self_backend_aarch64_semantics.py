@@ -68,6 +68,7 @@ OPCODE_NAMES = (
     'frinti',
     "cnt", "addv", "umov", "movi",
     "uxtw",
+    "prfm",
 )
 _OPCODE_IDS = {name: index for index, name in enumerate(OPCODE_NAMES)}
 

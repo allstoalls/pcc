@@ -33,6 +33,7 @@ from .arm64_encode import (
     encode_emitted_movewide_parts,
 )
 from .self_backend_ir import TypeDesc
+from .arm64_instruction import encode_prefetch_base
 from .self_backend_value_arena import CompilerInt4, CompilerIntArena
 from . import self_backend_aarch64_semantics as semantics
 from .aarch64_fp_immediates import direct_fp_immediate_encoding
@@ -215,6 +216,20 @@ def _remember_selected_instruction(key: object) -> None:
         cache[key] = record_id
     except MemoryError:
         return
+
+
+def emitted_prefetch_line(hint: int) -> str:
+    """Emit a prefetch of the address materialized in x9, with no load."""
+    word = encode_prefetch_base(hint, 9)
+    if _DIRECT_INSTRUCTION_RECORDS is not None:
+        _capture_direct_instruction(
+            word, EMITTED_INSTRUCTION_SCALAR, 0, -1, "prfm",
+            [_semantic_immediate(hint),
+             CompilerInt4(semantics.TOKEN_ADDRESS, semantics.ADDRESS_BASE, 1, 0),
+             _semantic_register("x9")],
+        )
+        return DIRECT_INSTRUCTION_PLACEHOLDER
+    return "  prfm #" + str(hint) + ", [x9]"
 
 
 def emitted_memory_instruction_line(
