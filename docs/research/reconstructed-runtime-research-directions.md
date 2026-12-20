@@ -236,7 +236,8 @@ checks `live_import_name_slot` first), and
 `tests/python/test_live_import_namespace_rebinding.py` requires live semantics
 for `globals()` writes, module attribute assignment, deletion through the
 namespace, `global` deletion and definition rebinding.
-`test_layer1_constants_cross_module_static_imports_stay_native` is red on this.
+The [layer1 constants regression](../../tests/python/test_fallback_baseline.py)
+passed alongside the live-rebinding checks on the current local source.
 
 A (module, name) binding is write-free when the closed world has:
 
@@ -249,11 +250,10 @@ A (module, name) binding is write-free when the closed world has:
 - no escape of the module object to libpython, cpython-compat or unknown
   callees.
 
-Write-free names bind statically (direct call or constant); the others keep
-the live path. The same proof covers `builtins` (a program that never writes
-`builtins.len` can call `len` directly) and lets a dict or list built by
-`py_static_aggregate_build` become static immortal data when no alias mutates
-it; constant tuples already are (`pcc/runtime/py/py_tuple.py`).
+Any future direct call must prove both the original callable identity and
+the absence of a write on every path to the call. Builtin lookup also
+depends on the module's builtins dictionary. A stable binding alone says
+nothing about the mutability or lifetime of its referent.
 
 Safety contracts:
 
@@ -263,12 +263,39 @@ Safety contracts:
   keeps the live path.
 - Identity is preserved: the bound object is the module attribute itself.
 
-Next gates: a shadow analysis listing the write-free names on the pcc closure;
-an IR check that they lower to direct calls; the live-rebinding test stays
-green and the layer1-constants test turns green; native GC0-GC4; an A/B of the
-million-construction probe and of the Stage1 owned-link time. An audit run
-under CPython (section 10) confirms no write ever reaches a name the proof
-marked write-free.
+### Import census on 2026-12-20
+
+The [source census](../../scripts/research/import_binding_census.py) reads
+the module paths from an actual compiler worker manifest. Run it from the
+checkout while the original frozen input files are available.
+
+```sh
+uv run python -m scripts.research.import_binding_census "$MANIFEST" --modules 834
+uv run pytest -x tests/python/test_import_binding_census.py
+```
+
+For the retained 834 modules at `222b507d5` the ordered source digest was
+`6b25611063bbff861ffe8e45dfb3ad91b418ca14b6ee9c922ad054d98c7a62a0`.
+There were 17,006 calls spelled with the name of an unconditional top-level
+from-import. The scan counts syntax, including shadowed or unreachable
+calls. Of those, 3,083 lacked a local blocker in this model.
+
+| Provider declaration | Sites without a local blocker | Of those, calls with keywords |
+| --- | ---: | ---: |
+| Function | 2,300 | 421 |
+| Class | 783 | 18 |
+
+The conservative graph put 328 modules in cycles. Sixteen module objects
+escaped through observed aliases. The scan also found registry access in
+27 modules, namespace access in 35 and nested imports in 343. These
+categories overlap. Aliases through containers, callbacks, dynamic imports
+and extension code can hide further writes. **All calls retain live lookup.**
+
+Before changing code generation, follow escaping objects across calls and
+model initialization order. Challenge the result with writes through an
+alias, deletion, replacement of a registry entry and cyclic import. Compare
+identity, exceptions and cleanup with CPython using both compilers. Measure
+the affected calls and the full stages only after those checks pass.
 
 ## 8. Opt-in checked contracts with located diagnostics
 
