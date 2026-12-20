@@ -1011,14 +1011,9 @@ class MethodCallExpressionLoweringMixin:
             and len(expr.args) == 1
             and not expr.kwargs
         ):
-            cls_obj = self._emit_as_object(expr.args[0])
-            result = self.builder.call(
-                self.runtime["py_instance_new"], [cls_obj],
-                name=self._fresh("object.new"),
-            )
-            self._emit_post_call_err_check(self._expr_span_or_none(expr))
-            self._note_owned_object_value(result)
-            return result
+            # The new instance can immediately become a method receiver.
+            # Publish it before checking errors or retiring the class operand.
+            return self._emit_owned_operand_runtime_call(expr, "py_instance_new", 1)
         if (
             attr.name == "__new__"
             and _method_is_name(attr.obj)
@@ -1667,7 +1662,7 @@ class MethodCallExpressionLoweringMixin:
                     # resolve a callable and historically returned NULL. Use
                     # the same native allocator as normal class construction,
                     # preserving the runtime class argument for subclasses.
-                    return self._emit_super_object_new(expr)
+                    return self._emit_owned_operand_runtime_call(expr, "py_instance_new", 1)
             if from_class is not None and attr.name == "__init__":
                 declared_bases = self.class_lowering._class_declared_base_names(from_class)
                 if len(declared_bases) > 1 and any(
@@ -2739,40 +2734,6 @@ class MethodCallExpressionLoweringMixin:
             sources = (self.class_lowering.defining_class_expr(expr.span),
                        Name(span=expr.span, ty=DynType(name="dyn"), ident=receiver_param.name))
         return self._emit_owned_operand_runtime_call(expr, "py_super_new", 2, operand_exprs=sources)
-
-    def _emit_super_object_new(self, expr):
-        """``super().__new__(cls)`` that reaches ``object.__new__``.
-
-        The instance is published into the output root before the exception
-        check, as any owned call result is, so a caller such as a class
-        attribute store takes it through the slot-call handoff.
-        """
-        previous = self._current_try_err_block()
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        saved_cpy = self._cpy_operand_cleanup_block
-        sink = self._slot_call_result_sink(expr)
-        output = sink
-        roots = []
-        if output is None:
-            output = self._new_slot_call_root("super.object.new.result")
-            roots.append(output)
-        try:
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            cls = self._emit_slot_call_operand(expr.args[0], "super.object.new.class")
-            roots.append(cls)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call(
-                "py_instance_new", (cls,), result_slot=output, span=expr.span,
-            )
-            self._release_slot_call_roots((cls,))
-            if sink is None:
-                return self._take_slot_call_root(output, source_expr=expr)
-            return self.builder.load(output, name=self._fresh("super.object.new.current"))
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = saved_cpy
 
     def _emit_super_bound_attribute(self, super_args, attr_name, from_class, span):
         """``super(...).name``: CPython's super lookup and binding, a NEW ref.

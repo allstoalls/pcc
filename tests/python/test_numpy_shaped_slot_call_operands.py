@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
+from scripts.verify_nolibpython import check_native_linkage
 
 
 HELPER = r'''
@@ -75,12 +77,33 @@ class Bag:
             return "AttributeError " + str(error)
 
 
+class Limits:
+    def __new__(cls, value):
+        return object.__new__(cls)._init(value)
+
+    def _init(self, value):
+        if value is None:
+            raise ValueError("no dtype")
+        self.value = value
+        return self
+
+
+class Derived(Limits):
+    pass
+
+
 def main():
     print(outer(Arr("a"), Arr("b")))
     print(bounded(Arr("c"), 2))
     bag = Bag()
     print(sorted(bag.names()))
     print(bag.missing())
+    limits = Derived(bag)
+    print(type(limits) is Derived, limits.value is bag)
+    try:
+        Limits(None)
+    except ValueError as exc:
+        print(str(exc))
 
 
 main()
@@ -91,19 +114,23 @@ EXPECTED = (
     "('mul', ('c', (('slice', 1, 3, None), ('slice', None, None, 2))), ('c', (('slice', 2, None, -1), 2)), None)\n"
     "['x', 'y']\n"
     "AttributeError 'Bag' object has no attribute 'nothing'\n"
+    "True True\n"
+    "no dtype\n"
 )
 
 
 @pytest.mark.integration
-def test_numpy_operand_shapes_compile_and_run_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_numpy_operand_shapes_compile_and_run(tmp_path, threaded_pcc_runtime_archive):
     (tmp_path / "helper.py").write_text(HELPER, encoding="utf-8")
     source = tmp_path / "shapes.py"
     source.write_text(PROGRAM, encoding="utf-8")
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=30)
+    assert (reference.returncode, reference.stdout, reference.stderr) == (0, EXPECTED, "")
     executable = tmp_path / "shapes"
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), backend
+    check_native_linkage(executable)
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60,
+                         env=dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/nonexistent"))
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, "")
