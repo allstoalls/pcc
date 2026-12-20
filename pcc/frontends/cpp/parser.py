@@ -264,6 +264,10 @@ class CppParser:
             # same-spelled user local. Reserve the C projection names before
             # binding any preceding parameters or local declarations.
             self.function_projection_names.update(("write", "abort"))
+        from pcc.frontends.cpp.builtins import MEMORY
+        for builtin, callee in MEMORY.items():
+            if builtin in self.projection_names:
+                self.function_projection_names.add(callee)
         self.cursor = TokenCursor(tokens)
         declarations = self._declarations()
         for symbol in self.namespace_objects:

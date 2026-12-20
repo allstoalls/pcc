@@ -16,6 +16,7 @@ one for pointers acts on their integer representation. A signal fence is
 lowered as a thread fence, which orders more.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.constants import not_constant, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, PointerType, pointer_type, unqualified
@@ -31,7 +32,14 @@ ATOMIC = {
     "__atomic_fetch_or": "vo", "__atomic_fetch_xor": "vo",
 }
 FENCES = frozenset(("__atomic_thread_fence", "__atomic_signal_fence"))
-FUNCTIONS = CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC) | {"__builtin_expect"}
+MEMORY = {
+    "__builtin_memcpy": "memcpy",
+    "__builtin_memmove": "memmove",
+    "__builtin_memset": "memset",
+    "__builtin_memcmp": "memcmp",
+}
+FUNCTIONS = (CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
+             | frozenset(MEMORY) | {"__builtin_expect"})
 _FLOATING = ("float", "double", "long double")
 
 
@@ -42,6 +50,8 @@ def parse(parser, token):
     parser._expect("(")
     arguments = parser._call_arguments()
     name = token.value
+    if name in MEMORY:
+        return _memory(parser, token, arguments)
     if name in ATOMIC:
         return _atomic(parser, token, arguments, ATOMIC[name])
     _require_count(token, arguments, 1 if name in CLASSIFICATION | FENCES else 3 if name in OVERFLOW else 2)
@@ -65,6 +75,25 @@ def _require_count(token, arguments, expected):
     if len(arguments) != expected:
         raise CppDiagnostic("cpp.no-matching-function",
                             "'" + token.value + "' takes " + str(expected) + " argument(s)", token.coord)
+
+
+def _memory(parser, token, arguments):
+    """Convert once against the C++ signature, then use the C ABI owner."""
+    _require_count(token, arguments, 3)
+    callee = MEMORY[token.value]
+    writable = PointerType("void")
+    readable = PointerType(ConstType("void"))
+    parameters = (
+        readable if callee == "memcmp" else writable,
+        "int" if callee == "memset" else readable,
+        c_size_type_name(parser.types.target_triple),
+    )
+    nodes = [parser._convert(arg, target, token.coord)
+             for arg, target in zip(arguments, parameters)]
+    result = "int" if callee == "memcmp" else writable
+    expression = _call(parser, callee, nodes, result, token.coord)
+    parser.nonthrowing_calls.add(expression.node)
+    return expression
 
 
 def _call(parser, name, nodes, result, coord):

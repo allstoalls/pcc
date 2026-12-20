@@ -574,6 +574,13 @@ freestanding implementations. The C spelling `<time.h>` now shares the
 Darwin and Linux declarations of `<ctime>`. The Highway compiler check
 still blocks the unmodified build.
 
+The [GNU memory builtin tests](../tests/cpp/test_cpp_memory_builtins.py)
+cover `__builtin_memcpy`, `__builtin_memmove`, `__builtin_memset` and
+`__builtin_memcmp`. Calls use the target's `size_t` and the C library
+signatures even without a header. The Darwin run checks overlapping
+`memmove`, once-only argument evaluation and the returned destination
+addresses against an independent C++17 build.
+
 In a later macOS arm64 pcc0 check, `_pocketfft_umath.cpp` passed
 `<memory>`, the integral `VLEN` constant and the `std::max` alignment
 expression. The unchanged source now stops at `throw std::bad_alloc()`
