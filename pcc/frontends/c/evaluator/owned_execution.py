@@ -64,6 +64,12 @@ def _coalesced_entry_for_result_bridge(units, entry, target, matches):
     parameter = re.compile(scalar + r'(?:[ \t]+noundef)?(?:[ \t]+%(?:[-\w.$]+|"[-\w.$]+"))?')
     hints = {"ssp", "sspstrong", "sspreq", "nounwind", "nofree", "norecurse",
              "willreturn", "noinline", "alwaysinline", "inlinehint", '"pcc-c-unsigned-return"'}
+    if target.startswith(("aarch64-", "arm64-")):
+        # The frontend protects AArch64 definitions. These attributes
+        # leave argument and return transport unchanged. Keep the actual
+        # attributes on every definition for the backend.
+        from pcc.frontends.c.codegen.c_codegen import _AARCH64_BRANCH_PROTECTION_ATTRS
+        hints.update(_AARCH64_BRANCH_PROTECTION_ATTRS)
     signature = None
     for i, fn in matches:
         # The backend owns definition boundaries. Do not use a declaration,

@@ -54,6 +54,30 @@ def _entry_units(evaluator, sources):
         use_system_cpp=False, use_compile_cache=False, frontend_opt_level=2)
 
 
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu"])
+def test_coalescing_preserves_arm64_branch_protection_and_checks_transport(target):
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.frontends.c.codegen.c_codegen import _AARCH64_BRANCH_PROTECTION_ATTRS
+    from pcc.frontends.c.evaluator.owned_execution import _coalesced_entry_for_result_bridge
+
+    evaluator = CEvaluator(backend="self", target_triple=target)
+    units = _entry_units(evaluator, ["__attribute__((weak)) int main(void) {return 7;}",
+                                     "int main(void) {return 42;}"])
+    matches = [(i, fn) for i, unit in enumerate(units)
+               for fn in parse_self_backend_module(unit[1]).functions if fn.name == "main"]
+    assert len(matches) == 2
+    original = [unit[1] for unit in units]
+    for ir in original:
+        assert all(attr in ir for attr in _AARCH64_BRANCH_PROTECTION_ATTRS)
+    assert _coalesced_entry_for_result_bridge(units, "main", target, matches) == (1, matches[1][1], False)
+    assert [unit[1] for unit in units] == original
+    name, ir, ret, defs = units[1]
+    units[1] = name, ir.replace('"sign-return-address-key"="a_key"',
+                                '"sign-return-address-key"="unknown"'), ret, defs
+    with pytest.raises(ValueError, match="unsupported call ABI"):
+        _coalesced_entry_for_result_bridge(units, "main", target, matches)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("definitions,expected", [
     ((("weak", 7), ("strong", 42)), 42), ((("strong", 42), ("weak", 7)), 42),
