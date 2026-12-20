@@ -333,6 +333,9 @@ class DeferredMember:
                 pending.function = parser._bind_function_body(
                     pending.symbol, pending.result_type, pending.parameter_scope, pending.parameter_symbols,
                     pending.declaration, pending.this, self.definition, pending.coord)
+                from pcc.frontends.cpp.construction_state import record_instance_body
+                record_instance_body(parser, pending.symbol, pending.function.body, pending.this,
+                                     pending.parameter_symbols)
             if parser._peek().kind != "EOF":
                 raise CppDiagnostic("cpp.unsupported.syntax", "unexpected in-class definition tail",
                                     parser._peek().coord)

@@ -1,5 +1,5 @@
 // C++17 [ostream], [ostream.inserters.arithmetic], [ostream.unformatted].
-// Narrow output with the initial decimal format and a fixed put area.
+// Narrow output with the initial decimal format and stream buffer dispatch.
 // No manipulators, locale changes, floating formatting or exception masks.
 #ifndef _PCC_CXX_OSTREAM
 #define _PCC_CXX_OSTREAM

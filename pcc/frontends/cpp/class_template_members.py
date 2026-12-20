@@ -402,9 +402,16 @@ def has_tu_local_type(types):
     return False
 
 
-def request_body(parser, symbol, coord):
+def request_table_bodies(parser, definition):
+    """Every non-null slot projected into the concrete table names a function."""
+    for entry in definition.virtual_entries:
+        if not entry.deleting and not entry.overrider.method_pure:
+            request_body(parser, entry.overrider, definition.dtype.coord, table_use=True)
+
+
+def request_body(parser, symbol, coord, *, table_use=False):
     context = getattr(symbol, 'class_template_instance', None)
-    if context is None or parser.unevaluated_depth:
+    if context is None or (parser.unevaluated_depth and not table_use):
         return
     from pcc.frontends.cpp.retained_class_templates import DeferredMember
     if isinstance(context, DeferredMember):
@@ -491,10 +498,8 @@ def instantiate_body(parser, context):
     declaration = deepcopy(context.declaration)
     declaration.definition_linkage = 'external_odr'
     symbol.defined = True
-    from pcc.frontends.cpp.construction_state import record_body
-    record_body(parser, symbol, body, context.this,
-                tuple((parameter.c_name, parameter.dtype) if parameter is not None else (None, None)
-                      for parameter in context.parameter_symbols), construction_calls)
+    from pcc.frontends.cpp.construction_state import record_instance_body
+    record_instance_body(parser, symbol, body, context.this, context.parameter_symbols, construction_calls)
     if getattr(symbol, 'constructor', False):
         finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, symbol.coord)
     return c_ast.FuncDef(declaration, None, body, symbol.coord)

@@ -512,9 +512,14 @@ Its layout, runtime type identification and throwing remain open.
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.
 The owned `<ostream>` and `<streambuf>` support narrow characters, strings and
-decimal integers with a fixed output area. They report short writes and
-disconnected streams. Custom overflow handlers, manipulators, locales,
-floating formatting and exception masks remain outside this subset.
+decimal integers. Single-character output uses the put area first, then
+calls the virtual `overflow` with an unsigned character value. Block output
+and synchronization dispatch to `xsputn` and `sync`. The
+[dispatch tests](../tests/cpp/test_cpp_streambuf_dispatch.py) cover full
+buffers, embedded zeros, partial writes and derived overrides. The retained
+class template instantiator requests definitions for non-null table entries
+and records direct member calls for construction checks. Manipulators,
+locales, floating formatting and exception masks remain outside this subset.
 
 The [stream declaration tests](../tests/cpp/test_cpp_iosfwd.py) check
 `<iosfwd>` aliases on four targets. Including `<ostream>` later completes

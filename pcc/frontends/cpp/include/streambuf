@@ -1,5 +1,5 @@
-// C++17 [streambuf]. Narrow output to a caller-provided put area.
-// No input area, locale, seeking or user-defined overflow dispatch.
+// C++17 [streambuf.virt.put], [streambuf.pub.put], [streambuf.virt.buffer].
+// Narrow output. No input area, locale or seeking.
 #ifndef _PCC_CXX_STREAMBUF
 #define _PCC_CXX_STREAMBUF
 #include <cstddef>
@@ -26,21 +26,27 @@ class basic_streambuf {
     CharT *pptr() const { return __current; }
     CharT *epptr() const { return __last; }
     void pbump(int __n) { __current += __n; }
+    virtual int overflow(int __c = -1) { return -1; }
+    virtual streamsize xsputn(const CharT *__s, streamsize __n) {
+        streamsize __i = 0;
+        while (__i < __n && sputc(__s[__i]) != -1) ++__i;
+        return __i;
+    }
+    virtual int sync() { return 0; }
  public:
+    virtual ~basic_streambuf() {}
     typedef CharT char_type;
     typedef Traits traits_type;
     typedef int int_type;
     int sputc(CharT __c) {
-        if (__current == __last) return -1;
+        if (__current == __last) return overflow(static_cast<unsigned char>(__c));
         *__current++ = __c;
         return static_cast<unsigned char>(__c);
     }
     streamsize sputn(const CharT *__s, streamsize __n) {
-        streamsize __i = 0;
-        while (__i < __n && __current != __last)
-            *__current++ = __s[__i++];
-        return __i;
+        return xsputn(__s, __n);
     }
+    int pubsync() { return sync(); }
 };
 }
 #endif

@@ -927,6 +927,9 @@ def _bind_completed_class_tree(parser, definition):
     instantiation = getattr(definition.dtype, "instantiation", None)
     if instantiation is not None:
         instantiation.defer(definition)
+        if definition.polymorphic:
+            from pcc.frontends.cpp.class_template_members import request_table_bodies
+            request_table_bodies(parser, definition)
         return
     from pcc.frontends.cpp.inline_constructors import bind_definitions
     bind_definitions(parser, definition)

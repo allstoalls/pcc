@@ -57,6 +57,13 @@ def record_body(parser, symbol, body, this, params, calls=None):
         parser.state_member_bodies[symbol] = Body(symbol, body, this, params, calls or {})
 
 
+def record_instance_body(parser, symbol, body, this, parameters, calls=None):
+    """Bind argument positions of the concrete method, including unnamed parameters."""
+    params = tuple((parameter.c_name, parameter.dtype) if parameter is not None else (None, None)
+                   for parameter in parameters)
+    record_body(parser, symbol, body, this, params, calls)
+
+
 def defer_candidate(parser, symbol, body, coord):
     # Preserve the old unknown-only and free-call boundary. A special proof
     # is requested only for a concrete member edge actually in this body.
@@ -142,6 +149,19 @@ class Proof:
                     if owner.c_tag == node.type.name:
                         return owner
         return None
+
+    def cast(self, dtype, value):
+        # [conv.ptr] names the same subobject as the direct base initializer.
+        # Resolve the existing physical slot, never an arbitrary pointer at
+        # offset zero. Leave unrelated casts and empty bases unknown.
+        if (isinstance(dtype, PointerType) and isinstance(value, Address)
+                and not value.local and is_class_type(value.dtype)):
+            from pcc.frontends.cpp.inheritance import base_slot
+            slot = base_slot(unqualified(value.dtype).definition)
+            if (slot is not None and not slot.empty
+                    and unqualified(dtype.pointee) is slot.dtype):
+                return self.field(value, slot.c_name)
+        return self.convert(dtype, value)
 
     def field(self, base, name):
         if not isinstance(base, Address) or base.local or not is_class_type(base.dtype):
@@ -265,7 +285,7 @@ class Proof:
             selected = self.parser.state_member_calls.get(node)
         if selected is None or not isinstance(node.name, c_ast.ID) or node.name.name != selected.c_name:
             raise Unproved()
-        if node.args is not None and any(not self.pure(arg) for arg in node.args.exprs):
+        if node.args is not None and any(not self.pure_call_argument(arg) for arg in node.args.exprs):
             raise Unproved()  # no unproved argument ordering
         args = [self.eval(arg, frame, body) for arg in node.args.exprs] if node.args is not None else []
         if not args or not isinstance(args[0], Address):
@@ -317,6 +337,29 @@ class Proof:
                 return False
             pending.extend(child for _, child in item.children())
         return True
+
+    def pure_call_argument(self, node):
+        if self.pure(node):
+            return True
+        # [expr.add] uses two fresh locals to evaluate the pointer and
+        # offset once. Their declarations do not affect argument order.
+        # Still evaluate the entire expression in call(), and reject
+        # effects in either initializer, including a hidden call or i++.
+        if not isinstance(node, c_ast.StmtExpr) or not isinstance(node.stmt, c_ast.Compound):
+            return False
+        items = node.stmt.block_items or []
+        if len(items) != 3:
+            return False
+        left, right, result = items
+        return (isinstance(left, c_ast.Decl) and isinstance(right, c_ast.Decl)
+                and left.name is not None and right.name is not None
+                and left.name.startswith('__pcc_cpp_offset_l_')
+                and right.name.startswith('__pcc_cpp_offset_r_')
+                and left.init is not None and right.init is not None
+                and self.pure(left.init) and self.pure(right.init)
+                and isinstance(result, c_ast.BinaryOp) and result.op in ('+', '-')
+                and isinstance(result.left, c_ast.ID) and result.left.name == left.name
+                and isinstance(result.right, c_ast.ID) and result.right.name == right.name)
 
     def pure_lvalue(self, node):
         if self.pure(node):
@@ -428,7 +471,7 @@ class Proof:
         if isinstance(node, (c_ast.ID, c_ast.StructRef, c_ast.ArrayRef)):
             return self.load(self.location(node, frame, body), frame)
         if isinstance(node, c_ast.Cast):
-            return self.convert(self.scalar_type(node.to_type.type), self.eval(node.expr, frame, body))
+            return self.cast(self.scalar_type(node.to_type.type), self.eval(node.expr, frame, body))
         if isinstance(node, c_ast.Assignment):
             if not self.pure_lvalue(node.lvalue):
                 raise Unproved()

@@ -821,10 +821,8 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
             # table holds each final overrider, so each is ODR-used.
             from pcc.frontends.cpp.virtual_functions import complete_class
             tables = complete_class(parser, definition, synthesize_constructors=False)
-            from pcc.frontends.cpp.class_template_members import request_body
-            for entry in definition.virtual_entries:
-                if not entry.deleting and not entry.overrider.method_pure:
-                    request_body(parser, entry.overrider, coord)
+            from pcc.frontends.cpp.class_template_members import request_table_bodies
+            request_table_bodies(parser, definition)
         dtype.layout_state = 'complete'
         parser.class_template_declarations.insert(before, definition.c_declaration(parser._scalar_type))
         parser.class_template_declarations.extend(tables)
