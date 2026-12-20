@@ -273,11 +273,63 @@ script run cache because its source walk can omit an external provider.
 
 ### NumPy and other packages
 
-Historical NumPy 2.4.x experiments cover narrow import/version, construction,
-scalar-addition and element-access shapes. They do not qualify the artifacts
-now selected for a Python 3.15 target, all NumPy operations, general dependency
-resolution, PEP 517 isolation or arbitrary CPython extensions. Current-source
-clean acquisition/build/import and native application execution remain open.
+#### Native application checks with NumPy 2.4.4
+
+On macOS arm64 at `b967a4097`, pcc0 and native pcc1 each compiled two
+uncached self-backend programs. The first printed `2.4.4` after
+`import numpy`. The second included 105 NumPy modules, added one to
+`[1, 2, 3]` and fitted a quadratic at five points. The coefficients
+matched `[3, 2, 1]` within `1e-10` and the covariance shape was `(3, 3)`.
+This repeats the macOS startup calculation outside NumPy's exception
+handler. Both programs matched an independent CPython 3.11.14 run with
+NumPy 2.4.4. Each ran again with an empty package search path and no
+host tools on PATH. The loader trace confirmed both extension paths
+and no libpython. The programs emitted no warnings.
+
+These checks require the NumPy source in `projects/numpy-2.4.4`, the
+configured Meson build below, and a PCC-native site at
+`build/head-truth/numpy-core/site`. Both initial imports reused existing
+extensions. Their SHA-256 values identify the tested artifacts.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| pcc1 | `0e985bb1dee2a2b64c18d2f9d1effbc9e5e74ac41961595e92bc418ee53afc7f` |
+| Runtime archive | `3d6263bf4a12dbb01eb49ee87ae5445cbdeca81a4a394833468b08453be00995` |
+| Prebuilt `_multiarray_umath` | `a87e8bfddaa3d4eff608ef8ab54f52cc8bd80d103fddf872efca634f9eb92bbc` |
+| Prebuilt `_umath_linalg` | `2cb1c88385f905657e81d74e684d92cbaafab32b653fa17aec82e77919b6dd61` |
+| Rebuilt `_umath_linalg` | `e7af569097bdef645ff6da164386415d0de0e3966860f0250c1cb8f15ff9f3c5` |
+
+Run the [version](../tests/integration/test_numpy_l4_pcc1_gate.py),
+[array and fit](../tests/integration/test_numpy_l5_pcc1_gate.py) and
+[optimizer](../tests/integration/test_numpy_optimizer_parity.py) checks
+with matching compiler and runtime artifacts.
+
+```bash
+PCC1_BINARY=/path/to/pcc1 PCC_RUNTIME_ARCHIVE=/path/to/libpy_runtime_pcc_py.a \
+PCC_RUN_NUMPY_L4_INTEGRATION=1 PCC_RUN_NUMPY_L5_ARRAY_INTEGRATION=1 \
+uv run python -m pytest -x -n0 -vv -m integration \
+  tests/integration/test_numpy_l4_pcc1_gate.py \
+  tests/integration/test_numpy_l5_pcc1_gate.py \
+  tests/integration/test_numpy_optimizer_parity.py
+```
+
+For a separate run, pcc0 and pcc1 compiled the six Meson inputs for
+`_umath_linalg`. All six object pairs matched byte for byte. The host
+PCC linker resolved 35 Accelerate imports and 29 host C API imports
+and emitted identical libraries. Each array program also passed with
+its newly linked library selected via `DYLD_LIBRARY_PATH`. The loader
+trace verified that the original linear algebra library was absent.
+The core was still prebuilt. Independent package installation, a clean
+core build, linking by pcc1 and NumPy's own tests remain open.
+
+An additional audit with `PCC_GC_REFCOUNT_PROVENANCE_PROBE=2` failed
+on both programs. `PyArray_DescrFromType` retained the extension's static
+`DOUBLE_Descr`, whose address was unknown to the managed-pointer index.
+The audit later aborted when a dictionary slot contained the raw
+`PyExc_Exception` token. The core publishes this value under `error`.
+The successful runs above used the default reference-count settings.
+
+#### Source compilation and linking
 
 [`numpy_compile_census.py`](../scripts/numpy_compile_census.py) counts the
 NumPy C and C++ compile steps for which host pcc writes an object for the
@@ -322,21 +374,27 @@ Omit `--only` for a full census. A successful replay measures generation and
 object emission separately from the extension link, import and upstream tests.
 
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
-full command to check the `_multiarray_umath` link. The host script runs
-the link check for either compiler's object set. Build the
+full command to check `_multiarray_umath` and `_umath_linalg` separately.
+The host script checks both links for either compiler's object set. Build the
 archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
 from the same checkout. Keep its provenance and C API files alongside it.
 The check follows Meson's link order, resolves against the archive and
 separately checks which imports the host can provide to a shared extension.
 The scalar build keeps Meson's BLAS macros, including the symbol suffix.
+When the command identifies a macOS SDK through its sysroot or framework
+path, the replay reads the SDK version from `SDKSettings.json` to supply
+`__MAC_OS_X_VERSION_MAX_ALLOWED` to the owned headers. Without that SDK
+ceiling, NumPy could request `dgelsd$NEWLAPACK_` instead of Accelerate's
+`dgelsd$NEWLAPACK`. An explicit definition takes precedence.
 The linker reads the selected module's framework arguments from
 `meson-info/intro-targets.json`. On Darwin arm64, passing
 `link_args=["-framework", "Accelerate"]` to `pcc.build(..., kind="sharedlib")`
 selects that system framework. The [loader tests](../tests/c/test_owned_shared_api.py)
 check its bindings separately from libSystem and execute a matrix product.
-Missing objects or unresolved names produce a `blocked` result in
-`census.json`, exit status 1 and no extension. A successful link still
-requires independent loading and execution checks.
+`census.json` records the core under `link` and linear algebra under
+`linalg_link`. A blocked link emits no library for that module and makes
+the command exit with status 1. The other module retains its own result.
+A successful link still requires independent loading and execution checks.
 
 NumPy support requires independent builds with pcc0 and pcc1. Each must
 compile and link the extensions, import NumPy and run NumPy's own tests.
@@ -424,11 +482,28 @@ The compile results agreed for every input.
 Six Highway units rejected the compiler. `unique.cpp` needed
 `<unordered_map>` and the FFT header stopped at a static constant
 in a class template. Of the 169 object pairs, 154 matched byte for byte.
-For example, replaying `python_xerbla.c` showed that `loop-rotate` failed
+Replaying `python_xerbla.c` at that snapshot showed that `loop-rotate` failed
 in pcc1 on an unbound `ArrayRef.ir_type` slot. Both core link checks
 reported the same 129/136 inputs and 20 unresolved names detailed below.
-A clean Meson build, extension linking, imports and the upstream suite
-remain open.
+
+The [optimizer replay](../tests/integration/test_numpy_optimizer_parity.py)
+at `9d3418272` covers the core source and both uses of the LAPACK source.
+With the compiler and runtime from `b967a4097`, both compilers ran all
+81 passes for each input. Each `loop-rotate` invocation rotated two loops.
+The IR, symbol metadata, pass reports excluding timing, and object bytes
+agreed for each pair. The application checks above used the same compiler
+and runtime. Only scripts and tests changed between those revisions.
+
+The full scalar replay at `9d3418272` produced the same counts in the
+table above. **All 169 object pairs matched byte for byte.** Both
+native Cython 3.2.4 executables had SHA-256
+`d1f3e60b5bd3e645a1d78a44f12057f774e38c237951bb638c4462e3b212c1c7`.
+The nine outputs from each matched all 11,634,514 reference bytes.
+The core still lacked seven inputs and 20 symbols. The two complete
+linear algebra links matched the independently loaded library above.
+Six C++ steps still failed Highway's compiler check and `unique.cpp`
+still required `<unordered_map>`. Both compilers now reach
+`throw std::bad_alloc()` at `pocketfft_hdronly.h:174`.
 
 The remaining work follows these checks in order.
 

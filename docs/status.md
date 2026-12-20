@@ -94,8 +94,17 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).
 5. **NumPy and the value model.** Complete the [object census](../scripts/numpy_compile_census.py) with both compilers.
-   On macOS arm64 at local snapshot `8b4a33783`, pcc0 and pcc1 each emitted
-   169/177 scalar objects, including 113/113 C and 17/24 C++ in `_core`.
+   On macOS arm64 at `b967a4097`, pcc0 and pcc1 passed the
+   [version](../tests/integration/test_numpy_l4_pcc1_gate.py) and
+   [array and polynomial fit](../tests/integration/test_numpy_l5_pcc1_gate.py)
+   checks without libpython. Both still used a prebuilt `_multiarray_umath`.
+   All six inputs for `_umath_linalg` matched byte for byte across compilers.
+   Both programs passed again with their own `_umath_linalg` built by the host
+   PCC linker. Independent pcc1 linking remains open. The extra reference-count
+   audit flagged static `DOUBLE_Descr` and a raw `PyExc_Exception` token.
+   With the same compilers at `9d3418272`, both runs emitted 169/177 scalar
+   objects, including 113/113 C and 17/24 C++ in `_core`. All 169 pairs matched
+   byte for byte, including all 15 pairs that differed at `8b4a33783`.
    The [owned link check](developer-reference.md#numpy-and-other-packages)
    resolved all 22 Accelerate imports. It still lacks 7 of 136 inputs and 20 symbols.
    Next address [Highway and exceptions](cpp-frontend.md#numpy-sources-that-do-not-compile)
@@ -114,11 +123,12 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    On macOS arm64, pcc0 and pcc1 separately built Cython 3.2.4 and reproduced
    all nine configured NumPy 2.4.4 random-module outputs byte for byte.
    The [Cython checks](developer-reference.md#numpy-and-other-packages)
-   at `8b4a33783` produced byte-identical executables and nine byte-identical
+   at `9d3418272` produced byte-identical executables and nine byte-identical
    object pairs, including `_bounded_integers`. Both compilers passed the
-   missing-prototype control. In the full count, 154 of 169 object pairs
-   matched. Recheck all 15 differences, including the failed `loop-rotate`
-   pass on `python_xerbla.c` in pcc1.
+   missing-prototype control. The [real optimizer replay](../tests/integration/test_numpy_optimizer_parity.py)
+   at `9d3418272` verifies all three Meson uses of `python_xerbla.c`.
+   Both compilers completed all 81 passes, including two loop rotations,
+   with identical IR, symbol metadata and object bytes.
    Cython also restores caught exceptions independently of the pending C error.
    The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
    replacement, clearing, generator suspension and propagation through finally with

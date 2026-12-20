@@ -358,7 +358,7 @@ native package qualification with either compiler.**
 | Package | Target workload | pcc0 evidence | pcc1 evidence |
 |---|---|---|---|
 | pproxy 1.9.5 | Pure-Python service | Unverified | Unverified |
-| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | 169/177 scalar objects | 169/177 scalar objects |
+| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | Import, addition and `polyfit` with a prebuilt core | Same checks with a prebuilt core |
 | [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | C entry object and [gradient mode and thread isolation probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | C entry object and the same probe |
 | simplejson 4.1.1 | Native extension | Unverified | Unverified |
 
@@ -372,9 +372,18 @@ track CPU execution separately from accelerator support.
 
 ### NumPy build progress
 
-On macOS arm64, pcc0 and pcc1 each emitted **169 of 177 objects**
-from the same scalar configuration at local snapshot `8b4a33783`.
-Of the 169 pairs, 154 matched byte for byte. Both compilers failed on
+On macOS arm64, both compilers at `b967a4097` built native programs that
+imported NumPy 2.4.4, added a scalar to an array and fitted a quadratic.
+Their output matched CPython. Neither program loaded libpython. Both used
+an existing PCC-native `_multiarray_umath`. The [linear algebra check](docs/developer-reference.md#numpy-and-other-packages)
+also passed with `_umath_linalg` rebuilt from each compiler's objects by
+the host PCC linker. The optional reference-count audit exposed a
+static descriptor and an exception export that require further work.
+A clean core build and the upstream tests are also required.
+
+With those compilers and the scalar replay at `9d3418272`, pcc0 and
+pcc1 each emitted **169 of 177 objects**. All 169 pairs matched
+byte for byte, up from 154 at `8b4a33783`. Both compilers failed on
 the same eight C++ steps. The [core link check](docs/developer-reference.md#numpy-and-other-packages)
 found 129 of 136 inputs and 20 unresolved names in each build.
 Neither build produced a loadable core extension.

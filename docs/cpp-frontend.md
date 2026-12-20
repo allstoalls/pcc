@@ -600,9 +600,9 @@ signatures even without a header. The Darwin run checks overlapping
 `memmove`, once-only argument evaluation and the returned destination
 addresses against an independent C++17 build.
 
-In a later macOS arm64 pcc0 check, `_pocketfft_umath.cpp` passed
+In the macOS arm64 replay at `9d3418272`, both pcc0 and pcc1 passed
 `<memory>`, the integral `VLEN` constant and the `std::max` alignment
-expression. The unchanged source now stops at `throw std::bad_alloc()`
+expression in `_pocketfft_umath.cpp`. The unchanged source stops at `throw std::bad_alloc()`
 in `pocketfft_hdronly.h:174`. It still produces no object.
 
 Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
