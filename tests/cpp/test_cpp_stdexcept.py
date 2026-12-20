@@ -10,6 +10,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
 )
+from tests.cpp.owned_execution import TARGET as ELF_TARGET, compile_host_cpp
 
 MESSAGES = """
 #include <exception>
@@ -87,7 +88,62 @@ int cpp_test_entry() {
 }
 """
 
-PROGRAMS = {"messages": MESSAGES, "order": ORDER, "type_errors": TYPE_ERRORS}
+ALLOCATION_ERRORS = """
+#include <new>
+#include <new>
+#include <exception>
+#include <cstring>
+bool same(const std::exception &a, const std::exception &b) {
+    const char *text = a.what();
+    return text && *text && strcmp(text, b.what()) == 0;
+}
+const std::bad_alloc &base(const std::bad_array_new_length &item) { return item; }
+int cpp_test_entry() {
+    std::bad_alloc plain;
+    std::bad_alloc copy(plain);
+    std::bad_array_new_length array;
+    std::bad_array_new_length other(array);
+    copy = array;
+    if (!same(plain, copy) || !same(base(array), other)) return 1;
+    if (&(copy = plain) != &copy || &(other = array) != &other) return 2;
+    copy = copy;
+    other = other;
+    return same(plain, copy) && same(base(other), array) ? 42 : 3;
+}
+"""
+
+PROGRAMS = {
+    "messages": MESSAGES, "order": ORDER, "type_errors": TYPE_ERRORS,
+    "allocation_errors": ALLOCATION_ERRORS,
+}
+
+
+def test_allocation_errors_link_without_an_allocator():
+    source = """
+    #include <new>
+    #include <typeinfo>
+    int cpp_test_entry() {
+        std::bad_array_new_length a;
+        std::bad_array_new_length b(a);
+        std::bad_alloc c;
+        c = b;
+        const std::exception &e = b;
+        return *e.what() && *c.what() ? 42 : 0;
+    }
+    """
+    unit = ("errors.cpp", preprocess_cpp(source, target_triple=ELF_TARGET))
+    assert compile_host_cpp((unit,)).executable.startswith(b"\x7fELF")
+
+
+def test_assignment_from_private_base_keeps_access_check():
+    source = """
+    struct Base { Base& operator=(const Base& other) { return *this; } };
+    class Child : private Base {};
+    void f(Base& a, const Child& b) { a = b; }
+    """
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(TARGET).parse(source)
+    assert error.value.code == "cpp.inaccessible-base"
 
 
 def test_type_info_has_no_invented_layout():

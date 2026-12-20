@@ -254,6 +254,7 @@ def assign_list(parser, lhs, coord):
 
 def _user_assignment(parser, lhs, rhs, coord):
     """[expr.ass]/1, [over.ass]. Capture the RHS before evaluating the receiver."""
+    from pcc.frontends.cpp.inheritance import derived_to_base
     from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.references import bind, call_result, ordinary_class_result_context
@@ -263,7 +264,9 @@ def _user_assignment(parser, lhs, rhs, coord):
     if (not isinstance(owner, ClassType) or owner.definition is None or
             not ordinary_class_result_context(parser) or not lhs.lvalue):
         return None
-    copied = rhs.lvalue and unqualified(rhs.dtype) is owner
+    # Bind the selected copy operator's parameter to the original lvalue.
+    # bind() checks access and cv before projecting the base subobject.
+    copied = rhs.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
     if not copied:
         if not array_type(rhs.dtype) and not pointer_type(rhs.dtype):
             return None

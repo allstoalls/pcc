@@ -579,6 +579,14 @@ ordinary construction, copying, assignment and virtual messages for
 `bad_cast` and `bad_typeid`. A reference or pointer may name `type_info`.
 Its layout, runtime type identification and throwing remain open.
 
+The [allocation exception tests](../tests/cpp/test_cpp_stdexcept.py) exercise
+`std::bad_alloc` and its derived class `std::bad_array_new_length` from
+`<new>`. Their messages have static storage. Neither constructing nor
+copying these objects needs an allocator. Binding the argument of a copy
+assignment to a base subobject checks access and constness. The
+`<stdexcept>` classes that accept a caller's message retain their own
+reference-counted storage. Throwing these objects still needs an unwinder.
+
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.
 The owned `<ostream>` and `<streambuf>` support narrow characters, strings and

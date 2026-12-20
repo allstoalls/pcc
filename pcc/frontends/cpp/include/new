@@ -3,15 +3,17 @@
 // defaulted, reference, constexpr and inline requirements are not rewritten
 // into weaker declarations merely to make this header parse. Unsupported
 // forms must remain frontend diagnostics until their semantics are supplied.
-// bad_alloc/bad_array_new_length definitions and target interference constants
-// still require their exception and target-policy owners; no fake definitions
-// or invented cache-line sizes are supplied here.
+// Allocation exception objects can be constructed and copied. Propagating
+// exceptions and target interference constants remain separate capabilities.
 #ifndef _PCC_CXX_NEW
 #define _PCC_CXX_NEW
+#include <exception>
 namespace std {
 using size_t = __SIZE_TYPE__;
-class bad_alloc;
-class bad_array_new_length;
+#include "__pcc_fixed_exception.h"
+_PCC_FIXED_EXCEPTION(bad_alloc, exception, "std::bad_alloc")
+_PCC_FIXED_EXCEPTION(bad_array_new_length, bad_alloc, "std::bad_array_new_length")
+#undef _PCC_FIXED_EXCEPTION
 enum class align_val_t : size_t {};
 struct nothrow_t { explicit nothrow_t() = default; };
 extern const nothrow_t nothrow;
