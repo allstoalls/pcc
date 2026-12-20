@@ -446,8 +446,9 @@ def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
     # unpack_from O(len(buffer)) -- the self-backend stack-map validator calls
     # unpack_from tens of thousands of times on one multi-hundred-KB payload,
     # and under pcc1 that copy loop was 32% of a codegen worker's samples.
-    # Both share the native payload layout. 's'/'c' copy only their field and
-    # always return bytes, including when the input is mutable.
+    # Only exact bytes have immutable data at object.bytes.data_offset.
+    # Bytearrays have a different inline offset and can move to a growth
+    # block. Use bounded field slices through their normal buffer operations.
     raw = buffer if isinstance(buffer, (bytes, bytearray)) else bytes(buffer)
     offset = _normalize_offset(len(raw), offset)
     if offset + size > len(raw):
@@ -456,7 +457,8 @@ def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
             + str(offset + size)
             + " bytes"
         )
-    if _NATIVE_PAYLOAD_READS and byteorder == "little" and not _plan_has_float(plan):
+    if (_NATIVE_PAYLOAD_READS and type(raw) is bytes
+            and byteorder == "little" and not _plan_has_float(plan)):
         return _unpack_native_little(plan, raw, offset)
     return _unpack_generic(byteorder, plan, raw, offset)
 
