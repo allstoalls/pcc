@@ -75,6 +75,8 @@ pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,)
 pcc_capi_type_type_ready = extern("pcc_capi_type_type_ready", (), c_void)
 pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_ptr)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
+PyLong_FromUnsignedLong = extern("PyLong_FromUnsignedLong", (c_int64,), c_ptr)
+PyType_GetFlags = extern("PyType_GetFlags", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -597,6 +599,8 @@ def _attribute_error_pending() -> int:
 
 def _type_struct_getattr(type_object, name) -> c_ptr:
     """The attributes a type answers from its struct alone, or NULL."""
+    if _cstr_eq(name, cstr("__flags__")) != 0:
+        return PyLong_FromUnsignedLong(PyType_GetFlags(type_object))
     if _cstr_eq(name, cstr("__basicsize__")) != 0:
         return py_int_from_i64(load_i64(type_object, 40))
     if _cstr_eq(name, cstr("__itemsize__")) != 0:
@@ -605,8 +609,11 @@ def _type_struct_getattr(type_object, name) -> c_ptr:
 
 
 def _type_generic_getattr(type_object, name) -> c_ptr:
-    # A class's own dict comes first: type_new keeps the namespace's
-    # __module__ and __qualname__ there, as CPython's heap types do.
+    # The metaclass's data descriptors precede the class dictionary.
+    struct_value = _type_struct_getattr(type_object, name)
+    if not ptr_is_null(struct_value):
+        return struct_value
+    # type_new keeps the namespace's __module__ and __qualname__ here.
     own_name = py_str_new(name, _cstr_len(name))
     if ptr_is_null(own_name):
         return null()
@@ -614,9 +621,6 @@ def _type_generic_getattr(type_object, name) -> c_ptr:
     py_decref(own_name)
     if not ptr_is_null(own_value):
         return own_value
-    struct_value = _type_struct_getattr(type_object, name)
-    if not ptr_is_null(struct_value):
-        return struct_value
     if _cstr_eq(name, cstr("__name__")) != 0 or _cstr_eq(name, cstr("__qualname__")) != 0:
         # A C type's qualified name is its name: tp_name after the last dot.
         qualified = load_ptr(type_object, (32))

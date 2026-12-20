@@ -1715,6 +1715,7 @@ def _signed_i32(value: int) -> int:
 # --- type's tp_setattro ------------------------------------------------
 
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 PyDict_SetItem = extern("PyDict_SetItem", (c_ptr, c_ptr, c_ptr), c_int32)
 PyDict_DelItem = extern("PyDict_DelItem", (c_ptr, c_ptr), c_int32)
 PyDict_Copy = extern("PyDict_Copy", (c_ptr,), c_ptr)
@@ -1743,6 +1744,16 @@ def pcc_capi_type_setattro(type_obj, name, value) -> int:
     """type.__setattr__ for a C type: the class dict, value NULL deletes."""
     if ptr_is_null(name) or is_tagged_int(name) or load_i32(name, 8) != PY_TYPE_STR:
         _type_error(cstr("attribute name must be string"))
+        return -1
+    name_text = PyUnicode_AsUTF8(name)
+    if ptr_is_null(name_text):
+        return -1
+    if strcmp(name_text, cstr("__flags__")) == 0:
+        flags: int = PyType_GetFlags(type_obj)
+        if (flags & 0x200) == 0 or (flags & 0x100) != 0:
+            _type_error(cstr("cannot set '__flags__' attribute of immutable type"))
+        else:
+            py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
         return -1
     type_dict = _type_dict(type_obj)
     if ptr_is_null(type_dict):
@@ -2054,7 +2065,8 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
     store_ptr(type_obj, 32, load_ptr(spec, 0))  # tp_name
     store_i64(type_obj, 40, load_i32(spec, 8))  # tp_basicsize
     store_i64(type_obj, 48, load_i32(spec, 12))  # tp_itemsize
-    store_i64(type_obj, 176, load_i32(spec, 16))  # tp_flags
+    # PyType_Spec.flags is unsigned. The constructor owns the HEAPTYPE bit.
+    store_i64(type_obj, 176, (load_i32(spec, 16) & 0xFFFFFFFF) | 0x200)
     slot_bases = null()
     slots = load_ptr(spec, 24)  # slots
     while not ptr_is_null(slots) and load_i32(slots, 0) != 0:

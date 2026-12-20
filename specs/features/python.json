@@ -331,6 +331,11 @@
       "id": "capi.type-free",
       "title": "Freeing extension instance storage",
       "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.PyTypeObject.tp_free"
+    },
+    {
+      "id": "capi.type-flags",
+      "title": "Extension type flags",
+      "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.PyTypeObject.tp_flags"
     }
   ],
   "features": [
@@ -2615,11 +2620,11 @@
       "scope": "PyType_Ready supplies a default tp_free callback when a static extension type has none. Preserve its explicit or inherited callback and keep the storage live through tp_dealloc. Exercise repeated readiness and allocation with PyType_GenericAlloc.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:6f1c6a667a69e638bd8f0737872d8dcf4d408d56732f2ca2a197091d479b1ba2",
+        "source_revision": "sha256:9a786f27cda57c7bf48301b59636c9096689ff2649a3187cd6d0d25f71e71aad",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
-            "sha256": "63212a9d873f792d3912e8f05755a6644bed16eb44d683bccdcb62f9f1f42153"
+            "sha256": "8d07fa547da57003d130cd5b75bca743c57715495912fb6abf34532f789c7f5a"
           },
           {
             "path": "pcc/runtime/py/py_capi_memory_runtime.py",
@@ -2631,6 +2636,35 @@
       "tests": [
         "tests/python/test_capi_static_type_free.py::test_cpython_static_free",
         "tests/python/test_capi_static_type_free.py::test_native_static_free"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-type-flags",
+      "title": "Extension type flags",
+      "chapter_ids": [
+        "capi.type-flags"
+      ],
+      "scope": "A C extension type exposes the same unsigned flags through __flags__ and PyType_GetFlags. PyType_FromSpec sets the heap type bit. The flags are read-only on heap types. A static type rejects assignment with TypeError.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b5d2cc1b82ebfb75b3d2f4f639a8ed913eb25297e61e956088fde43f9ca90780",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "8d07fa547da57003d130cd5b75bca743c57715495912fb6abf34532f789c7f5a"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
+            "sha256": "3fe181d8939e163afa25e9c563abc523a540fd6076b82e8b034c9e1f844fce59"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_type_flags.py::test_cpython_type_flags",
+        "tests/python/test_capi_type_flags.py::test_native_type_flags"
       ],
       "diagnostics": [],
       "evidence": []
