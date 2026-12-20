@@ -13,8 +13,8 @@ or relabeling a CPython extension as pcc-native.
 
 The implementation remains faithful to Python semantics. Compatibility is not
 obtained by weakening arbitrary-precision `int`, object identity, exceptions,
-reflection, finalization, weak references, dynamic behavior or the five-GC
-contract.
+reflection, finalization, weak references, dynamic behavior or the collector's
+root and resource ownership guarantees.
 
 ## Three cumulative product levels
 
@@ -23,7 +23,7 @@ contract.
 A supported pure-Python service can install, build, start, serve long-running
 work and shut down with `pcc1` as its only Python executable. Script, module,
 configuration, file/network/process, concurrency, diagnostics and deployment
-paths used by the canary are pcc-owned and pass under GC0..4. The same workload
+paths used by the canary are pcc-owned and run with the production collector. The same workload
 has a CPython behavioral oracle, but CPython is not present in the pcc run.
 
 ### Level 2 — common scientific and build ecosystem replacement
@@ -48,12 +48,11 @@ to CPython.
 The levels are sequencing and evidence boundaries, not reductions of the final
 mission. Level 3 is the final product goal.
 
-## Frozen v1 compatibility boundary
+## Frozen v2 compatibility boundary
 
-The first finite contract targets Python language line `3.13` and uses exact
-CPython `3.13.2` behavior as its oracle. A newer CPython patch or language line
-is a new reviewed contract revision; it cannot silently change an existing
-result.
+The contract targets Python language line `3.13` and uses the standard GIL
+build of CPython `3.15.0` as its behavioral oracle. Changing either version
+requires a new contract revision and new evidence.
 
 The initial platform matrix is deliberately narrow:
 
@@ -63,14 +62,14 @@ The initial platform matrix is deliberately narrow:
   zero-C-runtime/zero-libc artifact. Merely running on a GNU userland does not
   prove that boundary.
 
-Both targets, all three levels and every GC backend remain unverified until a
+Both targets and all three levels remain unverified until a
 current clean pcc1 evidence bundle passes the machine-readable contract. The
 contract inventory and workload catalog live under `docs/compat/`; their
 existence defines the finite work, not a support claim.
 
 The matrix uses three ideas that must not be collapsed:
 
-- `required` means the surface is inside a promised level and must have passing
+- `supported` means the surface is inside a promised level and must have passing
   evidence before that level can be claimed.
 - `unsupported` means the surface is deliberately outside the frozen promise
   and must fail with the matrix's stable diagnostic, without fallback.
@@ -88,7 +87,7 @@ Level-2 evidence rather than superseding it with a broader but shallower run.
 Every product gate records:
 
 - exact pcc0/pcc1/pcc2/pcc3 source and artifact identity;
-- `backend=self`, `python-libpython=off`, pcc-Python runtime owner and GC kind;
+- `backend=self`, `python-libpython=off`, pcc-Python runtime owner and GC telemetry;
 - executed process tree and binary linkage proving no host Python/libpython;
 - runtime archive provenance, including the named Darwin libSystem boundary or
   Linux zero-libc boundary;
@@ -99,11 +98,12 @@ Every product gate records:
 Historical green results and host-pcc runs do not satisfy a current-pcc1
 product gate.
 
-The strict bundle format is `pcc.cpython-replacement.evidence.v1`, validated by
-`scripts/qualification/cpython_replacement/evidence.py`.  A bundle is valid only when it covers
-the exact cumulative workload × target × GC Cartesian product for its claimed
-level, binds every run to its workload artifact, records pcc0 through pcc3,
-and proves the normalized pcc2/pcc3 fixed point.  Host-built package artifacts,
+The strict bundle format is `pcc.cpython-replacement.evidence.v2`, validated by
+`scripts/qualification/cpython_replacement/evidence.py`. A bundle contains one
+run for every required workload and target pair, including inherited levels.
+Each run identifies its application artifact and the SHA-256 of its GC telemetry.
+The bundle records pcc0 through pcc3. The raw and normalized hashes of pcc1,
+pcc2 and pcc3 must match across all three stages. Host-built package artifacts,
 host/CPython process owners, libpython, CPython-extension ABI linkage, LLVM
 runtime fallback, dirty source, or a partial matrix are rejected rather than
 being relabelled as replacement evidence.

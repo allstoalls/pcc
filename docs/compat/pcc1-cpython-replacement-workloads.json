@@ -1,5 +1,5 @@
 {
-  "schema": "pcc.cpython-replacement.workloads.v1",
+  "schema": "pcc.cpython-replacement.workloads.v2",
   "python_baseline": {
     "language": "3.13",
     "oracle": "CPython 3.15.0"
@@ -25,7 +25,6 @@
       "libpython",
       "llvm-fallback"
     ],
-    "gc_backends": [0, 1, 2, 3, 4],
     "fixed_point": "current-pcc1-to-pcc2-to-pcc3",
     "historical_evidence_satisfies_current_claim": false
   },
@@ -38,7 +37,7 @@
         "pure-python-service"
       ],
       "required_gates": [
-        "current-clean-pcc1-self-five-gc-fixed-point",
+        "current-clean-pcc1-self-fixed-point",
         "host-python-and-host-pcc-disabled-for-install-build-run",
         "tests/integration/test_pcc1_pure_python_service_replacement.py",
         "thirty-minute-service-lifecycle-and-resource-report",
@@ -93,7 +92,7 @@
       ],
       "required_gates": [
         "all-level-1-gates-current-and-green",
-        "current-clean-pcc1-self-five-gc-fixed-point",
+        "current-clean-pcc1-self-fixed-point",
         "host-python-and-host-pcc-disabled-for-acquire-install-build-run",
         "tests/integration/test_pcc1_scientific_build_replacement.py",
         "scientific-numerical-and-native-handle-lifetime-report",
@@ -153,7 +152,7 @@
       ],
       "required_gates": [
         "all-level-1-and-level-2-gates-current-and-green",
-        "current-clean-pcc1-self-five-gc-fixed-point",
+        "current-clean-pcc1-self-fixed-point",
         "host-python-and-host-pcc-absent-from-python3-role-environment",
         "tests/integration/test_pcc1_python3_dropin_replacement.py",
         "complete-published-compatibility-matrix-with-zero-promised-unsupported-entry",
@@ -230,7 +229,7 @@
         "unchanged-source-install-build-start",
         "http-and-socks-connect-roundtrip",
         "reload-drain-shutdown-cleanup",
-        "gc0-through-gc4-thirty-minute-load",
+        "gc-thirty-minute-load",
         "process-tree-linkage-runtime-provenance"
       ],
       "performance_envelope": {
@@ -305,7 +304,7 @@
         "import-numpy-and-native-core",
         "array-index-broadcast-reduce-linear-algebra-and-serialization-corpus",
         "documented-dtype-specific-numerical-tolerances",
-        "gc0-through-gc4-native-handle-and-buffer-cleanup"
+        "gc-native-handle-and-buffer-cleanup"
       ],
       "performance_envelope": {
         "duration_seconds": 1800,
@@ -523,7 +522,7 @@
         "large-file-bounded-buffering",
         "crc-mtime-mode-path-and-error-parity",
         "truncated-and-adversarial-input-stable-diagnostics",
-        "gc0-through-gc4-stream-and-native-resource-cleanup"
+        "gc-stream-and-native-resource-cleanup"
       ],
       "performance_envelope": {
         "duration_seconds": 900,
@@ -593,7 +592,7 @@
         "offline-hostless-pcc-native-source-build",
         "native-speedups-import-and-active-provider",
         "encode-decode-error-and-container-boundary-parity",
-        "gc0-through-gc4-module-object-and-native-handle-cleanup",
+        "gc-module-object-and-native-handle-cleanup",
         "no-simplejson-name-branch-in-compiler-runtime-loader-or-builder"
       ],
       "performance_envelope": {
@@ -875,7 +874,7 @@
       "required_gates": [
         "offline-lock-acquisition-install-build-import-run-cleanup",
         "pure-python-pcc-native-and-source-rebuilt-capability-profiles",
-        "slot-capsule-buffer-and-native-handle-five-gc-parity",
+        "slot-capsule-buffer-and-native-handle-gc-parity",
         "cpython-abi-artifacts-rejected-not-relabelled",
         "no-package-name-semantic-branch-audit",
         "manifest-wheel-tag-linkage-and-runtime-provenance-parity"
@@ -947,7 +946,7 @@
         "network-file-process-thread-and-virtual-thread-application-corpus",
         "signal-cancellation-timeout-reload-drain-and-shutdown-parity",
         "subprocess-tree-and-environment-provenance",
-        "gc0-through-gc4-scheduler-frame-and-native-root-parity",
+        "gc-scheduler-frame-and-native-root-parity",
         "one-hour-rss-pause-throughput-latency-fragmentation-report",
         "crash-exit-and-stable-diagnostic-parity"
       ],

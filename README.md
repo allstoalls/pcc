@@ -235,8 +235,10 @@ last reference goes. Newly tracked containers are young, and most automatic
 cycle collections examine only the young ones. A full collection follows once
 the tracked population has grown. It runs in bounded steps with the program
 running in between, instead of one stop over the whole heap, and it ends by
-returning the pages of empty object slabs to the system. An optional collector
-thread, off by default, can run those steps while the program runs.
+returning the pages of empty object slabs to the system. By default, full
+collection can run on a background thread when multiple application threads
+are registered and the runtime uses atomic reference counts and container
+locks. A single application thread normally performs the steps itself.
 
 There is no collector selection. The tracing and relocating collectors that
 earlier versions offered as backends `1` to `4` have been removed, and the

@@ -1,7 +1,7 @@
 """Control-plane contract for the finite pcc1 CPython replacement promise.
 
 These tests validate declarations and fail-closed claim policy.  They do not
-claim that a workload, target, GC backend, or pcc1 fixed point has passed.
+claim that a workload, target, collector, or pcc1 fixed point has passed.
 """
 
 from __future__ import annotations
@@ -217,45 +217,44 @@ def _valid_evidence_bundle(level: int = 1):
     runs = []
     for workload in workloads:
         for target in contract["evidence_policy"]["required_targets"]:
-            for backend in contract["evidence_policy"]["required_gc_backends"]:
-                darwin = target == "arm64-apple-darwin"
-                runs.append({
-                    "workload_id": workload["id"],
-                    "target_triple": target,
-                    "gc_backend": backend,
-                    "modes": dict(
-                        contract["evidence_policy"]["required_modes"]
+            darwin = target == "arm64-apple-darwin"
+            runs.append({
+                "workload_id": workload["id"],
+                "target_triple": target,
+                "gc_telemetry_sha256": _sha("b"),
+                "modes": dict(
+                    contract["evidence_policy"]["required_modes"]
+                ),
+                "application_sha256": application_sha_by_id[workload["id"]],
+                "process_tree": {
+                    "sha256": _sha("b"),
+                    "execution_owners": ["pcc1", "pcc-application"],
+                    "forbidden_owners_observed": [],
+                },
+                "binary_linkage": {
+                    "sha256": _sha("c"),
+                    "needed_libraries": (
+                        ["/usr/lib/libSystem.B.dylib"] if darwin else []
                     ),
-                    "application_sha256": application_sha_by_id[workload["id"]],
-                    "process_tree": {
-                        "sha256": _sha("b"),
-                        "execution_owners": ["pcc1", "pcc-application"],
-                        "forbidden_owners_observed": [],
-                    },
-                    "binary_linkage": {
-                        "sha256": _sha("c"),
-                        "needed_libraries": (
-                            ["/usr/lib/libSystem.B.dylib"] if darwin else []
-                        ),
-                        "undefined_symbols": [] if not darwin else ["_write"],
-                        "static": not darwin,
-                        "zero_libc": not darwin,
-                        "libpython": False,
-                        "llvm_runtime_fallback": False,
-                        "cpython_extension_abi": False,
-                    },
-                    "runtime_archive": {
-                        "archive_sha256": _sha("d"),
-                        "manifest_sha256": _sha("e"),
-                        "inventory_sha256": _sha("f"),
-                        "source_kind": "pcc-python",
-                        "producer_kind": "pcc-python-library-ir-to-obj",
-                        "uses_host_cc": False,
-                    },
-                    "package_environment_sha256": _sha("1"),
-                    "performance_result_sha256": _sha("2"),
-                    "status": "passed",
-                })
+                    "undefined_symbols": [] if not darwin else ["_write"],
+                    "static": not darwin,
+                    "zero_libc": not darwin,
+                    "libpython": False,
+                    "llvm_runtime_fallback": False,
+                    "cpython_extension_abi": False,
+                },
+                "runtime_archive": {
+                    "archive_sha256": _sha("d"),
+                    "manifest_sha256": _sha("e"),
+                    "inventory_sha256": _sha("f"),
+                    "source_kind": "pcc-python",
+                    "producer_kind": "pcc-python-library-ir-to-obj",
+                    "uses_host_cc": False,
+                },
+                "package_environment_sha256": _sha("1"),
+                "performance_result_sha256": _sha("2"),
+                "status": "passed",
+            })
     return {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
         "contract_digest": contract_digest(contract),
@@ -272,9 +271,6 @@ def _valid_evidence_bundle(level: int = 1):
                 row["id"] for row in workloads_for_level(catalog, level)
             ],
             "targets": list(contract["evidence_policy"]["required_targets"]),
-            "gc_backends": list(
-                contract["evidence_policy"]["required_gc_backends"]
-            ),
             "status": "passed",
         },
         "source": {
@@ -307,7 +303,7 @@ def _valid_evidence_bundle(level: int = 1):
                     "normalized_sha256": _sha("7"),
                 },
             ],
-            "normalized_pcc2_pcc3_sha256": _sha("7"),
+            "normalized_fixed_point_sha256": _sha("7"),
             "fixed_point": True,
         },
         "application_artifacts": application_artifacts,
@@ -335,12 +331,56 @@ def _valid_evidence_bundle(level: int = 1):
     }
 
 
-def test_replacement_evidence_binds_every_identity_and_is_canonical():
-    evidence = _valid_evidence_bundle()
+@pytest.mark.parametrize("level", [1, 2, 3])
+def test_replacement_evidence_binds_every_identity_and_is_canonical(level):
+    evidence = _valid_evidence_bundle(level)
 
     assert validate_evidence_bundle(evidence) is evidence
+    assert len(evidence["runs"]) == (
+        len(evidence["claim"]["workload_ids"]) * len(evidence["claim"]["targets"])
+    )
     assert evidence_digest(evidence) == evidence_digest(deepcopy(evidence))
     assert len(evidence_digest(evidence)) == 64
+
+
+def test_replacement_policy_rejects_a_collector_selector():
+    contract = deepcopy(load_contract(MATRIX))
+    contract["evidence_policy"]["required_gc_backends"] = [0]
+    with pytest.raises(ReplacementContractError, match="required_gc_backends"):
+        validate_contract(contract)
+
+    catalog = deepcopy(load_workload_catalog(WORKLOADS))
+    catalog["claim_contract"]["gc_backends"] = [0]
+    with pytest.raises(WorkloadCatalogError, match="claim_contract"):
+        validate_workload_catalog(catalog)
+
+    evidence = _valid_evidence_bundle()
+    evidence["claim"]["gc_backends"] = [0]
+    with pytest.raises(ReplacementEvidenceError, match="unknown gc_backends"):
+        validate_evidence_bundle(evidence)
+
+    evidence = _valid_evidence_bundle()
+    evidence["runs"][0]["gc_backend"] = 0
+    with pytest.raises(ReplacementEvidenceError, match="unknown gc_backend"):
+        validate_evidence_bundle(evidence)
+
+
+def test_replacement_evidence_requires_gc_telemetry_for_each_run():
+    evidence = _valid_evidence_bundle()
+    run = evidence["runs"][-1]
+    run.pop("gc_telemetry_sha256")
+    with pytest.raises(ReplacementEvidenceError, match="missing gc_telemetry_sha256"):
+        validate_evidence_bundle(evidence)
+    run["gc_telemetry_sha256"] = "no measurement"
+    with pytest.raises(ReplacementEvidenceError, match="expected lowercase SHA-256"):
+        validate_evidence_bundle(evidence)
+
+
+def test_replacement_evidence_rejects_a_duplicate_workload_target_run():
+    evidence = _valid_evidence_bundle()
+    evidence["runs"].append(deepcopy(evidence["runs"][0]))
+    with pytest.raises(ReplacementEvidenceError, match="duplicate workload/target run"):
+        validate_evidence_bundle(evidence)
 
 
 def test_replacement_evidence_rejects_host_owner_and_libpython_linkage():
@@ -357,7 +397,7 @@ def test_replacement_evidence_rejects_host_owner_and_libpython_linkage():
     assert linkage_error.value.code == "PCC-CPY-EVIDENCE-LINKAGE"
 
 
-def test_replacement_evidence_requires_every_target_gc_pair():
+def test_replacement_evidence_requires_every_workload_target_pair():
     evidence = _valid_evidence_bundle()
     evidence["runs"].pop()
 

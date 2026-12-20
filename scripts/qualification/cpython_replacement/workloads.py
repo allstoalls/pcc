@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
-SCHEMA = "pcc.cpython-replacement.workloads.v1"
+SCHEMA = "pcc.cpython-replacement.workloads.v2"
 LANGUAGE_BASELINE = "3.13"
 ORACLE_BASELINE = "CPython 3.15.0"
 TARGETS = ("arm64-apple-darwin", "x86_64-unknown-linux-gnu")
@@ -335,7 +335,6 @@ def validate_workload_catalog(payload: Mapping[str, Any]) -> Mapping[str, Any]:
     if set(claim) != {
         "required_mode",
         "forbidden_evidence_modes",
-        "gc_backends",
         "fixed_point",
         "historical_evidence_satisfies_current_claim",
     }:
@@ -348,8 +347,6 @@ def validate_workload_catalog(payload: Mapping[str, Any]) -> Mapping[str, Any]:
     )
     if forbidden_modes != FORBIDDEN_EVIDENCE_MODES:
         _fail("PCC-CPY-WORKLOAD-008", "forbidden evidence modes are incomplete")
-    if claim["gc_backends"] != [0, 1, 2, 3, 4]:
-        _fail("PCC-CPY-WORKLOAD-008", "all GC0..4 backends are mandatory")
     if claim["fixed_point"] != "current-pcc1-to-pcc2-to-pcc3":
         _fail("PCC-CPY-WORKLOAD-008", "current pcc1->pcc2->pcc3 is mandatory")
     if claim["historical_evidence_satisfies_current_claim"] is not False:

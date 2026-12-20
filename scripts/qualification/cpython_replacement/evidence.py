@@ -19,7 +19,7 @@ from .workloads import (
 )
 
 
-EVIDENCE_SCHEMA_VERSION = "pcc.cpython-replacement.evidence.v1"
+EVIDENCE_SCHEMA_VERSION = "pcc.cpython-replacement.evidence.v2"
 
 _ROOT_FIELDS = {
     "schema_version",
@@ -34,18 +34,17 @@ _ROOT_FIELDS = {
     "oracle",
 }
 _CLAIM_FIELDS = {
-    "profile", "level", "surface_ids", "workload_ids", "targets",
-    "gc_backends", "status",
+    "profile", "level", "surface_ids", "workload_ids", "targets", "status",
 }
 _SOURCE_FIELDS = {"repository", "revision", "tree_sha256", "clean"}
 _COMPILER_FIELDS = {
-    "source_tree_sha256", "stages", "normalized_pcc2_pcc3_sha256",
+    "source_tree_sha256", "stages", "normalized_fixed_point_sha256",
     "fixed_point",
 }
 _STAGE_FIELDS = {"stage", "sha256", "normalized_sha256"}
 _APPLICATION_FIELDS = {"id", "sha256", "source_tree_sha256"}
 _RUN_FIELDS = {
-    "workload_id", "target_triple", "gc_backend", "modes",
+    "workload_id", "target_triple", "gc_telemetry_sha256", "modes",
     "application_sha256",
     "process_tree", "binary_linkage", "runtime_archive",
     "package_environment_sha256", "performance_result_sha256", "status",
@@ -140,19 +139,12 @@ def _strings(value: object, path: str) -> list[str]:
     return rows
 
 
-def _integers(value: object, path: str) -> list[int]:
-    rows = [_integer(item, path + "[]") for item in _array(value, path)]
-    if len(rows) != len(set(rows)):
-        _fail("PCC-CPY-EVIDENCE-IDENTITY", path, "duplicate value")
-    return rows
-
-
 def validate_evidence_bundle(
     payload: object,
     contract: object | None = None,
     catalog: object | None = None,
 ) -> dict[str, object]:
-    """Validate one complete target×GC replacement-release evidence bundle."""
+    """Validate one complete workload × target replacement-release evidence bundle."""
 
     frozen_contract = validate_contract(
         load_contract() if contract is None else contract
@@ -207,11 +199,6 @@ def validate_evidence_bundle(
     expected_targets = list(frozen_contract["evidence_policy"]["required_targets"])
     if _strings(claim["targets"], "$.claim.targets") != expected_targets:
         _fail("PCC-CPY-EVIDENCE-CLAIM", "$.claim.targets", "target coverage drift")
-    expected_backends = list(
-        frozen_contract["evidence_policy"]["required_gc_backends"]
-    )
-    if _integers(claim["gc_backends"], "$.claim.gc_backends") != expected_backends:
-        _fail("PCC-CPY-EVIDENCE-CLAIM", "$.claim.gc_backends", "GC coverage drift")
 
     source = _object(bundle["source"], _SOURCE_FIELDS, "$.source")
     _string(source["repository"], "$.source.repository")
@@ -257,8 +244,8 @@ def validate_evidence_bundle(
                 f"{previous}/{current} raw identities do not match",
             )
     fixed_point_digest = _sha256(
-        compiler["normalized_pcc2_pcc3_sha256"],
-        "$.compiler_artifacts.normalized_pcc2_pcc3_sha256",
+        compiler["normalized_fixed_point_sha256"],
+        "$.compiler_artifacts.normalized_fixed_point_sha256",
     )
     if (
         normalized_stage_digests["pcc1"] != fixed_point_digest
@@ -348,10 +335,9 @@ def validate_evidence_bundle(
         frozen_contract["evidence_policy"]["forbidden_execution_owners"]
     )
     expected_pairs = {
-        (workload_id, target, backend)
+        (workload_id, target)
         for workload_id in expected_workloads
         for target in expected_targets
-        for backend in expected_backends
     }
     observed_pairs = set()
     runs = _array(bundle["runs"], "$.runs", nonempty=True)
@@ -360,13 +346,13 @@ def validate_evidence_bundle(
         run = _object(value, _RUN_FIELDS, path)
         workload_id = _string(run["workload_id"], path + ".workload_id")
         target = _string(run["target_triple"], path + ".target_triple")
-        backend = _integer(run["gc_backend"], path + ".gc_backend")
-        pair = (workload_id, target, backend)
+        _sha256(run["gc_telemetry_sha256"], path + ".gc_telemetry_sha256")
+        pair = (workload_id, target)
         if pair in observed_pairs:
             _fail(
                 "PCC-CPY-EVIDENCE-RUNS",
                 path,
-                "duplicate workload/target/GC run",
+                "duplicate workload/target run",
             )
         observed_pairs.add(pair)
         modes = _object(run["modes"], set(expected_modes), path + ".modes")
@@ -448,7 +434,7 @@ def validate_evidence_bundle(
         _fail(
             "PCC-CPY-EVIDENCE-RUNS",
             "$.runs",
-            "workload/target/GC matrix incomplete",
+            "workload/target matrix incomplete",
         )
     return bundle
 

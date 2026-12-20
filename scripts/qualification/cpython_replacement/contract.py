@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 
-CONTRACT_SCHEMA_VERSION = "pcc.cpython-replacement.contract.v1"
+CONTRACT_SCHEMA_VERSION = "pcc.cpython-replacement.contract.v2"
 CONTRACT_FILENAME = "pcc1-cpython-replacement-matrix.json"
 
 _ROOT_FIELDS = {
@@ -61,7 +61,6 @@ _TARGET_FIELDS = {
 _EVIDENCE_FIELDS = {
     "claimable_profile",
     "required_modes",
-    "required_gc_backends",
     "required_fixed_point_stages",
     "required_clean_source_levels",
     "required_targets",
@@ -304,7 +303,7 @@ def _validate_product(value: object) -> None:
     _require_string(product["workload_catalog"], "$.product.workload_catalog")
     _require_exact(
         product["evidence_schema"],
-        "pcc.cpython-replacement.evidence.v1",
+        "pcc.cpython-replacement.evidence.v2",
         "$.product.evidence_schema",
         "PCC-CPY-CONTRACT-EVIDENCE",
     )
@@ -476,12 +475,6 @@ def _validate_evidence_policy(value: object) -> None:
             "$.evidence_policy.required_modes." + field,
             "PCC-CPY-CONTRACT-EVIDENCE",
         )
-    _require_exact_integers(
-        policy["required_gc_backends"],
-        [0, 1, 2, 3, 4],
-        "$.evidence_policy.required_gc_backends",
-        "PCC-CPY-CONTRACT-EVIDENCE",
-    )
     _require_exact(
         _require_unique_strings(
             policy["required_fixed_point_stages"],
@@ -722,7 +715,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def default_contract_path() -> Path:
-    """Return the source-tree location of the authoritative v1 matrix."""
+    """Return the source-tree location of the authoritative matrix."""
 
     return Path(__file__).resolve().parents[3] / "docs" / "compat" / CONTRACT_FILENAME
 

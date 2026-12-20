@@ -50,7 +50,7 @@ def test_repository_workload_catalog_is_frozen_unverified_and_mode_labeled():
     assert tuple(payload["claim_contract"]["forbidden_evidence_modes"]) == (
         FORBIDDEN_EVIDENCE_MODES
     )
-    assert payload["claim_contract"]["gc_backends"] == [0, 1, 2, 3, 4]
+    assert "gc_backends" not in payload["claim_contract"]
     assert payload["claim_contract"]["historical_evidence_satisfies_current_claim"] is False
     assert {level["status"] for level in payload["levels"]} == {STATUS_UNVERIFIED}
     assert {workload["status"] for workload in payload["workloads"]} == {
@@ -97,7 +97,7 @@ def test_level_one_pins_an_unchanged_pure_python_service_lifecycle():
         "shutdown",
         "cleanup",
     }
-    assert "gc0-through-gc4-thirty-minute-load" in workload["required_gates"]
+    assert "gc-thirty-minute-load" in workload["required_gates"]
 
 
 def test_level_two_pins_numpy_torch_simplejson_build_and_archive_workloads():
@@ -139,7 +139,7 @@ def test_level_two_pins_numpy_torch_simplejson_build_and_archive_workloads():
     }
 
 
-def test_level_two_gate_is_one_hostless_owned_build_and_five_gc_chain():
+def test_level_two_gate_is_one_hostless_owned_build_and_one_measured_run():
     root = Path(__file__).resolve().parents[2]
     gate = root / "tests" / "integration" / "test_pcc1_scientific_build_replacement.py"
     source = gate.read_text(encoding="utf-8")
@@ -151,7 +151,9 @@ def test_level_two_gate_is_one_hostless_owned_build_and_five_gc_chain():
     assert '"PCC_HOST_PYTHON": str(deny / "python3")' in source
     assert '"--python-libpython' not in source
     assert '"--backend",\n            "self"' in source
-    assert "for backend in (0,):" in source
+    assert "PCC_GC_BACKEND" not in source
+    assert source.count("ran, measurement = _run_measured(") == 1
+    assert '"gc": gc_report,' in source
     assert 'assert actual == expected' in source
     assert 'assert telemetry["pin_balance"] == 0' in source
     assert "PCC_CPYTHON_3132_ORACLE" in source
@@ -162,6 +164,23 @@ def test_level_two_gate_is_one_hostless_owned_build_and_five_gc_chain():
     assert "lzma.decompress" in source
     assert "zlib.decompress" in source
     assert "bounded_sample_only" in source
+
+
+def test_level_two_oracle_cannot_supply_missing_native_files(tmp_path):
+    from tests.integration import test_pcc1_scientific_build_replacement as gate
+
+    paths = gate._write_archive_inputs(tmp_path, b"example")
+    native = gate._workload_source(paths, telemetry=True)
+    oracle = gate._workload_source(paths, telemetry=False)
+    for key, path in paths.items():
+        assert repr(str(path)) in native
+        if key.endswith("_out"):
+            assert not path.exists()
+            assert repr(str(path)) not in oracle
+            assert repr(str(path.with_name("oracle-" + path.name))) in oracle
+        else:
+            assert path.is_file()
+            assert repr(str(path)) in oracle
 
 
 def test_level_three_finitely_covers_dropin_product_categories():

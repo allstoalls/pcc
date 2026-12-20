@@ -1,5 +1,5 @@
 {
-  "schema_version": "pcc.cpython-replacement.contract.v1",
+  "schema_version": "pcc.cpython-replacement.contract.v2",
   "product": {
     "name": "pcc1-cpython-replacement",
     "execution_root": "pcc1",
@@ -7,7 +7,7 @@
     "final_level": 3,
     "current_implementation_status": "unverified",
     "workload_catalog": "docs/compat/pcc1-cpython-replacement-workloads.json",
-    "evidence_schema": "pcc.cpython-replacement.evidence.v1"
+    "evidence_schema": "pcc.cpython-replacement.evidence.v2"
   },
   "baseline": {
     "language_version": "3.13",
@@ -78,13 +78,6 @@
       "runtime_owner": "pcc-python",
       "fallback": "forbidden"
     },
-    "required_gc_backends": [
-      0,
-      1,
-      2,
-      3,
-      4
-    ],
     "required_fixed_point_stages": [
       "pcc1",
       "pcc2",
@@ -410,16 +403,16 @@
       "diagnostic": "PCC-CPY-RUNTIME-FIXED-POINT-UNPROVEN"
     },
     {
-      "id": "runtime.five-gc-equality",
+      "id": "runtime.gc-ownership",
       "category": "runtime",
-      "title": "One object/root/frame/native-handle contract under GC0 through GC4",
+      "title": "Root and frame lifetimes and native handle ownership during collection",
       "owner": "CPY-P0-CURRENT-HEAD-RELEASE-FIXED-POINT",
-      "oracle": "Five-GC differential and fixed-point matrix",
+      "oracle": "Managed roots remain live and native handles are released exactly once",
       "minimum_level": 1,
-      "gate": "tests/python/gc/test_pcc_bootstrap_full_gc0.py..test_pcc_bootstrap_full_gc4.py",
+      "gate": "tests/python/test_gc_foreign_handle_collection_native.py",
       "verdict": "supported",
       "implementation_status": "unverified",
-      "diagnostic": "PCC-CPY-RUNTIME-FIVE-GC-UNPROVEN"
+      "diagnostic": "PCC-CPY-RUNTIME-GC-OWNERSHIP-UNPROVEN"
     },
     {
       "id": "runtime.hostless-build-run",
@@ -450,7 +443,7 @@
       "category": "runtime",
       "title": "Extension slots, buffers, capsules and external-resource lifetime",
       "owner": "CPY-P0-GENERIC-PACKAGE-ABI",
-      "oracle": "CPython 3.15.0 behavior plus pcc five-GC ownership contract",
+      "oracle": "CPython 3.15.0 behavior plus pcc collector ownership contract",
       "minimum_level": 2,
       "gate": "tests/integration/test_pcc1_generic_package_abi_matrix.py",
       "verdict": "supported",

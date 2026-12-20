@@ -2,12 +2,12 @@
 
 The pcc side builds unmodified NumPy 2.4.4 and simplejson 4.1.1 sources
 offline with the current pcc1.  It then compiles one closed-world application
-and executes that artifact under GC0..GC4 with host Python and libpython
+and executes that artifact once with host Python and libpython
 unavailable.  CPython 3.15.0 is a separate behavioral oracle; its package site
 is never exposed to the pcc compiler or the produced executable.
 
 The required 30-minute resource envelope is a release gate.  This bounded test
-records per-GC wall time, sampled RSS and runtime GC telemetry without claiming
+records wall time, sampled RSS and runtime GC telemetry without claiming
 that those short samples prove the long-run acceptance thresholds.
 """
 
@@ -331,7 +331,13 @@ def _write_archive_inputs(root: Path, payload: bytes) -> dict[str, Path]:
 
 
 def _workload_source(paths: dict[str, Path], *, telemetry: bool) -> str:
-    literals = {name: repr(str(path)) for name, path in paths.items()}
+    # Share the input bytes. The oracle must never create a file credited
+    # to the native program if a write is missing or silently fails.
+    literals = {}
+    for name, path in paths.items():
+        if not telemetry and name.endswith("_out"):
+            path = path.with_name("oracle-" + path.name)
+        literals[name] = repr(str(path))
     source = f'''\
 import bz2
 import gc
@@ -648,6 +654,10 @@ def test_current_pcc1_replaces_cpython_for_frozen_scientific_build_corpus(
     oracle = os.environ.get("PCC_CPYTHON_3132_ORACLE", sys.executable)
     oracle_site = os.environ.get("PCC_CPYTHON_3132_LEVEL2_SITE", "")
     expected = _oracle_result(oracle, oracle_source, oracle_site)
+    assert expected["native_simplejson"] is True
+    for name, path in paths.items():
+        if name.endswith("_out"):
+            assert not path.exists(), f"native output exists before execution: {path}"
 
     compile_root = tmp_path / "compile"
     compile_root.mkdir()
@@ -679,49 +689,46 @@ def test_current_pcc1_replaces_cpython_for_frozen_scientific_build_corpus(
         assert compile_forbidden_log.read_text(encoding="utf-8") == ""
     _assert_no_libpython(executable)
 
-    gc_reports: dict[str, object] = {}
-    for backend in (0,):
-        run_root = tmp_path / f"gc{backend}"
-        run_root.mkdir()
-        run_env, run_forbidden_log = _hostless_env(
-            run_root,
-            runtime_archive=pcc_runtime_archive,
-        )
-        run_env["PCC_GC_BACKEND"] = str(backend)
-        ran, measurement = _run_measured(
-            [str(executable)],
-            cwd=run_root,
-            env=run_env,
-            timeout=180,
-        )
-        assert ran.returncode == 0, f"GC{backend}:\n{ran.stdout}\n{ran.stderr}"
-        assert ran.stderr == "", f"GC{backend}: {ran.stderr}"
-        actual, telemetry = _result_and_telemetry(ran.stdout)
-        assert actual == expected
-        assert telemetry["allocations"] > 0
-        assert telemetry["pin_balance"] == 0
-        assert telemetry["max_pause_us"] >= 0
-        assert telemetry["pause_count"] >= 0
-        if run_forbidden_log.exists():
-            assert run_forbidden_log.read_text(encoding="utf-8") == ""
-        assert gzip.decompress(paths["gzip_out"].read_bytes()) == payload
-        assert bz2.decompress(paths["bz2_out"].read_bytes()) == payload
-        assert lzma.decompress(paths["lzma_out"].read_bytes()) == payload
-        assert zlib.decompress(paths["zlib_out"].read_bytes()) == payload
-        gc_reports[str(backend)] = {
-            **measurement,
-            "returncode": ran.returncode,
-            "telemetry": telemetry,
-        }
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    run_env, run_forbidden_log = _hostless_env(
+        run_root,
+        runtime_archive=pcc_runtime_archive,
+    )
+    ran, measurement = _run_measured(
+        [str(executable)],
+        cwd=run_root,
+        env=run_env,
+        timeout=180,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stderr == "", ran.stderr
+    actual, telemetry = _result_and_telemetry(ran.stdout)
+    assert actual == expected
+    assert telemetry["allocations"] > 0
+    assert telemetry["pin_balance"] == 0
+    assert telemetry["max_pause_us"] >= 0
+    assert telemetry["pause_count"] >= 0
+    if run_forbidden_log.exists():
+        assert run_forbidden_log.read_text(encoding="utf-8") == ""
+    assert gzip.decompress(paths["gzip_out"].read_bytes()) == payload
+    assert bz2.decompress(paths["bz2_out"].read_bytes()) == payload
+    assert lzma.decompress(paths["lzma_out"].read_bytes()) == payload
+    assert zlib.decompress(paths["zlib_out"].read_bytes()) == payload
+    gc_report = {
+        **measurement,
+        "returncode": ran.returncode,
+        "telemetry": telemetry,
+    }
 
     report = {
         "claim_mode": "pcc1/pcc-native/self/no-libpython",
         "cpython_oracle": "3.15.0",
-        "gc": gc_reports,
+        "gc": gc_report,
         "numpy_tree_sha256": NUMPY_TREE_SHA256,
         "numpy_version": "2.4.4",
         "result": expected,
-        "schema": "pcc.cpython-replacement.level2-report.v1",
+        "schema": "pcc.cpython-replacement.level2-report.v2",
         "simplejson_sdist_sha256": SIMPLEJSON_SDIST_SHA256,
         "simplejson_version": "4.1.1",
         "bounded_sample_only": True,
