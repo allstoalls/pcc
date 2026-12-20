@@ -485,6 +485,7 @@ py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_coroutine_bound_method = extern("py_coroutine_bound_method", (c_ptr, c_int64), c_ptr)
 py_continuation_class = extern("py_continuation_class", (), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_getitem = extern("py_bytes_getitem", (c_ptr, c_ptr), c_ptr)
 py_bytes_concat = extern("py_bytes_concat", (c_ptr, c_ptr), c_ptr)
 py_bytearray_setitem = extern("py_bytearray_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -2357,13 +2358,24 @@ def py_builtin_ord(o) -> int:
                 return py_str_ord(payload)
         else:
             tag: int = _type_of(o)
-            if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+            if tag == PY_TYPE_BYTEARRAY:
                 length = py_bytes_len(o)
                 if length == 1:
                     item = py_obj_getitem_i64(o, 0)
                     value: int = py_int_value_i64(item)
                     py_decref(item)
                     return value
+            else:
+                # The argument keeps its immutable bytes payload alive. Read
+                # it directly, without invoking a subclass's length or item
+                # methods or allocating while the payload is borrowed.
+                data = o
+                if tag != PY_TYPE_BYTES:
+                    data = py_bytes_payload(o)
+                if ptr_is_null(data) == 0:
+                    length = py_bytes_len(data)
+                    if length == 1:
+                        return load_i8(py_bytes_data_ptr(data), 0) & 255
         if length >= 0:
             size = _ord_append_text(message, size, cstr("ord() expected a character, but string of length "))
             size = _ord_append_decimal(message, size, length)

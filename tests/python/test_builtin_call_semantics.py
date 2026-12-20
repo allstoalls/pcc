@@ -22,6 +22,14 @@ import pytest
 
 
 DIRECT = r'''
+class Literal(bytes):
+    def __len__(self):
+        raise AssertionError("ord must use the bytes length")
+
+    def __getitem__(self, key):
+        raise AssertionError("ord must use the bytes data")
+
+
 class Prop:
     @property
     def boom(self):
@@ -73,6 +81,13 @@ attempt("sorted key len", lambda: sorted([[1], 5], key=len))
 attempt("ord two", lambda: ord("ab"))
 attempt("ord int", lambda: ord(1))
 attempt("ord bytes", lambda: ord(b"z"))
+attempt("ord bytes high", lambda: ord(b"\xff"))
+attempt("ord literal", lambda: ord(Literal(b"\xfe")))
+attempt("ord literal nul", lambda: ord(Literal(b"\0")))
+attempt("ord literal empty", lambda: ord(Literal(b"")))
+attempt("ord literal long", lambda: ord(Literal(b"pq")))
+attempt("ord mutable", lambda: ord(bytearray(b"\xfd")))
+attempt("ord view", lambda: ord(memoryview(b"a")))
 attempt("ord index", lambda: ord("ab"[5]))
 attempt("ord negative index", lambda: ord("abc"[-1]))
 '''
