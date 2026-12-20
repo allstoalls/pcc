@@ -104,6 +104,14 @@ numeric conversion ranks. Null conversions to differently qualified pointer
 types remain indistinguishable. Repeated pointer parameter types use Itanium
 substitutions, checked independently against G++17's exported names.
 
+The GNU spellings `__restrict` and `__restrict__` on object pointers retain
+their qualification through type aliases, template substitution and C AST
+projection. Top-level parameter qualification is removed for function
+identity. Nested qualification participates in conversions and Itanium
+symbol names. [Restricted pointer tests](../tests/cpp/test_cpp_restricted_pointers.py)
+also check that `restrict` remains an ordinary C++ identifier. Restricted
+references and member function qualifiers remain outside this support.
+
 C++17 assignment sequences the RHS before the LHS. Computed lvalues lower to an
 owned statement-expression containing one converted RHS temporary and one LHS
 evaluation; C's existing assignment policy is unchanged. Assignment result

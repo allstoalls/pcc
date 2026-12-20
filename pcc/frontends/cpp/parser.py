@@ -47,7 +47,8 @@ from pcc.frontends.cpp.placeholder_types import (
 )
 from pcc.frontends.cpp.types import (
     ArithmeticTypes, ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
-    composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type, pointer_type, qualify_const, unqualified,
+    composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
+    pointer_type, qualify_const, restrict_qualified, unqualified,
 )
 from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
 from pcc.frontends.cpp.templates import (
@@ -565,6 +566,9 @@ class CppParser:
             if token is None:
                 break
             kind = "CPP_OPERATOR" if token.value in _ALTERNATIVE_TOKENS else token.type
+            # C99's unadorned spelling is an ordinary C++ identifier.
+            if token.value == "restrict":
+                kind = "ID"
             tokens.append(CppToken(kind, _ALTERNATIVE_TOKENS.get(token.value, token.value),
                                    Coord(lexer.filename, token.lineno,
                                          lexer.find_tok_column(token))))
@@ -828,7 +832,7 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported.pointer-templates", "pointer template types are not implemented", token.coord)
         if "volatile" in qualifiers:
             raise CppDiagnostic("cpp.unsupported.volatile", "volatile access lowering is not implemented", token.coord)
-        result = PointerType(dtype)
+        result = PointerType(dtype, restricted="__restrict" in qualifiers, coord=token.coord)
         return qualify_const(result) if "const" in qualifiers else result
 
     def _reference(self, dtype, token):
@@ -849,7 +853,7 @@ class CppParser:
         while self._peek().value in ("*", "&", "&&"):
             token = self.cursor.take()
             if token.value == '*':
-                dtype = self._pointer(dtype, token, parse_cv_qualifiers(self.cursor))
+                dtype = self._pointer(dtype, token, parse_cv_qualifiers(self.cursor, pointer=True))
             else:
                 dtype = self._reference(dtype, token)
         return dtype
@@ -1001,6 +1005,8 @@ class CppParser:
         if is_class_type(dtype):
             return c_class_type(name, dtype, coord)
         qualifiers = ["const"] if isinstance(dtype, ConstType) else []
+        if restrict_qualified(dtype):
+            qualifiers.append("restrict")
         dtype = unqualified(dtype)
         if isinstance(dtype, FunctionType):
             parameters = [c_ast.Decl(None, [], [], [], CppParser._scalar_type(None, p, coord), None, None, coord)

@@ -175,14 +175,26 @@ def reference_type(dtype):
 
 
 class PointerType:
-    def __init__(self, pointee):
+    def __init__(self, pointee, restricted=False, coord=None):
+        if restricted and function_type(pointee):
+            from pcc.frontends.cpp.diagnostics import CppDiagnostic
+            raise CppDiagnostic("cpp.invalid-declarator",
+                                "a function pointer cannot be restrict qualified", coord)
         self.pointee = pointee
+        self.restricted = restricted
 
     def __eq__(self, other):
-        return isinstance(other, PointerType) and self.pointee == other.pointee
+        return (isinstance(other, PointerType) and self.restricted == other.restricted
+                and self.pointee == other.pointee)
 
     def __hash__(self):
-        return hash(("pointer", self.pointee))
+        return hash(("restrict-pointer" if self.restricted else "pointer", self.pointee))
+
+
+def restrict_qualified(dtype):
+    if isinstance(dtype, ConstType):
+        dtype = dtype.base
+    return isinstance(dtype, PointerType) and dtype.restricted
 
 
 def const_qualified(dtype):
@@ -192,7 +204,11 @@ def const_qualified(dtype):
 def unqualified(dtype):
     if array_type(dtype):
         return ArrayType(unqualified(dtype.element), dtype.bound)
-    return dtype.base if isinstance(dtype, ConstType) else dtype
+    if isinstance(dtype, ConstType):
+        dtype = dtype.base
+    if isinstance(dtype, PointerType) and dtype.restricted:
+        return PointerType(dtype.pointee)
+    return dtype
 
 
 def qualify_const(dtype):
@@ -209,18 +225,36 @@ def pointer_type(dtype):
     return isinstance(unqualified(dtype), PointerType)
 
 
+_CONST = 1
+_RESTRICT = 2
+
+
 def pointer_qualification_signature(dtype):
-    """[conv.qual] decomposition for ordinary pointers and const-only cv.
+    """[conv.qual] decomposition for ordinary pointers and GNU restrict.
 
     Arrays remain a leaf here; existing array-of-pointer capability gates stay
     separate. The outermost pointer cv is not part of a value conversion.
     """
     qualifiers = []
     while pointer_type(dtype):
-        qualifiers.append(const_qualified(dtype))
+        flags = _CONST if const_qualified(dtype) else 0
+        qualifiers.append(flags | _RESTRICT if restrict_qualified(dtype) else flags)
         dtype = unqualified(dtype).pointee
-    qualifiers.append(const_qualified(dtype))
+    qualifiers.append(_CONST if const_qualified(dtype) else 0)
     return unqualified(dtype), tuple(qualifiers)
+
+
+def preserves_qualifiers(before, after):
+    """Only const on an intermediate pointer prevents a write through it."""
+    intermediates_const = True
+    for i in range(1, min(len(before), len(after))):
+        if before[i] & ~after[i]:
+            return False
+        if before[i] != after[i] and not intermediates_const:
+            return False
+        if not after[i] & _CONST:
+            intermediates_const = False
+    return True
 
 
 def pointer_qualification_conversion(source, destination):
@@ -230,12 +264,7 @@ def pointer_qualification_conversion(source, destination):
     b, dst = pointer_qualification_signature(destination)
     if a != b or len(src) != len(dst):
         return False
-    for i in range(1, len(src)):
-        if src[i] and not dst[i]:
-            return False
-        if dst[i] and not src[i] and not all(dst[1:i]):
-            return False
-    return True
+    return preserves_qualifiers(src, dst)
 
 
 def composite_qualified_pointer(first, second):
@@ -244,15 +273,15 @@ def composite_qualified_pointer(first, second):
     b, right = pointer_qualification_signature(second)
     if a != b or len(left) != len(right):
         return None
-    qualifiers = [x or y for x, y in zip(left, right)]
+    qualifiers = [x | y for x, y in zip(left, right)]
     for i in range(1, len(left)):
         if left[i] != right[i]:
             for j in range(1, i):
-                qualifiers[j] = True
-    result = qualify_const(a) if qualifiers[-1] else a
+                qualifiers[j] |= _CONST
+    result = qualify_const(a) if qualifiers[-1] & _CONST else a
     for i in range(len(qualifiers) - 2, -1, -1):
-        result = PointerType(result)
-        if i and qualifiers[i]:
+        result = PointerType(result, restricted=bool(i and qualifiers[i] & _RESTRICT))
+        if i and qualifiers[i] & _CONST:
             result = qualify_const(result)
     return result
 
@@ -349,7 +378,10 @@ def _mangle_type(dtype, substitutions):
         return "Dn"
     if dtype in substitutions:
         return _substitution(substitutions.index(dtype))
-    if isinstance(dtype, ConstType):
+    if restrict_qualified(dtype):
+        prefix = "rK" if isinstance(dtype, ConstType) else "r"
+        encoded = prefix + _mangle_type(unqualified(dtype), substitutions)
+    elif isinstance(dtype, ConstType):
         encoded = "K" + _mangle_type(dtype.base, substitutions)
     elif isinstance(dtype, ArrayType):
         encoded = "A" + ("" if dtype.bound is None else str(dtype.bound)) + "_" + _mangle_type(dtype.element, substitutions)

@@ -157,7 +157,7 @@ def parse_nested_class_pattern(parser, owner, access):
                         continue
                     if chunk.kind != 'pointer' or 'volatile' in chunk.qualifiers:
                         unsupported(chunk.coord, 'member class reference/function/volatile members are not implemented')
-                    dtype = PointerType(dtype)
+                    dtype = PointerType(dtype, restricted="__restrict" in chunk.qualifiers, coord=chunk.coord)
                     if 'const' in chunk.qualifiers:
                         dtype = qualify_const(dtype)
                 if unqualified(dtype) is nested:
@@ -459,7 +459,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                         raise CppDiagnostic('cpp.unsupported.volatile', 'volatile members are not implemented', chunk.coord)
                     if isinstance(unqualified(dtype), ReferenceType):
                         raise CppDiagnostic('cpp.invalid-reference-type', 'a pointer cannot point to a reference', chunk.coord)
-                    dtype = PointerType(dtype)
+                    dtype = PointerType(dtype, restricted="__restrict" in chunk.qualifiers, coord=chunk.coord)
                     if 'const' in chunk.qualifiers:
                         dtype = qualify_const(dtype)
                 if parser._peek().value == '(':
@@ -729,7 +729,7 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
         pointee = substitute_member(dtype.pointee, arguments, instance, coord, parser)
         if isinstance(unqualified(pointee), ReferenceType):
             raise CppDiagnostic('cpp.invalid-reference-type', 'substitution cannot form a pointer to a reference', coord)
-        return PointerType(pointee)
+        return PointerType(pointee, restricted=dtype.restricted, coord=coord)
     if isinstance(dtype, ArrayType):
         from pcc.frontends.cpp.arrays import check_array_element, make_array_type
         element = substitute_member(dtype.element, arguments, instance, coord, parser)

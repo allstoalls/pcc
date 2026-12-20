@@ -5,7 +5,10 @@ substitution list. This module does not turn concrete substituted signatures
 into template declarations or erase their dependent parameter identity.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ConstType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution
+from pcc.frontends.cpp.types import (
+    ConstType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution,
+    restrict_qualified, unqualified,
+)
 
 
 def mangle_function_arguments(parameters, arguments, substitutions):
@@ -64,6 +67,9 @@ def mangle_template_type(dtype, substitutions):
         encoded = 'T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_'
     elif isinstance(dtype, ReferenceType):
         encoded = 'R' + mangle_template_type(dtype.referent, substitutions)
+    elif restrict_qualified(dtype):
+        prefix = 'rK' if isinstance(dtype, ConstType) else 'r'
+        encoded = prefix + mangle_template_type(unqualified(dtype), substitutions)
     elif isinstance(dtype, ConstType):
         encoded = 'K' + mangle_template_type(dtype.base, substitutions)
     elif isinstance(dtype, FunctionType):

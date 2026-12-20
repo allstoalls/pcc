@@ -16,6 +16,7 @@ from pcc.frontends.cpp.types import (
     contains_function,
     pointer_qualification_signature,
     pointer_type,
+    preserves_qualifiers,
     unqualified,
 )
 
@@ -28,12 +29,7 @@ def casts_away_constness(source, target):
     """
     _, before = pointer_qualification_signature(source)
     _, after = pointer_qualification_signature(target)
-    for level in range(1, min(len(before), len(after))):
-        if before[level] and not after[level]:
-            return True
-        if after[level] and not before[level] and not all(after[1:level]):
-            return True
-    return False
+    return not preserves_qualifiers(before, after)
 
 
 def convert(parser, dtype, expression, coord):

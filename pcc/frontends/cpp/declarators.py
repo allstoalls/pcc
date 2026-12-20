@@ -17,6 +17,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
 
 _CV_QUALIFIERS = ("const", "volatile")
+_POINTER_QUALIFIERS = _CV_QUALIFIERS + ("__restrict", "__restrict__")
 _CHUNK_FEATURES = {
     "pointer": "pointers",
     "lvalue-reference": "references",
@@ -121,18 +122,23 @@ def parse_qualified_name(cursor, parse_identifier, reject_template_ids=True,
     return name
 
 
-def parse_cv_qualifiers(cursor):
-    """Return cv syntax in canonical order, without applying it to a type."""
+def parse_cv_qualifiers(cursor, *, pointer=False):
+    """Keep the two GNU spellings local to a pointer operator."""
     qualifiers = []
-    while cursor.peek().value in _CV_QUALIFIERS:
+    accepted = _POINTER_QUALIFIERS if pointer else _CV_QUALIFIERS
+    while cursor.peek().value in accepted:
         token = cursor.take()
+        if token.value in ("__restrict", "__restrict__"):
+            if "__restrict" not in qualifiers:
+                qualifiers.append("__restrict")
+            continue
         if token.value in qualifiers:
             raise CppDiagnostic(
                 "cpp.duplicate-cv-qualifier", "duplicate '" + token.value + "' qualifier",
                 token.coord,
             )
         qualifiers.append(token.value)
-    return tuple(value for value in _CV_QUALIFIERS if value in qualifiers)
+    return tuple(value for value in accepted if value in qualifiers)
 
 
 class DeclaratorChunk:
@@ -220,7 +226,7 @@ class DeclaratorParser:
             self.cursor.take()
             qualifiers = ()
             if kind == "pointer":
-                qualifiers = parse_cv_qualifiers(self.cursor)
+                qualifiers = parse_cv_qualifiers(self.cursor, pointer=True)
             elif self.cursor.peek().value in _CV_QUALIFIERS:
                 raise CppDiagnostic(
                     "cpp.invalid-declarator", "reference operators cannot have cv qualifiers",

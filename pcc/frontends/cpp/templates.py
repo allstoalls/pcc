@@ -195,7 +195,7 @@ def type_key(dtype):
     if isinstance(dtype, ConstType):
         return ("const", type_key(dtype.base))
     if isinstance(dtype, PointerType):
-        return ("pointer", type_key(dtype.pointee))
+        return ("restrict-pointer" if dtype.restricted else "pointer", type_key(dtype.pointee))
     if isinstance(dtype, ArrayType):
         return ("array", type_key(dtype.element), dtype.bound)
     if isinstance(dtype, FunctionType):
@@ -226,7 +226,7 @@ def substitute(dtype, arguments, instantiate_class=None):
         pointee = substitute(dtype.pointee, arguments, instantiate_class)
         if isinstance(unqualified(pointee), ReferenceType):
             raise CppDiagnostic('cpp.invalid-reference-type', 'substitution cannot form a pointer to a reference', None)
-        return PointerType(pointee)
+        return PointerType(pointee, restricted=dtype.restricted)
     if isinstance(dtype, ArrayType):
         if isinstance(dtype.bound, ArrayBoundPattern):
             raise CppDiagnostic('cpp.unsupported.array-templates',
