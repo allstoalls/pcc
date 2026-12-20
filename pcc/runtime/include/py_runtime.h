@@ -1105,6 +1105,7 @@ PyObject *py_bytearray_extend(PyObject *o, PyObject *iterable);
 PyObject *py_bytearray_append(PyObject *o, PyObject *item);
 PyObject *py_bytearray_insert(PyObject *o, PyObject *index, PyObject *item);
 PyObject *py_bytearray_pop(PyObject *o, PyObject *index);
+void      py_bytearray_reverse(PyObject *o);
 int64_t   py_bytearray_setitem(PyObject *o, PyObject *k, PyObject *v);
 int64_t   py_bytearray_del_slice(PyObject *o, PyObject *lo, PyObject *hi, PyObject *step);
 

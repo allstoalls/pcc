@@ -2956,6 +2956,39 @@ def py_bytearray_clear(o) -> None:
         _bytearray_export_error()
 
 
+@c_abi_export("py_bytearray_reverse")
+def py_bytearray_reverse(o) -> None:
+    if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
+        py_raise_owned(py_exc_new(3, cstr("reverse() requires a bytearray")))
+        return
+    # Reversal keeps the storage and length, including for exported views.
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock(o)
+        _bytearray_reverse_locked(o)
+        pcc_container_unlock(o)
+        return
+    # A graph-lock wait may park before we inspect the current storage.
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    pcc_py_gc_minor_graph_lock()
+    _bytearray_reverse_locked(pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0))
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_frame_leave_local(slot)
+
+
+def _bytearray_reverse_locked(current) -> None:
+    data = _bytes_data(current)
+    left: int = 0
+    right: int = _bytearray_length_exact(current) - 1
+    while left < right:
+        byte: int = load_i8(data, left)
+        store_i8(data, left, load_i8(data, right))
+        store_i8(data, right, byte)
+        left = left + 1
+        right = right - 1
+
+
 @c_abi_export("py_bytearray_pop")
 def py_bytearray_pop(o, index):
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:

@@ -242,12 +242,12 @@ class MethodCallFallbackLoweringMixin:
             return self._emit_slot_method_call(expr, "method." + attr.name)
         if (
             isinstance(obj_ty, ByteArrayType)
-            and attr.name == "clear"
+            and attr.name in ("clear", "reverse")
             and not expr.args
             and not expr.kwargs
         ):
             recv = self._emit_expr(attr.obj)
-            self.builder.call(self.runtime["py_bytearray_clear"], [recv])
+            self.builder.call(self.runtime["py_bytearray_" + attr.name], [recv])
             self._gc_release_if_owned(recv, attr.obj)
             self._emit_post_call_err_check(expr.span)
             return self._emit_none_literal()

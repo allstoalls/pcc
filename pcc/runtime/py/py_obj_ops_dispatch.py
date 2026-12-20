@@ -143,6 +143,7 @@ py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
 py_bytearray_append = extern("py_bytearray_append", (c_ptr, c_ptr), c_ptr)
 py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
 py_bytearray_insert = extern("py_bytearray_insert", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_bytearray_reverse = extern("py_bytearray_reverse", (c_ptr,), c_void)
 py_complex_from_parts = extern("py_complex_from_parts", (c_ptr, c_ptr), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -4530,7 +4531,8 @@ def _bound_method_finish(borrowed, slots, tokens, status: int):
     return pcc_gc_take_slot(result)
 
 
-# Operations: dict 1..11, list 21..28, bytes/bytearray find 31, bytearray pop 32, set 41..49
+# Operations: dict 1..11, list 21..28, bytes/bytearray find 31, bytearray 32 and 35..38,
+# iterator 33..34, set 41..49
 # and the set algebra 50..57 (50 + py_set_call_method_slots's method code).
 def _bound_method_operation(tag: int, name) -> int:
     if tag == PY_TYPE_DICT:
@@ -4585,6 +4587,8 @@ def _bound_method_operation(tag: int, name) -> int:
                 return 36
             if strcmp(name, cstr("insert")) == 0:
                 return 37
+            if strcmp(name, cstr("reverse")) == 0:
+                return 38
     elif tag == PY_TYPE_SET:
         if strcmp(name, cstr("add")) == 0:
             return 41
@@ -4675,6 +4679,8 @@ def _bound_method_name(operation: int):
         return cstr("extend")
     if operation == 37:
         return cstr("insert")
+    if operation == 38:
+        return cstr("reverse")
     if operation == 41:
         return cstr("add")
     if operation == 42:
@@ -4775,7 +4781,7 @@ def _bound_method_arity_error(operation: int, kind: int, minimum: int,
     if kind == 0 or kind == 1:
         if operation < 20:
             at = _cstr_append(message, at, cstr("dict."))
-        elif operation == 35 or operation == 36:
+        elif operation == 35 or operation == 36 or operation == 38:
             at = _cstr_append(message, at, cstr("bytearray."))
         elif operation < 40:
             at = _cstr_append(message, at, cstr("list."))
@@ -4953,6 +4959,9 @@ def _bound_method_body(slots, tokens) -> int:
     elif operation == 37:
         result = py_bytearray_insert(receiver, argument,
                                      load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE))
+    elif operation == 38:
+        py_bytearray_reverse(receiver)
+        returns_none = 1
     elif operation == 32:
         # Only omission means "last". An explicit argument must implement
         # __index__ and fit Py_ssize_t before the existing shrink kernel runs.

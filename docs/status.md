@@ -121,8 +121,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    and repeat the census and [generators](../tests/python/test_native_numpy_code_generators.py) with current Stage1.
    Cython's string encoder saves both bytearray mutators before writing escaped bytes.
    The [alias and export check](../tests/python/test_bytearray_alias_growth.py) covers the
-   receiver across growth, self-copy, active views and retirement. Compare generated C
-   against the configured upstream Cython jobs separately.
+   receiver across growth, self-copy, active views and retirement. Cython also reverses
+   its digit buffer. The [reversal check](../tests/python/test_bytearray_reverse.py)
+   compares the saved method, descriptor and an exported view with CPython.
+   Compare generated C against the configured upstream Cython jobs separately.
    Require `pcc1` to build and link the extension, [import NumPy](https://github.com/allstoalls/pcc/issues/155)
    and pass NumPy's own tests without another compiler, linker or Python.
    Keep [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182).

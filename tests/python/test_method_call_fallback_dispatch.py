@@ -35,6 +35,8 @@ CASES = (
      ("py_obj_load_method", "py_obj_call_method_kwargs", "py_obj_call_slots")),
     ("bytearray-clear", 'def run(value: bytearray):\n    value.clear()\n    return value\n',
      ("py_bytearray_clear",)),
+    ("bytearray-reverse", 'def run(value: bytearray):\n    return value.reverse()\n',
+     ("py_bytearray_reverse",)),
     ("bytes-count", 'def run(value: bytes):\n    return value.count(b"x")\n',
      ("py_bytes_count",)),
 )

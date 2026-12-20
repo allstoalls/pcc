@@ -469,6 +469,7 @@ def _runtime_signatures_part_12():
     "py_bytearray_insert": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_bytearray_pop": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_bytearray_clear": (_VOID, [_PYOBJ], False),
+    "py_bytearray_reverse": (_VOID, [_PYOBJ], False),
     "py_bytearray_setitem": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_bytearray_del_slice": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_bytearray_set_slice": (

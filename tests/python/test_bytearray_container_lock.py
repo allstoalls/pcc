@@ -242,6 +242,23 @@ def test_item_read_and_write(container_mode):
 
 
 @pytest.mark.parametrize("container_mode", [1, 0])
+@pytest.mark.parametrize("initial", [b"", b"x", b"\xff\x00", b"1\x80234"])
+def test_reverse_keeps_the_exported_payload(container_mode, initial):
+    heap = Heap(container_mode)
+    o = heap.bytearray(initial)
+    heap.store(o, abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET, 1)
+    ns = _functions(heap, [
+        "py_bytearray_reverse", "_bytearray_reverse_locked", "_bytearray_length_exact",
+    ])
+    assert ns["py_bytearray_reverse"](o) is None
+    assert heap.payload(o) == initial[::-1]
+    assert heap.bytes[o + DATA + len(initial)] == 0
+    assert heap.load(o, abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET) == 1
+    assert not heap.frames and not heap.table and not heap.graph
+    assert heap.calls == (_alone(o) if container_mode else _graph())
+
+
+@pytest.mark.parametrize("container_mode", [1, 0])
 def test_shrinking_writers(container_mode):
     heap = Heap(container_mode)
     o = heap.bytearray(b"abcdefgh")
