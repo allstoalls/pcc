@@ -859,6 +859,11 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.namedtuple_classes"] = {
+        "lower_namedtuple_classes": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
+        ),
+    }
     out["pcc.frontends.python.typeddict_classes"] = {
         "lower_typeddict_classes": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),

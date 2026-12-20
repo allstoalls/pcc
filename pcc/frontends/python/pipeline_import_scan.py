@@ -147,9 +147,13 @@ def _source_uses_typing_runtime(source: str) -> bool:
     from the owned ``_typing`` module, which the runtime imports on first
     use (py_typing_attr); the module must be in the program.
     """
+    return _mentions_typing_name(source, ("Generic", "Protocol", "TypeVar"))
+
+
+def _mentions_typing_name(source: str, names: tuple[str, ...]) -> bool:
     if "typing" not in source:
         return False
-    for name in ("Generic", "Protocol", "TypeVar"):
+    for name in names:
         start = source.find(name)
         while start >= 0:
             before = source[start - 1] if start > 0 else " "
@@ -238,6 +242,10 @@ def _iter_source_import_specs_with_scope_state(
         out.append("types")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
+    # Dependency discovery precedes class lifting. Include the owned factory
+    # even if the source only imports NamedTuple (possibly under an alias).
+    if "NamedTuple" in source and "class" in source and _mentions_typing_name(source, ("NamedTuple",)):
+        out.append("collections")
     if _source_calls_sys_audit(source):
         out.append("_pcc_audit")
     if _source_names_builtin(source, ("exit", "quit")):

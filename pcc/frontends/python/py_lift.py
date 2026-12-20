@@ -30,6 +30,7 @@ from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
 from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
+from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
 from pcc.frontends.python.class_body_statements import (
     lower_class_body_statements,
@@ -1547,6 +1548,7 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     compilation must finish it here.
     """
     lifted = lower_typeddict_classes(lifted)
+    lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))
