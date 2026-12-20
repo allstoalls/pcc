@@ -202,7 +202,7 @@ class Future:
             return False
         self._cancelled = True
         self._done = True
-        self._exception = CancelledError(msg)
+        self._exception = CancelledError() if msg is None else CancelledError(msg)
         self._run_callbacks()
         return True
 
@@ -333,8 +333,10 @@ class Task(Future):
         self._cancel_message = msg
         if self._waiter is not None and self._waiter.cancel(msg):
             return True
+        # The task is already queued, currently running, or has a wakeup
+        # registered on its waiter. A second step could resume the next
+        # suspension before its own waiter is ready.
         self._must_cancel = True
-        self._schedule()
         return True
 
     def set_result(self, value):
@@ -356,7 +358,9 @@ class Task(Future):
             future.result()
         except BaseException as error:
             self._pending_error = error
-        self._schedule()
+        # Future completion deferred this callback in the task's captured
+        # context. Resume here so the next ready callback sees the effects.
+        self._step()
 
     def _finish(self):
         self._waiter = None
@@ -373,14 +377,23 @@ class Task(Future):
         self._pending_error = None
         if self._must_cancel:
             if not isinstance(error, CancelledError):
-                error = CancelledError(self._cancel_message)
+                message = self._cancel_message
+                error = CancelledError() if message is None else CancelledError(message)
             self._must_cancel = False
         previous = self._loop._current_task
         self._loop._current_task = self
         try:
             yielded = _advance_coroutine(self, error)
         except StopIteration as stopped:
-            self._result = stopped.value
+            if self._must_cancel:
+                # The coroutine requested cancellation and then returned
+                # without suspending again.
+                self._must_cancel = False
+                self._cancelled = True
+                message = self._cancel_message
+                self._exception = CancelledError() if message is None else CancelledError(message)
+            else:
+                self._result = stopped.value
             self._done = True
             self._finish()
             return
