@@ -1,0 +1,15 @@
+// C++17 [cinttypes.syn]. Keep the C linkage and target-specific typedefs.
+#ifndef _PCC_CXX_CINTTYPES
+#define _PCC_CXX_CINTTYPES
+#include "cstdint"
+#include "inttypes.h"
+namespace std {
+using ::imaxdiv_t;
+using ::imaxabs;
+using ::imaxdiv;
+using ::strtoimax;
+using ::strtoumax;
+using ::wcstoimax;
+using ::wcstoumax;
+}
+#endif

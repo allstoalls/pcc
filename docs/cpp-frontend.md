@@ -557,6 +557,15 @@ header that its error names:
 | `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
 | `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, vectors made from initializer lists, array classes with destructors, `try` and `catch` |
 
+The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
+macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)
+check all 154 macros against the target integer types, including Darwin's
+different `int64_t` and `intmax_t` spellings. A Darwin program formats and
+scans 64-bit values with libSystem. The declarations alone do not supply
+freestanding implementations. The C spelling `<time.h>` now shares the
+Darwin and Linux declarations of `<ctime>`. The Highway compiler check
+still blocks the unmodified build.
+
 In a later macOS arm64 pcc0 check, `_pocketfft_umath.cpp` passed
 `<memory>`, the integral `VLEN` constant and the `std::max` alignment
 expression. The unchanged source now stops at `throw std::bad_alloc()`
