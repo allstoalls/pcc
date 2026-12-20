@@ -336,6 +336,11 @@
       "id": "capi.type-flags",
       "title": "Extension type flags",
       "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.PyTypeObject.tp_flags"
+    },
+    {
+      "id": "stdlib.copyreg",
+      "title": "Register pickle support functions",
+      "url": "https://docs.python.org/3.15/library/copyreg.html"
     }
   ],
   "features": [
@@ -2665,6 +2670,30 @@
       "tests": [
         "tests/python/test_capi_type_flags.py::test_cpython_type_flags",
         "tests/python/test_capi_type_flags.py::test_native_type_flags"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.stdlib.copyreg",
+      "title": "Pickle reduction and extension registration",
+      "chapter_ids": [
+        "stdlib.copyreg"
+      ],
+      "scope": "Keep the reduction dispatch table live across imports. Register, replace and validate reducers and constructors. Reject conflicting and out-of-range extension codes. This check covers registration only and makes no pickle serialization claim.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ec9417df886aabce8d4f1b74c2721ceb6b7a46030561414ec775d4873ed5ea9a",
+        "sources": [
+          {
+            "path": "pcc/stdlib/copyreg.py",
+            "sha256": "6376eb5722806396f5842997ac18add369ea9ac3ff4fcfe1460c41a088cac425"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_copyreg.py::test_copyreg_matches_cpython"
       ],
       "diagnostics": [],
       "evidence": []

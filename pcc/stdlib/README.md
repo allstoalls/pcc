@@ -30,6 +30,7 @@ not rebuilding all of CPython.
 | `functools` | skeleton | lru_cache, wraps, partial |
 | `itertools` | skeleton | chain, repeat, islice |
 | `collections` | skeleton | OrderedDict, defaultdict, deque; `namedtuple` builds its class as CPython's does |
+| `copyreg` | port | CPython 3.15.0's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.0/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). This does not extend the pickle wire formats. |
 | `decimal` | skeleton | Decimal type identity; construction fails explicitly |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
