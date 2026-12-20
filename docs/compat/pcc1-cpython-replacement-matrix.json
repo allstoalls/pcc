@@ -400,9 +400,9 @@
     {
       "id": "runtime.self-owned-fixed-point",
       "category": "runtime",
-      "title": "Current-source pcc1 self backend and pcc2/pcc3 fixed point",
+      "title": "Current-source pcc1 self backend and pcc1/pcc2/pcc3 fixed point",
       "owner": "CPY-P0-CURRENT-HEAD-RELEASE-FIXED-POINT",
-      "oracle": "Normalized pcc2/pcc3 identity and linkage audit",
+      "oracle": "Raw and normalized pcc1/pcc2/pcc3 identity and linkage audit",
       "minimum_level": 1,
       "gate": "tests/python/gc/test_pcc_bootstrap_full_gc0.py",
       "verdict": "supported",

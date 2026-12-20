@@ -293,8 +293,8 @@ def _valid_evidence_bundle(level: int = 1):
                 },
                 {
                     "stage": "pcc1",
-                    "sha256": _sha("5"),
-                    "normalized_sha256": _sha("b"),
+                    "sha256": _sha("6"),
+                    "normalized_sha256": _sha("7"),
                 },
                 {
                     "stage": "pcc2",
@@ -404,17 +404,19 @@ def test_replacement_evidence_is_bound_to_contract_and_workload_digests():
     assert error.value.code == "PCC-CPY-EVIDENCE-IDENTITY"
 
 
-def test_replacement_evidence_requires_pcc2_pcc3_normalized_fixed_point():
+@pytest.mark.parametrize("stage_index", [1, 2, 3])
+def test_replacement_evidence_requires_normalized_fixed_point(stage_index):
     evidence = _valid_evidence_bundle()
-    evidence["compiler_artifacts"]["stages"][-1]["normalized_sha256"] = _sha("8")
+    evidence["compiler_artifacts"]["stages"][stage_index]["normalized_sha256"] = _sha("8")
 
     with pytest.raises(ReplacementEvidenceError) as error:
         validate_evidence_bundle(evidence)
     assert error.value.code == "PCC-CPY-EVIDENCE-FIXED-POINT"
 
 
-def test_replacement_evidence_rejects_raw_drift_even_with_equal_normalized_images():
+@pytest.mark.parametrize("stage_index", [1, 2, 3])
+def test_replacement_evidence_rejects_raw_drift_even_with_equal_normalized_images(stage_index):
     evidence = _valid_evidence_bundle()
-    evidence["compiler_artifacts"]["stages"][-1]["sha256"] = _sha("9")
+    evidence["compiler_artifacts"]["stages"][stage_index]["sha256"] = _sha("9")
     with pytest.raises(ReplacementEvidenceError, match="raw identities do not match"):
         validate_evidence_bundle(evidence)

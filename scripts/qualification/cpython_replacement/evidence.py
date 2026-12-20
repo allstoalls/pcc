@@ -249,20 +249,26 @@ def validate_evidence_bundle(
     )
     if stage_names != expected_stage_names:
         _fail("PCC-CPY-EVIDENCE-FIXED-POINT", "$.compiler_artifacts.stages", "stage drift")
-    if raw_stage_digests.get("pcc2") != raw_stage_digests.get("pcc3"):
-        _fail("PCC-CPY-EVIDENCE-FIXED-POINT", "$.compiler_artifacts.stages", "pcc2/pcc3 raw identities do not match")
+    for previous, current in (("pcc1", "pcc2"), ("pcc2", "pcc3")):
+        if raw_stage_digests[previous] != raw_stage_digests[current]:
+            _fail(
+                "PCC-CPY-EVIDENCE-FIXED-POINT",
+                "$.compiler_artifacts.stages",
+                f"{previous}/{current} raw identities do not match",
+            )
     fixed_point_digest = _sha256(
         compiler["normalized_pcc2_pcc3_sha256"],
         "$.compiler_artifacts.normalized_pcc2_pcc3_sha256",
     )
     if (
-        normalized_stage_digests.get("pcc2") != fixed_point_digest
-        or normalized_stage_digests.get("pcc3") != fixed_point_digest
+        normalized_stage_digests["pcc1"] != fixed_point_digest
+        or normalized_stage_digests["pcc2"] != fixed_point_digest
+        or normalized_stage_digests["pcc3"] != fixed_point_digest
     ):
         _fail(
             "PCC-CPY-EVIDENCE-FIXED-POINT",
             "$.compiler_artifacts.stages",
-            "pcc2/pcc3 normalized identities do not match",
+            "pcc1/pcc2/pcc3 normalized identities do not match",
         )
     if _boolean(compiler["fixed_point"], "$.compiler_artifacts.fixed_point") is not True:
         _fail("PCC-CPY-EVIDENCE-FIXED-POINT", "$.compiler_artifacts.fixed_point", "not fixed")
