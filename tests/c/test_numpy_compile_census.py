@@ -1,6 +1,8 @@
 """The census must not count a failed or a silently wrong unit as compiled."""
 import json
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -56,6 +58,44 @@ def test_census_separates_objects_implicit_calls_and_failures(recorded_build, tm
 def test_census_refuses_to_reuse_an_output_directory(recorded_build, tmp_path):
     with pytest.raises(FileExistsError):
         census.main(["--build-dir", str(recorded_build), "--out", str(tmp_path)])
+
+
+def test_census_observes_implicit_calls_through_the_c_frontend(tmp_path):
+    census.require_implicit_diagnostics(tmp_path / "probe", host_target_triple(), None)
+
+
+def test_implicit_diagnostics_are_opt_in_and_do_not_change_the_object(tmp_path, monkeypatch):
+    source = tmp_path / "call.c"
+    source.write_text("int f(int x) { return unknown(x); }\n")
+    product = tmp_path / "call.o"
+    command = [sys.executable, "-m", "pcc", "--backend=self", "--no-cache",
+               "--emit-obj", str(product), str(source)]
+    monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
+    monkeypatch.delenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", raising=False)
+    quiet = subprocess.run(command, check=True, text=True, capture_output=True, timeout=30)
+    assert census.IMPLICIT not in quiet.stderr
+    expected = product.read_bytes()
+    assert expected
+    product.unlink()
+    monkeypatch.setenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", "1")
+    diagnostic = subprocess.run(command, check=True, text=True, capture_output=True, timeout=30)
+    assert census.IMPLICIT + "unknown" in diagnostic.stderr.splitlines()
+    assert product.read_bytes() == expected
+
+
+@pytest.mark.parametrize("status,symbols", [
+    ("object", []), ("failed", []), ("implicit", ["declared", "undeclared_probe"]),
+])
+def test_census_refuses_missing_or_spurious_diagnostics(tmp_path, monkeypatch, status, symbols):
+    compiler = tmp_path / "pcc1"
+
+    def silent(unit, directory, includes, target, selected):
+        assert selected == compiler
+        return {"status": status, "implicit": symbols}
+
+    monkeypatch.setattr(census, "compile_unit", silent)
+    with pytest.raises(ValueError, match="implicit declaration probe"):
+        census.require_implicit_diagnostics(tmp_path / "probe", host_target_triple(), compiler)
 
 
 def test_scalar_configuration_preserves_the_requested_blas_abi(recorded_build, tmp_path):
@@ -184,6 +224,7 @@ def test_census_runs_a_native_compiler_without_other_programs(recorded_build, tm
     compiler = tmp_path / "pcc1"
     compiler.write_text("""#!/bin/sh
 for argument; do [ "$previous" = --emit-obj ] && object=$argument; previous=$argument; done
+[ "$PCC_C_WARN_IMPLICIT_DECLARATIONS" = 1 ] || exit 2
 case $argument in *broken.c) echo "Error: no such name" >&2; exit 1;; esac
 echo "$PATH $CC ${PYTHONPATH-unset} $PCC_REPO_ROOT" > "$object"
 """)

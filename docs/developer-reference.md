@@ -296,6 +296,10 @@ instead of host pcc. The `pcc1` of `6153720c4` gave no object for a sample of 14
 steps, because it is older than the support for complex values and for NumPy's
 C++ sources. Qualify current `pcc0` and `pcc1` independently on the same
 checkout, inputs and flags. Use a separate output directory for each.
+The census sets `PCC_C_WARN_IMPLICIT_DECLARATIONS=1` in both compiler
+processes. It verifies the diagnostic with a declared call and a call
+without a prototype before accepting any objects. Rebuild an older
+`pcc1` that cannot report the missing prototype.
 
 To regenerate the configured Cython inputs, add the following arguments
 to a census. Use the native Cython executable built by the compiler under
@@ -386,16 +390,17 @@ The same pcc1 compiled all nine files to arm64 Mach-O objects.
 
 | Local compiler snapshot | Native Cython SHA-256 | Generated C files | Objects |
 | --- | --- | ---: | ---: |
-| pcc0 at `1c9424bb6` | `080e0bbe69dfe8519473a040d4312e43b219897acb9a72efd411c8c74518858f` | 9/9 | 9/9 |
+| pcc0 at `8211d64bb` | `f09eabc386bf2497d715e5604edbe41cc4c0e83aae06e544458bb2ec98c891d0` | 9/9 | 9/9 |
 | pcc1 at `8211d64bb` | `f09eabc386bf2497d715e5604edbe41cc4c0e83aae06e544458bb2ec98c891d0` | 9/9 | 9/9 |
 
 The pcc1 SHA-256 was `dee171a6975e00b84f86b2ae4d6b0aea566f6794f8712aff3a15645b41eb0483`.
 Its runtime archive SHA-256 was `428a0da90b6c9edf9767da0539531c9bf838fc71ddaef14ff9f4acc3611d526d`.
-Eight objects were byte-identical across these two snapshots. Ten bytes
-in `_bounded_integers` differed in stack offsets in the signed and unsigned
-64-bit broadcast routines. This pcc1 predates the missing-prototype
-diagnostic check. Repeat both builds on one revision and configuration
-before claiming compiler parity. Both used existing Meson rules. A clean
+Eight objects were byte-identical on the same snapshot. Ten bytes in
+`_bounded_integers` differed in stack offsets in the signed and unsigned
+64-bit broadcast routines. A replay of the same input showed a failed
+`alloc-decision` pass in pcc1 and no failed passes in pcc0. This pcc1
+predates the missing-prototype diagnostic check. Both runs used existing
+Meson rules. A clean
 Meson build, extension linking, imports and the upstream suite remain open.
 
 The remaining work follows these checks in order.

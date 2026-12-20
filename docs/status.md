@@ -113,9 +113,11 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    On macOS arm64, pcc0 and pcc1 separately built Cython 3.2.4 and reproduced
    all nine configured NumPy 2.4.4 random-module outputs byte for byte.
    The [Cython checks](developer-reference.md#numpy-and-other-packages)
-   produced nine arm64 objects each on different snapshots. Recheck the
-   `_bounded_integers` stack offsets and implicit declarations with matching
-   compilers. Count the complete build before updating the 177-object total.
+   at `8211d64bb` produced identical Cython executables and nine arm64
+   objects each. Eight object pairs matched. Recheck the `alloc-decision`
+   failure and `_bounded_integers` stack offsets with both compilers after
+   the Enum fix. Require the missing-prototype diagnostic before counting
+   the complete build.
    Cython also restores caught exceptions independently of the pending C error.
    The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
    replacement, clearing, generator suspension and propagation through finally with

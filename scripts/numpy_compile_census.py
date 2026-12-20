@@ -10,8 +10,9 @@ a native compiler before emitting their objects.
 
 The compiler is host pcc on CPython, or the native executable that --compiler
 names, such as pcc1. A native compiler gets an environment without programs to
-delegate to. It cannot report calls without a prototype, so compare its count
-with the objects and the "no prototype" units of host pcc together.
+delegate to. Both compilers must diagnose a call without a prototype in a
+control unit before the census starts. Both exclude such units from the
+object count.
 
 Two choices make the numbers comparable between machines:
 
@@ -36,7 +37,6 @@ import json
 import os
 from pathlib import Path
 import re
-import runpy
 import shlex
 import shutil
 import subprocess
@@ -52,25 +52,8 @@ CPU_HEADER = "npy_cpu_dispatch_config.h"
 # BLAS interface and symbol suffix so the objects match their link provider.
 DROPPED_DEFINE = re.compile(
     r"-D(NPY_HAVE_|NPY_MTARGETS_CURRENT|_LIBCPP|TOOLCHAIN)")
-IMPLICIT = "numpy-compile-census: implicit declaration of "
+IMPLICIT = "warning: implicit declaration of function "
 UNIT_TIMEOUT = 240
-
-
-def run_pcc(arguments):
-    """Run the pcc command line here and report calls without a prototype."""
-    from pcc.frontends.c.codegen import c_codegen
-
-    declare = c_codegen.CCodeGenerator._declare_implicit_function
-
-    def reporting(self, name, call_arg_count=0):
-        symbol = self._BUILTIN_SYMBOL_ALIASES.get(name) or name
-        if symbol not in c_codegen.LIBC_FUNCTIONS:
-            print(IMPLICIT + symbol, file=sys.stderr)
-        return declare(self, name, call_arg_count=call_arg_count)
-
-    c_codegen.CCodeGenerator._declare_implicit_function = reporting
-    sys.argv = ["pcc", *arguments]
-    runpy.run_module("pcc", run_name="__main__", alter_sys=True)
 
 
 def copy_generated(build, destination, *, replay_cython=False):
@@ -139,7 +122,7 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
     product = objects / unit["output"]
     product.parent.mkdir(parents=True, exist_ok=True)
     command = [
-        *([str(compiler)] if compiler else [sys.executable, str(Path(__file__).resolve()), "--run-pcc"]),
+        *([str(compiler)] if compiler else [sys.executable, "-m", "pcc"]),
         f"--target={target}",
         "--backend=self", "--no-cache", "--emit-obj", str(product),
         *(f"--cpp-arg=-I{path}" for path in [*python_includes, *unit["includes"]]),
@@ -149,7 +132,7 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
     # No compiler to delegate to: every object here comes from pcc.
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1",
                PCC_NO_AUTO_PCC1="1", PCC_DISABLE_PARALLEL="1",
-               CC="/nonexistent", CXX="/nonexistent")
+               PCC_C_WARN_IMPLICIT_DECLARATIONS="1", CC="/nonexistent", CXX="/nonexistent")
     if compiler:
         env.pop("PYTHONPATH")
         # Its own headers come from this checkout, not from where it was built.
@@ -172,6 +155,20 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
         "implicit": implicit,
         "error": "" if built else (errors[-1] if errors else f"pcc exited with {code}"),
     }
+
+
+def require_implicit_diagnostics(directory, target, compiler):
+    """Reject a compiler that silently accepts calls with an unknown ABI."""
+    directory.mkdir()
+    source = directory / "diagnostic.c"
+    source.write_text(
+        "extern double declared(double);\n"
+        "double probe(double x) { return declared(x) + undeclared_probe(x); }\n")
+    unit = {"source": str(source), "output": "diagnostic.o", "group": "probe",
+            "language": "C", "defines": [], "includes": []}
+    row = compile_unit(unit, directory, [], target, compiler)
+    if row["status"] != "implicit" or row["implicit"] != ["undeclared_probe"]:
+        raise ValueError(f"compiler failed the implicit declaration probe: {row}")
 
 
 def summarize(rows):
@@ -316,6 +313,11 @@ def main(argv=None):
         capi = set(Path(str(archive) + ".capi_syms").read_text().splitlines())
     compiler = options.compiler and options.compiler.resolve(strict=True)
     out.mkdir(parents=True)
+    if compiler:
+        from scripts.verify_nolibpython import check_native_linkage
+        check_native_linkage(compiler)
+        compiler_digest = hashlib.sha256(compiler.read_bytes()).hexdigest()
+    require_implicit_diagnostics(out / "probe", target, compiler)
     generated = out / "generated"
     copy_generated(build, generated, replay_cython=options.cython is not None)
     use_scalar_configuration(source, generated)
@@ -330,9 +332,11 @@ def main(argv=None):
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
+    if compiler and hashlib.sha256(compiler.read_bytes()).hexdigest() != compiler_digest:
+        raise ValueError("native compiler changed during the census")
     report = {
         "claim": f"{'native' if compiler else 'host'} pcc object emission; no link, import or execution",
-        "compiler": compiler and {"path": str(compiler), "sha256": hashlib.sha256(compiler.read_bytes()).hexdigest()},
+        "compiler": compiler and {"path": str(compiler), "sha256": compiler_digest},
         "revision": revision(), "target": target, "configuration": "scalar",
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
@@ -364,7 +368,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--run-pcc"]:
-        run_pcc(sys.argv[2:])
-    else:
-        main()
+    main()

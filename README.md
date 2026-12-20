@@ -381,12 +381,12 @@ had 129 of its 136 inputs and 20 unresolved names. No extension was produced.
 | `_core` targets | 113 of 113 | 17 of 24 |
 | Other extensions and tests | 28 of 37 | 2 of 3 |
 
-In separate macOS arm64 runs, pcc0 and pcc1 each built a native Cython 3.2.4.
-Both regenerated all nine `numpy.random` C files byte for byte against
-Cython on CPython and compiled the results into nine objects each. The
+In a separate macOS arm64 comparison at `8211d64bb`, pcc0 and pcc1 built
+byte-identical native Cython 3.2.4 executables. Both regenerated all nine
+`numpy.random` C files byte for byte against Cython on CPython and emitted
+nine objects each. Eight object pairs matched. The
 [Cython checks](docs/developer-reference.md#numpy-and-other-packages) used
-different compiler revisions and an existing Meson configuration. One object
-differed. These runs do not change the 177-step count.
+an existing Meson configuration and do not change the 177-step count.
 
 An [earlier object-code comparison](https://github.com/allstoalls/pcc/blob/b466088c257ccb69962ee9533654da63dd7e448e/README.md#packages)
 used CPython 3.11.14, Apple's linker and Apple clang for six sources.
