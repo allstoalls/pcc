@@ -1000,6 +1000,26 @@ def py_user_getitem_dispatch(obj, key):
 
 @c_abi_export("py_user_matmul_dispatch")
 def py_user_matmul_dispatch(a, b):
+    left_ext: int = pcc_capi_is_cext_type_tag(_type_of(a))
+    right_ext: int = pcc_capi_is_cext_type_tag(_type_of(b))
+    if left_ext != 0 or right_ext != 0:
+        # The named protocol owns Python methods, while C types publish
+        # nb_matrix_multiply in tp_as_number. Keep the left operand first.
+        if left_ext == 0 and _is_user_instance(a) != 0:
+            selected = stack_alloc(8)
+            value = py_user_special_dispatch(a, cstr("__matmul__"), b, null(), 1, 7, null(), selected)
+            if load_i64(selected, 0) != 0:
+                return value
+        result = pcc_capi_cext_binary_number(a, b, 13)
+        if not ptr_eq(result, global_load_ptr("py_NotImplemented")):
+            return result
+        py_decref(result)
+        if right_ext == 0 and _is_user_instance(b) != 0:
+            reflected = stack_alloc(8)
+            value = py_user_special_dispatch(b, cstr("__rmatmul__"), a, null(), 1, 7, null(), reflected)
+            if load_i64(reflected, 0) != 0:
+                return value
+        return py_raise_binary_type_error(cstr("unsupported operand type(s) for @"), a, b)
     return py_user_binop_dispatch(a, b, cstr("__matmul__"), cstr("__rmatmul__"), cstr("unsupported operand type(s) for @"))
 
 

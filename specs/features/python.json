@@ -341,6 +341,11 @@
       "id": "stdlib.copyreg",
       "title": "Register pickle support functions",
       "url": "https://docs.python.org/3.15/library/copyreg.html"
+    },
+    {
+      "id": "capi.matrix-slot",
+      "title": "Matrix multiplication number slot",
+      "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.PyNumberMethods.nb_matrix_multiply"
     }
   ],
   "features": [
@@ -2694,6 +2699,39 @@
       "acceptance": [],
       "tests": [
         "tests/python/test_native_copyreg.py::test_copyreg_matches_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-matrix-slots",
+      "title": "Matrix multiplication on extension operands",
+      "chapter_ids": [
+        "capi.matrix-slot"
+      ],
+      "scope": "Use nb_matrix_multiply for @ and PyNumber_MatrixMultiply. Exercise both operand orders, a Python left method, a reflected Python method after NotImplemented, and an error from the C slot.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:470782e47ffd5438ebe41e0c8d2920e96f40836ec56f154ec583839f45e6977f",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_protocol_runtime.py",
+            "sha256": "488bd445ef841b7694bb7a18f0e76323074511aa382df0383980ecacf78c9452"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_cext_runtime.py",
+            "sha256": "75debdc9e493b0df5c73bd9e6edbbff131835cec44495164b64bb650a9934e3b"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_number_runtime.py",
+            "sha256": "86b8be545accfdc0a601b744a6a0fffbca97b8f0a4b5194ed8eadf3b67d0e4bb"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_matrix_multiply.py::test_cpython_matrix_multiply",
+        "tests/python/test_capi_matrix_multiply.py::test_native_matrix_multiply"
       ],
       "diagnostics": [],
       "evidence": []

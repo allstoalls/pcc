@@ -818,6 +818,11 @@ def _binary_slot(left, right, slot_offset: int, slot_name) -> c_ptr:
         if not ptr_eq(result, global_load_ptr("py_NotImplemented")):
             return result
         py_decref(result)
+    if slot_offset == 272 and py_err_occurred() == 0:
+        # The matrix operator still has a Python reflected method to try.
+        declined = global_load_ptr("py_NotImplemented")
+        py_incref(declined)
+        return declined
     if py_err_occurred() == 0:
         _type_error(cstr("unsupported operand type(s) for C-extension binary op"))
     return null()
