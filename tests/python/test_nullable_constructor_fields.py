@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -87,6 +89,67 @@ def test_single_constructor_domain_keeps_its_type(writes, kind):
     method = next(stmt for stmt in owner.body if isinstance(stmt, FuncDef) and stmt.name == "get_provider")
     result = next(stmt.value for stmt in method.body if isinstance(stmt, Return))
     assert type(result.ty).__name__ == kind
+
+
+@pytest.mark.parametrize("default_first", [True, False])
+@pytest.mark.parametrize("scalar", ["bool", "int", "float"])
+def test_none_class_default_survives_scalar_writes(tmp_path, default_first, scalar):
+    declaration = "    value = None\n"
+    write = f"    def set_value(self, other: {scalar}):\n        self.value = other\n"
+    source = "class Holder:\n" + (declaration + write if default_first else write + declaration)
+    source += "    def read(self):\n        return self.value\n"
+    path = tmp_path / "holder.py"
+    path.write_text(source, encoding="utf-8")
+    typed = infer_module(parse_and_lift(source, str(path), "holder"))
+    owner = next(node for node in typed.body if isinstance(node, ClassDef))
+    read = next(m for m in owner.body if isinstance(m, FuncDef) and m.name == "read")
+    assert isinstance(read.body[0].value.ty, DynType)
+    _, exports, _ = build_closed_world_context([str(path)], ["holder"])
+    assert dict(exports["holder"]["Holder"]["field_types"])["value"] == ("dyn",)
+
+
+def test_none_class_default_native_identity(tmp_path, pcc_runtime_archive, python_program_compiler):
+    program = tmp_path / "defaults.py"
+    program.write_text("""\
+class Base:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+class Decision(Base):
+    enabled = None
+
+    def force(self, flag):
+        if flag:
+            self.enabled = True
+
+    def select(self, fallback):
+        assert self.enabled is getattr(self, "enabled")
+        if self.enabled is None:
+            self.enabled = fallback or 1
+        return self.enabled
+
+def run():
+    default = Decision()
+    default.force(False)
+    assert default.select(False) is not True
+    print(Decision.enabled, type(default.enabled).__name__, default.enabled)
+    explicit = Decision(enabled=False)
+    assert explicit.select(True) is False
+    explicit.force(True)
+    print(explicit.select(False), default.select(True), Decision.enabled)
+
+run()
+""", encoding="utf-8")
+    expected = subprocess.run([sys.executable, "-I", str(program)], capture_output=True, timeout=20)
+    assert (expected.returncode, expected.stdout, expected.stderr) == (
+        0, b"None int 1\nTrue 1 None\n", b"",
+    )
+    output = tmp_path / ("defaults.exe" if os.name == "nt" else "defaults")
+    python_program_compiler(str(program), str(output), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(output)], capture_output=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, b"")
 
 
 _PROVIDER_SOURCE = '''

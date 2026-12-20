@@ -5503,6 +5503,7 @@ def _class_fields_from_def(
 
     fields: list[tuple[str, Type]] = []
     nullable_scalar_fields: set[str] = set()
+    class_none_defaults = {}
     # field name -> its annotated class, or None once annotations disagree
     annotated_object_fields: dict = {}
     # field name -> the ordinary class a class-body declaration names
@@ -5513,6 +5514,10 @@ def _class_fields_from_def(
         if trace_fields:
             print("FIELD body", stmt.name, type(body_stmt).__name__, getattr(body_stmt, "name", ""), file=sys.stderr)
         if isinstance(body_stmt, Assign):
+            if body_stmt.has_value and isinstance(body_stmt.value, NoneLit):
+                for target in body_stmt.targets:
+                    if isinstance(target, Name):
+                        class_none_defaults[target.ident] = body_stmt.value
             body_annotation = _annotation_or_none(body_stmt)
             if body_annotation is None:
                 continue
@@ -5691,6 +5696,15 @@ def _class_fields_from_def(
         for field_name in constructor_none_fields:
             if field_name in constructor_value_fields:
                 _append_field(fields, field_name, TYPE_DYN)
+        # A scalar write does not prove that an instance has shadowed a
+        # class default. Keep None observable before the write and through
+        # the class itself, regardless of where the method was declared.
+        if class_none_defaults:
+            for index, (name, ty) in enumerate(fields):
+                if name in class_none_defaults:
+                    fields[index] = (name, assignment_storage_annotation(
+                        ty, class_none_defaults[name], True,
+                    ))
     # A field kept ``dyn`` because it may hold None still declares the class
     # of every other value it holds; ``_narrow_scope_for_not_none`` uses it.
     payloads: dict = {}

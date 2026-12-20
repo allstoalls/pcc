@@ -698,6 +698,7 @@ def build_closed_world_context(
             constructor_none_fields = set()
             constructor_value_fields = set()
             declared_field_annotations = {}
+            class_none_defaults = {}
             for declared_stmt in stmt_body:
                 if (
                     _closed_world_is_node(declared_stmt, _FuncDef)
@@ -771,6 +772,12 @@ def build_closed_world_context(
                             body_value, dataclasses_field_binding_names(ast_mod),
                         )
                     for target in _py_ast_field_value(body_stmt, "targets", ()):
+                        if (_closed_world_is_node(body_value, _NoneLit)
+                                and _closed_world_is_node(target, _Name)):
+                            default_name = mangle_private_name(
+                                stmt_name, _py_ast_field_value(target, "ident", ""),
+                            )
+                            class_none_defaults[default_name] = body_value
                         if (
                             _closed_world_is_node(target, _Name)
                             and _py_ast_field_value(target, "ident", "") == "__slots__"
@@ -1016,6 +1023,14 @@ def build_closed_world_context(
                     ):
                         nullable_field_def = dict(field_def)
                         nullable_field_def["annotation"] = _DynType(name="dyn")
+                        field_defs[field_name] = nullable_field_def
+                    elif field_name in class_none_defaults:
+                        # A plain class default affects reads, but it cannot
+                        # create a new instance slot or modify a base schema.
+                        nullable_field_def = dict(field_def)
+                        nullable_field_def["annotation"] = assignment_storage_annotation(
+                            field_def["annotation"], class_none_defaults[field_name], True,
+                        )
                         field_defs[field_name] = nullable_field_def
             field_defs = tuple(field_defs.values())
             class_field_defs[stmt_name] = field_defs
