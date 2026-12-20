@@ -430,5 +430,43 @@ no len()`, where CPython matched. The owned parser now lowers class patterns
 through `__match_args__` and keyword attributes, and compile-time `@dataclass`
 expansion defines `__match_args__`; see `tests/python/test_match_class_patterns.py`.
 
+### P2 example on the cycle collector
+
+The [finite positions and vectors](../../pcc/proof/vectors.py) support a total
+lookup and a length-preserving update. Induction proves that reading the
+updated position gives the new value. A zero-length vector has no possible
+position. Python erases the indices when a checked constructor class is
+imported. The checker still sees each successor in its family index.
+
+[Candidate revalidation](../../pcc/proof/candidate_revalidation.py) models
+the stopped-world count check in the
+[collector](../../pcc/runtime/py/freestanding_gc_backend0_collector.py).
+For any number of internal edges, removing the collector's optional hold and
+subtracting those edges recovers the external count. A positive count or a
+registered borrowed root retains the candidate. The
+[root bitmap theorem](../../pcc/proof/root_slots.py) applies the update
+lemma to a registration published before revalidation.
+
+```sh
+uv run python -m pcc.proof check pcc/proof/root_slots.py
+uv run pytest -x tests/proof/test_vectors.py tests/proof/test_candidate_revalidation.py
+uv run pytest -x -m integration tests/python/test_gc0_candidate_revalidation.py tests/python/test_concurrent_collector_workers.py
+```
+
+On 2026-12-20 the host checker accepted 57 declarations in four modules.
+It rejected subtracting an extra edge, ignoring positive counts, dropping
+roots and reading the old bitmap. On macOS arm64 the C probe from
+`666875f99` ran three times against the threaded runtime from `222b507d5`.
+All 32 combinations per run matched the model. Separate native tests saw
+the background worker progress alongside writes, including a run that
+disabled automatic collection during the scan.
+
+These results assume current identities, stable counts that fit the runtime
+word, complete edge and root visits, and correct synchronization at the
+handover. They do not establish those assumptions, graph traversal, liveness,
+finalizer ordering or the safety of every interleaving. The native probes
+exercise parts of that boundary. Compiling the checker with pcc1 remains a
+separate P3 check.
+
 [arena]: https://arena.lean-lang.org/
 [rpylean]: https://arena.lean-lang.org/checker/rpylean/

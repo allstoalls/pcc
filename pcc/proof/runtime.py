@@ -22,6 +22,8 @@ name            in the logic                when the module runs
 
 from __future__ import annotations
 
+from typing import TypeVar
+
 
 class _TypeForm:
     """A name that only ever appears inside types."""
@@ -64,6 +66,13 @@ Bool = bool
 
 
 def suc(n):
+    if type(n) is int:
+        return n + 1
+    # Family bases are evaluated even under postponed annotations. Their
+    # PEP 695 parameters are symbolic, and Data erases the applied index.
+    # Keep arithmetic on ordinary values exactly as before.
+    if isinstance(n, (TypeVar, _TypeForm)):
+        return _TypeForm("suc")
     return n + 1
 
 

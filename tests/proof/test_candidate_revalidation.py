@@ -24,14 +24,15 @@ def test_current_counts_match_an_independent_edge_count():
             assert model.retain(selected, total, inside, held, rooted, finalized) is keep
 
 
-@pytest.mark.parametrize(("before", "after"), (
-    ("return monus(adjusted, internal)", "return monus(adjusted, suc(internal))"),
-    ("positive(residual(total, internal, held))", "False"),
-    ("return rooted or", "return False or"),
+@pytest.mark.parametrize(("before", "after", "first_theorem"), (
+    ("return monus(adjusted, internal)", "return monus(adjusted, suc(internal))", "cancel_internal"),
+    ("positive(residual(total, internal, held))", "False", "keep_external"),
+    ("return rooted or", "return False or", "keep_external"),
 ))
-def test_checker_rejects_an_unsafe_revalidation(before, after):
+def test_checker_rejects_an_unsafe_revalidation(before, after, first_theorem):
     src = Path(model.__file__).read_text(encoding="utf-8")
     assert src.count(before) == 1
     with pytest.raises(CheckError) as rejected:
         Session().check_source("mutant", src.replace(before, after))
-    assert rejected.value.line > 0
+    assert rejected.value.path == "<source>"
+    assert rejected.value.line > src.count("\n", 0, src.index("def " + first_theorem))
