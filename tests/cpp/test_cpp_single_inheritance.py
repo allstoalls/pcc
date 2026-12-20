@@ -56,6 +56,15 @@ PROGRAMS = {
         "class B{int x;public:int y;};struct D:B{int z;};int main(){return sizeof(D)+30;}",
     "non-pod-base-ending-at-its-size":
         "class B{int x;char c;public:int y;};struct D:B{char d;};int main(){return sizeof(D)+26;}",
+    "first-member-aligns-past-base-padding":
+        "class B{int x;char c;public:int get(){return x;}};struct D:B{int y;char z;};"
+        "int main(){D d;d.y=26;return sizeof(D)+d.y;}",
+    "overaligned-relative-to-base":
+        "class B{int x;char c;public:int get(){return x;}};struct D:B{long long y;};"
+        "int main(){D d;d.y=26;return sizeof(D)+d.y;}",
+    "base-ending-in-boolean-with-pointer-member":
+        "class B{void*p;bool b;public:int get(){return b;}};struct D:B{int*p;};"
+        "int main(){int n=18;D d;d.p=&n;return sizeof(D)+*d.p;}",
     "derived-without-members-of-non-pod-base":
         "class B{int x;char c;public:int get(){return 42;}};struct D:B{};int main(){D d;return d.get()+sizeof(D)-8;}",
     "base-static-member-function":
@@ -104,6 +113,10 @@ GAPS = {
     "value-initialized-constructorless-base": "struct B{int x;};struct D:B{D():B(){}};",
     "base-default-member-initializer": "struct B{int x=40;};struct D:B{D(){}};",
     "tail-padding-reuse": "class B{int x;char c;public:int get(){return x;}};struct D:B{char d;};",
+    "partial-tail-padding-reuse":
+        "class B{int x;char c;public:int get(){return x;}};struct D:B{short d;};",
+    "later-aligned-member-cannot-repair-offset":
+        "class B{int x;char c;public:int get(){return x;}};struct D:B{char d;long long y;};",
     "empty-base-at-member-address": "struct E{};struct D:E{E e;int y;};",
     "qualified-member-access": "struct B{int x;};struct D:B{int x;};int f(){D d;return d.B::x;}",
 }

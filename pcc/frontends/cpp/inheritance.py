@@ -268,9 +268,21 @@ def data_size(dtype, types, coord):
     return max((offset + size for offset, (_, size) in zip(record.offsets, fields)), default=0)
 
 
-def has_tail_padding(dtype, types, coord):
+def _reuses_tail_padding(base, member, types, coord):
+    """Could the first member start inside the base's storage?
+
+    Itanium layout starts from dsize(base). A leading C field reserves
+    sizeof(base). Aligned offsets must coincide before we can represent
+    the derived class as a C record. An aligned first member consumes the
+    entire gap even if the base's last field left several padding bytes.
+    """
     from pcc.frontends.cpp.size_queries import object_layout
-    return data_size(dtype, types, coord) < object_layout(dtype, types, coord).size
+    end = data_size(base, types, coord)
+    size = object_layout(base, types, coord).size
+    if end >= size:
+        return False
+    alignment = object_layout(member.dtype, types, member.coord).alignment
+    return ((end + alignment - 1) & ~(alignment - 1)) < size
 
 
 def check_derived_definition(definition):
@@ -294,9 +306,9 @@ def check_derived_definition(definition):
                 unsupported("an empty base at the address of a same-typed member is not implemented", coord)
         return
     # Itanium 2.4: derived members may occupy a non-POD base's tail padding.
-    # Without tail padding the natural C record already gives that layout.
+    # A leading base field works when the member's alignment skips that padding.
     if (definition.members and not pod_for_layout(base)
-            and has_tail_padding(base, definition.layout_types, coord)):
+            and _reuses_tail_padding(base, definition.members[0], definition.layout_types, coord)):
         unsupported("tail-padding reuse of a non-POD base by derived members is not implemented", coord)
 
 
