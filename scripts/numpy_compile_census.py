@@ -5,7 +5,8 @@ By default this measures compilation only. It runs pcc's C and C++ frontends and
 backend, for the machine it runs on, over every source in an existing Meson
 build's compile_commands.json. On Darwin arm64 --link-runtime also checks
 the _multiarray_umath link using the host pcc linker. It does not import
-or run NumPy or compile the Cython steps.
+or run NumPy. Supply --cython to regenerate selected Cython inputs with
+a native compiler before emitting their objects.
 
 The compiler is host pcc on CPython, or the native executable that --compiler
 names, such as pcc1. A native compiler gets an environment without programs to
@@ -72,10 +73,11 @@ def run_pcc(arguments):
     runpy.run_module("pcc", run_name="__main__", alter_sys=True)
 
 
-def copy_generated(build, destination):
+def copy_generated(build, destination, *, replay_cython=False):
     """Copy Meson's generated sources and headers, without its products."""
+    products = ("*.pyx.c",) if replay_cython else ()
     shutil.copytree(build, destination, ignore=shutil.ignore_patterns(
-        "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private"))
+        "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products))
 
 
 def use_scalar_configuration(source, generated):
@@ -129,6 +131,11 @@ def read_units(build, generated):
 
 
 def compile_unit(unit, objects, python_includes, target, compiler=None):
+    generated = unit.get("cython")
+    if generated is not None and generated["status"] != "generated":
+        return {"source": unit["source"], "output": unit["output"],
+                "language": unit["language"], "group": unit["group"],
+                "status": "generation-failed", "implicit": [], "error": generated["error"]}
     product = objects / unit["output"]
     product.parent.mkdir(parents=True, exist_ok=True)
     command = [
@@ -275,9 +282,19 @@ def main(argv=None):
                         help="compile only units whose output path contains TEXT")
     parser.add_argument("--compiler", type=Path, metavar="PCC1",
                         help="native pcc executable to count instead of host pcc")
+    parser.add_argument("--cython", type=Path, metavar="EXECUTABLE",
+                        help="regenerate selected .pyx.c files using an owned native Cython")
+    parser.add_argument("--cython-reference", type=Path, metavar="DIR",
+                        help="require byte equality with a separate Cython build directory")
+    parser.add_argument("--cython-zstd", type=Path, metavar="LIBRARY",
+                        help="stage a target libzstd 1.x only for the native Cython process")
+    parser.add_argument("--cython-limited-api", metavar="VERSION",
+                        help="add Py_LIMITED_API to regenerated units, for example 0x030e0000")
     parser.add_argument("--link-runtime", type=Path, metavar="ARCHIVE",
                         help="check the full Darwin arm64 core link using a verified pcc runtime")
     options = parser.parse_args(argv)
+    if (options.cython_reference or options.cython_limited_api or options.cython_zstd) and not options.cython:
+        parser.error("Cython replay options require --cython")
     build, out = options.build_dir.resolve(), options.out.resolve()
     source = build.parents[2]
     target = host_target_triple()
@@ -300,11 +317,16 @@ def main(argv=None):
     compiler = options.compiler and options.compiler.resolve(strict=True)
     out.mkdir(parents=True)
     generated = out / "generated"
-    copy_generated(build, generated)
+    copy_generated(build, generated, replay_cython=options.cython is not None)
     use_scalar_configuration(source, generated)
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     units = [unit for unit in read_units(build, generated)
              if not options.only or any(text in unit["output"] for text in options.only)]
+    if options.cython:
+        from scripts.numpy_cython_replay import regenerate
+        replay = regenerate(build, generated, units, options.cython,
+                            reference=options.cython_reference, limited_api=options.cython_limited_api,
+                            zstd=options.cython_zstd)
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
@@ -314,6 +336,8 @@ def main(argv=None):
         "revision": revision(), "target": target, "configuration": "scalar",
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
+    if options.cython:
+        report["cython"] = replay
     if options.link_runtime:
         objects, missing = core_inputs(plan.link_closure_outputs, rows, out / "objects")
         report["claim"] = "object emission and host pcc core link check, no import or execution"
@@ -335,6 +359,8 @@ def main(argv=None):
               f"{len(link['unavailable_imports'])} unavailable imports")
         if link["status"] != "linked":
             raise SystemExit(1)
+    if options.cython and any(row["status"] == "generation-failed" for row in rows):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

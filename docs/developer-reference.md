@@ -294,7 +294,30 @@ the call would lose a floating or pointer result. The count says nothing about
 linking, importing or Cython. `--compiler PCC1` counts with a native compiler
 instead of host pcc. The `pcc1` of `6153720c4` gave no object for a sample of 14
 steps, because it is older than the support for complex values and for NumPy's
-C++ sources. A newer `pcc1` has not been counted.
+C++ sources. Qualify current `pcc0` and `pcc1` independently on the same
+checkout, inputs and flags. Use a separate output directory for each.
+
+To regenerate the configured Cython inputs, add the following arguments
+to a census. Use the native Cython executable built by the compiler under
+test. The reference directory must come from a separate Cython run.
+
+```bash
+--only .pyx.c.o \
+--cython /path/to/native-cython \
+--cython-zstd /path/to/libzstd.1.dylib \
+--cython-reference /path/to/reference/build/pcc-package/meson-build \
+--cython-limited-api 0x030e0000
+```
+
+The replay excludes existing `.pyx.c` products, copies each input into the
+same relative layout and runs Meson's recorded Cython arguments with
+external tools disabled. `--cython-zstd` stages one native libzstd for
+`compression.zstd` in the generator process. The report records the native
+tool and library hashes, generation status and C output hashes. Failed
+generation or a reference mismatch blocks that object and fails the replay.
+The optional limited API setting applies only to regenerated sources.
+Omit `--only` for a full census. A successful replay measures generation and
+object emission separately from the extension link, import and upstream tests.
 
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
 full command to check the `_multiarray_umath` link with host pcc. Build the
@@ -315,7 +338,8 @@ requires independent loading and execution checks.
 NumPy support requires independent builds with pcc0 and pcc1. Each must
 compile and link the extensions, import NumPy and run NumPy's own tests.
 CPython runs pcc0 and the reference jobs. The pcc1 build and both sets of
-native programs must run without CPython, libpython or a host C toolchain.
+native programs must run without CPython, libpython, external compilers
+or external linkers.
 
 On macOS arm64 at `871bc8e4e`, host pcc compiled all 113 scalar `_core` C
 steps with its self backend using the existing Meson configuration for
