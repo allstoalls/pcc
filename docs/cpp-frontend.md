@@ -437,6 +437,11 @@ For arm64 macOS, the owned C++ preprocessor searches a
 for CPU, OS and runtime macros. The [platform tests](../tests/cpp/test_cpp_target_conditionals.py)
 compare the supported definitions against the installed SDK and check
 that `__has_include` respects the selected target and `-nostdinc`.
+On this target `<cstddef>` and `<stddef.h>` expose the same `max_align_t`
+as `long double`, with size and alignment of eight bytes. The
+[alignment tests](../tests/cpp/test_cpp_max_alignment.py) check type
+identity and execute the same program with independent platform headers.
+The Linux and Windows types remain incomplete.
 
 Explicit conversion functions to arithmetic types work when defined in the
 class, as do comparison operators. An explicit `operator bool` participates

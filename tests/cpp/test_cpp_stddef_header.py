@@ -76,8 +76,16 @@ def test_stddef_later_nostdinc_still_disables_owned_default():
         preprocess_cpp('#include <stddef.h>\n', cpp_args=['-nostdinc'])
 
 
+@pytest.mark.parametrize('target', (
+    'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc',
+))
+def test_stddef_requires_target_specific_max_alignment(target):
+    source = '#include <stddef.h>\nint f(){return sizeof(max_align_t);}'
+    with pytest.raises(CppDiagnostic, match="incomplete class"):
+        CppParser(target_triple=target).parse(preprocess_cpp(source, target_triple=target))
+
+
 @pytest.mark.parametrize('tail', (
-    'int f(){return sizeof(max_align_t);}',
     'struct S{int n;};int f(){return offsetof(S,n);}',
     'int f(){std::byte b;return int(b<<1);}',
 ))
