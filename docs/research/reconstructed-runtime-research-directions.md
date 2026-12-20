@@ -1,7 +1,7 @@
 # Runtime and compiler research directions
 
 Sections 1–4 reconstruct the October 9 discussion. Sections 5–12 collect
-ideas from October 18. Dated measurements in sections 6 and 9 describe
+ideas from October 18. Dated measurements in sections 6, 9 and 10 describe
 the current evidence separately from the original proposals.
 
 Sections 1-4 preserve four technical directions and the safety contracts needed
@@ -198,7 +198,7 @@ phase time.
 
 ### Static call sites on macOS arm64, 2026-12-20
 
-At `9105229b6406fb350bba4e0416a45c8733d7bed4`, the
+On the local snapshot `9105229b6406fb350bba4e0416a45c8733d7bed4`, the
 [read-only census](../../scripts/research/runtime_effect_census.py) found
 7,772,599 BL and 76 BLR instructions in the 833 pre-link objects. The runtime
 receipt verified all 184 IR inputs. Of 15,290 definitions, 412 unique external
@@ -328,7 +328,7 @@ object per line in `observations.jsonl` with `case`, `status` (reference exit
 code) and SHA-256 digests under `source`, `pcc0` and `pcc1`. Comparing both
 executions with CPython catches identical binaries with a shared error.
 
-On macOS arm64 at `95d68cd51`, all 833 retained AST and object pairs matched
+On macOS arm64 at local snapshot `95d68cd51`, all 833 retained AST and object pairs matched
 and the ten language cases agreed with CPython. The retained pair had no
 second host capture or intermediate IR evidence. Complete-image identity,
 native linkage, memory and elapsed time remain separate bootstrap gates.
@@ -366,6 +366,32 @@ These gate stack-map steps 3 and 4 and address the brittle IR-text pins:
 - An audit run under CPython that checks the assumptions the compiler made
   (for example section 7's write-free bindings) while the test suite executes.
 - Instruction counts of common operations snapshotted and only allowed to fall.
+
+### Repeated stack-map ranges on macOS arm64, 2026-12-20
+
+The [host source index](../../pcc/backend/macho_host_stackmap_index.py)
+reuses the integer mix of the preceding range. Each lookup still reads the
+current buffer, applies the current capacity mask and charges the probes.
+The [regression tests](../../tests/python/test_macho_stackmap_source_probe.py)
+compare collisions, growth, callback replacement and work-limit failures.
+
+On CPython 3.15.0, the host merged the largest 1, 4 and 16 stack-map
+payloads by byte size from the 833 local Stage1 objects at `9105229b6`.
+The timing covers `merge_staged_stack_map_payloads` with one output buffer
+and the runtime table enabled. Each size used five alternating comparisons
+and an independent copy of the unchanged source. The output bytes matched
+at each size across all three arms.
+
+| Objects | Records | Base median | New median | Control median | Wins | Control noise |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 168,833 | 0.465 s | 0.388 s | 0.464 s | 5/5 | 0.69% |
+| 4 | 605,845 | 1.667 s | 1.372 s | 1.660 s | 5/5 | 0.55% |
+| 16 | 1,585,630 | 4.257 s | 3.510 s | 4.245 s | 5/5 | 0.52% |
+
+The largest output was 21,699,052 bytes with SHA-256
+`f60a49d5b5ecb5e8bff02b35bf00fa669f148d5ffa89ac67787d5bf4ecb2b2cd`.
+The 17.53% reduction is specific to this host merge. Whole-link time,
+native compiler time and peak memory require separate measurements.
 
 ## 11. Further compiler concepts
 
