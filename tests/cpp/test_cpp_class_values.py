@@ -21,6 +21,16 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('overloaded-user-assignment', 42, r'''
+struct S{int n;S&operator=(const S&);S&operator=(int);};void f(S*a,S*b){*a=*b;}
+S& S::operator=(const S& other) { n=other.n+2;return *this; }
+int cpp_test_entry() {
+    S a{0}; S b{40};
+    f(&a,&b);
+    if(b.n!=40)return 1;
+    return a.n;
+}
+'''),
     ('parameters-results-copies-assignments', 1111, r'''
 struct P{int x;short y;double z;};
 static int trace=0;
@@ -175,9 +185,6 @@ GAPS = (
     ('class-value-in-a-definition-bound-template',
      'struct S{int n;};template<class T>int f(T x){S s{1};S t=s;return t.n;}',
      'cpp.unsupported.class-templates'),
-    ('overloaded-user-assignment',
-     'struct S{int n;S&operator=(const S&);S&operator=(int);};void f(S*a,S*b){*a=*b;}',
-     'cpp.unsupported.class-assignment'),
     ('array-of-a-temporary',
      'struct S{int data[2];};S mk();int f(){return mk().data[1];}',
      'cpp.unsupported.class-temporaries'),
