@@ -17,8 +17,20 @@ while a reader waited.
 import os
 import subprocess
 import sys
+import time
 
 from pcc.frontends.python.pipeline import compile_python
+from scripts.verify_nolibpython import check_native_linkage
+
+
+def _native_program(source, runtime_archive):
+    binary = source.with_suffix(".exe" if os.name == "nt" else "")
+    compile_python(str(source), str(binary), backend="self",
+                   runtime_archive=str(runtime_archive))
+    libraries = check_native_linkage(binary)
+    if os.name == "nt":
+        assert "ws2_32.dll" in [name.lower() for name in libraries]
+    return binary
 
 
 def _compile_and_compare(tmp_path, runtime_archive, name, program):
@@ -27,9 +39,7 @@ def _compile_and_compare(tmp_path, runtime_archive, name, program):
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,
                               text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
-    binary = tmp_path / name
-    compile_python(str(source), str(binary), backend="self",
-                   runtime_archive=str(runtime_archive))
+    binary = _native_program(source, runtime_archive)
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert result.stdout == expected.stdout
@@ -70,9 +80,7 @@ async def main():
 
 asyncio.run(main())
 ''', encoding="utf-8")
-    binary = tmp_path / ("asyncio_ready.exe" if os.name == "nt" else "asyncio_ready")
-    compile_python(str(source), str(binary), backend="self",
-                   runtime_archive=str(pcc_runtime_archive))
+    binary = _native_program(source, pcc_runtime_archive)
     expected = {"darwin": "kqueue", "linux": "epoll", "win32": "wsapoll"}[sys.platform]
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
     assert (run.returncode, run.stdout, run.stderr) == (0, f"PASS {expected} b'pong'\n", "")
@@ -194,7 +202,7 @@ def _context_switches(command):
 def test_idle_read_waits_on_readiness_instead_of_spinning(tmp_path, pcc_runtime_archive):
     runtime_archive = pcc_runtime_archive
     source = tmp_path / "asyncio_idle_wait.py"
-    source.write_text('''
+    program = '''
 import asyncio
 
 
@@ -219,14 +227,38 @@ async def main():
     writer.close()
     server.close()
     print(data)
+'''
+    source.write_text(program + "\nasyncio.run(main())\n", encoding="utf-8")
+    if os.name == "nt":
+        # Windows lacks wait4. Count passes through the actual readiness
+        # method, including unsuccessful attempts, during the same program.
+        oracle = subprocess.run([sys.executable, str(source)], capture_output=True,
+                                text=True, check=True, timeout=60)
+        source.write_text(program + '''
+from asyncio import _Loop
 
+waits = [0, 0]
 
-asyncio.run(main())
+class CountedLoop(_Loop):
+    def _wait_io(self, now):
+        waits[0] += 1
+        used = super()._wait_io(now)
+        if used:
+            waits[1] += 1
+        return used
+
+asyncio.run(main(), loop_factory=CountedLoop)
+assert 0 < waits[1] <= waits[0] < 300, waits
 ''', encoding="utf-8")
+        binary = _native_program(source, runtime_archive)
+        start = time.monotonic()
+        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+        assert time.monotonic() - start >= 0.98
+        assert (run.returncode, run.stdout, run.stderr) == (0, oracle.stdout, "")
+        return
+
     expected, _cpython_switches = _context_switches([sys.executable, str(source)])
-    binary = tmp_path / "asyncio_idle_wait"
-    compile_python(str(source), str(binary), backend="self",
-                   runtime_archive=str(runtime_archive))
+    binary = _native_program(source, runtime_archive)
     stdout, switches = _context_switches([str(binary)])
     assert stdout == expected
     assert switches < 300, "native loop woke %d times during a 1s idle wait" % switches

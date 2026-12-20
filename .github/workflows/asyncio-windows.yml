@@ -1,0 +1,106 @@
+name: Windows asyncio streams
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Reviewed main commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: asyncio-windows
+  cancel-in-progress: true
+
+jobs:
+  streams:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PCC_BUILD_BACKEND: self
+      PCC_RUNTIME_CC: pcc
+      PCC_RUNTIME_HIGH: py
+      PCC_RUNTIME_BUILD_JOBS: "4"
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_SELF_LINK: pcc
+      PCC_SELF_OBJ: pcc
+      PCC_OWNED_STDLIB_ONLY: "1"
+      PCC_PY_FRONTEND_JOBS: "1"
+      PCC_SELF_BACKEND_JOBS: "1"
+      PCC_SELF_BACKEND_OBJECT_CACHE: "0"
+      PCC_PY_FRONTEND_IR_CACHE: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify the reviewed revision
+        env:
+          REVIEWED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main' -or (git rev-parse HEAD) -ne $env:REVIEWED_SHA) {
+            throw "Expected the reviewed main revision"
+          }
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen --dev --no-install-project
+      - name: Compare native Winsock streams to CPython
+        shell: uv run --frozen --no-sync python {0}
+        run: |
+          import os
+          import platform
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          root = Path.cwd()
+          sys.path.insert(0, str(root))
+          from scripts.file_lock import exclusive_file_lock, performance_lock_path
+          from scripts.platform_process_watchdog import run
+
+          print(os.environ["GITHUB_SHA"], platform.platform(), sys.version, flush=True)
+          assert sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64")
+          out = root / "build" / "asyncio-windows"
+          runtime = out / "libpy_runtime_pcc_py.a"
+
+          def guarded(name, args, seconds, limit, env):
+              log = out / (name + ".log")
+              try:
+                  with exclusive_file_lock(performance_lock_path(root), blocking=False):
+                      print(run([sys.executable, "-m", *args], cwd=root, env=env,
+                                log_path=log, timeout=seconds, rss_limit=limit), flush=True)
+              finally:
+                  if log.exists():
+                      print(log.read_text(encoding="utf-8", errors="replace")[-6000:], flush=True)
+
+          guarded("runtime", ["pcc.frontends.python.owned_runtime_build", "--output", str(runtime)],
+                  1100, 6 << 30, os.environ)
+          env = dict(os.environ, PCC_RUNTIME_ARCHIVE=str(runtime), PCC_TEST_NO_NATIVE_PROVISIONING="1")
+          suite = "tests/python/test_native_asyncio_nonblocking_streams.py"
+          cases = [
+              "test_native_listener_arms_the_platform_waitset",
+              "test_idle_read_waits_on_readiness_instead_of_spinning",
+              "test_refused_connect_raises_oserror",
+              "test_close_flushes_queued_bytes",
+              "test_writer_backpressure_lets_a_slow_reader_in_the_same_loop_run",
+          ]
+          failed = []
+          for name in cases:
+              report = out / (name + ".xml")
+              try:
+                  guarded(name, ["pytest", "-x", "-vv", "--tb=short", "--junitxml", str(report),
+                                 suite + "::" + name], 90, 1 << 30, env)
+                  results = ElementTree.parse(report).findall(".//testcase")
+                  assert len(results) == 1 and results[0].get("name") == name
+                  assert not any(results[0].find(tag) is not None for tag in ("error", "failure", "skipped"))
+              except Exception as exc:
+                  print(name, repr(exc), flush=True)
+                  failed.append(name)
+          if failed:
+              raise SystemExit("Failed stream checks: " + ", ".join(failed))
+          print("Verified all five Windows stream checks")
