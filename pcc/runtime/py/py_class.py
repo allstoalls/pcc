@@ -207,6 +207,7 @@ pcc_gc_root_copy_lease_finish = extern("pcc_gc_root_copy_lease_finish", (c_ptr,)
 pcc_gc_store_root_plan_finish = extern("pcc_gc_store_root_plan_finish", (c_ptr,), c_void)
 pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_with_default = extern("py_obj_getattr_with_default", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_getattr_for_call = extern("py_obj_getattr_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_snapshot_method_captures = extern("py_func_snapshot_method_captures", (c_ptr,), c_ptr)
@@ -5246,8 +5247,13 @@ def _object_reduce_ex_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 
 def _object_dir_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    return _object_gap_entry(args, cstr("object.__dir__()"),
-                             cstr("default dir needs complete class and builtin namespaces"))
+    incoming = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, incoming)
+    result = null()
+    if _object_call_check(incoming, cstr("__dir__"), 1, 0) == 0:
+        result = _dir_object_result(incoming)
+    _object_call_release(incoming)
+    return result
 
 
 def _object_init_subclass_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -10867,6 +10873,12 @@ _DIR_NAMESPACE = 2
 _DIR_CALLABLE = 3
 _DIR_NAMES = 4
 _DIR_KEY = 5
+_DIR_CLASS = 6
+_DIR_BASE = 7
+_DIR_ATTRIBUTES = 8
+_DIR_KEYS = 9
+_DIR_SLOTS = 10
+_DIR_SLOT_NAME = 11
 _DIR_RESULT = 12
 _DIR_FRAME_COUNT = 14
 
@@ -10944,14 +10956,223 @@ def _dir_module_names(slots, tokens) -> int:
     return _dir_adopt(slots, tokens, _DIR_NAMES)
 
 
+def _dir_add_name(slots, tokens, name, length: int) -> int:
+    key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
+    store_ptr(key, 0, py_str_new(name, length))
+    if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
+        return -1
+    py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE), load_ptr(key, 0),
+                global_load_ptr("py_None"))
+    _special_drop(slots, tokens, _DIR_KEY)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _dir_add_keys(slots, tokens, class_body: int) -> int:
+    """Copy a key snapshot. Never bind a descriptor or hold an iterator over user code."""
+    keys = ptr_add(slots, _DIR_KEYS * C_POINTER_SIZE)
+    key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
+    store_ptr(keys, 0, py_dict_keys(load_ptr(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)))
+    if _dir_adopt(slots, tokens, _DIR_KEYS) != 0:
+        return -1
+    index: int = 0
+    while index < py_list_len(load_ptr(keys, 0)):
+        store_ptr(key, 0, py_list_get(load_ptr(keys, 0), index))
+        if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
+            return -1
+        # The compiler keeps the type's qualified name in its own dictionary.
+        # CPython consumes that class-body entry into the type descriptor.
+        if class_body == 0 or _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0:
+            py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE),
+                        load_ptr(key, 0), global_load_ptr("py_None"))
+        _special_drop(slots, tokens, _DIR_KEY)
+        if py_err_occurred() != 0:
+            return -1
+        index = index + 1
+    _special_drop(slots, tokens, _DIR_KEYS)
+    return 0
+
+
+def _dir_slot_name(slots, tokens) -> int:
+    key = load_ptr(slots, _DIR_SLOT_NAME * C_POINTER_SIZE)
+    if is_tagged_int(key) != 0 or load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return _special_error(cstr("dir requires a string slot name"))
+    size: int = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)
+    data = py_str_utf8(key)
+    if (size > 2 and load_i8(data, 0) == 95 and load_i8(data, 1) == 95
+            and (load_i8(data, size - 1) != 95 or load_i8(data, size - 2) != 95)):
+        owner = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
+        name = load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET)
+        while load_i8(name, 0) == 95:
+            name = ptr_add(name, 1)
+        length: int = strlen(name)
+        if length > 0:
+            if size > 9223372036854775806 - length:
+                return _special_error(cstr("slot name is too large"))
+            spelling = malloc(1 + length + size)
+            if ptr_is_null(spelling) != 0:
+                py_raise_owned(py_exc_new(19, cstr("dir slot name allocation failed")))
+                return -1
+            store_i8(spelling, 0, 95)
+            memcpy(ptr_add(spelling, 1), name, length)
+            memcpy(ptr_add(spelling, length + 1), data, size)
+            status: int = _dir_add_name(slots, tokens, spelling, length + size + 1)
+            free(spelling)
+            return status
+    py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE), key, global_load_ptr("py_None"))
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _dir_declared_slots(slots, tokens) -> int:
+    declared = ptr_add(slots, _DIR_SLOTS * C_POINTER_SIZE)
+    value = load_ptr(declared, 0)
+    if is_tagged_int(value) != 0:
+        return _special_error(cstr("dir requires a complete slot layout"))
+    kind: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if kind == PY_TYPE_STR:
+        if _special_copy(slots, tokens, _DIR_SLOT_NAME, declared, 0) != 0:
+            return -1
+        status: int = _dir_slot_name(slots, tokens)
+        _special_drop(slots, tokens, _DIR_SLOT_NAME)
+        return status
+    if kind == PY_TYPE_TUPLE:
+        count: int = py_tuple_len(value)
+    elif kind == PY_TYPE_LIST:
+        count = py_list_len(value)
+    else:
+        return _special_error(cstr("dir requires a complete slot layout"))
+    index: int = 0
+    while index < count:
+        target = ptr_add(slots, _DIR_SLOT_NAME * C_POINTER_SIZE)
+        if kind == PY_TYPE_TUPLE:
+            store_ptr(target, 0, py_tuple_get(load_ptr(declared, 0), index))
+        else:
+            store_ptr(target, 0, py_list_get(load_ptr(declared, 0), index))
+        if _dir_adopt(slots, tokens, _DIR_SLOT_NAME) != 0 or _dir_slot_name(slots, tokens) != 0:
+            return -1
+        _special_drop(slots, tokens, _DIR_SLOT_NAME)
+        index = index + 1
+    return 0
+
+
+def _dir_class_body(slots, tokens) -> int:
+    base = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
+    if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
+        return 0
+    if py_builtin_type_class_tag(base) != -2:
+        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+    if _special_copy(slots, tokens, _DIR_ATTRIBUTES,
+                     ptr_add(base, PYCLASSOBJECT_ATTRS_OFFSET), 0) != 0:
+        return -1
+    attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
+    if ptr_is_null(load_ptr(attrs, 0)) != 0:
+        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+    if _dir_add_keys(slots, tokens, 1) != 0:
+        return -1
+    key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
+    store_ptr(key, 0, py_str_new(cstr("__slots__"), 9))
+    if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
+        return -1
+    declared = ptr_add(slots, _DIR_SLOTS * C_POINTER_SIZE)
+    store_ptr(declared, 0, py_dict_get(load_ptr(attrs, 0), load_ptr(key, 0)))
+    if _special_adopt(slots, tokens, _DIR_SLOTS) != 0 or py_err_occurred() != 0:
+        return -1
+    _special_drop(slots, tokens, _DIR_KEY)
+    if ptr_is_null(load_ptr(declared, 0)) != 0:
+        if _dir_add_name(slots, tokens, cstr("__dict__"), 8) != 0:
+            return -1
+        if _dir_add_name(slots, tokens, cstr("__weakref__"), 11) != 0:
+            return -1
+    else:
+        # A slot is a descriptor even when it has never held a value. An
+        # ordinary inferred field only appears after an instance assignment.
+        if _dir_declared_slots(slots, tokens) != 0:
+            return -1
+    _special_drop(slots, tokens, _DIR_SLOTS)
+    _special_drop(slots, tokens, _DIR_ATTRIBUTES)
+    return 0
+
+
+def _dir_default_names(slots, tokens) -> int:
+    """Combine an ordinary instance's live dictionary and its classes' own keys."""
+    source = ptr_add(slots, _DIR_SOURCE * C_POINTER_SIZE)
+    receiver = load_ptr(source, 0)
+    instance = _special_native_instance(receiver)
+    if instance:
+        if _special_copy(slots, tokens, _DIR_CLASS,
+                         ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET), 0) != 0:
+            return -1
+    elif _ptr_is_class(receiver):
+        if _special_copy(slots, tokens, _DIR_CLASS, source, 0) != 0:
+            return -1
+    else:
+        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+    cls_slot = ptr_add(slots, _DIR_CLASS * C_POINTER_SIZE)
+    cls = load_ptr(cls_slot, 0)
+    if (ptr_is_null(cls) != 0 or (
+            ptr_is_null(pcc_gc_load_ptr(cls, ptr_add(cls, PYCLASSOBJECT_ATTRS_OFFSET))) != 0
+            and ptr_eq(cls, global_load_ptr("py_object_root_cache")) == 0)):
+        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+    namespace = ptr_add(slots, _DIR_NAMESPACE * C_POINTER_SIZE)
+    store_ptr(namespace, 0, py_dict_new())
+    if _dir_adopt(slots, tokens, _DIR_NAMESPACE) != 0:
+        return -1
+    # The canonical object methods live outside of a user class's MRO
+    # tables. __class__ is a data descriptor implemented by the type query.
+    root = _object_namespace()
+    if ptr_is_null(root) != 0:
+        return -1
+    py_dict_update(load_ptr(namespace, 0), root)
+    if py_err_occurred() != 0 or _dir_add_name(slots, tokens, cstr("__class__"), 9) != 0:
+        return -1
+    index: int = 0
+    while index < load_i32(load_ptr(cls_slot, 0), PYCLASSOBJECT_N_MRO_OFFSET):
+        mro = load_ptr(load_ptr(cls_slot, 0), PYCLASSOBJECT_MRO_OFFSET)
+        if _special_copy(slots, tokens, _DIR_BASE, ptr_add(mro, index * C_POINTER_SIZE), 0) != 0:
+            return -1
+        if _dir_class_body(slots, tokens) != 0:
+            return -1
+        _special_drop(slots, tokens, _DIR_BASE)
+        index = index + 1
+    if instance:
+        attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
+        store_ptr(attrs, 0, py_obj_getattr_with_default(
+            load_ptr(source, 0), global_load_ptr("py_None"), cstr("__dict__")))
+        if _dir_adopt(slots, tokens, _DIR_ATTRIBUTES) != 0:
+            return -1
+        mapping = load_ptr(attrs, 0)
+        if (is_tagged_int(mapping) == 0 and load_i32(mapping, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT
+                and _dir_add_keys(slots, tokens, 0) != 0):
+            return -1
+    store_ptr(slots, _DIR_NAMES * C_POINTER_SIZE, py_dict_keys(load_ptr(namespace, 0)))
+    return _dir_adopt(slots, tokens, _DIR_NAMES)
+
+
+def _dir_object_result(receiver_slot):
+    # Explicit object.__dir__(x) bypasses x's override. Only dir(x) sorts.
+    slots = stack_alloc(_DIR_FRAME_COUNT * C_POINTER_SIZE)
+    tokens = stack_alloc(_DIR_FRAME_COUNT * C_POINTER_SIZE)
+    handles = stack_alloc(_DIR_FRAME_COUNT * C_POINTER_SIZE)
+    count: int = _special_open(slots, tokens, handles)
+    suspended: int = 0
+    result = null()
+    if count == _DIR_FRAME_COUNT:
+        py_tls_exc_swap_slot(slots)
+        suspended = 1
+        if (_special_copy(slots, tokens, _DIR_SOURCE, receiver_slot, 0) == 0
+                and _dir_default_names(slots, tokens) == 0):
+            result = _object_new_ref(load_ptr(slots, _DIR_NAMES * C_POINTER_SIZE))
+    else:
+        _special_error(cstr("object.__dir__ root registration failed"))
+    _special_close(slots, tokens, handles, count, suspended)
+    return result
+
+
 @c_abi_export("py_obj_dir_slots")
 def py_obj_dir_slots(source_slot, result_slot) -> int:
-    """Publish sorted native module/custom-__dir__ names into an empty root.
+    """Publish sorted native directory names into an empty root.
 
-    Default class/instance reflection requires complete canonical builtin
-    namespaces. Those are not yet represented by this runtime; fail explicitly
-    rather than silently omit inherited names. No-argument frame reflection
-    is a separate compiler capability and does not enter this ABI.
+    Custom special methods retain priority. No-argument frame reflection
+    belongs to the compiler.
     """
     if ptr_is_null(source_slot) != 0 or ptr_is_null(result_slot) != 0:
         return _special_error(cstr("dir requires source and output root slots"))
@@ -10982,9 +11203,7 @@ def py_obj_dir_slots(source_slot, result_slot) -> int:
             elif _dir_is_module(load_ptr(source, 0)) != 0:
                 status = _dir_module_names(slots, tokens)
             else:
-                status = _special_error(cstr(
-                    "native default dir requires complete class and builtin namespaces"
-                ))
+                status = _dir_default_names(slots, tokens)
         if status == 0:
             status = py_obj_sorted_slots(names, null(), null(), 0, result)
         if status == 0:

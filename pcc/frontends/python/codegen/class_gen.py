@@ -2240,6 +2240,7 @@ class ClassInfo:
         self.class_attrs: dict[str, tuple[ir.GlobalVariable, Type]] = {}
         self.class_attr_values: dict[str, Expr] = {}
         self.class_attr_initializers: list[tuple[str, Expr]] = []
+        self.static_attribute_names: list[str] = []
         self.methods: dict[str, ir.Function] = {}
         self.method_defs: list[tuple[str, FuncDef]] = []
         self.init_fn: Optional[ir.Function] = None
@@ -3241,6 +3242,22 @@ class ClassLowering:
         # Walk the class body: collect fields from __init__ self-writes
         # and class-level annotations. Ensure __slots__ are added first.
         self._collect_fields_and_declare_methods(cd, info)
+        if not info.valueclass:
+            if "__firstlineno__" not in info.class_attrs:
+                self._declare_class_attr(info, "__firstlineno__", IntLit(
+                    span=cd.span, ty=IntType(name="int"),
+                    value=cd.span.line if cd.span is not None else 1,
+                ))
+            if "__static_attributes__" not in info.class_attrs:
+                str_type = StrType(name="str")
+                static_names = tuple(
+                    StrLit(span=cd.span, ty=str_type, value=name)
+                    for name in sorted(info.static_attribute_names)
+                )
+                self._declare_class_attr(info, "__static_attributes__", TupleExpr(
+                    span=cd.span, ty=TupleType(name="tuple", elems=tuple(str_type for _ in static_names)),
+                    elems=static_names,
+                ))
         source_module_name = self.parent.ast_module.name
         if module_has_contract(source_module_name, PY_AST_FIELD_ORDER_CONTRACT):
             info.owning_module = source_module_name
@@ -4315,11 +4332,6 @@ class ClassLowering:
         """Discover ``self`` writes across control flow and unpack targets."""
         from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements
 
-        if info.dynamic_layout:
-            # The bases' layout is only known when the class statement runs;
-            # this class's own attributes live in the instance dictionary.
-            return
-
         def add_target(target, value_expr) -> None:
             if _is_ast_node(target, (TupleExpr, ListExpr)):
                 for elem in target.elems:
@@ -4330,6 +4342,12 @@ class ClassLowering:
                 and _is_ast_node(target.obj, Name)
                 and target.obj.ident == "self"
             ):
+                return
+            # type.__static_attributes__ records the lexical spelling of
+            # self writes even when the layout is not known until runtime.
+            if target.name not in info.static_attribute_names:
+                info.static_attribute_names.append(target.name)
+            if info.dynamic_layout:
                 return
             field_name = _mangle_private_name(cd.name, target.name)
             if field_name not in info.field_names:

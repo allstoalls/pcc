@@ -417,6 +417,72 @@ def test_dir_native_five_gc(python_program_compiler, request, explicit_owned_run
                          capfd, provenance_probe="2")
 
 
+DEFAULT_DIR_PROGRAM = '''import gc
+
+class Base:
+    type = None
+    def configure(self, value):
+        self.first = value
+        self.last = value
+        self.first = value
+    @property
+    def dangerous(self):
+        raise AssertionError("dir ran a getter")
+
+class Leaf(Base):
+    label = "leaf"
+    def later(self):
+        self.pending = None
+
+class Slotted:
+    __slots__ = ("plain", "__hidden", "__weakref__")
+
+class Custom(Leaf):
+    def __dir__(self):
+        return ["z", "z", "a"]
+
+def main():
+    item = Leaf()
+    print(Base.__firstlineno__, Base.__static_attributes__, Leaf.__static_attributes__)
+    print(dir(Base))
+    print(dir(Leaf))
+    print(dir(item))
+    item.configure(17)
+    item.extra = 42
+    item.__qualname__ = "instance"
+    print(dir(item))
+    del item.extra
+    del item.first
+    Leaf.live = 1
+    print(dir(item))
+    del Leaf.live
+    gc.collect()
+    print(dir(item))
+    print(dir(Slotted()))
+    print(dir(Custom()))
+    print(sorted(object.__dir__(Custom())))
+    dynamic = type("Dynamic", (), {"label": 3})
+    print(dir(dynamic()))
+
+main()
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_default_dir_matches_cpython(python_program_compiler, request, explicit_owned_runtime,
+                                    tmp_path, capfd):
+    # Python's data model, object.__dir__ and type.__static_attributes__.
+    reference = subprocess.run(
+        [sys.executable, "-I", "-c", DEFAULT_DIR_PROGRAM],
+        text=True, check=True, capture_output=True, timeout=10,
+    )
+    assert reference.stderr == ""
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(DEFAULT_DIR_PROGRAM, reference.stdout, tmp_path, python_program_compiler,
+                         mode, explicit_owned_runtime, capfd, provenance_probe="2")
+
+
 def test_dir_module_subclass_uses_canonical_identity_in_mro():
     class Module(ModuleType):
         pass

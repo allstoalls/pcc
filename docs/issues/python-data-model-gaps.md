@@ -390,6 +390,14 @@ are supported.
 
 ### Phase D8 — dynamic import + introspection (2 weeks)
 
+The native `dir` regression in `tests/python/test_native_class_method_namespace.py`
+compares ordinary classes, instances, inherited methods, declared slots, dictionary
+mutations and an explicit `object.__dir__` call with CPython. PEP 562 module
+hooks and custom methods have separate tests. Default reflection on incomplete
+builtin namespaces remains `explicitly_unimplemented` with the diagnostic
+`native default dir requires complete class and builtin namespaces`.
+Frame-local `dir()` and a full descriptor view of `vars(cls)` remain separate gaps.
+
 Scope:
 - `importlib.import_module(name)` uses pcc's existing closure
   walker for known-static names; falls back gracefully for
