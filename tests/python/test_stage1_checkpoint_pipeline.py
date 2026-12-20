@@ -367,11 +367,17 @@ def test_stage1_graph_binds_actual_compact_wire_and_rejects_named_legacy(tmp_pat
     args = (str(tmp_path/'checkpoint'), 'b'*64, [str(source)], ['main'], [[0]], str(exports),
             str(ast_dir), 'main', (), 'on', ['python','-m','pcc'], 1)
     wire._write_py_ast_wire(str(ast_path), module)
-    with pytest.raises(checkpoint.CheckpointError, match='compact AST wire v3'):
+    with pytest.raises(checkpoint.CheckpointError, match='compact AST wire v4'):
         parallel._prepare_stage1_checkpoint_graph(*args)
     assert graphs == []
     legacy = wire._read_py_ast_wire(str(ast_path))
     wire._write_py_ast_wire_v2(str(ast_path), module)
+    current = ast_path.read_bytes()
+    ast_path.write_bytes(current.replace(b"py_ast.v4", b"py_ast.v3", 1))
+    with pytest.raises(checkpoint.CheckpointError, match='compact AST wire v4'):
+        parallel._prepare_stage1_checkpoint_graph(*args)
+    assert graphs == []
+    ast_path.write_bytes(current)
     assert parallel._prepare_stage1_checkpoint_graph(*args) == 'graph'
     assert graphs[0]['ast_schema'] == checkpoint.AST_SCHEMA == wire._PY_AST_WIRE_SCHEMA_V2
     assert graphs[0]['sources'][0]['ast_sha256'] == checkpoint.file_sha256(str(ast_path))

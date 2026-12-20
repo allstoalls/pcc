@@ -384,11 +384,31 @@ def test_positional_ast_wire_layout_is_version_pinned():
 
     # Any positional field-order change requires a new wire schema version.
     # v3: Call gained builtin_callee.
+    # v4: Arg gained annotation_contract.
     layout = json.dumps(PY_AST_FIELD_NAME_OVERRIDES, sort_keys=True, separators=(",", ":"))
-    assert wire._PY_AST_WIRE_SCHEMA_V2 == "pcc.frontends.python.py_ast.v3"
+    assert wire._PY_AST_WIRE_SCHEMA_V2 == "pcc.frontends.python.py_ast.v4"
     assert hashlib.sha256(layout.encode()).hexdigest() == (
-        "948d98c2aa5c2e8814ac0936fd16d9bed6cea7b39b6843656bc2496e7cab3878"
+        "c43956b1c029b658ba825375e1caa41e4010e5bc8aa3052f38ae7d35489f5da3"
     )
+
+
+@pytest.mark.parametrize("contract", (True, False))
+def test_argument_annotation_contract_requires_versioned_layout(contract):
+    from pcc.frontends.python import pipeline_ast_wire as wire, py_ast as ast
+
+    arg = ast.Arg("x", ast.IntType("int", 64, True), None, "pos", False, contract)
+    payload = wire._py_ast_v2_payload(arg)
+    assert payload["module"]["n"][-2:] == [False, contract]
+    assert wire._decode_py_ast_wire(json.dumps(payload)) == arg
+    assert wire._py_ast_from_wire(wire._py_ast_to_wire(arg)) == arg
+    # Both a stale cache and a new writer reusing the old header must fail
+    # before defaulting or indexing a field with a different meaning.
+    payload["schema"] = "pcc.frontends.python.py_ast.v3"
+    row = payload["module"]["n"]
+    for fields in (row, row[:-1]):
+        payload["module"]["n"] = fields
+        with pytest.raises(wire.PyPipelineError, match=r"schema=.*py_ast\.v3"):
+            wire._decode_py_ast_wire(json.dumps(payload))
 
 
 def test_parallel_codegen_v1_and_private_v2_sidecars_emit_identical_ir(tmp_path, monkeypatch):
@@ -405,7 +425,7 @@ def test_parallel_codegen_v1_and_private_v2_sidecars_emit_identical_ir(tmp_path,
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     monkeypatch.delenv("PCC_STAGE1_CHECKPOINT_DIR", raising=False)
     # Exercise the actual parallel consumer on both wire codecs. The normal
-    # exporter now always writes v3, so a test-only worker wrapper converts
+    # exporter now always writes v4, so a test-only worker wrapper converts
     # just its completed AST files to legacy v1. No production fallback or
     # checkpoint environment knob is required to preserve the differential.
     wrapper = tmp_path / "wire_worker.py"

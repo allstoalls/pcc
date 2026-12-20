@@ -17,7 +17,7 @@ import os
 BUILD_SCHEMA = "pcc.stage1-checkpoint.build.v1"
 GRAPH_SCHEMA = "pcc.stage1-checkpoint.graph.v1"
 MODULE_SCHEMA = "pcc.stage1-checkpoint.module.v1"
-AST_SCHEMA = "pcc.frontends.python.py_ast.v3"
+AST_SCHEMA = "pcc.frontends.python.py_ast.v4"
 OBJECT_FORMAT = "ELF64-LE-ET_REL"
 VALIDATION_SCHEMA = "pcc.stage1-checkpoint.elf-x86-64.v1"
 _RECORD_FIELDS = (
@@ -51,7 +51,7 @@ def require_compact_ast_wire(path: str) -> None:
     prefix = ('{"schema": "' + AST_SCHEMA + '", "files": ').encode("ascii")
     with open(path, "rb") as stream:
         if stream.read(len(prefix)) != prefix:
-            raise CheckpointError("Stage1 checkpoint requires the compact AST wire v3")
+            raise CheckpointError("Stage1 checkpoint requires the compact AST wire v4")
 
 
 def _hex4(value: int) -> str:

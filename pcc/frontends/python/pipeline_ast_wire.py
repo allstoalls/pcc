@@ -16,7 +16,7 @@ from pcc.frontends.python.py_ast_contract import (
 
 
 _PY_AST_WIRE_SCHEMA = "pcc.frontends.python.py_ast.v1"
-_PY_AST_WIRE_SCHEMA_V2 = "pcc.frontends.python.py_ast.v3"
+_PY_AST_WIRE_SCHEMA_V2 = "pcc.frontends.python.py_ast.v4"
 _PY_AST_WIRE_NODE_KEY = "__pcc_py_ast_v1__"
 _PY_AST_WIRE_BYTES_KEY = "__pcc_bytes_v1__"
 

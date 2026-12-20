@@ -521,7 +521,7 @@ def build_identity(options, command: list[str], environment: dict[str, str]) -> 
             "cpu_affinity": sorted(os.sched_getaffinity(0)),
             "stage_timeout_s": options.stage_timeout, "tree_rss_cap_bytes": options.max_tree_rss_bytes,
             "chunk_assignments": "bound by graph identity after full frontend pre-pass"},
-        "wire_contracts": {"worker": "pcc.frontends.python.codegen_worker.v5", "ast": "pcc.frontends.python.py_ast.v3",
+        "wire_contracts": {"worker": "pcc.frontends.python.codegen_worker.v5", "ast": "pcc.frontends.python.py_ast.v4",
             "exports": "pcc.frontends.python.native_exports.v1",
             "indexed_exports": "pcc.frontends.python.native_exports.indexed.v2",
             "effect_summary": "pcc.vthread.effect-summary.v1",

@@ -304,7 +304,7 @@ def test_private_frontend_fallback_preserves_original_decoder(monkeypatch):
     monkeypatch.setattr(wire, "_try_owned_ast_json", lambda text: None, raising=False)
     monkeypatch.setattr(wire, "_maybe_trim_owned_ast_raw_highwater", lambda: None, raising=False)
     monkeypatch.setattr(wire, "json", SimpleNamespace(loads=original))
-    text='{"schema":"pcc.frontends.python.py_ast.v3","files":[],"module":null}'
+    text='{"schema":"pcc.frontends.python.py_ast.v4","files":[],"module":null}'
     assert wire._decode_py_ast_wire(text) is None and seen==[text]
     with pytest.raises(json.JSONDecodeError) as e:
         wire._decode_py_ast_wire('{"x":}')
@@ -379,7 +379,7 @@ def test_owned_ast_raw_highwater_requires_cold_safe_boundary(monkeypatch,reclaim
 def test_owned_ast_raw_trim_only_on_admitted_native_parse(monkeypatch):
     from pcc.frontends.python import pipeline_ast_wire as wire
     seen=[]
-    text='{"schema":"pcc.frontends.python.py_ast.v3","files":[],"module":null}'
+    text='{"schema":"pcc.frontends.python.py_ast.v4","files":[],"module":null}'
     monkeypatch.setattr(wire,"sys",SimpleNamespace(implementation=SimpleNamespace(name="pcc")))
     monkeypatch.setattr(wire,"_maybe_trim_owned_ast_raw_highwater",lambda:seen.append("trim"),raising=False)
     monkeypatch.setattr(wire,"_owned_ast_tape_scan",lambda text:None)
@@ -411,7 +411,7 @@ def _tape_heap(monkeypatch, text, fail_at=0):
 
 def test_compact_ast_scanner_lexical_and_ownership(monkeypatch):
     import struct
-    text = json.dumps({"schema": "pcc.frontends.python.py_ast.v3",
+    text = json.dumps({"schema": "pcc.frontends.python.py_ast.v4",
                        "files": [], "module": {"n": ["IntType", "int", 64, True]}})
     runtime, heap = _tape_heap(monkeypatch, text)
     p = runtime.pcc_json_scan_owned_ast_v2(heap.input)
@@ -429,13 +429,14 @@ def test_compact_ast_scanner_lexical_and_ownership(monkeypatch):
 
 
 def test_compact_ast_scanner_fallback_and_allocation_faults(monkeypatch):
-    def doc(value, schema="pcc.frontends.python.py_ast.v3"):
+    def doc(value, schema="pcc.frontends.python.py_ast.v4"):
         return json.dumps({"schema": schema,
                            "files": [], "module": value})
     bad = [doc({"b": [1]}), doc({"d": {"x": 1}}), doc(1.5), doc(2**62), doc(-2**62-1),
            doc("\ud800"), doc(1)+" trailing", doc(1)[:-1],
            doc(1).replace("1}", "01}"), doc(1, schema="pcc.frontends.python.py_ast.v1"),
            doc(1, schema="pcc.frontends.python.py_ast.v2"),
+           doc(1, schema="pcc.frontends.python.py_ast.v3"),
            doc(1).replace('"module"', '"module":0,"module"')]
     for text in bad:
         runtime, heap = _tape_heap(monkeypatch, text)
@@ -512,6 +513,7 @@ def test_compact_reader_full_preflight_and_constructor_parity(monkeypatch):
         doc("\ud800"), doc(1)+" trailing", doc(1)[:-1],
         doc({"n": ["Unknown"]})+" trailing", doc(1, schema=wire._PY_AST_WIRE_SCHEMA),
         doc(1, schema="pcc.frontends.python.py_ast.v2"),
+        doc(1, schema="pcc.frontends.python.py_ast.v3"),
         json.dumps({"module": 1, "files": [], "schema": wire._PY_AST_WIRE_SCHEMA_V2}),
         doc(1).replace('"module"', '"module":0,"module"'),
     ]
@@ -550,7 +552,7 @@ def test_compact_reader_full_preflight_and_constructor_parity(monkeypatch):
 def test_compact_ast_tape_signed_tagged_integer_boundaries(monkeypatch, token, expected):
     import struct
     # Both the lexical scanner and the real token materializer must agree.
-    text = '{"schema":"pcc.frontends.python.py_ast.v3","files":[],"module":' + token + '}'
+    text = '{"schema":"pcc.frontends.python.py_ast.v4","files":[],"module":' + token + '}'
     runtime, heap = _tape_heap(monkeypatch, text)
     tape_ptr = runtime.pcc_json_scan_owned_ast_v2(heap.input)
     assert tape_ptr and heap.pending is None
@@ -585,7 +587,7 @@ def test_compact_ast_tape_counts_semantic_container_frames(monkeypatch, tagged, 
     value = None
     for _ in range(depth):
         value = {"n": ["UnaryOp", None, None, "+", value]} if tagged else [value]
-    text = json.dumps({"schema": "pcc.frontends.python.py_ast.v3", "files": [], "module": value})
+    text = json.dumps({"schema": "pcc.frontends.python.py_ast.v4", "files": [], "module": value})
     runtime, heap = _tape_heap(monkeypatch, text)
     result = runtime.pcc_json_scan_owned_ast_v2(heap.input)
     assert result and heap.pending is None
@@ -613,7 +615,8 @@ from pcc.extern import extern, c_obj, c_int64
 scan = extern("pcc_json_scan_owned_ast_v2", (c_obj,), c_obj)
 token = extern("pcc_json_owned_ast_v2_token_value", (c_obj, c_int64, c_int64, c_int64), c_obj)
 def main():
-    prefix = '{"schema":"pcc.frontends.python.py_ast.v3","files":[],"module":'
+    prefix = '{"schema":"pcc.frontends.python.py_ast.v4","files":[],"module":'
+    assert scan('{"schema":"pcc.frontends.python.py_ast.v3","files":[],"module":0}') is None
     for text, expected in (("0", 0), ("-0", 0), ("1152921504606846976", 1152921504606846976),
                            ("1469598103934665603", 1469598103934665603),
                            ("4611686018427387903", 4611686018427387903),
@@ -649,7 +652,7 @@ def test_compact_ast_newly_admitted_deep_wide_tape_resource_failures(monkeypatch
     value = 1469598103934665603
     for _ in range(62):
         value = {"n": ["UnaryOp", None, None, "+", value]}
-    text = json.dumps({"schema": "pcc.frontends.python.py_ast.v3", "files": [], "module": value})
+    text = json.dumps({"schema": "pcc.frontends.python.py_ast.v4", "files": [], "module": value})
     runtime, heap = _tape_heap(monkeypatch, text)
     result = runtime.pcc_json_scan_owned_ast_v2(heap.input)
     assert isinstance(heap.objects[result], bytes)

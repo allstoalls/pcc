@@ -1234,7 +1234,7 @@ def _owned_ast_tape_envelope(data, n: int, pos, buf) -> int:
         return -1
     if _owned_ast_tape_exact(data, n, pos, cstr(":"), 1) != 0:
         return -1
-    if _owned_ast_tape_exact(data, n, pos, cstr("\"pcc.frontends.python.py_ast.v3\""), 32) != 0:
+    if _owned_ast_tape_exact(data, n, pos, cstr("\"pcc.frontends.python.py_ast.v4\""), 32) != 0:
         return -1
     if _owned_ast_tape_exact(data, n, pos, cstr(","), 1) != 0:
         return -1
