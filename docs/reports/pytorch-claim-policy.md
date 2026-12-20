@@ -60,6 +60,42 @@ reference header (shared libraries enabled, the other five options disabled),
 both reached the missing C++ header `iosfwd`. This diagnostic used external
 configuration and counts only as a source probe.
 
+### Package header configuration
+
+The shared [header renderer](../../pcc/package/configure_header.py) accepts
+one UTF-8 template and literal feature values. It writes to standard output.
+The build supplies the values after feature detection. It does not evaluate
+project files, inspect the host or run a configuration tool.
+
+```sh
+set -- "$SRC/torch/headeronly/macros/cmake_macros.h.in" \
+    -DC10_BUILD_SHARED_LIBS=ON -DC10_USE_GLOG=OFF -DC10_USE_GFLAGS=OFF \
+    -DC10_USE_NUMA=OFF -DC10_USE_MSVC_STATIC_RUNTIME=OFF \
+    -DC10_USE_ROCM_KERNEL_ASSERT=OFF
+uv run python -m pcc -m pcc.package configure-header "$@" >"$OUT/c10.h"
+```
+
+On macOS arm64, the two compilers above separately compiled the same
+renderer as a program with `--backend self --no-cache --ir-scaffold on`.
+Both binaries had SHA-256
+`e6fa5e04917669b7aaaa01c5bc34637b43e6249ba971eb40921d825705dd4192`
+and linked only libSystem. With an empty tool search path, each rendered
+all four original templates listed below byte-for-byte like the CMake
+3.27.9 reference using the same literal inputs. Both rejected four
+invalid argument cases with exit code 2 and empty stdout.
+
+| Template | Inputs exercised |
+| --- | --- |
+| `torch/headeronly/macros/cmake_macros.h.in` | Six feature flags in the example |
+| `torch/headeronly/version.h.in` | Major 2, minor 16, patch 0 |
+| `aten/src/ATen/Config.h.in` | Numeric CPU feature values and native parallel execution |
+| `caffe2/core/macros.h.in` | Feature flags, compiler name and build flags |
+
+This exercises the generated binaries and the host driver. The new
+`pcc1 -m pcc.package configure-header` route needs a compiler built from
+the updated driver. The [paired driver test](../../tests/python/test_package_configure_header.py)
+checks its output and error handling with external tools unavailable.
+
 Neither path has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,
 strides, view aliasing, reductions, matrix multiplication, gradients,

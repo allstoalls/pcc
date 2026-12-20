@@ -6,6 +6,7 @@ from .build_exec import main as build_exec_main
 from .build_plan import main as build_plan_main
 from .array_core import main as array_core_main
 from .campaign import main as campaign_main
+from .configure_header import main as configure_header_main
 from .extension_abi import main as extension_abi_main
 from .inspect import main as inspect_main
 from .install import main as install_main
@@ -15,6 +16,8 @@ from .wheel_repo import main as wheel_repo_main
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
+    if argv and argv[0] == "configure-header":
+        raise SystemExit(configure_header_main(argv[1:]))
     if argv and argv[0] == "wheel-repo":
         raise SystemExit(wheel_repo_main(argv[1:]))
     if argv and argv[0] == "ext-abi":

@@ -8,6 +8,7 @@ from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEF
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
 from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
 from pcc.package.metadata_paths import package_metadata_paths
+from pcc.package.configure_header import main as _configure_header_main
 
 from pcc.frontends.python.pipeline import compile_python as _compile_python
 from pcc.frontends.python.pipeline import run_self_backend_emit_batch_worker as _run_self_backend_emit_batch_worker
@@ -9642,11 +9643,15 @@ def _run_python_module_from_pcc1(argv) -> int:
         return _run_native_package_ext_abi_from_pcc1(module_args)
     if module_name == "pcc.package.build_plan":
         return _run_native_package_build_plan_from_pcc1(module_args)
+    if module_name == "pcc.package.configure_header":
+        return _configure_header_main(module_args)
     if module_name == "pcc.package.build_exec":
         return _run_native_package_build_exec_from_pcc1(module_args)
     if module_name == "pcc.package.install":
         return _run_native_package_install_from_pcc1(module_args)
     if module_name == "pcc.package":
+        if len(module_args) > 0 and module_args[0] == "configure-header":
+            return _configure_header_main(module_args[1:])
         if len(module_args) > 0 and module_args[0] == "campaign":
             return _run_native_package_campaign_from_pcc1(module_args[1:])
         if len(module_args) > 0 and module_args[0] == "array-core":
