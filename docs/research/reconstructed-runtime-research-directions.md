@@ -276,8 +276,35 @@ first differing stage and classify it with the AGENTS.md drift categories.
 Limits: a same-source oracle catches self-host miscompiles, not frontend logic
 errors, and every dump must be deterministic.
 
-Next gates: pick the corpus (closure modules plus small programs from
-`tests/python`); check that two host runs produce equal dumps; then add pcc1.
+The [artifact reader](../../scripts/research/compare_bootstrap_artifacts.py)
+now compares retained indexed builds without executing the compilers. Supply
+two independent runs of the host compiler for a determinism control. Freeze
+the same source location, runtime, target, cache policy and module order.
+
+```sh
+uv run python scripts/research/compare_bootstrap_artifacts.py \
+  --host "$STAGE1" --control "$REBUILT_STAGE1" --native "$STAGE2" \
+  --modules "$MODULE_COUNT" --programs "$LANGUAGE_CASES"
+```
+
+Each capture has `fe/ast/module_N.json` and `objects/module_N.direct.pco`.
+Nonempty intermediate dumps under `objects` use the same prefix and
+`.pre.ll`, `.ll`, `.pidx` or `.s`. A capture on just one side is incomplete.
+The first differing file per unit is reported with hashes and byte offset.
+Absent optional dumps and empty LLVM placeholders have no comparison credit.
+An object difference may originate in an earlier unobserved pass.
+
+Program directories use `N-CASE/program.py`, `pcc0.out` and `pcc1.out` with
+the process-tree sampler's `result.json`, `stdout` and `stderr` under each
+of `cpython`, `pcc0`, `pcc1`, `pcc0-exec` and `pcc1-exec`. Record one JSON
+object per line in `observations.jsonl` with `case`, `status` (reference exit
+code) and SHA-256 digests under `source`, `pcc0` and `pcc1`. Comparing both
+executions with CPython catches identical binaries with a shared error.
+
+On macOS arm64 at `95d68cd51`, all 833 retained AST and object pairs matched
+and the ten language cases agreed with CPython. The retained pair had no
+second host capture or intermediate IR evidence. Complete-image identity,
+native linkage, memory and elapsed time remain separate bootstrap gates.
 
 ## 10. Test infrastructure concepts
 
