@@ -372,11 +372,14 @@ pcc on macOS arm64, without SIMD code:
 
 | NumPy 2.4.4 compile steps | C | C++ |
 |---|---|---|
-| `_core` extension | 112 of 113 | 17 of 24 |
+| `_core` extension | 113 of 113 | 17 of 24 |
 | Other extensions and tests | 28 of 37 | 2 of 3 |
 
-The count is for pcc running on CPython at commit `f2e0317c4`. It covers
-compilation only, and the nine Cython steps are not attempted.
+The [full scalar count](docs/developer-reference.md#numpy-and-other-packages)
+at `fd4ce8479` covers object emission by pcc0. In a separate macOS arm64 check,
+pcc0 built a native Cython 3.2.4. It regenerated all nine `numpy.random` C
+files byte for byte against Cython running on CPython. All nine compiled to
+objects with pcc0. These separate results do not change the table above.
 
 **NumPy is not supported yet.** The [remaining work](docs/developer-reference.md#numpy-and-other-packages)
 includes compiling these files with `pcc1` and completing both native test runs

@@ -110,6 +110,11 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    its digit buffer. The [reversal check](../tests/python/test_bytearray_reverse.py)
    compares the saved method, descriptor and an exported view with CPython.
    Compare generated C against the configured upstream Cython jobs separately.
+   On macOS arm64, a native Cython 3.2.4 built by pcc0 reproduced all nine
+   configured NumPy 2.4.4 random-module outputs byte for byte. The separate
+   [Cython check](developer-reference.md#numpy-and-other-packages) produced
+   nine arm64 objects with pcc0. Repeat it with pcc1 from the same source
+   and count the complete build before updating the 177-object total.
    Cython also restores caught exceptions independently of the pending C error.
    The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
    replacement, clearing, generator suspension and propagation through finally with
