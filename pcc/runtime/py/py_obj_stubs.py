@@ -5496,14 +5496,23 @@ def py_obj_ascii(o):
     text = py_obj_repr(o)
     if ptr_is_null(text):
         return null()
-    data = py_str_utf8(text)
-    count: int = py_str_byte_len(text)
+    # An ASCII-only repr keeps its original identity. The owned result
+    # holds the immutable backing string for the entire byte scan.
+    payload = text
+    if _type_of(text) != PY_TYPE_STR:
+        payload = py_str_payload(text)
+        if ptr_is_null(payload) != 0:
+            py_decref(text)
+            py_raise_owned(py_exc_new(3, cstr("__repr__ returned non-string")))
+            return null()
+    data = py_str_utf8(payload)
+    count: int = py_str_byte_len(payload)
     index: int = 0
     while index < count and (load_i8(data, index) & 255) < 128:
         index = index + 1
     if index == count:
         return text
-    encoded = py_text_encode_ids(text, 1, 5)
+    encoded = py_text_encode_ids(payload, 1, 5)
     py_decref(text)
     if ptr_is_null(encoded):
         return null()

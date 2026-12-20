@@ -377,7 +377,10 @@ class PercentMemory:
             py_obj_ascii=lambda value: self.rendered(value, 'ascii'),
             py_obj_type_name=type_name,
             py_str_utf8=lambda value: Payload(value),
-            py_str_byte_len=lambda value: len(self.object(value)['data']),
+            py_str_byte_len=lambda value: len(self.object(value)['data'].encode()),
+            py_str_payload=lambda value: value if self.object(value)['role'] == 'str-subclass' else None,
+            py_str_exact_copy=lambda value: self.new(ABI['PY_TYPE_STR'], self.object(value)['data'],
+                                                      'exact-copy', pending=True),
             py_bytes_from_obj=self.bytes_copy, py_bytearray_from_obj=converted_bytearray,
             py_str_new=lambda data, count: (self.park(), self.new(ABI['PY_TYPE_STR'], self.payload(data, count).decode(), 'key', pending=True))[1],
             py_bytes_new=lambda data, count: (self.park(), self.new(ABI['PY_TYPE_BYTES'], self.payload(data, count), 'key', pending=True))[1],
@@ -467,7 +470,7 @@ def test_percent_text_actual_bodies_publish_each_conversion(runtime_source, relo
     argument = model.new(tag, data)
     output = model.buffer(32)
     cursor = model.alloc(72)
-    status = model.env['_percent_text'](output, argument, Payload(b'%s'), cursor, conversion, 0, 0, -1, bytes_mode)
+    status = model.env['_percent_text'](output, argument, Payload(b'%s'), cursor, conversion, 0, 0, -1, bytes_mode, None)
     model.finish()
     assert status == 0 and bytes(model.load(output).value) == expected
     assert (model.collections > 0) == relocate
@@ -482,7 +485,7 @@ def test_percent_conversion_error_survives_temporary_disposal(runtime_source, re
     model = PercentMemory(runtime_source, relocate, failure)
     argument = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
     output = model.buffer(32)
-    status = model.env['_percent_text'](output, argument, Payload(b'%s'), model.alloc(72), 115 if failure == 'rendered' else 98, 0, 0, -1, 0 if failure == 'rendered' else 1)
+    status = model.env['_percent_text'](output, argument, Payload(b'%s'), model.alloc(72), 115 if failure == 'rendered' else 98, 0, 0, -1, 0 if failure == 'rendered' else 1, None)
     model.finish()
     assert status == -1
     assert model.pending == failure + '-error'
@@ -494,7 +497,7 @@ def test_percent_conversion_error_survives_temporary_disposal(runtime_source, re
 def test_percent_wrong_callback_alias_is_disposed_once(runtime_source, relocate):
     model = PercentMemory(runtime_source, relocate, alias=True)
     argument = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
-    status = model.env['_percent_text'](model.buffer(32), argument, Payload(b'%b'), model.alloc(72), 98, 0, 0, -1, 1)
+    status = model.env['_percent_text'](model.buffer(32), argument, Payload(b'%b'), model.alloc(72), 98, 0, 0, -1, 1, None)
     model.finish()
     assert status == -1 and model.pending == 'type-error'
     assert model.disposed.count('method') == 1
@@ -514,7 +517,9 @@ def test_percent_entry_parser_and_final_conversion_keep_result_rooted(runtime_so
     assert (data.encode() if isinstance(data, str) else bytes(data)) == b'TEXT'
     assert model.object(result)['tag'] == format_tag
     assert model.pending is None
-    assert model.objects[value.identity]['refs'] == 2
+    returns_input = format_tag == ABI['PY_TYPE_STR']
+    assert (result.identity == value.identity) is returns_input
+    assert model.objects[value.identity]['refs'] == 2 + int(returns_input)
     assert model.objects[arguments.identity]['refs'] == 1
     assert model.objects[format_obj.identity]['refs'] == 1
 
@@ -555,6 +560,9 @@ def test_percent_other_conversion_and_argument_owners(runtime_source, relocate, 
     baseline = {identity: obj['refs'] for identity, obj in model.objects.items()}
     result = model.env['py_bytes_mod' if case == 'byte-character' else 'py_str_mod'](format_obj, arguments)
     model.finish(result)
+    if case in ("mapping", "star"):
+        assert result.identity == value.identity
+        baseline[value.identity] += 1
     assert all(model.objects[identity]['refs'] == refs for identity, refs in baseline.items())
     if case == 'missing-key':
         assert result is None and model.pending == 'key-error'
@@ -588,7 +596,7 @@ def test_custom_byteslike_result_copies_before_reading_its_payload(runtime_sourc
     model = PercentMemory(runtime_source, relocate, custom_tag=custom_tag)
     value = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
     output = model.buffer(32)
-    status = model.env['_percent_text'](output, value, Payload(b'%b'), model.alloc(72), 98, 0, 0, -1, 1)
+    status = model.env['_percent_text'](output, value, Payload(b'%b'), model.alloc(72), 98, 0, 0, -1, 1, None)
     model.finish()
     assert status == 0 and model.pending is None
     assert bytes(model.load(output).value) == b'BYTES'
@@ -608,3 +616,40 @@ def test_partial_input_copy_failure_releases_only_acquired_owners(runtime_source
     assert result is None and model.pending == 'copy-error'
     assert model.copy_count == copy_failure
     assert all(obj['refs'] == 1 for obj in model.objects.values())
+
+
+@pytest.mark.parametrize("relocate", (False, True))
+@pytest.mark.parametrize("shape", ("identity", "decorated", "exact-copy", "handoff", "excess"))
+def test_rendered_string_subclass_owns_its_payload_through_retirement(runtime_source, relocate, shape):
+    failure = "exact-copy" if shape == "exact-copy" else None
+    model = PercentMemory(runtime_source, relocate, failure)
+    template = "%s" if shape in ("identity", "handoff", "excess") else "<%s>"
+    pattern = model.new(ABI["PY_TYPE_STR"], template)
+    value = model.new(ABI["PY_TYPE_INSTANCE"], "value")
+    arguments = value
+    if shape == "excess":
+        arguments = model.new(ABI["PY_TYPE_TUPLE"], None, children=[value, value])
+    old_refs = {key: entry["refs"] for key, entry in model.objects.items()}
+
+    def render(argument):
+        model.park()
+        assert model.object(argument)["data"] == "value"
+        if shape == "handoff":
+            model.copy_failure = model.copy_count + 1
+        return model.new(ABI["PY_TYPE_INSTANCE"], "café", "str-subclass", pending=True)
+
+    model.env["py_obj_str"] = render
+    result = model.env["py_str_mod"](pattern, arguments)
+    model.finish(result)
+    if shape == "identity":
+        assert model.object(result)["role"] == "str-subclass"
+        assert model.object(result)["data"] == "café"
+    elif shape == "decorated":
+        assert model.object(result)["tag"] == ABI["PY_TYPE_STR"]
+        assert model.object(result)["data"] == "<café>".encode()
+    else:
+        assert result is None and model.pending is not None
+        if shape in ("handoff", "exact-copy"):
+            assert model.pending == ("copy-error" if shape == "handoff" else "exact-copy-error")
+    for key, entry in model.objects.items():
+        assert entry["refs"] == old_refs.get(key, 0) + int(result is not None and key == result.identity)

@@ -3039,7 +3039,8 @@ def _percent_char_body(output, argument, data, cursor, flags: int, width: int, b
     return rc
 
 
-def _percent_text(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int, bytes_mode: int) -> int:
+def _percent_text(output, argument, data, cursor, conversion: int, flags: int, width: int,
+                  precision: int, bytes_mode: int, final_slot: c_ptr) -> int:
     borrowed = stack_alloc(2 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, argument)
     store_ptr(borrowed, C_POINTER_SIZE, null())
@@ -3049,12 +3050,14 @@ def _percent_text(output, argument, data, cursor, conversion: int, flags: int, w
     pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
     status: int = _percent_frame_copy_inputs(slots, borrowed)
     if status == 0:
-        status = _percent_text_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor, conversion, flags, width, precision, bytes_mode, slots)
+        status = _percent_text_body(output, load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), data, cursor,
+                                    conversion, flags, width, precision, bytes_mode, slots, final_slot)
     _percent_frame_finish(slots, borrowed, -1)
     return status
 
 
-def _percent_text_body(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int, bytes_mode: int, slots: c_ptr) -> int:
+def _percent_text_body(output, argument, data, cursor, conversion: int, flags: int, width: int,
+                       precision: int, bytes_mode: int, slots: c_ptr, final_slot: c_ptr) -> int:
     if bytes_mode != 0 and (conversion == 115 or conversion == 98):
         argument_tag: int = _type_of(argument)
         if argument_tag == PY_TYPE_BYTES or argument_tag == PY_TYPE_BYTEARRAY or argument_tag == PY_TYPE_MEMORYVIEW:
@@ -3131,14 +3134,37 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
         else:
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_obj_ascii(argument))
     rendered = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
-    if ptr_is_null(rendered) != 0 or _type_of(rendered) != PY_TYPE_STR:
+    if ptr_is_null(rendered) != 0 or (
+            _type_of(rendered) != PY_TYPE_STR and ptr_is_null(py_str_payload(rendered)) != 0):
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(3, cstr("format argument cannot be converted to string")))
         return -1
+    # A text callback can return a str subclass. Keep its owner distinct
+    # from the exact backing string used for counting and copying bytes.
+    text = rendered
+    if _type_of(rendered) != PY_TYPE_STR:
+        store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE, py_str_exact_copy(rendered))
+        text = load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE)
+        if ptr_is_null(text) != 0:
+            return -1
+    size: int = py_str_byte_len(text)
+    # CPython can publish the last nonempty, unmodified conversion itself
+    # when the writer is empty. Give the outer frame an independent owner
+    # before retiring this callback's references or checking excess args.
+    if (ptr_is_null(final_slot) == 0 and size > 0
+            and (flags & (_PCT_SIGN | _PCT_BLANK)) == 0):
+        chars: int = size
+        if width > 0 or precision >= 0:
+            chars = _utf8_char_count(py_str_utf8(text), size)
+        if width <= chars and (precision < 0 or precision >= chars):
+            if pcc_gc_root_copy(final_slot, ptr_add(slots, _PERCENT_RESULT * C_POINTER_SIZE)) < 0:
+                py_runtime_error_if_unset(cstr("percent format"), cstr("result owner copy failed"))
+                return -1
+            return 0
     rc2: int = _percent_output_text(
         output,
-        py_str_utf8(rendered),
-        py_str_byte_len(rendered),
+        py_str_utf8(text),
+        size,
         flags,
         width,
         precision,
@@ -3358,7 +3384,11 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
             or conversion == 97
             or (bytes_mode != 0 and conversion == 98)
         ):
-            rc = _percent_text(output, argument, data, cursor, conversion, flags, width, precision, bytes_mode)
+            final_slot = null()
+            if bytes_mode == 0 and position == length and load_i64(output, 8) == 0:
+                final_slot = ptr_add(slots, _PERCENT_RESULT * C_POINTER_SIZE)
+            rc = _percent_text(output, argument, data, cursor, conversion, flags, width,
+                               precision, bytes_mode, final_slot)
         elif (
             conversion == 100
             or conversion == 105
@@ -3414,7 +3444,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
     if failed == 0:
         if bytes_mode != 0:
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, _buffer_bytes(output))
-        else:
+        elif ptr_is_null(load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)) != 0:
             store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, _buffer_string(output))
     _buffer_free(output)
     return -1 if failed != 0 else 0
