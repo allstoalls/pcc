@@ -308,6 +308,7 @@ def focused_batch(request, tmp_path_factory):
 
 def _compile_focused(selected, tmp_path_factory):
     from pcc.frontends.python.pipeline import compile_contextual_per_module_fallback_counts
+    from scripts.contextual_fallback import EXPORT_BATCH_SIZE, check_selected
 
     targets = set().union(*(test.focus_modules for test in selected))
     assert targets
@@ -316,10 +317,18 @@ def _compile_focused(selected, tmp_path_factory):
     directory = None
     if any(test.focus_emit_ir for test in selected):
         directory = tmp_path_factory.mktemp("contextual")
-    counts = compile_contextual_per_module_fallback_counts(
-        srcs, mods, targets, ir_scaffold_mode="on",
-        emit_ir_dir=str(directory) if directory is not None else None,
-    )
+    output = str(directory) if directory is not None else None
+    if len(mods) > EXPORT_BATCH_SIZE:
+        # Keep every module's body-derived facts in the production export
+        # graph, but retain only the requested bodies during lowering.
+        counts = check_selected(
+            srcs, mods, targets, jobs=_phase_jobs(len(mods)), ir_scaffold_mode="on",
+            emit_ir_dir=output,
+        )
+    else:
+        counts = compile_contextual_per_module_fallback_counts(
+            srcs, mods, targets, ir_scaffold_mode="on", emit_ir_dir=output,
+        )
     assert set(counts) == targets
     return counts, directory
 

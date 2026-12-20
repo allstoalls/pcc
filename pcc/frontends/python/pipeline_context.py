@@ -1530,8 +1530,6 @@ def compile_contextual_per_module_fallback_counts(
     their real host self-type; ordinary closed-world Modules receive sibling
     schemas without any host binding. Raw single-file probing lacks both.
     """
-    from pcc.frontends.python.type_infer import infer_module as _infer_module
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
     from pcc.frontends.python.pipeline_dependency_closure import _order_module_inits
 
     # The entry, its sibling module inits and the program's module set are
@@ -1547,8 +1545,29 @@ def compile_contextual_per_module_fallback_counts(
     parsed_modules, native_exports, derived_class_map = build_closed_world_context(
         src_paths, module_names, profile=None
     )
+    return _contextual_counts_from_exports(
+        src_paths, module_names, wanted, parsed_modules, module_names,
+        native_exports, derived_class_map, entry_module, sibling_inits,
+        ir_scaffold_mode, emit_ir_dir,
+    )
+
+
+def _contextual_counts_from_exports(
+    src_paths, module_names, wanted, parsed_modules, parsed_names,
+    native_exports, derived_class_map, entry_module, sibling_inits,
+    ir_scaffold_mode: str, emit_ir_dir: Optional[str],
+):
+    """Lower selected bodies with the full program's import and export context.
+
+    The serial builder keeps every body. A worker-based diagnostic can read
+    only the requested bodies from the same pass that produced the exports.
+    In both cases module_names names the entire program, in source order.
+    """
+    from pcc.frontends.python.type_infer import infer_module as _infer_module
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
+
     out = {}
-    for ast_mod, mod_name in zip(parsed_modules, module_names):
+    for ast_mod, mod_name in zip(parsed_modules, parsed_names):
         should_compile = False
         for wanted_name in wanted:
             if mod_name == wanted_name:
@@ -1632,5 +1651,7 @@ def compile_contextual_per_module_fallback_counts(
         finally:
             # Do not overlap the next module with obsolete frontend/text owners.
             codegen = None
+            typed_mod = None
+            ast_mod = None
             ir_text = ""
     return out

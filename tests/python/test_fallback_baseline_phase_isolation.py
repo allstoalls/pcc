@@ -210,3 +210,28 @@ def test_focused_batch_rejects_missing_counts(phase_harness, monkeypatch, tmp_pa
     with pytest.raises(AssertionError):
         baseline._compile_focused([probe], tmp_path_factory)
     assert phase_harness.events == [("closure", None)]
+
+
+def test_large_focused_batch_preserves_the_full_graph(phase_harness, monkeypatch, tmp_path_factory):
+    from scripts import contextual_fallback
+
+    baseline = phase_harness.module
+    names = [f"owner{i}" for i in range(contextual_fallback.EXPORT_BATCH_SIZE + 1)]
+    paths = [name + ".py" for name in names]
+    monkeypatch.setattr(baseline, "_closure_sources", lambda: (paths, names))
+    monkeypatch.setenv("PCC_FALLBACK_PHASE_JOBS", "2")
+    first = SimpleNamespace(focus_modules={names[0]}, focus_emit_ir=False)
+    last = SimpleNamespace(focus_modules={names[-1]}, focus_emit_ir=True)
+    calls = []
+
+    def check(srcs, mods, selected, **options):
+        calls.append((srcs, mods, selected, options))
+        return {names[0]: 3, names[-1]: -1}
+
+    monkeypatch.setattr(contextual_fallback, "check_selected", check)
+    counts, output = baseline._compile_focused([first, last], tmp_path_factory)
+    assert counts == {names[0]: 3, names[-1]: -1}
+    assert output.is_dir()
+    assert calls == [(paths, names, {names[0], names[-1]}, {
+        "jobs": 2, "ir_scaffold_mode": "on", "emit_ir_dir": str(output),
+    })]

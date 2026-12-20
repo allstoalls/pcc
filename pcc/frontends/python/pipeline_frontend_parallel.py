@@ -295,6 +295,7 @@ def _build_vthread_effect_summaries(
     join_strings,
     run_worker_commands,
     pipeline_error,
+    export_batch_size: int = 8,
 ) -> tuple[list[str], int]:
     summary_dir = os.path.join(tmp, "summaries")
     os.makedirs(summary_dir, exist_ok=True)
@@ -302,8 +303,14 @@ def _build_vthread_effect_summaries(
     commands: list[str] = []
     assignments: list[list[int]] = []
     summary_parallel = _summary_worker_parallelism(max_parallel, worker_prefix)
-    summary_chunks = [list(range(index, min(index + 8, len(module_names))))
-                      for index in range(0, len(module_names), 8)]
+    # A host summary worker loads one AST at a time. Reuse a wider host
+    # export batch to amortize interpreter startup and decoding the same
+    # export graph. The native planner owns its separate memory envelope.
+    width = 8
+    if len(worker_prefix) > 1 and export_batch_size > width:
+        width = min(32, export_batch_size)
+    summary_chunks = [list(range(index, min(index + width, len(module_names))))
+                      for index in range(0, len(module_names), width)]
     selected_worker_environment = ""
     if len(worker_prefix) == 1 and _worker_tree_budget_bytes(
         os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
@@ -506,7 +513,10 @@ def build_shared_exports(
     os.makedirs(export_dir, exist_ok=True)
     result_paths: list[str] = []
     commands: list[str] = []
+    export_batch_size = 0
     for worker_index, chunk in enumerate(chunks):
+        if len(chunk) > export_batch_size:
+            export_batch_size = len(chunk)
         manifest_path = os.path.join(
             tmp,
             "export_" + str(worker_index) + ".manifest",
@@ -699,6 +709,7 @@ def build_shared_exports(
             max_parallel=max_parallel,
             ast_dir=ast_dir,
             exports_path=pre_effect_exports_path,
+            export_batch_size=export_batch_size,
             write_manifest=write_manifest,
             shell_quote_arg=shell_quote_arg,
             worker_arg=worker_arg,

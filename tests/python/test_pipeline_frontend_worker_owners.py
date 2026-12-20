@@ -308,7 +308,8 @@ def test_summary_worker_rejects_invalid_assignments(tmp_path, indices):
 
 
 @pytest.mark.parametrize("corruption", [None, "index", "path", "missing"])
-def test_summary_coordinator_batches_and_checks_each_owned_result(tmp_path, corruption):
+@pytest.mark.parametrize("export_size", [None, 12, 32])
+def test_summary_coordinator_batches_and_checks_each_owned_result(tmp_path, corruption, export_size):
     names = ["pkg.module_" + str(i) for i in range(17)]
     manifests = {}
     batches = []
@@ -341,6 +342,7 @@ def test_summary_coordinator_batches_and_checks_each_owned_result(tmp_path, corr
             shell_quote_arg=lambda value: value, worker_arg="worker",
             worker_env_prefix=lambda: "", join_strings=lambda values, separator: separator.join(values),
             run_worker_commands=run_commands, pipeline_error=RuntimeError,
+            **({} if export_size is None else {"export_batch_size": export_size}),
         )
 
     if corruption:
@@ -350,7 +352,12 @@ def test_summary_coordinator_batches_and_checks_each_owned_result(tmp_path, corr
         paths, width = execute()
         assert width == 1
         assert [Path(path).read_text() for path in paths] == names
-    assert batches == [list(range(8)), list(range(8, 16)), [16]]
+    if export_size is None:
+        assert batches == [list(range(8)), list(range(8, 16)), [16]]
+    elif export_size == 12:
+        assert batches == [list(range(12)), list(range(12, 17))]
+    else:
+        assert batches == [list(range(17))]
 
 
 def test_parallel_cache_hit_skips_frontend_worker_execution():
