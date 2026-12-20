@@ -6,6 +6,8 @@ uses the same source tree and runtime, with host compiler discovery disabled.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -160,6 +162,77 @@ def _c_programs(compiler, directory, host, native):
     print("stage parity: C single and separate translation units match pcc0")
 
 
+def _checked_pass_report(report, label):
+    """Fail-open optimization failures can be invisible in a smoke exit code."""
+    if (report.get("opt_level") != 2 or report.get("enabled") is not True
+            or report.get("disabled_passes") != []):
+        raise ValueError(f"{label} did not enable the complete O2 pipeline")
+    passes = report.get("passes")
+    stats = report.get("stats")
+    if not isinstance(passes, dict) or not isinstance(stats, dict):
+        raise ValueError(f"{label} missing optimization pass report")
+    for name, row in passes.items():
+        if not isinstance(row, dict) or row.get("failures") != 0:
+            raise ValueError(f"{label} failed optimization pass {name}: {str(row)[:640]}")
+    for name in ("canonicalize", "alloc-decision", "ssa-loop-phi"):
+        if not passes.get(name, {}).get("runs"):
+            raise ValueError(f"{label} did not run optimization pass {name}")
+    return {
+        **report,
+        "passes": {name: {k: v for k, v in row.items() if k != "total_time_ms"}
+                   for name, row in passes.items()},
+        "stats": {k: v for k, v in stats.items() if not k.endswith(".time_ms")},
+    }
+
+
+def _optimizer_parity(compiler, directory, native):
+    """Compare the same uncached C++ input before target object emission."""
+    from pcc.frontends.c.evaluator.native_artifact import (
+        REQUEST_SCHEMA, RESPONSE_SCHEMA, artifact_from_wire, compile_request,
+    )
+
+    source = directory / "counter.cpp"
+    code = (
+        "struct Counter { int number; bool present; };\n"
+        "void init(Counter *self) { self->number = 0; self->present = false; }\n"
+        "int main() { Counter val; init(&val); return val.present; }\n"
+    )
+    source.write_text(code, encoding="utf-8")
+    request = {
+        "schema": REQUEST_SCHEMA,
+        "unit": {"name": source.name, "path": str(source), "source": code},
+        "base_dir": str(directory), "use_system_cpp": False, "include_dirs": [], "cpp_args": [],
+        "cache_dir": None, "use_compile_cache": False, "frontend_opt_level": 2,
+        "backend_sig": None, "target_triple": "x86_64-unknown-linux-gnu",
+        "fsanitize": None, "evaluation_entry": None,
+    }
+    inputs = directory / "counter-request.json"
+    output = directory / "counter-response.json"
+    raw = json.dumps(request, sort_keys=True).encode("utf-8")
+    inputs.write_bytes(raw)
+    reference = compile_request(request)
+    expected = _checked_pass_report(reference["pass_report"], "pcc0")
+    rc, _, stderr = _run([str(compiler), "--pcc-c-unit-artifact-worker",
+                          str(inputs), str(output)], native)
+    if rc or not output.is_file():
+        raise ValueError(f"{compiler.name} C++ worker failed ({rc}): {stderr[-640:]!r}")
+    response = json.loads(output.read_bytes())
+    if (not isinstance(response, dict) or response.get("schema") != RESPONSE_SCHEMA
+            or response.get("outcome") != "passed"
+            or response.get("request_sha256") != hashlib.sha256(raw).hexdigest()):
+        raise ValueError(f"{compiler.name} C++ worker response does not match the request")
+    actual = artifact_from_wire(response.get("artifact"), source.name)
+    observed = _checked_pass_report(actual["pass_report"], compiler.name)
+    for field in expected.keys() | observed.keys():
+        if field not in expected or field not in observed or expected[field] != observed[field]:
+            raise ValueError(f"{compiler.name} C++ pass report differs from pcc0 in {field}")
+    # pass_stats is the human-readable rendering of the same timed report.
+    for field in ("ir_text", "external_defs", "func_return_types", "function_symbols", "return_type"):
+        if actual[field] != reference[field]:
+            raise ValueError(f"{compiler.name} C++ {field} differs from pcc0")
+    print("stage parity: C++ optimization passes and IR match pcc0")
+
+
 def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment: dict) -> int:
     directory = smoke_source.parent
     host = dict(environment, PYTHONPATH=str(ROOT), PCC_NO_AUTO_PCC1="1",
@@ -177,6 +250,7 @@ def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment
         print("stage parity: Python output matches pcc0")
         _package_site(compiler, directory, host, native)
         _c_programs(compiler, directory, host, native)
+        _optimizer_parity(compiler, directory, native)
         _target_library(compiler, directory, host, native)
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         print(f"stage parity failed for {compiler.name}: {error}", file=sys.stderr)

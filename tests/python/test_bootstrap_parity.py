@@ -1,5 +1,6 @@
 """Behavioral comparisons must precede acceptance of a self-host image."""
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -73,6 +74,55 @@ def test_native_and_host_emit_and_run_the_same_c_inputs(monkeypatch, tmp_path):
         assert host[1] == native[1]
         assert host[2] != native[2]
     assert "--separate-tus" in calls[2][1]
+
+
+@pytest.mark.parametrize("drift", [
+    "timing", "failed", "absent", "skipped", "stat", "wrong-request", "ir", "disabled",
+])
+def test_optimization_barrier_checks_real_reports_and_ir(tmp_path, monkeypatch, drift):
+    from pcc.frontends.c.evaluator.native_artifact import run_native_c_artifact
+
+    compiler = tmp_path / "pcc1"
+    native = parity.native_environment({}, tmp_path)
+
+    def worker(command, environment):
+        assert command[:2] == [str(compiler), "--pcc-c-unit-artifact-worker"]
+        assert environment == native and native["PATH"] == native["PCC_HOST_PCC"]
+        # Exercise the real request, frontend and wire encoder in this
+        # process. A bootstrap runs the selected executable in their place.
+        request, response = command[2:]
+        assert run_native_c_artifact(request, response) == 0
+        path = Path(response)
+        payload = json.loads(path.read_bytes())
+        artifact = payload["artifact"]
+        report = artifact["pass_report"]
+        metric = report["passes"]["canonicalize"]
+        if drift == "timing":
+            metric["total_time_ms"] += 1
+            report["stats"]["pass.canonicalize.time_ms"] += 1
+        elif drift == "failed":
+            metric.update(failures=1, last_status="ran", last_detail="")
+        elif drift == "absent":
+            del report["passes"]["alloc-decision"]
+        elif drift == "skipped":
+            report["passes"]["ssa-loop-phi"].update(runs=0, skips=1)
+        elif drift == "stat":
+            report["stats"]["verify.nodes"] += 1
+        elif drift == "wrong-request":
+            payload["request_sha256"] = "0" * 64
+        elif drift == "ir":
+            artifact["ir_text"] += "; drift\n"
+        elif drift == "disabled":
+            report["disabled_passes"].append("ssa-loop-phi")
+        path.write_text(json.dumps(payload))
+        return 0, b"", b""
+
+    monkeypatch.setattr(parity, "_run", worker)
+    if drift == "timing":
+        parity._optimizer_parity(compiler, tmp_path, native)
+    else:
+        with pytest.raises(ValueError, match="pcc1"):
+            parity._optimizer_parity(compiler, tmp_path, native)
 
 
 def test_windows_compiler_failure_keeps_fault_and_innermost_callers(monkeypatch, tmp_path):
