@@ -2346,7 +2346,7 @@ class ClassLowering:
         self._uniq += 1
         return identifier_symbol(hint) + "." + str(self._uniq)
 
-    def _module_runtime_base_flags(self, bases, local_flags) -> tuple:
+    def _module_runtime_base_flags(self, bases, local_flags, module_attributes) -> tuple:
         """Per base: True when only the class statement's execution knows it.
 
         CPython evaluates the base expressions when the class statement runs.
@@ -2369,7 +2369,7 @@ class ClassLowering:
         any_runtime = False
         merged = []
         for index, runtime in enumerate(flags):
-            if index < len(local_flags) and local_flags[index]:
+            if index in module_attributes or (index < len(local_flags) and local_flags[index]):
                 runtime = True
             if not runtime and (self._base_names_extension_value(bases[index])
                                 or self._base_names_module_value(bases[index])):
@@ -2900,7 +2900,7 @@ class ClassLowering:
         )
         self.parent._slot_call_check_status(status, "abc class creation", cd.span)
 
-    def _normalize_native_class_bases(self, cd: ClassDef) -> ClassDef:
+    def _normalize_native_class_bases(self, cd: ClassDef) -> tuple:
         """Bind qualified owned bases to their collision-safe class identities.
 
         Field inheritance, method lookup and runtime MRO construction all use
@@ -2910,9 +2910,11 @@ class ClassLowering:
         from pcc.frontends.python.pipeline_import_policy import (
             CLASS_LOWERING_OWNED_BASES,
             COMPILE_TIME_ONLY_IMPORT_MODULES,
+            owned_base_module,
         )
 
         bases = []
+        runtime_attributes = []
         changed = False
         bare_protocol = False
         for base in cd.bases:
@@ -2985,7 +2987,9 @@ class ClassLowering:
                     )
                     base = Name(base.span, base.ty, base_info.name)
                     changed = True
-                elif exported.get("kind") != "module_global":
+                elif exported.get("kind") == "module_global":
+                    runtime_attributes.append(len(bases))
+                else:
                     raise ClassLoweringError("native class base is not a class: " + module_name + "." + base.name)
             elif _is_ast_node(base, Attr):
                 from pcc.frontends.python.pipeline_closed_world import qualified_class_base_name
@@ -2993,15 +2997,25 @@ class ClassLowering:
                     base, self.parent.ast_module.body, cd,
                     self.parent.ast_module.name or "", cd.span.file,
                 )
-                owner, separator, _leaf = qualified.rpartition(".")
-                if separator and owner in (self.parent._native_module_exports or {}):
-                    raise ClassLoweringError("native class base is unavailable: " + qualified)
+                owner, separator, leaf = qualified.rpartition(".")
+                table = self.parent._native_module_exports or {}
+                if separator and owner in table:
+                    # A compiled module may publish a class via globals()[key].
+                    # Execute the original attribute read at the class statement
+                    # so both the actual base and a missing attribute survive.
+                    # Context-only exports and compiler stubs have no such module.
+                    if (owned_base_module(owner)
+                            or not self.parent._native_export_module_in_program(owner)
+                            or leaf in table[owner]):
+                        raise ClassLoweringError("native class base is unavailable: " + qualified)
+                    runtime_attributes.append(len(bases))
             bases.append(base)
         if not changed:
-            return cd
-        return ClassDef(cd.span, cd.name, tuple(bases), cd.keywords,
-                        self._class_body_with_orig_bases(cd), cd.decorators,
-                        cd.source_name)
+            return cd, runtime_attributes
+        normalized = ClassDef(cd.span, cd.name, tuple(bases), cd.keywords,
+                              self._class_body_with_orig_bases(cd), cd.decorators,
+                              cd.source_name)
+        return normalized, runtime_attributes
 
     def _typing_collections_abc_base(self, target):
         """``collections.abc.X`` for a base naming typing's alias of it.
@@ -3109,7 +3123,7 @@ class ClassLowering:
         if valueclass:
             dataclass_options["frozen"] = True
         original_cd = cd
-        cd = self._normalize_native_class_bases(cd)
+        cd, runtime_attributes = self._normalize_native_class_bases(cd)
         runtime_decorators: list[Expr] = []
         for dec in original_cd.decorators:
             dname = _simple_decorator_name(dec)
@@ -3167,6 +3181,7 @@ class ClassLowering:
 
         runtime_bases = self._module_runtime_base_flags(
             cd.bases, self.parent._local_class_runtime_bases.get(cd.name, ()),
+            runtime_attributes,
         )
         self._reject_owned_module_bases(cd, runtime_bases)
         if not runtime_bases:

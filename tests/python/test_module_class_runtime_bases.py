@@ -17,8 +17,10 @@ import textwrap
 import pytest
 
 from pcc.frontends.python import type_infer
+from pcc.frontends.python.codegen.class_gen import ClassLoweringError
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.pipeline_context import build_closed_world_context
 from pcc.frontends.python.py_lift import parse_and_lift
 
 
@@ -244,6 +246,80 @@ def _runtime_layout_calls(source, constructor="py_class_new_runtime_layout"):
     module = type_infer.infer_module(parse_and_lift(source, "bases.py", "bases"))
     text = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
     return len(re.findall(r"call [^\n]*@" + constructor + r"\(", text))
+
+
+_PUBLISHED = """class Parent:
+    def inherited(self):
+        return 42
+
+mapping = {"Published": Parent}
+for key in mapping:
+    globals()[key] = mapping[key]
+"""
+_CONSUMER = """from . import provider as types_here
+
+class Child(types_here.Published):
+    pass
+
+print(Child.__bases__[0] is types_here.Parent, Child().inherited())
+try:
+    class Missing(types_here.NoSuchClass):
+        pass
+except AttributeError:
+    print("missing")
+"""
+
+
+def _write_published_package(tmp_path):
+    package = tmp_path / "records"
+    package.mkdir()
+    paths = []
+    for filename, source in (("__init__.py", ""), ("provider.py", _PUBLISHED), ("consumer.py", _CONSUMER)):
+        path = package / filename
+        path.write_text(source)
+        paths.append(str(path))
+    main = tmp_path / "app.py"
+    main.write_text("import records.consumer\n")
+    return main, paths
+
+
+def _published_base_codegen(tmp_path):
+    _, paths = _write_published_package(tmp_path)
+    modules, exports, derived = build_closed_world_context(
+        paths, ["records", "records.provider", "records.consumer"],
+    )
+    assert "Published" not in exports["records.provider"]
+    consumer = next(m for m in modules if m.name == "records.consumer")
+    external = {name: value for name, value in exports.items() if name != consumer.name}
+    typed = type_infer.infer_module(consumer, external_exports=external, derived_class_map=derived)
+    codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
+    codegen._native_module_exports = exports
+    codegen._program_module_names = set(exports)
+    codegen._sibling_module_inits = tuple(external)
+    return codegen, typed
+
+
+def test_compiled_module_can_publish_a_base_through_globals(tmp_path):
+    codegen, typed = _published_base_codegen(tmp_path)
+    text = str(codegen.generate(typed))
+    assert len(re.findall(r"call [^\n]*@py_class_new_runtime_layout\(", text)) == 2
+
+
+def test_context_only_export_cannot_supply_a_runtime_base(tmp_path):
+    codegen, typed = _published_base_codegen(tmp_path)
+    codegen._program_module_names.remove("records.provider")
+    codegen._sibling_module_inits = ("records",)
+    with pytest.raises(ClassLoweringError, match="native class base is unavailable: records.provider.Published"):
+        codegen.generate(typed)
+
+
+@pytest.mark.integration
+def test_published_base_preserves_identity_and_missing_lookup(tmp_path, pcc_runtime_archive):
+    main, _ = _write_published_package(tmp_path)
+    reference = subprocess.run([sys.executable, str(main)], capture_output=True, text=True, timeout=30)
+    expected = (0, "True 42\nmissing\n", "")
+    assert (reference.returncode, reference.stdout, reference.stderr) == expected
+    assert _run_native(main, pcc_runtime_archive) == expected
 
 
 @pytest.mark.parametrize("header,base", [
