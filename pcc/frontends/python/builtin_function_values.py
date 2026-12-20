@@ -676,6 +676,11 @@ def inject_builtin_function_values(module: Module) -> Module:
     # A builtin whose name the module binds is the fallback of every read
     # of that name while the binding is unbound, its calls included.
     for name in module_bound_names(module.body):
+        # Unlike directly lowered calls, every read and call of these
+        # names was already visited above. A declaration alone needs no
+        # wrapper that would import the source evaluator.
+        if name in _WRAPPER_ONLY:
+            continue
         if name in _SOURCES or name in SITE_BUILTIN_NAMES:
             found.add(name)
     if module.name == "_sitebuiltins":

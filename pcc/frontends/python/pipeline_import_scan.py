@@ -172,6 +172,20 @@ def _source_calls_sys_audit(source: str) -> bool:
     return ".audit(" in source or ".addaudithook(" in source
 
 
+_EVALUATOR_BUILTINS = ("compile", "eval", "exec")
+
+
+def _function_declaration_name(source, start, end):
+    """Only the identifier in a def header, never defaults or annotations."""
+    if end >= len(source) or source[end] not in "( \t[":
+        return False
+    cursor = start
+    while cursor and source[cursor - 1] in " \t":
+        cursor -= 1
+    return (cursor != start and cursor >= 3 and source[cursor - 3:cursor] == "def"
+            and (cursor == 3 or source[cursor - 4] in " \t\n\r\f"))
+
+
 def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     """Whether ``source`` names one of the builtins ``names``.
 
@@ -189,9 +203,24 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
             after = source[end] if end < len(source) else " "
             if (not (before.isalnum() or before == "_" or before == ".")
                     and not (after.isalnum() or after == "_")):
+                if (type(source) is str and name in _EVALUATOR_BUILTINS
+                        and _function_declaration_name(source, start, end)):
+                    start = source.find(name, end)
+                    continue
                 return True
             start = source.find(name, start + 1)
     return False
+
+
+def _formatted_source_needs_evaluator(source):
+    """Read the literal scan that produced the mask. Keep a conservative
+    fallback if a caller replaced that scan or the cache was evicted."""
+    if type(source) is not str:
+        return False
+    active = _FORMATTED_EVALUATOR_CACHE.get(source)
+    if active is not None:
+        return active
+    return "{" in source and _source_names_builtin(source, _EVALUATOR_BUILTINS)
 
 
 def _iter_source_import_specs_with_scope_state(
@@ -213,7 +242,7 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_audit")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
-    if _source_names_builtin(source, ("compile", "eval", "exec")) or ".exec_module(" in source:
+    if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
     lines = _source_import_lines_with_scope_state(source, top_level_only, scope_state)
@@ -557,6 +586,7 @@ def _source_after_unescaped_delimiter(
 def _source_import_discovery_line(
     raw_line: str,
     continued_quote: str,
+    formatted=None,
 ) -> tuple[str, str]:
     """Mask literals/comments in one line without codepoint indexing."""
     out: list[str] = []
@@ -566,8 +596,13 @@ def _source_import_discovery_line(
             remaining,
             continued_quote,
         )
+        if formatted is not None and formatted[0] and not formatted[1]:
+            if _source_names_builtin(raw_line, _EVALUATOR_BUILTINS):
+                formatted[1] = True
         if not found:
             return "", continued_quote
+        if formatted is not None:
+            formatted[0] = False
         out.append(" ")
         continued_quote = ""
 
@@ -582,7 +617,8 @@ def _source_import_discovery_line(
         if marker_pos < 0:
             out.append(remaining)
             break
-        out.append(remaining[:marker_pos])
+        prefix = remaining[:marker_pos]
+        out.append(prefix)
         if marker == "#":
             break
 
@@ -596,6 +632,26 @@ def _source_import_discovery_line(
             after_open,
             delimiter,
         )
+        # Imports ignore string contents, but a formatted expression can
+        # still read a builtin. Only inspect the actual literal on this
+        # pass. Keep the text mask and all its line boundaries unchanged.
+        if (formatted is not None and not formatted[1]
+                and (prefix.endswith(("f", "F", "t", "T"))
+                     or prefix[-2:].lower() in ("fr", "tr"))):
+            formatted[0] = not found
+            end = len(after_open) - len(remaining)
+            candidate = after_open[:end]
+            left = candidate.find("{")
+            right = candidate.rfind("}")
+            if found and left >= 0 and candidate.count("{") != candidate.count("}"):
+                # A replacement field can reuse the enclosing quote. The
+                # simple import mask may have stopped inside its expression.
+                candidate = after_open
+            elif found and 0 <= left < right:
+                candidate = candidate[left:right]
+            if not found or left >= 0:
+                if _source_names_builtin(candidate, _EVALUATOR_BUILTINS):
+                    formatted[1] = True
         out.append(" ")
         if not found:
             continued_quote = delimiter
@@ -609,9 +665,11 @@ def _source_import_discovery_line(
 # process that compiles many programs from growing without limit.
 _SCAN_CACHE_MAX_ENTRIES = 4096
 _DISCOVERY_TEXT_CACHE: dict = {}
+_FORMATTED_EVALUATOR_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
 _OWNED_DISCOVERY_TEXT_CACHE: dict = _DISCOVERY_TEXT_CACHE
+_OWNED_FORMATTED_EVALUATOR_CACHE: dict = _FORMATTED_EVALUATOR_CACHE
 _OWNED_WITHOUT_TYPE_CHECKING_CACHE: dict = _WITHOUT_TYPE_CHECKING_CACHE
 _OWNED_WITHOUT_IMPLEMENTATION_CACHE: dict = _WITHOUT_IMPLEMENTATION_CACHE
 
@@ -625,10 +683,12 @@ def release_owned_coordinator_lexical_caches() -> bool:
     worker processes own independent lexical caches.
     """
     if (_DISCOVERY_TEXT_CACHE is not _OWNED_DISCOVERY_TEXT_CACHE
+            or _FORMATTED_EVALUATOR_CACHE is not _OWNED_FORMATTED_EVALUATOR_CACHE
             or _WITHOUT_TYPE_CHECKING_CACHE is not _OWNED_WITHOUT_TYPE_CHECKING_CACHE
             or _WITHOUT_IMPLEMENTATION_CACHE is not _OWNED_WITHOUT_IMPLEMENTATION_CACHE):
         return False
     _DISCOVERY_TEXT_CACHE.clear()
+    _FORMATTED_EVALUATOR_CACHE.clear()
     _WITHOUT_TYPE_CHECKING_CACHE.clear()
     _WITHOUT_IMPLEMENTATION_CACHE.clear()
     return True
@@ -789,16 +849,26 @@ def _source_import_discovery_text(source: str) -> str:
         return cached
     out: list[str] = []
     continued_quote = ""
+    # State holds whether the continued quote is formatted and whether
+    # any formatted string has named a source-evaluation builtin.
+    formatted = None
+    if (type(source) is str and "{" in source
+            and ("compile" in source or "eval" in source or "exec" in source)):
+        formatted = [False, False]
     for raw_line in source.splitlines():
         masked_line, continued_quote = _source_import_discovery_line(
             raw_line,
             continued_quote,
+            formatted,
         )
         out.append(masked_line)
         out.append("\n")
     masked = "".join(out)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _DISCOVERY_TEXT_CACHE.clear()
+        _FORMATTED_EVALUATOR_CACHE.clear()
+    if type(source) is str:
+        _FORMATTED_EVALUATOR_CACHE[source] = formatted is not None and formatted[1]
     _DISCOVERY_TEXT_CACHE[source] = masked
     return masked
 

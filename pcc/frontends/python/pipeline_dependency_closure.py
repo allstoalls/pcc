@@ -1580,6 +1580,10 @@ def _source_absolute_imports_for_discovery_with_field_state(
         if mod_name and not mod_name.startswith(".") and mod_name not in seen:
             seen.add(mod_name)
             out.append(mod_name)
+    if (include_function_bodies and "_pcc_eval" not in seen
+            and _pipeline_import_scan._formatted_source_needs_evaluator(source)):
+        seen.add("_pcc_eval")
+        out.append("_pcc_eval")
     for mod_name, imported_names in _iter_source_import_from_specs(
         scan_source,
         top_level_only=False,

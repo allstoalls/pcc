@@ -15,6 +15,28 @@ from tests.python.owned_regression_support import assert_owned_program, explicit
     ("import re\npattern = re.compile('compile')\n", False),
     ("# compile the source\nmessage = 'compile(1)'", False),
     ("compiled = recompile(source)", False),
+    ("def compile(pattern): return pattern", False),
+    ("def   compile( pattern ): return pattern", False),
+    ("class P:\n    def eval(self): pass", False),
+    ("async def exec(value): return value", False),
+    ("f = compile\ndef compile(v): return v", True),
+    ("def compile(v=compile): return v", True),
+    ("def compile(v): return v\ndel compile\nf = compile", True),
+    ("def compile(v): return v\nf = builtins.compile", True),
+    ("def compile(v): return v\nprint(f'{eval(v)}')", True),
+    ("print(F'{compile}')", True),
+    ("print(fr'{builtins.exec}')", True),
+    ("print(f'{item} compile unrelated')", False),
+    ("print(f'compile {item}')", False),
+    ("print(f'''line\n{eval(value)}\nend''')", True),
+    ("print(rF'''line\n{compile}\nend''')", True),
+    ("print(f'''line\nno builtin\nend''')\ndef eval(x): pass", False),
+    ("print(f'{item:{eval(width)}}')", True),
+    ("print(f'{item} {'a' or eval(value)}')", True),
+    ("print(t'{exec}')", True),
+    ("print(tr'{eval(code)}')", True),
+    ("print('''line\n{eval(x)}\nend''')\ndef eval(x): pass", False),
+    ("print(f'{item}')\n# compile()\ndef compile(src): pass", False),
 ])
 def test_compile_adds_the_parser_only_for_a_builtin_reference(text, uses_parser):
     from pcc.frontends.python.pipeline_dependency_closure import (
@@ -23,6 +45,26 @@ def test_compile_adds_the_parser_only_for_a_builtin_reference(text, uses_parser)
 
     imports = _source_absolute_imports_for_discovery_with_field_state(text)
     assert imports.count("_pcc_eval") == int(uses_parser)
+
+
+@pytest.mark.parametrize("name", ("eval", "exec", "compile"))
+@pytest.mark.parametrize("use", ("", "before", "after", "delete", "default"))
+def test_only_real_reads_of_wrapper_only_names_inject_the_evaluator(name, use):
+    from pcc.frontends.python.builtin_function_values import BUILTIN_VALUE_PREFIX
+    from pcc.frontends.python.py_ast import FuncDef
+    from pcc.frontends.python.py_lift import parse_and_lift
+    default = "=" + name if use == "default" else ""
+    source = f"def {name}(value{default}): return value\n"
+    if use == "before":
+        source = f"f = {name}\n" + source
+    if use == "after":
+        source += f"f = {name}\n"
+    if use == "delete":
+        source += f"del {name}\nf = {name}\n"
+    module = parse_and_lift(source, "bindings.py", "bindings")
+    definitions = [stmt.name for stmt in module.body if isinstance(stmt, FuncDef)]
+    assert name in definitions
+    assert definitions.count(BUILTIN_VALUE_PREFIX + name) == int(bool(use))
 
 
 PROGRAM = r'''

@@ -6,6 +6,7 @@ from pcc.frontends.python import pipeline, pipeline_import_scan as scan
 
 NAMES = (
     "_DISCOVERY_TEXT_CACHE",
+    "_FORMATTED_EVALUATOR_CACHE",
     "_WITHOUT_TYPE_CHECKING_CACHE",
     "_WITHOUT_IMPLEMENTATION_CACHE",
 )
