@@ -58,6 +58,7 @@ py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_capi_module_from_def = extern("pcc_capi_module_from_def", (c_ptr,), c_ptr)
 pcc_capi_type_type_ready = extern("pcc_capi_type_type_ready", (), c_void)
+pcc_capi_publish_exceptions = extern("pcc_capi_publish_exceptions", (), c_int32)
 pcc_capi_module_run_exec_slots = extern(
     "pcc_capi_module_run_exec_slots", (c_ptr, c_ptr), c_int32
 )
@@ -341,6 +342,10 @@ def _native_extension_import_into(module_name, path, slots) -> None:
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
         return
 
+    if pcc_capi_publish_exceptions() != 0:
+        if py_err_occurred() == 0:
+            _runtime_error(cstr("native extension import failed"), cstr("exception class initialization failed"))
+        return
     # Constructors run inside dlopen, before module/type registries exist.
     # A managed executable's young-root proof ends before that first foreign
     # instruction, even if the import later fails or unloads its module.

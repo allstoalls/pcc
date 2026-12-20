@@ -48,12 +48,18 @@ from pcc.extern import (
     extern,
 )
 from pcc.unsafe import (
+    atomic_cas_i64,
+    atomic_load_i32,
+    atomic_load_i64,
+    atomic_store_i32,
     cstr,
     define_global_i32,
+    define_global_ptr_array,
     define_global_ptr_to_global,
     free,
     global_load_ptr,
     global_addr,
+    int_to_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -138,11 +144,9 @@ pcc_stdio_float_raw_capacity = extern(
 )
 
 # --- PyExc_* singleton data symbols -------------------------------------
-# Mirror of the removed py_capi_shim.c: each PyExc_* is a linker-visible pointer global
-# whose value is the address of a stable sentinel int.  C extensions compare
-# `PyErr_ExceptionMatches(PyExc_ValueError)` / pass PyExc_* into error
-# setters, so the addresses must be stable and distinct per class.  IOError
-# deliberately aliases the OSError sentinel (CPython aliases the type).
+# Early error handling can identify exceptions before the builtin class
+# cache exists. The loader publishes the canonical classes before foreign
+# code can retain these pointers or store them in a Python container.
 define_global_i32("pcc_capi_value_error_sentinel", 0)
 define_global_i32("pcc_capi_type_error_sentinel", 0)
 define_global_i32("pcc_capi_runtime_error_sentinel", 0)
@@ -222,6 +226,45 @@ define_global_ptr_to_global("PyExc_FutureWarning", "pcc_capi_future_warning_sent
 # Native C-API users observe the same valid object as compiled Python.
 define_global_ptr_to_global("Py_Ellipsis", "py_ellipsis_storage")
 
+define_global_i32("pcc_capi_exceptions_ready", 0)
+define_global_ptr_array(
+    "pcc_capi_exception_exports",
+    "PyExc_ValueError", "PyExc_TypeError", "PyExc_RuntimeError",
+    "PyExc_KeyError", "PyExc_IndexError", "PyExc_AttributeError",
+    "PyExc_MemoryError", "PyExc_OverflowError", "PyExc_SystemError",
+    "PyExc_NameError", "PyExc_UnboundLocalError", "PyExc_GeneratorExit",
+    "PyExc_NotImplementedError", "PyExc_BaseException", "PyExc_Exception",
+    "PyExc_ArithmeticError", "PyExc_LookupError", "PyExc_OSError",
+    "PyExc_IOError", "PyExc_AssertionError", "PyExc_StopIteration",
+    "PyExc_StopAsyncIteration", "PyExc_ZeroDivisionError", "PyExc_ReferenceError",
+    "PyExc_BufferError", "PyExc_ImportError", "PyExc_ModuleNotFoundError",
+    "PyExc_ImportWarning", "PyExc_FloatingPointError", "PyExc_RecursionError",
+    "PyExc_UnicodeDecodeError", "PyExc_UnicodeEncodeError", "PyExc_UnicodeError",
+    "PyExc_Warning", "PyExc_UserWarning", "PyExc_RuntimeWarning",
+    "PyExc_DeprecationWarning", "PyExc_FutureWarning",
+)
+
+
+@c_abi_typed_export("pcc_capi_publish_exceptions", "i32", ())
+def pcc_capi_publish_exceptions() -> int:
+    if atomic_load_i32(global_addr("pcc_capi_exceptions_ready"), 0, "acquire") != 0:
+        return 0
+    # py_exc_builtin_class publishes an immortal, rooted cache winner.
+    # Racing loaders may build the same classes. Only the loader that
+    # still sees the original slot value can replace that value.
+    i: int = 0
+    while i < 38:
+        slot = load_ptr(global_addr("pcc_capi_exception_exports"), i * 8)
+        old: int = atomic_load_i64(slot, 0, "acquire")
+        tag: int = pcc_capi_exception_tag(int_to_ptr(old))
+        cls = py_exc_builtin_class(tag)
+        if ptr_is_null(cls):
+            return -1
+        if old != ptr_to_int(cls):
+            atomic_cas_i64(slot, 0, old, ptr_to_int(cls), "acq_rel", "acquire")
+        i += 1
+    atomic_store_i32(global_addr("pcc_capi_exceptions_ready"), 0, 1, "release")
+    return 0
 
 
 @c_abi_typed_export("pcc_capi_exception_tag", "i32", ("ptr",))
@@ -306,7 +349,7 @@ def pcc_capi_exception_tag(type) -> int:
 
 
 def _exception_token(obj) -> int:
-    # PyExc_* point to small native tokens, never read them as heap objects.
+    # During bootstrap PyExc_* may still hold the early native tokens.
     # The tag lookup historically uses Exception as its unknown fallback.
     if ptr_eq(obj, global_load_ptr("PyExc_Exception")):
         return 1
