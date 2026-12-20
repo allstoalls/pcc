@@ -1,9 +1,8 @@
 # Runtime and compiler research directions
 
-Sections 1-4: 2026-10-09, **reconstruction from prior discussion, not
-validation**. Sections 5-12: 2026-10-18, concepts from other ahead-of-time
-compilers; nothing in them is implemented or measured in pcc yet. The
-recommended order and the current state are at the end.
+Sections 1–4 reconstruct the October 9 discussion. Sections 5–12 collect
+ideas from October 18. Dated measurements in sections 6 and 9 describe
+the current evidence separately from the original proposals.
 
 Sections 1-4 preserve four technical directions and the safety contracts needed
 to resume them. The original research artifacts, candidate patches, and test
@@ -196,6 +195,34 @@ changing codegen. Then drop checks behind an option, add native tests for each
 excluded case (MemoryError injection, `__del__` during decref, recursion,
 signals), run GC0-GC4, and measure dynamic `py_err_occurred` calls and Stage2
 phase time.
+
+### Static call sites on macOS arm64, 2026-12-20
+
+At `9105229b6406fb350bba4e0416a45c8733d7bed4`, the
+[read-only census](../../scripts/research/runtime_effect_census.py) found
+7,772,599 BL and 76 BLR instructions in the 833 pre-link objects. The runtime
+receipt verified all 184 IR inputs. Of 15,290 definitions, 412 unique external
+functions met the acyclic scalar read-only filter, including one transitive
+case. Only 15 of those functions were unambiguous targets of compiler calls.
+They account for 71,804 static sites (0.924%), mostly `py_obj_type_tag`
+(50,991), `py_func_slot_has_native_entry` (10,615) and `py_tuple_len` (8,759).
+
+Run this on each retained set with the matching runtime archive receipt.
+
+```sh
+uv run python -m scripts.research.runtime_effect_census \
+  "$STAGE/objects" "$RUNTIME.a.provenance.json" --modules 833
+```
+
+The two reports had identical SHA-256
+`5a9c2e703ac46605f075d0fdf39eafd8b1dfe95a9dfbfbd41660a1ccbe1c410d`.
+The filter rejects writes, atomics, indirect calls, unknown definitions,
+back edges and recursive components. It assumes valid emitted IR and excludes
+weak references and program overrides from attribution. Static counts give
+no dynamic time estimate. Keep every exception check and stack map until
+independent proofs cover pending errors, implicit polls, instrumentation
+and liveness. The historical multi-collector proposal above predates the
+single-collector contract.
 
 ## 7. Closed-world write-escape proof for module and builtins bindings
 
