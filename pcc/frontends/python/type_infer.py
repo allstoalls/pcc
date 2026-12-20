@@ -7868,6 +7868,26 @@ def _preload_index_plan(external_exports, replay_plan=None):
 # ---------------------------------------------------------------------------
 
 
+def _may_be_class_binding(ctx: _InferCtx, scope: _Scope, value: Expr) -> bool:
+    """A class reference carries the constructor schema, not an instance layout."""
+    if isinstance(value, Name):
+        return scope.is_class_object(value.ident)
+    if isinstance(value, IfExpr):
+        return (_may_be_class_binding(ctx, scope, value.then_e)
+                or _may_be_class_binding(ctx, scope, value.else_e))
+    if isinstance(value, Attr):
+        parts = [value.name]
+        head = value.obj
+        while isinstance(head, Attr):
+            parts.append(head.name)
+            head = head.obj
+        if isinstance(head, Name):
+            parts.append(head.ident)
+            parts.reverse()
+            return isinstance(ctx.class_types.get(".".join(parts)), ClassType)
+    return False
+
+
 def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
     from pcc.frontends.python.py_ast import assignment_storage_annotation
     if not stmt.has_value:
@@ -7980,6 +8000,12 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         value = replace(value, ty=bind_ty)
 
     published_scope = scope is ctx.globals and stmt.annotation is None
+    if (scope is not ctx.globals and isinstance(bind_ty, ClassType)
+            and not bind_ty.valueclass and _may_be_class_binding(ctx, scope, value)):
+        # The actual class remains in its object slot. A later join with a
+        # subclass or a real instance must not reintroduce an instance read.
+        # Known constructors retain their own codegen class-object hint.
+        bind_ty = TYPE_DYN
     new_targets = []
     for tgt in stmt.targets:
         if isinstance(tgt, Name):

@@ -59,6 +59,46 @@ def test_field_hiding_a_literal_class_value_is_read_by_its_slot():
     assert not _calls(body, "py_obj_getattr")
 
 
+_ALIAS_CLASSES = """class Node:
+    type = None
+    def assign(self, value):
+        self.type = value
+
+class Literal(Node):
+    pass
+
+class Integer(Literal):
+    type = 4
+"""
+
+
+@pytest.mark.parametrize("binding", [
+    "cls = Literal",
+    "cls = Literal\n    if flag:\n        cls = Integer",
+    "cls = Literal\n    if flag:\n        cls = Literal()",
+    "cls = Integer() if flag else Integer",
+    "alias = Integer\n    cls = alias",
+])
+def test_class_alias_is_not_a_proven_instance(binding):
+    # Language Reference 3.3.2.1. A class and an instance sharing a
+    # declaration have distinct attribute lookup protocols.
+    program = _ALIAS_CLASSES + "\ndef probe(flag):\n    " + binding + "\n    return cls.type\n"
+    body = _function(_emit(program))
+    assert not _calls(body, "py_instance_get_field")
+    assert _calls(body, "py_obj_getattr")
+
+
+def test_constructor_arms_keep_their_common_instance_layout():
+    body = _function(_emit(_ALIAS_CLASSES + """
+def probe(flag):
+    item = Literal()
+    if flag:
+        item = Integer()
+    return item.type
+"""))
+    assert len(_calls(body, "py_instance_get_field")) == 1
+
+
 def test_module_attribute_class_receiver_is_not_read_as_an_instance(tmp_path):
     from pcc.frontends.python.pipeline import compile_python_multi
     provider = tmp_path / "field_provider.py"
@@ -66,6 +106,8 @@ def test_module_attribute_class_receiver_is_not_read_as_an_instance(tmp_path):
     consumer = tmp_path / "field_consumer.py"
     consumer.write_text("import field_provider as model\n"
                         "def main():\n    p = model.Plain()\n"
+                        "    alias = model.Plain\n"
+                        "    print(alias.token is model.Plain.token)\n"
                         "    print(model.Plain.token is not p.token)\n"
                         "main()\n")
     output = tmp_path / "fields.ll"
@@ -124,6 +166,39 @@ PROGRAM = textwrap.dedent('''\
 ''')
 
 EXPECTED = "5 Token True\n6 0\n15 40\nCLASS_ATTR_INT_FIELD_OK\n"
+
+
+ALIAS_PROGRAM = _ALIAS_CLASSES + """
+def factory(flag):
+    cls = Literal
+    if flag:
+        cls = Integer
+    alias = cls
+    item = cls()
+    print(alias.type is cls.type, cls.type, item.type)
+    item.assign(9)
+    print(cls.type, item.type)
+    if flag:
+        alias = item
+    print(alias.type)
+
+def run():
+    factory(False)
+    factory(True)
+
+run()
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_class_alias_reference_and_native(python_program_compiler, request,
+                                          explicit_owned_runtime, tmp_path, capfd):
+    expected = "True None None\nNone 9\nNone\nTrue 4 4\n4 9\n9\n"
+    assert_reference_program(ALIAS_PROGRAM, expected, tmp_path)
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(ALIAS_PROGRAM, expected, tmp_path, python_program_compiler,
+                         mode, explicit_owned_runtime, capfd)
 
 
 def test_class_attribute_int_field_reference_program(tmp_path):

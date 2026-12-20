@@ -3412,7 +3412,8 @@ class CallObjectLoweringMixin:
         receiver = expr.obj
         lowering = self.class_lowering
         if isinstance(receiver, Name):
-            if lowering.classes.get(receiver.ident) is not None:
+            if (lowering.classes.get(receiver.ident) is not None
+                    or receiver.ident in self.env_class_object_hint):
                 return None
             if receiver.ident == "self" and self.current_class is not None:
                 self_slot = self.env.get("self")
