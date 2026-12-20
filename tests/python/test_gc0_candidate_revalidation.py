@@ -1,4 +1,4 @@
-"""Native safety of GC0 candidate revalidation; discovery is not concurrent yet."""
+"""Native revalidation of a candidate view, including roots and resurrection."""
 import json
 import os
 from pathlib import Path
@@ -71,6 +71,36 @@ int main(void) {
     if (pcc_threads_enabled() != 1) return fail(2);
     py_gc_disable();
     if (pcc_gc_backend0_collect_candidates(0, 0) != 0 || !clean_context()) return fail(3);
+    /* A selection precedes current ownership. Change the number of owners
+     * after recording each self-cycle. The stop and view stay owned here. */
+    for (int internal = 1; internal <= 4; ++internal) {
+        for (int external = 0; external <= 3; ++external) {
+            for (int rooted = 0; rooted <= 1; ++rooted) {
+                PyObject *item = py_list_new(0);
+                if (!item) return fail(29);
+                for (int i = 0; i < internal; ++i) py_list_append(item, item);
+                Candidate candidate = record(item);
+                for (int i = 0; i < external; ++i) py_incref(item);
+                void *borrow = 0;
+                if (rooted) {
+                    borrow = pcc_gc_scheduler_root_register_handle(&item);
+                    if (!borrow) return fail(30);
+                }
+                py_decref(item);
+                int64_t removed = pcc_gc_backend0_collect_candidates(&candidate, 1);
+                if (!clean_context() || removed != (external == 0 && !rooted)) return fail(31);
+                printf("edges %d %d %d %d\n", internal, external, rooted, (int)removed);
+                if (removed == 0) {
+                    if (py_list_len(item) != internal) return fail(32);
+                    if (borrow) pcc_gc_scheduler_root_unregister_handle(borrow);
+                    for (int i = 0; i < external; ++i) py_decref(item);
+                    candidate = record(item);
+                    if (pcc_gc_backend0_collect_candidates(&candidate, 1) != 1) return fail(33);
+                    if (!clean_context()) return fail(34);
+                }
+            }
+        }
+    }
     /* A reference from an excluded owner is external to the selected graph. */
     PyObject *child = py_list_new(0);
     PyObject *parent = py_list_new(0);
@@ -163,6 +193,7 @@ int main(void) {
 
 @pytest.mark.integration
 def test_native_candidate_revalidation_preserves_current_roots_and_resurrection(tmp_path, pcc_runtime_archive):
+    from pcc.proof.candidate_revalidation import retain
     from tests.owned_c_execution import compile_owned_c_with_runtime
 
     source = tmp_path / 'candidate_revalidation.c'
@@ -176,4 +207,11 @@ def test_native_candidate_revalidation_preserves_current_roots_and_resurrection(
     (tmp_path / 'candidate-revalidation.json').write_text(json.dumps({
         'returncode': run.returncode, 'stdout': run.stdout, 'stderr': run.stderr,
     }) + '\n')
-    assert (run.returncode, run.stdout, run.stderr) == (0, 'GC0_CANDIDATE_REVALIDATION_OK\n', '')
+    expected = []
+    for internal in range(1, 5):
+        for external in range(4):
+            for rooted in (0, 1):
+                kept = retain(True, internal + external, internal, False, bool(rooted), False)
+                expected.append(f"edges {internal} {external} {rooted} {int(not kept)}\n")
+    expected.append('GC0_CANDIDATE_REVALIDATION_OK\n')
+    assert (run.returncode, run.stdout, run.stderr) == (0, ''.join(expected), '')
