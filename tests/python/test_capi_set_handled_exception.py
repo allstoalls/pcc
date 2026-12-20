@@ -145,6 +145,30 @@ empty True
 """
 
 
+def test_installed_headers_declare_both_exception_setters(tmp_path):
+    from pathlib import Path
+    from pcc import build
+    from pcc.package.build_exec import _materialize_pcc_capi_include, _pcc_runtime_include_dir
+
+    # Calling an undeclared C function can produce an implicit int return.
+    # Taking its address requires the actual Python 3.15 prototype.
+    include = _materialize_pcc_capi_include(tmp_path, execute=True)
+    source = tmp_path / "setter.c"
+    source.write_text("""#define Py_LIMITED_API 0x030e0000
+#include <Python.h>
+#include <pyerrors.h>
+void setters(PyObject *value) {
+    void (*handled)(PyObject *) = PyErr_SetHandledException;
+    void (*info)(PyObject *, PyObject *, PyObject *) = PyErr_SetExcInfo;
+    handled(value);
+    info(NULL, NULL, NULL);
+}
+""")
+    artifact = build(source, kind="object", backend="self", use_compile_cache=False,
+                     out_dir=tmp_path / "obj", include_dirs=[include, _pcc_runtime_include_dir()])
+    assert Path(artifact.output_path).stat().st_size > 0
+
+
 def test_generator_error_exit_detaches_its_handled_context():
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.py_lift import parse_and_lift

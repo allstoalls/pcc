@@ -1397,7 +1397,9 @@ int PyErr_ExceptionMatches(PyObject *exc);
 PyObject *PyErr_GetRaisedException(void);
 void PyErr_SetRaisedException(PyObject *exc);
 PyObject *PyErr_GetHandledException(void);
+void PyErr_SetHandledException(PyObject *value);
 void PyErr_GetExcInfo(PyObject **type, PyObject **value, PyObject **traceback);
+void PyErr_SetExcInfo(PyObject *type, PyObject *value, PyObject *traceback);
 void PyErr_Fetch(PyObject **ptype, PyObject **pvalue, PyObject **ptraceback);
 void PyErr_Restore(PyObject *type, PyObject *value, PyObject *traceback);
 
