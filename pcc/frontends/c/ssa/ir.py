@@ -186,6 +186,7 @@ class SSAFunction:
     bindings: list[SSABinding] = field(default_factory=list)
     dominators: dict[str, set[str]] = field(default_factory=dict)
     immediate_dominators: dict[str, str | None] = field(default_factory=dict)
+    function_types: dict[str, object] = field(default_factory=dict)
 
     def block(self, name: str) -> SSABlock:
         for block in self.blocks:

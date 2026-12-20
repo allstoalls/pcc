@@ -130,6 +130,7 @@ class _LoopFrame:
 @dataclass(slots=True)
 class _BuilderState:
     function_name: str
+    function_types: dict[str, c_ast.FuncDecl] = field(default_factory=dict)
     blocks: list[SSABlock] = field(default_factory=list)
     bindings: list[SSABinding] = field(default_factory=list)
     block_counter: int = 0
@@ -179,7 +180,6 @@ class SSABuilder:
 
     def __init__(self, target_triple=None):
         self._state: _BuilderState | None = None
-        self._function_return_types: dict[str, str] = {}
         self._typedef_types: dict[str, c_ast.Node] = {}
         self._struct_types: dict[str, c_ast.Struct] = {}
         self._union_types: dict[str, c_ast.Union] = {}
@@ -191,7 +191,6 @@ class SSABuilder:
     def index_file_scope(self, ast: c_ast.FileAST) -> None:
         if not isinstance(ast, c_ast.FileAST):
             raise SSAConstructionError("expected FileAST")
-        self._function_return_types = self._collect_function_return_types(ast)
         (
             self._typedef_types,
             self._struct_types,
@@ -217,12 +216,10 @@ class SSABuilder:
             raise SSAConstructionError("expected FuncDef")
 
         func_name = funcdef.decl.name
-        self._function_return_types.setdefault(
-            func_name,
-            self._function_return_type_name(funcdef.decl.type),
-        )
+        self._file_scope_decl_types.setdefault(func_name, funcdef.decl.type)
         self._state = _BuilderState(function_name=func_name)
         try:
+            return_type = self._function_return_type_name(funcdef.decl.type)
             entry = self._new_block("entry")
             env: dict[str, SSAValue] = {}
             params = self._build_params(funcdef, env)
@@ -232,7 +229,7 @@ class SSABuilder:
 
             exit_block, _ = self._lower_compound(funcdef.body, entry, env)
             if exit_block is not None and exit_block.terminator is None:
-                if self._function_return_types.get(func_name, "int") == "void":
+                if return_type == "void":
                     exit_block.terminator = SSAReturn(value=None)
                 else:
                     raise SSAConstructionError(f"{func_name}: function ended without an explicit return")
@@ -243,6 +240,7 @@ class SSABuilder:
                 blocks=list(self._state.blocks),
                 entry_block=entry.name,
                 bindings=list(self._state.bindings),
+                function_types=self._state.function_types,
             )
             function.recompute_dominators()
             return function
@@ -1848,7 +1846,7 @@ class SSABuilder:
                         getattr(callee, "type_name", "int")
                     )
                 else:
-                    result_type_name = self._function_return_types.get(callee_name, "int")
+                    result_type_name = self._direct_call_result_type_name(callee_name)
             elif isinstance(expr.name, c_ast.UnaryOp) and expr.name.op == "*":
                 callee = self._lower_expr(expr.name.expr, block, env)
                 result_type_name = self._call_result_type_name(
@@ -1908,6 +1906,16 @@ class SSABuilder:
             return " ".join(node.names)
         if isinstance(node, c_ast.PtrDecl):
             return f"{self._decl_type_name(node.type)}*"
+        if isinstance(node, c_ast.FuncDecl):
+            # Keep the prototype for indirect calls, casts and phi nodes.
+            # Numbers are local to this function and follow declaration use.
+            types = self._state.function_types
+            for name, prototype in types.items():
+                if prototype is node:
+                    return name
+            name = f"<fn{len(types)}>"
+            types[name] = node
+            return name
         if isinstance(node, c_ast.Struct):
             if node.name:
                 return f"struct {node.name}"
@@ -1937,20 +1945,13 @@ class SSABuilder:
             f"{self._state.function_name}: unsupported function declaration type {type(node).__name__}"
         )
 
-    def _collect_function_return_types(self, ast: c_ast.FileAST) -> dict[str, str]:
-        function_return_types: dict[str, str] = {}
-        for ext in ast.ext or []:
-            decl = None
-            if isinstance(ext, c_ast.FuncDef):
-                decl = ext.decl
-            elif isinstance(ext, c_ast.Decl):
-                decl = ext
-            if decl is None or not getattr(decl, "name", None):
-                continue
-            if not isinstance(getattr(decl, "type", None), c_ast.FuncDecl):
-                continue
-            function_return_types[decl.name] = self._function_return_type_name(decl)
-        return function_return_types
+    def _direct_call_result_type_name(self, name: str) -> str:
+        # Resolve prototypes on demand inside the caller's SSA scope.
+        # Unsupported declarations elsewhere must not abort file indexing.
+        decl = self._file_scope_decl_types.get(name)
+        if isinstance(decl, c_ast.FuncDecl):
+            return self._function_return_type_name(decl)
+        return "int"
 
     def _collect_type_info(
         self,
@@ -2027,7 +2028,7 @@ class SSABuilder:
         if isinstance(resolved, c_ast.ArrayDecl):
             return f"{self._decl_type_name(resolved.type)}*"
         if isinstance(resolved, c_ast.FuncDecl):
-            return "void*"
+            return f"{self._decl_type_name(resolved)}*"
         return self._decl_type_name(resolved)
 
     def _call_result_type_name(self, callee_type_name: str) -> str:
@@ -3042,6 +3043,8 @@ class SSABuilder:
         return self._resolve_type_node(node)
 
     def _base_type_node_from_name(self, type_name: str) -> c_ast.Node:
+        if type_name in self._state.function_types:
+            return self._state.function_types[type_name]
         if type_name in self._typedef_types:
             return self._typedef_types[type_name]
         if type_name.startswith("struct "):
@@ -3589,13 +3592,7 @@ class SSABuilder:
             if expr.op in {"+", "-", "~"}:
                 return self._type_name_size(self._expr_type_name(expr.expr, env))
         if isinstance(expr, c_ast.FuncCall):
-            if not isinstance(expr.name, c_ast.ID):
-                raise SSAConstructionError(
-                    f"{self._state.function_name}: unsupported call target {type(expr.name).__name__}"
-                )
-            return self._type_name_size(
-                self._function_return_types.get(expr.name.name, "int")
-            )
+            return self._type_name_size(self._expr_type_name(expr, env))
         if isinstance(expr, c_ast.BinaryOp):
             return self._type_name_size(self._expr_type_name(expr, env))
         raise SSAConstructionError(
@@ -3650,11 +3647,9 @@ class SSABuilder:
                 return self._field_address_type_name(field_decl, self._decl_type_name(field_decl))
             return self._decl_type_name(field_decl)
         if isinstance(expr, c_ast.FuncCall):
-            if not isinstance(expr.name, c_ast.ID):
-                raise SSAConstructionError(
-                    f"{self._state.function_name}: unsupported call target {type(expr.name).__name__}"
-                )
-            return self._function_return_types.get(expr.name.name, "int")
+            if isinstance(expr.name, c_ast.ID) and expr.name.name not in env:
+                return self._direct_call_result_type_name(expr.name.name)
+            return self._call_result_type_name(self._expr_type_name(expr.name, env))
         if isinstance(expr, c_ast.BinaryOp):
             left = self._expr_type_name(expr.left, env)
             right = self._expr_type_name(expr.right, env)

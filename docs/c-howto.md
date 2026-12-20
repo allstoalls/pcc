@@ -163,6 +163,20 @@ is also rejected. See the [executed x86-64 stack and lifetime
 checks](../tests/python/test_x86_64_dynamic_stack.py) for the supported
 boundary; this is not a claim about Win64.
 
+## Callback return types in SSA
+
+C17 6.7.6.3 permits a function to return a pointer to a function.
+For `long long (*select_op(void))(int)`, the expression `select_op()(x)`
+has type `long long`. The SSA builder resolves the prototype when a
+caller uses it and keeps the parameter and return types for indirect
+calls. An unused declaration in a header cannot prevent unrelated
+functions in the same file from reaching SSA.
+
+The [builder tests](../tests/c/test_ssa_builder.py) check the call types.
+The [lowering test](../tests/c/test_ssa_lowering.py) executes both the
+ordinary optimized program and a program lowered directly from SSA.
+It checks the result above 32 bits and the size of the call expression.
+
 ## GNU statement expressions and PCC address behavior
 
 In value context, a final array expression statement inside `({ ...; })`

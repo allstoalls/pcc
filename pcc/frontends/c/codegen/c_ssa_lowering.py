@@ -45,6 +45,10 @@ class CSSALoweringMixin:
     def _ssa_ir_type(self, type_name):
         if not type_name:
             return int32_t
+        if type_name.startswith("<fn") and type_name.endswith(">"):
+            prototype = self._ssa_function_types[type_name]
+            function_type, _ = self._build_function_ir_type(prototype)
+            return function_type
         resolved = self._resolve_type_str(type_name)
         if isinstance(resolved, ir.Type):
             return resolved
@@ -160,6 +164,7 @@ class CSSALoweringMixin:
         from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSACast, SSACall, SSAConstant, SSAFieldAddr, SSAJump, SSALoad, SSAParam, SSAPhi, SSAReturn, SSASwitch, SSAUndef, SSAStore, SSAUnaryOp
 
         ssa_func = self._pass_ctx.ssa_functions[func_name]
+        self._ssa_function_types = ssa_func.function_types
 
         # --- Phase 3 integration: consume SCCP results ---
         # If SCCP proved values constant or branches foldable, use that

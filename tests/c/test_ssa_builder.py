@@ -223,6 +223,28 @@ def test_ssa_builder_lowers_string_literal_call_argument():
     assert isinstance(call.args[0], SSAStringConstant)
 
 
+def test_ssa_file_scope_returning_callback_keeps_unrelated_functions():
+    # C17 6.7.6.3 allows a function to return a pointer to a function.
+    # An unrelated prototype must not prevent the whole file reaching SSA.
+    func = _build_function("""
+        double (*select_op(int))(double);
+        int same(int n) { return n; }
+    """)
+    assert func.name == "same"
+
+
+def test_ssa_returned_callback_preserves_indirect_result():
+    func = _build_function("""
+        long (*select_op(void))(int);
+        long run(int x) { return select_op()(x); }
+    """)
+    calls = [inst for inst in func.block("entry").instructions if isinstance(inst, SSACall)]
+    assert len(calls) == 2
+    assert calls[0].type_name.endswith("*")
+    assert calls[1].callee is calls[0]
+    assert calls[1].type_name == "long"
+
+
 def test_ssa_builder_lowers_indirect_call_target():
     func = _build_function(
         """

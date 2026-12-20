@@ -1572,6 +1572,60 @@ def test_ssa_lowering_handles_field_extract_from_global_array_elements():
     assert result == 0
 
 
+def test_ssa_lowering_calls_returned_function_pointer_without_narrowing(tmp_path, monkeypatch):
+    import subprocess
+    from pcc import build
+    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
+    from pcc.frontends.c.evaluator.c_evaluator import (
+        _artifact_to_compiled_unit, _compile_preprocessed_translation_unit_artifact,
+    )
+    from pcc.frontends.c.passes import PassPipeline
+    from pcc.frontends.c.passes.ssa_bootstrap import SSABootstrapPass
+
+    source = tmp_path / "callbacks.c"
+    source.write_text("""
+    long long widen(int x) { return 0x100000000LL + x; }
+    long long (*select_op(void))(int) { return widen; }
+    long long run(int x) { return select_op()(x); }
+    int width(void) { return sizeof(select_op()(0)); }
+    int main(void) {
+        if (width() != sizeof(long long)) return 2;
+        return run(42) == 0x10000002aLL ? 0 : 1;
+    }
+    """, encoding="utf-8")
+    # A later AST rewrite invalidates earlier SSA even if codegen is capable
+    # of consuming it. Exercise both the production pipeline and SSA directly.
+    artifact = build(source, kind="exe", backend="self", optimize=2,
+                     out_dir=tmp_path / "out", use_compile_cache=False, jobs=1)
+    assert artifact.pass_report["callbacks.c"]["passes"]["ssa-bootstrap"]["runs"] == 1
+    assert all(m["failures"] == 0 for report in artifact.pass_report.values()
+               for m in report["passes"].values())
+    run = subprocess.run([artifact.output_path], capture_output=True, timeout=10)
+    assert run.returncode == 0, run.stderr
+
+    lowered = set()
+    original = CCodeGenerator._lower_ssa_function
+
+    def observe(self, name, return_type):
+        used = original(self, name, return_type)
+        if used:
+            lowered.add(name)
+        return used
+
+    monkeypatch.setattr(CCodeGenerator, "_lower_ssa_function", observe)
+    pipeline = PassPipeline()
+    pipeline.add_high(SSABootstrapPass())
+    unit = _compile_preprocessed_translation_unit_artifact(
+        source.name, source.read_text(encoding="utf-8"), pass_pipeline=pipeline,
+        frontend_opt_level=2,
+    )
+    assert {"select_op", "run", "width"} <= lowered
+    exe = tmp_path / "ssa.out"
+    CEvaluator().emit_executable([_artifact_to_compiled_unit(unit)], str(exe))
+    run = subprocess.run([exe], capture_output=True, timeout=10)
+    assert run.returncode == 0, run.stderr
+
+
 def test_ssa_lowering_handles_indirect_function_pointer_calls():
     """SSA calls should support function-pointer callees, not just direct IDs."""
     result = _compile_and_eval("""
