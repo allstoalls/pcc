@@ -261,7 +261,11 @@ Operator functions can be members, free functions or templates. An expression
 with a class operand considers the members of the left operand's class and the
 functions that ordinary and argument-dependent lookup find (`operators.py`). A
 call by name, such as `operator++()` in a member function, works too.
-Overloaded shifts, `&&`, `||`, `,`, `->` and unary `&` are diagnosed.
+For [member arrow](../tests/cpp/test_cpp_retained_class_templates.py),
+the receiver is evaluated once. Each selected non-static member supplies
+the next receiver until a pointer is reached. A repeated receiver type
+and value category diagnoses a cycle. Inherited operator functions,
+overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
 
 ### Deleted functions, calls and allocation
 

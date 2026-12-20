@@ -3291,6 +3291,11 @@ class CppParser:
             if operator.value in ("++", "--"):
                 expression = self._increment_expression(operator.value, expression, operator.coord, postfix=True)
                 continue
+            if operator.value == "->" and is_class_type(expression.dtype):
+                from pcc.frontends.cpp.operators import arrow_receiver
+                from pcc.frontends.cpp.references import ordinary_class_result_context
+                if ordinary_class_result_context(self):
+                    expression = arrow_receiver(self, expression, operator.coord)
             if self._peek().value == "~":
                 from pcc.frontends.cpp.allocation import explicit_destructor
                 expression = explicit_destructor(self, expression, operator)

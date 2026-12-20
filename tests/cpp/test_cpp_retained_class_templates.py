@@ -19,6 +19,45 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('member-arrow-chain', 42, r'''
+struct Item { int n; int read() const { return n; } };
+struct Cursor {
+    Item *p;
+    int *calls;
+    Item *operator->() const { ++*calls; return p; }
+};
+struct View {
+    Cursor *cursor;
+    Cursor &operator->() const { return *cursor; }
+};
+View &select(View &view, int *hits) { ++*hits; return view; }
+int cpp_test_entry() {
+    int calls=0;
+    int hits=0;
+    Item item{37};
+    Cursor cursor{&item, &calls};
+    View view{&cursor};
+    select(view, &hits)->n += 2;
+    int n = view->read();
+    return n + hits + calls;
+}
+'''),
+    ('member-arrow-const', 42, r'''
+struct Item { int n; };
+template<class T> struct Ptr {
+    T *first;
+    T *second;
+    T* operator->() { return first; }
+    const T* operator->() const { return second; }
+};
+int read(const Ptr<Item>& src) { return src->n; }
+int cpp_test_entry() {
+    Item a{40};
+    Item b{2};
+    Ptr<Item> ptr{&a, &b};
+    return ptr->n + read(ptr);
+}
+'''),
     ('partial-and-full-specializations', 5409, r'''
 template <typename T, bool arg> struct Box { T *v; explicit Box(T *v, long *) : v(v) {} T &at(long i) const { return v[i]; } };
 template <typename T> struct Box<T, true> { long *t; Box(T *, long *t) : t(t) {} long &at(long i) const { return t[i]; } };
@@ -169,6 +208,7 @@ int cpp_test_entry() { int z = 0; return get<a>(&z, x)(5) * 100 + get<b>(&z, y)(
 '''),
 )
 ADMITTED = (
+    'struct S{int x;S*operator->(){return this;}};int f(S s){return s->x;}',
     'struct S{int x;int operator()(int a=3){return a;}};int f(S s){return s();}',
     'struct S{int x;};int operator-(S a){return a.x;}int f(S s){return -s;}',
     'struct S{int x;};S&operator++(S&a){++a.x;return a;}S operator++(S&a,int){S o=a;++a.x;return o;}int f(S s){++s;return s++.x;}',
@@ -201,6 +241,13 @@ ADMITTED = (
     'template<int...n>struct L{static constexpr int k=sizeof...(n);};int a[L<1,2>::k];',
 )
 INVALID = (
+    ('struct S{};S*operator->(S&);', 'cpp.invalid-operator-function'),
+    ('struct S{static S*operator->();};', 'cpp.invalid-operator-function'),
+    ('struct S{S*operator->(int);};', 'cpp.invalid-operator-function'),
+    ('struct S{S&operator->(){return *this;}};int f(S& s){return s->x;}', 'cpp.circular-arrow'),
+    ('struct S{int operator->(){return 1;}};int f(S& s){return s->x;}', 'cpp.invalid-member-access'),
+    ('class S{S*operator->();public:int x;};int f(S& s){return s->x;}', 'cpp.member-access'),
+    ('struct S{S*operator->()=delete;int x;};int f(S& s){return s->x;}', 'cpp.use-of-deleted-function'),
     ('struct S{int x;S&operator+=(int n){x+=n;return *this;}};int f(const S&s){s+=1;return s.x;}', 'cpp.no-viable-overload'),
     ('struct S{int x;};int f(S a,S b){return a+b;}', 'cpp.unsupported.class-operators'),
     ('struct S{int x;};bool f(S a,S b){return a==b;}', 'cpp.unsupported.class-operators'),
@@ -262,7 +309,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S{int x;};bool operator&&(S a,S b){return a.x;}int f(S s){return s&&s;}', 'cpp.unsupported.references'),
-    ('struct S{int x;S*operator->(){return this;}};int f(S s){return s->x;}', 'cpp.unsupported.syntax'),
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
     ('struct S{int x;int operator,(S b){return 3;}};int f(S s){return s,s;}', 'cpp.unsupported.syntax'),
     ('struct S{int x;};template<class T>T operator+(T a,int b){a.x+=b;return a;}int f(S s){return (s+3).x;}', 'cpp.unsupported.class-operators'),

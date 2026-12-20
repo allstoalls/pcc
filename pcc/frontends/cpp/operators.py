@@ -4,7 +4,7 @@ An operator expression with a class operand calls an operator function. Its
 candidates are the members of the left operand's class, and the functions that
 unqualified lookup and argument-dependent lookup find outside classes
 ([over.match.oper]/3). No class here converts implicitly to another type, so
-built-in operators give no candidate. `&&`, `||`, `,`, `->`, unary `&`
+built-in operators give no candidate. `&&`, `||`, `,`, unary `&`
 and operators with only enumeration parameters remain gated, and so are
 template Patterns of every form but member comparisons.
 """
@@ -111,7 +111,7 @@ def validate(name, parameters, *, member, static=False, variadic=False, defaults
                             'and no default', name.coord)
     if operator in ('[]', '='):
         return
-    if static or operator == '()' and not member:
+    if static or operator in ('()', '->') and not member:
         raise CppDiagnostic('cpp.invalid-operator-function', name.value + ' requires a non-static member', name.coord)
     if operator == '()':
         return
@@ -249,7 +249,7 @@ def call(parser, operator, operands, coord):
     receiver, arguments = operands[0], operands[1:]
     owner = unqualified(receiver.dtype)
     group = _members(owner, name, coord) if is_class_type(owner) and owner.definition is not None else None
-    functions = _functions(parser, name, operands, coord)
+    functions = None if operator == '->' else _functions(parser, name, operands, coord)
     if group is None and functions is None:
         return None
     if group is not None and not receiver.lvalue:
@@ -277,6 +277,26 @@ def call(parser, operator, operands, coord):
                                     'ranking member and non-member operator functions is not implemented', coord)
             return call_member(parser, group, address, list(arguments), coord)
     return parser._call_expression(functions, list(operands), coord)
+
+
+def arrow_receiver(parser, expression, coord):
+    """Apply each selected member once until built-in -> can take over."""
+    from pcc.frontends.cpp.classes import is_class_type
+
+    # [over.ref] repeats the operator on *its result*. The cv-qualified
+    # receiver type and value category determine the next overload.
+    seen = []
+    while is_class_type(expression.dtype):
+        state = (expression.dtype, expression.lvalue)
+        if state in seen:
+            raise CppDiagnostic('cpp.circular-arrow', 'circular operator-> delegation', coord)
+        seen.append(state)
+        selected = call(parser, '->', (expression,), coord)
+        if selected is None:
+            raise CppDiagnostic('cpp.invalid-member-access',
+                                "'->' requires a class pointer or a viable operator->", coord)
+        expression = selected
+    return expression
 
 
 def require_explicit_assignment_candidates(owner, group, arguments, coord):
