@@ -40,8 +40,49 @@ identical compilers. Worker CPU availability varied. In five paired runs on thre
 [stack-map changes](../tests/python/test_aarch64_stackmap_scratch_cleanup.py) cut native backend wall time by 1.15%.
 Stage2 peaked at 5.73 GiB. Linking took 88 s and peaked at 4.72 GiB. At 1 GiB, a 21-module
 [native build](../tests/python/test_deferred_frontend_schedule.py) took 66 s but the host [packed-link test](../tests/python/test_native_object_fastpath.py) timed out at 90 s.
-Defer Stage3 until both stages beat 500 s. Recheck all four targets.
-The bootstrap drivers skip Stage3 when pcc2 is byte-identical to pcc1. Whether pcc1 and pcc2 match is not yet measured.
+Local [#200](https://github.com/allstoalls/pcc/issues/200) update on 2026-12-20
+at `9105229b6` (compiler tree `f67eef325b5c8bfaca2b8282f3c45e90225290fe`)
+used one frozen source tree, the self backend, 833 direct objects per stage,
+disabled frontend and object caches, and the same 16 GiB process-tree limit.
+Each platform passed native smoke, the CLI, C and cross-target IR checks,
+and ten additional Python programs compiled by pcc0 and pcc1 against CPython.
+On each platform pcc1 and pcc2 were byte-identical. macOS linked only
+libSystem and Linux produced static arm64 ELF images.
+
+| Local platform | Stage1 wall | Stage2 wall | Stage1 peak tree RSS | Stage2 peak tree RSS |
+| --- | ---: | ---: | ---: | ---: |
+| macOS arm64 | 485.240 s | 829.057 s | 6.78 GiB | 5.72 GiB |
+| Linux arm64 container | 426.034 s | 857.231 s | 4.94 GiB | 7.29 GiB |
+
+Wall times include each stage's smoke and parity checks. The outer watchdog
+also includes driver setup and Stage1 revalidation on a resumed Stage2.
+It measured 485.597/857.732 s on macOS and 426.447/875.078 s on Linux.
+The [first-divergence reader](research/reconstructed-runtime-research-directions.md#9-per-stage-hostpcc1-oracle-with-first-divergence-attribution)
+matched all 833 ASTs and objects between stages on macOS and all ten programs
+on both targets. The sample does not establish equivalence outside its coverage.
+Linux peaked during concurrent code generation. The peak counts all resident
+pages of each process, including shared executable mappings.
+
+The next diagnostic snapshot at `222b507d5` (compiler tree
+`3e7332bc2c27a71f4c154a7d7b6e88f6bfb70d95`) retained both complete
+834-module plans on each target. Every AST and target object matched
+its peer. The same smoke and ten-program comparisons passed. Both pairs
+of final executables matched byte for byte. These are local results.
+
+| Local platform | Stage1 wall | Stage2 wall | Stage1 peak tree RSS | Stage2 peak tree RSS |
+| --- | ---: | ---: | ---: | ---: |
+| macOS arm64 | 534.243 s | 911.110 s | 6.73 GiB | 5.23 GiB |
+| Linux arm64 container | 425.748 s | 873.573 s | 5.00 GiB | 6.72 GiB |
+
+The outer watchdog measured 534.671/940.809 s on macOS and
+426.049/892.434 s on Linux. Profiling and the changed module count
+prevent a speed comparison across snapshots. The full replay still
+missed the 500 s Stage1 limit on macOS. Stage2 exceeded Stage1 wall
+time on both systems and peak process-tree RSS on Linux. Keep both
+comparisons and all execution checks. The bootstrap drivers skip Stage3
+at a byte-identical fixed point. Defer independent Stage3 qualification
+until both stages beat 500 s. Recheck all four release targets.
+
 All 13 [traceback provider tests](../tests/python/test_traceback_current_provider.py) passed locally under 90 s and 1 GiB.
 Recheck both [zero-fallback modes](../tests/python/test_fallback_baseline.py)
 on the release candidate. The [strict closure check](../tests/integration/test_worker_size_prior_closed_world.py)

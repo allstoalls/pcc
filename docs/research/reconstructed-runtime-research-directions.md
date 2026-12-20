@@ -333,6 +333,37 @@ and the ten language cases agreed with CPython. The retained pair had no
 second host capture or intermediate IR evidence. Complete-image identity,
 native linkage, memory and elapsed time remain separate bootstrap gates.
 
+### Retained arm64 builds on 2026-12-20
+
+The local snapshot at `9105229b6` used CPython 3.15.0 for the host and
+the native Stage1 compiler for Stage2. Both used the self backend and
+disabled frontend and object caches. On macOS all 833 ASTs and 833 target
+objects matched. The final 491,719,960-byte compilers shared SHA-256
+`8afa862ccda01e3d94e096ce61c9c795985981e9c983418f1b547eed8cac191e`.
+Linux retained only the second stage's intermediate files. Its final
+316,816,140-byte compilers shared SHA-256
+`da329509b05e91a2c124fdcc427e53e444c43de7b3ac950a9dd1170adfc03512`.
+Both target pairs passed a full byte comparison. In the separate ten-program
+corpus, each compiler produced identical executables on its own target, and
+the exit codes and both output streams matched CPython.
+
+This run had no second host capture and no nonempty pre- or post-pass IR
+captures. The per-module comparison covers only the observed representations.
+See the [stage table](../status.md) for the remaining performance gaps.
+
+The follow-up at `222b507d591ba91abe0b0eb0d12a9705a88c1e5c` retained the
+Stage1 and Stage2 representations on **both** targets. In each comparison
+834 of 834 ASTs, 834 of 834 target objects and all ten program results
+matched. Native smoke and the separate compiler byte comparisons passed.
+The reader had no second host control or intermediate IR in this capture.
+The corpus bounds the public behavior comparison. A deterministic compiler
+can still reproduce the same erroneous program twice.
+
+| Target | Bytes per compiler | Shared SHA-256 within the target |
+| --- | ---: | --- |
+| macOS arm64 | 492,933,608 | `eb6219f66843ce49605f0ec098fd032e5d921ff4859c1647af6a7653108ed441` |
+| Linux arm64 | 317,700,132 | `f43e4bd6d94eb1be36d5ae29c7102bb8785eb919f75390596469182b47ab159d` |
+
 ## 10. Test infrastructure concepts
 
 These gate stack-map steps 3 and 4 and address the brittle IR-text pins:
