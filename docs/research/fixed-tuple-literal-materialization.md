@@ -27,9 +27,11 @@ introduced. This is not a claim that every tuple-literal lowering was changed.
 - Evaluate elements once, left to right, before allocating the result.
 - Each captured value remains in an independent registered owning slot.
   Rebinding a source during later evaluation cannot change an earlier element.
-- Publish the tuple in its empty result root, then use the existing retaining
-  py_tuple_set_item calls and counted-lease protocol. Release input roots in
-  reverse order only after stores complete.
+- The original implementation used retaining stores. Current synchronous
+  lowering calls `py_tuple_from_owned_roots` with the addresses of distinct
+  registered roots. The factory publishes the fresh tuple in its empty output
+  root and moves each child, clearing the corresponding source. On error
+  the output owns transferred children and cleanup owns any remaining sources.
 - Reuse the existing cleanup program for user-expression errors, allocation
   boundaries and partially filled tuples. No borrowed raw pointer is reused.
 - Keep the existing bound of eight: prefix error cleanup grows with retained
@@ -93,12 +95,30 @@ host interpreter:
     timeout --signal=TERM --kill-after=5s 80s uv run pytest -x -vv --tb=short \
       --confcutdir=tests/python tests/python/test_generator_operand_root_groups.py
 
-## Remaining qualification
+## Native qualification on 2026-12-20
 
-Native builds/execution were excluded from this task. The integration test
-test_fixed_tuple_literal_native is provided for an independently authorized
-run with an existing source-matched owned runtime and pcc0/pcc1 compiler.
-It never provisions an archive. Native allocation-failure injection, the
-five-GC runtime gate, final-3.15.0 host rerun, native performance comparison
-and bootstrap fixed-point qualification remain open. Existing broad PCC
-goals are not closed by this local change.
+At `9105229b6406fb350bba4e0416a45c8733d7bed4`, all 30 host checks in
+`tests/python/test_fixed_tuple_literal.py` passed on CPython 3.15.0.
+The native fixture ran the same program with the self backend, a matching
+runtime archive and each compiler on each platform. It checks aliasing,
+large integers, weak references, finalizer order, exception short circuiting
+and the empty, wide and starred paths.
+
+| arm64 platform | pcc0 | pcc1 | Injected failures in pcc0 output |
+| --- | --- | --- | --- |
+| macOS | pass | pass | 2 passed |
+| Linux in Docker | pass | pass | 2 passed |
+
+The additional integration checks in
+`tests/python/test_fixed_call_argument_tuple.py` replace just the two-child
+factory call in the generated probe with a helper that raises `MemoryError`
+before the first transfer. Both `fn(a, b)` and `fn((a, b))` must evaluate
+`a` then `b`, release `b` then `a` exactly once and propagate the original
+exception without calling the consumer. The nested case keeps the enclosing
+one-argument factory intact. Each executable passed native linkage checks
+and ran with `PATH=/nonexistent`.
+
+This exercises generated caller cleanup with the production collector.
+Allocator exhaustion and failures after a partial transfer remain outside
+the injected boundary. The historical static counts above do not measure
+current throughput, memory use or bootstrap convergence.

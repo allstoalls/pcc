@@ -158,6 +158,15 @@ def test_fixed_call_arguments_native_all_gc(tmp_path, threaded_pcc_runtime_archi
 
 @pytest.mark.integration
 def test_fixed_argument_tuple_allocation_failure_retires_captured_owners(tmp_path, threaded_pcc_runtime_archive):
+    _forced_tuple_failure(tmp_path, threaded_pcc_runtime_archive, literal=False)
+
+
+@pytest.mark.integration
+def test_fixed_literal_tuple_failure_does_not_enter_consumer(tmp_path, threaded_pcc_runtime_archive):
+    _forced_tuple_failure(tmp_path, threaded_pcc_runtime_archive, literal=True)
+
+
+def _forced_tuple_failure(tmp_path, threaded_pcc_runtime_archive, *, literal):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import _run_self_link_command
     from pcc.frontends.python.pipeline_targets import host_target_triple
@@ -176,7 +185,7 @@ def make(label):
 def target(first, second):
     raise AssertionError("entered target")
 def probe(fn):
-    return fn(make("a"), make("b"))
+    return fn(OPERANDS)
 def main():
     try:
         probe(target)
@@ -187,7 +196,7 @@ def main():
         raise AssertionError("missing failure")
     print("FIXED_TUPLE_OOM_OK")
 main()
-''')
+'''.replace("OPERANDS", '(make("a"), make("b"))' if literal else 'make("a"), make("b")'))
     target = host_target_triple()
     original = tmp_path / "original.ll"
     compile_python(str(source), str(original), emit_llvm_only=True, backend="self",
@@ -196,11 +205,17 @@ main()
     function = re.search(r"^define [^\n]*@user_forced_tuple_oom_probe\([^\n]*\).*?^}", text, re.M | re.S)
     assert function is not None
     body = function.group(0)
-    assert len(_calls(body, "py_tuple_from_owned_roots")) == 1
+    assert len(_calls(body, "py_tuple_from_owned_roots")) == (2 if literal else 1)
     assert not _calls(body, "py_list_new") and not _calls(body, "py_tuple_from_list")
     # Reject construction before any owner moves, at the caller-side factory boundary.
     # All captured roots and generated error/cleanup code remain production IR.
-    replacement = body.replace("@py_tuple_from_owned_roots(", "@force_tuple_new_failure(")
+    # For fn((a, b)) only the inner pair fails. Keep the enclosing
+    # one-argument transfer and every error edge exactly as generated.
+    replacement, replaced = re.subn(
+        r"@py_tuple_from_owned_roots\((?=ptr [^,\n]+, i64 2,)",
+        "@force_tuple_new_failure(", body,
+    )
+    assert replaced == 1
     patched = text[:function.start()] + replacement + text[function.end():]
     patched += "\ndeclare i64 @force_tuple_new_failure(ptr, i64, ptr)\n"
     verify_ir_text(patched)
@@ -221,10 +236,10 @@ main()
     binary = tmp_path / "forced_tuple_oom"
     _run_self_link_command(["/usr/bin/false"], None, binary, threaded_pcc_runtime_archive,
                            (str(program_object), str(failure_object)), False)
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
-        (tmp_path / ("oom-gc" + str(backend) + ".stdout")).write_text(run.stdout)
-        (tmp_path / ("oom-gc" + str(backend) + ".stderr")).write_text(run.stderr)
-        assert run.returncode == 0 and run.stderr == "" and run.stdout == "FIXED_TUPLE_OOM_OK\n", (
-            backend, run.returncode, run.stdout, run.stderr)
+    from scripts.verify_nolibpython import check_native_linkage
+    check_native_linkage(binary)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / "oom-gc0.stdout").write_text(run.stdout)
+    (tmp_path / "oom-gc0.stderr").write_text(run.stderr)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "FIXED_TUPLE_OOM_OK\n", "")
