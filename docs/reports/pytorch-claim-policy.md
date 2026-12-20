@@ -142,7 +142,21 @@ The executable linked only libSystem. All five runs returned 42, matching
 an independent C++20 reference. Each checked nested guard restoration,
 assignment of the thread-local state and four newly created pthreads with
 independent flags and state addresses. The pcc0 build used the self backend
-with subprocesses disabled. The matching pcc1 execution is pending.
+with subprocesses disabled.
+
+The paired macOS arm64 run at local PCC snapshot
+`8b4a337834a090ac679585c2db58811cbc3f99da` used PyTorch
+`27e20e8715c941909a0fabc8d9efb408936a04b1`. For each compiler, use its
+own configured headers and run the command above at both optimization
+levels. For pcc1 replace `uv run python -m pcc` with `"$PCC1"`.
+The four configured headers matched across compilers. With external
+tools unavailable, pcc0 and pcc1 produced byte-identical executables
+at each level. Each executable linked only libSystem.
+
+| Flags | pcc0 runs returning 42 | pcc1 runs returning 42 | Executable SHA-256 |
+| --- | ---: | ---: | --- |
+| `-O0` | 5/5 | 5/5 | `9c216411be002a5940187cd1d1ea6bcf626c675bfbd3c1ea2e37d582c696e467` |
+| `-O2` | 5/5 | 5/5 | `cf316cca472700437f91afe9850b782fe631f62c23ee9b573e268988c8c3e09c` |
 
 Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,

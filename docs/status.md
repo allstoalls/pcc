@@ -93,9 +93,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    exercise the public CLI, including native pcc1. Coordinate shared Go/Java
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).
-5. **NumPy and the value model.** Finish the host [object census](../scripts/numpy_compile_census.py) first.
-   On macOS arm64 at `fd4ce8479`, host pcc emitted 160/177 scalar objects, including
-   113/113 C and 17/24 C++ in `_core`. The [owned link check](developer-reference.md#numpy-and-other-packages)
+5. **NumPy and the value model.** Complete the [object census](../scripts/numpy_compile_census.py) with both compilers.
+   On macOS arm64 at local snapshot `8b4a33783`, pcc0 and pcc1 each emitted
+   169/177 scalar objects, including 113/113 C and 17/24 C++ in `_core`.
+   The [owned link check](developer-reference.md#numpy-and-other-packages)
    resolved all 22 Accelerate imports. It still lacks 7 of 136 inputs and 20 symbols.
    Next address [Highway and exceptions](cpp-frontend.md#numpy-sources-that-do-not-compile)
    [#214](https://github.com/allstoalls/pcc/issues/214) and repeat with `--link-runtime`.
@@ -113,11 +114,11 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    On macOS arm64, pcc0 and pcc1 separately built Cython 3.2.4 and reproduced
    all nine configured NumPy 2.4.4 random-module outputs byte for byte.
    The [Cython checks](developer-reference.md#numpy-and-other-packages)
-   at `8211d64bb` produced identical Cython executables and nine arm64
-   objects each. Eight object pairs matched. Recheck the `alloc-decision`
-   failure and `_bounded_integers` stack offsets with both compilers after
-   the Enum fix. Require the missing-prototype diagnostic before counting
-   the complete build.
+   at `8b4a33783` produced byte-identical executables and nine byte-identical
+   object pairs, including `_bounded_integers`. Both compilers passed the
+   missing-prototype control. In the full count, 154 of 169 object pairs
+   matched. Recheck all 15 differences, including the failed `loop-rotate`
+   pass on `python_xerbla.c` in pcc1.
    Cython also restores caught exceptions independently of the pending C error.
    The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
    replacement, clearing, generator suspension and propagation through finally with

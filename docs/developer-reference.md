@@ -290,11 +290,9 @@ uv run python scripts/numpy_compile_census.py --build-dir projects/numpy-2.4.4/b
 
 `census.json` lists every step with its error. A source that calls a
 function without a prototype is listed as `implicit` and not counted, because
-the call would lose a floating or pointer result. The count says nothing about
-linking, importing or Cython. `--compiler PCC1` counts with a native compiler
-instead of host pcc. The `pcc1` of `6153720c4` gave no object for a sample of 14
-steps, because it is older than the support for complex values and for NumPy's
-C++ sources. Qualify current `pcc0` and `pcc1` independently on the same
+the call would lose a floating or pointer result. The default count covers
+object emission only. `--compiler PCC1` selects a native compiler.
+Qualify current `pcc0` and `pcc1` independently on the same
 checkout, inputs and flags. Use a separate output directory for each.
 The census sets `PCC_C_WARN_IMPLICIT_DECLARATIONS=1` in both compiler
 processes. It verifies the diagnostic with a declared call and a call
@@ -324,7 +322,8 @@ Omit `--only` for a full census. A successful replay measures generation and
 object emission separately from the extension link, import and upstream tests.
 
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
-full command to check the `_multiarray_umath` link with host pcc. Build the
+full command to check the `_multiarray_umath` link. The host script runs
+the link check for either compiler's object set. Build the
 archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
 from the same checkout. Keep its provenance and C API files alongside it.
 The check follows Meson's link order, resolves against the archive and
@@ -393,21 +392,50 @@ The same pcc1 compiled all nine files to arm64 Mach-O objects.
 | pcc0 at `8211d64bb` | `f09eabc386bf2497d715e5604edbe41cc4c0e83aae06e544458bb2ec98c891d0` | 9/9 | 9/9 |
 | pcc1 at `8211d64bb` | `f09eabc386bf2497d715e5604edbe41cc4c0e83aae06e544458bb2ec98c891d0` | 9/9 | 9/9 |
 
-The pcc1 SHA-256 was `dee171a6975e00b84f86b2ae4d6b0aea566f6794f8712aff3a15645b41eb0483`.
+At `8211d64bb` the pcc1 SHA-256 was `dee171a6975e00b84f86b2ae4d6b0aea566f6794f8712aff3a15645b41eb0483`.
 Its runtime archive SHA-256 was `428a0da90b6c9edf9767da0539531c9bf838fc71ddaef14ff9f4acc3611d526d`.
 Eight objects were byte-identical on the same snapshot. Ten bytes in
 `_bounded_integers` differed in stack offsets in the signed and unsigned
 64-bit broadcast routines. A replay of the same input showed a failed
 `alloc-decision` pass in pcc1 and no failed passes in pcc0. This pcc1
-predates the missing-prototype diagnostic check. Both runs used existing
-Meson rules. A clean
-Meson build, extension linking, imports and the upstream suite remain open.
+predates the missing-prototype diagnostic check.
+
+On 2026-12-20 the next macOS arm64 comparison used local PCC snapshot
+`8b4a337834a090ac679585c2db58811cbc3f99da`. The native pcc1 SHA-256 was
+`f10f55eface0336d6318f2a612745e27e1a3ecba6933e23ed6b24f4bac6df1ec`
+and the runtime archive SHA-256 was
+`e3d9c61d5b250aa5ca4edee70e243fd57b9e92053e6c97f6425e5e4d412b44cb`.
+Both compilers passed the missing-prototype control. Each produced a
+Cython 3.2.4 executable with SHA-256
+`d16fa78e6298b8a255bba7bce3ec4da4906445189a1eae4a016fb58927f78d58`.
+All nine regenerated files matched the CPython reference. All nine
+object pairs matched byte for byte. The `_bounded_integers` replay
+reported no failed passes with either compiler.
+
+Each full scalar run used the same existing Meson rules, regenerated those
+nine inputs with its own Cython and included them in the 177 steps.
+The compile results agreed for every input.
+
+| NumPy 2.4.4 | Core C | Core C++ | Other C | Other C++ | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pcc0 | 113/113 | 17/24 | 37/37 | 2/3 | 169/177 |
+| pcc1 | 113/113 | 17/24 | 37/37 | 2/3 | 169/177 |
+
+Six Highway units rejected the compiler. `unique.cpp` needed
+`<unordered_map>` and the FFT header stopped at a static constant
+in a class template. Of the 169 object pairs, 154 matched byte for byte.
+For example, replaying `python_xerbla.c` showed that `loop-rotate` failed
+in pcc1 on an unbound `ArrayRef.ir_type` slot. Both core link checks
+reported the same 129/136 inputs and 20 unresolved names detailed below.
+A clean Meson build, extension linking, imports and the upstream suite
+remain open.
 
 The remaining work follows these checks in order.
 
 1. Start with `--only abort.cc` to isolate Highway's header dependencies.
    Compile [the Highway dispatch units, `unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
-   Count all C and C++ steps in the same build. Keep the nine Cython steps separate.
+   Count all C and C++ steps in the same build. Report Cython generation
+   separately and count each generated object's compilation once.
 2. Link the updated extension, check its imports and exercise warnings and mutexes.
 3. Generate the Cython sources from the original inputs and run the stock Meson build.
 4. Repeat the generators and compilation with a matching Stage1 compiler.

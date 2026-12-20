@@ -358,8 +358,8 @@ native package qualification with either compiler.**
 | Package | Target workload | pcc0 evidence | pcc1 evidence |
 |---|---|---|---|
 | pproxy 1.9.5 | Pure-Python service | Unverified | Unverified |
-| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | Partial scalar build and 9 random-module objects | 9 random-module objects |
-| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | C entry object and [gradient mode and thread isolation probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | C entry object only |
+| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | 169/177 scalar objects | 169/177 scalar objects |
+| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | C entry object and [gradient mode and thread isolation probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | C entry object and the same probe |
 | simplejson 4.1.1 | Native extension | Unverified | Unverified |
 
 NumPy and PyTorch require **both pcc0 and pcc1** to build and link the
@@ -372,21 +372,23 @@ track CPU execution separately from accelerator support.
 
 ### NumPy build progress
 
-At `fd4ce8479`, pcc0 emitted **160 of 177 objects** in a scalar build
-on macOS arm64. The [core link](docs/developer-reference.md#numpy-and-other-packages)
-had 129 of its 136 inputs and 20 unresolved names. No extension was produced.
+On macOS arm64, pcc0 and pcc1 each emitted **169 of 177 objects**
+from the same scalar configuration at local snapshot `8b4a33783`.
+Of the 169 pairs, 154 matched byte for byte. Both compilers failed on
+the same eight C++ steps. The [core link check](docs/developer-reference.md#numpy-and-other-packages)
+found 129 of 136 inputs and 20 unresolved names in each build.
+Neither build produced a loadable core extension.
 
 | NumPy 2.4.4 compile steps | C | C++ |
 |---|---|---|
 | `_core` targets | 113 of 113 | 17 of 24 |
-| Other extensions and tests | 28 of 37 | 2 of 3 |
+| Other extensions and tests | 37 of 37 | 2 of 3 |
 
-In a separate macOS arm64 comparison at `8211d64bb`, pcc0 and pcc1 built
-byte-identical native Cython 3.2.4 executables. Both regenerated all nine
-`numpy.random` C files byte for byte against Cython on CPython and emitted
-nine objects each. Eight object pairs matched. The
-[Cython checks](docs/developer-reference.md#numpy-and-other-packages) used
-an existing Meson configuration and do not change the 177-step count.
+The count includes all nine `numpy.random` objects. Each compiler built
+native Cython 3.2.4 and regenerated the C sources using the existing
+Meson rules. All nine sources matched Cython on CPython byte for byte.
+Both [Cython executables and the nine object pairs](docs/developer-reference.md#numpy-and-other-packages)
+also matched byte for byte.
 
 An [earlier object-code comparison](https://github.com/allstoalls/pcc/blob/b466088c257ccb69962ee9533654da63dd7e448e/README.md#packages)
 used CPython 3.11.14, Apple's linker and Apple clang for six sources.
