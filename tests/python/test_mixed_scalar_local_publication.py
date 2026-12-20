@@ -71,9 +71,9 @@ def test_function_and_method_share_one_binding_inventory_per_emission(monkeypatc
     original = exact_int_lowering.function_local_bindings
     counts = {}
 
-    def observe(fd):
+    def observe(fd, expression_writes=None):
         counts[fd.name] = counts.get(fd.name, 0) + 1
-        return original(fd)
+        return original(fd, expression_writes)
 
     monkeypatch.setattr(exact_int_lowering, "function_local_bindings", observe)
     monkeypatch.setattr(builtin_exceptions, "function_local_bindings", observe)

@@ -102,6 +102,35 @@ _CPY_BUILTIN_FALLBACK = frozenset(
 )
 
 
+def _source_call_with_caller_namespaces(host, expr):
+    """Supply omitted namespaces only to a statically resolved builtin.
+
+    Run the source operand first. An optimized function receives a fresh
+    PEP 667 snapshot, while module code uses its actual dictionary for
+    both globals and locals. Keep the normal wrapper diagnostic when the
+    caller frame cannot be represented completely.
+    """
+    if (not expr.args or len(expr.args) > 3 or expr.kwargs
+            or host._has_unpacked_operands(expr.args, expr.kwargs)
+            or host._runtime_port_module or host._freestanding_module
+            or getattr(host, "_class_namespace_context", None) is not None):
+        return expr
+    for argument in expr.args[1:]:
+        if not isinstance(argument, NoneLit):
+            return expr
+    if host.current_func_def is not None and snapshot_local_bindings(host) is None:
+        return expr
+    dynamic = DynType(name="dyn")
+    operands = [expr.args[0]]
+    for name in ("globals", "locals"):
+        if name == "locals" and host.current_func_def is None:
+            break
+        symbol = Name(span=expr.span, ty=dynamic, ident=name)
+        operands.append(Call(span=expr.span, ty=dynamic, func=symbol, args=(), builtin_callee=True))
+    return Call(span=expr.span, ty=expr.ty, func=expr.func, args=tuple(operands),
+                builtin_callee=expr.builtin_callee)
+
+
 def _runtime_unpack_tuple_block(host, statements, arity: int) -> int:
     """-1 unsupported/ambiguous, 0 may fall through, 1 total tuple return.
 
@@ -1253,6 +1282,12 @@ class CallExpressionLoweringMixin:
                 return direct
             return self._emit_slot_call_object(expr, name + ".obj.call")
         if self._builtin_call_takes_wrapper(expr, name):
+            if name == "eval" or name == "exec":
+                call = _source_call_with_caller_namespaces(self, expr)
+                if call is not expr:
+                    return self._emit_slot_call_object(
+                        call, name + ".builtin.call", result_slot=self._slot_call_result_sink(expr),
+                    )
             return self._emit_slot_call_object(expr, name + ".builtin.call")
         if self._builtin_type_call_takes_type_object(expr, name):
             return self._emit_slot_call_object(expr, name + ".type.call")
@@ -1660,7 +1695,7 @@ class CallExpressionLoweringMixin:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum", 2)
         if name == "locals" and not expr.args and not expr.kwargs:
-            if self._iterator_builtin_is_shadowed(name):
+            if not expr.builtin_callee and self._iterator_builtin_is_shadowed(name):
                 return self._emit_runtime_bound_user_call(
                     expr, name, None, self._storage_ir_type(expr.ty),
                 )
@@ -1668,8 +1703,8 @@ class CallExpressionLoweringMixin:
             if bindings is not None:
                 return self._emit_locals_snapshot(expr, bindings)
         if (name == "globals" and not expr.args and not expr.kwargs
-                and not self._iterator_builtin_is_shadowed(name)
-                and name not in self._native_builtin_value_aliases):
+                and (expr.builtin_callee or (not self._iterator_builtin_is_shadowed(name)
+                                             and name not in self._native_builtin_value_aliases))):
             previous = self._current_try_err_block()
             target = previous if previous is not None else self._ensure_fn_err_exit()
             saved_cpy = self._cpy_operand_cleanup_block

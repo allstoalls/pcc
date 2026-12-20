@@ -109,7 +109,7 @@ COMPREHENSION_CELL_PREFIX = "__pcc_cell_"
 _CELL_SKIP_FIELDS = ("span", "ty", "annotation", "return_ty")
 
 
-def collect_scope_bindings(stmts, excluded_assignment_ids=None):
+def collect_scope_bindings(stmts, excluded_assignment_ids=None, expression_writes=None):
     """Return binding/deletion names in this lexical owner.
 
     Function, class and lambda bodies own their bindings. Their executable
@@ -167,7 +167,10 @@ def collect_scope_bindings(stmts, excluded_assignment_ids=None):
                 if handler_name:
                     append_name_once(bindings, handler_name)
         if _is_walrus(node):
-            _target_names(node.args[0], bindings)
+            target = node.args[0]
+            _target_names(target, bindings)
+            if expression_writes is not None and isinstance(target, Name):
+                expression_writes.append((target.ident, target.ty))
             walk(node.args[1])
             return
         for field in _dataclass_field_names(node):
@@ -198,13 +201,13 @@ def scope_declared_names(stmts, include_global, include_nonlocal):
     return tuple(out)
 
 
-def function_local_bindings(fd):
+def function_local_bindings(fd, expression_writes=None):
     external = scope_declared_names(fd.body, True, True)
     names = []
     for arg in fd.args:
         if arg.name and not name_in(external, arg.name):
             append_name_once(names, arg.name)
-    for name in collect_scope_bindings(fd.body):
+    for name in collect_scope_bindings(fd.body, None, expression_writes):
         if not name_in(external, name):
             append_name_once(names, name)
     return tuple(names)

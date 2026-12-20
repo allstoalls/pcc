@@ -296,17 +296,30 @@ def collect_function_bindings(host, fd: FuncDef):
     """
     if getattr(host, "_freestanding_module", False):
         return (), (), 0
-    local_names = ()
-    if not (getattr(host, "_runtime_port_module", False)
-            or getattr(host, "_module_has_c_abi_export", False)):
-        local_names = function_local_bindings(fd)
-    hidden = function_hidden_builtin_names(host, fd, local_names)
     bindings = []
     for arg in fd.args:
         if arg.name != "":
             bindings.append((arg.name, arg.annotation or DynType(name="dyn")))
     first_write = len(bindings)
+    local_names = ()
+    if not (getattr(host, "_runtime_port_module", False)
+            or getattr(host, "_module_has_c_abi_export", False)):
+        # The existing scope walk sees assignment expressions in operands,
+        # tests and returns. Include those writes before planning entry
+        # owners so even a snapshot preceding the first write has a slot.
+        local_names = function_local_bindings(fd, bindings)
+    # Preserve the order of ordinary writes and their entry slot types.
+    # Only a function with assignment expressions needs another list.
+    extra = ()
+    if len(bindings) > first_write:
+        extra = bindings[first_write:]
+        bindings = bindings[:first_write]
+    hidden = function_hidden_builtin_names(host, fd, local_names)
     _collect_local_binding_types(fd.body, bindings, hidden)
+    if extra:
+        for name, ty in extra:
+            if name in local_names:
+                bindings.append((name, ty))
     return local_names, bindings, first_write
 
 

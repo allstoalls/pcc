@@ -12,9 +12,11 @@ generator expression in it sees only ``globals`` and its enclosing functions.
 
 Not supported, each with a NotImplementedError before any of the source runs:
 generator and async functions, type parameters and ``type`` statements. A call
-of ``super`` raises one when it runs. Annotations are accepted and dropped. There are no code objects. A call without
-``globals`` needs the caller's namespace as a dictionary, which a compiled
-function does not have, and raises NotImplementedError.
+of ``super`` raises one when it runs. Annotations are accepted and dropped.
+There are no code objects. For direct calls without explicit namespaces,
+the compiler supplies the module dictionary and, in an optimized function,
+a fresh locals snapshot. Calls that reach the wrapper without a caller
+namespace raise NotImplementedError.
 """
 
 from __future__ import annotations
