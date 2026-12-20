@@ -528,6 +528,11 @@ member access, boolean conversion, release, reset, member swap and destruction.
 Arrays, moves, custom deleters and shared ownership remain open.
 The shared and weak pointer templates currently support declarations only.
 
+The [optional tests](../tests/cpp/test_cpp_optional.py) cover arithmetic
+elements, separate presence and value bits, reference access, emplacement,
+reset, swap and `value_or`. The checked accessor `value()`, `nullopt`,
+non-trivial elements and exception handling still require implementation.
+
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
 Repeat with `--only abort.cc`. Keep the original compiler check active.

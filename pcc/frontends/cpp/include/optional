@@ -1,0 +1,53 @@
+// C++17 [optional.object]. Only arithmetic objects with trivial lifetime.
+// Checked access requires exception transport, so value() is unavailable.
+#ifndef _PCC_CXX_OPTIONAL
+#define _PCC_CXX_OPTIONAL
+#include <type_traits>
+
+namespace std {
+class bad_optional_access;
+struct nullopt_t;
+
+template<class T>
+class optional {
+    static_assert(is_integral<T>::value || is_floating_point<T>::value,
+                  "optional requires an arithmetic value type");
+    static_assert(!is_same<T, const T>::value, "const optional elements are not supported");
+    T __stored;
+    bool __engaged;
+
+public:
+    using value_type = T;
+
+    optional() : __stored(0), __engaged(false) {}
+    optional(T __value) : __stored(__value), __engaged(true) {}
+
+    bool has_value() const { return __engaged; }
+    explicit operator bool() const { return __engaged; }
+    T &operator*() { return __stored; }
+    const T &operator*() const { return __stored; }
+    T *operator->() { return &__stored; }
+    const T *operator->() const { return &__stored; }
+    template<class U> T value_or(U __fallback) const {
+        static_assert(is_integral<U>::value || is_floating_point<U>::value,
+                      "optional fallback requires an arithmetic value");
+        if (__engaged) return __stored;
+        return static_cast<T>(__fallback);
+    }
+    void reset() { __engaged = false; }
+    T &emplace(T __next) {
+        __stored = __next;
+        __engaged = true;
+        return __stored;
+    }
+    void swap(optional &__other) {
+        T __previous = __stored;
+        bool __present = __engaged;
+        __stored = __other.__stored;
+        __engaged = __other.__engaged;
+        __other.__stored = __previous;
+        __other.__engaged = __present;
+    }
+};
+}
+#endif
