@@ -321,6 +321,16 @@
       "id": "stdlib.unicode-lookup",
       "title": "Unicode character name lookup",
       "url": "https://docs.python.org/3.15/library/unicodedata.html#unicodedata.lookup"
+    },
+    {
+      "id": "library.typing-namedtuple",
+      "title": "Class-based named tuples",
+      "url": "https://docs.python.org/3.15/library/typing.html#typing.NamedTuple"
+    },
+    {
+      "id": "capi.type-free",
+      "title": "Freeing extension instance storage",
+      "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.PyTypeObject.tp_free"
     }
   ],
   "features": [
@@ -517,7 +527,7 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A class statement evaluates its bases when it runs. A base given by a call, or by a name that a module-level assignment, loop, with or except target binds and no class statement declares, has no compile-time class: the class is built from the base values by the run-time layout constructor, its MRO, inherited methods and super() follow those values, and a class deriving from such a class (in the same module or through a module export) also takes the run-time layout. Static method resolution stops at such a class, so a run-time base ahead of a compiled one keeps its methods. These bases were dropped from the native class. A base value that is not a class raises a run-time TypeError ('bases must be types'); collections.namedtuple still returns a non-class value. Host-pcc0 IR obligations and native programs (one module and three modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
+      "scope": "A class statement evaluates its bases when it runs. A base given by a call, or by a name that a module-level assignment, loop, with or except target binds and no class statement declares, has no compile-time class: the class is built from the base values by the run-time layout constructor, its MRO, inherited methods and super() follow those values, and a class deriving from such a class (in the same module or through a module export) also takes the run-time layout. Static method resolution stops at such a class, so a run-time base ahead of a compiled one keeps its methods. These bases were dropped from the native class. A base value that is not a class raises a run-time TypeError ('bases must be types'). Host-pcc0 IR obligations and native programs (one module and three modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:caa55fef6d3fd5cb2edb73e4243496b479f1ad9a66f5211a70fc02551067935f",
@@ -557,7 +567,7 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Thread, threading.local, typing.NamedTuple, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers or the runtime classes abc.ABC and abc.ABCMeta.",
+      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Thread, threading.local, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. A typing.NamedTuple base with an unsupported class body retains this diagnostic. Field-only named tuples use the tuple factory. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers or the runtime classes abc.ABC and abc.ABCMeta.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_owned_module_class_bases.py::test_owned_module_name_without_a_native_class_is_rejected",
@@ -1847,22 +1857,22 @@
     },
     {
       "id": "python.builtins.locals-snapshot",
-      "title": "Function local namespace snapshots",
+      "title": "Module namespaces and function local snapshots",
       "chapter_ids": [
         "builtins.locals"
       ],
-      "scope": "Materialize a new dictionary at a direct locals() call in functions and methods with tracked local slots. Test boundness, deletion, nested function bindings, cells, object identity and percent formatting. Module, class, free-variable and generator frame introspection are outside this check.",
+      "scope": "At module top level, locals() returns the live globals() dictionary. Check identity, writes and use as an import argument. Materialize a new dictionary at a direct locals() call in functions and methods with tracked local slots. Test boundness, deletion, nested function bindings, cells, object identity and percent formatting. Class, free-variable and generator frame introspection are outside this check.",
       "implementation": {
         "status": "supported",
-        "source_revision": "1a6fc58101f633bd90acbb2be8ab768835de7ad8",
+        "source_revision": "sha256:a1bf2e520e77dd1912b0e9eb16114f990a9c39a5c35fae328151953a4b548909",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/call_expression_lowering.py",
-            "sha256": "2500580ddfdb327dd4894b3147c1a97167cafa3fbf326779586497b052aaa006"
+            "sha256": "777cf49a2d091937371f6c58a07407ab0d5c8d5980edcacb5ec41e20236aa9f4"
           },
           {
             "path": "pcc/frontends/python/codegen/cpy_return_analysis.py",
-            "sha256": "8b2c803a51ad72891d8f80c59a99f1e5d028dfde66dd5097aafda172ce20db09"
+            "sha256": "ebbb857f44fcdaef595132cb71ab477229b5fb504986eaf315e74004fde1d7b0"
           },
           {
             "path": "pcc/frontends/python/codegen/hoist_lowering.py",
@@ -1870,7 +1880,7 @@
           },
           {
             "path": "pcc/frontends/python/codegen/local_bound_lowering.py",
-            "sha256": "5cbfaf471b45d2e000bd03d0deb059ed156ac3d0012956b90b6e753ab1bf4ad7"
+            "sha256": "11a4760e77f296e99ac4a4308e11cf781ee0df1609b928a6bb3d9dcd6fd5a659"
           }
         ]
       },
@@ -2487,6 +2497,140 @@
         "tests/python/test_native_unicode_lookup.py::test_character_names_and_case",
         "tests/python/test_native_unicode_lookup.py::test_aliases_sequences_and_errors",
         "tests/python/test_native_unicode_lookup.py::test_native_name_lookup"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.typing.namedtuple-fields",
+      "title": "Field-only NamedTuple classes",
+      "chapter_ids": [
+        "compound.class-definitions",
+        "library.typing-namedtuple"
+      ],
+      "scope": "A module-level class with one unambiguously imported typing.NamedTuple base and an ordered list of field annotations binds a real tuple subclass. Positional and keyword construction, field access, unpacking, replacement and argument errors use collections.namedtuple. This scope excludes defaults, additional class statements, decorators, generic parameters and annotation introspection.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:640db74cc4f42dd287222dcd9217678269c742197a6b3c9a9c60c08f6c2adf7e",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/namedtuple_classes.py",
+            "sha256": "2842d7764db215ab1c5293d0c8877a376c0ffb4d0299d5417348f9283ca2cb9d"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "03e4d1ba4bf85415381b1631cb3cc88577fab071a3570b9c9863c7b12ff4a516"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "6018d9691dd5dbd78b713474e6f5bf8d744a2a730dea6733a4e03e8622e322f6"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/layer1_support.py",
+            "sha256": "a7964f5073265a031db01a8bce33976783d18c1c1874294fccf420a6f39e0024"
+          },
+          {
+            "path": "pcc/stdlib/collections.py",
+            "sha256": "2c2010170b774624a96776957b911af107a0af7c784cccbe31d769f05c709a67"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_namedtuple_class_fields.py",
+        "tests/python/test_py_lift_helper_exports.py"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.classes.imported-runtime-attributes",
+      "title": "Base classes published by a compiled module at runtime",
+      "chapter_ids": [
+        "compound.class-definitions"
+      ],
+      "scope": "When a compiled sibling publishes a class through its module dictionary, the class statement reads the attribute at execution time. A missing attribute raises AttributeError. Compiler-only modules and exports used solely for type context retain their diagnostics.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f43a82024b53e409059dfb4cdf30d03319cd97e425b0ab5998b363dfd41e64e0",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "88ab6a9190f0ec050cb29acd64d89bb3d4fca44393a91298bc463ebb47ab9bb4"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "8ba4c1513f383c1850b66cbb1c28d3c8f65e9397692de135be55be700813da51"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/native_modules.py",
+            "sha256": "47199ac5fe83f16947feae16c903c54690dd9298e1df1832467ccdec226a0ab1"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_module_class_runtime_bases.py::test_compiled_module_can_publish_a_base_through_globals",
+        "tests/python/test_module_class_runtime_bases.py::test_context_only_export_cannot_supply_a_runtime_base",
+        "tests/python/test_module_class_runtime_bases.py::test_published_base_preserves_identity_and_missing_lookup"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.calls.new-owner",
+      "title": "Own an object.__new__ result used as a receiver",
+      "chapter_ids": [
+        "datamodel.object-new",
+        "expressions.calls"
+      ],
+      "scope": "Preserve the result of object.__new__(cls) across a following method call, including inherited construction. Propagate exceptions from allocation or initialization.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5e591c6f7003c488a91cce9fecf6d4046c7ea7536ab6870664df28df179266bc",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "82fabfe7e9516174b3e5ba6fef9e0a850160b2472018d7904d42fd7a84b230fb"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/call_object_lowering.py",
+            "sha256": "ced65795d5df11646e6102bdc818cb5403b62142fddb03d07fa5f5bb8d4af1be"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_numpy_shaped_slot_call_operands.py::test_numpy_operand_shapes_compile_and_run"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-static-free",
+      "title": "Static extension type deallocation",
+      "chapter_ids": [
+        "capi.type-free"
+      ],
+      "scope": "PyType_Ready supplies a default tp_free callback when a static extension type has none. Preserve its explicit or inherited callback and keep the storage live through tp_dealloc. Exercise repeated readiness and allocation with PyType_GenericAlloc.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6f1c6a667a69e638bd8f0737872d8dcf4d408d56732f2ca2a197091d479b1ba2",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "63212a9d873f792d3912e8f05755a6644bed16eb44d683bccdcb62f9f1f42153"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_memory_runtime.py",
+            "sha256": "e4fd69f12479a6106aed6e5c7fad7d1e2a19cd78e0348ec752c40a68fcbfc3cf"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_static_type_free.py::test_cpython_static_free",
+        "tests/python/test_capi_static_type_free.py::test_native_static_free"
       ],
       "diagnostics": [],
       "evidence": []
