@@ -20,6 +20,9 @@ ARTIFACT_FIELDS = (
     "unit_name", "ir_text", "return_type", "external_defs", "func_return_types",
     "function_symbols", "pass_stats", "pass_report",
 )
+# CCodeGenerator.external_definitions records weak linkage explicitly.
+# The consumer must retain this distinction for duplicate-definition checks.
+DEFINITION_KINDS = ("function", "object", "weak function", "weak object")
 
 
 def _require(condition, message):
@@ -106,7 +109,7 @@ def validate_artifact(artifact, unit_name):
     _require(isinstance(artifact["external_defs"], list), "C external definitions missing")
     for item in artifact["external_defs"]:
         _require(isinstance(item, list) and len(item) == 3
-                 and item[0] in ("function", "object") and all(isinstance(x, str) for x in item),
+                 and item[0] in DEFINITION_KINDS and all(isinstance(x, str) for x in item),
                  "invalid C external definition")
     _validate_type(artifact["return_type"])
     _require(isinstance(artifact["pass_stats"], str), "C artifact pass statistics differ")

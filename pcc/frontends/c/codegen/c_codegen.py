@@ -922,7 +922,9 @@ class CCodeGenerator(
         for name, state in self._file_scope_function_states.items():
             if state.linkage == "external" and state.defined:
                 function = self.module.globals.get(state.symbol_name)
-                weak = isinstance(function, ir.Function) and function.linkage == "weak"
+                # Match definition_linkage_from_ir for both GNU weak and
+                # C++ external ODR functions before the cross-unit check.
+                weak = isinstance(function, ir.Function) and function.linkage in ("weak", "weak_odr")
                 defs.append(("weak function" if weak else "function", state.symbol_name, name))
         for name, state in self._file_scope_object_states.items():
             if (
