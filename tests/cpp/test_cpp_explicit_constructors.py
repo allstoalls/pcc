@@ -43,6 +43,13 @@ DEPTH_PROGRAM = (
 
 SINGLE_PROGRAMS = (
     ("exact-depth-constructor-and-destructor", DEPTH_PROGRAM),
+    ("combined-explicit-constexpr", "struct S{explicit constexpr S(int n):value(n){}int value;};"
+     "int cpp_test_entry(){int v=42;S s(v);return s.value;}"),
+    ("constexpr-constructor-bool-defaults",
+     "struct State{bool a=true;bool b=false;bool c=true;bool d=false;"
+     "constexpr State(bool x,bool y):b(y),a(x){}};"
+     "int read(bool x){State s(x,true);return !s.a&&s.b&&s.c&&!s.d?42:1;}"
+     "int cpp_test_entry(){return read(false);}"),
     ("explicit-default-initialization", "struct S{explicit S():value(42){}int value;};"
      "int cpp_test_entry(){S s;return s.value;}"),
     ("explicit-default-direct-list", "struct S{explicit S():value(42){}int value;};"
@@ -123,7 +130,12 @@ DEFERRED = (
     ("copy-list-reference-temporary", "struct S{S(const int&);};int f(){S s={42};return 0;}", "cpp.unsupported.reference-temporaries"),
     ("class-reference-copy-candidates", "struct Values{};struct S{S(int);S(const Values&);};"
      "int f(){S s=42;return 0;}", "cpp.unsupported.constructor-list-initialization"),
-    ("combined-explicit-constexpr", "struct S{explicit constexpr S(int n):value(n){}int value;};", "cpp.unsupported.classes"),
+    ("constexpr-member-operations", "struct S{constexpr S(int n):value(n+1){}int value;};",
+     "cpp.unsupported.classes"),
+    ("constexpr-control-flow", "struct S{constexpr S(int n):value(n){if(n)++value;}int value;};",
+     "cpp.unsupported.classes"),
+    ("constexpr-ctor-without-definition", "struct S{constexpr S(int);int n;};",
+     "cpp.unsupported.classes"),
 )
 
 
@@ -149,6 +161,27 @@ def test_explicit_declaration_identity_survives_definition_and_filtered_calls():
     assert items[1].name.name == constructors[1].c_name
     assert isinstance(items[3], c_ast.StmtExpr)
     assert items[3].stmt.block_items[-1].name.name == constructors[0].c_name
+
+
+def test_constexpr_constructor_is_inline_and_keeps_explicit():
+    parser = CppParser()
+    parser.parse("struct S { explicit constexpr S(int n):value(n){} int value; };")
+    definition = parser.scope.names["S"].dtype.definition
+    constructor, = definition.constructors.overloads
+    assert constructor.constexpr and constructor.constructor_explicit
+    assert constructor.definition_linkage == "external_odr"
+    assert definition.inline_constructors[0].symbol is constructor
+
+
+@pytest.mark.parametrize("source", (
+    "struct S{constexpr S(){} int n;};",
+    "int get(); struct S{constexpr S():n(get()){}int n;};",
+    "struct S{constexpr operator bool()const{return true;}};",
+    "struct S{constexpr S(int n):v(n){}int v;}; constexpr S s(42);",
+))
+def test_unproved_constant_construction_is_diagnosed(source):
+    with pytest.raises(CppDiagnostic):
+        CppParser().parse(source)
 
 
 def test_upstream_explicit_constructor_bytes_and_semantic_owner_are_preserved():

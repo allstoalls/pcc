@@ -62,7 +62,7 @@ def _declaration(parser, symbol, params, parameter_symbols, defining):
     return declaration, this
 
 
-def parse_constructor(parser, definition=None, *, explicit=False):
+def parse_constructor(parser, definition=None, *, explicit=False, constexpr=False):
     parent = parser.scope
     outside = definition is None
     name = parse_qualified_name(parser.cursor, parser._identifier)
@@ -137,6 +137,9 @@ def parse_constructor(parser, definition=None, *, explicit=False):
         raise CppDiagnostic("cpp.unsupported.exceptions",
                             "constructor function-try-blocks require unwinding", parser._peek().coord)
     inline_definition = not outside and not defaulted and not deleted and parser._peek().value != ";"
+    if constexpr and not inline_definition:
+        raise CppDiagnostic("cpp.unsupported.classes",
+                            "constexpr construction requires an in-class definition", name.coord)
     if outside and not deleted and parser._peek().value not in (":", "{"):
         raise CppDiagnostic("cpp.member-definition-required", "out-of-class constructor declaration requires a body", name.coord)
     signature = tuple(unqualified(dtype) for _, dtype in params)
@@ -162,6 +165,7 @@ def parse_constructor(parser, definition=None, *, explicit=False):
         symbol.owner = definition.scope
         symbol.constructor = True
         symbol.constructor_explicit = explicit
+        symbol.constexpr = constexpr
         symbol.constructor_user_provided = not defaulted and not deleted
         symbol.constructor_defaulted = defaulted
         symbol.constructor_defaulted_on_first_declaration = defaulted
@@ -375,6 +379,34 @@ def lower_base_initializer(parser, definition, this, initializer, *, constructio
                              object_type=base, access_object=definition.dtype)]
 
 
+def _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body):
+    """[dcl.constexpr], [class.base.init] for integral member construction.
+
+    Check the bound initializers, including defaults, after class completion.
+    Every member gets a literal or a by-value parameter. All-zero arguments
+    therefore witness a valid constant initialization. Nonconstant callers
+    still invoke the ordinary C1 body. This does not evaluate class objects
+    for a required constant expression.
+    """
+    message = "constexpr constructor requires complete integral initialization and an empty body"
+    if (getattr(definition, "base", None) is not None or definition.polymorphic
+            or definition.destructor is not None or definition.dtype.is_union
+            or body.block_items or len(stores) != len(definition.members)
+            or any(not parser.types.integral(t) for t in symbol.parameters)
+            or any(not parser.types.integral(m.dtype) for m in definition.members)):
+        raise CppDiagnostic("cpp.unsupported.classes", message, symbol.coord)
+    parameters = {p.name for p in declaration.type.args.params[1:]}
+    for store in stores:
+        value = store.rvalue
+        while isinstance(value, c_ast.Cast):
+            value = value.expr
+        if isinstance(value, c_ast.Constant) and value.type in ("int", "char"):
+            continue
+        if isinstance(value, c_ast.ID) and value.name in parameters:
+            continue
+        raise CppDiagnostic("cpp.unsupported.classes", message, store.coord)
+
+
 def bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, coord):
     """Bind a body in its original parameter scope against a completed class."""
     parent = parser.scope
@@ -393,6 +425,8 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
         stores = lower_member_initializers(parser, definition, this, initializers,
                                           construction_calls=construction_calls)
         body = parser._block(new_scope=False)
+        if symbol.constexpr:
+            _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body)
         body.block_items = stores + body.block_items
     finally:
         parser.scope = parent

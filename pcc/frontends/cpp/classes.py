@@ -669,13 +669,14 @@ def _parse_class_definition(parser, keyword, dtype):
                 continue
             special = _special_member_specifiers(parser, dtype)
             if special is not None:
-                explicit, inline = special
+                explicit, inline, constexpr = special
                 if parser._peek().value == "operator":
                     from pcc.frontends.cpp.conversion_functions import parse as parse_conversion
                     definition.method_declarations.append(parse_conversion(parser, definition, explicit))
                     continue
                 from pcc.frontends.cpp.constructors import parse_constructor
-                _append_member(definition, parse_constructor(parser, definition, explicit=explicit))
+                _append_member(definition, parse_constructor(
+                    parser, definition, explicit=explicit, constexpr=constexpr))
                 if inline and definition.constructors.overloads[-1].coord not in (
                         item.coord for item in definition.inline_constructors):
                     _unsupported(token, "an inline constructor requires its definition in the class")
@@ -878,7 +879,7 @@ def _append_member(definition, declaration):
 
 
 def _special_member_specifiers(parser, dtype):
-    """(explicit, inline) of a constructor or conversion function, consumed.
+    """(explicit, inline, constexpr) of a constructor or conversion function.
 
     None leaves every token to the owner of ordinary member declarations.
     """
@@ -902,10 +903,10 @@ def _special_member_specifiers(parser, dtype):
         raise CppDiagnostic("cpp.invalid-explicit" if words.count("explicit") > 1 else
                             "cpp.duplicate-inline-specifier",
                             "a declaration specifier may occur only once", tokens[start].coord)
-    if "constexpr" in words:
-        _unsupported(tokens[start], "constexpr constructors and conversion functions are not implemented")
+    if "constexpr" in words and conversion:
+        _unsupported(tokens[start], "constexpr conversion functions are not implemented")
     parser.cursor.position = index
-    return "explicit" in words, "inline" in words
+    return "explicit" in words, "inline" in words, "constexpr" in words
 
 
 def _prepare_completed_class_tree(parser, definition):

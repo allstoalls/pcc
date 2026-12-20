@@ -300,6 +300,14 @@ The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
 class has only implicit, trivial special members.
 
+The [constructor tests](../tests/cpp/test_cpp_explicit_constructors.py)
+cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
+
+| Construction | Status | Boundary |
+| --- | --- | --- |
+| In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
+| Required constant evaluation of constructed class objects | explicitly_unimplemented | Class objects cannot yet supply a constant initializer. Other constructor bodies, separate `constexpr` declarations and conversion functions remain diagnosed under `cpp.unsupported.classes`. |
+
 ### Pointers to functions
 
 Pointers to functions are objects, members, array elements, parameters and
