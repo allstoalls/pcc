@@ -101,7 +101,27 @@ and `<ostream>` headers as explicit include inputs, both compilers
 reached the missing `<memory>` header in `c10/core/ScalarType.cpp`.
 The original translation unit was unchanged.
 
-Neither path has completed a package build, import or upstream test run.
+### Strict-native gradient mode probe
+
+On macOS arm64, host pcc0 at `5fa32d488` emitted one arm64 Mach-O
+object from the original `c10/core/GradMode.cpp`. With `CFG` pointing to
+the configured header tree above, the command is
+
+```sh
+uv run python -m pcc --backend self --no-cache --target arm64-apple-darwin \
+    "--cpp-arg=-I$CFG" "--cpp-arg=-I$CFG/aten/src" \
+    "--cpp-arg=-I$PCC/pcc/frontends/cpp/include" "--cpp-arg=-I$SRC" \
+    "$SRC/c10/core/GradMode.cpp" "--emit-obj=$OUT/GradMode.o"
+```
+
+The 7,056-byte object had SHA-256
+`722d23ef836176c93233ef6fcf3770c94e35dd8626e08a130a8c4c27642a8988`.
+It still required `c10::AutogradState::get_tls_state()`. The next source,
+`c10/core/AutogradState.cpp`, stopped at `constinit thread_local`. The
+matching pcc1 compilation and an execution test of the linked guard are
+both outstanding.
+
+Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,
 strides, view aliasing, reductions, matrix multiplication, gradients,
 in-place version checks, serialization and storage cleanup on the CPU first.

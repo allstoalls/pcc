@@ -356,7 +356,7 @@ pins the upstream sources. Each column records a separate native build.
 |---|---|---|---|
 | pproxy 1.9.5 | Pure-Python service | Unverified | Unverified |
 | NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | Partial compilation | Unverified |
-| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | Unverified | Unverified |
+| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | C entry and [GradMode objects](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) only | C entry object only |
 | simplejson 4.1.1 | Native extension | Unverified | Unverified |
 
 NumPy and PyTorch require **both pcc0 and pcc1** to build and link the
