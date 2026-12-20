@@ -335,8 +335,8 @@ uv run pcc env info --json
 
 With `pcc1` on PATH, install a package with `pcc1 -m pip install PACKAGE`.
 Install and compile in the same environment: `uv run` or an active virtual
-environment can select a different one. NumPy and other CPython-extension
-packages are not supported in general yet. See
+environment can select a different one. NumPy and PyTorch still need native
+qualification with both compilers. See
 [package environments](docs/developer-reference.md#install-application-packages-into-one-environment).
 
 ### Python package support
@@ -349,19 +349,23 @@ Pure-Python packages still depend on the implemented Python and standard-library
 semantics. General compatibility with CPython binary wheels and extension
 packages must not be assumed.
 
-The committed qualification catalog records these version-pinned targets:
+The [qualification catalog](docs/compat/pcc1-cpython-replacement-workloads.json)
+pins the upstream sources. Each column records a separate native build.
 
-| Package | Workload | Recorded qualification status |
-|---|---|---|
-| pproxy 1.9.5 | Native pure-Python service | Unverified |
-| NumPy 2.4.4 | Scientific package | Unverified |
-| simplejson 4.1.1 | Native extension | Unverified |
+| Package | Workload | pcc0 | pcc1 |
+|---|---|---|---|
+| pproxy 1.9.5 | Pure-Python service | Unverified | Unverified |
+| NumPy 2.4.4 | Arrays, dtype behavior, linear algebra and serialization | Partial compilation | Unverified |
+| [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/v2.16.0) (`torch`) | CPU tensors, views, autograd and serialization | Unverified | Unverified |
+| simplejson 4.1.1 | Native extension | Unverified | Unverified |
 
-These are qualification targets, not a list of passing packages. The catalog
-also contains non-package workloads, so its total entry count is not a package
-support denominator. Historical NumPy 2.4.x experiments cover selected
-import/version, construction, scalar-addition and element-access cases; they
-do not qualify general NumPy compatibility on the current source.
+NumPy and PyTorch require **both pcc0 and pcc1** to build and link the
+unmodified sources independently, import the native extensions and pass the
+same upstream tests. CPython hosts pcc0 and runs the reference tests separately.
+The pcc1 build and both compilers' outputs must run without CPython or
+libpython. Prebuilt CPython wheels and mixed-toolchain builds cannot qualify
+either column. The [PyTorch strict-native checks](docs/reports/pytorch-claim-policy.md)
+track CPU execution separately from accelerator support.
 
 This is how many C and C++ compile steps of NumPy's build produce an object with
 pcc on macOS arm64, without SIMD code:
@@ -374,11 +378,9 @@ pcc on macOS arm64, without SIMD code:
 The count is for pcc running on CPython at commit `f2e0317c4`. It covers
 compilation only, and the nine Cython steps are not attempted.
 
-**NumPy is not supported yet.** Support means that `pcc1` compiles and links
-NumPy and that NumPy's own tests pass in the result, without another compiler,
-linker or Python. `pcc1` has not compiled these files. [What is
-missing](docs/developer-reference.md#numpy-and-other-packages) is known for
-macOS arm64.
+**NumPy is not supported yet.** The [remaining work](docs/developer-reference.md#numpy-and-other-packages)
+includes compiling these files with `pcc1` and completing both native test runs
+on macOS arm64.
 
 As a check of the object code only, the objects were also tested in CPython
 3.11.14, with Apple's linker and Apple clang for the six sources that pcc does

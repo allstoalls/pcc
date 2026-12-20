@@ -86,6 +86,7 @@
       "required_categories": [
         "pure-python-service",
         "scientific-array",
+        "scientific-tensor",
         "build-tool",
         "compression-archive",
         "native-extension-family"
@@ -140,6 +141,7 @@
       "required_categories": [
         "pure-python-service",
         "scientific-array",
+        "scientific-tensor",
         "build-tool",
         "compression-archive",
         "native-extension-family",
@@ -296,6 +298,9 @@
       },
       "required_gates": [
         "projects/numpy-2.4.4-source-sha256",
+        "independent-pcc0-source-build-link-import-and-upstream-tests",
+        "independent-pcc1-source-build-link-import-and-upstream-tests",
+        "same-source-and-test-selection-no-libpython",
         "offline-hostless-source-build-and-pcc-native-install",
         "import-numpy-and-native-core",
         "array-index-broadcast-reduce-linear-algebra-and-serialization-corpus",
@@ -331,6 +336,82 @@
       "unsupported_policy": {
         "behavior": "fail-closed-before-artifact-publication",
         "diagnostic_prefix": "PCC-CPY-UNSUPPORTED-L2-NUMPY-",
+        "publication": "forbidden"
+      },
+      "claim_mode": "pcc1/pcc-native/self/no-libpython",
+      "status": "unverified"
+    },
+    {
+      "id": "cpy-l2-torch-2-16-0",
+      "minimum_level": 2,
+      "category": "scientific-tensor",
+      "title": "PyTorch CPU tensors, storage aliases, autograd, serialization and cleanup",
+      "source": {
+        "kind": "upstream-git",
+        "name": "torch",
+        "version": "2.16.0",
+        "digest_policy": "git-tree-pinned-before-gate"
+      },
+      "targets": [
+        "arm64-apple-darwin",
+        "x86_64-unknown-linux-gnu"
+      ],
+      "lifecycle": [
+        "acquire",
+        "install",
+        "build",
+        "start",
+        "exercise",
+        "shutdown",
+        "cleanup"
+      ],
+      "oracle": {
+        "implementation": "CPython 3.15.0",
+        "role": "behavioral-reference-only",
+        "execution_is_separate": true
+      },
+      "required_gates": [
+        "upstream-git-27e20e8715c941909a0fabc8d9efb408936a04b1",
+        "verify-source-tree-and-recursive-submodule-revisions",
+        "independent-pcc0-source-build-link-import-and-upstream-tests",
+        "independent-pcc1-source-build-link-import-and-upstream-tests",
+        "same-source-and-test-selection-no-libpython",
+        "offline-hostless-source-build-and-pcc-native-install",
+        "import-torch-and-native-torch-core",
+        "cpu-broadcast-strided-view-alias-reduction-and-matmul",
+        "autograd-gradients-and-version-counter-errors",
+        "tensor-serialization-and-storage-lifetimes",
+        "no-package-name-branch-in-compiler-runtime-loader-or-builder"
+      ],
+      "performance_envelope": {
+        "duration_seconds": 1800,
+        "warmup_seconds": 60,
+        "sample_interval_seconds": 5,
+        "metrics": [
+          "throughput",
+          "latency_p50",
+          "latency_p95",
+          "latency_p99",
+          "rss_peak_bytes",
+          "rss_growth_bytes_per_hour",
+          "gc_pause_p95_seconds",
+          "error_count"
+        ],
+        "acceptance": {
+          "correctness": "shapes, strides, dtypes, values, gradients, exceptions and storage aliases match the CPython reference",
+          "resource_growth": "no unbounded tensor, storage, gradient graph, native handle or RSS growth",
+          "comparison": "machine-labeled target, dtype, CPU dispatch, thread count, pcc0, pcc1 and CPython oracle results",
+          "max_error_count": 0,
+          "rss_growth_estimator": "theil-sen-after-warmup",
+          "max_rss_growth_fraction_of_peak_per_hour": 0.05,
+          "max_gc_pause_p95_seconds": 1,
+          "throughput_policy": "report-machine-labeled-no-universal-floor",
+          "latency_policy": "report-machine-labeled-no-universal-ceiling"
+        }
+      },
+      "unsupported_policy": {
+        "behavior": "fail-closed-before-artifact-publication",
+        "diagnostic_prefix": "PCC-CPY-UNSUPPORTED-L2-TORCH-",
         "publication": "forbidden"
       },
       "claim_mode": "pcc1/pcc-native/self/no-libpython",

@@ -28,8 +28,10 @@ has a CPython behavioral oracle, but CPython is not present in the pcc run.
 
 ### Level 2 — common scientific and build ecosystem replacement
 
-Level 1 expands to a version-pinned scientific/build corpus: NumPy, one build
-tool closure and at least one second real native-extension family. Acquisition,
+Level 1 expands to a version-pinned scientific and build corpus covering
+NumPy, PyTorch CPU tensors, a build tool and a second native-extension family.
+NumPy and PyTorch also require a separate build and test run with pcc0.
+Acquisition,
 dependency projection, source builds, extension ABI, import, execution and
 cleanup are generic mechanisms. Host Python is unavailable for the entire
 install/build/run chain.

@@ -1,17 +1,18 @@
 # PyTorch Claim Policy
 
-Status: T0 claim-policy report. No PyTorch build, import, or runtime support is
-implemented by this report.
-
-This file exists to keep future PyTorch work separated into falsifiable modes.
-It links to `docs/plans/pytorch.md` and should be updated only with concrete
-commands and pass counts.
+The [strict-native target](../compat/pcc1-cpython-replacement-workloads.json)
+uses [PyTorch 2.16.0](https://github.com/pytorch/pytorch/tree/27e20e8715c941909a0fabc8d9efb408936a04b1).
+Record pcc0 and pcc1 separately, with the same source revision, build options,
+submodule revisions and test selection. Each compiler must build the original
+sources, link, import `torch` and `torch._C`, run the CPU workload and pass the
+upstream tests. CPython may host pcc0. Keep the reference installation separate
+from the pcc1 build and from both native test runs.
 
 ## Mode Tags
 
 Every PyTorch narrative entry must use one of these mode tags:
 
-- `strict-native`: `--python-libpython=off --backend self`; no CPython ABI
+- `strict-native`: `--backend self` with the owned runtime and no CPython ABI
   extension artifacts and no `py_cpy_*` closure.
 - `cpython-compat`: explicit CPython ABI compatibility mode; evidence is
   compatibility evidence only.
@@ -34,10 +35,32 @@ Every PyTorch narrative entry must use one of these mode tags:
 - "T_x is implemented" without mode tag, command, pass count, pcc1 result, and
   explicit non-claim paragraph.
 
-## Current State
+## Strict-native source probes on macOS arm64
 
-- PyTorch implementation status: not started.
-- Generic prerequisites still missing: CMake package build driver, C++
-  extension loader, pybind11 C-API shim, and pcc-native NumPy L6+.
-- T0 constraint hardening owns only tests and documentation that prevent false
-  claims and torch-specific compiler/runtime branches.
+Local results on 2026-12-20 used PCC `222b507d591ba91abe0b0eb0d12a9705a88c1e5c`
+and the pinned PyTorch source above. With `PCC` set to the checkout, `SRC` to
+the unmodified upstream tree and `OUT` to a fresh directory, use the same
+arguments for both compiler entry points.
+
+```sh
+set -- --backend self --no-cache --target arm64-apple-darwin \
+    "--cpp-arg=-I$SRC" "--cpp-arg=-I$PCC/utils/fake_libc_include" \
+    "--cpp-arg=-I$PCC/pcc/runtime/include"
+uv run python -m pcc "$@" "$SRC/torch/csrc/stub.c" "--emit-obj=$OUT/pcc0.o"
+env PATH=/nonexistent PCC_HOST_PYTHON=/nonexistent "$PCC1" "$@" \
+    "$SRC/torch/csrc/stub.c" "--emit-obj=$OUT/pcc1.o"
+cmp "$OUT/pcc0.o" "$OUT/pcc1.o"
+```
+
+Both compilers emitted the same arm64 Mach-O object for the extension entry.
+It defines `PyInit__C` and still requires `initModule`. Neither compiler
+completed `c10/core/ScalarType.cpp`. The first dependency is the generated
+`torch/headeronly/macros/cmake_macros.h`. With a separate CMake 3.27.9
+reference header (shared libraries enabled, the other five options disabled),
+both reached the missing C++ header `iosfwd`. This diagnostic used external
+configuration and counts only as a source probe.
+
+Neither path has completed a package build, import or upstream test run.
+CPU and accelerator results require separate evidence. Test tensor shapes,
+strides, view aliasing, reductions, matrix multiplication, gradients,
+in-place version checks, serialization and storage cleanup on the CPU first.

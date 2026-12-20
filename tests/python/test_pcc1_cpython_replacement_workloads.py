@@ -100,7 +100,7 @@ def test_level_one_pins_an_unchanged_pure_python_service_lifecycle():
     assert "gc0-through-gc4-thirty-minute-load" in workload["required_gates"]
 
 
-def test_level_two_pins_numpy_simplejson_build_and_archive_workloads():
+def test_level_two_pins_numpy_torch_simplejson_build_and_archive_workloads():
     payload = load_workload_catalog()
     level_two = {
         item["id"]: item
@@ -110,11 +110,21 @@ def test_level_two_pins_numpy_simplejson_build_and_archive_workloads():
 
     assert set(level_two) == {
         "cpy-l2-numpy-2-4-4",
+        "cpy-l2-torch-2-16-0",
         "cpy-l2-build-tool-closure-v1",
         "cpy-l2-compression-archive-corpus-v1",
         "cpy-l2-simplejson-4-1-1",
     }
     assert level_two["cpy-l2-numpy-2-4-4"]["source"]["version"] == "2.4.4"
+    torch = level_two["cpy-l2-torch-2-16-0"]
+    assert torch["source"]["name"] == "torch"
+    assert torch["source"]["version"] == "2.16.0"
+    assert "upstream-git-27e20e8715c941909a0fabc8d9efb408936a04b1" in torch["required_gates"]
+    for target in (torch, level_two["cpy-l2-numpy-2-4-4"]):
+        gates = set(target["required_gates"])
+        assert "independent-pcc0-source-build-link-import-and-upstream-tests" in gates
+        assert "independent-pcc1-source-build-link-import-and-upstream-tests" in gates
+        assert "same-source-and-test-selection-no-libpython" in gates
     assert level_two["cpy-l2-simplejson-4-1-1"]["source"]["version"] == "4.1.1"
     assert any(
         gate.startswith("sdist-sha256-")
@@ -122,6 +132,7 @@ def test_level_two_pins_numpy_simplejson_build_and_archive_workloads():
     )
     assert {item["category"] for item in level_two.values()} == {
         "scientific-array",
+        "scientific-tensor",
         "build-tool",
         "compression-archive",
         "native-extension-family",

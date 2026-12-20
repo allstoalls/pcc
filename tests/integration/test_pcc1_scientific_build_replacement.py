@@ -275,7 +275,7 @@ def _assert_no_package_name_mechanism_branch() -> None:
                     if isinstance(value, ast.Constant)
                     and isinstance(value.value, str)
                 }
-                if literals & {"numpy", "simplejson"}:
+                if literals & {"numpy", "simplejson", "torch", "pytorch"}:
                     forbidden.append(
                         f"{path.relative_to(ROOT)}:{node.lineno}:"
                         + ast.unparse(node)
