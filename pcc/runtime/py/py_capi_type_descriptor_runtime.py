@@ -3,7 +3,7 @@
 Replaces the pcc_capi_type_object_getattr + the method/getset/member/richcompare
 descriptor constructors + their call entries + caches block of
 the removed py_capi_shim.c.  Type-level attribute lookup returns descriptor objects
-(py_func_named carriers) so extension documentation installers such as
+with a PyDescrObject prefix so extension documentation installers such as
 numpy.add_docstring work.
 
 Cache layout (fixed arrays): method descriptors store {method ptr, descriptor};
@@ -12,7 +12,9 @@ richcompare stores {slot ptr, op, descriptor}.  All are pcc-Python globals.
 
 Owned surface (stable C ABI names):
 
-  pcc_capi_type_object_getattr, pcc_capi_unbound_method_call_entry,
+  pcc_capi_type_object_getattr, pcc_capi_descriptor_getattro,
+  pcc_capi_descriptor_call, pcc_capi_descriptor_dealloc,
+  pcc_capi_unbound_method_call_entry,
   pcc_capi_data_descriptor_call_entry, pcc_capi_richcompare_descriptor_call_entry
 
 Public object type tags come from the generated ``py_abi_constants`` module.
@@ -61,6 +63,7 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -69,7 +72,10 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
-py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
+PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
+PyObject_GenericGetAttr = extern("PyObject_GenericGetAttr", (c_ptr, c_ptr), c_ptr)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_is_type_object = extern("pcc_capi_is_type_object", (c_ptr,), c_int64)
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 pcc_capi_type_type_ready = extern("pcc_capi_type_type_ready", (), c_void)
@@ -139,8 +145,91 @@ def _strrchr_dot(s) -> int:
 
 # --- call entries ----------------------------------------------------
 
+@c_abi_typed_export("pcc_capi_descriptor_dealloc", "void", ("ptr",))
+def pcc_capi_descriptor_dealloc(obj) -> None:
+    # The native definition (+40) belongs to the extension, not Python.
+    py_decref(load_ptr(obj, 16))
+    py_decref(pcc_gc_load_ptr(obj, ptr_add(obj, 24)))
+    py_decref(pcc_gc_load_ptr(obj, ptr_add(obj, 32)))
+    py_decref(pcc_gc_load_ptr(obj, ptr_add(obj, 48)))
+
+
+@c_abi_typed_export("pcc_capi_descriptor_getattro", "ptr", ("ptr", "ptr"))
+def pcc_capi_descriptor_getattro(obj, key) -> c_ptr:
+    name = PyUnicode_AsUTF8(key)
+    if ptr_is_null(name):
+        return null()
+    if _cstr_eq(name, cstr("__name__")) != 0:
+        result = pcc_gc_load_ptr(obj, ptr_add(obj, 24))
+        py_incref(result)
+        return result
+    if _cstr_eq(name, cstr("__objclass__")) != 0:
+        owner = load_ptr(obj, 16)
+        py_incref(owner)
+        return owner
+    if _cstr_eq(name, cstr("__doc__")) != 0:
+        # Read on demand. An extension may install the docstring after
+        # retrieving this descriptor, through its public Py*Def pointer.
+        definition = load_ptr(obj, 40)
+        if not ptr_is_null(definition):
+            doc_offset: int = 24  # PyMethodDef.ml_doc or PyGetSetDef.doc
+            if ptr_eq(pcc_capi_cext_type_for_object(obj), global_addr("PyMemberDescr_Type")):
+                doc_offset = 32  # PyMemberDef.doc follows offset and flags
+            doc = load_ptr(definition, doc_offset)
+            if not ptr_is_null(doc):
+                return py_str_new(doc, _cstr_len(doc))
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    return PyObject_GenericGetAttr(obj, key)
+
+
+@c_abi_typed_export("pcc_capi_descriptor_call", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_descriptor_call(obj, args, kwargs) -> c_ptr:
+    captures = pcc_gc_load_ptr(obj, ptr_add(obj, 48))
+    if ptr_eq(pcc_capi_cext_type_for_object(obj), global_addr("PyMethodDescr_Type")):
+        return _call_method_descriptor(captures, args, kwargs)
+    if not ptr_is_null(kwargs) and py_dict_len(kwargs) != 0:
+        _type_error(cstr("wrapper descriptor takes no keyword arguments"))
+        return null()
+    return pcc_capi_richcompare_descriptor_call_entry(captures, args)
+
+
+def _new_descriptor(kind, owner, name, definition, captures) -> c_ptr:
+    """Allocate a PyDescrObject with a private capture slot after the C prefix.
+
+    The existing descriptor cache retains the initial reference. The only
+    managed fields are the name and the call metadata. C type tokens and
+    definition tables have stable addresses for the life of the extension.
+    """
+    label = py_str_new(name, _cstr_len(name))
+    if ptr_is_null(label):
+        return null()
+    if ptr_is_null(load_ptr(kind, 152)):
+        store_ptr(kind, 56, function_addr("pcc_capi_descriptor_dealloc"))
+        if ptr_eq(kind, global_addr("PyMethodDescr_Type")) or ptr_eq(kind, global_addr("PyWrapperDescr_Type")):
+            store_ptr(kind, 136, function_addr("pcc_capi_descriptor_call"))
+        store_ptr(kind, 152, function_addr("pcc_capi_descriptor_getattro"))
+    obj = PyType_GenericAlloc(kind, 0)
+    if ptr_is_null(obj):
+        py_decref(label)
+        return null()
+    py_incref(owner)
+    store_ptr(obj, 16, owner)  # d_type, not the descriptor's own type
+    pcc_gc_store_ptr(obj, ptr_add(obj, 24), label)  # d_name
+    py_decref(label)
+    store_ptr(obj, 40, definition)  # d_method / d_member / d_getset
+    if not ptr_is_null(captures):
+        pcc_gc_store_ptr(obj, ptr_add(obj, 48), captures)
+    return obj
+
+
 @c_abi_typed_export("pcc_capi_unbound_method_call_entry", "ptr", ("ptr", "ptr"))
 def pcc_capi_unbound_method_call_entry(captures, args) -> c_ptr:
+    return _call_method_descriptor(captures, args, null())
+
+
+def _call_method_descriptor(captures, args, kwargs) -> c_ptr:
     if ptr_is_null(captures) or is_tagged_int(captures) or load_i32(captures, 8) != PY_TYPE_TUPLE:
         _type_error(cstr("invalid C method descriptor call"))
         return null()
@@ -163,14 +252,12 @@ def pcc_capi_unbound_method_call_entry(captures, args) -> c_ptr:
     method_int = py_int_value_i64(method_ptr_obj)
     flags: int = py_int_value_i64(flags_obj)
     result = null()
-    if method_int == 0:
+    method = int_to_ptr(method_int)
+    if ptr_is_null(method) or ptr_is_null(load_ptr(method, 8)):  # ml_meth
         _type_error(cstr("invalid C method descriptor"))
-        method = null()
-    else:
-        method = int_to_ptr(method_int)
-    if not ptr_is_null(method) and ptr_is_null(load_ptr(method, 8)):  # ml_meth
-        _type_error(cstr("invalid C method descriptor"))
-    elif (flags & (0x0001)) != 0:
+    elif (flags & 0x0002) == 0 and not ptr_is_null(kwargs) and py_dict_len(kwargs) != 0:
+        _type_error(cstr("method takes no keyword arguments"))
+    elif (flags & 0x0004) != 0:  # METH_NOARGS
         if nargs != 1:
             _type_error(cstr("method takes no arguments"))
         else:
@@ -186,7 +273,7 @@ def pcc_capi_unbound_method_call_entry(captures, args) -> c_ptr:
                 call_ptr2(load_ptr(method, 8), self, arg)
             )
             py_decref(arg)
-    elif (flags & (0x0001)) != 0:
+    elif (flags & 0x0001) != 0:  # METH_VARARGS
         call_args = py_tuple_new(nargs - 1)
         if not ptr_is_null(call_args):
             i: int = 1
@@ -201,7 +288,7 @@ def pcc_capi_unbound_method_call_entry(captures, args) -> c_ptr:
         if not ptr_is_null(call_args):
             if (flags & (0x0002)) != 0:
                 result = _descriptor_require_result(
-                    call_ptr3(load_ptr(method, 8), self, call_args, null())
+                    call_ptr3(load_ptr(method, 8), self, call_args, kwargs)
                 )
             else:
                 result = _descriptor_require_result(
@@ -259,7 +346,7 @@ def pcc_capi_richcompare_descriptor_call_entry(captures, args) -> c_ptr:
 
 # --- descriptor constructors -----------------------------------------
 
-def _method_descriptor(method) -> c_ptr:
+def _method_descriptor(owner, method) -> c_ptr:
     if ptr_is_null(method) or ptr_is_null(load_ptr(method, 8)):
         return null()
     cache = global_addr("pcc_capi_method_descriptors")
@@ -268,8 +355,9 @@ def _method_descriptor(method) -> c_ptr:
         entry_method = load_ptr(cache, i * 16)
         if ptr_eq(entry_method, method):
             descriptor = load_ptr(cache, i * 16 + 8)
-            py_incref(descriptor)
-            return descriptor
+            if ptr_eq(load_ptr(descriptor, 16), owner):
+                py_incref(descriptor)
+                return descriptor
         if ptr_is_null(entry_method):
             break
         i += 1
@@ -288,8 +376,8 @@ def _method_descriptor(method) -> c_ptr:
     py_tuple_set_item(captures, 1, flags)
     py_decref(method_ptr)
     py_decref(flags)
-    descriptor = py_func_new_named(
-        function_addr("pcc_capi_unbound_method_call_entry"), captures, load_ptr(method, 0)
+    descriptor = _new_descriptor(
+        global_addr("PyMethodDescr_Type"), owner, load_ptr(method, 0), method, captures
     )
     py_decref(captures)
     if ptr_is_null(descriptor):
@@ -300,7 +388,7 @@ def _method_descriptor(method) -> c_ptr:
     return descriptor
 
 
-def _data_descriptor(definition, name, is_getset: int) -> c_ptr:
+def _data_descriptor(owner, definition, name, is_getset: int) -> c_ptr:
     if ptr_is_null(definition) or ptr_is_null(name):
         return null()
     if is_getset != 0:
@@ -312,17 +400,17 @@ def _data_descriptor(definition, name, is_getset: int) -> c_ptr:
         entry_def = load_ptr(cache, i * 16)
         if ptr_eq(entry_def, definition):
             descriptor = load_ptr(cache, i * 16 + 8)
-            py_incref(descriptor)
-            return descriptor
+            if ptr_eq(load_ptr(descriptor, 16), owner):
+                py_incref(descriptor)
+                return descriptor
         if ptr_is_null(entry_def):
             break
         i += 1
     if i >= (512):
         _runtime_error(cstr("C data descriptor cache exhausted"))
         return null()
-    descriptor = py_func_new_named(
-        function_addr("pcc_capi_data_descriptor_call_entry"), global_load_ptr("py_None"), name
-    )
+    kind = global_addr("PyGetSetDescr_Type") if is_getset != 0 else global_addr("PyMemberDescr_Type")
+    descriptor = _new_descriptor(kind, owner, name, definition, null())
     if ptr_is_null(descriptor):
         return null()
     store_ptr(cache, i * 16, definition)
@@ -360,8 +448,9 @@ def _richcompare_descriptor(type_obj, name) -> c_ptr:
         entry_slot = load_ptr(cache, i * 24)
         if ptr_eq(entry_slot, slot) and load_i64(cache, i * 24 + 8) == op:
             descriptor = load_ptr(cache, i * 24 + 16)
-            py_incref(descriptor)
-            return descriptor
+            if ptr_eq(load_ptr(descriptor, 16), type_obj):
+                py_incref(descriptor)
+                return descriptor
         if ptr_is_null(entry_slot):
             break
         i += 1
@@ -380,8 +469,8 @@ def _richcompare_descriptor(type_obj, name) -> c_ptr:
     py_tuple_set_item(captures, 1, op_obj)
     py_decref(fn_ptr)
     py_decref(op_obj)
-    descriptor = py_func_new_named(
-        function_addr("pcc_capi_richcompare_descriptor_call_entry"), captures, name
+    descriptor = _new_descriptor(
+        global_addr("PyWrapperDescr_Type"), type_obj, name, null(), captures
     )
     py_decref(captures)
     if ptr_is_null(descriptor):
@@ -654,14 +743,14 @@ def _type_generic_getattr(type_object, name) -> c_ptr:
             gs_name = load_ptr(getset, 0)
             if _cstr_eq(name, gs_name) != 0:
                 py_decref(name_obj)
-                return _data_descriptor(getset, gs_name, 1)
+                return _data_descriptor(current, getset, gs_name, 1)
             getset = ptr_add(getset, 40)
         member = load_ptr(current, (248))
         while not ptr_is_null(member) and not ptr_is_null(load_ptr(member, 0)):
             m_name = load_ptr(member, 0)
             if _cstr_eq(name, m_name) != 0:
                 py_decref(name_obj)
-                return _data_descriptor(member, m_name, 0)
+                return _data_descriptor(current, member, m_name, 0)
             member = ptr_add(member, 40)
         methods = load_ptr(current, (240))
         method = methods
@@ -677,7 +766,7 @@ def _type_generic_getattr(type_object, name) -> c_ptr:
                     # classmethod_get: bound to the class looked up
                     # (upb's Message.FromString is METH_O | METH_CLASS).
                     return pcc_capi_method_func_new(type_object, method)
-                return _method_descriptor(method)
+                return _method_descriptor(current, method)
             method = ptr_add(method, 32)
         if not ptr_is_null(load_ptr(current, (208))):
             descriptor = _richcompare_descriptor(current, name)

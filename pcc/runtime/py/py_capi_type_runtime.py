@@ -284,6 +284,7 @@ define_global_cstr("pcc_capi_type_name_cfunction", "builtin_function_or_method")
 define_global_cstr("pcc_capi_type_name_member_descr", "member_descriptor")
 define_global_cstr("pcc_capi_type_name_getset_descr", "getset_descriptor")
 define_global_cstr("pcc_capi_type_name_method_descr", "method_descriptor")
+define_global_cstr("pcc_capi_type_name_wrapper_descr", "wrapper_descriptor")
 define_global_cstr("pcc_capi_type_name_dictproxy", "mappingproxy")
 define_global_cstr("pcc_capi_type_name_memoryview", "memoryview")
 define_global_cstr("pcc_capi_type_name_none", "NoneType")
@@ -443,21 +444,28 @@ define_global_struct_words(
 define_global_struct_words(
     "PyMemberDescr_Type",
     1, 0, 0, 0, "pcc_capi_type_name_member_descr",
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyGetSetDescr_Type",
     1, 0, 0, 0, "pcc_capi_type_name_getset_descr",
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyMethodDescr_Type",
     1, 0, 0, 0, "pcc_capi_type_name_method_descr",
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x1000,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
+define_global_struct_words(
+    "PyWrapperDescr_Type",
+    1, 0, 0, 0, "pcc_capi_type_name_wrapper_descr",
+    56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
@@ -579,6 +587,8 @@ def _static_type_index(o) -> int:
         return 25
     if ptr_eq(o, global_addr("PyRange_Type")):
         return 26
+    if ptr_eq(o, global_addr("PyWrapperDescr_Type")):
+        return 27
     return -1
 
 
@@ -1011,7 +1021,14 @@ def pcc_capi_type_addr(o) -> c_ptr:
     tag: int = load_i32(o, 8)
     count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
     if tag >= (PY_TYPE_CEXT_TAG_BASE) and tag < (PY_TYPE_CEXT_TAG_BASE) + count:
-        return ptr_add(o, 16)
+        # A PyDescrObject keeps its declaring type at +16. Its own type is
+        # a builtin token and has a stable Py_TYPE slot below.
+        cls = pcc_capi_cext_type_at(tag - PY_TYPE_CEXT_TAG_BASE)
+        if (not ptr_eq(cls, global_addr("PyMemberDescr_Type"))
+                and not ptr_eq(cls, global_addr("PyGetSetDescr_Type"))
+                and not ptr_eq(cls, global_addr("PyMethodDescr_Type"))
+                and not ptr_eq(cls, global_addr("PyWrapperDescr_Type"))):
+            return ptr_add(o, 16)
     found = pcc_capi_type(o)
     index: int = _static_type_index(found)
     if index >= 0:

@@ -346,6 +346,16 @@
       "id": "capi.matrix-slot",
       "title": "Matrix multiplication number slot",
       "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.PyNumberMethods.nb_matrix_multiply"
+    },
+    {
+      "id": "capi.extension-descriptors",
+      "title": "Descriptor objects",
+      "url": "https://docs.python.org/3.15/c-api/descriptor.html"
+    },
+    {
+      "id": "capi.scalar-conversion",
+      "title": "Number protocol conversion slots",
+      "url": "https://docs.python.org/3.15/c-api/number.html#c.PyNumber_Float"
     }
   ],
   "features": [
@@ -2732,6 +2742,89 @@
       "tests": [
         "tests/python/test_capi_matrix_multiply.py::test_cpython_matrix_multiply",
         "tests/python/test_capi_matrix_multiply.py::test_native_matrix_multiply"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-extension-descriptors",
+      "title": "Native method and data descriptor identity",
+      "chapter_ids": [
+        "capi.extension-descriptors"
+      ],
+      "scope": "Retrieving a method, member, getset or rich comparison descriptor on a C extension type preserves its type and identity. Python and the C API agree on callability and type. The PyDescrObject prefix exposes the declaring type and the original definition after collection. Exercise no-argument and variable-argument methods, ownership and docstrings.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:eaa619e98274c2bf1ddb9afa92c25d27191d1b4752698172cf7f2195e8bf52a5",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
+            "sha256": "a4008a0b71046d02cd396cebfe83aebd68b90e0c7adc8f2f3bf63d83f0ee974a"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "f7d76aac6e4aa05ecd76d23892fb4d53fbf950589e226b8ac5e77b8c970e5a84"
+          },
+          {
+            "path": "pcc/runtime/py/py_dunder.py",
+            "sha256": "9aebbcc8f67b6c4bb4f69be91c6d9935a0d1e77e7138e9bfd23e6866e8edc6bd"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "06b1de94771db4f235fcf96cb087ab20b3648011beb5efd23da8ec0fbdc62688"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "a5dbf30f23ee2b8513fd97e2bf96d2f6effb1ae770224843c8a348aa836c3a40"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_descriptor_kinds.py::test_cpython_descriptor_kinds",
+        "tests/python/test_capi_descriptor_kinds.py::test_native_descriptor_kinds",
+        "tests/python/test_freestanding_runtime_no_c_closure.py::test_c_api_type_descriptor_is_owned_by_pcc_python"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-extension-scalars",
+      "title": "Integer and float conversion of extension scalars",
+      "chapter_ids": [
+        "capi.scalar-conversion"
+      ],
+      "scope": "Use the extension type’s nb_int and nb_float slots, with nb_index as a fallback. Exercise a result wider than 64 bits, PyFloat_AsDouble, callback exceptions and nonnumeric return values.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:37e5530a852de2927aec3de58dae43b2833afefca52f4ec904f0d7f39cf4c13b",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_int_parse.py",
+            "sha256": "5cd9b4f1837d2acae9ff9f65cde7ad453dcce010b69678ecdd73c3120da5ba9b"
+          },
+          {
+            "path": "pcc/runtime/py/py_format_runtime.py",
+            "sha256": "0d7c11ba31b533e209d1e7b605b161fd5074a8c20df01e6e3261565aadd53af4"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_number_runtime.py",
+            "sha256": "86b8be545accfdc0a601b744a6a0fffbca97b8f0a4b5194ed8eadf3b67d0e4bb"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_numeric_runtime.py",
+            "sha256": "9c070ba2825a4e63c686f1628a43c7ae4f8b7133efaa349f3fa40a3cba552634"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "06b1de94771db4f235fcf96cb087ab20b3648011beb5efd23da8ec0fbdc62688"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_scalar_int.py::test_cpython_scalar_int",
+        "tests/python/test_capi_scalar_int.py::test_native_scalar_int"
       ],
       "diagnostics": [],
       "evidence": []

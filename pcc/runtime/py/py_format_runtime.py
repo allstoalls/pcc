@@ -86,6 +86,8 @@ py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
+pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
 py_user_special_dispatch = extern(
     "py_user_special_dispatch",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
@@ -401,6 +403,8 @@ def py_float_value_of(value) -> float:
         return _int_to_double(value)
     if tag == PY_TYPE_FLOAT:
         return py_float_to_f64(value)
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return PyFloat_AsDouble(value)
     scalar = stack_alloc(8)
     handled = stack_alloc(8)
     store_i64(scalar, 0, 0)

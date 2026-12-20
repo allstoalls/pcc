@@ -606,7 +606,7 @@ extern PyTypeObject PyType_Type, PyBaseObject_Type, PyTuple_Type, PyList_Type,
     PyDict_Type, PyUnicode_Type, PyLong_Type, PyFloat_Type, PyBool_Type,
     PyBytes_Type, PyByteArray_Type, PySet_Type, PyFrozenSet_Type, PySlice_Type,
     PyRange_Type, PyComplex_Type, PyModule_Type, PyFunction_Type, PyCFunction_Type,
-    PyMemberDescr_Type, PyGetSetDescr_Type, PyMethodDescr_Type,
+    PyMemberDescr_Type, PyGetSetDescr_Type, PyMethodDescr_Type, PyWrapperDescr_Type,
     PyDictProxy_Type, PyMemoryView_Type, PyEllipsis_Type;
 
 /* --- numpy full-core long-tail C-API decls (B-P0-PKG, 2026-05-29). */
@@ -645,8 +645,8 @@ int PyObject_GC_IsFinalized(PyObject *op);
 #define PyObject_GC_New(type, typeobj) ((type *)_PyObject_GC_New(typeobj))
 #endif
 
-/* descriptor / tuple object layouts numpy reads (compile-surface; pcc's runtime
- * objects differ — field access at runtime must route through pcc accessors). */
+/* A descriptor's d_type is its declaring class. Py_TYPE returns the
+ * descriptor type using the runtime's separate builtin type slot. */
 typedef struct {
     PyObjectHeader ob_base;
     PyTypeObject *d_type;
@@ -656,6 +656,7 @@ typedef struct {
 typedef struct { PyDescrObject d_common; PyMethodDef *d_method; } PyMethodDescrObject;
 typedef struct { PyDescrObject d_common; PyMemberDef *d_member; } PyMemberDescrObject;
 typedef struct { PyDescrObject d_common; PyGetSetDef *d_getset; } PyGetSetDescrObject;
+/* Access tuple elements through the runtime accessors. */
 typedef struct {
     PyObjectHeader ob_base;
     Py_ssize_t ob_size;

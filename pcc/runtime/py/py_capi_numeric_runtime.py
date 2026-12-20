@@ -39,6 +39,9 @@ from pcc.unsafe import (
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
+pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+PyNumber_Float = extern("PyNumber_Float", (c_ptr,), c_ptr)
+py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -196,6 +199,13 @@ def PyFloat_AsDouble(obj) -> float:
         return -1.0
     if not is_tagged_int(obj):
         type_tag: int = load_i32(obj, 8)
+        if pcc_capi_is_cext_type_tag(type_tag) != 0:
+            number = PyNumber_Float(obj)
+            if ptr_is_null(number):
+                return -1.0
+            value: float = py_float_to_f64(number)
+            py_decref(number)
+            return value
         if type_tag != PY_TYPE_FLOAT and type_tag != PY_TYPE_INT and type_tag != PY_TYPE_BOOL:
             py_raise_owned(py_exc_new(3, cstr("expected float-compatible object")))
             return -1.0

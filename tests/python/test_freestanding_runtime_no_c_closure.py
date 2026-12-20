@@ -3130,6 +3130,7 @@ def test_c_api_type_tokens_are_owned_by_pcc_python(
         "PyMemberDescr_Type",
         "PyGetSetDescr_Type",
         "PyMethodDescr_Type",
+        "PyWrapperDescr_Type",
         "PyDictProxy_Type",
         "PyMemoryView_Type",
     ):
@@ -3972,6 +3973,9 @@ def test_c_api_type_descriptor_is_owned_by_pcc_python(
     for symbol in (
         "PyType_GetFullyQualifiedName",
         "pcc_capi_type_object_getattr",
+        "pcc_capi_descriptor_getattro",
+        "pcc_capi_descriptor_call",
+        "pcc_capi_descriptor_dealloc",
         "pcc_capi_unbound_method_call_entry",
         "pcc_capi_data_descriptor_call_entry",
         "pcc_capi_richcompare_descriptor_call_entry",

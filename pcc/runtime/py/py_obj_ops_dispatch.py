@@ -1279,7 +1279,12 @@ def py_raise_conversion_result_error(receiver, method_text, result):
     ``method_text`` is the part after the receiver's type name, for example
     ``.__index__() must return an int, not ``.
     """
-    receiver_name = _obj_type_name_cstr(receiver)
+    # Conversion errors use the full tp_name of a native extension type.
+    owner = pcc_capi_cext_type_for_object(receiver)
+    if not ptr_is_null(owner):
+        receiver_name = load_ptr(owner, 32)
+    else:
+        receiver_name = _obj_type_name_cstr(receiver)
     result_name = _obj_type_name_cstr(result)
     buf = malloc(strlen(receiver_name) + strlen(method_text) + strlen(result_name) + 1)
     if ptr_is_null(buf) != 0:
@@ -3393,6 +3398,12 @@ def py_type_builtin(o):
         if ptr_is_null(cls) == 0:
             py_incref(cls)
             return cls
+    # Check the extension registry before the broad user-instance tag
+    # range. A descriptor keeps its declaring class at +16.
+    if tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(tag) != 0:
+        cls = pcc_capi_cext_type_for_object(o)
+        py_incref(cls)
+        return cls
     if _is_instance_tag(tag) != 0:
         cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
         if ptr_is_null(cls) == 0:

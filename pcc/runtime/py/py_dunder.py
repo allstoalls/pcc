@@ -57,6 +57,7 @@ py_user_special_dispatch = extern(
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_instance_text_function = extern("py_instance_text_function", (c_ptr, c_int64, c_ptr), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+PyCallable_Check = extern("PyCallable_Check", (c_ptr,), c_int32)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
@@ -450,6 +451,9 @@ def py_builtin_callable(o):
     if is_tagged_int(o):
         return py_bool_from_bit(0)
     tag: int = load_i32(o, 8)
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        # An extension object has a PyTypeObject, not a Python instance's cls.
+        return py_bool_from_bit(PyCallable_Check(o))
     if tag == PY_TYPE_FUNC or tag == PY_TYPE_CLASS or tag == PY_TYPE_WEAKREF or tag == PY_TYPE_STATICMETHOD:
         return py_bool_from_bit(1)
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:

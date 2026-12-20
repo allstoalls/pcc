@@ -34,6 +34,7 @@ from pcc.unsafe import (
     cstr,
     f64_bits,
     float_to_i64,
+    free,
     global_load_ptr,
     is_tagged_int,
     load_i32,
@@ -65,6 +66,10 @@ py_int_mod = extern("py_int_mod", (c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
+py_float_value_of = extern("py_float_value_of", (c_ptr,), c_double)
+py_raise_conversion_result_error = extern(
+    "py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_obj_divmod = extern("py_obj_divmod", (c_ptr, c_ptr), c_ptr)
 py_str_repeat = extern("py_str_repeat", (c_ptr, c_ptr), c_ptr)
@@ -84,7 +89,6 @@ py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
 PyErr_SetString = extern("PyErr_SetString", (c_ptr, c_ptr), c_void)
-py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 PyLong_AsSsize_t = extern("PyLong_AsSsize_t", (c_ptr,), c_int64)
 pcc_capi_cext_binary_number = extern(
     "pcc_capi_cext_binary_number", (c_ptr, c_ptr, c_int64), c_ptr
@@ -128,8 +132,8 @@ def _call_int_conversion_slot(obj, slot, error_message) -> c_ptr:
         )
         return null()
     if _is_intlike(result) == 0:
+        py_raise_conversion_result_error(obj, error_message, result)
         py_decref(result)
-        PyErr_SetString(py_exc_builtin_class(3), error_message)
         return null()
     return result
 
@@ -168,13 +172,8 @@ def _int_operand(obj) -> c_ptr:
 
 
 def _numeric_error(op) -> c_ptr:
-    if py_err_occurred() == 0:
-        exc_type = py_exc_builtin_class(3)  # PY_EXC_TYPEERROR
-        PyErr_SetString(exc_type, _concat_operand_error(op))
-    return null()
-
-
-def _concat_operand_error(op) -> c_ptr:
+    if py_err_occurred() != 0:
+        return null()
     # "unsupported operand type(s) for <op>" — build via a fixed prefix and
     # the operator string; no variadic printf on this path.
     prefix = cstr("unsupported operand type(s) for ")
@@ -182,11 +181,14 @@ def _concat_operand_error(op) -> c_ptr:
     olen = strlen(op)
     buf = malloc(plen + olen + 1)
     if ptr_is_null(buf):
-        return cstr("unsupported operand type(s)")
+        _type_error(cstr("unsupported operand type(s)"))
+        return null()
     memcpy(buf, prefix, plen)
     memcpy(ptr_add(buf, plen), op, olen)
     store_i8(buf, plen + olen, 0)
-    return buf
+    _type_error(buf)
+    free(buf)
+    return null()
 
 
 def _binary_int_result(left, right, op: int, op_name) -> c_ptr:
@@ -272,7 +274,7 @@ def PyNumber_Index(obj) -> c_ptr:
             return _call_int_conversion_slot(
                 obj,
                 load_ptr(methods, 264),
-                cstr("__index__ returned a non-int"),
+                cstr(".__index__() must return an int, not "),
             )
         _type_error(cstr("expected integer index"))
         return null()
@@ -296,13 +298,13 @@ def PyNumber_Long(obj) -> c_ptr:
             return _call_int_conversion_slot(
                 obj,
                 load_ptr(methods, 128),
-                cstr("__int__ returned a non-int"),
+                cstr(".__int__() must return an int, not "),
             )
         if not ptr_is_null(load_ptr(methods, 264)):
             return _call_int_conversion_slot(
                 obj,
                 load_ptr(methods, 264),
-                cstr("__index__ returned a non-int"),
+                cstr(".__index__() must return an int, not "),
             )
     return _numeric_error(cstr("int()"))
 
@@ -313,7 +315,34 @@ def PyNumber_Float(obj) -> c_ptr:
         py_incref(obj)
         return obj
     if _is_intlike(obj) != 0:
-        return py_float_from_f64(py_float_to_f64(obj))
+        value: float = py_float_value_of(obj)
+        if py_err_occurred() != 0:
+            return null()
+        return py_float_from_f64(value)
+    methods = _number_methods(obj)
+    if not ptr_is_null(methods):
+        slot = load_ptr(methods, 144)  # nb_float
+        if not ptr_is_null(slot):
+            result = call_ptr1(slot, obj)
+            if ptr_is_null(result):
+                py_runtime_error_if_unset(
+                    cstr("nb_float"), cstr("nb_float returned NULL without setting an exception")
+                )
+                return null()
+            if _is_floatlike(result) != 0:
+                return result
+            py_raise_conversion_result_error(obj, cstr(".__float__() must return a float, not "), result)
+            py_decref(result)
+            return null()
+        if not ptr_is_null(load_ptr(methods, 264)):  # nb_index
+            index = PyNumber_Index(obj)
+            if ptr_is_null(index):
+                return null()
+            number: float = py_float_value_of(index)
+            py_decref(index)
+            if py_err_occurred() != 0:
+                return null()
+            return py_float_from_f64(number)
     return _numeric_error(cstr("float()"))
 
 

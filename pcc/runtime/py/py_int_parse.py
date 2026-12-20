@@ -63,6 +63,7 @@ py_exc_new      = extern("py_exc_new",      (c_int64, c_ptr), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+PyNumber_Long = extern("PyNumber_Long", (c_ptr,), c_ptr)
 py_class_number_base = extern("py_class_number_base", (c_ptr,), c_int64)
 py_raise_conversion_result_error = extern(
     "py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr
@@ -706,6 +707,10 @@ def py_obj_as_int_object(obj, base: int):
     if tag == PY_TYPE_INT:
         py_incref(obj)
         return obj
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        # Extension scalars publish conversion slots in tp_as_number.
+        # Preserve the owned integer result, including arbitrary precision.
+        return PyNumber_Long(obj)
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:  # __int__, then __index__
         method = py_obj_getattr(obj, cstr("__int__"))
         if ptr_is_null(method):
