@@ -17,7 +17,7 @@ Owned surface (stable C ABI names):
          PyErr_GivenExceptionMatches, PyErr_ExceptionMatches, PyErr_Fetch,
          PyErr_Restore, PyErr_GetRaisedException, PyErr_SetRaisedException,
          PyErr_GetHandledException, PyErr_SetHandledException,
-         PyErr_GetExcInfo, PyErr_SetExcInfo,
+         PyErr_GetExcInfo, PyErr_SetExcInfo, PyTraceBack_Here,
          PyErr_NewException, PyErr_WarnEx, PyErr_WarnFormat,
          PyErr_WriteUnraisable, PyErr_Print, PyErr_CheckSignals,
          PyErr_Format, PyErr_FormatV, PyErr_NormalizeException,
@@ -110,6 +110,7 @@ py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_handled_context_set = extern("py_handled_context_set", (c_ptr,), c_void)
 py_exc_handled_current = extern("py_exc_handled_current", (), c_ptr)
 py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
+py_exc_prepend_frame = extern("py_exc_prepend_frame", (c_ptr,), c_int64)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 PyException_GetTraceback = extern("PyException_GetTraceback", (c_ptr,), c_ptr)
@@ -570,6 +571,11 @@ _ERROR_TYPE = 0
 _ERROR_VALUE = 8
 _ERROR_TRACE = 16
 _ERROR_BYTES = 24
+
+
+@c_abi_typed_export("PyTraceBack_Here", "i32", ("ptr",))
+def PyTraceBack_Here(frame) -> int:
+    return py_exc_prepend_frame(frame)
 
 
 @c_abi_typed_export("PyErr_GetRaisedException", "ptr", ())

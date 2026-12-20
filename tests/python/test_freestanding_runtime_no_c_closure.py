@@ -2340,6 +2340,7 @@ def test_c_api_exception_runtime_is_owned_by_pcc_python(
         "PyErr_SetHandledException",
         "PyErr_GetExcInfo",
         "PyErr_SetExcInfo",
+        "PyTraceBack_Here",
         "PyErr_NewException",
         "PyErr_WarnEx",
         "PyErr_WarnFormat",

@@ -878,6 +878,7 @@ def test_capi_report_is_json_ready():
         "PyErr_SetExcInfo",
         "PyException_GetTraceback",
         "PyException_SetTraceback",
+        "PyTraceBack_Here",
         "PyObject_GenericGetDict",
         "PyObject_GenericSetDict",
         "Py_Version",

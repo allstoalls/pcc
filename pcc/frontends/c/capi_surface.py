@@ -402,6 +402,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyErr_SetExcInfo", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyException_GetTraceback", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyException_SetTraceback", "pyerrors.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyTraceBack_Here", "traceback.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(
         "PyObject_Call",
         "abstract.h",

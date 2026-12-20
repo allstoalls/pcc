@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PY_FLAG_IMMORTAL,
     PYCLASSOBJECT_NAME_OFFSET,
+    PYINSTANCEOBJECT_CLS_OFFSET,
     PY_FLAG_EXC_SUPPRESS_CONTEXT,
     PY_TYPE_EXC,
     PY_TYPE_INSTANCE,
@@ -66,6 +67,7 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+py_exc_state_ensure_slot = extern("py_exc_state_ensure_slot", (c_ptr,), c_int64)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
@@ -77,6 +79,8 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_get = extern("py_tls_exc_get", (), c_ptr)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
+py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_exc_set_implicit_context_slots = extern("py_exc_set_implicit_context_slots", (c_ptr, c_ptr), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -1532,6 +1536,92 @@ def py_exc_set_traceback(state, tb) -> int:
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr(state, ptr_add(state, 80), load_ptr(slots, _TBA_TRACEBACK * C_POINTER_SIZE))
     return _tba_finish(slots, old, old_count, 0)
+
+
+def _tb_prepend_frame_body(slots, borrowed) -> int:
+    """Prepend a borrowed Python frame, keeping the exact prior traceback."""
+    # PyErr_SetRaisedException also accepts a freshly constructed exception
+    # subclass. Such an instance need not have been raised by Python yet.
+    if py_exc_state_ensure_slot(slots) != 0:
+        return _tb_error(cstr("PyTraceBack_Here requires a raised exception"))
+    frame = ptr_add(slots, _TB_FRAME * C_POINTER_SIZE)
+    if pcc_gc_root_copy_borrowed(frame, borrowed) < 0:
+        return _tb_error(cstr("frame owner acquisition failed"))
+    obj = pcc_gc_load_ptr(null(), frame)
+    cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+    if (_instance_like(obj) == 0 or ptr_is_null(cls) != 0
+            or ptr_eq(pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET)), cls) == 0):
+        py_raise_owned(py_exc_new(3, cstr("PyTraceBack_Here requires a frame")))
+        return -1
+    value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    if _tb_cache_class(global_addr("py_traceback_class_cache"), global_addr("pcc_traceback_cache_registered"),
+                       cstr("traceback"), ptr_add(slots, _TB_CLASS * C_POINTER_SIZE), value) != 0:
+        return -1
+    chain = ptr_add(slots, _TB_CHAIN * C_POINTER_SIZE)
+    store_ptr(chain, 0, py_exc_traceback_object(pcc_gc_load_ptr(null(), slots)))
+    if ptr_is_null(load_ptr(chain, 0)) != 0 or py_err_occurred() != 0:
+        return -1
+    if _tb_new_instance(slots, _TB_CLASS, _TB_ENTRY) != 0:
+        return -1
+    if _tb_set_slot(slots, _TB_ENTRY, cstr("tb_frame"), _TB_FRAME) != 0:
+        return -1
+    store_ptr(value, 0, py_instance_getattr(load_ptr(frame, 0), cstr("f_lineno")))
+    if ptr_is_null(load_ptr(value, 0)) != 0 and py_err_occurred() == 0:
+        # Active native frames have no bytecode instruction pointer. Their
+        # code descriptor supplies the first known source location.
+        code = ptr_add(slots, _TB_CODE * C_POINTER_SIZE)
+        store_ptr(code, 0, py_obj_getattr(load_ptr(frame, 0), cstr("f_code")))
+        if ptr_is_null(load_ptr(code, 0)) != 0:
+            return -1
+        store_ptr(value, 0, py_obj_getattr(load_ptr(code, 0), cstr("co_firstlineno")))
+    if _tb_set_value(slots, _TB_ENTRY, cstr("tb_lineno")) != 0:
+        return -1
+    store_ptr(value, 0, py_instance_getattr(load_ptr(frame, 0), cstr("f_lasti")))
+    if ptr_is_null(load_ptr(value, 0)) != 0 and py_err_occurred() == 0:
+        store_ptr(value, 0, py_int_from_i64(-1))
+    if _tb_set_value(slots, _TB_ENTRY, cstr("tb_lasti")) != 0:
+        return -1
+    pcc_gc_store_root(value, global_load_ptr("py_None"))
+    if _tb_set_value(slots, _TB_ENTRY, cstr("_pcc_source")) != 0:
+        return -1
+    pcc_gc_store_root(value, global_load_ptr("py_None"))
+    if _tb_set_value(slots, _TB_ENTRY, cstr("_pcc_carets")) != 0:
+        return -1
+    if _tb_set_slot(slots, _TB_ENTRY, cstr("tb_next"), _TB_CHAIN) != 0:
+        return -1
+    return py_exc_set_traceback(py_exc_state(pcc_gc_load_ptr(null(), slots)),
+                                load_ptr(slots, _TB_ENTRY * C_POINTER_SIZE))
+
+
+@c_abi_export("py_exc_prepend_frame")
+def py_exc_prepend_frame(frame) -> int:
+    borrowed = stack_alloc(C_POINTER_SIZE)
+    store_ptr(borrowed, 0, frame)
+    pcc_gc_frame_enter(global_addr("pcc_traceback_borrowed_map"), borrowed)
+    slots = stack_alloc(_TB_SLOT_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _TB_SLOT_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
+    # Swap the raised owner only. The caller's handled exception remains
+    # visible during callbacks, and success must not chain it to the error.
+    py_tls_exc_swap_slot(slots)
+    rc: int = _tb_prepend_frame_body(slots, borrowed)
+    if rc == 0 and py_err_occurred() == 0:
+        py_tls_exc_swap_slot(slots)
+    else:
+        rc = _tb_error(cstr("could not prepend frame"))
+        # The supplied frame already has a class. This unused slot owns
+        # the new failure while it is chained to the original exception.
+        failure = ptr_add(slots, _TB_FRAME_CLASS * C_POINTER_SIZE)
+        py_tls_exc_swap_slot(failure)
+        py_exc_set_implicit_context_slots(failure, slots)
+        py_tls_exc_swap_slot(failure)
+    index: int = 0
+    while index < _TB_SLOT_COUNT:
+        py_cleanup_one_root_preserving_exception(ptr_add(slots, index * C_POINTER_SIZE))
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
+    return rc
 
 
 # Active frame records (py_recursion_runtime): word 0 the previous record,

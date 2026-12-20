@@ -268,6 +268,59 @@ def test_no_implicit_poll_build_parity_and_early_borrowed_publication():
     assert calls[1].func.id == 'pcc_gc_frame_enter'
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_prepend_frame_preserves_pending_ownership_across_cleanup(failed):
+    model = Model()
+    pending = [model.object("exception")]
+    original = pending[0]
+    error = model.object("failure")
+    frame = model.object("frame")
+    entered = []
+    released = []
+    contexts = []
+
+    def swap(slot):
+        assert len(entered) == 2
+        old = model.load(slot)
+        model.store(slot, 0, pending[0])
+        pending[0] = old
+
+    def prepend(slots, borrowed):
+        assert not pending[0]
+        assert entered == [borrowed, slots]
+        assert model.load(borrowed) == frame and model.load(slots) == original
+        model.store(slots, 48, frame)
+        if failed:
+            pending[0] = error
+            return -1
+        return 0
+
+    def cleanup(slot):
+        assert pending[0] == (error if failed else original)
+        if model.load(slot):
+            released.append(model.load(slot))
+            model.store(slot, 0, 0)
+
+    def leave(slot):
+        assert entered.pop() == slot
+
+    model.ns.update(
+        _TB_SLOT_COUNT=9, _TB_FRAME_CLASS=2, stack_alloc=lambda size: model.alloc(),
+        memset=lambda *args: None,
+        pcc_gc_frame_enter=lambda layout, base: entered.append(base),
+        pcc_gc_frame_leave=leave, py_tls_exc_swap_slot=swap,
+        _tb_prepend_frame_body=prepend, py_err_occurred=lambda: bool(pending[0]),
+        py_cleanup_one_root_preserving_exception=cleanup,
+        py_runtime_error_if_unset_abi=lambda *args: None if pending[0] else pytest.fail("lost error"),
+        py_exc_set_implicit_context_slots=lambda exc, old: contexts.append((model.load(exc), model.load(old))),
+    )
+    _functions(SOURCE, {"py_exc_prepend_frame"}, model.ns)
+    assert model.ns["py_exc_prepend_frame"](frame) == (-1 if failed else 0)
+    assert not entered and pending == [error if failed else original]
+    assert released == ([original, frame] if failed else [frame])
+    assert contexts == ([(error, original)] if failed else [])
+
+
 def test_publication_lock_failure_retires_unpublished_candidate():
     m = Model()
     destination, candidate = m.root(), m.root()
@@ -297,6 +350,10 @@ def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch)
     entry = body('py_exc_traceback_object')
     assert entry.index('store ptr %exc') < entry.index('call ')
     assert '@pcc_gc_root_move(' in entry
+    prepend = body('py_exc_prepend_frame')
+    assert prepend.index('store ptr %frame') < prepend.index('call ')
+    assert prepend.index('@pcc_gc_frame_enter(') < prepend.index('@py_tls_exc_swap_slot(')
+    assert '@py_exc_set_implicit_context_slots(' in prepend
     assert '@pcc_thread_safepoint(' not in ir.replace('declare external void @pcc_thread_safepoint()', '')
     cache = body('user_py_exc_traceback__tb_cache_class')
     assert '@pcc_gc_scheduler_root_register_handle(' in cache
