@@ -148,21 +148,6 @@ def _require_class_parameter(name, parameters):
                         name.value + ' needs a parameter of class or enumeration type', name.coord)
 
 
-def _members(owner, name, coord):
-    """The operator functions that qualified lookup finds in the class."""
-    definition, derived = owner.definition, False
-    while definition is not None:
-        group = definition.scope.names.get(name)
-        if group is not None:
-            if derived:
-                raise CppDiagnostic('cpp.unsupported.class-operators',
-                                    'an inherited operator function is not implemented', coord)
-            return group
-        base = definition.base
-        definition, derived = None if base is None else base.definition, True
-    return None
-
-
 def _functions(parser, name, operands, coord):
     """[over.match.oper]/3: unqualified lookup that ignores member functions."""
     from pcc.frontends.cpp.sema import argument_dependent_lookup
@@ -235,6 +220,7 @@ def call(parser, operator, operands, coord):
     from pcc.frontends.cpp.class_values import available, through_temporary
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.inheritance import find_member
     from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.references import ordinary_class_result_context
     from pcc.frontends.cpp.sema import resolve_overload
@@ -248,7 +234,11 @@ def call(parser, operator, operands, coord):
             owner.complete_layout(coord)
     receiver, arguments = operands[0], operands[1:]
     owner = unqualified(receiver.dtype)
-    group = _members(owner, name, coord) if is_class_type(owner) and owner.definition is not None else None
+    # Use the ordinary single-base lookup, including hiding. Keep the
+    # original receiver for overload ranking and access checks in call_member.
+    group = None
+    if is_class_type(owner) and owner.definition is not None:
+        group, _declaring_class = find_member(owner, name)
     functions = None if operator == '->' else _functions(parser, name, operands, coord)
     if group is None and functions is None:
         return None

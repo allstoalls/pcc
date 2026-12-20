@@ -264,8 +264,9 @@ call by name, such as `operator++()` in a member function, works too.
 For [member arrow](../tests/cpp/test_cpp_retained_class_templates.py),
 the receiver is evaluated once. Each selected non-static member supplies
 the next receiver until a pointer is reached. A repeated receiver type
-and value category diagnoses a cycle. Inherited operator functions,
-overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
+and value category diagnoses a cycle. Operator lookup follows the same
+single-base chain as ordinary members and respects hiding and access.
+Overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
 
 ### Deleted functions, calls and allocation
 

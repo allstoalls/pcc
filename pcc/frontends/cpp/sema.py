@@ -670,16 +670,17 @@ class Scope:
 
 
 def argument_dependent_lookup(name, arguments, ordinary, coord):
-    """ADL for base-free classes and their type template arguments.
+    """ADL for classes, their complete base chains and type template arguments.
 
     N4659 [basic.lookup.argdep]/2: aliases add no namespace; non-type
     arguments add no associated entities. Follow type structure without
     requesting layout, including function types appearing as type arguments.
-    Bases, friends, member templates and template-template arguments remain
-    rejected by their declaration/type owners.
+    Follow the bases already bound on a complete class. A pointer or
+    reference to an incomplete type must not force class instantiation.
     """
     if ordinary is not None and (ordinary.kind != "function" or getattr(ordinary, "block_declared", False)):
         return ordinary
+    from pcc.frontends.cpp.inheritance import direct_base
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
     from pcc.frontends.cpp.types import FunctionType
     namespaces = []
@@ -706,6 +707,10 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
                 raise CppDiagnostic("cpp.unsupported.associated-lookup",
                                     "nominal type has no recorded declaring namespace for ADL", coord)
             namespaces.append(namespace.namespace())
+            if getattr(dtype, "cpp_class_type", False) and dtype.complete:
+                base = direct_base(dtype)
+                if base is not None:
+                    pending.append(base)
             pending.extend(argument for argument in getattr(dtype, "template_arguments", ())
                            if not isinstance(argument, VALUE_ARGUMENTS))
             enclosing = getattr(dtype, "enclosing_class", None)

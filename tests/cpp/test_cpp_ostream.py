@@ -89,7 +89,52 @@ int cpp_test_entry() {
 }
 """
 
-PROGRAMS = {"highway": BUFFER + HIGHWAY, "full": BUFFER + FULL, "shifts": SHIFTS}
+INHERITED = """
+using OutBase = std::ostream;
+struct Output : OutBase {
+    Output(std::streambuf *buf) : OutBase(buf) {}
+};
+int cpp_test_entry() {
+    char area[4] = {};
+    Sink sink(area, 4);
+    Output stream(&sink);
+    stream << 42;
+    stream << '!';
+    if (!stream.good() || sink.size() != 3 || area[2] != '!') return 1;
+    return (area[0] - '0') * 10 + (area[1] - '0');
+}
+"""
+
+HIDING = """
+struct Parent { int n; int operator+(int value) const { return n + value; } };
+struct Middle : Parent {};
+struct Child : Middle { int operator+(long value) const { return n + value + 10; } };
+int cpp_test_entry() {
+    Middle a;
+    a.n = 10;
+    Child b;
+    b.n = 20;
+    return (a + 1) + (b + 1);
+}
+"""
+
+BASE_NAMESPACE = """
+namespace protocol {
+    struct Base { int value; };
+    int read(Base &in) { return in.value; }
+}
+struct Middle : protocol::Base {};
+struct Child : Middle {};
+int cpp_test_entry() {
+    Child item;
+    item.value = 42;
+    return read(item);
+}
+"""
+
+PROGRAMS = {"highway": BUFFER + HIGHWAY, "full": BUFFER + FULL, "shifts": SHIFTS,
+            "inherited": BUFFER + INHERITED, "hiding": HIDING,
+            "base-namespace": BASE_NAMESPACE}
 
 
 @pytest.mark.parametrize("name", PROGRAMS)
@@ -107,6 +152,8 @@ def test_reference_output(name, tmp_path):
 
 
 @pytest.mark.parametrize("source", [
+    "struct B{int n;private:int operator+(int i){return i;}}; struct D:B{}; int f(D& d){return d+1;}",
+    "struct B{int n;int operator+(int i){return i;}}; class D: B{}; int f(D& d){return d+1;}",
     "struct B{protected:void f(){}}; struct D:B{void g(B*b){b->f();}};",
     "struct B{protected:void f(){}}; struct D:B{}; void g(D*d){d->f();}",
     "struct B{private:void f(){}}; struct D:B{void g(){f();}};",
