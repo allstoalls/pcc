@@ -241,6 +241,7 @@ EXEC = [
     'def f():\n  class D:\n    def m(self): return 1\n  return D.__qualname__, D.m.__qualname__\nr = f()',
     "with CM('a') as v:\n  r = v\nlog = LOG[:]",
     "with CM('a') as v, CM('b') as w:\n  r = v + w\nlog = LOG[:]",
+    "box = CM('a')\nwith (CM('b')) as box.name:\n  r = box.name\ndel box\nlog = LOG[:]",
     "with CM('s'):\n  raise KeyError(1)\nr = 'suppressed'",
     "def f():\n  with CM('a') as v: return v\nr = f()",
     "with CM('a'):\n  raise ValueError(1)",

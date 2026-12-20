@@ -309,7 +309,9 @@ class _Analysis:
             for index in range(len(node.items)):
                 context, alias = node.items[index]
                 self.expression(context, names)
-                if alias is not None:
+                if type(alias) is _Attr:
+                    self.target(alias, names, "assign to", False)
+                elif alias is not None:
                     alias = _mangled(names.class_name, alias)
                     node.items[index] = (context, alias)
                     names.bound.add(alias)
@@ -1444,7 +1446,9 @@ class _Interpreter:
             return self.run(node.body, scope)
         context, alias = node.items[index]
         with self.value(context, scope) as value:
-            if alias is not None:
+            if type(alias) is _Attr:
+                self.assign(alias, value, scope)
+            elif alias is not None:
                 scope.store(alias, value)
             return self.with_statement(node, index + 1, scope)
         return None
