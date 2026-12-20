@@ -611,7 +611,9 @@ class _Lifter:
         item_list = []
         for ctx, name in s.items:
             as_name = None
-            if name:
+            if isinstance(name, pp._Attr):
+                as_name = self.lift_expr(name)
+            elif name:
                 as_name = pa.Name(self._span(s.line), _DYN, name)
             item_list.append((self.lift_expr(ctx), as_name))
         items = tuple(item_list)

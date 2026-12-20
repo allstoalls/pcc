@@ -545,7 +545,7 @@ class _Nonlocal:
 
 @dataclass
 class _With:
-    items: list  # list of (ctx_expr, as_name)
+    items: list  # Pairs of context and target (bare name, attribute or None).
     body: list
     line: int
     is_async: bool = False
@@ -927,8 +927,7 @@ class Parser:
         if parenthesized:
             self._expect(TK_OP, ")")
             if len(items) == 1 and self._accept(TK_KEYWORD, "as"):
-                tok = self._expect(TK_NAME)
-                items[0] = (items[0][0], tok.text)
+                items[0] = (items[0][0], self._parse_with_target())
             elif not (self._peek().kind == TK_OP and self._peek().text == ":"):
                 # ``with (path / name).open() as f:`` -- the parenthesis
                 # opened an ordinary expression, not a group of with-items.
@@ -952,9 +951,19 @@ class Parser:
         ctx = self._parse_expr()
         as_name = None
         if self._accept(TK_KEYWORD, "as"):
-            tok = self._expect(TK_NAME)
-            as_name = tok.text
+            as_name = self._parse_with_target()
         return (ctx, as_name)
+
+    def _parse_with_target(self):
+        # A comma separates context managers, never unparenthesized targets.
+        if self._peek().kind != TK_NAME:
+            raise ParseError(f"{self.filename}: unsupported with target")
+        target = self._parse_for_target_atom()
+        if isinstance(target, _Name):
+            return target.ident
+        if isinstance(target, _Attr):
+            return target
+        raise ParseError(f"{self.filename}: unsupported with target")
 
     def _parse_assert(self) -> _Assert:
         kw = self._expect(TK_KEYWORD, "assert")

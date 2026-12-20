@@ -6,6 +6,7 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
+    Attr,
     Call,
     ClassType,
     DynType,
@@ -333,10 +334,10 @@ class AsyncWithLoweringMixin:
         protocol, so the body must use the same unwind graph.
         """
         ctx_expr, as_expr = stmt.items[0]
-        if as_expr is not None and not isinstance(as_expr, Name):
+        if as_expr is not None and not isinstance(as_expr, (Name, Attr)):
             # Diagnosed before anything is emitted for the statement.
             raise NotImplementedError(
-                "Layer 1 native with: as-clause must be a bare name"
+                "Layer 1 native with: as-clause must be a name or attribute"
                 f" at {stmt.span.file}:{stmt.span.line}:{stmt.span.col}"
                 f" (got {type(as_expr).__name__})"
             )
@@ -378,6 +379,9 @@ class AsyncWithLoweringMixin:
         # the rooted handoff moves the current pointer after that callback.
         self._slot_call_root_record(context_root)
         self._slot_call_root_record(enter_root)
+        fn = self.current_function
+        err_bb = fn.append_basic_block(name=self._fresh("with.err"))
+        after_bb = fn.append_basic_block(name=self._fresh("with.after"))
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -386,7 +390,14 @@ class AsyncWithLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(roots, target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._store_unpack_root_target(context_target, context_root, context_target.ty)
-            if as_expr is not None:
+            if isinstance(as_expr, Attr):
+                # __enter__ succeeded. Receiver lookup and descriptor stores
+                # now unwind through this manager's __exit__, including when
+                # assignment fails before any body statement executes.
+                self._try_err_block = self._slot_call_cleanup_block(roots, err_bb)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._store_unpack_root_target(as_expr, enter_root, DynType(name="dyn"))
+            elif isinstance(as_expr, Name):
                 prior = self.env.get(as_expr.ident)
                 if (self._cpy_env_flags.get(as_expr.ident, False)
                         or prior is not None and isinstance(prior[2], RawPointerType)):
@@ -407,9 +418,6 @@ class AsyncWithLoweringMixin:
                                   [self._generator_current_frame(generator), ir.Constant(_I64, index),
                                    self._emit_none_literal()])
 
-        fn = self.current_function
-        err_bb = fn.append_basic_block(name=self._fresh("with.err"))
-        after_bb = fn.append_basic_block(name=self._fresh("with.after"))
         prev_err_block = getattr(self, "_try_err_block", None)
         def exit_normal():
             # Return/break/continue must run this same exit, just like an

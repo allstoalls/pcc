@@ -5,6 +5,63 @@ import sys
 
 import pytest
 
+from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+
+
+ATTRIBUTE_BINDING = '''import gc
+
+class Manager:
+    def __init__(self, token, error):
+        self.token = token
+        self.error = error
+    def __enter__(self):
+        return self.token
+    def __exit__(self, kind, value, tb):
+        gc.collect()
+        print("exit", kind is None, value is self.error)
+        return value is self.error
+
+class Receiver:
+    def __init__(self, error):
+        self.error = error
+    @property
+    def blocked(self):
+        raise AssertionError("getter ran")
+    @blocked.setter
+    def blocked(self, value):
+        gc.collect()
+        raise self.error
+
+def main():
+    token = object()
+    error = ValueError("binding")
+    receiver = Receiver(error)
+    with (Manager(token, error)) as receiver.saved:
+        gc.collect()
+        print("body", receiver.saved is token)
+    with Manager(token, error) as receiver.blocked:
+        raise AssertionError("body ran after store failed")
+    print("after", receiver.saved is token)
+
+main()
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_attribute_binding_unwinds_through_manager(
+    tmp_path, capfd, request, python_program_compiler, explicit_owned_runtime,
+):
+    expected = subprocess.run([sys.executable, "-I", "-c", ATTRIBUTE_BINDING],
+                              text=True, check=True, capture_output=True, timeout=10)
+    assert expected.stderr == ""
+    assert expected.stdout.splitlines() == [
+        "body True", "exit True False", "exit False True", "after True",
+    ]
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(ATTRIBUTE_BINDING, expected.stdout, tmp_path, python_program_compiler,
+                         mode, explicit_owned_runtime, capfd, provenance_probe="2")
+
 
 @pytest.mark.parametrize("parenthesized", [False, True])
 def test_multi_with_as_bindings(
@@ -57,7 +114,7 @@ def test_native_with_invalid_target_diagnostic_has_source_location():
         _store_unpack_target=lambda *args, **kwargs: None,
     )
     with pytest.raises(NotImplementedError, match=(
-        r'as-clause must be a bare name at with_bindings.py:17:4 \(got TupleExpr\)'
+        r'as-clause must be a name or attribute at with_bindings.py:17:4 \(got TupleExpr\)'
     )):
         AsyncWithLoweringMixin._emit_native_context_body(host, stmt, None, None)
 
