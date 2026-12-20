@@ -23,23 +23,24 @@ class BadGzipFile(OSError):
     pass
 
 
-def _gzip_header(compresslevel, mtime):
+def _gzip_header(compresslevel, mtime, *, one_shot=False):
     if not isinstance(compresslevel, int):
         raise TypeError("compresslevel must be an integer")
-    if compresslevel < 0 or compresslevel > 9:
+    if compresslevel < -1 or compresslevel > 9:
         raise zlib.error("Bad compression level")
     if mtime is None:
         selected_mtime = int(time.time())
     else:
-        if not isinstance(mtime, int):
-            raise TypeError("mtime must be an integer or None")
         selected_mtime = mtime
-    if selected_mtime < 0 or selected_mtime > 0xFFFFFFFF:
-        raise ValueError("mtime must fit in an unsigned 32-bit field")
+    if not 0 <= selected_mtime < 0x100000000:
+        selected_mtime = 0
+    selected_mtime = int(selected_mtime)
+    # CPython's one-shot writer keeps zlib's extra flags. For stored
+    # blocks (level zero) only that writer sets the fast-compression flag.
     extra_flags = 0
     if compresslevel == 9:
         extra_flags = 2
-    elif compresslevel == 1:
+    elif compresslevel == 1 or (one_shot and compresslevel == 0):
         extra_flags = 4
     return (
         b"\x1f\x8b\x08\x00"
@@ -123,14 +124,14 @@ def decompress(data):
         reader.close()
 
 
-def compress(data, compresslevel=9, *, mtime=0):
+def compress(data, compresslevel=6, *, mtime=0):
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError("a bytes-like object is required")
     if mtime is None:
         raise NotImplementedError(
             "gzip.compress mtime=None is not deterministic runtime-owned state"
         )
-    header = _gzip_header(compresslevel, mtime)
+    header = _gzip_header(compresslevel, mtime, one_shot=True)
     payload = zlib.compress(data, compresslevel, -zlib.MAX_WBITS)
     checksum = zlib.crc32(data) & 0xFFFFFFFF
     trailer = checksum.to_bytes(4, "little") + (
@@ -142,7 +143,7 @@ def compress(data, compresslevel=9, *, mtime=0):
 def open(
     filename,
     mode="rb",
-    compresslevel=9,
+    compresslevel=6,
     encoding=None,
     errors=None,
     newline=None,
@@ -171,7 +172,7 @@ class GzipFile:
         self,
         filename=None,
         mode=None,
-        compresslevel=9,
+        compresslevel=6,
         fileobj=None,
         mtime=None,
     ):

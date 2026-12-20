@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import bz2 as host_bz2
 import gzip as host_gzip
+import io
 import lzma as host_lzma
 import os
 import random
@@ -25,6 +26,19 @@ from pcc.stdlib import bz2 as port_bz2
 from pcc.stdlib import gzip as port_gzip
 from pcc.stdlib import lzma as port_lzma
 from pcc.stdlib import zlib as port_zlib
+
+
+@pytest.mark.parametrize("level", range(-1, 10))
+@pytest.mark.parametrize("mtime", [0, 123456789, -1, 1 << 32])
+def test_gzip_headers_match_each_cpython_writer(level, mtime):
+    # https://docs.python.org/3.15/library/gzip.html#gzip.compress
+    payload = b"compressed"
+    once = host_gzip.compress(payload, level, mtime=mtime)
+    stream = io.BytesIO()
+    with host_gzip.GzipFile(fileobj=stream, mode="wb", compresslevel=level, mtime=mtime) as writer:
+        writer.write(payload)
+    assert port_gzip._gzip_header(level, mtime, one_shot=True) == once[:10]
+    assert port_gzip._gzip_header(level, mtime) == stream.getvalue()[:10]
 
 
 def test_compression_parameter_boundaries_fail_before_native_dispatch():
@@ -107,7 +121,8 @@ print(
     lzma.decompress(lzma.compress(mutable)) == bytes(mutable),
 )
 
-for level in [0, 1, 6, 9]:
+print("gzip-default", gzip.compress(PAYLOAD, mtime=0) == gzip.compress(PAYLOAD, 6, mtime=0))
+for level in [-1, 0, 1, 6, 9]:
     for mtime in [0, 123456789]:
         encoded = gzip.compress(PAYLOAD, level, mtime=mtime)
         stored_mtime = int.from_bytes(encoded[4:8], "little")
