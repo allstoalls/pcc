@@ -3706,7 +3706,8 @@ class CppParser:
         from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
         bound = []
         if getattr(selected, 'class_result_abi', None) is None:
-            bound, arguments = materialize_arguments(self, arguments, selected.parameters, coord)
+            bound, arguments = materialize_arguments(
+                self, arguments, selected.parameters, coord, result_type=selected.dtype)
         converted = convert_call_arguments(self, arguments, selected.parameters, coord)
         if selected.variadic:
             from pcc.frontends.cpp.varargs import convert_ellipsis_arguments

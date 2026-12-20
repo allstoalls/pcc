@@ -7,7 +7,9 @@ may borrow class lvalues. Free class-argument calls require explicit qualificati
 until their separate unqualified-call capability is admitted.
 Ordinary reference results borrow existing scalar/pointer/class lvalues.
 A `const T &` parameter of a free function, or of the constructor of a declared
-local object, can bind to a temporary object that lives for the call. Other temporary materialization remains a gap;
+local object, can bind to a temporary object. Arithmetic arguments of a
+reference-returning call have storage for the enclosing full-expression.
+Other temporary materialization remains a gap and
 class-reference results in template patterns/replay remain separate.
 """
 
@@ -199,15 +201,16 @@ def convert_call_arguments(parser, arguments, parameters, coord):
             for argument, dtype in zip(arguments, parameters) if argument is not None]
 
 
-def materialize_arguments(parser, arguments, parameters, coord):
+def materialize_arguments(parser, arguments, parameters, coord, *, result_type=None):
     """[dcl.init.ref]/5.2.2: a temporary object for each `const T &` argument
     that cannot bind directly. Returns their declarations and the arguments.
     An argument that the C function has no parameter for becomes None, and its
     evaluation joins the declarations.
 
-    The objects live in the statement expression of the call, which must not
-    return anything that can refer to them. Initializing them first is one of
-    the orders that [expr.call]/5 permits for the arguments of a call.
+    A temporary whose address can be returned needs storage outside the
+    nested call. Keep initialization at its evaluation point, including
+    short-circuit paths. Initializing these arguments first is one of the
+    orders that [expr.call]/5 permits for the arguments of a call.
     """
     from pcc.frontends.cpp.class_values import same_class_value
     from pcc.frontends.cpp.classes import is_class_type
@@ -242,13 +245,23 @@ def materialize_arguments(parser, arguments, parameters, coord):
             result.append(argument)
             continue
         name = parser._fresh_projection_name("__pcc_cpp_bound_")
-        declarations.append(parser._decl(name, referent, coord, value))
+        storage = None
+        if isinstance(result_type, ReferenceType) and parser.types.arithmetic_operand(referent):
+            from pcc.frontends.cpp.class_values import full_expression_storage
+            storage = full_expression_storage(parser)
+        if storage is None:
+            declarations.append(parser._decl(name, referent, coord, value))
+        else:
+            # Scalars need no cleanup. Each site owns a distinct cell so
+            # two live references can be compared in the same expression.
+            storage.append(parser._decl(name, referent, coord))
+            declarations.append(c_ast.Assignment("=", c_ast.ID(name, coord), value, coord))
         result.append(Expression(c_ast.ID(name, coord), referent, True))
     return declarations, result
 
 
 def check_bound_temporaries(bound, dtype, coord):
-    """A call's result must not refer to the temporaries of materialize_arguments()."""
+    """Reject a result that may name storage still local to the nested call."""
     from pcc.frontends.cpp.class_values import may_refer_to_object
     if any(isinstance(item, c_ast.Decl) for item in bound) and may_refer_to_object(dtype):
         raise CppDiagnostic("cpp.unsupported.reference-temporaries",

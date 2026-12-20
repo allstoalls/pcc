@@ -376,6 +376,15 @@ block. A conditional expression may select between such values, and `x = {...}`
 assigns an aggregate. Classes with a destructor or copy constructor, and
 user-provided assignment through `=`, stay diagnosed.
 
+An arithmetic argument bound to a const reference can supply a reference
+result in the same full-expression. The compiler reserves distinct local
+storage and evaluates the argument only when the call runs. The
+[selection tests](../tests/cpp/test_cpp_minmax.py) check nested calls,
+short-circuiting and the first argument's identity on ties. The owned
+`<algorithm>` provides the two-argument `std::min` and `std::max` templates.
+Constant evaluation of these calls, comparator overloads and initializer
+list overloads remain open.
+
 Aggregates may contain arrays of classes whose special members are trivial,
 with brace elision and string initialization, and so may local variables. An
 array of such classes can also have static storage. Its initializer holds
@@ -547,6 +556,11 @@ header that its error names:
 | Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. Its headers also use `<inttypes.h>`, `<time.h>`, declarations in `hwy/base.h` and SIMD templates. |
 | `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
 | `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, vectors made from initializer lists, array classes with destructors, `try` and `catch` |
+
+In a later macOS arm64 pcc0 check, `_pocketfft_umath.cpp` passed
+`<memory>`, the integral `VLEN` constant and the `std::max` alignment
+expression. The unchanged source now stops at `throw std::bad_alloc()`
+in `pocketfft_hdronly.h:174`. It still produces no object.
 
 Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
 exercise construction from a C string, copy construction, reference assignment,

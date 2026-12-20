@@ -240,7 +240,8 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     from pcc.frontends.cpp.references import (
         check_bound_temporaries, convert_call_arguments, materialize_arguments,
     )
-    bound, arguments = materialize_arguments(parser, arguments, selected.parameters, coord)
+    bound, arguments = materialize_arguments(
+        parser, arguments, selected.parameters, coord, result_type=selected.dtype)
     check_bound_temporaries(bound, selected.dtype, coord)
     converted = [c_ast.ID(name, coord)] + convert_call_arguments(parser, arguments, selected.parameters, coord)
     if selected.variadic:
