@@ -8,7 +8,7 @@ Extraction can include hypotheses, test status and superseded conclusions.
 Check the original experiment, revision and later updates against current
 code and matching execution before adopting a cause. Read only relevant hits.
 
-1643 confirmations across 484 investigations.
+1644 confirmations across 484 investigations.
 
 ## [Investigation: direct AArch64 instruction capture order and lifetime](../investigations/aarch64-direct-instruction-capture-order.md)
 
@@ -2157,6 +2157,7 @@ code and matching execution before adopting a cause. Read only relevant hits.
 
 - Fix [CONFIRMED] — Waive the swap-pressure refusal when reclaimable physical memory clears
 - Follow-up: swap left from an earlier peak [CONFIRMED] — The waiver needs reclaimable memory of twice the budget, which a 16 GiB host
+- Skip unnecessary swap sampling [CONFIRMED] — At `73baf6e73` a Mac with zero swap still waited one second for a second
 
 ## [Investigation: process-tree sampler aborts a healthy Stage2 on transient `ps` timeout](../investigations/process-tree-sampler-ps-timeout.md)
 

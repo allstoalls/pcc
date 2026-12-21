@@ -609,23 +609,26 @@ def _darwin_swapouts_during_window(first_vm_stat: str) -> int | None:
     return None if after is None or after < before else after - before
 
 
-def _swap_pressured(
-    *, swap_total_bytes: int, swap_used_bytes: int, swap_free_bytes: int,
-    vm_pressure_level: int | None = None, swapouts_during_window: int | None = None,
-) -> bool:
-    nearly_full = (
+def _swap_nearly_full(swap_total_bytes: int, swap_used_bytes: int, swap_free_bytes: int) -> bool:
+    return (
         swap_total_bytes > 0
         and swap_used_bytes * 2 > swap_total_bytes
         and swap_free_bytes < _MIN_PRESSURED_SWAP_FREE_BYTES
     )
-    if not nearly_full:
+
+
+def _swap_pressured(
+    *, swap_total_bytes: int, swap_used_bytes: int, swap_free_bytes: int,
+    vm_pressure_level: int | None = None, swapouts_during_window: int | None = None,
+) -> bool:
+    if not _swap_nearly_full(swap_total_bytes, swap_used_bytes, swap_free_bytes):
         return False
     if vm_pressure_level is None or swapouts_during_window is None:
         return True
     return vm_pressure_level != _DARWIN_VM_PRESSURE_NORMAL or swapouts_during_window > 0
 
 
-def _darwin_resource_observation() -> dict[str, int | None]:
+def _darwin_resource_observation() -> dict[str, str | int | None]:
     if sys.platform != "darwin":
         raise ProcessTreeSampleError(
             "Darwin memory preflight is unavailable on " + sys.platform
@@ -654,13 +657,19 @@ def _darwin_resource_observation() -> dict[str, int | None]:
     swap_total_bytes, swap_used_bytes, swap_free_bytes = _parse_swapusage(
         swap.stdout
     )
+    # Only a nearly full swap can affect admission. Keep unobserved signals
+    # distinct from a measured normal level and zero swap-outs.
+    pressure_level = swapouts = None
+    if _swap_nearly_full(swap_total_bytes, swap_used_bytes, swap_free_bytes):
+        pressure_level = _darwin_vm_pressure_level()
+        swapouts = _darwin_swapouts_during_window(vm_stat.stdout)
     disk_free_bytes = shutil.disk_usage("/").free
     return {
         "platform": "darwin", "reclaimable_bytes": reclaimable_bytes,
         "disk_free_bytes": disk_free_bytes, "swap_total_bytes": swap_total_bytes,
         "swap_used_bytes": swap_used_bytes, "swap_free_bytes": swap_free_bytes,
-        "vm_pressure_level": _darwin_vm_pressure_level(),
-        "swapouts_during_window": _darwin_swapouts_during_window(vm_stat.stdout),
+        "vm_pressure_level": pressure_level,
+        "swapouts_during_window": swapouts,
     }
 
 

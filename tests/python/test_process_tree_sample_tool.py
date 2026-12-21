@@ -1312,6 +1312,26 @@ def test_reclaimable_hard_floor_still_fails_closed(monkeypatch):
 _GIB = 1024 * 1024 * 1024
 
 
+@pytest.mark.parametrize("total,used,free", [(0, 0, 0), (4, 2, 2), (10, 6, 4)])
+def test_swap_with_headroom_needs_no_activity_window(monkeypatch, total, used, free):
+    tool = _load_tool_module()
+    _stub_preflight_memory(
+        tool, monkeypatch, reclaimable_bytes=12 * _GIB,
+        swap_total_bytes=total * _GIB, swap_used_bytes=used * _GIB,
+        swap_free_bytes=free * _GIB,
+    )
+
+    def unexpected(*args):
+        pytest.fail("swap pressure cannot change the decision")
+
+    monkeypatch.setattr(tool, "_darwin_vm_pressure_level", unexpected)
+    monkeypatch.setattr(tool, "_darwin_swapouts_during_window", unexpected)
+    info = tool._darwin_resource_preflight(max_tree_rss_bytes=2 * _GIB, reserve_bytes=4 * _GIB)
+    assert info["swap_pressured"] is False
+    assert info["vm_pressure_level"] is None and info["swapouts_during_window"] is None
+    assert tool.select_tree_memory_budget(0, reserve_bytes=4 * _GIB)["max_tree_rss_bytes"] == 8 * _GIB
+
+
 def _stub_small_mac_with_old_swap(tool, monkeypatch, *, level, swapouts):
     """16 GiB Mac: 7.3 GiB reclaimable, 2.2 of 3 GiB swap left from an earlier peak."""
     _stub_preflight_memory(

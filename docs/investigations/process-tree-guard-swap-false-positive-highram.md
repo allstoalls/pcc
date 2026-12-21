@@ -59,3 +59,13 @@ passes off completed in 1,921 s with a 1.99 GB tree peak; its pcc1 passed the
 smoke and parity checks. The small budget admitted one or two codegen workers,
 so compilation took 1,789 s of the 1,800 s stage limit. The default 8 GiB
 reserve still needs more than 8 GiB reclaimable.
+
+## 2026-12-21. Skip unnecessary swap sampling [CONFIRMED]
+
+At `73baf6e73` a Mac with zero swap still waited one second for a second
+`vm_stat` sample. Only sample pressure and swap-outs when swap is more
+than half used and has less than 4 GiB free. The receipt leaves both
+optional signals unset otherwise. The memory and disk floors still apply.
+`test_swap_with_headroom_needs_no_activity_window` covers zero swap and
+both threshold equalities. The near-full tests above retain the refusal
+checks for active pressure and missing observations.
