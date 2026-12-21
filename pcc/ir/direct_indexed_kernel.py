@@ -1024,6 +1024,13 @@ class DirectIndexedFunctionBuilder:
         arg_start = self.seed.args._length // 4
         use_start = self.record_use_ids._length
         use_count = 0
+        is_indirect = callee_ref.startswith("%")
+        if is_indirect:
+            # Match publish_call and the text indexer's operand order.
+            callee_operand = self._operand_text_ref(callee_ref)
+            if callee_operand >= 0:
+                self.record_use_ids.append(callee_operand)
+                use_count += 1
         arg_count = 0
         type_context = _direct_type_context(self.function)
         while arg_count < len(arg_ref_texts):
@@ -1034,39 +1041,29 @@ class DirectIndexedFunctionBuilder:
                     arg_ref = "0"
                 elif arg_ref == "true":
                     arg_ref = "1"
-            self.seed.append_arg(arg_desc, arg_ref, 0)
-            operand_ref = self._operand_text_ref(str(arg_ref_texts[arg_count]))
+            # Direct capture skips the parser's resolution pass. Publish the
+            # same local ID to both the typed argument and the use list.
+            operand_ref = self.seed.operand_ref(arg_ref)
+            self.seed.args.append4(
+                self.seed.intern_type(arg_desc),
+                operand_ref if operand_ref >= 0 else -1,
+                -operand_ref - 1 if operand_ref < 0 else -1,
+                0,
+            )
             if operand_ref >= 0:
                 self.record_use_ids.append(operand_ref)
                 use_count += 1
             arg_count += 1
-        is_indirect = callee_ref.startswith("%")
-        decoded_callee = (
-            decode_ssa_name(callee_ref)
-            if is_indirect
-            else decode_global_name(callee_ref)
+        _decoded_callee, callee_text_id, call_flags = self._callee_record(
+            callee_ref, is_indirect, False
         )
-        if not is_indirect:
-            check_simple_symbol_name(decoded_callee)
-            if (
-                decoded_callee.startswith("py_cpy_")
-                and self.function is not None
-                and not self.function._direct_first_libpython_callee
-            ):
-                self.function._direct_first_libpython_callee = decoded_callee
-        else:
-            callee_operand = self._operand_text_ref(callee_ref)
-            if callee_operand >= 0:
-                # Indirect callee precedes arguments in ordinary use order.
-                self.record_use_ids.append(callee_operand)
-                use_count += 1
         dest_id = -1 if dest_ref is None else self._dest_text_id(dest_ref)
         ret_type_id = self._type_id(ret_type)
         call_id = self.seed.records._length // 8
         self.seed.records.append4(
             ret_type_id,
-            self.seed.intern_text(decoded_callee),
-            classify_call_flags(decoded_callee, is_indirect, False),
+            callee_text_id,
+            call_flags,
             arg_start,
         )
         self.seed.records.append4(

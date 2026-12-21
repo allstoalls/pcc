@@ -8,9 +8,16 @@ publishes must equal the ones the kernel derives from the same program's text.
 
 import pytest
 
-from pcc.backend import self_backend_kernel
+from pcc.backend import BackendUnavailable, self_backend_kernel
+from pcc.backend.self_backend_indexed_codec import (
+    decode_indexed_module_file,
+    encode_indexed_module_file,
+)
 from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_parse import parse_self_backend_module
+from pcc.backend.self_backend_verify import verify_parsed_module
+from pcc.backend.target_objects import emit_indexed_assembly
+from pcc.frontends.python.codegen.class_gen import _classgen_emit_discarded_call
 from pcc.ir import ir
 
 
@@ -101,3 +108,65 @@ def test_capture_publishes_use_records_without_a_kernel_rescan(monkeypatch, reti
     assert {"total", "called", "local", "twice", "joined"} <= {
         value.lstrip("%").split(".")[0] for value in used
     }
+
+
+def _raw_call(monkeypatch, *, direct, width, indirect=False):
+    flag = "1" if direct else "0"
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", flag)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", flag)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
+    module = ir.Module(name="raw_call")
+    module.triple = "aarch64-apple-darwin"
+    i64 = ir.IntType(64)
+    signature = ir.FunctionType(ir.VoidType(), [ir.IntType(1), i64, i64, i64])
+    args = [ir.PointerType(ir.IntType(8)), ir.IntType(width), i64]
+    fn = ir.Function(module, ir.FunctionType(ir.VoidType(), args), name="probe")
+    fun, x, y = fn.args
+    fun.name, x.name, y.name = "fun", "x", "y"
+    callee = str(fun) if indirect else ir.Function(module, signature, name="consume")
+    builder = ir.IRBuilder(fn.append_basic_block("entry"))
+    _classgen_emit_discarded_call(
+        builder, callee, [ir.Constant(ir.IntType(1), 1), x, y, x],
+        ["i1", "i64", "i64", "i64"], ["true", str(x), str(y), str(x)], True,
+    )
+    builder.ret_void()
+    if not direct:
+        return parse_self_backend_module(str(module))
+    graph = module.direct_indexed_module()
+    assert module._direct_indexed_fallback_records == 0
+    return graph
+
+
+def _raw_call_graphs(monkeypatch, tmp_path, **options):
+    text = _raw_call(monkeypatch, direct=False, **options)
+    direct = _raw_call(monkeypatch, direct=True, **options)
+    path = str(tmp_path / "call.pidx")
+    encode_indexed_module_file(path, direct)
+    return text, direct, decode_indexed_module_file(path)
+
+
+def test_raw_call_preserves_local_argument_type_checks(monkeypatch, tmp_path):
+    for graph in _raw_call_graphs(monkeypatch, tmp_path, width=32):
+        with pytest.raises(BackendUnavailable, match=r"operand-type.*expects i64 for 'x', got i32"):
+            verify_parsed_module(graph)
+
+
+@pytest.mark.parametrize("indirect", [True, False])
+def test_raw_call_use_order_and_argument_ids_match_text(monkeypatch, tmp_path, indirect):
+    assemblies = []
+    for graph in _raw_call_graphs(monkeypatch, tmp_path, width=64, indirect=indirect):
+        verify_parsed_module(graph)
+        function = next(f for f in graph.functions if f.name == "probe")
+        kernel = get_indexed_function_kernel(function)
+        count = kernel.instruction_use_count(0, 0)
+        uses = [kernel.instruction_use_id(0, 0, i) for i in range(count)]
+        expected = (["fun"] if indirect else []) + ["x", "y", "x"]
+        assert [kernel.value_name(i) for i in uses] == expected
+        start = kernel.call_header(kernel.instruction_call_id(0, 0)).fourth
+        assert kernel.call_arg(start).second == -1
+        assert kernel.call_arg_value(start) == "1"
+        for index, value in enumerate(uses[-3:], start + 1):
+            arg = kernel.call_arg(index)
+            assert (arg.second, arg.third) == (value, -1)
+        assemblies.append(emit_indexed_assembly(graph, optimize=False))
+    assert assemblies[0] == assemblies[1] == assemblies[2]
