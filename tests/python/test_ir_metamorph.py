@@ -385,30 +385,59 @@ def _link_and_run(ir_text: str, tmp_path: Path, tag: str, monkeypatch) -> int:
     return int.from_bytes(run.stdout, "little")
 
 
+def _structured_producers():
+    from tests.ir_evolution import CASES
+
+    yield pytest.param("i32", None, id="builder-i32")
+    yield pytest.param("i64", None, id="builder-i64")
+    inputs = {
+        "python-input": ("i64", "import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 7\n"),
+        "c-input": ("i32", "unsigned f(unsigned x) { return (x + 1u) * x; }"),
+    }
+    for case in CASES:
+        if case.name in inputs and case.adapter is not None:
+            dtype, source = inputs[case.name]
+            yield pytest.param(dtype, (case.adapter, source), id=case.name)
+
+
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
-def test_structured_ir_before_and_after_lowering(tmp_path, monkeypatch):
+@pytest.mark.parametrize("dtype,frontend", _structured_producers())
+def test_structured_ir_before_and_after_lowering(tmp_path, monkeypatch, dtype, frontend):
     from pcc.ir.structured.cpu import lower_cpu
     from pcc.ir.structured.interpreter import execute
     from pcc.ir.structured.model import Builder
     from pcc.ir.structured.passes import run
 
-    b = Builder()
-    arg = b.argument("i32")
-    summed = b.binary("add", arg, b.literal("i32", 0))
-    source = b.finish(b.binary("mul", summed, b.literal("i32", 6)))
+    if frontend is None:
+        b = Builder()
+        summed = b.binary("add", b.argument(dtype), b.literal(dtype, 0))
+        source = b.finish(b.binary("mul", summed, b.literal(dtype, 6)))
+        value = 7 if dtype == "i32" else 1 << 40
+        expected = value * 6
+    else:
+        lower, program = frontend
+        source = lower(program)
+        if dtype == "i64":
+            value, expected = 1 << 40, (1 << 40) + 7
+        else:
+            value = 65537
+            expected = ((value + 1) * value) % (1 << 32)
     optimized, events = run(source, ("identities",))
-    assert events[0].changed
+    if frontend is None:
+        assert events[0].changed
+    result = "ret i64 %value"
+    if dtype == "i32":
+        result = "%bits = zext i32 %value to i64\n  ret i64 %bits"
     for label, fn in (("original", source), ("rewritten", optimized)):
-        text = str(lower_cpu(fn, HOST_TARGET)) + """
-define i64 @pcc_meta_entry() {
+        text = str(lower_cpu(fn, HOST_TARGET)) + f"""
+define i64 @pcc_meta_entry() {{
 entry:
-  %value = call i32 @evaluate(i32 7)
-  %bits = zext i32 %value to i64
-  ret i64 %bits
-}
+  %value = call {dtype} @evaluate({dtype} {value})
+  {result}
+}}
 """
         verify_ir_text(text)
-        assert _link_and_run(text, tmp_path, label, monkeypatch) == execute(fn, (7,)) == 42
+        assert _link_and_run(text, tmp_path, label, monkeypatch) == execute(fn, (value,)) == expected
 
 
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)

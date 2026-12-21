@@ -1,4 +1,6 @@
-"""A future pass is visible to developers without entering the compiler."""
+"""Check architecture capabilities, task selection and round acceptance."""
+
+import subprocess
 
 import pytest
 
@@ -31,6 +33,55 @@ def test_unoptimized_indexed_records_fail_the_elimination_check():
         evolution._indexed_dce(evolution.ir.Module.direct_indexed_module)
 
 
+def test_dual_lowering_detects_a_valid_but_different_decoded_program(monkeypatch):
+    def wrong_result(path):
+        return evolution.verify_ir_text(
+            'target triple = "arm64-apple-darwin"\n'
+            "define i32 @evaluate() {\nentry:\n  ret i32 0\n}\n"
+        )
+
+    monkeypatch.setattr(evolution, "decode_indexed_module_file", wrong_result)
+    with pytest.raises(AssertionError, match="decoded"):
+        evolution._dual_lowering(evolution.lower_fill)
+
+
+@pytest.mark.parametrize("width", ["i8", "i64"])
+def test_python_input_rejects_narrow_or_hardcoded_addition(width):
+    def always_increment(source):
+        if "pcc.i64" not in source:
+            raise ValueError("requires fixed width")
+        builder = evolution.Builder()
+        value = builder.argument(width)
+        one = builder.literal(width, 1)
+        return builder.finish(builder.binary("add", value, one))
+
+    with pytest.raises(AssertionError, match="i64" if width == "i8" else "addition"):
+        evolution._python_frontend(always_increment)
+
+
+def test_c_input_rejects_a_widened_product():
+    def widened(source):
+        if "volatile" in source:
+            raise ValueError("volatile access")
+        builder = evolution.Builder()
+        x = builder.argument("i64")
+        total = builder.binary("add", x, builder.literal("i64", 1))
+        return builder.finish(builder.binary("mul", total, x))
+
+    with pytest.raises(AssertionError):
+        evolution._c_frontend(widened)
+
+
+@pytest.mark.parametrize("check,stub", [
+    (evolution._effects, lambda action, operation: True),
+    (evolution._schedule, lambda program, passes: (program, ())),
+    (evolution._interpret, lambda program, args, budget: 0),
+])
+def test_pending_contracts_reject_vacuous_answers(check, stub):
+    with pytest.raises(AssertionError):
+        check(stub)
+
+
 def test_contract_inventory_is_unambiguous():
     names = [case.name for case in evolution.CASES]
     assert len(names) == len(set(names))
@@ -48,8 +99,110 @@ def test_ready_work_requires_passing_dependencies(monkeypatch, capsys):
     later = evolution.Case("later", evolution._indexed_dce, owner="b", requires=("first",))
     monkeypatch.setattr(evolution, "CASES", (baseline, first, later))
     assert evolution.main(["--next"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["PASS baseline", "READY first a"]
+    assert capsys.readouterr().out.splitlines() == ["PASS baseline", "READY first a", "NEXT first a"]
     broken = evolution.Case("baseline", evolution._text_dce, lambda text: text)
     monkeypatch.setattr(evolution, "CASES", (broken, first, later))
     assert evolution.main(["--next"]) == 1
-    assert "READY" not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "READY" not in output and "NEXT" not in output
+    assert "REPAIR baseline" in output
+
+
+def test_next_selects_one_case_in_inventory_order(monkeypatch, capsys):
+    first = evolution.Case("first", evolution._scalar_effects, owner="a")
+    second = evolution.Case("second", evolution._effects, owner="b")
+    monkeypatch.setattr(evolution, "CASES", (first, second))
+    assert evolution.main(["--next"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "READY first a", "READY second b", "NEXT first a",
+    ]
+    bound = evolution.Case("first", evolution._scalar_effects, evolution.permits)
+    monkeypatch.setattr(evolution, "CASES", (bound, second))
+    assert evolution.main(["--next"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "NEXT second b"
+    monkeypatch.setattr(evolution, "CASES", (bound,))
+    assert evolution.main(["--next"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "COMPLETE"
+
+
+def test_round_cannot_claim_unbound_work_or_a_broken_baseline(monkeypatch, capsys):
+    pending = evolution.Case("first", evolution._effects, owner="pcc/analysis")
+    bound = evolution.Case("baseline", evolution._scalar_effects, evolution.permits)
+    monkeypatch.setattr(evolution, "CASES", (bound, pending))
+    assert evolution.main(["--check-round", "HEAD", "first"]) == 1
+    assert "PENDING first" in capsys.readouterr().out
+    broken = evolution.Case("broken", evolution._text_dce, lambda text: text)
+    monkeypatch.setattr(evolution, "CASES", (bound, broken))
+    assert evolution.main(["--check-round", "HEAD", "baseline"]) == 1
+    output = capsys.readouterr().out
+    assert "FAIL broken" in output and "ROUND" not in output
+
+
+def test_round_replays_the_original_witness_and_requires_owner_progress(tmp_path, monkeypatch, capsys):
+    from tests import ir_round
+
+    # A tiny standalone Git history keeps the test independent of the checkout,
+    # including source archives and shallow clones.
+    monkeypatch.setattr(ir_round, "ROOT", tmp_path)
+    for package in ("tests", "pcc"):
+        (tmp_path / package).mkdir()
+        (tmp_path / package / "__init__.py").touch()
+    (tmp_path / "tests/owned_ir_validation.py").touch()
+    implementation = tmp_path / "pcc/increment.py"
+    implementation.write_text("def run(x): return x\n")
+    runner = tmp_path / "tests/ir_evolution.py"
+    runner.write_text('''from types import SimpleNamespace
+def check(run):
+    assert run(41) == 42, "old witness"
+CASES = [SimpleNamespace(name="increment", check=check)]
+if __name__ == "__main__":
+    print("PASS baseline")
+    print("READY increment pcc/increment.py")
+''')
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+             "-c", "commit.gpgSign=false", "-c", "core.hooksPath=disabled", *args],
+            cwd=tmp_path, check=True, timeout=10,
+        )
+
+    git("init", "-q")
+    git("add", "pcc", "tests")
+    git("commit", "-qm", "Baseline")
+    baseline = evolution.Case("baseline", evolution._scalar_effects, evolution.permits)
+    # A weakened candidate check on its own would accept an identity adapter.
+    weak = evolution.Case("increment", lambda run: run(41), lambda x: x)
+    command = ["--check-round", "HEAD", "increment"]
+    monkeypatch.setattr(evolution, "CASES", (baseline, weak))
+    assert evolution.main(command) == 1
+    assert "no implementation change" in capsys.readouterr().out
+    implementation.write_text("def run(x): return x + 1\n")
+    assert evolution.main(command) == 1
+    assert "old witness" in capsys.readouterr().out
+    fixed = evolution.Case("increment", weak.check, lambda x: x + 1)
+    monkeypatch.setattr(evolution, "CASES", (fixed,))
+    assert evolution.main(command) == 1
+    assert "lost baseline binding" in capsys.readouterr().out
+    monkeypatch.setattr(evolution, "CASES", (baseline, fixed))
+    assert evolution.main(command) == 0
+    assert "ROUND increment READY -> PASS" in capsys.readouterr().out
+
+    # A previously green case needs a reproducer against the previous
+    # implementation. The new test must run in the archived import tree.
+    runner.write_text(runner.read_text().replace("READY increment pcc/increment.py", "PASS increment"))
+    git("add", "tests")
+    git("commit", "-qm", "Previously green")
+    assert evolution.main(command) == 1
+    assert "already passed" in capsys.readouterr().out
+    runner.write_text(runner.read_text().replace('    print("PASS increment")', '''
+    from pcc.increment import run
+    if run(41) != 42:
+        print("FAIL increment AssertionError wrong result")
+        raise SystemExit(1)
+    print("PASS increment")
+'''))
+    assert evolution.main(command) == 0
+    output = capsys.readouterr().out
+    assert "REPRODUCED increment AssertionError wrong result" in output
+    assert "ROUND increment FAIL -> PASS" in output

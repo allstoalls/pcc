@@ -36,26 +36,35 @@ package site. Report in Chinese and write repository changes in English.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD
+BASE=$(git rev-parse HEAD)
+echo "$BASE"
 uv run --frozen python -c "import sys, pcc; print(sys.executable, pcc.__file__)"
 uv run --frozen python -m tests.ir_evolution --next
 ```
 
-1. Verify that the import belongs to this checkout. If a bound check fails,
-   repair the first failing architecture contract before taking new work.
-   Otherwise take one unclaimed `READY` case in the guide's order. Prefer
-   `python-input` while ready and available. If none is available, inspect
-   `--list` and report the missing prerequisite or completed inventory.
-2. Read the case, its prerequisites and its producer and consumer. Implement
-   the behavior at its owner. Exercise the positive case and its rejection
-   case. Keep ordinary Python semantics intact. Bind the implementation in
-   `CASES` only when it works. An identity stub cannot count as progress.
-3. Run `uv run --frozen python -m tests.ir_evolution CASE` with the selected
-   name, the focused regression and the actual consumer. Repeat `--next`.
-   Report the revision, execution path, results, unverified boundaries and
-   next runnable check. Keep optional IR, production use, Stage2 performance,
-   device execution and [package compatibility](docs/design/pcc-ir-optimization.md#package-acceptance)
-   separate. Follow the round, ownership and approval rules below.
+1. Verify the import path. Keep the starting SHA. Take the single `NEXT`
+   case or the first `REPAIR`. For example, `NEXT python-input` means
+   `CASE=python-input`. Check issue ownership separately. If the next case
+   is claimed, record the conflict and take the first free `READY` alternative.
+   For `BLOCKED` or `COMPLETE` inspect `--list` and report.
+2. Run the named case before editing. Implement one missing capability at
+   its owner or reproduce and repair a broken architecture contract. Keep
+   pass tuning and default changes separate. Bind real behavior in `CASES`,
+   keep the rejection tests and exercise the [actual consumer](docs/design/pcc-ir-optimization.md#validation).
+3. Stage new implementation files. Run the following from the same checkout.
+   A successful round requires `READY -> PASS` or a reproduced `FAIL -> PASS`
+   and the focused tests. Unchanged checks, placeholders and speedups alone
+   cannot complete it. Follow the ownership, approval and blocker rules below.
+
+```sh
+uv run --frozen python -m tests.ir_evolution "$CASE"
+uv run --frozen python -m tests.ir_evolution --check-round "$BASE" "$CASE"
+uv run --frozen python -m tests.ir_evolution --next
+```
+
+Report the starting and final revisions, selected case, transition, tested
+consumer, unverified boundaries and next action. Distinguish opt-in IR,
+production use, Stage2 timings, device execution and [package compatibility](docs/design/pcc-ir-optimization.md#package-acceptance).
 
 ## Continuing on "推进"
 

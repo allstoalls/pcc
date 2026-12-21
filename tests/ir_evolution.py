@@ -20,6 +20,7 @@ from pcc.backend.self_backend_indexed_codec import (
 from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KINDS
 from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_verify import verify_parsed_module
+from pcc.backend.target_objects import emit_indexed_assembly
 from pcc.frontends.python.compiled_owned_passes import run_owned_passes
 from pcc.ir import ir
 from pcc.ir.structured.cpu import lower_cpu
@@ -48,14 +49,42 @@ def _text_dce(optimize):
     verify_ir_text(result)
 
 
-def _indexed_case(finish, *, eliminate):
-    options = {
-        "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
-        "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
+def _round_trip(parsed):
+    with tempfile.TemporaryDirectory() as directory:
+        path = str(Path(directory) / "program.pidx")
+        encode_indexed_module_file(path, parsed)
+        return decode_indexed_module_file(path)
+
+
+def _capture(direct):
+    flag = "1" if direct else "0"
+    return patch.dict(os.environ, {
+        "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": flag,
+        "PCC_DIRECT_INDEXED_KERNEL_EMIT": flag,
+        "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
         "PCC_DIRECT_INDEXED_KERNEL_VALIDATE": "0",
         "PCC_TEXT_INDEXED_KERNEL_EMIT": "0",
-    }
-    with patch.dict(os.environ, options):
+    })
+
+
+def _check_cpu_paths(function):
+    """Compare the same function through the owned text, direct and codec paths."""
+    target = "arm64-apple-darwin"
+    with _capture(False):
+        text = str(lower_cpu(function, target))
+    expected = emit_indexed_assembly(verify_ir_text(text), optimize=False)
+    with _capture(True):
+        module = lower_cpu(function, target)
+        direct = module.direct_indexed_module()
+        assert module._direct_indexed_fallback_records == 0
+    for name, graph in (("direct", direct), ("decoded", _round_trip(direct))):
+        verify_parsed_module(graph)
+        assert emit_indexed_assembly(graph, optimize=False) == expected, f"{name} assembly differs"
+    return text
+
+
+def _indexed_case(finish, *, eliminate):
+    with _capture(True):
         module = ir.Module("uses")
         module.triple = "arm64-apple-darwin"
         i32 = ir.IntType(32)
@@ -73,10 +102,7 @@ def _indexed_case(finish, *, eliminate):
         parsed = finish(module)
         assert module._direct_indexed_fallback_records == 0
         verify_parsed_module(parsed)
-    with tempfile.TemporaryDirectory() as directory:
-        path = str(Path(directory) / "uses.pidx")
-        encode_indexed_module_file(path, parsed)
-        restored = decode_indexed_module_file(path)
+    restored = _round_trip(parsed)
     verify_parsed_module(restored)
     for graph in (parsed, restored):
         kernel = get_indexed_function_kernel(graph.functions[0])
@@ -100,6 +126,32 @@ def _indexed_case(finish, *, eliminate):
 
 def _indexed_uses(finish):
     _indexed_case(finish, eliminate=False)
+    # Raw calls have to publish local IDs even without the parser's second pass.
+    with _capture(True):
+        module = ir.Module("callback")
+        module.triple = "arm64-apple-darwin"
+        i64 = ir.IntType(64)
+        signature = ir.FunctionType(i64, [ir.PointerType(ir.IntType(8)), i64])
+        fn = ir.Function(module, signature, name="apply")
+        callback, x = fn.args
+        callback.name, x.name = "callback", "x"
+        builder = ir.IRBuilder(fn.append_basic_block("entry"))
+        result = ir.IRBuilder_next_value(builder, "value", i64)
+        record = ir.IRBuilder_emit_raw(builder, f"{result} = call i64 (i64) {callback}(i64 {x})")
+        ir.IRBuilder_publish_direct_raw_call(
+            builder, record, str(result), i64, str(callback), ("i64",), (str(x),),
+        )
+        builder.ret(result)
+        parsed = finish(module)
+        assert module._direct_indexed_fallback_records == 0
+    for graph in (parsed, _round_trip(parsed)):
+        verify_parsed_module(graph)
+        kernel = get_indexed_function_kernel(graph.functions[0])
+        header = kernel.call_header(kernel.instruction_call_id(0, 0))
+        assert kernel.instruction_use_count(0, 0) == 2
+        callee, argument = (kernel.instruction_use_id(0, 0, i) for i in range(2))
+        assert kernel.call_arg(header.fourth).second == argument, "missing local argument ID"
+        assert (kernel.value_name(callee), kernel.value_name(argument)) == ("callback", "x")
 
 
 def _indexed_dce(finish):
@@ -195,17 +247,28 @@ def _c_frontend(lower):
     # Only a proved unsigned lane may wrap modulo 2^32.
     function = lower("unsigned f(unsigned x) { return (x + 1u) * x; }")
     verify(function)
-    for x in (0, 6, 4294967295):
+    assert [op.dtype for op in function.operations if op.opcode == "arg"] == ["i32"]
+    assert function.operations[function.result].dtype == "i32"
+    for x in (0, 6, 65537, 4294967295):
         assert execute(function, (x,)) == (x + 1) * x % (1 << 32)
+    _check_cpu_paths(function)
     _reject(lower, "unsigned f(volatile unsigned *p) { return *p; }")
 
 
 def _python_frontend(lower):
-    # Plain Python int remains arbitrary precision even with annotations.
-    function = lower("import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 1\n")
-    verify(function)
-    for x in (0, 41, 123):
-        assert execute(function, (x,)) == x + 1
+    signature = "import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n"
+    for increment in (1, 7):
+        function = lower(signature + f"    return x + {increment}\n")
+        verify(function)
+        arguments = [op.dtype for op in function.operations if op.opcode == "arg"]
+        result = function.operations[function.result]
+        assert arguments == ["i64"] and result.dtype == "i64", "expected i64 -> i64"
+        for x in (0, 41, 123, 255, 1 << 40, -1, (1 << 63) - 1):
+            expected = (x + increment) % (1 << 64)
+            assert execute(function, (x,)) == expected, f"wrong i64 addition {x} + {increment}"
+        _check_cpu_paths(function)
+    # A scalar projection cannot discard observable work or narrow Python int.
+    _reject(lower, signature + "    print(x)\n    return x + 1\n")
     _reject(lower, "def f(x: int) -> int:\n    return x + 1\n")
 
 
@@ -281,8 +344,7 @@ def _dual_lowering(lower):
         _reject(lower, source, shape)
         folded, events = run(source, ("fold-constants",))
         assert events[0].changed
-        cpu = str(lower_cpu(folded, "arm64-apple-darwin"))
-        verify_ir_text(cpu)
+        cpu = _check_cpu_paths(folded)
         assert f"ret i32 {value}" in cpu
         module = lower(folded, shape)
         expected = tuple((value,) * shape[1] for _ in range(shape[0]))
@@ -330,24 +392,27 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="show bindings without running them")
     mode.add_argument("--current", action="store_true", help="exercise all bound checks")
-    mode.add_argument("--next", action="store_true", help="verify bindings and list ready work")
+    mode.add_argument("--next", action="store_true", help="verify bindings and select the next case")
+    mode.add_argument("--check-round", nargs=2, metavar=("BASE", "CASE"),
+                      help="require a new capability or a reproduced repair since a trusted Git commit")
     parser.add_argument("names", nargs="*")
     args = parser.parse_args(argv)
     if not __debug__:
         parser.error("run without -O so the acceptance checks execute")
-    if (args.current or args.next) and args.names:
-        parser.error("--current and --next check the entire baseline")
+    if (args.current or args.next or args.check_round) and args.names:
+        parser.error("this mode checks the entire baseline")
     known = {case.name for case in CASES}
-    unknown = set(args.names) - known
+    unknown = set(args.check_round[1:] if args.check_round else args.names) - known
     if unknown:
         parser.error("unknown case " + ", ".join(sorted(unknown)))
     status = 0
     passed = set()
+    failures = []
     for case in CASES:
         if args.names and case.name not in args.names:
             continue
         if case.adapter is None:
-            if args.current or args.next:
+            if args.current or args.next or args.check_round:
                 continue
             print("PENDING", case.name, case.owner, "requires", *case.requires)
             if not args.list and status == 0:
@@ -359,14 +424,40 @@ def main(argv=None):
                 case.check(case.adapter)
             except Exception as error:
                 print("FAIL", case.name, type(error).__name__, str(error))
+                failures.append(case.name)
                 status = 1
             else:
                 passed.add(case.name)
                 print("PASS", case.name)
-    if args.next and status == 0:
-        for case in CASES:
-            if case.adapter is None and passed.issuperset(case.requires):
+    if args.check_round:
+        base, name = args.check_round
+        if failures:
+            return 1
+        if name not in passed:
+            print("PENDING", name, "cannot complete a round")
+            return 1
+        from tests.ir_round import check_round
+
+        try:
+            check_round(base, name, CASES)
+        except Exception as error:
+            print("FAIL round", name, type(error).__name__, str(error))
+            return 1
+    if args.next:
+        if failures:
+            print("REPAIR", failures[0])
+        else:
+            pending = [case for case in CASES if case.adapter is None]
+            ready = [case for case in pending if passed.issuperset(case.requires)]
+            for case in ready:
                 print("READY", case.name, case.owner)
+            if ready:
+                print("NEXT", ready[0].name, ready[0].owner)
+            elif pending:
+                print("BLOCKED", pending[0].name, "requires", *pending[0].requires)
+                status = 2
+            else:
+                print("COMPLETE")
     return status
 
 

@@ -9,23 +9,34 @@ independent. Keep the [compiler contract](../compiler-contract.md) intact.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD
+BASE=$(git rev-parse HEAD)
+echo "$BASE"
 uv run --frozen python -c 'import sys, pcc; print(sys.executable, pcc.__file__)'
 uv run --frozen python -m tests.ir_evolution --next
 ```
 
-The [runner](../../tests/ir_evolution.py) first exercises the bound cases.
-Any failure stops the readiness report. Pick one `READY` row. Start with
-**python-input** when free. Run `uv run --frozen python -m tests.ir_evolution python-input`
-to see its contract status. Read the case and the existing frontend before
-editing. Check issue ownership, branch, permissions and the current work
-order. The default work order and release criteria are unchanged.
+The [runner](../../tests/ir_evolution.py) tests every binding, then names
+one action in inventory order. Keep the trusted starting SHA and set
+`CASE` to the selected name. For example, when the last line reads
+`NEXT python-input pcc/frontends/python`, run the following before editing.
+
+```sh
+CASE=python-input
+uv run --frozen python -m tests.ir_evolution "$CASE"
+```
+
+Exit 2 is expected for an unbound case. Read its witness and trace the
+producer and consumer. Check issue ownership and publication permissions
+under [the repository rules](../../AGENTS.md). Readiness is local to the
+checkout. If the named case is taken, record the issue and choose the first
+free `READY` row. A failing baseline takes priority over any new capability.
 
 | Command suffix | Meaning |
 | --- | --- |
 | `--list` | Show bindings and missing owners without execution. |
 | `--current` | Execute bound cases only. A green result covers just those cases. |
-| `--next` | Run the baseline and show unbound cases whose prerequisites passed. |
+| `--next` | Print `NEXT` after eligible `READY` rows, `REPAIR` on a failed check, `BLOCKED` for unmet prerequisites or `COMPLETE` for a fully passing inventory. |
+| `--check-round BASE CASE` | Execute all current bindings and compare the selected case to the starting commit. Exit 1 for a failed check or no demonstrated progress. |
 | One or more case names | Run exactly those checks. Unbound exits 2. A broken binding exits 1. |
 | No arguments | Check the complete inventory. Missing work stays visible and returns nonzero. |
 
@@ -100,8 +111,8 @@ kernel_module = lower_fill(folded, (2, 3))
 2. Make one change with a focused regression. Reject unsupported inputs
    explicitly. Validate before and after rewrites. Never register an
    identity placeholder as implemented.
-3. Bind the adapter in `CASES`, retain the rejection cases, then run the
-   named check and `--next`. Verify actual consumer behavior separately.
+3. Bind the adapter in `CASES`, retaining its owner and prerequisites.
+   Stage new files so Git can compare them. Run the validation below.
 4. Leave the branch, commit, exact command, first remaining failure and next
    check. Label the host, compiled provider, native compiler and bootstrap
    evidence independently.
@@ -116,7 +127,7 @@ the model. Recheck dependencies after integration.
 
 | Case and primary files | Deliverable and rejection test | Dependencies |
 | --- | --- | --- |
-| `python-input` — [Python frontend](../../pcc/frontends/python/) | Lower one typed `pcc.i64` addition from the existing parser and type checker to `Function`. Reject ordinary unbounded `int` in this adapter. Preserve the normal Python path. | constraints, scalar-execution |
+| `python-input` — [Python frontend](../../pcc/frontends/python/) | Use [parse_and_lift](../../pcc/frontends/python/py_lift.py) and [infer_module](../../pcc/frontends/python/type_infer.py) to project `pcc.i64` plus an integer literal into a verified `i64 -> i64` function. Exercise different literals, high bits and wraparound. Reject unbounded `int` and observable calls in the adapter. Preserve the normal Python path. | constraints, scalar-execution |
 | `c-input` — [C frontend](../../pcc/frontends/c/) | Project a proven unsigned 32-bit expression including wraparound. Reject volatile access. Compare the generated function with the existing C route. | constraints, scalar-execution |
 | `effects` — [ownership](../../pcc/analysis/ownership/), [call facts](../../pcc/frontends/python/codegen/runtime_call_effects.py) | Check erase, move and duplicate against ownership, observable calls and memory ordering. Retain releases and fences. | scalar-effects |
 | `schedule` — [dispatch](../../pcc/frontends/python/compiled_owned_passes.py) | Report each actual transformation in order, including repeated passes. Reject unknown names before modifying input. | scalar-schedule, text-rewrite |
@@ -132,14 +143,36 @@ when types, bounds, synchronization and buffer ownership can be preserved.
 ## Validation
 
 ```sh
-uv run --frozen pytest -x tests/python/test_structured_ir.py tests/python/test_ir_evolution.py
-uv run --frozen pytest -x tests/python/test_ir_metamorph.py::test_structured_ir_before_and_after_lowering
-uv run --frozen pytest -x tests/kernel/test_structured_fill.py
+uv run --frozen python -m tests.ir_evolution "$CASE"
+uv run --frozen pytest -x -n0 tests/python/test_structured_ir.py tests/python/test_ir_evolution.py
+uv run --frozen python -m tests.ir_evolution --check-round "$BASE" "$CASE"
+uv run --frozen python -m tests.ir_evolution --next
 ```
 
-Check the last command's selected count. The Metal probe needs a device
-and compiler. Require actual submission, completion, numerical readback
-and resource release. Missing prerequisites leave this unverified.
+The [round check](../../tests/ir_round.py) replays a trusted ancestor from
+a temporary Git archive using the same interpreter. It keeps the current
+checkout in place. A new capability must move from `READY` to `PASS` and
+change its implementation owner. A repair must move from `FAIL` to `PASS`.
+For a newly discovered bug, strengthen the bound witness so it fails on
+the old compiler. The original witness must also accept the current adapter.
+Removing a bound case, editing tests alone or retiming a passing case
+cannot demonstrate progress. Keep performance investigations separate.
+
+Run the producer's own regression and the relevant consumer as well.
+
+- For Python and C input, compare the interpreter with the intended scalar
+  result. The case checks that text, direct indexed and decoded records
+  emit identical arm64 assembly. On Darwin arm64 or Linux x86-64 run
+  `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_structured_ir_before_and_after_lowering`.
+  Require a passed node bearing the frontend's name. Builder-only nodes
+  cover the control programs. Check the ordinary source route separately.
+- For indexed uses run `uv run --frozen pytest -x -n0 tests/python/test_direct_indexed_fused_uses_default.py`.
+  Confirm local argument IDs, callee order and type errors across the codec.
+  For the related static call checks run
+  `uv run --frozen pytest -x -n0 tests/python/test_llvm_capi_direct_indexed_kernel.py -k hot_calls`.
+- For device work run `uv run --frozen pytest -x -n0 tests/kernel/test_structured_fill.py`.
+  Check the selected count and require device submission, completion,
+  numerical readback and resource release. Report missing hardware or tools.
 
 ### Evidence by representation
 
@@ -180,7 +213,7 @@ only path. Record the measurement and the regression that holds it.
 
 | Former setting | Decision and evidence | Regression |
 | --- | --- | --- |
-| `PCC_DIRECT_INDEXED_KERNEL_FUSE_USES` | Unconditional. Bootstrap and the Stage1 launchers already set it. Other captures without Python passes left uses out, and the kernel rescanned each finished function. Base `0e97ce32` was measured on the CPython host with Darwin arm64 structured emission. Seven compiler modules totalling 769,443 instructions emitted identical code with zero fallbacks and unchanged peak RSS. Generation was 5–6% faster. Generation plus emission was 1–3% faster in all five alternating rounds. The variable is no longer read. Launchers that still export it are unaffected. Bootstrap wall time is unchanged. | [Default capture](../../tests/python/test_direct_indexed_fused_uses_default.py) |
+| `PCC_DIRECT_INDEXED_KERNEL_FUSE_USES` | Direct capture always records uses. The builder resolves local argument IDs and puts an indirect callee before the arguments. [Host measurements](https://github.com/allstoalls/pcc/commit/28a8f8f456b237c54e3f1734dd31d21ee44dd462) on seven compiler modules used CPython and Darwin arm64 structured emission at `0e97ce32`. They reported identical output, zero fallbacks, unchanged peak RSS and 1–3% faster generation plus emission. Bootstrap already enabled this path. Its wall time requires a separate measurement. | [Default capture](../../tests/python/test_direct_indexed_fused_uses_default.py) |
 
 ## Package acceptance
 
