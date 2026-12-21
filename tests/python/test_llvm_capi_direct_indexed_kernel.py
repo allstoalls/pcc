@@ -777,6 +777,40 @@ done:
         _hot_dynamic_calls(body.replace("call void @user_f()", "call void @user_g()"), "probe")
 
 
+def test_hot_calls_exclude_only_the_typed_receiver_subclass_branch():
+    body = """define void @probe(ptr %text, ptr %other) {
+entry:
+  br label %loop
+loop:
+  %str.startswith.recv.tag.1.1 = call i64 (ptr) @py_obj_type_tag(ptr %text)
+  %str.startswith.recv.is4.2.2 = icmp eq i64 %str.startswith.recv.tag.1.1, 4
+  br i1 %str.startswith.recv.is4.2.2, label %str.startswith.exact.3, label %str.startswith.subclass.4
+
+str.startswith.exact.3:
+  %native.5 = call i64 (ptr, ptr) @py_str_startswith(ptr %text, ptr null)
+  br label %str.startswith.done.6
+str.startswith.subclass.4:
+  %callable.7 = call ptr (ptr, ptr, ptr) @py_obj_load_method(ptr %text, ptr null, ptr null)
+  %result.8 = call ptr (ptr, ptr, ptr) @py_obj_call_method(ptr %callable.7, ptr null, ptr null)
+  br label %str.startswith.done.6
+str.startswith.done.6:
+  br label %loop
+}"""
+    assert _hot_dynamic_calls(body, "probe") == []
+    subclass_call = [("str.startswith.subclass.4", "py_obj_call_method")]
+    untagged = body.replace("@py_obj_type_tag(", "@py_obj_hash(")
+    assert _hot_dynamic_calls(untagged, "probe") == subclass_call
+    exact_dynamic = body.replace(
+        "  br label %str.startswith.done.6\nstr.startswith.subclass.4:",
+        "  %slow.9 = call ptr (ptr, ptr, ptr) @py_obj_call_method(ptr %text, ptr null, ptr null)\n"
+        "  br label %str.startswith.done.6\nstr.startswith.subclass.4:",
+    )
+    assert _hot_dynamic_calls(exact_dynamic, "probe") == [("str.startswith.exact.3", "py_obj_call_method")]
+    with pytest.raises(AssertionError, match="str.startswith.subclass.4"):
+        _hot_dynamic_calls(body.replace("@py_obj_load_method(ptr %text", "@py_obj_load_method(ptr %other"),
+                           "probe")
+
+
 def _check_module_span_reads(ir_text, symbol, calls):
     """Only the two fields of the stored destination may be unboxed, outside the loop."""
     body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)[0]

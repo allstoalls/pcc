@@ -13,6 +13,10 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
     and not from its direct branch. ``raise C(...)`` constructs the exception
     through the ordinary call protocol (``%raise.construct.*``). Live imports
     need an exact entry guard and a real direct call to the matching body.
+    A builtin-typed receiver (``symbol: str``) admits subclass instances, so
+    its typed method tests the exact type tag: ``<label>.exact`` keeps the
+    native route and only ``<label>.subclass`` loads the receiver's own
+    attribute. Code reachable only from that subclass edge is the fallback.
     """
     body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)
     assert body is not None, symbol
@@ -66,6 +70,26 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
                    for block in fast for line in blocks[block]), direct
         assert any("@py_obj_call_slots(ptr " + guard[4] + "," in line
                    for block in cold for line in blocks[block]), dynamic
+        fallback.update(cold)
+    for name, lines in blocks.items():
+        if len(successors[name]) != 2:
+            continue
+        guard = re.search(
+            r"  %(?P<label>[-\w.$]+)\.recv\.tag\.[-\w.$]+ = call i64 (?:\(ptr\) )?"
+            r"@py_obj_type_tag\(ptr (?P<recv>%[-\w.$]+)\)\n"
+            r"(?:  %(?P=label)\.recv\.(?:is\d+|any)\.[-\w.$]+ = [^\n]+\n)+"
+            r"  br i1 %(?P=label)\.recv\.(?:is\d+|any)\.[-\w.$]+, "
+            r"label %(?P<exact>(?P=label)\.exact\.\d+), "
+            r"label %(?P<subclass>(?P=label)\.subclass\.\d+)\s*\Z",
+            "\n".join(lines),
+        )
+        if guard is None:
+            continue
+        exact, subclass = successors[name]
+        assert (exact, subclass) == guard.group("exact", "subclass")
+        cold = ordinary - reachable(entry, (name, subclass))
+        assert any("@py_obj_load_method(ptr " + guard["recv"] + "," in line
+                   for block in cold for line in blocks[block]), subclass
         fallback.update(cold)
     for name in blocks:
         guard = re.match(r"(method\..+\.live_void)\.dynamic\.\d+$", name)
