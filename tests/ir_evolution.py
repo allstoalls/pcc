@@ -1,0 +1,375 @@
+"""Executable acceptance cases for docs/design/pcc-ir-optimization.md.
+
+Run with python -m tests.ir_evolution --list or select cases by name.
+Only adapters to real compiler entry points belong in the last column.
+Unbound cases stay outside the compiler and cannot pass as identity passes.
+"""
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+from pcc.backend.self_backend_indexed_codec import (
+    decode_indexed_module_file,
+    encode_indexed_module_file,
+)
+from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KINDS
+from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+from pcc.backend.self_backend_verify import verify_parsed_module
+from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+from pcc.ir import ir
+from pcc.ir.structured.cpu import lower_cpu
+from pcc.ir.structured.effects import permits
+from pcc.ir.structured.interpreter import execute
+from pcc.ir.structured.kernel import lower_fill
+from pcc.ir.structured.model import Builder, Function, Operation, verify
+from pcc.ir.structured.passes import run
+from pcc.ir.structured.uses import uses
+from pcc.kernel_ir.cpu_reference import execute_static_fill_reference
+from pcc.kernel_ir.ir import (
+    BufferParam, KernelFunc, KernelModule, KernelOp, ScalarType, validate_kernel,
+)
+from tests.owned_ir_validation import verify_ir_text
+
+
+def _text_dce(optimize):
+    head = "declare i32 @observe(i32)\ndefine i32 @f(i32 %x) {\nentry:\n"
+    live = "  %v0 = add i32 %x, %x\n"
+    tail = "  %ignored = call i32 @observe(i32 %v0)\n  ret i32 %v0\n}\n"
+    dead = "".join(f"  %v{i+1} = mul i32 %v{i}, %v{i}\n" for i in range(64))
+    expected = head + live + tail
+    result = optimize(head + live + dead + tail)
+    assert result == expected, "remove the entire dead chain and keep the observable call"
+    assert optimize(result) == result, "the second invocation must be stable"
+    verify_ir_text(result)
+
+
+def _indexed_case(finish, *, eliminate):
+    options = {
+        "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_VALIDATE": "0",
+        "PCC_TEXT_INDEXED_KERNEL_EMIT": "0",
+    }
+    with patch.dict(os.environ, options):
+        module = ir.Module("uses")
+        module.triple = "arm64-apple-darwin"
+        i32 = ir.IntType(32)
+        signature = ir.FunctionType(i32, [i32])
+        observe = ir.Function(module, signature, name="observe")
+        func = ir.Function(module, signature, name="f")
+        builder = ir.IRBuilder(func.append_basic_block("entry"))
+        live = builder.add(func.args[0], func.args[0], name="double")
+        dead = live
+        for index in range(17):
+            dead = builder.mul(dead, dead, name=f"unused{index}")
+        builder.call(observe, [live], name="ignored")
+        builder.ret(live)
+        assert all(not inst.text for inst in func.blocks[0]._instrs)
+        parsed = finish(module)
+        assert module._direct_indexed_fallback_records == 0
+        verify_parsed_module(parsed)
+    with tempfile.TemporaryDirectory() as directory:
+        path = str(Path(directory) / "uses.pidx")
+        encode_indexed_module_file(path, parsed)
+        restored = decode_indexed_module_file(path)
+    verify_parsed_module(restored)
+    for graph in (parsed, restored):
+        kernel = get_indexed_function_kernel(graph.functions[0])
+        count = kernel.instruction_count(0)
+        kinds = [PARSED_INSTRUCTION_KINDS[kernel.instruction_kind_id(0, i)]
+                 for i in range(count)]
+        assert kinds == ["binop"] * (1 if eliminate else 18) + ["call"], kinds
+        assert kernel.instruction_use_count(0, 0) == 2
+        assert kernel.instruction_use_id(0, 0, 0) == kernel.instruction_use_id(0, 0, 1)
+        live_id = kernel.defined_value_id(0, 0)
+        for index in range(1, count - 1):
+            previous = kernel.defined_value_id(0, index - 1)
+            assert kernel.instruction_use_count(0, index) == 2
+            assert all(kernel.instruction_use_id(0, index, i) == previous for i in (0, 1))
+        assert kernel.instruction_use_count(0, count - 1) == 1
+        assert kernel.instruction_use_id(0, count - 1, 0) == live_id
+        assert kernel.terminator_use_id(0, 0) == live_id
+        assert kernel.value_is_used(live_id)
+        assert not kernel.value_is_used(kernel.defined_value_id(0, count - 1))
+
+
+def _indexed_uses(finish):
+    _indexed_case(finish, eliminate=False)
+
+
+def _indexed_dce(finish):
+    _indexed_case(finish, eliminate=True)
+
+
+def _reject(operation, *args):
+    try:
+        operation(*args)
+    except ValueError as error:
+        assert str(error), "provide an actionable diagnostic"
+        return
+    raise AssertionError(f"accepted invalid input {args!r}")
+
+
+def _check_operation(phase, opcode, types, result_type):
+    args = tuple(Operation("arg", dtype) for dtype in types)
+    op = Operation(opcode, result_type, tuple(range(len(args))))
+    if phase == "build":
+        builder = Builder()
+        for arg in args:
+            builder.emit(arg)
+        builder.emit(op)
+    else:
+        verify(Function(args + (op,), len(args)))
+
+
+def _constraints(check):
+    # The same declaration should serve construction and verification.
+    for phase in ("build", "verify"):
+        check(phase, "add", ("i32", "i32"), "i32")
+        check(phase, "add", ("i64", "i64"), "i64")
+        _reject(check, phase, "add", ("i32",), "i32")
+        _reject(check, phase, "add", ("i32", "i64"), "i32")
+        _reject(check, phase, "add", ("i32", "i32"), "i64")
+        _reject(check, phase, "add", ("ptr", "ptr"), "ptr")
+
+
+def _effects(allowed):
+    for action in ("erase", "duplicate", "move"):
+        assert allowed(action, "add i32 %a, %b") is True
+        for operation in (
+            "call void @py_decref(ptr %p)",
+            "call void @unknown(ptr %p)",
+            "load volatile i32, ptr %p",
+            "store i32 %a, ptr %p",
+            "fence seq_cst",
+        ):
+            assert allowed(action, operation) is False, (action, operation)
+
+
+def _scalar_effects(allowed):
+    for action in ("erase", "duplicate", "move"):
+        assert allowed(action, "add") and not allowed(action, "arg")
+        assert not allowed(action, "unknown")
+    _reject(allowed, "unsupported", "add")
+
+
+def _square():
+    b = Builder()
+    x = b.argument("i8")
+    summed = b.binary("add", x, b.literal("i8", 0))
+    return b.finish(b.binary("mul", summed, summed))
+
+
+def _ssa(analyze):
+    sites = analyze(_square())
+    assert sites[2] == ((3, 0), (3, 1)) and sites[3] == ((None, 0),)
+    _reject(analyze, Function((Operation("add", "i8", (0, 0)),), 0))
+
+
+def _scalar_schedule(optimize):
+    original = _square()
+    result, events = optimize(original, ("identities", "identities"))
+    assert [(e.name, e.changed) for e in events] == [
+        ("identities", True), ("identities", False),
+    ]
+    assert result.operations[result.result].operands == (0, 0)
+    assert uses(result)[0] == ((result.result, 0), (result.result, 1))
+    assert original == _square()
+    _reject(optimize, original, ("missing",))
+
+
+def _scalar_execution(evaluate):
+    original = _square()
+    result, _ = run(original, ("identities",))
+    for value in (0, 11, 255):
+        assert evaluate(original, (value,)) == evaluate(result, (value,)) == value**2 % 256
+    _reject(evaluate, original, ())
+
+
+def _c_frontend(lower):
+    # Only a proved unsigned lane may wrap modulo 2^32.
+    function = lower("unsigned f(unsigned x) { return (x + 1u) * x; }")
+    verify(function)
+    for x in (0, 6, 4294967295):
+        assert execute(function, (x,)) == (x + 1) * x % (1 << 32)
+    _reject(lower, "unsigned f(volatile unsigned *p) { return *p; }")
+
+
+def _python_frontend(lower):
+    # Plain Python int remains arbitrary precision even with annotations.
+    function = lower("import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 1\n")
+    verify(function)
+    for x in (0, 41, 123):
+        assert execute(function, (x,)) == x + 1
+    _reject(lower, "def f(x: int) -> int:\n    return x + 1\n")
+
+
+_FOLD = """declare void @observe(i32)
+define i32 @f(i32 %x) {
+entry:
+  %a = add i32 %x, 0
+  %b = mul i32 %a, 1
+  call void @observe(i32 %a)
+  ret i32 %b
+}
+"""
+
+
+def _rewrite(rewrite):
+    result = rewrite(_FOLD)
+    assert "call void @observe(i32 %x)" in result and "ret i32 %x" in result
+    assert "%a" not in result and "%b" not in result
+    assert rewrite(result) == result
+    verify_ir_text(result)
+
+
+def _schedule(run):
+    source = _FOLD.replace("  ret", "  %dead = sub i32 %x, 2\n  ret")
+    result, events = run(source, ("instsimplify", "dce", "dce"))
+    assert [(e["pass"], e["changed"]) for e in events] == [
+        ("instsimplify", True), ("dce", True), ("dce", False),
+    ]
+    assert "ret i32 %x" in result and "call void @observe(i32 %x)" in result
+    assert "%dead" not in result
+    verify_ir_text(result)
+    _reject(run, source, ("missing-pass",))
+
+
+def _interpret(execute):
+    program = """define i8 @f(i1 %flag, i8 %x) {
+entry:
+  br i1 %flag, label %left, label %right
+left:
+  %sum = add i8 %x, 1
+  br label %exit
+right:
+  br label %exit
+exit:
+  %result = phi i8 [ %sum, %left ], [ %x, %right ]
+  ret i8 %result
+}
+"""
+    assert execute(program, (1, 255), 32) == 0
+    assert execute(program, (0, 255), 32) == 255
+    _reject(execute, program, (1, 1), 1)
+    _reject(execute, _FOLD, (1,), 32)
+
+
+def _kernel_reference(execute):
+    out = BufferParam("out", ScalarType.I32, rank=2, shape=(2, 3))
+    fill = KernelOp("fill", ("out",), {"value": -7})
+    func = KernelFunc("fill", params=(out,), body=(fill,))
+    module = validate_kernel(KernelModule("matrix", funcs=(func,)))
+    reference = execute(module)
+    assert reference.outputs["out"] == ((-7, -7, -7), (-7, -7, -7))
+    assert not reference.runtime_launch_executed
+    invalid = KernelFunc("escape", params=([1, 2],), body=(fill,))
+    _reject(validate_kernel, KernelModule("invalid", funcs=(invalid,)))
+
+
+def _dual_lowering(lower):
+    for shape, value in (((2, 3), 17), ((1, 2), -4)):
+        builder = Builder()
+        source = builder.finish(builder.binary(
+            "add", builder.literal("i32", value - 1), builder.literal("i32", 1),
+        ))
+        _reject(lower, source, shape)
+        folded, events = run(source, ("fold-constants",))
+        assert events[0].changed
+        cpu = str(lower_cpu(folded, "arm64-apple-darwin"))
+        verify_ir_text(cpu)
+        assert f"ret i32 {value}" in cpu
+        module = lower(folded, shape)
+        expected = tuple((value,) * shape[1] for _ in range(shape[0]))
+        validate_kernel(module)
+        assert execute_static_fill_reference(module).outputs["out"] == expected
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    check: Callable
+    adapter: Callable | None = None
+    owner: str = ""
+    requires: tuple[str, ...] = ()
+
+
+CASES = (
+    Case("constraints", _constraints, _check_operation),
+    Case("ssa", _ssa, uses),
+    Case("scalar-effects", _scalar_effects, permits),
+    Case("scalar-schedule", _scalar_schedule, run),
+    Case("scalar-execution", _scalar_execution, execute),
+    Case("dual-lowering", _dual_lowering, lower_fill),
+    Case("text-rewrite", _rewrite, lambda text: run_owned_passes(text, ["instsimplify"])),
+    Case("text-dce", _text_dce, lambda text: run_owned_passes(text, ["dce"])),
+    Case("indexed-uses", _indexed_uses, ir.Module.direct_indexed_module),
+    Case("kernel-reference", _kernel_reference, execute_static_fill_reference),
+    Case("python-input", _python_frontend, owner="pcc/frontends/python",
+         requires=("constraints", "scalar-execution")),
+    Case("c-input", _c_frontend, owner="pcc/frontends/c",
+         requires=("constraints", "scalar-execution")),
+    Case("effects", _effects, owner="pcc/analysis/ownership",
+         requires=("scalar-effects",)),
+    Case("schedule", _schedule, owner="pcc/frontends/python/compiled_owned_passes.py",
+         requires=("scalar-schedule", "text-rewrite")),
+    Case("interpret", _interpret, owner="pcc/ir/structured/interpreter.py",
+         requires=("ssa", "scalar-execution")),
+    Case("indexed-dce", _indexed_dce, owner="pcc/ir/direct_indexed_kernel.py",
+         requires=("effects", "indexed-uses")),
+)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--list", action="store_true", help="show bindings without running them")
+    mode.add_argument("--current", action="store_true", help="exercise all bound checks")
+    mode.add_argument("--next", action="store_true", help="verify bindings and list ready work")
+    parser.add_argument("names", nargs="*")
+    args = parser.parse_args(argv)
+    if not __debug__:
+        parser.error("run without -O so the acceptance checks execute")
+    if (args.current or args.next) and args.names:
+        parser.error("--current and --next check the entire baseline")
+    known = {case.name for case in CASES}
+    unknown = set(args.names) - known
+    if unknown:
+        parser.error("unknown case " + ", ".join(sorted(unknown)))
+    status = 0
+    passed = set()
+    for case in CASES:
+        if args.names and case.name not in args.names:
+            continue
+        if case.adapter is None:
+            if args.current or args.next:
+                continue
+            print("PENDING", case.name, case.owner, "requires", *case.requires)
+            if not args.list and status == 0:
+                status = 2
+        elif args.list:
+            print("BOUND", case.name)
+        else:
+            try:
+                case.check(case.adapter)
+            except Exception as error:
+                print("FAIL", case.name, type(error).__name__, str(error))
+                status = 1
+            else:
+                passed.add(case.name)
+                print("PASS", case.name)
+    if args.next and status == 0:
+        for case in CASES:
+            if case.adapter is None and passed.issuperset(case.requires):
+                print("READY", case.name, case.owner)
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,226 @@
+# PCC architecture evolution
+
+## Start here for “推进架构演进”
+
+The first implementation is in [pcc/ir/structured](../../pcc/ir/structured/).
+It is an opt-in layer for producers that can prove fixed-width semantics.
+The existing language pipelines, bootstrap pass choices and runtime remain
+independent. Keep the [compiler contract](../compiler-contract.md) intact.
+
+```sh
+git status --short --branch
+git rev-parse HEAD
+uv run --frozen python -c 'import sys, pcc; print(sys.executable, pcc.__file__)'
+uv run --frozen python -m tests.ir_evolution --next
+```
+
+The [runner](../../tests/ir_evolution.py) first exercises the bound cases.
+Any failure stops the readiness report. Pick one `READY` row. Start with
+**python-input** when free. Run `uv run --frozen python -m tests.ir_evolution python-input`
+to see its contract status. Read the case and the existing frontend before
+editing. Check issue ownership, branch, permissions and the current work
+order. The default work order and release criteria are unchanged.
+
+| Command suffix | Meaning |
+| --- | --- |
+| `--list` | Show bindings and missing owners without execution. |
+| `--current` | Execute bound cases only. A green result covers just those cases. |
+| `--next` | Run the baseline and show unbound cases whose prerequisites passed. |
+| One or more case names | Run exactly those checks. Unbound exits 2. A broken binding exits 1. |
+| No arguments | Check the complete inventory. Missing work stays visible and returns nonzero. |
+
+## Architecture and boundaries
+
+```text
+  Python   C   C++   Rust   Java   Go         typed DSL
+    |      |    |      |     |     |             |
+  existing language-specific type and ownership decisions
+    |                                            |
+    |    future adapters for eligible regions     | Builder
+    |                 v                          v
+    |       structured Function (typed SSA, verified)
+    |          |       |               |
+    |       use sites  effects       interpreter
+    |          |       |               | independent result
+    |          +--- rewrite <--- ordered passes
+    |                    |
+    |           verified Function
+    |              /           \
+    +-----> PCC IR builder   static i32 fill -> Kernel IR
+             /       \                         /     \
+          text     indexed records       CPU oracle   Metal source
+             \       /                                   |
+           owned emit and link                     device readback
+```
+
+A frontend keeps responsibility for Python objects, C conversions, exceptions,
+lifetimes and overflow rules. It can project an eligible region into the
+shared layer. Existing source paths remain authoritative for everything else.
+The initial producer is the builder API used in [the tests](../../tests/python/test_structured_ir.py).
+None of the six language drivers selects the new path by default.
+[C++, Rust, Java and Go](../multilanguage-status.md) keep their upstream project gates.
+
+### One executable example
+
+```python
+from pcc.ir.structured.model import Builder
+from pcc.ir.structured.passes import run
+from pcc.ir.structured.interpreter import execute
+from pcc.ir.structured.cpu import lower_cpu
+from pcc.ir.structured.kernel import lower_fill
+
+b = Builder()
+six = b.literal("i32", 6)
+seven = b.literal("i32", 7)
+source = b.finish(b.binary("mul", six, seven))
+folded, events = run(source, ("fold-constants",))
+assert events[0].changed and execute(source, ()) == execute(folded, ()) == 42
+cpu_module = lower_cpu(source, "arm64-apple-darwin")
+kernel_module = lower_fill(folded, (2, 3))
+```
+
+### Interfaces and limits
+
+| Owner | What works in this layer | Next boundary |
+| --- | --- | --- |
+| [model.py](../../pcc/ir/structured/model.py) | `Builder.emit` and `verify` share operation declarations. `arg`, `const`, `add`, `sub`, `mul` admit matching i8/i16/i32/i64 operands and one result. | Frontend adapters, attributes, control flow and aggregate types. |
+| [uses.py](../../pcc/ir/structured/uses.py) | `uses(fn)` returns ordered (user, operand) pairs including duplicates and the return. An ID is a definition index in one immutable function. | PHI predecessors, exceptional edges, indexed mutation and invalidation. |
+| [effects.py](../../pcc/ir/structured/effects.py) | `permits(action, opcode)` admits pure scalars. Unknown effects and argument changes are refused. | Connect call, release, alias, suspension and device fence facts. Purity alone cannot establish dominance. |
+| [rewrite.py](../../pcc/ir/structured/rewrite.py) | One forward traversal redirects values or replaces definitions. Replacement types and effect permissions are checked. Rebuild uses after each new function. | Cross-block movement, convergence checks and provenance of transformations. |
+| [passes.py](../../pcc/ir/structured/passes.py) | `run(fn, names)` preflights the ordered list and reports every actual change. It preserves repeated names. | Share analysis lifetimes and per-pass reporting with the production dispatcher. |
+| [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates straight-line, wrapping bit patterns. It is independent of the constant folder. | Bounded control flow and PHIs. Runtime behavior remains a separate gate. |
+| [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
+| [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
+
+### How to add a capability
+
+1. Run the case's positive and negative witnesses through the real owner.
+   A test adapter may translate input or result formats. Keep semantics in
+   the owner. The runner is outside the shipped compiler.
+2. Make one change with a focused regression. Reject unsupported inputs
+   explicitly. Validate before and after rewrites. Never register an
+   identity placeholder as implemented.
+3. Bind the adapter in `CASES`, retain the rejection cases, then run the
+   named check and `--next`. Verify actual consumer behavior separately.
+4. Leave the branch, commit, exact command, first remaining failure and next
+   check. Label the host, compiled provider, native compiler and bootstrap
+   evidence independently.
+
+## Independent work and integration order
+
+Each row below has a prewritten acceptance function in
+[tests/ir_evolution.py](../../tests/ir_evolution.py). Use separate issues
+and worktrees. One integrator owns `CASES` and changes to `model.py`.
+An adapter can land against the current immutable function without editing
+the model. Recheck dependencies after integration.
+
+| Case and primary files | Deliverable and rejection test | Dependencies |
+| --- | --- | --- |
+| `python-input` — [Python frontend](../../pcc/frontends/python/) | Lower one typed `pcc.i64` addition from the existing parser and type checker to `Function`. Reject ordinary unbounded `int` in this adapter. Preserve the normal Python path. | constraints, scalar-execution |
+| `c-input` — [C frontend](../../pcc/frontends/c/) | Project a proven unsigned 32-bit expression including wraparound. Reject volatile access. Compare the generated function with the existing C route. | constraints, scalar-execution |
+| `effects` — [ownership](../../pcc/analysis/ownership/), [call facts](../../pcc/frontends/python/codegen/runtime_call_effects.py) | Check erase, move and duplicate against ownership, observable calls and memory ordering. Retain releases and fences. | scalar-effects |
+| `schedule` — [dispatch](../../pcc/frontends/python/compiled_owned_passes.py) | Report each actual transformation in order, including repeated passes. Reject unknown names before modifying input. | scalar-schedule, text-rewrite |
+| `interpret` — [reference execution](../../pcc/ir/structured/interpreter.py) | Interpret verified branches and PHIs, check the step limit and reject unsupported calls. Agree with the model owner on block and edge representation first. | ssa, scalar-execution |
+| `indexed-dce` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use indexed operands without rendering text. Preserve exceptional uses and effects. Verify the codec round trip. | effects, indexed-uses |
+
+After the first two adapters, compare equivalent unsigned or explicitly
+bounded computations from both frontends. Bring C++, Rust, Java and Go into
+the layer one proved operation at a time. Use unchanged source and compare
+with each language's existing execution tests. Extend device lowering only
+when types, bounds, synchronization and buffer ownership can be preserved.
+
+## Validation
+
+```sh
+uv run --frozen pytest -x tests/python/test_structured_ir.py tests/python/test_ir_evolution.py
+uv run --frozen pytest -x tests/python/test_ir_metamorph.py::test_structured_ir_before_and_after_lowering
+uv run --frozen pytest -x tests/kernel/test_structured_fill.py
+```
+
+Check the last command's selected count. The Metal probe needs a device
+and compiler. Require actual submission, completion, numerical readback
+and resource release. Missing prerequisites leave this unverified.
+
+### Evidence by representation
+
+Use **connected** only for a named default entry with execution evidence,
+**local** for an explicit path or isolated implementation, and **missing**
+for a required behavior without a working implementation. Record an unrun
+gate as unverified. A registered name alone proves no execution.
+
+| Representation | Selection and scope | Evidence to collect |
+| --- | --- | --- |
+| Text IR | [Runtime builder](../../pcc/frontends/python/owned_runtime_build.py) reads the Makefile list, accounts for the frontend prefix, inlining exclusions and deferred outlining, and calls [the driver](../../pcc/ir/optimization/driver.py). It dispatches to `run_owned_passes`. | Connected for the host runtime build. Record the observed passes, changed modules, archive and executed consumer. Native execution of the optimizer is a separate check. |
+| Direct indexed records | [Frontend worker](../../pcc/frontends/python/pipeline_frontend_worker_execution.py) selects indexed slot promotion when eligible. The builder also records uses for code generation. | Local evidence from the indexed cases includes a codec round trip. Indexed DCE is missing. Confirm the actual worker route on a stage before claiming coverage there. |
+| C frontend | Its [registry](../../pcc/frontends/c/passes/registry.py) maps pass requests to [SSA ADCE](../../pcc/frontends/c/passes/ssa_adce.py) and other passes over C source. | Check the selected C profile and [the C pass tests](../../tests/c/test_ssa_adce_pass.py) separately. A C assignment removal is independent of text and indexed IR deletion. |
+| Kernel IR | The kernel validator and CPU reference cover selected typed operations. | Local numerical evidence from `kernel-reference` excludes a real device launch. Keep the [device check](../../tests/kernel/test_metal_tilelang_general_fill_runtime.py) separate. |
+
+## Stage2 decision
+
+[bootstrap.py](../../scripts/bootstrap.py) defaults to Python passes off.
+[bootstrap_platform.py](../../scripts/bootstrap_platform.py) pins them off
+and prepares the runtime archive before the stage loop. The
+[self-backend gate](../../scripts/run_self_backend_bootstrap_gate.py) defaults
+to the [application tier](../../pcc/frontends/python/pipeline_pass_config.py)
+of `mem2reg,sroa`. The [runtime build](../../pcc/runtime/Makefile) separately
+selects text DCE. Keep archive build time separate from Stage2 wall time.
+
+Before adding work to the default path, sample a real compiler module with
+the effective settings recorded. Count candidates and survivors using the
+indexed operands, include analysis cost, and compare the same input and
+emitter with and without the change. Check output, peak tree RSS and zero
+fallbacks. Use [matched measurements](../development-tools.md#choosing-a-compiler-measurement)
+and the [validation workflow](../validation-workflow.md) for authorized
+stage runs. Retain the current defaults if evidence is absent or inconclusive.
+
+## Package acceptance
+
+Record distribution versions, wheel hashes, installed site and reference
+Python. Use the [package harness](../../tests/integration/pcc_native_e2e.py)
+with pcc0 and a matching pcc1 separately. Run the emitted executable with
+host tools and host Python unavailable and verify its linkage. Keep each
+of the following results separate. For each program record L0 (CPython
+reference), L1 (pcc0 compiles the required module closure and runs it), L2
+(matching pcc1 compiles and runs the same input) and L3 (binary dependency,
+undefined-symbol and isolated execution checks on each passing native image).
+Report the closure separately from whole-distribution coverage. Executing
+the application's optimizer or interpreter proves only application behavior.
+
+| Step | Required evidence |
+| --- | --- |
+| Import | Execute the installed package initializer, query the actual version, and check missing metadata behavior. |
+| Library | Run a nontrivial data structure through mutation, lookup and an error case. |
+| IR | Create two typed constants and an addition. Check both operand identities, verify, remove dead operations, then verify the operation count again. |
+| Execution | Parse, print and reparse a live function. Execute it on two inputs and compare results and diagnostics with the reference. |
+| Upstream | Pin and run unchanged upstream tests for the accepted subset. Track unsupported cases separately. |
+
+No package-specific branches, substituted library code or host execution
+inside a compiled program. An import, a single emitted module, and a verified
+native application are different results.
+
+## Appendix. Text DCE acceptance
+
+The worklist in `dce_module_text` operates on one function at a time.
+Only explicitly classified result-only instructions, ordinary loads and
+proven direct calls qualify. Calls require `nounwind`, `willreturn` and a
+read-only or no-memory contract. Keep unknown operations, indirect calls,
+operand bundles, mandatory tail calls, volatile and atomic accesses, and
+exception handling instructions. A function with quoted local names stays
+unchanged. Count operands from all retained lines, including terminators
+and unwind PHIs. Ignore comments and quoted string contents.
+
+Use the regular tests for exact text, an independently linked program and
+the native test for byte equality between host and standalone compiled DCE. Supply
+a matching runtime and follow the [resource limits](../validation-workflow.md#heavy-builds-timing-and-bootstrap).
+
+```sh
+uv run pytest -x tests/python/test_owned_dce.py tests/python/test_ir_evolution.py
+uv run pytest -x tests/python/test_ir_metamorph.py::test_dce_preserves_observed_result_after_removing_long_chain
+uv run pytest -x -m integration tests/python/test_owned_dce.py::test_native_dce_matches_host_bytes
+```
+
+For a runtime comparison, build the base and candidate at the same absolute
+source path. The frontend embeds paths in the IR. Compare the full sets of
+`.ll` and `.o` members by name and bytes, then inspect added and removed
+instructions per function. A difference in the provenance digest is expected
+when the compiler changes. Preserve all checks even when no member differs.

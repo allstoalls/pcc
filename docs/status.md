@@ -149,7 +149,7 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    `pcc-llm` now owns the engine and the external package's Metal checks.
    PCC owns kernel compilation and device execution. The Harness half follows
    M3. Native execution (M2) waits for a current pcc1. The [proof checker](research/agda-class-proof-checker-exploration.md)
-   continues with P2. Take a named branch when requested.
+   continues with P2. Take a named branch when requested. For “推进架构演进” use the [IR and package checks](design/pcc-ir-optimization.md).
 7. **CPython replacement and standard library.** Advance the obligations in
    allstoalls/pcc issues 157–170 through the tracks above, or take an issue
    directly when requested.

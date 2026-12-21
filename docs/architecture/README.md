@@ -1,5 +1,10 @@
 # pcc Architecture Guide
 
+For “推进架构演进”, start with [the structured IR architecture and acceptance
+cases](../design/pcc-ir-optimization.md). Run
+`uv run --frozen python -m tests.ir_evolution --next` to verify the current
+implementation and identify work with satisfied prerequisites.
+
 This directory is a **navigable, diagram-first map of how pcc actually works** — written so you can read it end-to-end and understand what the system does, then jump straight into the code via the `file:line` anchors in each doc.
 
 > **Note on anchors.** Line numbers were captured from a code sweep and are *approximate* — they drift as files change. Treat them as "open this file, look near here". Symbol names (functions/classes) are the durable anchor; grep for those if a line number is stale.

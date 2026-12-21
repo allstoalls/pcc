@@ -386,6 +386,32 @@ def _link_and_run(ir_text: str, tmp_path: Path, tag: str, monkeypatch) -> int:
 
 
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+def test_structured_ir_before_and_after_lowering(tmp_path, monkeypatch):
+    from pcc.ir.structured.cpu import lower_cpu
+    from pcc.ir.structured.interpreter import execute
+    from pcc.ir.structured.model import Builder
+    from pcc.ir.structured.passes import run
+
+    b = Builder()
+    arg = b.argument("i32")
+    summed = b.binary("add", arg, b.literal("i32", 0))
+    source = b.finish(b.binary("mul", summed, b.literal("i32", 6)))
+    optimized, events = run(source, ("identities",))
+    assert events[0].changed
+    for label, fn in (("original", source), ("rewritten", optimized)):
+        text = str(lower_cpu(fn, HOST_TARGET)) + """
+define i64 @pcc_meta_entry() {
+entry:
+  %value = call i32 @evaluate(i32 7)
+  %bits = zext i32 %value to i64
+  ret i64 %bits
+}
+"""
+        verify_ir_text(text)
+        assert _link_and_run(text, tmp_path, label, monkeypatch) == execute(fn, (7,)) == 42
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
 def test_dce_preserves_observed_result_after_removing_long_chain(tmp_path, monkeypatch):
     source = f'''target triple = "{HOST_TARGET}"
 define i64 @observe(ptr %p) {{
