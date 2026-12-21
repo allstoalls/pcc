@@ -22,6 +22,9 @@ from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_verify import verify_parsed_module
 from pcc.backend.target_objects import emit_indexed_assembly
 from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.frontends.python.structured_projection import project_module_function
+from pcc.frontends.python.type_infer import infer_module
 from pcc.ir import ir
 from pcc.ir.structured.cpu import lower_cpu
 from pcc.ir.structured.effects import permits
@@ -335,6 +338,13 @@ def _kernel_reference(execute):
     _reject(validate_kernel, KernelModule("invalid", funcs=(invalid,)))
 
 
+def _python_projection(source):
+    # The existing parser and type checker produce the typed module; the
+    # frontend owner projects its function ``f``.
+    module = infer_module(parse_and_lift(source, "python_input.py", "python_input"))
+    return project_module_function(module, "f")
+
+
 def _dual_lowering(lower):
     for shape, value in (((2, 3), 17), ((1, 2), -4)):
         builder = Builder()
@@ -372,7 +382,7 @@ CASES = (
     Case("text-dce", _text_dce, lambda text: run_owned_passes(text, ["dce"])),
     Case("indexed-uses", _indexed_uses, ir.Module.direct_indexed_module),
     Case("kernel-reference", _kernel_reference, execute_static_fill_reference),
-    Case("python-input", _python_frontend, owner="pcc/frontends/python",
+    Case("python-input", _python_frontend, _python_projection, owner="pcc/frontends/python",
          requires=("constraints", "scalar-execution")),
     Case("c-input", _c_frontend, owner="pcc/frontends/c",
          requires=("constraints", "scalar-execution")),

@@ -102,6 +102,7 @@ kernel_module = lower_fill(folded, (2, 3))
 | [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates straight-line, wrapping bit patterns. It is independent of the constant folder. | Bounded control flow and PHIs. Runtime behavior remains a separate gate. |
 | [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
 | [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
+| [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters and result are `pcc.i64` and whose body returns `+`, `-` or `*` of parameters and literals. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals and other statements are refused with their source location. | The ordinary compile route does not select it. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
 
 ### How to add a capability
 
