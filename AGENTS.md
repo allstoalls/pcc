@@ -25,6 +25,38 @@ sets current priorities, including the source frontends.
   [current status](docs/status.md) when priority, acceptance or a shared blocker changes. Keep one link to the
   failing job or test. Leave logs and checksums with their producer.
 
+## Architecture evolution — “推进架构演进”
+
+“推进架构演进” selects one implementation round on the shared IR architecture.
+Use the [architecture guide](docs/design/pcc-ir-optimization.md) and the
+[executable cases](tests/ir_evolution.py) in the current checkout. Start at
+the repository root with Git and uv. The baseline uses the checked-in Python
+version and lockfile and needs no previous conversation, saved build or local
+package site. Report in Chinese and write repository changes in English.
+
+```sh
+git status --short --branch
+git rev-parse HEAD
+uv run --frozen python -c "import sys, pcc; print(sys.executable, pcc.__file__)"
+uv run --frozen python -m tests.ir_evolution --next
+```
+
+1. Verify that the import belongs to this checkout. If a bound check fails,
+   repair the first failing architecture contract before taking new work.
+   Otherwise take one unclaimed `READY` case in the guide's order. Prefer
+   `python-input` while ready and available. If none is available, inspect
+   `--list` and report the missing prerequisite or completed inventory.
+2. Read the case, its prerequisites and its producer and consumer. Implement
+   the behavior at its owner. Exercise the positive case and its rejection
+   case. Keep ordinary Python semantics intact. Bind the implementation in
+   `CASES` only when it works. An identity stub cannot count as progress.
+3. Run `uv run --frozen python -m tests.ir_evolution CASE` with the selected
+   name, the focused regression and the actual consumer. Repeat `--next`.
+   Report the revision, execution path, results, unverified boundaries and
+   next runnable check. Keep optional IR, production use, Stage2 performance,
+   device execution and [package compatibility](docs/design/pcc-ir-optimization.md#package-acceptance)
+   separate. Follow the round, ownership and approval rules below.
+
 ## Continuing on "推进"
 
 A bare "推进", "continue" or "proceed" authorizes one round from the
