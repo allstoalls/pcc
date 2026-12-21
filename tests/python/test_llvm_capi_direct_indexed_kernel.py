@@ -798,8 +798,15 @@ str.startswith.done.6:
 }"""
     assert _hot_dynamic_calls(body, "probe") == []
     subclass_call = [("str.startswith.subclass.4", "py_obj_call_method")]
-    untagged = body.replace("@py_obj_type_tag(", "@py_obj_hash(")
-    assert _hot_dynamic_calls(untagged, "probe") == subclass_call
+    for original, changed in (
+        ("@py_obj_type_tag(", "@py_obj_hash("),
+        ("icmp eq i64", "icmp ne i64"),
+        ("icmp eq i64 %str.startswith.recv.tag.1.1, 4", "icmp eq i64 1, 0"),
+        ("%str.startswith.recv.tag.1.1, 4", "%str.startswith.recv.tag.1.1, 2"),
+        ("br i1 %str.startswith.recv.is4.2.2,", "br i1 %str.startswith.recv.is4.9.9,"),
+        ("@py_obj_call_method(ptr %callable.7,", "@py_obj_call_method(ptr %other,"),
+    ):
+        assert _hot_dynamic_calls(body.replace(original, changed), "probe") == subclass_call, changed
     exact_dynamic = body.replace(
         "  br label %str.startswith.done.6\nstr.startswith.subclass.4:",
         "  %slow.9 = call ptr (ptr, ptr, ptr) @py_obj_call_method(ptr %text, ptr null, ptr null)\n"
@@ -809,6 +816,25 @@ str.startswith.done.6:
     with pytest.raises(AssertionError, match="str.startswith.subclass.4"):
         _hot_dynamic_calls(body.replace("@py_obj_load_method(ptr %text", "@py_obj_load_method(ptr %other"),
                            "probe")
+
+
+@pytest.mark.parametrize("kind,method", [("str", 'startswith("a")'), ("int", "bit_length()")])
+def test_hot_calls_follow_the_emitted_receiver_predicate(kind, method):
+    from pcc.frontends.python import py_lift, type_infer
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+
+    source = f"def probe(value: {kind}):\n    return value.{method}\n"
+    typed = type_infer.infer_module(py_lift.parse_and_lift(source, "sample.py", "sample"))
+    text = str(L1CodeGen(typed, emit_cpy_main_exitcode=False).generate(typed))
+    symbol = "user_sample_probe"
+    assert _hot_dynamic_calls(text, symbol) == []
+    comparison = f"icmp eq i64 %{kind}."
+    inverted = text.replace(comparison, f"icmp ne i64 %{kind}.", 1)
+    assert any(call == "py_obj_call_method" for _, call in _hot_dynamic_calls(inverted, symbol))
+    if kind == "int":
+        # The native arm accepts both exact int and bool.
+        broken_union = text.replace("or i1 %int.bit_length.recv.", "and i1 %int.bit_length.recv.")
+        assert any(call == "py_obj_call_method" for _, call in _hot_dynamic_calls(broken_union, symbol))
 
 
 def _check_module_span_reads(ir_text, symbol, calls):

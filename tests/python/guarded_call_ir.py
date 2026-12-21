@@ -2,6 +2,52 @@
 
 import re
 
+from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BOOL,
+    PY_TYPE_INT,
+    PY_TYPE_STR,
+)
+
+
+def _typed_receiver(lines: list[str]) -> str | None:
+    """Prove the branch uses the exact tag comparison emitted by the frontend."""
+    code = [line.strip() for line in lines if line.strip()]
+    branch = re.fullmatch(
+        r"br i1 (%[-\w.$]+), label %((str|int)\.\w+)\.exact\.\d+, label %\2\.subclass\.\d+",
+        code[-1],
+    )
+    if branch is None:
+        return None
+    condition, label, kind = branch.groups()
+    tags = (PY_TYPE_STR,) if kind == "str" else (PY_TYPE_INT, PY_TYPE_BOOL)
+    # The generator emits a tag read, one equality per tag and an OR for
+    # the int/bool pair. Only these definitions can justify a cold edge.
+    count = 2 * len(tags) + 1
+    if len(code) < count:
+        return None
+    prefix = "%" + re.escape(label) + r"\.recv\."
+    read = re.fullmatch(
+        rf"({prefix}tag\.[-\w.$]+) = call i64 (?:\(ptr\) )?@py_obj_type_tag\(ptr (%[-\w.$]+)\)",
+        code[-count],
+    )
+    if read is None:
+        return None
+    tag, receiver = read.groups()
+    predicates = []
+    for index, value in enumerate(tags, 1):
+        comparison = re.fullmatch(
+            rf"({prefix}is{value}\.[-\w.$]+) = icmp eq i64 {re.escape(tag)}, {value}",
+            code[index - count],
+        )
+        if comparison is None:
+            return None
+        predicates.append(comparison[1])
+    if len(tags) == 1:
+        return receiver if condition == predicates[0] else None
+    if code[-2] != f"{condition} = or i1 {predicates[0]}, {predicates[1]}":
+        return None
+    return receiver
+
 
 def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
     """Find dynamic calls on the native path, including inside loops.
@@ -72,25 +118,23 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
                    for block in cold for line in blocks[block]), dynamic
         fallback.update(cold)
     for name, lines in blocks.items():
-        if len(successors[name]) != 2:
+        if len(successors[name]) != 2 or ".subclass." not in successors[name][1]:
             continue
-        guard = re.search(
-            r"  %(?P<label>[-\w.$]+)\.recv\.tag\.[-\w.$]+ = call i64 (?:\(ptr\) )?"
-            r"@py_obj_type_tag\(ptr (?P<recv>%[-\w.$]+)\)\n"
-            r"(?:  %(?P=label)\.recv\.(?:is\d+|any)\.[-\w.$]+ = [^\n]+\n)+"
-            r"  br i1 %(?P=label)\.recv\.(?:is\d+|any)\.[-\w.$]+, "
-            r"label %(?P<exact>(?P=label)\.exact\.\d+), "
-            r"label %(?P<subclass>(?P=label)\.subclass\.\d+)\s*\Z",
-            "\n".join(lines),
-        )
-        if guard is None:
+        receiver = _typed_receiver(lines)
+        if receiver is None:
             continue
-        exact, subclass = successors[name]
-        assert (exact, subclass) == guard.group("exact", "subclass")
+        subclass = successors[name][1]
         cold = ordinary - reachable(entry, (name, subclass))
-        assert any("@py_obj_load_method(ptr " + guard["recv"] + "," in line
-                   for block in cold for line in blocks[block]), subclass
-        fallback.update(cold)
+        loads = {
+            match[1] for block in cold for line in blocks[block]
+            if (match := re.search(
+                rf"(%[-\w.$]+) = call ptr [^@]*@py_obj_load_method\(ptr {re.escape(receiver)},", line
+            ))
+        }
+        assert loads, subclass
+        if any(f"@py_obj_call_method(ptr {value}," in line
+               for block in cold for line in blocks[block] for value in loads):
+            fallback.update(cold)
     for name in blocks:
         guard = re.match(r"(method\..+\.live_void)\.dynamic\.\d+$", name)
         if guard is None:
