@@ -27,8 +27,7 @@ def test_direct_phi_still_rejects_an_unrelated_live_nonpredecessor(monkeypatch):
 
 
 @pytest.mark.parametrize("condition", [False, True])
-@pytest.mark.parametrize("fuse", [False, True])
-def test_folded_conditional_edge_is_removed_from_a_live_join_phi(tmp_path, monkeypatch, condition, fuse):
+def test_folded_conditional_edge_is_removed_from_a_live_join_phi(tmp_path, monkeypatch, condition):
     import subprocess
     from pcc.ir import ir
     from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_module
@@ -38,7 +37,6 @@ def test_folded_conditional_edge_is_removed_from_a_live_join_phi(tmp_path, monke
 
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1" if fuse else "0")
     module = ir.Module(name="constant_edge")
     function = ir.Function(module, ir.FunctionType(ir.IntType(32), []), name="main")
     entry = function.append_basic_block("entry")

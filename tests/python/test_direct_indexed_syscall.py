@@ -21,10 +21,9 @@ TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 MESSAGE = b"direct syscall output\n"
 
 
-def _module(monkeypatch, target, *, direct=True, no_text=True, fuse_uses=True):
+def _module(monkeypatch, target, *, direct=True, no_text=True):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1" if direct else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1" if no_text else "0")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1" if fuse_uses else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
     module = ir.Module(name="direct-syscall")
     module.triple = target
@@ -62,14 +61,13 @@ def _object(assembly, target):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-@pytest.mark.parametrize("fuse_uses", [False, True])
-def test_syscall_no_text_capture_never_parses_function(monkeypatch, target, fuse_uses):
+def test_syscall_no_text_capture_never_parses_function(monkeypatch, target):
     import pcc.ir.direct_indexed_kernel as capture
 
     def forbidden(*args, **kwargs):
         raise AssertionError("syscall direct capture attempted function text fallback")
 
-    source = _module(monkeypatch, target, fuse_uses=fuse_uses)
+    source = _module(monkeypatch, target)
     records = [record for block in source.functions[0].blocks for record in block._instrs]
     assert all(record._direct_record_id >= 0 for record in records)
     syscall = next(record for record in records if record.opname == "syscall6")
@@ -304,11 +302,9 @@ def test_aarch64_syscall_transport_has_no_instruction_fallback(monkeypatch, tmp_
         assert b"\x01\x00\x00\xd4" in encoded
 
 
-@pytest.mark.parametrize("fuse_uses", [False, True])
-def test_syscall_records_all_seven_dynamic_operand_uses(monkeypatch, fuse_uses):
+def test_syscall_records_all_seven_dynamic_operand_uses(monkeypatch):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1" if fuse_uses else "0")
     module = ir.Module(name="syscall-uses")
     module.triple = TARGETS[0]
     i64 = ir.IntType(64)

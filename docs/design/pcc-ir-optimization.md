@@ -151,7 +151,7 @@ gate as unverified. A registered name alone proves no execution.
 | Representation | Selection and scope | Evidence to collect |
 | --- | --- | --- |
 | Text IR | [Runtime builder](../../pcc/frontends/python/owned_runtime_build.py) reads the Makefile list, accounts for the frontend prefix, inlining exclusions and deferred outlining, and calls [the driver](../../pcc/ir/optimization/driver.py). It dispatches to `run_owned_passes`. | Connected for the host runtime build. Record the observed passes, changed modules, archive and executed consumer. Native execution of the optimizer is a separate check. |
-| Direct indexed records | [Frontend worker](../../pcc/frontends/python/pipeline_frontend_worker_execution.py) selects indexed slot promotion when eligible. The builder also records uses for code generation. | Local evidence from the indexed cases includes a codec round trip. Indexed DCE is missing. Confirm the actual worker route on a stage before claiming coverage there. |
+| Direct indexed records | [Frontend worker](../../pcc/frontends/python/pipeline_frontend_worker_execution.py) selects indexed slot promotion when eligible. Every capture publishes operand uses as the builder appends records, so the kernel adopts them without rescanning the function. | Local evidence from the indexed cases includes a codec round trip. Indexed DCE is missing. Confirm the actual worker route on a stage before claiming coverage there. |
 | C frontend | Its [registry](../../pcc/frontends/c/passes/registry.py) maps pass requests to [SSA ADCE](../../pcc/frontends/c/passes/ssa_adce.py) and other passes over C source. | Check the selected C profile and [the C pass tests](../../tests/c/test_ssa_adce_pass.py) separately. A C assignment removal is independent of text and indexed IR deletion. |
 | Kernel IR | The kernel validator and CPU reference cover selected typed operations. | Local numerical evidence from `kernel-reference` excludes a real device launch. Keep the [device check](../../tests/kernel/test_metal_tilelang_general_fill_runtime.py) separate. |
 
@@ -172,6 +172,15 @@ emitter with and without the change. Check output, peak tree RSS and zero
 fallbacks. Use [matched measurements](../development-tools.md#choosing-a-compiler-measurement)
 and the [validation workflow](../validation-workflow.md) for authorized
 stage runs. Retain the current defaults if evidence is absent or inconclusive.
+
+### Decided defaults
+
+A setting that leaves opt-in loses its switch, so the default path is the
+only path. Record the measurement and the regression that holds it.
+
+| Former setting | Decision and evidence | Regression |
+| --- | --- | --- |
+| `PCC_DIRECT_INDEXED_KERNEL_FUSE_USES` | Unconditional. Bootstrap and the Stage1 launchers already set it. Other captures without Python passes left uses out, and the kernel rescanned each finished function. Base `0e97ce32` was measured on the CPython host with Darwin arm64 structured emission. Seven compiler modules totalling 769,443 instructions emitted identical code with zero fallbacks and unchanged peak RSS. Generation was 5–6% faster. Generation plus emission was 1–3% faster in all five alternating rounds. The variable is no longer read. Launchers that still export it are unaffected. Bootstrap wall time is unchanged. | [Default capture](../../tests/python/test_direct_indexed_fused_uses_default.py) |
 
 ## Package acceptance
 

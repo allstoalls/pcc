@@ -10,10 +10,9 @@ from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_parse import parse_self_backend_module
 
 
-def _module(monkeypatch, *, direct=True, fuse_uses=True):
+def _module(monkeypatch, *, direct=True):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1" if direct else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1" if direct else "0")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1" if fuse_uses else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
     module = ir.Module(name="cmpxchg")
     module.triple = "aarch64-apple-darwin"
@@ -32,10 +31,9 @@ def _module(monkeypatch, *, direct=True, fuse_uses=True):
     return module
 
 
-@pytest.mark.parametrize("fuse_uses", [False, True])
-def test_cmpxchg_no_text_capture_matches_text(monkeypatch, fuse_uses):
+def test_cmpxchg_no_text_capture_matches_text(monkeypatch):
     text = str(_module(monkeypatch, direct=False))
-    source = _module(monkeypatch, fuse_uses=fuse_uses)
+    source = _module(monkeypatch)
     direct = source.direct_indexed_module()
     assert source._direct_indexed_fallback_records == 0
     parsed = parse_self_backend_module(text)

@@ -88,7 +88,6 @@ class DirectIndexedFunctionBuilder:
     record_metadata: CompilerIntArena
     record_use_spans: CompilerIntArena
     record_use_ids: CompilerIntArena
-    fuse_uses: bool
     terminator_scalars: CompilerIntArena
     terminator_case_scalars: CompilerIntArena
     phi_scalars: CompilerIntArena
@@ -117,7 +116,6 @@ class DirectIndexedFunctionBuilder:
         "record_metadata",
         "record_use_spans",
         "record_use_ids",
-        "fuse_uses",
         "terminator_scalars",
         "terminator_case_scalars",
         "phi_scalars",
@@ -148,12 +146,9 @@ class DirectIndexedFunctionBuilder:
         # kind ID, payload ID, destination value ID, flags.
         self.record_metadata = CompilerIntArena()
         self.record_use_spans = CompilerIntArena()
+        # Each record publishes its operand uses as it is appended; finalize
+        # derives first/last-use facts from them without a second scan.
         self.record_use_ids = CompilerIntArena()
-        self.fuse_uses = str(
-            os.environ.get("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "") or ""
-        ).strip().lower() in ("1", "true", "yes", "on")
-        if function is not None and function.module._direct_indexed_passes:
-            self.fuse_uses = True
         self.terminator_scalars = CompilerIntArena()
         self.terminator_case_scalars = CompilerIntArena()
         self.phi_scalars = CompilerIntArena()
@@ -398,20 +393,19 @@ class DirectIndexedFunctionBuilder:
             dest_value_id,
             flags,
         )
-        if self.fuse_uses:
-            if use_start < 0:
-                use_start = self.record_use_ids._length
-                use_count = 0
-                if use0 >= 0:
-                    self.record_use_ids.append(use0)
-                    use_count += 1
-                if use1 >= 0:
-                    self.record_use_ids.append(use1)
-                    use_count += 1
-                if use2 >= 0:
-                    self.record_use_ids.append(use2)
-                    use_count += 1
-            self.record_use_spans.append2(use_start, use_count)
+        if use_start < 0:
+            use_start = self.record_use_ids._length
+            use_count = 0
+            if use0 >= 0:
+                self.record_use_ids.append(use0)
+                use_count += 1
+            if use1 >= 0:
+                self.record_use_ids.append(use1)
+                use_count += 1
+            if use2 >= 0:
+                self.record_use_ids.append(use2)
+                use_count += 1
+        self.record_use_spans.append2(use_start, use_count)
         self.supported_records += 1
         return record_id
 
@@ -863,7 +857,7 @@ class DirectIndexedFunctionBuilder:
         use_start = self.record_use_ids._length
         use_count = 0
         ptr_operand = self._operand_value_ref(ptr_ref)
-        if self.fuse_uses and ptr_operand >= 0:
+        if ptr_operand >= 0:
             self.record_use_ids.append(ptr_operand)
             use_count += 1
         for index_value in indices:
@@ -873,7 +867,7 @@ class DirectIndexedFunctionBuilder:
                 self._type_id(index_value.type),
                 index_operand,
             )
-            if self.fuse_uses and index_operand >= 0:
+            if index_operand >= 0:
                 self.record_use_ids.append(index_operand)
                 use_count += 1
             if index_count > 0:
@@ -934,7 +928,7 @@ class DirectIndexedFunctionBuilder:
         use_count = 0
         if is_indirect:
             callee_operand = self._operand_text_ref(callee_ref)
-            if self.fuse_uses and callee_operand >= 0:
+            if callee_operand >= 0:
                 self.record_use_ids.append(callee_operand)
                 use_count += 1
         arg_count = 0
@@ -952,7 +946,7 @@ class DirectIndexedFunctionBuilder:
                 -operand_ref - 1 if operand_ref < 0 else -1,
                 0,
             )
-            if self.fuse_uses and operand_ref >= 0:
+            if operand_ref >= 0:
                 self.record_use_ids.append(operand_ref)
                 use_count += 1
             arg_count += 1
@@ -1007,7 +1001,7 @@ class DirectIndexedFunctionBuilder:
         for arg in args:
             operand = self._operand_value_ref(arg)
             values.append(_decode_direct_value_token(self._value_ref_text(arg), self.function))
-            if self.fuse_uses and operand >= 0:
+            if operand >= 0:
                 self.record_use_ids.append(operand)
                 use_count += 1
         payload_id = self.seed.append_cold_instruction_data(
@@ -1042,7 +1036,7 @@ class DirectIndexedFunctionBuilder:
                     arg_ref = "1"
             self.seed.append_arg(arg_desc, arg_ref, 0)
             operand_ref = self._operand_text_ref(str(arg_ref_texts[arg_count]))
-            if self.fuse_uses and operand_ref >= 0:
+            if operand_ref >= 0:
                 self.record_use_ids.append(operand_ref)
                 use_count += 1
             arg_count += 1
@@ -1062,7 +1056,7 @@ class DirectIndexedFunctionBuilder:
                 self.function._direct_first_libpython_callee = decoded_callee
         else:
             callee_operand = self._operand_text_ref(callee_ref)
-            if self.fuse_uses and callee_operand >= 0:
+            if callee_operand >= 0:
                 # Indirect callee precedes arguments in ordinary use order.
                 self.record_use_ids.append(callee_operand)
                 use_count += 1
@@ -1652,15 +1646,9 @@ def _finalize_structured_seed(
         block_phi_counts[old_block_id] = phi_count
         block_instruction_counts[old_block_id] = terminator_index - phi_count
 
-    first_use_blocks = (
-        [-1] * len(seed.value_names) if builder.fuse_uses else []
-    )
-    last_use_positions = (
-        [-1] * len(seed.value_names) if builder.fuse_uses else []
-    )
-    use_crosses_blocks = (
-        [False] * len(seed.value_names) if builder.fuse_uses else []
-    )
+    first_use_blocks = [-1] * len(seed.value_names)
+    last_use_positions = [-1] * len(seed.value_names)
+    use_crosses_blocks = [False] * len(seed.value_names)
 
     for new_block_id, old_block_id in enumerate(reachable_old_ids):
         if trace:
@@ -1724,7 +1712,7 @@ def _finalize_structured_seed(
                             incoming.first,
                             predecessor_new,
                         )
-                        if builder.fuse_uses and incoming.first >= 0:
+                        if incoming.first >= 0:
                             _record_fused_use(
                                 seed,
                                 incoming.first,
@@ -1765,19 +1753,18 @@ def _finalize_structured_seed(
                     metadata.second * 8 + 6,
                     metadata.third,
                 )
-            if builder.fuse_uses:
-                _publish_fused_instruction_uses(
-                    builder,
-                    seed,
-                    record,
-                    new_block_id,
-                    instruction_count,
-                    instruction_start,
-                    first_use_blocks,
-                    last_use_positions,
-                    use_crosses_blocks,
-                    replacements,
-                )
+            _publish_fused_instruction_uses(
+                builder,
+                seed,
+                record,
+                new_block_id,
+                instruction_count,
+                instruction_start,
+                first_use_blocks,
+                last_use_positions,
+                use_crosses_blocks,
+                replacements,
+            )
             instruction_count += 1
             record_index += 1
         seed.block_phi_facts.append2(phi_start, phi_count)
@@ -1847,17 +1834,16 @@ def _finalize_structured_seed(
             raw_span.third,
             0,
         )
-        if builder.fuse_uses:
-            _publish_fused_terminator_use(
-                builder,
-                seed,
-                records[terminator_index],
-                new_block_id,
-                instruction_count,
-                first_use_blocks,
-                last_use_positions,
-                use_crosses_blocks,
-            )
+        _publish_fused_terminator_use(
+            builder,
+            seed,
+            records[terminator_index],
+            new_block_id,
+            instruction_count,
+            first_use_blocks,
+            last_use_positions,
+            use_crosses_blocks,
+        )
 
     for new_block_id, old_block_id in enumerate(reachable_old_ids):
         edge_start = len(seed.error_edge_scalars) // INLINE_ERROR_EDGE_WIDTH
@@ -1948,17 +1934,16 @@ def _finalize_structured_seed(
                 builder.error_edge_scalars.get_unchecked(base + 6),
                 0,
             )
-            if builder.fuse_uses:
-                _record_fused_use(
-                    seed,
-                    condition_id,
-                    new_block_id,
-                    trigger_instruction + 1,
-                    first_use_blocks,
-                    last_use_positions,
-                    use_crosses_blocks,
-                )
-                seed.instruction_use_total += 1
+            _record_fused_use(
+                seed,
+                condition_id,
+                new_block_id,
+                trigger_instruction + 1,
+                first_use_blocks,
+                last_use_positions,
+                use_crosses_blocks,
+            )
+            seed.instruction_use_total += 1
             edge_count += 1
         seed.error_edge_spans.append2(edge_start, edge_count)
 
@@ -1986,21 +1971,20 @@ def _finalize_structured_seed(
 
     seed.phi_records_complete = True
     seed.terminator_records_complete = True
-    if builder.fuse_uses:
-        seed.value_last_use_positions = [-1] * len(seed.value_names)
-        value_id = 0
-        while value_id < len(seed.value_names):
-            use_block = first_use_blocks[value_id]
-            if (
-                use_block >= 0
-                and not use_crosses_blocks[value_id]
-                and seed.definition_blocks[value_id] == use_block
-            ):
-                seed.value_last_use_positions[value_id] = last_use_positions[
-                    value_id
-                ]
-            value_id += 1
-        seed.use_records_complete = True
+    seed.value_last_use_positions = [-1] * len(seed.value_names)
+    value_id = 0
+    while value_id < len(seed.value_names):
+        use_block = first_use_blocks[value_id]
+        if (
+            use_block >= 0
+            and not use_crosses_blocks[value_id]
+            and seed.definition_blocks[value_id] == use_block
+        ):
+            seed.value_last_use_positions[value_id] = last_use_positions[
+                value_id
+            ]
+        value_id += 1
+    seed.use_records_complete = True
     instruction_id = 0
     while instruction_id * 4 < len(seed.instruction_metadata):
         metadata: CompilerInt4 = seed.instruction_metadata.get4_unchecked(
@@ -2055,7 +2039,7 @@ def publish_exact_call_fixed(
             -arg0_ref - 1 if arg0_ref < 0 else -1,
             0,
         )
-        if builder.fuse_uses and arg0_ref >= 0:
+        if arg0_ref >= 0:
             builder.record_use_ids.append(arg0_ref)
             use_count += 1
     if arg_count > 1:
@@ -2069,7 +2053,7 @@ def publish_exact_call_fixed(
             -arg1_ref - 1 if arg1_ref < 0 else -1,
             0,
         )
-        if builder.fuse_uses and arg1_ref >= 0:
+        if arg1_ref >= 0:
             builder.record_use_ids.append(arg1_ref)
             use_count += 1
     callee_ref = "@" + str(function.name)

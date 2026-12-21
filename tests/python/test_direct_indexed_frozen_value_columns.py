@@ -17,10 +17,9 @@ _BUILD_COLUMNS = (
 )
 
 
-def _start(monkeypatch, fused="1", direct_only=True):
+def _start(monkeypatch, direct_only=True):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1" if direct_only else "0")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", fused)
     monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", raising=False)
     monkeypatch.delenv("PCC_TEXT_INDEXED_KERNEL_EMIT", raising=False)
     module = ir.Module(name="value_columns")
@@ -39,9 +38,8 @@ def _wire(module, path):
     return path.read_bytes()
 
 
-@pytest.mark.parametrize("fused", ["1", "0"])
-def test_success_releases_seed_columns_without_erasing_frozen_facts(monkeypatch, fused, tmp_path):
-    module, fn, body, result = _start(monkeypatch, fused)
+def test_success_releases_seed_columns_without_erasing_frozen_facts(monkeypatch, tmp_path):
+    module, fn, body, result = _start(monkeypatch)
     body.ret(result)
     seed = fn._direct_indexed_builder.seed
     assert len(seed.definition_blocks) == 3

@@ -83,10 +83,9 @@ def test_gc_call_admission_rejects_foreign_definitions_and_wrong_abis():
     assert labels[0] and labels[1] and labels[0].isdisjoint(labels[1])
 
 
-def _out_of_order_gc_module(monkeypatch, *, direct, fuse_uses):
+def _out_of_order_gc_module(monkeypatch, *, direct):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1" if direct else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1" if direct else "0")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1" if fuse_uses else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
     module = ir.Module(name="gc-label-order")
     module.triple = TARGET
@@ -132,10 +131,9 @@ def _live_gc_call_ids(function):
 
 
 @pytest.mark.parametrize("optimize", (False, True))
-@pytest.mark.parametrize("fuse_uses", (False, True))
-def test_gc_labels_follow_emission_not_call_construction(monkeypatch, optimize, fuse_uses):
-    text = str(_out_of_order_gc_module(monkeypatch, direct=False, fuse_uses=fuse_uses))
-    source = _out_of_order_gc_module(monkeypatch, direct=True, fuse_uses=fuse_uses)
+def test_gc_labels_follow_emission_not_call_construction(monkeypatch, optimize):
+    text = str(_out_of_order_gc_module(monkeypatch, direct=False))
+    source = _out_of_order_gc_module(monkeypatch, direct=True)
     direct = source.direct_indexed_module()
     parsed = parse_self_backend_module(text)
     assert source._direct_indexed_fallback_records == 0
@@ -177,11 +175,11 @@ def test_gc_labels_follow_emission_not_call_construction(monkeypatch, optimize, 
     assert assembly == emit_aarch64_darwin_indexed_module(parsed, optimize=optimize)
 
     def fresh_module():
-        return _out_of_order_gc_module(monkeypatch, direct=True, fuse_uses=fuse_uses).direct_indexed_module()
+        return _out_of_order_gc_module(monkeypatch, direct=True).direct_indexed_module()
 
     assert assembly == emit_aarch64_darwin_asm(text, optimize=optimize)
     assert assembly == "\n".join(emit_aarch64_darwin_indexed_lines(fresh_module(), optimize=optimize)) + "\n"
-    fresh = _out_of_order_gc_module(monkeypatch, direct=True, fuse_uses=fuse_uses).direct_indexed_module()
+    fresh = _out_of_order_gc_module(monkeypatch, direct=True).direct_indexed_module()
     assert assembly == emit_aarch64_darwin_indexed_module(fresh, optimize=optimize)
     definitions = re.findall(r"^(L[^:\n]+):$", assembly, re.M)
     assert len(definitions) == len(set(definitions))

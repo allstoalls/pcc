@@ -52,7 +52,6 @@ def _indexed_case(finish, *, eliminate):
     options = {
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
         "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
         "PCC_DIRECT_INDEXED_KERNEL_VALIDATE": "0",
         "PCC_TEXT_INDEXED_KERNEL_EMIT": "0",
     }
