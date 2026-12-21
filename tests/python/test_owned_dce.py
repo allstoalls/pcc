@@ -1,0 +1,202 @@
+"""Text DCE contract in docs/design/pcc-ir-optimization.md."""
+
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+from pcc.ir.optimization.dce import dce_module_text
+from tests.owned_ir_validation import verify_ir_text
+
+
+@pytest.mark.parametrize("length", [16, 17, 64, 256])
+def test_one_dce_removes_the_entire_unused_chain(length):
+    head = "define i64 @chain(i64 %x) {\nentry:\n  %live = add i64 %x, 1\n"
+    tail = "  ret i64 %live\n}\n"
+    previous = "%live"
+    chain = []
+    for i in range(length):
+        chain.append(f"  %d{i} = add i64 {previous}, {previous}\n")
+        previous = f"%d{i}"
+    source = head + "".join(chain) + tail
+
+    result = run_owned_passes(source, ["dce"])
+    assert result == head + tail
+    assert dce_module_text(result) == (result, False)
+    verify_ir_text(result)
+
+
+def test_dce_counts_only_real_users_and_keeps_indirect_calls():
+    source = """declare i64 @pure(i64) #0
+define i64 @effects(ptr %callee, i64 %arg) {
+entry:
+  %a = add i64 %arg, 1
+  %b = mul i64 %a, 2
+  %c = call i64 @pure(i64 %a)
+  %d = add i64 %b, %c
+  %needed = sub i64 %arg, 2
+  %ignored = call i64 %callee(i64 %needed) ; @pure(i64 %a)
+  ret i64 %arg
+}
+attributes #0 = { nounwind willreturn memory(none) }
+"""
+    expected = source[:source.index("  %a =")] + source[source.index("  %needed ="):]
+    assert dce_module_text(source) == (expected, True)
+    assert dce_module_text(expected) == (expected, False)
+
+
+@pytest.mark.parametrize("instruction", [
+    "call i64 @unknown(i64 %arg)",
+    "call i64 @may_throw(i64 %arg)",
+    "call i64 @may_loop(i64 %arg)",
+    "call i64 @writes(i64 %arg)",
+    "call i64 @pure(i64 %arg) [ \"deopt\"(i64 %arg) ]",
+    "load volatile i64, ptr %p",
+    "load atomic i64, ptr %p acquire, align 8",
+    "atomicrmw add ptr %p, i64 %arg seq_cst",
+    "va_arg ptr %p, i64",
+    "future_opcode i64 %arg",
+])
+def test_dce_stops_at_observable_or_unknown_instructions(instruction):
+    source = f"""declare i64 @unknown(i64) ; nounwind willreturn memory(none)
+declare i64 @may_throw(i64) willreturn readnone
+declare i64 @may_loop(i64) nounwind readonly
+declare i64 @writes(i64) nounwind willreturn
+declare i64 @pure(i64) nounwind willreturn readnone
+define i64 @f(ptr %p, i64 %arg) {{
+entry:
+  %r = {instruction}
+  %unused = add i64 %r, 1
+  ret i64 0
+}}
+"""
+    assert dce_module_text(source) == (source.replace("  %unused = add i64 %r, 1\n", ""), True)
+
+
+def test_dce_keeps_phi_backedges_and_scopes_identical_names_per_function():
+    source = """define i64 @count(i64 %limit) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %next = add i64 %i, 1
+  %more = icmp slt i64 %next, %limit
+  br i1 %more, label %loop, label %done
+done:
+  ret i64 %i
+}
+define i64 @identity(i64 %i) {
+entry:
+  %next = add i64 %i, 2
+  ret i64 %i
+}"""
+    result, changed = dce_module_text(source)
+    assert changed and result == source.replace("  %next = add i64 %i, 2\n", "")
+    verify_ir_text(result)
+
+
+def test_dce_leaves_quoted_locals_and_self_referencing_phis_intact():
+    source = '''define i32 @f(i32 %x) {
+entry:
+  %value = add i32 %x, 1
+  ret i32 %"value"
+}
+define void @g(i1 %again) {
+entry:
+  br label %loop
+loop:
+  %same = phi i32 [ 0, %entry ], [ %same, %loop ]
+  br i1 %again, label %loop, label %exit
+exit:
+  ret void
+}
+'''
+    assert dce_module_text(source) == (source, False)
+
+
+# The exceptional predecessor supplies the only use of each saved value.
+# This is a text transform check. The backend has a narrower EH subset.
+_UNWIND = """declare void @work()
+declare i32 @personality(...)
+define i32 @try(i1 %flag, i32 %x) personality ptr @personality {
+entry:
+  br i1 %flag, label %left, label %right
+left:
+  %lhs = add i32 %x, 1
+  %unused = sub i32 %x, 2
+  invoke void @work() to label %ok unwind label %error
+right:
+  %rhs = sub i32 %x, 1
+  invoke void @work() to label %ok unwind label %error
+error:
+  %saved = phi i32 [ %lhs, %left ], [ %rhs, %right ]
+  %exception = landingpad { ptr, i32 } cleanup
+  ret i32 %saved
+ok:
+  ret i32 0
+}
+"""
+
+
+def test_dce_preserves_values_used_only_by_an_unwind_phi():
+    expected = _UNWIND.replace("  %unused = sub i32 %x, 2\n", "")
+    assert dce_module_text(_UNWIND) == (expected, True)
+    assert dce_module_text(expected) == (expected, False)
+
+
+@pytest.mark.integration
+def test_native_dce_matches_host_bytes(tmp_path, pcc_runtime_archive, monkeypatch):
+    from pcc.frontends.python.pipeline import compile_python_multi
+    from scripts.bootstrap_parity import native_environment
+    from scripts.verify_nolibpython import check_native_linkage
+
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    entry = tmp_path / "dce_entry.py"
+    entry.write_text("""import sys
+from dce import dce_module_text
+
+def main():
+    with open(sys.argv[1], "r") as stream:
+        text = stream.read()
+    result, changed = dce_module_text(text)
+    print(changed)
+    with open(sys.argv[2], "w") as stream:
+        stream.write(result)
+
+main()
+""")
+    binary = tmp_path / "native-dce"
+    # Compile the unmodified file as a standalone provider. Package-wide
+    # imports and native export signatures have their own integration tests.
+    provider = Path(__file__).resolve().parents[2] / "pcc/ir/optimization/dce.py"
+    compile_python_multi(
+        [str(provider), str(entry)], str(binary),
+        module_names=["dce", "dce_entry"], entry_module="dce_entry",
+        backend="self", ir_scaffold_mode="on", recursive_stdlib=True,
+        runtime_archive=str(pcc_runtime_archive),
+    )
+    check_native_linkage(binary)
+    chain = "".join(f"  %v{i+1} = add i32 %v{i}, %v{i}\n" for i in range(64))
+    source = _UNWIND + """declare i32 @pure(i32) #0
+define i32 @f(i32 %x) {
+entry:
+  %v0 = call i32 @pure(i32 %x)
+""" + chain + """  ret i32 %x
+}
+attributes #0 = { nounwind willreturn memory(none) }
+"""
+    for iteration in range(2):
+        expected, changed = dce_module_text(source)
+        assert changed == (iteration == 0) and "%v0" not in expected
+        path = tmp_path / "input.ll"
+        output = tmp_path / f"output-{iteration}.ll"
+        path.write_bytes(source.encode())
+        run = subprocess.run(
+            [str(binary), str(path), str(output)], env=native_environment({}, tmp_path),
+            cwd=tmp_path, capture_output=True, timeout=15,
+        )
+        assert (run.returncode, run.stderr) == (0, b"")
+        assert run.stdout.splitlines() == [str(changed).encode()]
+        assert output.read_bytes() == expected.encode()
+        source = expected

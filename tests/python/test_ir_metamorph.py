@@ -386,6 +386,28 @@ def _link_and_run(ir_text: str, tmp_path: Path, tag: str, monkeypatch) -> int:
 
 
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+def test_dce_preserves_observed_result_after_removing_long_chain(tmp_path, monkeypatch):
+    source = f'''target triple = "{HOST_TARGET}"
+define i64 @observe(ptr %p) {{
+entry:
+  store i64 42, ptr %p
+  ret i64 1
+}}
+define i64 @pcc_meta_entry() {{
+entry:
+  %p = alloca i64
+  store i64 0, ptr %p
+  %v0 = call i64 @observe(ptr %p)
+'''
+    source += "".join(f"  %v{i+1} = add i64 %v{i}, 1\n" for i in range(64))
+    source += "  %result = load i64, ptr %p\n  ret i64 %result\n}\n"
+    optimized = _optimize(["dce"])(source)
+    assert " = add " not in optimized and "call i64 @observe" in optimized
+    assert _link_and_run(source, tmp_path, "original", monkeypatch) == 42
+    assert _link_and_run(optimized, tmp_path, "optimized", monkeypatch) == 42
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
 @pytest.mark.parametrize("stage", ["before-passes", "after-passes"])
 @pytest.mark.parametrize("pipeline", ["default", "runtime"])
 @pytest.mark.parametrize("program", sorted(PROGRAMS))
