@@ -21,6 +21,8 @@ from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KINDS
 from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_verify import verify_parsed_module
 from pcc.backend.target_objects import emit_indexed_assembly
+from pcc.frontends.c.parse import make_c_parser
+from pcc.frontends.c.structured_projection import project_translation_unit_function
 from pcc.frontends.python.compiled_owned_passes import run_owned_passes
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.structured_projection import project_module_function
@@ -346,6 +348,12 @@ def _kernel_reference(execute):
     _reject(validate_kernel, KernelModule("invalid", funcs=(invalid,)))
 
 
+def _c_projection(source):
+    # The existing C parser produces the translation unit; the frontend
+    # owner projects its function ``f`` for the host target.
+    return project_translation_unit_function(make_c_parser().parse(source, "c_input.c"), "f")
+
+
 def _python_projection(source):
     # The existing parser and type checker produce the typed module; the
     # frontend owner projects its function ``f``.
@@ -392,7 +400,7 @@ CASES = (
     Case("kernel-reference", _kernel_reference, execute_static_fill_reference),
     Case("python-input", _python_frontend, _python_projection, owner="pcc/frontends/python",
          requires=("constraints", "scalar-execution")),
-    Case("c-input", _c_frontend, owner="pcc/frontends/c",
+    Case("c-input", _c_frontend, _c_projection, owner="pcc/frontends/c",
          requires=("constraints", "scalar-execution")),
     Case("effects", _effects, owner="pcc/analysis/ownership",
          requires=("scalar-effects",)),

@@ -356,25 +356,25 @@ def _frontend_ir(program: str) -> str:
     return _FRONTEND_IR[program]
 
 
-def _link_and_run(ir_text: str, tmp_path: Path, tag: str, monkeypatch) -> int:
+def _link_and_run(ir_text: str, tmp_path: Path, tag: str, monkeypatch, *more_ir: str) -> int:
     from pcc.backend.owned_object_emit import emit_owned_object
 
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, "Popen",
                       lambda *a, **k: pytest.fail("owned emit/link invoked a tool"))
-        obj = emit_owned_object(ir_text, HOST_TARGET)
+        objects = [emit_owned_object(text, HOST_TARGET) for text in (ir_text, *more_ir)]
         if "apple" in HOST_TARGET:
             from pcc.backend import macho_exec, macho_obj
             from pcc.backend.arm64_asm_driver import assemble_file
 
             sections, undefined = assemble_file(DARWIN_U64_OBSERVER.format(symbol="pcc_meta_entry"))
-            image = macho_exec.link_executable([obj, macho_obj.emit_object(sections, undefined=undefined)])
+            image = macho_exec.link_executable([*objects, macho_obj.emit_object(sections, undefined=undefined)])
         else:
             from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
             from pcc.backend.x86_64_asm_driver import assemble_file
 
             image = link_static_executable([
-                parse_relocatable(obj),
+                *(parse_relocatable(obj) for obj in objects),
                 assemble_file(LINUX_U64_OBSERVER.format(symbol="pcc_meta_entry")),
             ])
     binary = tmp_path / ("metamorph-" + tag)
@@ -438,6 +438,69 @@ entry:
 """
         verify_ir_text(text)
         assert _link_and_run(text, tmp_path, label, monkeypatch) == execute(fn, (value,)) == expected
+
+
+_C_PROJECTION_SOURCE = "unsigned f(unsigned x, unsigned y) { return (x + 1u) * x - y * 0x10; }\n"
+_C_PROJECTION_INPUTS = ((0, 0), (6, 1), (65537, 3), (M32, M32), (1 << 31, 12345))
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+@pytest.mark.parametrize("opt_level", (0, None), ids=("O0", "default"))
+def test_c_projection_matches_the_existing_c_route(tmp_path, monkeypatch, opt_level):
+    """The structured projection and the ordinary C route compute the same f."""
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from pcc.frontends.c.parse import make_c_parser
+    from pcc.frontends.c.structured_projection import project_translation_unit_function
+    from pcc.ir.structured.cpu import lower_cpu
+    from pcc.ir.structured.interpreter import execute
+
+    evaluator = CEvaluator(target_triple=HOST_TARGET, backend="self")
+    ((_name, route, _returns, _external),) = evaluator.compile_translation_units(
+        [TranslationUnit("c_projection.c", None, _C_PROJECTION_SOURCE)],
+        use_system_cpp=False,
+        use_compile_cache=False,
+        frontend_opt_level=opt_level,
+    )
+    projected = project_translation_unit_function(
+        make_c_parser().parse(_C_PROJECTION_SOURCE, "c_projection.c"), "f", HOST_TARGET,
+    )
+    # Fold every route result and every route/projection difference into one
+    # observed u64: the low half checks the values, the high half equality.
+    lines = []
+    folded = differs = None
+    expected = 0
+    for index, (x, y) in enumerate(_C_PROJECTION_INPUTS):
+        value = ((x + 1) * x - y * 0x10) & M32
+        assert execute(projected, (x, y)) == value
+        expected = value if index == 0 else (expected * 31 + value) & M32
+        lines += [
+            f"  %route{index} = call i32 @f(i32 {x}, i32 {y})",
+            f"  %structured{index} = call i32 @evaluate(i32 {x}, i32 {y})",
+            f"  %diff{index} = xor i32 %route{index}, %structured{index}",
+        ]
+        if index == 0:
+            folded, differs = "%route0", "%diff0"
+        else:
+            lines += [
+                f"  %scaled{index} = mul i32 {folded}, 31",
+                f"  %fold{index} = add i32 %scaled{index}, %route{index}",
+                f"  %any{index} = or i32 {differs}, %diff{index}",
+            ]
+            folded, differs = f"%fold{index}", f"%any{index}"
+    text = str(lower_cpu(projected, HOST_TARGET)) + "\ndeclare i32 @f(i32, i32)\n" + f"""
+define i64 @pcc_meta_entry() {{
+entry:
+{chr(10).join(lines)}
+  %low = zext i32 {folded} to i64
+  %wide = zext i32 {differs} to i64
+  %high = shl i64 %wide, 32
+  %result = or i64 %high, %low
+  ret i64 %result
+}}
+"""
+    verify_ir_text(text)
+    assert _link_and_run(text, tmp_path, "c-projection", monkeypatch, str(route)) == expected
 
 
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)

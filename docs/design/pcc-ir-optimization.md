@@ -103,6 +103,7 @@ kernel_module = lower_fill(folded, (2, 3))
 | [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
 | [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
 | [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters and result are `pcc.i64` and whose body returns `+`, `-` or `*` of parameters and literals. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals and other statements are refused with their source location. | The ordinary compile route does not select it. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
+| [C structured_projection.py](../../pcc/frontends/c/structured_projection.py) | `project_translation_unit_function(unit, name, target)` projects one definition whose parameters and result share an `unsigned int`, `unsigned long` or `unsigned long long` lane sized by the target layout. Its body returns `+`, `-` or `*` of parameters and integer constants that do not outrank the lane. The operations wrap modulo 2**N. Signed and promoted types, volatile access, pointers, casts, calls, globals, typedef names, operations between two constants and other statements are refused with their source location. | The ordinary C route does not select it. Typedef resolution, mixed widths and conversions need conversion operations first. |
 
 ### How to add a capability
 
@@ -167,6 +168,10 @@ Run the producer's own regression and the relevant consumer as well.
   `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_structured_ir_before_and_after_lowering`.
   Require a passed node bearing the frontend's name. Builder-only nodes
   cover the control programs. Check the ordinary source route separately.
+  For C input also run
+  `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_c_projection_matches_the_existing_c_route`.
+  It links the projected function with the C route's own `f` at -O0 and
+  the default level and compares their native results.
 - For indexed uses run `uv run --frozen pytest -x -n0 tests/python/test_direct_indexed_fused_uses_default.py`.
   Confirm local argument IDs, callee order and type errors across the codec.
   For the related static call checks run
