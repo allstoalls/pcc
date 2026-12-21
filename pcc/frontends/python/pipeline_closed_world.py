@@ -1122,6 +1122,8 @@ def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):
     from pcc.frontends.python.py_parse import _Str as _PPStr
 
     out = []
+    # Annotations in the body see the function's bindings, as in the full lift.
+    lifter.enter_marker_scope(raw_func.body, False, raw_func.params)
     for raw_stmt in raw_func.body:
         raw_type = type(raw_stmt)
         if raw_type is _PPExpr and type(raw_stmt.expr) is _PPStr and not out:
@@ -1129,6 +1131,7 @@ def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):
             continue
         if include_assigns and raw_type is _PPAssign:
             out.append(lifter.lift_stmt(raw_stmt))
+    lifter.exit_marker_scope()
     return tuple(out)
 
 
@@ -1141,10 +1144,8 @@ def _closed_world_shallow_func(lifter, raw_func, body):
     deco_list = []
     for dec in raw_func.decorators or ():
         deco_list.append(lifter.lift_expr(dec))
-    from pcc.frontends.python.py_lift import _lift_type as _lift_type_for_closed_world
-
     returns = raw_func.returns
-    ret_ty = _lift_type_for_closed_world(returns) if returns is not None else None
+    ret_ty = lifter._lift_annotation(returns) if returns is not None else None
     return _pa.FuncDef(
         lifter._span(raw_func.line),
         str(raw_func.name),
@@ -1178,6 +1179,9 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     from pcc.frontends.python import py_ast as _pa
 
     lifter = _ClosedWorldLifter(filename)
+    # Signatures resolve machine-lane markers through the same bindings as
+    # the full lift (py_lift._Lifter.marker_binding), so the exports agree.
+    lifter.enter_marker_scope(raw_mod.body, False, None)
     body = []
     docstring = None
     for raw_stmt in raw_mod.body:
@@ -1215,6 +1219,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
             continue
 
         class_body = []
+        lifter.enter_marker_scope(raw_stmt.body, True, None)
         for raw_body_stmt in raw_stmt.body:
             body_type = type(raw_body_stmt)
             if body_type is _PPAssign:
@@ -1234,6 +1239,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
                         method_body,
                     )
                 )
+        lifter.exit_marker_scope()
         bases = []
         keywords = []
         for base in raw_stmt.bases:

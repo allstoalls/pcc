@@ -102,6 +102,7 @@ def _parse_float_literal_lift(text: str) -> float:
 
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     L = _Lifter(filename)
+    L.enter_marker_scope(mod.body, False, None)
     # Use an explicit loop instead of a generator so we can attach
     # top-level stmt context to any LiftError raised from below.
     # See docs/investigations/pcc1-stage2-lift-expr-raw-value-leak.md.
@@ -227,6 +228,54 @@ class _Lifter:
         # Whether the module names ``__path__`` (_with_package_path_binding).
         self.names_package_path = False
         self.typing_aliases: set[str] = set()
+        # ``(is_class, bindings)`` of the scopes around the code being
+        # lifted, innermost last. Annotations resolve machine-lane markers
+        # through them (marker_binding).
+        self.marker_scopes: list = []
+
+    def enter_marker_scope(self, statements, is_class: bool, params) -> None:
+        """Record the names that one scope binds before lifting its body.
+
+        ``statements`` is the raw body of a module, class or function and
+        ``params`` the raw parameters of a function. Annotations lifted
+        while the scope is entered see these bindings.
+        """
+        bindings: dict = {}
+        declared: list = []
+        if params is not None:
+            for param in params:
+                if param[1]:
+                    _bind_marker_name(bindings, param[1], "")
+        _collect_marker_bindings(statements, bindings, declared)
+        for name in declared:
+            if name in bindings:
+                bindings.pop(name)
+        self.marker_scopes.append((is_class, bindings))
+
+    def exit_marker_scope(self) -> None:
+        self.marker_scopes.pop()
+
+    def marker_binding(self, name: str):
+        """What ``name`` is bound to where an annotation is evaluated.
+
+        Returns ``"pcc"`` for the pcc package, a machine-lane marker name for
+        ``from pcc import i64``, ``""`` for any other binding and None when no
+        scope binds the name. As in Python, a class scope is visible only to
+        its own body and the signatures of the functions defined there.
+        """
+        top = len(self.marker_scopes) - 1
+        index = top
+        while index >= 0:
+            scope = self.marker_scopes[index]
+            if index == top or not scope[0]:
+                bindings = scope[1]
+                if name in bindings:
+                    return bindings[name]
+            index -= 1
+        return None
+
+    def _lift_annotation(self, node) -> pa.Type:
+        return _lift_type_in(node, self)
 
     def annotation_candidates(self, raw_body):
         """``(name, entries)`` of each undecorated module-level def whose
@@ -414,7 +463,7 @@ class _Lifter:
         value = self.lift_expr(value_node)
         ann_type: Optional[pa.Type] = None
         if s.annotation is not None and s.annotation != "walrus":
-            ann_type = _lift_type(s.annotation)
+            ann_type = self._lift_annotation(s.annotation)
         return pa.Assign(self._span(s.line), tuple(targets), value, ann_type, s.has_value)
 
     def _chain_assignment_targets(self, target):
@@ -470,9 +519,11 @@ class _Lifter:
         for d in s.decorators or ():
             deco_list.append(self.lift_expr(d))
         decos = tuple(deco_list)
-        ret_ty = _lift_type(s.returns) if s.returns is not None else None
+        ret_ty = self._lift_annotation(s.returns) if s.returns is not None else None
         self.function_depth += 1
+        self.enter_marker_scope(s.body, False, s.params)
         body = self._lift_stmt_list(s.body)
+        self.exit_marker_scope()
         self.function_depth -= 1
         return pa.FuncDef(
             self._span(s.line),
@@ -504,7 +555,7 @@ class _Lifter:
         default_expr = self.lift_expr(default) if default is not None else None
         return pa.Arg(
             name,
-            _lift_type(ann) if ann is not None else None,
+            self._lift_annotation(ann) if ann is not None else None,
             default_expr,
             kmap.get(kind, "pos"),
             default is not None,
@@ -535,6 +586,9 @@ class _Lifter:
         for d in s.decorators:
             deco_list.append(self.lift_expr(d))
         decos = tuple(deco_list)
+        self.enter_marker_scope(s.body, True, None)
+        class_body = self._lift_stmt_list(s.body)
+        self.exit_marker_scope()
         return pa.ClassDef(
             self._span(s.line),
             s.name,
@@ -549,7 +603,7 @@ class _Lifter:
                     mangle_class_body(
                         s.name,
                         drop_superseded_overloads(
-                            with_static_attributes(self._lift_stmt_list(s.body)),
+                            with_static_attributes(class_body),
                             self.overload_names,
                             self.typing_aliases,
                         ),
@@ -1333,11 +1387,147 @@ def _class_type(name: str) -> pa.ClassType:
     return pa.ClassType(name, "", (), ())
 
 
+# The pcc machine-lane markers, whose arithmetic wraps. They keep that meaning
+# only where they resolve to the pcc markers: an unbound bare name, a name
+# imported with ``from pcc import``, or an attribute of the pcc package. Any
+# other binding (``i64 = int``, ``class Local: i64 = int``) is an ordinary
+# value, so the annotation keeps Python ``int`` semantics as it does in
+# CPython. The narrower names in _TYPE_NAME_MAP stay boxed Python ints.
+_MACHINE_LANE_NAMES = ("i64", "u64")
+# The marker_binding value of a name bound to the pcc package.
+_PCC_PACKAGE_BINDING = "pcc"
+
+
+def _bind_marker_name(bindings: dict, name: str, value: str) -> None:
+    # Bindings that disagree, such as ``from pcc import i64`` and a later
+    # ``i64 = int``, leave an ordinary binding.
+    if name in bindings and bindings[name] != value:
+        bindings[name] = ""
+    else:
+        bindings[name] = value
+
+
+def _bind_marker_target(target, bindings: dict) -> None:
+    if isinstance(target, pp._Name):
+        _bind_marker_name(bindings, _node_ident(target), "")
+    elif isinstance(target, pp._Tuple) or isinstance(target, pp._List):
+        for element in target.elems:
+            _bind_marker_target(element, bindings)
+    elif isinstance(target, pp._Starred):
+        _bind_marker_target(target.value, bindings)
+
+
+def _bind_marker_chain(target, bindings: dict) -> None:
+    # ``a = b = rhs`` nests the later destinations as plain assignments.
+    if isinstance(target, pp._Assign) and target.annotation is None:
+        _bind_marker_chain(target.target, bindings)
+        _bind_marker_chain(target.value, bindings)
+    else:
+        _bind_marker_target(target, bindings)
+
+
+def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None:
+    """Add the names that ``statements`` bind in their own scope.
+
+    Nested function and class bodies are separate scopes and are not read.
+    ``global`` and ``nonlocal`` names go to ``declared``.
+    """
+    for s in statements:
+        if isinstance(s, pp._Assign):
+            if s.has_value:
+                _bind_marker_target(s.target, bindings)
+                value = s.value
+                if isinstance(value, pp._Assign) and value.annotation is None:
+                    _bind_marker_chain(value.target, bindings)
+        elif isinstance(s, pp._AugAssign):
+            _bind_marker_target(s.target, bindings)
+        elif isinstance(s, pp._FuncDef) or isinstance(s, pp._ClassDef):
+            _bind_marker_name(bindings, s.name, "")
+        elif isinstance(s, pp._TypeAlias):
+            _bind_marker_name(bindings, s.name, "")
+        elif isinstance(s, pp._Import):
+            for module, alias in s.names:
+                if alias:
+                    value = _PCC_PACKAGE_BINDING if module == "pcc" else ""
+                    _bind_marker_name(bindings, alias, value)
+                else:
+                    top = module.split(".")[0]
+                    value = _PCC_PACKAGE_BINDING if top == "pcc" else ""
+                    _bind_marker_name(bindings, top, value)
+        elif isinstance(s, pp._ImportFrom):
+            for name, alias in s.names:
+                if name == "*":
+                    continue
+                value = ""
+                if not s.level and s.module == "pcc" and name in _MACHINE_LANE_NAMES:
+                    value = name
+                _bind_marker_name(bindings, alias if alias else name, value)
+        elif isinstance(s, pp._For):
+            _bind_marker_target(s.target, bindings)
+            _collect_marker_bindings(s.body, bindings, declared)
+            _collect_marker_bindings(s.else_body, bindings, declared)
+        elif isinstance(s, pp._While) or isinstance(s, pp._If):
+            _collect_marker_bindings(s.body, bindings, declared)
+            _collect_marker_bindings(s.else_body, bindings, declared)
+        elif isinstance(s, pp._Try):
+            _collect_marker_bindings(s.body, bindings, declared)
+            for _exc_type, name, body in s.handlers:
+                if name:
+                    _bind_marker_name(bindings, name, "")
+                _collect_marker_bindings(body, bindings, declared)
+            _collect_marker_bindings(s.else_body, bindings, declared)
+            _collect_marker_bindings(s.finally_body, bindings, declared)
+        elif isinstance(s, pp._With):
+            for _context, target in s.items:
+                if target is not None:
+                    _bind_marker_target(target, bindings)
+            _collect_marker_bindings(s.body, bindings, declared)
+        elif isinstance(s, pp._Global) or isinstance(s, pp._Nonlocal):
+            for name in s.names:
+                declared.append(name)
+
+
+def _marker_binding_of(name: str, lifter):
+    if lifter is None:
+        return None
+    return lifter.marker_binding(name)
+
+
+def _marker_name_type(name: str, lifter):
+    """The machine-lane type a bare annotation name denotes, or None."""
+    binding = _marker_binding_of(name, lifter)
+    if binding is None:
+        if name in _MACHINE_LANE_NAMES:
+            return _lookup_type_name(name)
+        return None
+    if binding in _MACHINE_LANE_NAMES:
+        return _lookup_type_name(binding)
+    return None
+
+
+def _names_pcc_package(name: str, lifter) -> bool:
+    binding = _marker_binding_of(name, lifter)
+    if binding is None:
+        return name == "pcc"
+    return binding == _PCC_PACKAGE_BINDING
+
+
 def _lift_type(node) -> pa.Type:
+    """Lift an annotation without scope information (see _lift_type_in)."""
+    return _lift_type_in(node, None)
+
+
+def _lift_type_in(node, lifter) -> pa.Type:
+    """Lift an annotation; ``lifter`` supplies the bindings in scope."""
     if node is None:
         return _DYN
     if isinstance(node, pp._Name):
         node_name = _node_ident(node)
+        marker = _marker_name_type(node_name, lifter)
+        if marker is not None:
+            return marker
+        if node_name in _MACHINE_LANE_NAMES:
+            return _class_type(node_name)
         ty = _lookup_type_name(node_name)
         if ty is not None:
             return ty
@@ -1345,13 +1535,18 @@ def _lift_type(node) -> pa.Type:
     if isinstance(node, pp._None):
         return pa.NoneType("None")
     if isinstance(node, pp._Attr):
-        # Builtin projections keep their established tail-name behavior.
+        # Builtin projections keep their established tail-name behavior,
+        # except machine lanes, which need the pcc package as the owner.
         # Unknown nominal types preserve the qualifier for import resolution;
         # dropping it conflates an imported marker with an unrelated class.
         attr_name = _node_attr_name(node)
-        ty = _lookup_type_name(attr_name)
-        if ty is not None:
-            return ty
+        if attr_name in _MACHINE_LANE_NAMES:
+            if isinstance(node.obj, pp._Name) and _names_pcc_package(_node_ident(node.obj), lifter):
+                return _lookup_type_name(attr_name)
+        else:
+            ty = _lookup_type_name(attr_name)
+            if ty is not None:
+                return ty
         parts = [attr_name]
         owner = node.obj
         while isinstance(owner, pp._Attr):
@@ -1370,7 +1565,7 @@ def _lift_type(node) -> pa.Type:
             base_name = _node_attr_name(base)
         if base_name:
             if base_name in ("list", "List"):
-                return pa.ListType("list", _lift_type(node.idx))
+                return pa.ListType("list", _lift_type_in(node.idx, lifter))
             if base_name == "array":
                 inner = node.idx
                 if not isinstance(inner, pp._Tuple) or len(inner.elems) != 2:
@@ -1378,10 +1573,10 @@ def _lift_type(node) -> pa.Type:
                 element_node = inner.elems[0]
                 length_node = inner.elems[1]
                 if not isinstance(length_node, pp._Num) or not length_node.is_int:
-                    return pa.ValueArrayType("pcc.array", _lift_type(element_node), -2)
+                    return pa.ValueArrayType("pcc.array", _lift_type_in(element_node, lifter), -2)
                 return pa.ValueArrayType(
                     "pcc.array",
-                    _lift_type(element_node),
+                    _lift_type_in(element_node, lifter),
                     int(length_node.text, 0),
                 )
             if base_name == "i64_buffer":
@@ -1409,18 +1604,18 @@ def _lift_type(node) -> pa.Type:
                     and isinstance(inner.elems[1], pp._Name)
                     and _node_ident(inner.elems[1]) in ("...", "Ellipsis")
                 ):
-                    return pa.TupleType("tuple_variadic", (_lift_type(inner.elems[0]),))
+                    return pa.TupleType("tuple_variadic", (_lift_type_in(inner.elems[0], lifter),))
                 if isinstance(inner, pp._Tuple):
                     elem_types = []
                     for x in inner.elems:
-                        elem_types.append(_lift_type(x))
+                        elem_types.append(_lift_type_in(x, lifter))
                     return pa.TupleType("tuple", tuple(elem_types))
-                return pa.TupleType("tuple", (_lift_type(inner),))
+                return pa.TupleType("tuple", (_lift_type_in(inner, lifter),))
             if base_name in ("dict", "Dict"):
                 inner = node.idx
                 if isinstance(inner, pp._Tuple) and len(inner.elems) == 2:
                     return pa.DictType(
-                        "dict", _lift_type(inner.elems[0]), _lift_type(inner.elems[1])
+                        "dict", _lift_type_in(inner.elems[0], lifter), _lift_type_in(inner.elems[1], lifter)
                     )
             if base_name in ("set", "Set", "frozenset", "FrozenSet"):
                 name = (
@@ -1428,7 +1623,7 @@ def _lift_type(node) -> pa.Type:
                     if base_name in ("frozenset", "FrozenSet")
                     else "set"
                 )
-                return pa.SetType(name, _lift_type(node.idx))
+                return pa.SetType(name, _lift_type_in(node.idx, lifter))
             if base_name == "Optional":
                 # PEP 484 ``Optional[T]`` ≡ ``T | None``. We unwrap
                 # ``Optional[<non-primitive>]`` (class shells, ir.X,
@@ -1442,7 +1637,7 @@ def _lift_type(node) -> pa.Type:
                 # ``i64`` field would corrupt the IR (verified
                 # 2026-05-09 against ``self.align: Optional[int]``
                 # patterns in ``pcc/ir/ir.py``).
-                inner = _lift_type(node.idx)
+                inner = _lift_type_in(node.idx, lifter)
                 if isinstance(inner, (pa.IntType, pa.FloatType, pa.BoolType)):
                     return _DYN
                 return inner
@@ -1452,10 +1647,13 @@ def _lift_type(node) -> pa.Type:
                     params_node = inner.elems[0]
                     ret_node = inner.elems[1]
                     if isinstance(params_node, pp._List):
-                        params = tuple(_lift_type(p) for p in params_node.elems)
+                        param_types = []
+                        for p in params_node.elems:
+                            param_types.append(_lift_type_in(p, lifter))
+                        params = tuple(param_types)
                     else:
                         params = ()
-                    return pa.FuncType("callable", params, _lift_type(ret_node))
+                    return pa.FuncType("callable", params, _lift_type_in(ret_node, lifter))
         return _DYN
     if isinstance(node, pp._BinOp) and _node_op(node.op) == "|":
         # PCC has no general Union type yet, but ``T | None`` is exactly the
@@ -1464,8 +1662,8 @@ def _lift_type(node) -> pa.Type:
         # guarded receiver retains its native schema.  Primitive numeric
         # optionals remain Dyn because their normal representation is unboxed
         # and therefore cannot carry None.
-        left = _lift_type(node.lhs)
-        right = _lift_type(node.rhs)
+        left = _lift_type_in(node.lhs, lifter)
+        right = _lift_type_in(node.rhs, lifter)
         if isinstance(left, pa.NoneType):
             inner = right
         elif isinstance(right, pa.NoneType):
