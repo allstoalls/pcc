@@ -53,6 +53,13 @@ _SAFETY_PROCESS_TABLE_TIMEOUTS_S = (1.0, 3.0)
 _GIB = 1024 * 1024 * 1024
 DEFAULT_HOST_MEMORY_RESERVE_BYTES = 8 * _GIB
 _MIN_PRESSURED_SWAP_FREE_BYTES = 4 * _GIB
+# macOS keeps swapped pages in swap until they are touched again, so swap use
+# from an earlier peak outlives the peak. A nearly full swap is pressure only
+# while the host is still under pressure: the kernel reports a level above
+# normal, or pages are swapped out during a short observation window. If either
+# signal is unavailable, a nearly full swap still counts as pressure.
+_SWAP_ACTIVITY_WINDOW_S = 1.0
+_DARWIN_VM_PRESSURE_NORMAL = 1
 # On a large-RAM / small-swap host (e.g. 96 GiB RAM with a 4 GiB dynamic swap)
 # ``vm.swapusage`` always looks "pressured" relative to the tiny swap file even
 # though the machine has tens of GiB of reclaimable physical memory and the
@@ -569,7 +576,56 @@ def _parse_swapusage(raw: str) -> tuple[int, int, int]:
     return values["total"], values["used"], values["free"]
 
 
-def _darwin_resource_observation() -> dict[str, int]:
+def _parse_vm_stat_counter(raw: str, name: str) -> int | None:
+    match = re.search(r"^" + re.escape(name) + r":\s*([0-9]+)\.?\s*$", raw, re.MULTILINE)
+    return None if match is None else int(match.group(1))
+
+
+def _darwin_vm_pressure_level() -> int | None:
+    level = subprocess.run(
+        ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+        check=False,
+        text=True,
+        capture_output=True,
+        timeout=5,
+    )
+    value = level.stdout.strip()
+    return int(value) if level.returncode == 0 and value.isdigit() else None
+
+
+def _darwin_swapouts_during_window(first_vm_stat: str) -> int | None:
+    before = _parse_vm_stat_counter(first_vm_stat, "Swapouts")
+    if before is None:
+        return None
+    time.sleep(_SWAP_ACTIVITY_WINDOW_S)
+    later = subprocess.run(
+        ["/usr/bin/vm_stat"],
+        check=False,
+        text=True,
+        capture_output=True,
+        timeout=5,
+    )
+    after = _parse_vm_stat_counter(later.stdout, "Swapouts") if later.returncode == 0 else None
+    return None if after is None or after < before else after - before
+
+
+def _swap_pressured(
+    *, swap_total_bytes: int, swap_used_bytes: int, swap_free_bytes: int,
+    vm_pressure_level: int | None = None, swapouts_during_window: int | None = None,
+) -> bool:
+    nearly_full = (
+        swap_total_bytes > 0
+        and swap_used_bytes * 2 > swap_total_bytes
+        and swap_free_bytes < _MIN_PRESSURED_SWAP_FREE_BYTES
+    )
+    if not nearly_full:
+        return False
+    if vm_pressure_level is None or swapouts_during_window is None:
+        return True
+    return vm_pressure_level != _DARWIN_VM_PRESSURE_NORMAL or swapouts_during_window > 0
+
+
+def _darwin_resource_observation() -> dict[str, int | None]:
     if sys.platform != "darwin":
         raise ProcessTreeSampleError(
             "Darwin memory preflight is unavailable on " + sys.platform
@@ -603,6 +659,8 @@ def _darwin_resource_observation() -> dict[str, int]:
         "platform": "darwin", "reclaimable_bytes": reclaimable_bytes,
         "disk_free_bytes": disk_free_bytes, "swap_total_bytes": swap_total_bytes,
         "swap_used_bytes": swap_used_bytes, "swap_free_bytes": swap_free_bytes,
+        "vm_pressure_level": _darwin_vm_pressure_level(),
+        "swapouts_during_window": _darwin_swapouts_during_window(vm_stat.stdout),
     }
 
 
@@ -610,11 +668,17 @@ def _validate_darwin_resource_observation(
     *, max_tree_rss_bytes: int, reserve_bytes: int, reclaimable_bytes: int,
     disk_free_bytes: int, swap_total_bytes: int, swap_used_bytes: int,
     swap_free_bytes: int, platform: str = "darwin",
+    vm_pressure_level: int | None = None, swapouts_during_window: int | None = None,
 ) -> dict:
     required_bytes = int(max_tree_rss_bytes) + int(reserve_bytes)
     ample_physical_headroom = (
         reclaimable_bytes
         >= required_bytes * _SWAP_PRESSURE_RECLAIMABLE_MARGIN
+    )
+    swap_pressured = _swap_pressured(
+        swap_total_bytes=swap_total_bytes, swap_used_bytes=swap_used_bytes,
+        swap_free_bytes=swap_free_bytes, vm_pressure_level=vm_pressure_level,
+        swapouts_during_window=swapouts_during_window,
     )
     receipt = {
         "max_tree_rss_bytes": int(max_tree_rss_bytes),
@@ -625,6 +689,9 @@ def _validate_darwin_resource_observation(
         "swap_total_bytes": swap_total_bytes,
         "swap_used_bytes": swap_used_bytes,
         "swap_free_bytes": swap_free_bytes,
+        "vm_pressure_level": vm_pressure_level,
+        "swapouts_during_window": swapouts_during_window,
+        "swap_pressured": swap_pressured,
         "swap_pressure_waived_by_reclaimable": bool(ample_physical_headroom),
     }
     if reclaimable_bytes < required_bytes:
@@ -637,12 +704,7 @@ def _validate_darwin_resource_observation(
             "insufficient disk space for guarded process tree and swap reserve",
             resource_preflight=receipt,
         )
-    if (
-        swap_total_bytes > 0
-        and swap_used_bytes * 2 > swap_total_bytes
-        and swap_free_bytes < _MIN_PRESSURED_SWAP_FREE_BYTES
-        and not ample_physical_headroom
-    ):
+    if swap_pressured and not ample_physical_headroom:
         raise ProcessTreeSampleError(
             "swap is already pressured; refusing guarded process tree",
             resource_preflight=receipt,
@@ -851,9 +913,13 @@ def select_tree_memory_budget(
     preflight = None
     if observed["platform"] == "darwin":
         memory_limit = observed["reclaimable_bytes"]
-        pressured = (observed["swap_total_bytes"] > 0
-                     and observed["swap_used_bytes"] * 2 > observed["swap_total_bytes"]
-                     and observed["swap_free_bytes"] < _MIN_PRESSURED_SWAP_FREE_BYTES)
+        pressured = _swap_pressured(
+            swap_total_bytes=observed["swap_total_bytes"],
+            swap_used_bytes=observed["swap_used_bytes"],
+            swap_free_bytes=observed["swap_free_bytes"],
+            vm_pressure_level=observed.get("vm_pressure_level"),
+            swapouts_during_window=observed.get("swapouts_during_window"),
+        )
         if pressured:
             memory_limit //= _SWAP_PRESSURE_RECLAIMABLE_MARGIN
         maximum = min(memory_limit, observed["disk_free_bytes"]) - reserve_bytes

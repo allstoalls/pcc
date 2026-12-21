@@ -20,6 +20,7 @@ import pytest
 
 from scripts import bootstrap
 from scripts import bootstrap_stage1_checkpoint as checkpoint
+from scripts import run_process_tree_sample as guard
 
 
 def _options(tmp_path, **env):
@@ -57,6 +58,13 @@ def checkpoint_protocol_services(request, monkeypatch):
                     **environment}
         return original_options(tmp_path, **selected)
     monkeypatch.setitem(globals(), "_options", ledger_model_options)
+    # The explicit cap still passes the real Darwin admission. Observe a fixed
+    # host so the protocol models do not depend on the memory it has free.
+    monkeypatch.setattr(guard, "_host_memory_observation", lambda: {
+        "platform": "darwin", "reclaimable_bytes": 32 * 1024 ** 3,
+        "disk_free_bytes": 100 * 1024 ** 3, "swap_total_bytes": 0,
+        "swap_used_bytes": 0, "swap_free_bytes": 0,
+    })
     if os.name == "posix" and getattr(request, "param", None) != "model":
         if (sys.implementation.name != "cpython" or sys.platform != "linux"
                 or platform.machine().lower() not in ("x86_64", "amd64")):

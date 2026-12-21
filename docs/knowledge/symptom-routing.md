@@ -7,7 +7,7 @@ Search for the error text or symbol after locating its current code path.
 Read the matching experiment and later corrections, expanding as needed.
 Titles, snippets and status are historical locators, not current diagnosis.
 
-607 investigations.
+610 investigations.
 
 - [`2**52` does not round-trip through pcc1's float formatting or parsing](../investigations/pcc1-float-repr-strtod-17-digit-defect.md) — **Root cause identified, minimised to a two-line probe, bisected per stage, and**
   - `stage2 -> stage3` · `verify: cmp pcc2 pcc3` · `0x...004` · `0x...000` · `1000.0` · `123456789012345.0`
@@ -904,7 +904,7 @@ Titles, snippets and status are historical locators, not current diagnosis.
 - [Investigation: private Stage1 environment disables every worker bytecode cache](../investigations/stage1-private-pycache-disabled-worker-startup.md) — **resolved**
   - `pcc1-indexed-function-kernel-native-data-plane.md` · `pcc1-stage2-emit-throughput-and-memory.md` · `python -m pcc --help` · `tests/python/test_pcc_compile_ab_tool.py` · `_measurement_env`
 - [Investigation: process-tree guard swap-pressure false positive on high-RAM / small-swap hosts](../investigations/process-tree-guard-swap-false-positive-highram.md) — **fixed**
-  - `swap_used*2 > swap_total and swap_free < 4 GiB` · `_SWAP_PRESSURE_RECLAIMABLE_MARGIN` · `max_tree_rss + reserve` · `reclaimable < required` · `swap_pressure_waived_by_reclaimable`
+  - `swap_used*2 > swap_total and swap_free < 4 GiB` · `_SWAP_PRESSURE_RECLAIMABLE_MARGIN` · `max_tree_rss + reserve` · `reclaimable < required` · `swap_pressure_waived_by_reclaimable` · `vm_stat`
 - [Investigation: process-tree sampler aborts a healthy Stage2 on transient `ps` timeout](../investigations/process-tree-sampler-ps-timeout.md) — **resolved**
   - `ps -Ao ...` · `subprocess.TimeoutExpired` · `stage2-process.result.json` · `status: RUNNING` · `build/no105-summary-pco-stage2-v34/stage2-process.result.json` · `run_pcc_stage_ab.py::_run_stage2`
 - [Investigation: production archive external-resource host stdio symbol collision](../investigations/production-archive-external-resource-host-stdio-symbol-collision.md) — **resolved**
@@ -1161,12 +1161,16 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `libpy_runtime_pcc.a` · `PCC_RUNTIME_CC=cc` · `py_format_float -> fwrite` · `malloc: pointer being freed was not allocated` · `build_pcc/py_print_fmt.o` · `py_format_obj_to_str`
 - [Linux GC prototype, scheduler and pause measurements](../investigations/gc-nursery-and-scheduler-linux.md)
   - `PCC_GC_BACKEND=0` · `100 0 100 --samples 1` · `100 0 100 --samples 4` · `PCC_GC_BACKEND` · `100 0 100 --summary 1` · `100 0 100 --summary 4`
+- [Native optional-field AST rebuild correctness incident](../investigations/pcc1-optional-field-ast-rebuild-native-correctness.md)
+  - `c_codegen` · `type_infer` · `cli_bootstrap` · `dataclasses.replace`
 - [Native provider closure scan reparses the export AST](../investigations/native-provider-closure-scan-reparses-export-ast.md)
   - `native-subprocess-provider-omitted-from-shallow-multi-file-closure.md` · `host execution of` · `_expand_required_native_builtin_providers` · `_stdlib_absolute_imports_in(..., include_function_bodies=True)` · `parse_and_lift(..., "<scan>")` · `subprocess.CalledProcessError`
 - [Nested-function default-cache ownership regression](../investigations/valuebox-call-return-ownership-regression.md) — **Resolved in the working tree (2026-07-16). The filename is retained because**
   - `test_valuebox_pointer_payload_survives_gc` · `test_nested_function_defaults_are_fresh_per_def_execution` · `tests/python/test_python_function_features_parity.py` · `user_function_lowering.py` · `ast_module.body` · `__pcc_native_func_value_cache_*`
 - [NumPy head-truth loader probe fails on cext re-import ("load once per process")](../investigations/numpy-loader-probe-cext-reimport-load-once.md) — **RESOLVED (both layers) at the focused-gate level: layer 1 = register-before-exec**
   - `status: FAIL` · `loader.entered_pyinit=False` · `loader.entered_py_mod_exec=False` · `compile.passed=137 / failed=0` · `link.returncode=0` · `link.exports_pyinit=True`
+- [Opt-in Linux host Stage1 preloaded codegen pool](../investigations/host-stage1-preloaded-codegen-pool.md)
+  - `PCC_HOST_PRELOAD_CODEGEN_POOL=1`
 - [Package Cython wrapper accidentally builds the source project](../investigations/package-cython-wrapper-uv-project-discovery.md)
   - `build_exec --jobs 2` · `uv run --with Cython ...` · `uv run` · `pyproject.toml` · `uv run --no-project --with Cython ...`
 - [pcc-native extension module state roots must survive GC](../investigations/gc-5backend-extension-module-state-roots-no-libpython.md)
@@ -1193,6 +1197,8 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `, and` · `StopIteration.value` · `__enter__` · `__exit__` · `__format__` · `libpython_mode="off"`
 - [self-backend torture cluster: phi parallel-copy swap + smin/smax-against-zero peephole](../investigations/self-backend-torture-phi-swap-and-minmax-zero-fold.md) — **resolved (2026-06-18)**
   - `tests/c/test_gcc_torture_self.py` · `tests/c/test_self_backend.py` · `## Report` · `--backend self` · `--backend llvm` · `fp-cmp-1..6`
+- [Stage2 CI timeout (December 6)](../investigations/stage2-ci-timeout-dec06.md)
+  - `select_tree_memory_budget` · `bootstrap.py`
 - [Stage2 worker-budget parity and measured native bootstrap slowdown](../investigations/stage2-worker-budget-parity-45643044565.md) — **Active. The single-chain bootstrap coordinator now inherits Stage1's worker**
   - `worker-prior-gate/stage1.json` · `platform-qualification/shared/stage1.log` · `platform-bootstrap/gc0/stage2.log` · `pipeline_frontend_parallel.compile_parallel_uncached` · `pipeline._preload_deltas_in_workers` · `preload_delta_worker.run`
 - [TinyXML2 explicit destruction: effect graph and next slice](../investigations/tinyxml2-explicit-virtual-destructor-effects.md)

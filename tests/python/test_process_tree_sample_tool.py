@@ -1309,6 +1309,71 @@ def test_reclaimable_hard_floor_still_fails_closed(monkeypatch):
         tool._darwin_resource_preflight(max_tree_rss_bytes=_CAP, reserve_bytes=_RESERVE)
 
 
+_GIB = 1024 * 1024 * 1024
+
+
+def _stub_small_mac_with_old_swap(tool, monkeypatch, *, level, swapouts):
+    """16 GiB Mac: 7.3 GiB reclaimable, 2.2 of 3 GiB swap left from an earlier peak."""
+    _stub_preflight_memory(
+        tool,
+        monkeypatch,
+        reclaimable_bytes=int(7.3 * _GIB),
+        swap_total_bytes=3 * _GIB,
+        swap_used_bytes=int(2.2 * _GIB),
+        swap_free_bytes=int(0.8 * _GIB),
+    )
+    monkeypatch.setattr(tool, "_darwin_vm_pressure_level", lambda: level)
+    monkeypatch.setattr(tool, "_darwin_swapouts_during_window", lambda _raw: swapouts)
+
+
+def test_swap_left_from_an_earlier_peak_is_not_pressure(monkeypatch):
+    tool = _load_tool_module()
+    _stub_small_mac_with_old_swap(tool, monkeypatch, level=1, swapouts=0)
+    info = tool._darwin_resource_preflight(
+        max_tree_rss_bytes=2 * _GIB, reserve_bytes=4 * _GIB
+    )
+    assert info["swap_pressured"] is False
+    assert info["swap_pressure_waived_by_reclaimable"] is False
+    assert (info["vm_pressure_level"], info["swapouts_during_window"]) == (1, 0)
+    selected = tool.select_tree_memory_budget(0, reserve_bytes=4 * _GIB)
+    assert selected["max_tree_rss_bytes"] == int(7.3 * _GIB) - 4 * _GIB
+
+
+@pytest.mark.parametrize(
+    ("level", "swapouts"), [(2, 0), (4, 0), (1, 37), (None, 0), (1, None)]
+)
+def test_nearly_full_swap_refuses_under_pressure_or_without_signals(
+    monkeypatch, level, swapouts
+):
+    tool = _load_tool_module()
+    _stub_small_mac_with_old_swap(tool, monkeypatch, level=level, swapouts=swapouts)
+    with pytest.raises(tool.ProcessTreeSampleError, match="swap is already pressured"):
+        tool._darwin_resource_preflight(
+            max_tree_rss_bytes=2 * _GIB, reserve_bytes=4 * _GIB
+        )
+    with pytest.raises(tool.ProcessTreeSampleError, match="positive automatic"):
+        tool.select_tree_memory_budget(0, reserve_bytes=4 * _GIB)
+
+
+def test_swapouts_are_counted_across_the_observation_window(monkeypatch):
+    tool = _load_tool_module()
+    first = "Pageouts:     457915.\nSwapins:   19945581.\nSwapouts:   23472612.\n"
+    later = first.replace("23472612", "23472650")
+    sleeps = []
+    monkeypatch.setattr(tool.time, "sleep", sleeps.append)
+    monkeypatch.setattr(
+        tool.subprocess,
+        "run",
+        lambda *_a, **_k: type("R", (), {"returncode": 0, "stdout": later, "stderr": ""})(),
+    )
+    assert tool._parse_vm_stat_counter(first, "Swapouts") == 23472612
+    assert tool._parse_vm_stat_counter(first, "Swapins") == 19945581
+    assert tool._darwin_swapouts_during_window(first) == 38
+    assert sleeps == [tool._SWAP_ACTIVITY_WINDOW_S]
+    assert tool._darwin_swapouts_during_window("Pages free: 1.\n") is None
+    assert tool._darwin_swapouts_during_window(first.replace("23472612", "99999999")) is None
+
+
 @pytest.mark.parametrize("nested_session", [False, True])
 @pytest.mark.parametrize("child_action", ["flush", "ignore"])
 def test_timeout_preserves_descendant_grace_and_cleans_tree(

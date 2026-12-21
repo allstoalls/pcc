@@ -38,6 +38,15 @@ def test_bootstrap_stage_result_declares_metric_scope_and_pairing_contract(
         "PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES": str(1024 * 1024 * 1024),
     })
     options.out_dir.mkdir(parents=True, exist_ok=True)
+    from scripts import run_process_tree_sample as guard
+
+    # A fixed host observation keeps this receipt unit independent of the
+    # memory the host has free; the explicit-cap validation itself still runs.
+    monkeypatch.setattr(guard, "_host_memory_observation", lambda: {
+        "platform": "darwin", "reclaimable_bytes": 32 * 1024**3,
+        "disk_free_bytes": 100 * 1024**3, "swap_total_bytes": 0,
+        "swap_used_bytes": 0, "swap_free_bytes": 0,
+    })
 
     def fake_guarded(target, opts, stage, environment):
         assert opts.max_tree_rss_bytes == 1024 * 1024 * 1024

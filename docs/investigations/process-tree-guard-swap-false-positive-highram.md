@@ -34,3 +34,28 @@ test_swap_pressure_still_refuses_when_reclaimable_is_low,
 test_reclaimable_hard_floor_still_fails_closed}` (3 passed).  On the real host
 the preflight now reports reclaimable 52.3 GiB vs required 16.0 GiB,
 waived=True.
+
+## Follow-up: swap left from an earlier peak [CONFIRMED]
+
+The waiver needs reclaimable memory of twice the budget, which a 16 GiB host
+cannot show. One such host kept 2.2 of 3 GiB swap from an earlier peak. The
+kernel reported normal pressure and `vm_stat` counted no swap-outs, but with
+7.2 GiB reclaimable every automatic Stage1 budget was refused, whether the
+reserve was 4 or 8 GiB.
+
+A nearly full swap now counts as pressure only while
+`kern.memorystatus_vm_pressure_level` is above normal or `vm_stat` swap-outs
+grow during a one-second window. If either signal is unavailable, the old
+reading applies. The receipt records `vm_pressure_level`,
+`swapouts_during_window` and `swap_pressured`. Tests in
+`tests/python/test_process_tree_sample_tool.py`:
+`test_swap_left_from_an_earlier_peak_is_not_pressure`,
+`test_nearly_full_swap_refuses_under_pressure_or_without_signals` and
+`test_swapouts_are_counted_across_the_observation_window`.
+
+On that host the same observation now admits a 3.46 GiB Stage1 budget with a
+4 GiB reserve. Bootstrap Stage1 at `28a8f8f4` with this guard and Python
+passes off completed in 1,921 s with a 1.99 GB tree peak; its pcc1 passed the
+smoke and parity checks. The small budget admitted one or two codegen workers,
+so compilation took 1,789 s of the 1,800 s stage limit. The default 8 GiB
+reserve still needs more than 8 GiB reclaimable.

@@ -356,6 +356,9 @@ def test_mac_ci_final_guard_reselects_after_startup_and_records_final_observatio
     monkeypatch.setattr(bootstrap.subprocess, "run", run_guard)
     monkeypatch.setattr(guard, "_process_identity", lambda pid: guard._ProcessIdentity(pid, 1, (1, 0)))
     tables = iter([({123: (1, 1024, "synthetic-worker")}, 0), ({}, 0)])
+    # The sampler reads the timed table; the post-exit check reads the pair.
+    monkeypatch.setattr(guard, "_timed_process_table",
+                        lambda **kwargs: (*next(tables), guard.time.monotonic()))
     monkeypatch.setattr(guard, "_process_table", lambda **kwargs: next(tables))
     code, directory = bootstrap._run_guarded(
         ["synthetic-worker"], options, 1, bootstrap.stage_environment(1, options),

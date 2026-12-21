@@ -8,7 +8,7 @@ Extraction can include hypotheses, test status and superseded conclusions.
 Check the original experiment, revision and later updates against current
 code and matching execution before adopting a cause. Read only relevant hits.
 
-1642 confirmations across 484 investigations.
+1643 confirmations across 484 investigations.
 
 ## [Investigation: direct AArch64 instruction capture order and lifetime](../investigations/aarch64-direct-instruction-capture-order.md)
 
@@ -2156,6 +2156,7 @@ code and matching execution before adopting a cause. Read only relevant hits.
 ## [Investigation: process-tree guard swap-pressure false positive on high-RAM / small-swap hosts](../investigations/process-tree-guard-swap-false-positive-highram.md)
 
 - Fix [CONFIRMED] — Waive the swap-pressure refusal when reclaimable physical memory clears
+- Follow-up: swap left from an earlier peak [CONFIRMED] — The waiver needs reclaimable memory of twice the budget, which a 16 GiB host
 
 ## [Investigation: process-tree sampler aborts a healthy Stage2 on transient `ps` timeout](../investigations/process-tree-sampler-ps-timeout.md)
 

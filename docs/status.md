@@ -61,7 +61,7 @@ Update this section when the candidate changes or mark it inactive when complete
 | Native self-hosting on all four targets | The local macOS fixed point still needs confirmation under CI limits. Verify Stage2 and Stage3 on every target and compare speed and peak memory with Stage1. |
 | Source-language CI | Fix the first failing assertion or compiler diagnostic on the unchanged input. Java reference failures include single-static-import method selection. The complete Go math/bits test still fails on the owned path. |
 | Stage1 RSS observation | A temporarily late snapshot pauses new worker launches. Active work survives and scheduling resumes after a valid fresh sample. The tree cap, process identity checks and overall deadline still apply. |
-| Performance-arm memory preflight | Size the default reserve for the host. A 16 GiB machine with sufficient headroom can admit the capped arm. Insufficient memory, disk space or unsafe swap pressure still prevents launch. |
+| Performance-arm memory preflight | Size the default reserve for the host. A 16 GiB machine with sufficient headroom can admit the capped arm. Swap left from an earlier peak is not pressure. Insufficient memory, disk space or current swap pressure still prevents launch. |
 
 Examples of original failures are in the [Stage1 producer](https://github.com/ikshengmin/pcc/actions/runs/46812309723/job/143225450559),
 [Java reference](https://github.com/ikshengmin/pcc/actions/runs/46812309723/job/143225450703)
