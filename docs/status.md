@@ -44,8 +44,9 @@ CPython and both compiler binaries byte for byte within each target.
 | macOS arm64 | 484.775 s | 843.837 s | 6.75 GiB | 5.16 GiB |
 | Linux arm64 container | 427.062 s | 881.366 s | 4.96 GiB | 6.12 GiB |
 
-Both Stage1 runs met 500 s. Stage2 exceeded Stage1 time on both and RSS on Linux.
-Keep all gates. Qualify Stage3 separately once both stages beat 500 s.
+Both runs used the maintainer's M2 Max; both Stage1 runs met that machine's 500 s
+reference. Stage2 exceeded Stage1 time on both and RSS on Linux. Keep all gates.
+Qualify Stage3 separately once both stages beat 500 s on that machine.
 [Earlier measurements and checks](https://github.com/allstoalls/pcc/blob/d676382165342194c64619bb54d6ce165df96815/docs/status.md#release-candidate)
 include the traceback and two-root ownership probes. Recheck both zero-fallback
 modes, import closure, Windows execution, linked object receipts and installed
@@ -157,8 +158,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    directly when requested.
 8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and
    matching public behavior across pcc, python -m pcc and pcc1. Compare the
-   same source, workers and cache state. Target at most 500 seconds per stage,
-   including execution checks. Keep the shared 1,800-second integration
+   same source, workers and cache state. On the maintainer's M2 Max, target at
+   most 500 seconds per stage, including execution checks; elsewhere compare
+   against Stage1 on the same host. Keep the shared 1,800-second integration
    budget and compare Stage2 time and peak RSS against Stage1. GPU M2 and the
    proof checker's P3 depend on current pcc1.
    [Self-host](https://github.com/allstoalls/pcc/issues/200) ·
