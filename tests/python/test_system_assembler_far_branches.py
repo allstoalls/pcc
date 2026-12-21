@@ -11,7 +11,6 @@ opposite condition over an unconditional ``b`` before the text reaches it.
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -76,7 +75,8 @@ def test_conditional_branch_beyond_one_mebibyte_is_inverted():
     ]
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="Mach-O AArch64 system assembler")
+# Mach-O AArch64 system assembler.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_system_assembler_accepts_relaxed_text(tmp_path: Path):
     text = _function(9000)
     raw = tmp_path / "raw.s"

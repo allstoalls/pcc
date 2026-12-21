@@ -11,7 +11,6 @@ plain __DATA,<name> section, as as(1) does, and every other target and
 section kind is an explicit gap.
 """
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -253,8 +252,6 @@ def test_section_outside_a_defined_static_object_is_an_explicit_gap(name):
         CEvaluator().evaluate(source)
 
 
-DARWIN_ARM64 = sys.platform == "darwin" and platform.machine() == "arm64"
-
 # GCC "Common Variable Attributes" (section). Clang prints "16 13 4" and puts
 # all three objects in __DATA,__pcc_place.
 SECTION_PLACEMENT = r'''
@@ -279,7 +276,8 @@ def test_section_reaches_the_ir_global():
     assert len(placed) == 3, units[0][1]
 
 
-@pytest.mark.skipif(not DARWIN_ARM64, reason="Mach-O sections are placed by the AArch64 Darwin backend")
+# Mach-O sections are placed by the AArch64 Darwin backend.
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_section_places_objects_in_a_mach_o_data_section(tmp_path):
     source = tmp_path / "place.c"
     source.write_text(SECTION_PLACEMENT)
@@ -294,10 +292,10 @@ def test_section_places_objects_in_a_mach_o_data_section(tmp_path):
     assert len(placed) == 3, symbols
 
 
+# Checks the AArch64 Darwin backend.
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_non_mach_o_section_on_darwin_is_an_explicit_backend_gap():
     from pcc.backend import BackendUnavailable
-    if not DARWIN_ARM64:
-        pytest.skip("checks the AArch64 Darwin backend")
     with pytest.raises(BackendUnavailable, match="plain __DATA,<name> section, got '.data.x'"):
         CEvaluator().evaluate('int x __attribute__((section(".data.x"))) = 1; int main(void) { return x; }')
 
@@ -328,7 +326,8 @@ def reference_compiler():
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(not DARWIN_ARM64, reason="section$start$ symbols are ld64's")
+# section$start$ symbols are ld64's.
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 # no reference C compiler
 @pytest.mark.pcc_gate(probe=lambda: reference_compiler() is not None)
 def test_linker_array_object_links_with_ld64_like_the_reference(tmp_path):

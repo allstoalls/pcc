@@ -8,6 +8,22 @@ import sys
 import pytest
 
 
+def _symlinks_available() -> bool:
+    # Windows creates symlinks only with the privilege or developer mode.
+    # Elsewhere a failure to create one is a failure of the test.
+    if sys.platform != "win32":
+        return True
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            os.symlink(directory, os.path.join(directory, "alias"), target_is_directory=True)
+        except OSError:
+            return False
+    return True
+
+
+@pytest.mark.pcc_gate(probe=_symlinks_available)
 def test_runtime_library_source_checks_physical_owner(tmp_path):
     from pcc.frontends.python.pipeline_runtime_archive import is_library_source
 
@@ -21,13 +37,8 @@ def test_runtime_library_source_checks_physical_owner(tmp_path):
     foreign = other / "unit.py"
     foreign.write_text("value = 2\n")
     alias = tmp_path / "alias"
-    try:
-        alias.symlink_to(runtime, target_is_directory=True)
-        (py / "outside.py").symlink_to(foreign)
-    except OSError as error:
-        if sys.platform != "win32":
-            raise
-        pytest.skip(f"Windows symlinks unavailable: {error}")
+    alias.symlink_to(runtime, target_is_directory=True)
+    (py / "outside.py").symlink_to(foreign)
     assert is_library_source(str(runtime), str(alias / "py" / "unit.py"))
     assert is_library_source(str(alias), str(module))
     assert not is_library_source(str(runtime), str(foreign))

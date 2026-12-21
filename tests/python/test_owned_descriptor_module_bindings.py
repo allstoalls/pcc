@@ -1,7 +1,9 @@
 """Owned descriptor values must exist in the actual compiled os namespace."""
+import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 
 import pytest
 
@@ -147,14 +149,21 @@ def test_codegen_uses_retained_source_identity_with_synthetic_file(monkeypatch):
     assert not bool('strict.nolib.stub' in text)
 
 
+def _directory_symlinks_available() -> bool:
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            os.symlink(directory, os.path.join(directory, "alias"), target_is_directory=True)
+        except OSError:
+            return False
+    return True
+
+
+@pytest.mark.pcc_gate(probe=_directory_symlinks_available)
 def test_retained_provider_under_an_aliased_checkout(tmp_path, monkeypatch):
     from pcc.frontends.python import pipeline_dependency_closure as closure
 
     alias = tmp_path / "alias"
-    try:
-        alias.symlink_to(ROOT, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"directory symlinks unavailable on this host ({exc})")
+    alias.symlink_to(ROOT, target_is_directory=True)
     monkeypatch.setattr(closure, "_pcc_package_dir_candidates", lambda: [str(ROOT / "pcc")])
     provider = alias / "pcc/stdlib/os.py"
     assert closure._native_stdlib_root_for_path(str(provider)) == str(provider.parent)

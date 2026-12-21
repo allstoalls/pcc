@@ -36,7 +36,8 @@ main()
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor readiness")
+# POSIX descriptor readiness.
+@pytest.mark.pcc_gate(probe=lambda: os.name == "posix")
 def test_read_ready_native(tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler):
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     (tmp_path / "data").write_bytes(b"a\x00b")

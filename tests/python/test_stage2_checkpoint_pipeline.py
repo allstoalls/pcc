@@ -185,7 +185,8 @@ def test_corrupt_receipt_and_invalid_retire_are_misses(tmp_path):
     assert not checkpoint.restore(next_ctx, 0, next_manifests[0])
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux inherited flock")
+# Linux inherited flock.
+@pytest.mark.pcc_gate(platforms=("linux",))
 def test_inherited_lease_blocks_retry_after_launcher_close(tmp_path):
     root = tmp_path / "checkpoint"
     root.mkdir()
@@ -220,8 +221,9 @@ def test_bootstrap_checkpoint_option_and_smoke_env_isolation():
         bootstrap.parse_args(["--stage2-checkpoint", "resume"], bootstrap.Options({}))
 
 
-@pytest.mark.skipif(sys.platform != "linux" or sys.implementation.name != "cpython",
-                    reason="Linux CPython launcher only")
+# The x86-64 Linux CPython launcher only.
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"),
+                      probe=lambda: sys.implementation.name == "cpython")
 @pytest.mark.parametrize("setting,value,diagnostic", [
     ("PCC_BOOTSTRAP_EXTERNAL_MEMORY_GUARD", "1", "bounded process-tree"),
     ("PCC_BOOTSTRAP_DEFER_FRONTEND_CODEGEN", "1", "direct guarded PCO"),
@@ -232,8 +234,6 @@ def test_bootstrap_checkpoint_option_and_smoke_env_isolation():
     ("PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT", "0", "refcount smoke"),
 ])
 def test_checkpoint_host_route_requires_original_gates(tmp_path, setting, value, diagnostic):
-    if host.platform.machine().lower() not in ("x86_64", "amd64"):
-        pytest.skip("x86-64 launcher only")
     env = {
         "PCC_RUNTIME_ARCHIVE": str(tmp_path / "runtime.a"),
         "PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES": str(6 * 1024**3),

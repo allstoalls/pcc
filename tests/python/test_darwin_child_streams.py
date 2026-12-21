@@ -64,7 +64,8 @@ def test_live_pipe_abi_only_reaches_darwin(tmp_path, triple):
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin posix_spawn file actions")
+# Darwin posix_spawn file actions.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_darwin_child_streams(tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler):
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     source = tmp_path / "child_streams.py"
