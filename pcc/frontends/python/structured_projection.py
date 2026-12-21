@@ -112,10 +112,15 @@ def project_function(function) -> Function:
     builder = Builder()
     parameters: dict[str, int] = {}
     for arg in function.args:
+        # The native parser keeps '/' as an unnamed pos_only separator.
+        if arg.kind == "pos_only" and not arg.name:
+            continue
         if arg.kind not in _POSITIONAL_KINDS or arg.has_default or arg.default is not None:
             raise ProjectionError(
                 f"{where}{label} parameter {arg.name!r} must be positional without a default"
             )
+        if arg.name in parameters:
+            raise ProjectionError(f"{where}{label} has duplicate parameter {arg.name!r}")
         _require_i64(arg.annotation, function, f"{label} parameter {arg.name!r}")
         parameters[arg.name] = builder.argument("i64")
     body = function.body

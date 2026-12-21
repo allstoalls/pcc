@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from pcc.frontends.python import py_lift, py_parse
 
 
@@ -37,3 +39,33 @@ def test_closed_world_function_parameter_kinds_follow_separators():
         ("c", "kw_only"),
         ("kwargs", "**kwargs"),
     ]
+
+
+@pytest.mark.parametrize("source", [
+    "def f(x: pcc.i64, x: pcc.i64) -> pcc.i64:\n    return x\n",
+    "def f(x, /, x): pass\n",
+    "def f(x, *, x): pass\n",
+    "def f(x, *x): pass\n",
+    "async def f(x, **x): pass\n",
+    "f = lambda x, /, *, x: x\n",
+])
+def test_parameter_names_are_unique_across_kinds(source):
+    with pytest.raises(SyntaxError, match="duplicate"):
+        compile(source, "duplicate.py", "exec")
+    with pytest.raises(py_parse.ParseError, match=r"duplicate parameter 'x'"):
+        py_parse.parse(source, filename="duplicate.py")
+
+
+def test_parameter_separators_are_not_duplicate_names():
+    source = "def f(x, /, y, *, z): return z\nf2 = lambda a, /, *, b: a\n"
+    compile(source, "parameters.py", "exec")
+    assert len(py_lift.parse_and_lift(source, "parameters.py", "parameters").body) == 2
+
+
+@pytest.mark.parametrize("parameters", ["/, x", "x, /, y, /", "x, *, y, /", "x, *args, /"])
+def test_misplaced_positional_only_separator_is_rejected(parameters):
+    source = f"def f({parameters}): pass\n"
+    with pytest.raises(SyntaxError):
+        compile(source, "slash.py", "exec")
+    with pytest.raises(py_parse.ParseError, match="positional-only"):
+        py_parse.parse(source, filename="slash.py")

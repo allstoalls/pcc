@@ -597,27 +597,38 @@ class _FStringExprParts:
     spec: "str | None"
 
 
-def _mark_parameter_kinds(params: list) -> None:
+def _mark_parameter_kinds(params: list, filename: str, line: int) -> None:
     """Give each parameter its kind from the separators around it.
 
     Parameters are parsed one by one, so a name after ``*`` or ``*args`` and a
     name before ``/`` still carry the ordinary ``pos`` marker here. The
     separators stay in the list, as entries with an empty name.
     """
+    if not params:
+        return
+    names: set[str] = set()
     kw_only_mode = False
     for param_index in range(len(params)):
         param = params[param_index]
         param_kind = param[0]
+        name = param[1]
+        if name:
+            if name in names:
+                raise ParseError(f"{filename}:{line}: duplicate parameter '{name}'")
+            names.add(name)
         if param_kind == "pos-only-sep":
+            if not param_index:
+                raise ParseError(f"{filename}:{line}: expected a parameter before positional-only '/'")
             for previous_index in range(param_index):
                 previous = params[previous_index]
-                if previous[0] == "pos":
-                    params[previous_index] = (
-                        "pos_only",
-                        previous[1],
-                        previous[2],
-                        previous[3],
-                    )
+                if previous[0] != "pos":
+                    raise ParseError(f"{filename}:{line}: misplaced positional-only '/'")
+                params[previous_index] = (
+                    "pos_only",
+                    previous[1],
+                    previous[2],
+                    previous[3],
+                )
             continue
         if param_kind == "kwonly-sep":
             kw_only_mode = True
@@ -1670,7 +1681,7 @@ class Parser:
                     if self._peek().text == ")":
                         break
                     params.append(self._parse_funcdef_param())
-            _mark_parameter_kinds(params)
+            _mark_parameter_kinds(params, self.filename, kw.line)
             phase = "close_paren"
             self._expect(TK_OP, ")")
             # Optional ``-> type`` return annotation.
@@ -2009,7 +2020,7 @@ class Parser:
                 if self._peek().text == ":":
                     break
                 params.append(self._parse_funcdef_param(in_lambda=True))
-        _mark_parameter_kinds(params)
+        _mark_parameter_kinds(params, self.filename, kw.line)
         self._expect(TK_OP, ":")
         body = self._parse_expr()
         return _Lambda(params=params, body=body, line=kw.line)

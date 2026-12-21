@@ -3,6 +3,8 @@
 See the python-input case in docs/design/pcc-ir-optimization.md.
 """
 
+from dataclasses import replace
+
 import pytest
 
 from pcc.frontends.python.py_lift import parse_and_lift
@@ -46,6 +48,23 @@ def test_operands_follow_evaluation_order_and_reuse_parameters():
     assert [op.operands for op in function.operations[2:]] == [(0, 0), (), (1, 3), (2, 4)]
     for x, y in ((3, 10), (-(1 << 62), 5), ((1 << 32) + 1, -(1 << 63))):
         assert execute(function, (x, y)) == (x * x - (y - 7)) & MASK64
+
+
+def test_positional_only_separator_does_not_allocate_an_ssa_argument():
+    fn = _project(HEADER + "def f(x: pcc.i64, /, y: pcc.i64) -> pcc.i64:\n    return y - x\n")
+    assert fn.operations == (
+        Operation("arg", "i64"), Operation("arg", "i64"), Operation("sub", "i64", (1, 0)),
+    )
+    assert execute(fn, (5, 47)) == 42
+
+
+def test_projection_rejects_duplicate_arguments_in_an_already_typed_definition():
+    module = infer_module(parse_and_lift(
+        HEADER + "def f(x: pcc.i64) -> pcc.i64:\n    return x\n", "duplicate.py", "duplicate",
+    ))
+    function = module.body[-1]
+    with pytest.raises(ProjectionError, match=r"duplicate\.py:2:\d+: .*duplicate parameter 'x'"):
+        project_function(replace(function, args=function.args * 2))
 
 
 @pytest.mark.parametrize(("source", "message"), [

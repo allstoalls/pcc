@@ -270,6 +270,11 @@ def _python_frontend(lower):
             expected = (x + increment) % (1 << 64)
             assert execute(function, (x,)) == expected, f"wrong i64 addition {x} + {increment}"
         _check_cpu_paths(function)
+    positional = lower(
+        "import pcc\ndef f(x: pcc.i64, /, y: pcc.i64) -> pcc.i64:\n    return y - x\n"
+    )
+    assert execute(positional, (5, 47)) == 42, "the positional-only separator is not an operand"
+    _check_cpu_paths(positional)
     # A scalar projection cannot discard observable work or narrow Python int.
     _reject(lower, signature + "    print(x)\n    return x + 1\n")
     _reject(lower, "def f(x: int) -> int:\n    return x + 1\n")
