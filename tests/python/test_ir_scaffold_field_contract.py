@@ -86,7 +86,10 @@ def test_l1_and_c_codegen_builder_writes_stay_within_verified_facts():
     # 35 writes since 0df9b0b6a (the bound self-method value adapter's two
     # went with a1572a61d, the vector descriptor added two in 66b12b025);
     # the pin said 37 and every write passed the source checks above.
-    expected_count = {"L1CodeGen": 35, "CCodeGenerator": 4}
+    # CCodeGenerator keeps its initial None and the per-function IRBuilder;
+    # b466088c removed _codegen_decl_before_forward_label's entry-block
+    # builder swap and its restore.
+    expected_count = {"L1CodeGen": 35, "CCodeGenerator": 2}
     for root in (L1CodeGen, CCodeGenerator):
         writes = []
         for path, cls in _class_sources(root):
@@ -345,7 +348,10 @@ def test_classgen_helper_parameters_have_only_proven_callers():
                 source, node.lineno
             )
             instantiate_calls.append((source.name, call_owners[id(node)]))
+    # _emit_call instantiates a keyword call and, since 32fa0e35, a plain
+    # class called with arguments so that object() raises TypeError.
     assert sorted(instantiate_calls) == [
+        ("call_expression_lowering.py", "_emit_call"),
         ("call_expression_lowering.py", "_emit_call"),
         ("call_expression_lowering.py", "_emit_class_init_call"),
         ("exception_lowering.py", "_build_exception_value"),
