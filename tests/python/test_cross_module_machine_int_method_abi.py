@@ -150,7 +150,9 @@ def test_explicit_raw_method_source_signatures_match_consumer_abi(tmp_path):
         assert re.search(r"call i64 \(ptr, i64\) @user_owner_Parent_" + name + r"\(", body)
         assert re.search(r"define external i64 @user_owner_Parent_" + name + r"\(ptr %self, i64 %value\)", text)
     ordinary = function_body(text, "user_user_ordinary")
-    assert "@py_obj_call" in ordinary and "@user_owner_Parent_ordinary(" not in ordinary
+    assert "@py_obj_call" in ordinary
+    assert ordinary.count("@user_owner_Parent_ordinary(") == 1
+    assert ordinary.count("@py_obj_method_has_native_entry(") == 1
 
 
 @pytest.mark.integration

@@ -420,8 +420,9 @@ def captured(builder: Builder):
     text = output.read_text()
     direct = _body(text, "user_direct_defaults_direct")
     assert "@user_direct_defaults_Builder_publish" in direct
-    assert "@user_direct_defaults_Builder_opaque" in direct
-    assert "@py_obj_load_method" not in direct
+    # The annotated receiver is checked before its class's body is called.
+    assert direct.count("@user_direct_defaults_Builder_opaque(") == 1
+    assert direct.count("@py_obj_method_has_native_entry(") == 1
     # An omitted definition default comes from the live callable's captured
     # signature (loaded method or rooted bound-callable invoke), never from a
     # direct call that would re-evaluate ``object()`` at the call site.

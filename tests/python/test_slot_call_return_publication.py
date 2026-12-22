@@ -54,7 +54,10 @@ def test_boxed_dunder_len_publishes_without_receiver_pin():
         "def probe(value: Sized):\n"
         "    return slot_operand_probe(len(value))\n"
     ))
-    _assert_immediate_publication(body, r"call ptr (?:\([^\n]*?\) )?@user_slot_operand_Sized___len__\(")
+    # The annotation does not prove the class: the live object answers.
+    assert "@user_slot_operand_Sized___len__(" not in body
+    assert "@py_builtin_len(" in body
+    _assert_immediate_publication(body, r"call ptr (?:\([^\n]*?\) )?@py_int_from_i64\(")
     # One collector: the receiver is not pinned around the call (item 2 (d)).
     assert not re.search(r"\bcall\b[^\n]*@pcc_gc_(?:un)?pin\(", body)
     assert "@py_int_to_i64(" not in body
@@ -82,7 +85,7 @@ def test_traceback_format_result_is_owned_at_runtime_return():
         "    return slot_operand_probe(traceback.format_exc())\n"
     ))
     _assert_immediate_publication(
-        body, r"call ptr (?:\([^\n]*?\) )?@py_exc_traceback_format_exc\(",
+        body, r"call ptr (?:\([^\n]*?\) )?@py_exc_traceback_format_current\(",
     )
     assert "@py_cpy_" not in body
 

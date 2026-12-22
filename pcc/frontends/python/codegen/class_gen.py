@@ -8011,6 +8011,18 @@ class ClassLowering:
                 return True
         return False
 
+    def constructor_makes_instance(self, class_name: str) -> bool:
+        """Whether calling the class can only return an instance of it.
+
+        ``__new__`` or the ``__call__`` of a metaclass can return any object.
+        The bases a class statement computes can supply either one.
+        """
+        info = self.classes.get(class_name)
+        return (info is not None and not info.dynamic_layout
+                and not _classgen_has_dynamic_field_layout(self, info)
+                and self.parent._resolve_method_mro(class_name, "__new__") is None
+                and not self.class_binds_constructor_attribute(class_name))
+
     def class_binds_constructor_attribute(self, class_name: str) -> bool:
         """Whether ``__init__`` or ``__new__`` of the class is a class-body binding.
 

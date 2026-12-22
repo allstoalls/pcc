@@ -112,12 +112,18 @@ def test_omitted_str_defaults_call_directly(tmp_path, monkeypatch):
     text = _main_ir(tmp_path)
     lowered = _body(text, "user_pkg_main_cross_method")
     # `box: Box` names a class of another module. An annotation is no proof
-    # of the runtime receiver (a91caaafa): the boxed-result method binds
-    # live, and the callee supplies its own default; the caller copies none.
-    assert not re.search(r"call [^\n]*@user_pkg_lib_Box_get_prefix\(", lowered)
-    assert re.search(r"@py_obj_(?:load_method|getattr)\(", lowered)
-    assert "@py_obj_call_slots" in lowered
-    assert "pcc_strdefault" not in lowered
+    # of the runtime receiver (a91caaafa): the direct call runs only where the
+    # live lookup answers this method, and passes the module's one default.
+    guard = re.search(r"@py_obj_method_has_native_entry\([^\n]*\n(?:[^\n]*\n)*?  br i1 [^\n]*"
+                      r"label %(\S*direct\S*), label %(\S*live\S*)\n", lowered)
+    assert guard is not None
+    direct = lowered.split("\n" + guard[1] + ":\n", 1)[1].split(":\n", 1)[0]
+    assert re.search(r"= load ptr, ptr @pcc_strdefault_pkg_lib_", direct)
+    assert re.search(r"call [^\n]*@user_pkg_lib_Box_get_prefix\(", direct)
+    assert len(re.findall(r"call [^\n]*@user_pkg_lib_Box_get_prefix\(", lowered)) == 1
+    live = lowered.split("\n" + guard[2] + ":\n", 1)[1]
+    assert re.search(r"@py_obj_(?:load_method|getattr)\(", live)
+    assert re.search(r"@py_obj_call\w*\(", live)
     assert not re.search(r"@pcc_gc_(?:pin|unpin|release)\(ptr %str\.default\.", lowered)
     lowered = _body(text, "user_pkg_main_main")
     assert re.search(r"call [^\n]*@user_pkg_main_local\(", lowered)

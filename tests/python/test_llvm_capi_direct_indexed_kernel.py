@@ -818,6 +818,35 @@ str.startswith.done.6:
                            "probe")
 
 
+def test_hot_calls_exclude_only_the_live_arm_of_a_checked_method():
+    from pcc.frontends.python import py_lift, type_infer
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+
+    source = (
+        "class Box:\n    def scaled(self, factor):\n        return factor\n"
+        "def probe(box: Box, count):\n    total = None\n"
+        "    for item in count:\n        total = box.scaled(item)\n    return total\n"
+    )
+    typed = type_infer.infer_module(py_lift.parse_and_lift(source, "sample.py", "sample"))
+    text = str(L1CodeGen(typed, emit_cpy_main_exitcode=False).generate(typed))
+    symbol = "user_sample_probe"
+    assert _hot_dynamic_calls(text, symbol) == []
+    # Without the entry check, the live arm is an ordinary dynamic call.
+    for original, changed in (
+        ("@py_obj_method_has_native_entry(", "@py_obj_method_other("),
+        ("= icmp ne i64 %method.scaled.checked", "= icmp eq i64 %method.scaled.checked"),
+    ):
+        assert original in text
+        hot = _hot_dynamic_calls(text.replace(original, changed), symbol)
+        assert any(call.startswith("py_obj_call") for _, call in hot), changed
+    # The direct arm must call the body that the check named.
+    with pytest.raises(AssertionError, match="checked.direct"):
+        _hot_dynamic_calls(re.sub(r"(call [^\n]*)@user_sample_Box_scaled\(", r"\1@user_sample_other(", text), symbol)
+    with pytest.raises(AssertionError, match="checked.live"):
+        _hot_dynamic_calls(re.sub(r"(@py_obj_(?:load_method|getattr)\([^\n]*@\.pyattr\.)scaled\b", r"\1other", text),
+                           symbol)
+
+
 @pytest.mark.parametrize("kind,method", [("str", 'startswith("a")'), ("int", "bit_length()")])
 def test_hot_calls_follow_the_emitted_receiver_predicate(kind, method):
     from pcc.frontends.python import py_lift, type_infer

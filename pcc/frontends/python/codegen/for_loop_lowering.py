@@ -2438,14 +2438,23 @@ class ForLoopLoweringMixin:
         if aiter_fn is None:
             raise NotImplementedError("async iterator needs __aiter__")
 
+        # As for a synchronous loop, the class only names the methods a
+        # low-level ABI calls directly; the live objects select any others.
+        direct = self._method_keeps_low_level_abi(aiter_info, "__aiter__")
         src_obj = self._emit_expr(stmt.iter)
-        iterator = self._emit_direct_method_call(
-            aiter_fn,
-            src_obj,
-            aiter_info,
-            "__aiter__",
-            (),
-        )
+        if direct:
+            iterator = self._emit_direct_method_call(
+                aiter_fn,
+                src_obj,
+                aiter_info,
+                "__aiter__",
+                (),
+            )
+        else:
+            iterator = self.builder.call(
+                self.runtime["py_obj_async_iter"], [src_obj],
+                name=self._fresh("async.for.iterator"),
+            )
         owner_name = None
         generator_iter_slot = None
         if self._generator_ctx_stack:
@@ -2465,21 +2474,24 @@ class ForLoopLoweringMixin:
         outer_err = getattr(self, "_try_err_block", None)
         owner_err = self.current_function.append_basic_block(name=self._fresh("async.for.owner.error"))
         self._try_err_block = owner_err
-        iterator_hint = class_hint
-        aiter_fd = self.class_lowering._find_method_def(
-            aiter_info.name,
-            "__aiter__",
-        )
-        if aiter_fd is not None:
-            ann_hint = self._class_hint_from_annotation(aiter_fd.return_ty)
-            if ann_hint is not None:
-                iterator_hint = ann_hint
-        anext_info = self._resolve_method_mro(iterator_hint, "__anext__")
-        if anext_info is None:
-            raise NotImplementedError("async iterator needs __anext__")
-        anext_fn = anext_info.methods.get("__anext__")
-        if anext_fn is None:
-            raise NotImplementedError("async iterator needs __anext__")
+        if direct:
+            iterator_hint = class_hint
+            aiter_fd = self.class_lowering._find_method_def(
+                aiter_info.name,
+                "__aiter__",
+            )
+            if aiter_fd is not None:
+                ann_hint = self._class_hint_from_annotation(aiter_fd.return_ty)
+                if ann_hint is not None:
+                    iterator_hint = ann_hint
+            anext_info = self._resolve_method_mro(iterator_hint, "__anext__")
+            if anext_info is None:
+                raise NotImplementedError("async iterator needs __anext__")
+            anext_fn = anext_info.methods.get("__anext__")
+            if anext_fn is None:
+                raise NotImplementedError("async iterator needs __anext__")
+        else:
+            self._emit_post_call_err_check(stmt.span)
 
         target_ident = stmt.target.ident
         slot = _for_prepare_owned_object_target(
@@ -2501,13 +2513,16 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(header_bb)
         prev_err_block = getattr(self, "_try_err_block", None)
         self._try_err_block = err_bb
-        next_coro = self._emit_direct_method_call(
-            anext_fn,
-            self.builder.load(iterator_slot, name=self._fresh("async.for.iterator.current")),
-            anext_info,
-            "__anext__",
-            (),
-        )
+        current = self.builder.load(iterator_slot, name=self._fresh("async.for.iterator.current"))
+        if direct:
+            next_coro = self._emit_direct_method_call(
+                anext_fn, current, anext_info, "__anext__", (),
+            )
+        else:
+            next_coro = self.builder.call(
+                self.runtime["py_obj_async_next"], [current], name=self._fresh("async.for.awaitable"),
+            )
+            self._emit_post_call_err_check(stmt.span)
         item = self.builder.call(
             self.runtime["py_await"],
             [next_coro],
@@ -2790,11 +2805,13 @@ class ForLoopLoweringMixin:
             # free. The bound target is typed str.
             if isinstance(iter_ty, StrType):
                 return self._emit_for_str_chars(stmt, iter_val)
+            # Only an iterator with a low-level ABI is stepped by a direct call.
+            # The class of any other is a hint, and what its __iter__ returns
+            # is one too: the live objects' protocol decides below.
             class_hint = self._class_hint_for_expr(stmt.iter)
-            if (
-                class_hint is not None
-                and self._resolve_method_mro(class_hint, "__next__") is not None
-            ):
+            next_info = (None if class_hint is None
+                         else self._resolve_method_mro(class_hint, "__next__"))
+            if next_info is not None and self._method_keeps_low_level_abi(next_info, "__next__"):
                 return self._emit_for_native_iterator(
                     stmt,
                     iter_val,

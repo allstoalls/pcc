@@ -100,6 +100,8 @@ class _OrderingModel:
             _binary_selected_same=lambda slots, tokens, a, b: int(_load(a, 8) is _load(b, 8)),
             _tuple_sequence_default_operation=lambda slots, record: 0,
             py_obj_binary_special_call_slots=self._binary_slots,
+            # No cached plain-function pair: the descriptor path answers.
+            py_instances_compare_function=lambda a, b, op, selected: _store(selected, 0, 0),
             pcc_gc_root_copy_borrowed_lease=self._copy,
             _named_adopt=self._adopt,
             _named_convert=self._convert,

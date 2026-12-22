@@ -56,7 +56,11 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
     direct native body only for the exact loaded entry; the other branch
     calls the loaded callable so a rebound method keeps Python semantics.
     That branch is the code reachable from ``method.<name>.live_void.dynamic``
-    and not from its direct branch. ``raise C(...)`` constructs the exception
+    and not from its direct branch. A method on a receiver whose class is only
+    a hint compares the live method's native entry with the expected adapter:
+    ``method.<name>.checked.direct`` must call that adapter's body, and only
+    ``method.<name>.checked.live`` may load and call the receiver's own
+    attribute. ``raise C(...)`` constructs the exception
     through the ordinary call protocol (``%raise.construct.*``). Live imports
     need an exact entry guard and a real direct call to the matching body.
     A builtin-typed receiver (``symbol: str``) admits subclass instances, so
@@ -135,6 +139,30 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
         if any(f"@py_obj_call_method(ptr {value}," in line
                for block in cold for line in blocks[block] for value in loads):
             fallback.update(cold)
+    for name, lines in blocks.items():
+        if len(successors[name]) != 2 or ".checked.live." not in successors[name][1]:
+            continue
+        guard = re.search(
+            r"(%[-\w.$]+) = bitcast ptr @(user_[\w.$]+)_method_native_adapter to ptr\n"
+            r"  (%[-\w.$]+) = call i64 (?:\(ptr, ptr, ptr\) )?@py_obj_method_has_native_entry"
+            r"\(ptr %[-\w.$]+, [^\n]*(@\.pyattr\.[-\w.$]+)[^\n]*, ptr \1\)\n"
+            r"  (%[-\w.$]+) = icmp ne i64 \3, 0\n"
+            r"  br i1 \5, label %(method\.[-\w.$]+\.checked\.direct\.\d+), "
+            r"label %(method\.[-\w.$]+\.checked\.live\.\d+)",
+            "\n".join(lines),
+        )
+        if guard is None:
+            continue
+        direct, live = successors[name]
+        assert (direct, live) == guard.group(6, 7)
+        cold = ordinary - reachable(entry, (name, live))
+        fast = ordinary - reachable(entry, (name, direct))
+        assert any(re.search(r"\bcall [^\n]*@" + re.escape(guard[2]) + r"\(", line)
+                   for block in fast for line in blocks[block]), direct
+        # The other arm must look the same attribute up on the live object.
+        assert any(re.search(r"@py_obj_(?:load_method|getattr)\([^\n]*" + re.escape(guard[4]) + r"\b", line)
+                   for block in cold for line in blocks[block]), live
+        fallback.update(cold)
     for name in blocks:
         guard = re.match(r"(method\..+\.live_void)\.dynamic\.\d+$", name)
         if guard is None:

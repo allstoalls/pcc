@@ -112,7 +112,10 @@ class NativeAsyncioLoweringMixin:
         hint = self._class_hint_for_expr(source)
         if hint is not None:
             await_info = self._resolve_method_mro(hint, "__await__")
-            if await_info is not None:
+            # py_await finds the live object's __await__; the class named here
+            # is a hint unless the method has a low-level ABI.
+            if (await_info is not None
+                    and self._method_keeps_low_level_abi(await_info, "__await__")):
                 method_fn = await_info.methods.get("__await__")
                 if method_fn is not None:
                     obj_val = self._emit_expr(source)

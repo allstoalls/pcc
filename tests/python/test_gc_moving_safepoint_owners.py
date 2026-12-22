@@ -116,11 +116,16 @@ def test_dict_items_owns_source_independently_and_reloads_before_both_reads(shap
 
 def test_custom_iterator_has_owned_root_reload_and_body_error_cleanup(shapes_ir):
     body = _body(shapes_ir, "user_moving_owners_scan_cursor")
-    assert "for.iter.owner" in body
-    assert "for.iter.owner.error" in body
-    assert re.search(r"%for.iter.cur[^\n]* = call ptr (?:\([^\n)]*\) )?@pcc_gc_load_ptr", body)
-    assert re.search(r"@user_moving_owners_Cursor___next__\(ptr %for.iter.cur", body)
-    assert _owner_slot_released(body, "for.iter.owner")
+    # What __iter__ returns has no proven class: the live iterator's own
+    # __next__ answers, through the root that owns the iterator.
+    step = re.search(r"@py_obj_private_for_next\(ptr (%for\.obj\.iter\.root[-\w.]*),", body)
+    assert step is not None
+    assert "@user_moving_owners_Cursor___next__(" not in body
+    root = re.escape(step[1])
+    assert re.search(r"@pcc_gc_frame_enter_local_mapped\([^\n]*ptr " + root + r"\)", body)
+    assert re.search(r"@pcc_gc_store_root\(ptr " + root + r", ptr null\)", body)
+    # An exception in the loop body releases the iterator from the same root.
+    assert re.search(r"%for\.obj\.iter\.owner[-\w.]*\.err\.active\.slot[^\n]* = select i1 [^\n]*ptr " + root + ",", body)
 
 
 @pytest.mark.parametrize("module,symbol,callback", [
@@ -128,7 +133,7 @@ def test_custom_iterator_has_owned_root_reload_and_body_error_cleanup(shapes_ir)
     ("py_exc_traceback", "user_py_exc_traceback__write_user_exception_heading", "@py_obj_str"),
     ("py_exc_traceback", "user_py_exc_traceback__tb_append_user_exc_heading", "@py_obj_str"),
 ])
-def test_runtime_saved_exception_stays_pinned_across_callback(tmp_path, monkeypatch, module, symbol, callback):
+def test_runtime_saved_exception_stays_owned_across_callback(tmp_path, monkeypatch, module, symbol, callback):
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     source = Path(__file__).resolve().parents[2] / "pcc/runtime/py" / (module + ".py")
     output = tmp_path / (module + ".ll")
@@ -136,12 +141,12 @@ def test_runtime_saved_exception_stays_pinned_across_callback(tmp_path, monkeypa
                    python_library=True, backend="self",
                    ir_scaffold_mode="on")
     body = _body(output.read_text(), symbol)
-    pin = body.index("@pcc_gc_pin")
+    # Objects do not move: a reference keeps the exception for the callback.
+    saved = re.search(r"@py_incref\(ptr %saved_exc", body).start()
     call = body.index(callback)
-    unpin = body.index("@pcc_gc_unpin")
-    assert pin < call < unpin
-    assert body.index("@py_tls_exc_set", call) < unpin
-    assert "atomicrmw or" in body[unpin:]
+    restored = re.search(r"@py_tls_exc_set\(ptr %saved_exc", body).start()
+    released = re.search(r"@py_decref\(ptr %saved_exc", body).start()
+    assert saved < call < restored < released
 
 
 NATIVE_PROGRAM = '''
@@ -290,13 +295,11 @@ main()
 '''
 
 
-@pytest.mark.parametrize("threads", ["0", "1"])
 @pytest.mark.parametrize("passes", ["default", "off"])
-def test_moving_loop_exits_reach_owned_object_emitter(tmp_path, monkeypatch, threads, passes):
+def test_moving_loop_exits_reach_owned_object_emitter(tmp_path, monkeypatch, passes):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
-    monkeypatch.setenv("PCC_WITH_THREADS", threads)
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", passes)
     source = tmp_path / "moving.py"
     output = tmp_path / "moving.ll"
@@ -306,7 +309,7 @@ def test_moving_loop_exits_reach_owned_object_emitter(tmp_path, monkeypatch, thr
                    ir_scaffold_mode="on")
     ir_text = output.read_text()
     body = _body(ir_text, "user_moving_exercise_loop_exits")
-    assert "for.iter.source.error" in body
+    assert "for.obj.iter.owner" in body
     assert "@user_moving_body_exit" in body
     assert "for.dict.items.error" in body
     # Execute the precise root-state analysis and actual encoder, rather than

@@ -2299,12 +2299,22 @@ class UserFunctionLoweringMixin:
             and adapter_fd.name in self._duplicate_module_function_names
         ):
             adapter_name = full_fn.name + "_native_adapter"
+        declaration = self._declared_method_adapters.get(adapter_name)
+        if declaration is not None and declaration[1] is not full_fn:
+            # A checked method call reserved the shared name for another body.
+            adapter_name = full_fn.name + "_native_adapter"
+            declaration = self._declared_method_adapters.get(adapter_name)
         existing = self.module.globals.get(adapter_name)
-        if isinstance(existing, ir.Function):
+        if isinstance(existing, ir.Function) and declaration is None:
             return existing
 
-        adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
-        adapter_ir = ir.Function(self.module, adapter_ty, name=adapter_name)
+        if declaration is not None:
+            del self._declared_method_adapters[adapter_name]
+            adapter_ir = existing
+        else:
+            adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
+            adapter_ir = ir.Function(self.module, adapter_ty, name=adapter_name)
+        self._native_adapter_bodies[adapter_name] = full_fn
         entry = adapter_ir.append_basic_block(name="entry")
         saved_builder = self.builder
         saved_current_function = self.current_function

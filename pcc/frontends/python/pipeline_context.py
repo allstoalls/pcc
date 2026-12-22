@@ -772,6 +772,7 @@ def build_closed_world_context(
             for shared_name in reassignment_fields.get(stmt_name, ()):
                 field_names[shared_name] = True
             methods = []
+            body_binds_new = False
             for body_stmt in stmt_body:
                 if _closed_world_is_node(body_stmt, _Assign):
                     body_value = (
@@ -794,6 +795,8 @@ def build_closed_world_context(
                                 class_none_defaults.pop(default_name, None)
                                 if stmt_bases:
                                     default_overrides[default_name] = True
+                                if default_name == "__new__":
+                                    body_binds_new = True
                         if (
                             _closed_world_is_node(target, _Name)
                             and _py_ast_field_value(target, "ident", "") == "__slots__"
@@ -1200,7 +1203,9 @@ def build_closed_world_context(
                     override_bases
                 ):
                     base_names = list(override_bases)
-            dynamic_field_layout = False
+            # ``__new__ = f`` (a decorated one is split into that form), like
+            # a metaclass, leaves no proof of what calling the class returns.
+            dynamic_field_layout = body_binds_new
             for key, value in _py_ast_field_value(stmt, "keywords", ()):
                 if key == "metaclass":
                     dynamic_field_layout = True

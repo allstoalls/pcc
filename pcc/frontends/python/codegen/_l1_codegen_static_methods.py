@@ -599,7 +599,7 @@ def _part_50(out):
     _append_method(out, '_emit_slot_call_operand', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('borrow_stable', 'pos', True), ('callee', 'pos', True)))
     _append_method(out, '_emit_slot_call_operand_lowered', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('borrow_stable', 'pos', True), ('callee', 'pos', True)))
     _append_method(out, '_ordinary_call_needs_runtime_binding', (('self', 'pos', False), ('expr', 'pos', False), ('fd', 'pos', False), ('skip_self', 'pos', True), ('require_object_result', 'pos', True)))
-    _append_method(out, '_emit_runtime_bound_user_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('return_type', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True)))
+    _append_method(out, '_emit_runtime_bound_user_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('return_type', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True), ('method_receiver', 'kw_only', True)))
     _append_method(out, '_emit_direct_user_function_call', (('self', 'pos', False), ('', 'kw_only', False), ('display_name', 'kw_only', False), ('fn', 'kw_only', False), ('ast_func_def', 'kw_only', False), ('args', 'kw_only', False), ('kwargs', 'kw_only', False), ('hoist_capture_name', 'kw_only', True)))
     _append_method(out, '_native_class_method_def', (('self', 'pos', False), ('class_info', 'pos', False), ('method_name', 'pos', False)))
     _append_method(out, '_func_c_abi_export_symbol', (('self', 'pos', False), ('fd', 'pos', False)))

@@ -7,9 +7,10 @@ built a bound method (a signature tuple, captured defaults, fourteen scheduler
 roots), and py_obj_call_slots called it through an argument tuple. Two
 million iterations of tests/benchmarks/threading/programs/st_objects.py took
 26 s on GC0 against CPython's 0.6 s, 39% of it binding methods. The direct
-method ABI publishes into that slot itself (through _call_user), so only a
-closure method, run-time-bound definition defaults, an async or may-park
-method and a raw-pointer result keep the bound call.
+method ABI publishes into that slot itself (through _call_user), once a check
+finds that method on the live receiver, so only a closure method,
+run-time-bound definition defaults, an async or may-park method and a
+raw-pointer result keep the bound call.
 
 The program covers object, int, big int, float, str, bool and None results in
 operands, an exception raised by a method in an operand, a subclass override
@@ -153,7 +154,8 @@ def _main_ir(tmp_path: Path) -> str:
 def test_method_operand_calls_the_method_and_publishes_at_return(tmp_path: Path):
     body = _main_ir(tmp_path)
     # Every Vec method no subclass overrides and nothing rebinds is called
-    # directly on a receiver of known class; none is bound. ``name`` (Scaled
+    # directly on a receiver of known class, once the live method matches;
+    # none is bound. ``name`` (Scaled
     # overrides it) and ``ratio`` (an instance attribute shadows it) keep
     # the run-time lookup, as does ``dot`` on ``Vec.unit(5)``, whose class
     # the compiler does not know.
@@ -175,12 +177,12 @@ def test_method_operand_calls_the_method_and_publishes_at_return(tmp_path: Path)
     # The dot result in ``v.dot(acc) % 7`` is stored into its operand slot
     # by the very next instruction after the call returns. Inside the
     # augmented assignment that slot is the ``%`` input's left operand.
-    call = re.search(r"(%[\w.]+) = call [^\n]*@user_method_operands_Vec_dot\(ptr %v[^\n]*\n\s*([^\n]+)", body)
+    call = re.search(r"(%[\w.]+) = call [^\n]*@user_method_operands_Vec_dot\("
+                     r"ptr %checked\.receiver[^\n]*\n\s*([^\n]+)", body)
     assert call is not None
     stored = re.match(r"store ptr " + re.escape(call.group(1)) + r", ptr (%augassign\.input\.left\.operand\.[\w.]+)$",
                       call.group(2))
     assert stored is not None
-    loaded = re.search(r"(%[\w.]+) = load ptr, ptr " + re.escape(stored.group(1)) + r"\n", body)
-    assert loaded is not None
-    assert re.search(r"@py_obj_mod\(ptr " + re.escape(loaded.group(1)) + r",", body)
+    loaded = re.findall(r"(%[\w.]+) = load ptr, ptr " + re.escape(stored.group(1)) + r"\n", body)
+    assert any("@py_obj_mod(ptr " + value + "," in body for value in loaded)
 

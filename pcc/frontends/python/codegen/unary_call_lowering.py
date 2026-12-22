@@ -289,10 +289,13 @@ class UnaryCallLoweringMixin:
             )
             if dunder is not None:
                 return dunder
-            raise NotImplementedError(
-                f"Layer 1 cannot resolve {dunder_name} for unary "
-                f"{expr.op!r} on a class instance"
-            )
+            if self._is_valueclass_payload_type(ty):
+                raise NotImplementedError(
+                    f"Layer 1 cannot resolve {dunder_name} for unary "
+                    f"{expr.op!r} on a class instance"
+                )
+            # The class is only a hint: the runtime protocol below finds the
+            # live object's method, or raises its TypeError.
         operand = self._emit_expr(expr.operand)
         operand_is_cpy = operand in self._cpy_values
         if operand_is_cpy and expr.op in ("+", "-", "~"):
@@ -1231,21 +1234,21 @@ class UnaryCallLoweringMixin:
     def _dunder_dispatch_target(self, host_expr: "Expr", dunder_name: str):
         """``(receiver_expr, class_info)`` that ``_try_dispatch_dunder_unary``
         would call ``dunder_name`` on, or None. Emits nothing."""
-        if isinstance(host_expr, Subscript):
-            host = host_expr.obj
-        else:
-            host = host_expr
+        # A subscript load passes the whole ``receiver[index]`` expression.
+        # For every other operation the subscript itself is the operand:
+        # ``len(box[0])`` measures the item, not ``box``.
+        receiver_expr = host_expr
+        if dunder_name == "__getitem__" and isinstance(host_expr, Subscript):
+            receiver_expr = host_expr.obj
         hint = None
-        receiver_expr = host
-        if isinstance(host, Name):
-            hint = self.env_class_hint.get(host.ident)
-            if hint is None and host.ident in ("self", "cls"):
+        if isinstance(receiver_expr, Name):
+            hint = self.env_class_hint.get(receiver_expr.ident)
+            if hint is None and receiver_expr.ident in ("self", "cls"):
                 current_class = getattr(self, "current_class", None)
                 if current_class is not None:
                     hint = current_class.name
         if hint is None:
-            hint = self._class_hint_for_expr(host_expr)
-            receiver_expr = host_expr
+            hint = self._class_hint_for_expr(receiver_expr)
         if hint is None:
             return None
         info = self._resolve_method_mro(hint, dunder_name)
@@ -1261,5 +1264,11 @@ class UnaryCallLoweringMixin:
         if hint_info is None or self.class_lowering.method_overridden_by_subclass(
             hint_info, dunder_name
         ):
+            return None
+        # Nor does an annotation or an inferred local type prove that the
+        # receiver is an instance of the class at all (len(fake), fake < x).
+        # A valueclass payload and an explicit low-level ABI do.
+        if (not self._receiver_class_is_proven(receiver_expr)
+                and not self._method_keeps_low_level_abi(info, dunder_name)):
             return None
         return receiver_expr, info

@@ -66,10 +66,13 @@ def test_unique_external_class_annotation_dispatches_method_natively(tmp_path, b
     ir_text = out.read_text(encoding="utf-8")
     # The type identity survives; a Python annotation is NOT an exact live
     # receiver proof. A caller can pass a dynamically obtained unrelated
-    # implementation or None. Native lookup, not CPython or a fixed body.
+    # implementation or None. Native lookup, not CPython or a fixed body:
+    # the annotated body runs only after the live method is checked.
     for name, method in (("run", "ping"), ("label", "label")):
         body = _body(ir_text, "user_user_" + name)
-        assert "user_owner_Parent_" + method not in body
+        direct = body.count("@user_owner_Parent_" + method + "(")
+        assert direct == body.count("@py_obj_method_has_native_entry(")
+        assert direct == (0 if binding == "unique" else 1)
         assert re.search(r"@py_obj_(?:load_method|getattr)", body)
         assert re.search(r"@py_obj_call", body)
         assert "py_cpy_getattr" not in body

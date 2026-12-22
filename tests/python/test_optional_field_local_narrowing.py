@@ -130,11 +130,11 @@ def test_optional_field_local_reference(tmp_path):
 def test_not_none_guard_types_a_once_bound_field_local(tmp_path, monkeypatch):
     text = _emit(tmp_path, monkeypatch)
     add = _function_body(text, "Frag_add")
-    # Both guards (the plain one and the one in an "and" chain) dispatch the
-    # payload's methods directly.
-    assert "@user_narrow_Sem_append_unproven(" in add
-    assert "@py_obj_call_loaded_method(" not in add
-    assert "@py_obj_load_method(" not in add
+    # Both guards (the plain one and the one in an "and" chain) type the
+    # payload: its method bodies are called once the live method matches.
+    direct = add.count("@user_narrow_Sem_append_unproven(")
+    assert direct > 0
+    assert add.count("@py_obj_method_has_native_entry(") == direct
     # A second binding of the local, a nonlocal rebinding and an attribute
     # read keep dynamic dispatch.
     for name in ("Frag_rebound", "Frag_nested", "Frag_field_read"):

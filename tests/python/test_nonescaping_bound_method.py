@@ -319,9 +319,9 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     text = output.read_text(encoding="utf-8")
     assert "strict.nolib.stub" not in text
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
-    # All five sink, scalar, binder error, shadowed and unbound-local
-    # shapes keep a fallback, but the ordinary instance path is loaded.
-    for name in ("plain_box", "plain_scalar", "plain_wrong", "plain_shadow", "plain_unbound"):
+    # The sink, binder error, shadowed and unbound-local shapes keep a
+    # fallback, but the ordinary instance path is loaded.
+    for name in ("plain_box", "plain_wrong", "plain_shadow", "plain_unbound"):
         body = _body(text, name)
         assert ".loaded.invoke" in body, name
         assert _calls(body, "py_obj_load_method") == 1, name
@@ -341,10 +341,19 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     assert _calls(body, "py_obj_call_method_snapshot") == 1
     assert _calls(body, "py_obj_call_slots") == 1
     assert _calls(body, "py_obj_getattr") == 0
-    for name in ("snapshot_alias", "snapshot_default", "snapshot_error"):
+    for name in ("snapshot_alias", "snapshot_default"):
         body = _body(text, name)
         assert _calls(body, "py_obj_load_method_snapshot") == 1, name
         assert _calls(body, "py_obj_call_method_snapshot") == 1, name
+    # No subclass overrides ``number`` or ``fail``: the hinted body is called
+    # when the live method is that one, and any other receiver takes the call
+    # an unannotated receiver takes. Neither arm builds a bound method.
+    for name, method in (("plain_scalar", "number"), ("snapshot_error", "fail")):
+        body = _body(text, name)
+        assert _calls(body, "py_obj_method_has_native_entry") == 1, name
+        assert _calls(body, "user_provider_Plain_" + method) == 1, name
+        assert _calls(body, "py_obj_load_method") == 1, name
+        assert _calls(body, "py_obj_getattr") == 0, name
     for name in ("classes", "escaping"):
         body = _body(text, name)
         assert ".loaded.invoke" not in body, name

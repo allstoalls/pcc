@@ -75,6 +75,7 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_ptr,
+    tag_int,
 )
 
 
@@ -82,6 +83,10 @@ py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
 py_instances_lack_eq = extern("py_instances_lack_eq", (c_ptr, c_ptr), c_int64)
 py_instances_eq_function = extern("py_instances_eq_function", (c_ptr, c_ptr), c_int64)
+py_instances_compare_function = extern(
+    "py_instances_compare_function", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
+)
+py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_builtin_generic_alias = extern("py_builtin_generic_alias", (c_ptr, c_ptr), c_ptr)
 py_class_getitem = extern("py_class_getitem", (c_ptr, c_ptr), c_ptr)
@@ -623,10 +628,66 @@ def _dict_subclass_backing(obj, create: int):
     return backing
 
 
+define_global_i32("pcc_len_result_owned_map", 2)
+
+
+@c_abi_export("py_user_len_result")
+def py_user_len_result(result) -> int:
+    """The length a ``__len__`` method's result stands for, as the named
+    protocol converts it: an index-protocol value that fits and is not
+    negative. Consumes ``result``. Answers 0 with an exception for any other
+    value, and for NULL, whose exception the method raised."""
+    if ptr_is_null(result) != 0:
+        return 0
+    value: int = 0
+    if is_tagged_int(result) != 0:
+        value = py_int_value_i64(result)
+        if value < 0:
+            py_raise_owned(py_exc_new(2, cstr("__len__() should return >= 0")))
+            return 0
+        return value
+    slots = stack_alloc(2 * C_POINTER_SIZE)
+    memset(slots, 0, 2 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_len_result_owned_map"), slots)
+    store_ptr(slots, 0, result)
+    if pcc_gc_publish_owned_root(slots) < 0:
+        py_runtime_error_if_unset(cstr("__len__"), cstr("result owner lease failed"))
+    elif _type_of(load_ptr(slots, 0)) == PY_TYPE_INT:
+        overflow = stack_alloc(4)
+        store_i32(overflow, 0, 0)
+        value = py_int_to_i64(load_ptr(slots, 0), overflow)
+        if load_i32(overflow, 0) != 0:
+            value = -1
+            # Out of range either way; a negative length is a ValueError.
+            if py_int_cmp(load_ptr(slots, 0), tag_int(0)) > 0:
+                py_raise_named_error(15, cstr("cannot fit '"), load_ptr(slots, 0),
+                                     cstr("' into an index-sized integer"))
+    else:
+        value = py_index_i64_checked_slots(slots)
+    if py_err_occurred() != 0:
+        value = 0
+    elif value < 0:
+        py_raise_owned(py_exc_new(2, cstr("__len__() should return >= 0")))
+        value = 0
+    # Dropping the result may run code: keep the pending exception aside.
+    py_tls_exc_swap_slot(ptr_add(slots, C_POINTER_SIZE))
+    pcc_gc_store_root(slots, null())
+    py_clear_exception()
+    py_tls_exc_swap_slot(ptr_add(slots, C_POINTER_SIZE))
+    pcc_gc_frame_leave(slots)
+    return value
+
+
 @c_abi_export("py_user_len_dispatch")
 def py_user_len_dispatch(obj, handled) -> int:
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
+    # An instance whose class's __len__ is a plain function: the same call,
+    # through the function's vector entry.
+    direct = py_instance_special_function(obj, 3, selected)
+    if load_i64(selected, 0) != 0:
+        _write_handled(handled, 1)
+        return py_user_len_result(direct)
     py_user_special_dispatch(obj, cstr("__len__"), null(), null(), 0, 1, scalar, selected)
     _write_handled(handled, load_i64(selected, 0))
     if load_i64(selected, 0) != 0:
@@ -936,6 +997,22 @@ def py_user_order_dispatch(a, b, op: int) -> int:
         rname = cstr("__le__")
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
+    # Two instances of one class whose method is a plain function: the same
+    # calls in the same order, through the functions' vector entries.
+    direct = py_instances_compare_function(a, b, op, selected)
+    answer: int = load_i64(selected, 0)
+    if answer == 2:
+        return -2
+    if answer == 3:
+        return -1
+    if answer == 1:
+        if ptr_is_null(direct) != 0:
+            return 0
+        truth: int = py_obj_truthy(direct)
+        py_decref(direct)
+        if py_err_occurred() != 0 or truth == 0:
+            return 0
+        return 1
     # Mode 2 keeps rich-comparison priority and distinguishes exhaustion of
     # two selected methods from an absent builtin ordering descriptor.
     _named_binary(a, b, name, rname, 2, 2, scalar, selected)
@@ -976,6 +1053,12 @@ def py_user_richcompare_dispatch(a, b, op: int, selected):
     if op == 2 and py_instances_lack_eq(a, b) != 0:
         store_i64(selected, 0, 0)
         return null()
+    direct = py_instances_compare_function(a, b, op, selected)
+    answer: int = load_i64(selected, 0)
+    if answer == 3:
+        store_i64(selected, 0, 0)
+    if answer != 0:
+        return direct
     scalar = stack_alloc(8)
     return _named_binary(a, b, name, rname, 2, 0, scalar, selected)
 

@@ -124,6 +124,12 @@ class Layer1InitMixin:
         # body belonging to every executable FuncDef statement.
         self._funcdef_functions: dict[int, ir.Function] = {}
         self._native_symbol_funcdefs: dict[str, FuncDef] = {}
+        # Adapter symbol -> native body, and the adapters a checked method
+        # call named before their class statement was lowered.
+        self._native_adapter_bodies: dict[str, ir.Function] = {}
+        self._declared_method_adapters: dict[str, tuple] = {}
+        # Set while the live arm of a checked method call is lowered.
+        self._live_method_dispatch = False
         self._manual_pointer_abi_functions: set[str] = set()
         self._function_definition_ordinals: dict[str, int] = {}
         self._duplicate_module_function_names: set[str] = set()

@@ -12,13 +12,20 @@ from pcc.unsafe import (
     global_load_ptr,
     is_tagged_int,
     load_i32,
+    load_i64,
     null,
     ptr_is_null,
+    stack_alloc,
 )
 
 
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_instance_is_plain_context = extern("py_instance_is_plain_context", (c_ptr,), c_int64)
+py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
+py_instance_exit_function = extern(
+    "py_instance_exit_function", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -145,6 +152,8 @@ def py_context_check(manager) -> int:
     locates that error: at the context expression."""
     if ptr_is_null(manager):
         return -1
+    if py_instance_is_plain_context(manager) != 0:
+        return 0
     exit_method = _context_method(
         manager,
         cstr("__exit__"),
@@ -172,6 +181,11 @@ def py_context_enter(manager):
             cstr("py_context_enter"),
             cstr("py_context_enter received NULL manager"),
         )
+    if py_instance_is_plain_context(manager) != 0:
+        handled = stack_alloc(8)
+        entered = py_instance_special_function(manager, 11, handled)
+        if load_i64(handled, 0) != 0:
+            return entered
     # CPython looks __exit__ up before __enter__, and fails on the first
     # one missing.
     exit_method = _context_method(
@@ -213,13 +227,16 @@ def py_context_exit(manager, exc_type, exc, traceback) -> int:
     stashed = py_current_exception()
     if not ptr_is_null(stashed):
         py_tls_exc_set(null())
-    method = py_obj_getattr(manager, cstr("__exit__"))
-    if ptr_is_null(method):
-        if not ptr_is_null(stashed):
-            py_tls_exc_set(stashed)
-        return 0
-
-    result = _call_exit_method(method, manager, exc_type, exc, traceback)
+    handled = stack_alloc(8)
+    method = null()
+    result = py_instance_exit_function(manager, exc_type, exc, traceback, handled)
+    if load_i64(handled, 0) == 0:
+        method = py_obj_getattr(manager, cstr("__exit__"))
+        if ptr_is_null(method):
+            if not ptr_is_null(stashed):
+                py_tls_exc_set(stashed)
+            return 0
+        result = _call_exit_method(method, manager, exc_type, exc, traceback)
     if ptr_is_null(result):
         _require_result(
             null(),

@@ -525,10 +525,12 @@ def test_all_direct_method_adapter_roles(tmp_path, monkeypatch):
     compile_python(str(path), str(output), emit_llvm_only=True, python_library=True,
                    backend='self', target_triple='arm64-apple-darwin')
     text = output.read_text()
-    for suffix in ('Worker_expose', 'expose_class', 'expose_unbound'):
-        body = re.search(r'^define[^\n]*@[^\n ]*' + suffix + r'\([^\n]*\)[^\n]*\{\n(.*?)^\}', text, re.M | re.S)
-        assert body is not None, suffix
-        assert re.search(r'atomicrmw or[^\n]*i32 8388608', body.group(1)), (suffix, body.group(1))
+    # ``self.parked`` and ``Worker.parked`` read the function that the class
+    # statement published with its role; the bound classmethod is a new object.
+    for suffix in ('_Worker_parked_method_native_adapter', '_Worker_parked_class_classmethod_attr_adapter',
+                   '_Worker_parked_class_classmethod_native_adapter'):
+        records = _callable_role_records(text, suffix)
+        assert records and all(row[3] == 8388608 for row in records), (suffix, records)
     (tmp_path / 'method_roles.o').write_bytes(emit_owned_object(text, 'arm64-apple-darwin'))
 
 

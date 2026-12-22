@@ -1371,6 +1371,9 @@ int64_t   py_obj_delitem(PyObject *o, PyObject *k);
 int64_t   py_obj_assign_subscript(PyObject *o, PyObject *k, PyObject *v);
 int64_t   py_obj_delete_subscript(PyObject *o, PyObject *k);
 int64_t   py_obj_len(PyObject *o);
+/* The length a __len__ method's NEW result stands for, which it consumes; 0
+ * with an exception when that is no length (or `result` is NULL). */
+int64_t   py_user_len_result(PyObject *result);
 int64_t   py_obj_contains(PyObject *container, PyObject *item);
 /* Traced private slots; exact strings return 0/1, others require leased dispatch. */
 int64_t   py_obj_contains_builtin_rooted(PyObject **container, PyObject **item);
@@ -1480,6 +1483,8 @@ int64_t   py_user_eq_dispatch(PyObject *a, PyObject *b);
 int64_t   py_user_order_dispatch(PyObject *a, PyObject *b, int64_t op);
 PyObject *py_user_iter_dispatch(PyObject *o);
 PyObject *py_user_next_dispatch(PyObject *o);
+PyObject *py_obj_async_iter(PyObject *o);
+PyObject *py_obj_async_next(PyObject *iterator);
 PyObject *py_user_matmul_dispatch(PyObject *a, PyObject *b);
 
 PyObject *py_call_merge_posargs(PyObject *base_tuple, PyObject *star_args);
@@ -1530,6 +1535,9 @@ PyObject *py_func_new(void *entry, PyObject *captures_tuple);
 /* 1 if the root `slot` holds an unbound function object whose native entry
  * is `entry`, the body a caller can then call directly. */
 int64_t py_func_slot_has_native_entry(PyObject **slot, void *entry);
+/* 1 if `obj.name` is a plain method of the live class whose native entry is
+ * `entry`. Answers from recorded resolutions only and runs no user code. */
+int64_t py_obj_method_has_native_entry(PyObject *obj, const char *name, void *entry);
 PyObject *py_func_new_named(void *entry, PyObject *captures_tuple, const char *name);
 /* Borrow evaluated authoritative inputs. Output must be distinct, registered
  * and empty. It may own NEW even on failure; caller must clean it up. */

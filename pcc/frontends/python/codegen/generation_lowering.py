@@ -128,6 +128,28 @@ def _emit_exported_function_adapters(host) -> None:
         host._emit_native_func_adapter(name, fn, runtime_args, (), fd.return_ty)
 
 
+def _emit_declared_method_adapters(host) -> None:
+    """Define the method adapters no class statement of this module defined.
+
+    A checked method call compares the live method's native entry with this
+    adapter. A class whose namespace publishes its methods differently never
+    matches it, but the symbol must exist. The same holds for the methods of
+    an exported class, whose adapters an importing module names.
+    """
+    if host._native_module_exports:
+        for stmt in host.ast_module.body:
+            if isinstance(stmt, ClassDef):
+                info = host.class_lowering.classes.get(stmt.name)
+                if info is not None:
+                    for method_name in info.methods:
+                        host._own_method_adapter(info, method_name)
+    declared = host._declared_method_adapters
+    while declared:
+        name = next(iter(declared))
+        orig_name, fn, runtime_args, return_ty = declared[name]
+        host._emit_native_func_adapter(orig_name, fn, runtime_args, (), return_ty)
+
+
 def _iter_module_block_decls(stmt: Stmt, static_bool_condition=None):
     """Yield ``def``/``class`` statements nested in module-scope blocks.
 
@@ -310,6 +332,9 @@ class GenerationLoweringMixin:
         setattr(self, "functions", {})
         setattr(self, "_funcdef_functions", {})
         setattr(self, "_native_symbol_funcdefs", {})
+        setattr(self, "_native_adapter_bodies", {})
+        setattr(self, "_declared_method_adapters", {})
+        setattr(self, "_live_method_dispatch", False)
         setattr(self, "_function_definition_ordinals", {})
         setattr(self, "_duplicate_module_function_names", set())
         setattr(self, "_c_abi_export_symbols", set())
@@ -1166,6 +1191,7 @@ class GenerationLoweringMixin:
             self._emit_module_teardown()
             _codegen_log(self, debug_codegen, "module teardown end")
             _emit_exported_function_adapters(self)
+            _emit_declared_method_adapters(self)
 
         # Direct-mode shared frame landings reference two module tables whose
         # length is known only now; size them before any rendering/capture.

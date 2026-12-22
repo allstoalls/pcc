@@ -9397,6 +9397,43 @@ def py_obj_load_method(obj, name, out_self):
     return py_obj_getattr_for_call(obj, name, out_self)
 
 
+@c_abi_export("py_obj_method_has_native_entry")
+def py_obj_method_has_native_entry(obj, name, entry) -> int:
+    """1 if `obj.name` is a plain method whose native entry is `entry`.
+
+    A caller that expects one class's method asks this about the receiver it
+    evaluated, and calls that body directly instead of loading the method.
+    It answers from the resolution `py_obj_load_method` records and runs no
+    user code. An outcome not recorded yet answers 0: the caller's ordinary
+    call then resolves and records it.
+    """
+    if not _ptr_is_instance(obj):
+        return 0
+    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+    record = _attr_res_find(cls, name, _ATTR_RES_METHOD)
+    if ptr_is_null(record) != 0:
+        return 0
+    func = load_ptr(record, 16)
+    # Offsets 56 and 80 are the native entry and a bound function's receiver.
+    if ptr_eq(load_ptr(func, 56), entry) == 0 or ptr_is_null(load_ptr(func, 80)) == 0:
+        return 0
+    dyn_slot = _dynamic_attr_slot(obj)
+    if ptr_is_null(dyn_slot) != 0:
+        return 1
+    own_dict = pcc_gc_load_ptr(obj, dyn_slot)
+    if ptr_is_null(own_dict) != 0:
+        return 1
+    # The instance's own dict answers before a class function does.
+    shadow = stack_alloc(C_POINTER_SIZE)
+    store_ptr(shadow, 0, null())
+    status: int = pcc_dict_get_name_bytes(own_dict, name, strlen(name), shadow)
+    if status == 1:
+        py_decref(load_ptr(shadow, 0))
+    if status != 0:
+        return 0
+    return 1
+
+
 define_global_i32("pcc_load_method_snapshot_frame_map", 4)
 
 
@@ -10337,11 +10374,12 @@ def py_obj_special_state(value, name) -> int:
     return state
 
 
-# The `__eq__`, `__str__` or `__repr__` a class selects, keyed by the class
-# and the name, as `__getattribute__` absence is keyed by the class: every
-# comparison of two instances asks for `__eq__` before the named binary
-# protocol (an ``x in list`` scan once per element), and every str()/repr()
-# of an instance for its method. The selection is the protocol's own
+# The method a class selects for one of the names in _special_method_name,
+# keyed by the class and the name, as `__getattribute__` absence is keyed by
+# the class: every comparison of two instances asks for its method before the
+# named binary protocol (an ``x in list`` scan once per element), and every
+# str(), repr() or len() of an instance, loop step and ``with`` statement
+# for its own. The selection is the protocol's own
 # (_special_lookup_locked over the MRO and the builtin namespaces it
 # consults): no method, a plain function (a namespace or method-table entry
 # holding a non-builtin PY_TYPE_FUNC), or anything else, which only the
@@ -10355,6 +10393,12 @@ _SPECIAL_METHOD_ENTRY_SIZE = 32
 _SPECIAL_EQ = 0
 _SPECIAL_STR = 1
 _SPECIAL_REPR = 2
+_SPECIAL_LEN = 3
+# The other comparisons: this plus the operator, 0..5 being < <= == != > >=.
+_SPECIAL_COMPARE = 4
+_SPECIAL_NEXT = 10
+_SPECIAL_ENTER = 11
+_SPECIAL_EXIT = 12
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
@@ -10365,12 +10409,34 @@ def _special_method_name(which: int):
         return cstr("__str__")
     if which == _SPECIAL_REPR:
         return cstr("__repr__")
+    if which == _SPECIAL_LEN:
+        return cstr("__len__")
+    if which == _SPECIAL_COMPARE:
+        return cstr("__lt__")
+    if which == _SPECIAL_COMPARE + 1:
+        return cstr("__le__")
+    if which == _SPECIAL_COMPARE + 3:
+        return cstr("__ne__")
+    if which == _SPECIAL_COMPARE + 4:
+        return cstr("__gt__")
+    if which == _SPECIAL_COMPARE + 5:
+        return cstr("__ge__")
+    if which == _SPECIAL_NEXT:
+        return cstr("__next__")
+    if which == _SPECIAL_ENTER:
+        return cstr("__enter__")
+    if which == _SPECIAL_EXIT:
+        return cstr("__exit__")
     return cstr("__eq__")
 
 
 def _special_method_entry(table, cls, which: int):
-    # A class's three names occupy neighbouring entries.
-    index: int = ((ptr_to_int(cls) >> 2) | which) & (_SPECIAL_METHOD_ENTRIES - 1)
+    # Four names of one class occupy neighbouring entries; each further group
+    # of four is a quarter of the table away.
+    index: int = ((ptr_to_int(cls) >> 2) | (which & 3)) + (which >> 2) * (
+        _SPECIAL_METHOD_ENTRIES // 4
+    )
+    index = index & (_SPECIAL_METHOD_ENTRIES - 1)
     return ptr_add(table, index * _SPECIAL_METHOD_ENTRY_SIZE)
 
 
@@ -10512,6 +10578,180 @@ def py_instances_eq_function(a, b) -> int:
     if truth != 0:
         return 1
     return 0
+
+
+def _comparison_special(op: int) -> int:
+    if op == 2:
+        return _SPECIAL_EQ
+    return _SPECIAL_COMPARE + op
+
+
+def _compare_reflected_call(method, self_obj, other):
+    called = stack_alloc(8)
+    store_i64(called, 0, 0)
+    result = _eq_vector_call(method, self_obj, other, called)
+    if load_i64(called, 0) != 0:
+        return result
+    # No vector entry or another signature: the ordinary call binds it.
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        return _class_require_result(
+            null(), cstr("py_tuple_new"), cstr("comparison argument tuple allocation failed"),
+        )
+    py_tuple_set_item(args, 0, other)
+    result = py_obj_call_method(method, self_obj, args)
+    py_decref(args)
+    return result
+
+
+@c_abi_export("py_instances_compare_function")
+def py_instances_compare_function(a, b, op: int, handled):
+    """``a <op> b`` (op 0..5 being < <= == != > >=) for two native instances
+    of one class whose method for it is a plain function with a vector entry
+    (Language Reference 3.3.1, rich comparison): ``a.method(b)``, then on
+    NotImplemented the reflected method of ``b``; with one class neither
+    operand has priority. Returns the method's own result with ``handled``
+    1, or NULL with an exception. NULL without one means that no method
+    decided: ``handled`` is 2 when both returned NotImplemented and 3 when
+    the class selects no reflected method, which leaves the comparison to a
+    builtin base; it is 0, with nothing called, when the named binary
+    protocol must decide.
+
+    As the protocol does, both methods are selected once, before the first
+    call, and the callee runs with no pending exception."""
+    store_i64(handled, 0, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if not _special_native_instance(a) or not _special_native_instance(b):
+        return null()
+    cls = pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    if ptr_eq(cls, pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))) == 0:
+        return null()
+    entry = _class_special_selection(cls, _comparison_special(op))
+    if ptr_is_null(entry) != 0:
+        return null()
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return null()
+    function = load_ptr(entry, 16)
+    # < and > reflect each other, as <= and >= do; == and != themselves.
+    reflected_op: int = op
+    if op < 2:
+        reflected_op = op + 4
+    elif op > 3:
+        reflected_op = op - 4
+    entry = _class_special_selection(cls, _comparison_special(reflected_op))
+    if ptr_is_null(entry) != 0:
+        return null()
+    if load_i32(entry, 12) == _SELECTS_OTHER:
+        return null()
+    reflected = load_ptr(entry, 16)
+    py_incref(function)
+    if ptr_is_null(reflected) == 0:
+        py_incref(reflected)
+    result = _eq_vector_call(function, a, b, handled)
+    if ptr_is_null(result) == 0:
+        if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
+            py_decref(result)
+            result = null()
+            store_i64(handled, 0, 3)
+            if ptr_is_null(reflected) == 0:
+                store_i64(handled, 0, 1)
+                result = _compare_reflected_call(reflected, b, a)
+                if ptr_is_null(result) == 0:
+                    if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
+                        py_decref(result)
+                        result = null()
+                        store_i64(handled, 0, 2)
+    if ptr_is_null(reflected) == 0:
+        py_decref(reflected)
+    py_decref(function)
+    return result
+
+
+@c_abi_export("py_instance_special_function")
+def py_instance_special_function(o, which: int, handled):
+    """``type(o).__len__(o)`` (``which`` 3), ``__next__`` (10) or
+    ``__enter__`` (11) for a native instance whose class's method is a plain
+    function with a vector entry: the method's own result, unchecked, or
+    NULL with an exception. Stores 1 in ``handled`` for those answers; 0,
+    with nothing called, when the named protocol must decide."""
+    store_i64(handled, 0, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if not _special_native_instance(o):
+        return null()
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, which)
+    if ptr_is_null(entry) != 0:
+        return null()
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return null()
+    function = load_ptr(entry, 16)
+    py_incref(function)
+    result = py_func_try_vector_call_method_roots(function, o, null(), 0, handled)
+    py_decref(function)
+    return result
+
+
+@c_abi_export("py_instance_is_plain_context")
+def py_instance_is_plain_context(o) -> int:
+    """1 when ``o`` is a native instance whose class selects plain functions
+    for ``__exit__`` and ``__enter__``: no lookup of either can fail or run
+    code. 0 when the general lookups must decide."""
+    if not _special_native_instance(o):
+        return 0
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return 0
+    entry = _class_special_selection(cls, _SPECIAL_EXIT)
+    if ptr_is_null(entry) != 0:
+        return 0
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return 0
+    entry = _class_special_selection(cls, _SPECIAL_ENTER)
+    if ptr_is_null(entry) != 0:
+        return 0
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return 0
+    return 1
+
+
+@c_abi_export("py_instance_exit_function")
+def py_instance_exit_function(o, exc_type, exc, traceback, handled):
+    """``type(o).__exit__(o, exc_type, exc, traceback)`` under the contract
+    of py_instance_special_function."""
+    store_i64(handled, 0, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if ptr_is_null(exc_type) != 0 or ptr_is_null(exc) != 0 or ptr_is_null(traceback) != 0:
+        return null()  # the general call replaces a missing value by None
+    if not _special_native_instance(o):
+        return null()
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, _SPECIAL_EXIT)
+    if ptr_is_null(entry) != 0:
+        return null()
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return null()
+    values = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(values, 0, exc_type)
+    store_ptr(values, C_POINTER_SIZE, exc)
+    store_ptr(values, 2 * C_POINTER_SIZE, traceback)
+    sources = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(sources, 0, values)
+    store_ptr(sources, C_POINTER_SIZE, ptr_add(values, C_POINTER_SIZE))
+    store_ptr(sources, 2 * C_POINTER_SIZE, ptr_add(values, 2 * C_POINTER_SIZE))
+    function = load_ptr(entry, 16)
+    py_incref(function)
+    result = py_func_try_vector_call_method_roots(function, o, sources, 3, handled)
+    py_decref(function)
+    return result
 
 
 @c_abi_export("py_instance_text_function")

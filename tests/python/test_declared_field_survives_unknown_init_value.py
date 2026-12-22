@@ -112,9 +112,9 @@ def test_declared_field_reference(tmp_path):
 def test_declared_field_keeps_its_class_through_untyped_init(tmp_path, monkeypatch):
     text = _emit(tmp_path, monkeypatch)
     use = _function_body(text, "use")
+    # The declared class admits the direct body, once the live method matches.
     assert use.count("@user_declared_Arena_get3(") == 2
-    assert "@py_obj_load_method(" not in use
-    assert "@py_obj_call_loaded_method(" not in use
+    assert use.count("@py_obj_method_has_native_entry(") == 2
     # A constructor None keeps the field dyn: the read goes by name.
     reset = _function_body(text, "reset")
     assert "@user_declared_Arena_get3(" not in reset

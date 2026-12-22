@@ -624,17 +624,20 @@ class NumericBuiltinLoweringMixin:
         return False
 
     def _min_max_obj_lt_class(self, arg):
-        """If ``arg`` is a list whose element class has a resolvable user
-        ``__lt__``, return ``(class_name, elem_ty)``; else ``None``. Mirrors
-        the element-class detection used by the sorted() fix (#54): a list
-        literal of constructor calls (``_list_elem_class_hint_for_expr``) or a
-        named list variable (``env_list_elem_class_hint``)."""
+        """If ``arg`` is a list of valueclass boxes with a user ``__lt__``,
+        return ``(class_name, elem_ty)``; else ``None``. The element class
+        comes from a list literal of constructor calls
+        (``_list_elem_class_hint_for_expr``) or a named list variable
+        (``env_list_elem_class_hint``). An ordinary class is only a hint: the
+        list can hold any object, so its items use rich comparison in
+        ``py_obj_min_max``, as sorted() does."""
         class_name = self._list_elem_class_hint_for_expr(arg)
         if class_name is None and isinstance(arg, Name):
             class_name = self.env_list_elem_class_hint.get(arg.ident)
         if class_name is None:
             return None
-        if self._resolve_method_mro(class_name, "__lt__") is None:
+        info = self._resolve_method_mro(class_name, "__lt__")
+        if info is None or not info.valueclass:
             return None
         elem_ty = (
             arg.ty.elem if isinstance(arg.ty, ListType) else DynType(name="dyn")
@@ -777,13 +780,8 @@ class NumericBuiltinLoweringMixin:
         # does; the call lowering routes those calls before they reach here.
         if expr.kwargs:
             return None
-        # A list whose element class defines a user __lt__: the i64-accumulator
-        # fold below reads instance pointers as integers (comparing addresses),
-        # and the py_obj_min_max route is __lt__-blind (runtime cmp_threeway
-        # pointer-compares). Route to a static-__lt__ object fold instead —
-        # the min/max sibling of the sorted() fix (#54). Only when there is no
-        # key= (or other) kwarg; default= is handled inside the fold. See
-        # docs/investigations/sorted-min-max-custom-lt-not-used-no-libpython.md.
+        # A list of valueclass boxes with a user __lt__ keeps its static fold:
+        # the boxes do not use generic instance protocol dispatch.
         obj_lt = self._min_max_obj_lt_class(arg)
         if obj_lt is not None and not any(
             k != "default" for k, _ in (expr.kwargs or ())

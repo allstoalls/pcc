@@ -285,13 +285,27 @@ class AsyncWithLoweringMixin:
             if not hasattr(self, "_slot_call_result_sinks"):
                 self._slot_call_result_sinks = []
             self._slot_call_result_sinks.append((None, enter_root, False))
+            # The class of any other context expression is a hint: the live
+            # manager's type selects __enter__, as py_context_exit does __exit__.
+            direct = (self._receiver_class_is_proven(ctx_expr)
+                      or self._method_keeps_low_level_abi(enter_info, "__enter__"))
             try:
-                self._emit_direct_method_call(
-                    enter_fn, self.builder.load(context_root), enter_info, "__enter__", (),
-                    result_slot=enter_root,
-                )
+                if direct:
+                    self._emit_direct_method_call(
+                        enter_fn, self.builder.load(context_root), enter_info, "__enter__", (),
+                        result_slot=enter_root,
+                    )
+                else:
+                    self._slot_call_runtime_call(
+                        "py_context_check", (context_root,),
+                        span=getattr(ctx_expr, "span", stmt.span),
+                    )
+                    self._slot_call_runtime_call(
+                        "py_context_enter", (context_root,), result_slot=enter_root, span=stmt.span,
+                    )
             finally:
                 _expr, _root, published = self._slot_call_result_sinks.pop()
+            published = published or not direct
             if not published and isinstance(enter_fn.function_type.return_type, ir.VoidType):
                 # ``def __enter__(self) -> None`` returns nothing natively;
                 # its value, the one an ``as`` target binds, is None.

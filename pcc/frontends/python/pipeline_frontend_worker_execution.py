@@ -63,6 +63,8 @@ def _release_direct_frontend_state(codegen, collect: bool = True) -> None:
     codegen._module_global_init_flags.clear()
     codegen._funcdef_functions.clear()
     codegen._native_symbol_funcdefs.clear()
+    codegen._native_adapter_bodies.clear()
+    codegen._declared_method_adapters.clear()
     codegen._fn_err_exit_blocks.clear()
     codegen._direct_indexed_module = None
     # Function <-> Block and codegen <-> ClassLowering are intentional host

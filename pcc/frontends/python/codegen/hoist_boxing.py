@@ -91,7 +91,7 @@ def _cell_clear(name, span):
                   value=_cell_unbound(span), annotation=None)
 
 
-_COMPREHENSION_SENTINELS = (
+COMPREHENSION_SENTINELS = (
     "__listcomp__",
     "__setcomp__",
     "__genexpr__",
@@ -441,7 +441,7 @@ def _comprehension_parts(node):
     if not isinstance(node, Call) or not isinstance(node.func, Name):
         return None
     ident = node.func.ident
-    if not name_in(_COMPREHENSION_SENTINELS, ident):
+    if not name_in(COMPREHENSION_SENTINELS, ident):
         return None
     clauses = []
     if ident.startswith("__"):

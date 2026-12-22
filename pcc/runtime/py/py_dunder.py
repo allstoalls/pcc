@@ -56,6 +56,10 @@ py_user_special_dispatch = extern(
 )
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_instance_text_function = extern("py_instance_text_function", (c_ptr, c_int64, c_ptr), c_ptr)
+py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
+py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 PyCallable_Check = extern("PyCallable_Check", (c_ptr,), c_int32)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
@@ -595,7 +599,49 @@ def py_user_iter_dispatch(o):
 
 @c_abi_export("py_user_next_dispatch")
 def py_user_next_dispatch(o):
+    # A loop asks once per item: a plain function answers through its vector
+    # entry, and anything else through the named protocol.
+    handled = stack_alloc(8)
+    item = py_instance_special_function(o, 10, handled)
+    if load_i64(handled, 0) != 0:
+        return item
     return py_user_special_dispatch(o, cstr("__next__"), null(), null(), 0, 0, null(), null())
+
+
+@c_abi_export("py_obj_async_iter")
+def py_obj_async_iter(o):
+    """The asynchronous iterator ``async for`` steps over ``o`` (Language
+    Reference 8.9.2): ``type(o).__aiter__(o)``, NEW, or NULL with an
+    exception. Its class must have ``__anext__``."""
+    handled = stack_alloc(8)
+    store_i64(handled, 0, 0)
+    iterator = py_user_special_dispatch(o, cstr("__aiter__"), null(), null(), 0, 0, null(), handled)
+    if load_i64(handled, 0) == 0:
+        if py_err_occurred() == 0:
+            py_raise_type_named_error(
+                cstr("'async for' requires an object with __aiter__ method, got "), o, cstr(""))
+        return null()
+    if ptr_is_null(iterator) == 0 and py_obj_special_present(iterator, cstr("__anext__")) == 0:
+        py_raise_type_named_error(
+            cstr("'async for' received an object from __aiter__ that does not implement __anext__: "),
+            iterator, cstr(""))
+        py_decref(iterator)
+        return null()
+    return iterator
+
+
+@c_abi_export("py_obj_async_next")
+def py_obj_async_next(iterator):
+    """``type(iterator).__anext__(iterator)``: the NEW awaitable ``async for``
+    waits for, or NULL with an exception."""
+    handled = stack_alloc(8)
+    store_i64(handled, 0, 0)
+    awaitable = py_user_special_dispatch(
+        iterator, cstr("__anext__"), null(), null(), 0, 0, null(), handled)
+    if load_i64(handled, 0) == 0 and py_err_occurred() == 0:
+        py_raise_type_named_error(
+            cstr("'async for' requires an iterator with __anext__ method, got "), iterator, cstr(""))
+    return awaitable
 
 
 @c_abi_export("py_user_del_pending")

@@ -22,6 +22,7 @@ from pcc.frontends.python.py_ast import (
     ListExpr,
     ListType,
     Name,
+    RawPointerType,
     StrLit,
     StrType,
     TupleExpr,
@@ -396,10 +397,22 @@ class BuiltinTypeAttrLoweringMixin:
         arg = expr.args[0]
         weak_dict_kind = self._weak_dict_kind_for_expr(arg)
         # Class-based ``__len__`` fast path.
-        dunder = self._try_dispatch_dunder_unary(
-            arg, "__len__", (), result_slot=self._slot_call_result_sink(expr),
-        )
+        target = self._dunder_dispatch_target(arg, "__len__")
+        if target is not None:
+            method = target[1].methods["__len__"]
+            declared = self._native_class_method_def(target[1], "__len__")
+            if (method.name in self._manual_pointer_abi_functions
+                    or declared is not None and isinstance(declared.return_ty, RawPointerType)):
+                raise L1CodegenError("raw-pointer method ABI cannot publish into a managed operand root")
+        dunder = self._try_dispatch_dunder_unary(arg, "__len__", ())
         if dunder is not None:
+            if isinstance(dunder.type, ir.PointerType):
+                # The method answers an object: len() accepts an index that
+                # fits and is not negative, and raises for any other.
+                dunder = self.builder.call(
+                    self.runtime["py_user_len_result"], [dunder], name=self._fresh("user.len"),
+                )
+                self._emit_post_call_err_check(self._expr_span_or_none(expr))
             return dunder
         obj = self._emit_expr(arg)
         # CPython-backed value: dispatch through py_cpy_len (PyObject_Length).
