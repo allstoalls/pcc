@@ -344,8 +344,8 @@ class CppParser:
         if self.function_name_objects:
             from pcc.frontends.cpp.function_names import used_objects
             declarations = used_objects(self, declarations + instances) + declarations
-        from pcc.frontends.cpp.static_data_members import reject_constant_addresses
-        reject_constant_addresses(c_ast.FileAST(declarations + instances), self.constant_member_uses)
+        from pcc.frontends.cpp.static_data_members import define_addressed_constants
+        declarations = define_addressed_constants(self, c_ast.FileAST(declarations + instances)) + declarations
         declarations += self.inline_constant_objects
         if instances or self.inline_constant_objects:
             # Instances may call declarations appearing anywhere earlier in

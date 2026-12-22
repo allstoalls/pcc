@@ -776,10 +776,9 @@ conditions and logical operators. Conversion to a reference or a class,
 conversion function templates, and a built-in operator whose operand has
 several conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).
-A `static constexpr` integral member is used
-by value: taking its address or binding a reference to it is diagnosed. Where
-the object format has no weak data (Mach-O), the same rule covers static members
-of class templates and inline variable templates. A class template member
+A `static constexpr` member of scalar type is used by value. The unit defines
+the object, as a weak definition, only if something needs its address. On
+Windows and for floating and function pointer constants that use is diagnosed. A class template member
 may take its initial value from an integral template parameter or a known
 integral constant. The [template tests](../tests/cpp/test_cpp_class_template_static_constants.py)
 check that separate specializations own distinct objects on ELF and that

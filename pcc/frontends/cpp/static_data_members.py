@@ -96,7 +96,7 @@ def constant_value(parser, symbol, coord):
 def used_by_value(parser, expression):
     """Note an lvalue that has a value but no object, until its uses are known."""
     expression.by_value = True
-    parser.constant_member_uses.append(expression.node)
+    parser.constant_member_uses.append((expression.node, expression.symbol))
     return expression
 
 
@@ -107,18 +107,51 @@ def has_inline_definitions(parser):
     return supports_external_odr_data_definitions(parser.types.target_triple)
 
 
-def reject_constant_addresses(tree, uses):
-    """An address, or a reference, needs the object that is never emitted."""
-    if not uses:
-        return tree
-    values = {id(node) for node in uses}
-    pending = [tree]
+def _constant_object(parser, symbol, declarations):
+    """[dcl.constexpr]/1, [class.static.data]/3: a constexpr member is inline, so each unit can define it."""
+    if getattr(symbol, "constexpr_member", False) is False or symbol.constant_node is not None or (
+            not has_inline_definitions(parser) or symbol.constant_fact.status == floating_constants.FLOATING):
+        return False
+    if symbol.object_declaration is None:
+        declaration = parser._decl(symbol.c_name, symbol.dtype, symbol.coord)
+        declaration.storage = ["static" if symbol.internal_linkage else "extern"]
+        definition = parser._decl(symbol.c_name, symbol.dtype, symbol.coord,
+                                  constant_value(parser, symbol, symbol.coord).node)
+        if symbol.internal_linkage:
+            definition.storage = ["static"]
+        else:
+            definition.definition_linkage = "external_odr_data"
+        symbol.object_declaration = declaration
+        declarations.append(declaration)
+        parser.inline_constant_objects.append(definition)
+    return True
+
+
+def define_addressed_constants(parser, tree):
+    """Give an object to each constant member whose address is used. Returns the declarations to put first."""
+    values = {id(node): symbol for node, symbol in parser.constant_member_uses}
+    declarations, pending = [], [tree] if values else []
+
+    def object_of(node):
+        if id(node) not in values:
+            return node
+        symbol = values[id(node)]
+        if symbol is None:
+            # A conditional expression between constants, cast to their type.
+            chosen = node.expr
+            return c_ast.UnaryOp("*", c_ast.TernaryOp(
+                chosen.cond, c_ast.UnaryOp("&", object_of(chosen.iftrue), node.coord),
+                c_ast.UnaryOp("&", object_of(chosen.iffalse), node.coord), node.coord), node.coord)
+        if not _constant_object(parser, symbol, declarations):
+            _gap("the address of this inline constant requires its definition", node.coord)
+        return c_ast.ID(symbol.c_name, node.coord)
+
     while pending:
         node = pending.pop()
-        if isinstance(node, c_ast.UnaryOp) and node.op == "&" and id(node.expr) in values:
-            _gap("the address of this inline constant requires its definition", node.coord)
+        if isinstance(node, c_ast.UnaryOp) and node.op == "&":
+            node.expr = object_of(node.expr)
         pending.extend(child for _, child in node.children())
-    return tree
+    return declarations
 
 
 def declare_placeholder(parser, definition):
@@ -160,7 +193,8 @@ def _declare_constant(parser, name, dtype, definition):
     parser._expect("=")
     if parser._peek().value == "{":
         _gap("list initialization of a constexpr static data member is not implemented", parser._peek().coord)
-    expression = parser._expression()
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, parser._expression(), unqualified(dtype), coord)
     parser._require_value(expression)
     parser._convert(expression, dtype, coord)
     proof = converted_fact(parser._constant_fact(expression), unqualified(dtype), parser.types, coord)
@@ -255,6 +289,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     symbol.internal_linkage = internal
     definition.scope.declare(symbol)
     symbol.inline_object, symbol.constant_node = inline_object, node
+    symbol.object_declaration = None
     if constexpr is not None:
         symbol.constexpr_member = True
         symbol.value_only_constant = inline_object is None

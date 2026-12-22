@@ -108,6 +108,12 @@ int cpp_test_entry(){
 template<class T> inline constexpr int width=sizeof(T);
 template<class T,T v> struct constant{static constexpr T value=v;};
 int cpp_test_entry(){int a[width<short>];return width<double>*1000+sizeof(a)*100+constant<int,7>::value*10+constant<bool,true>::value;}'''),
+    ('objects-of-class-constants', 40353, r'''
+struct S{static constexpr int k=3;static constexpr int m=4;enum E{A,B};static constexpr E e=B;};
+namespace{struct Hidden{static constexpr int k=5;};}
+int read(const int&r){return r;} const int*p(){return &S::k;} const int*hidden(){return &Hidden::k;}
+int choose(int c){const int*q=&(c?S::k:S::m);return *q;}
+int cpp_test_entry(){const S::E*e=&S::e;return choose(0)*10000+read(S::k)*100+*hidden()*10+(p()==&S::k)+1+*e;}'''),
     ('objects-of-constants-of-templates', 83817, r'''
 template<class T> inline constexpr int width=sizeof(T);
 template<class T,T v> struct constant{static constexpr T value=v;};
@@ -144,14 +150,8 @@ INVALID = (
 )
 # Valid C++17 that must stay diagnosed, never miscompiled.
 GAPS = (
-    ('address-of-a-static-constant',
-     'struct S{static constexpr int k=3;};const int*p(){return &S::k;}',
-     'cpp.unsupported.static-data-members'),
-    ('reference-to-a-static-constant',
-     'struct S{static constexpr int k=3;};int f(const int&r){return r;}int g(){return f(S::k);}',
-     'cpp.unsupported.static-data-members'),
-    ('address-of-a-conditional-static-constant',
-     'struct S{static constexpr int k=3;static constexpr int m=4;};int f(int c){const int*q=&(c?S::k:S::m);return *q;}',
+    ('address-of-a-floating-static-constant',
+     'struct S{static constexpr double k=3;};const double*p(){return &S::k;}',
      'cpp.unsupported.static-data-members'),
 )
 
