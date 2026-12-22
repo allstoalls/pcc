@@ -864,6 +864,20 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.dataclass_bodies"] = {
+        "annotation_marker": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("node", ("dyn",)), _export_arg("imports", ("dyn",))),
+        ),
+        "annotation_texts": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("class_name", ("dyn",)), _export_arg("body", ("dyn",)),
+             _export_arg("imports", ("dyn",)), _export_arg("lifter", ("dyn",)),
+             _export_arg("classes", ("dyn",))),
+        ),
+    }
     out["pcc.frontends.python.typeddict_classes"] = {
         "lower_typeddict_classes": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),

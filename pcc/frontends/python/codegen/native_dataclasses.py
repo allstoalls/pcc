@@ -10,7 +10,6 @@ from pcc.frontends.python.py_ast import (
     Call,
     Name,
 )
-from pcc.frontends.python.codegen import marshal
 
 
 _I8 = ir.IntType(8)
@@ -50,93 +49,75 @@ class NativeDataclassesLoweringMixin:
             kind = self._native_builtin_value_kind_for_expr(expr.func)
         if kind != "dataclasses.replace":
             return None
-        obj_val = self._emit_expr(positional[0])
-        obj_val = marshal.marshal_to_object(
-            self.builder,
-            self.module,
-            self.runtime,
-            obj_val,
-            positional[0].ty,
-        )
+        if kwdict_expr is not None and expr.kwargs:
+            return None
+        operand_exprs = [positional[0]]
         if kwdict_expr is not None:
-            if expr.kwargs:
-                return None
-            kwdict_val = self._emit_expr(kwdict_expr)
-            kwdict_obj = marshal.marshal_to_object(
-                self.builder,
-                self.module,
-                self.runtime,
-                kwdict_val,
-                kwdict_expr.ty,
-            )
-            result = self.builder.call(
-                self.runtime["py_dataclass_replace_from_dict"],
-                [obj_val, kwdict_obj],
-                name=self._fresh("dataclasses.replace.kwdict"),
-            )
-            return self._publish_dataclass_replace_result(expr, result)
-
-        n_kw = len(expr.kwargs)
-        if n_kw == 0:
-            names_ptr = ir.Constant(_CSTR, None)
-            vals_ptr = ir.Constant(_CSTR, None)
-        else:
-            names_arr_ty = ir.ArrayType(_CSTR, n_kw)
-            vals_arr_ty = ir.ArrayType(_CSTR, n_kw)
-            names_arr = self._alloca_in_entry(
-                names_arr_ty,
-                name=self._fresh("replace.kwn"),
-            )
-            vals_arr = self._alloca_in_entry(
-                vals_arr_ty,
-                name=self._fresh("replace.kwv"),
-            )
-            for i, (kw_name, kw_expr) in enumerate(expr.kwargs):
-                name_gv = self._cstr_global(
-                    kw_name,
-                    f".replace.kwname.{i}.{kw_name}",
+            operand_exprs.append(kwdict_expr)
+        for _name, value_expr in expr.kwargs:
+            operand_exprs.append(value_expr)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("dataclasses.replace.result")
+            roots.append(output)
+        operands = []
+        try:
+            for operand_expr in operand_exprs:
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                operand = self._emit_slot_call_operand(operand_expr, "dataclasses.replace.argument")
+                operands.append(operand)
+                roots.append(operand)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            if kwdict_expr is not None:
+                self._slot_call_runtime_call(
+                    "py_dataclass_replace_from_dict", tuple(operands), result_slot=output, span=expr.span,
                 )
-                ngep = self.builder.gep(
-                    names_arr,
-                    [ir.Constant(_I32, 0), ir.Constant(_I32, i)],
-                    inbounds=True,
-                    name=self._fresh(f"replace.kwn.{i}"),
+            else:
+                names_ptr, vals_ptr = self._dataclass_replace_vectors(expr.kwargs, operands[1:])
+                self._slot_call_runtime_call(
+                    "py_dataclass_replace", (operands[0],), result_slot=output,
+                    suffix_args=(ir.Constant(_I64, len(expr.kwargs)), names_ptr, vals_ptr),
+                    span=expr.span,
                 )
-                self.builder.store(self._ptr_to_cstr(name_gv), ngep)
+            self._release_slot_call_roots(tuple(operands))
+            if sink is None:
+                return self._take_slot_call_root(output, source_expr=expr)
+            return self.builder.load(output, name=self._fresh("dataclasses.replace.current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
 
-                val_obj = self._emit_expr_as_pcc_object(kw_expr)
-                vgep = self.builder.gep(
-                    vals_arr,
-                    [ir.Constant(_I32, 0), ir.Constant(_I32, i)],
-                    inbounds=True,
-                    name=self._fresh(f"replace.kwv.{i}"),
+    def _dataclass_replace_vectors(self, kwargs, value_roots):
+        """The C arrays of the changed fields' names and rooted values."""
+        count = len(kwargs)
+        if count == 0:
+            return ir.Constant(_CSTR, None), ir.Constant(_CSTR, None)
+        names = self._alloca_in_entry(ir.ArrayType(_CSTR, count), name=self._fresh("replace.kwn"))
+        values = self._alloca_in_entry(ir.ArrayType(_CSTR, count), name=self._fresh("replace.kwv"))
+        for index in range(count):
+            field_name = kwargs[index][0]
+            root = value_roots[index]
+            value = root
+            if not self._value_is_never_gc_object(root):
+                value = self.builder.load(root, name=self._fresh("replace.value"))
+            name_gv = self._cstr_global(field_name, f".replace.kwname.{index}.{field_name}")
+            for array, item in ((names, self._ptr_to_cstr(name_gv)), (values, value)):
+                slot = self.builder.gep(
+                    array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)],
+                    inbounds=True, name=self._fresh("replace.slot"),
                 )
-                self.builder.store(val_obj, vgep)
-            names_ptr = self.builder.bitcast(
-                names_arr,
-                _CSTR,
-                name=self._fresh("replace.kwn.p"),
-            )
-            vals_ptr = self.builder.bitcast(
-                vals_arr,
-                _CSTR,
-                name=self._fresh("replace.kwv.p"),
-            )
-
-        result = self.builder.call(
-            self.runtime["py_dataclass_replace"],
-            [obj_val, ir.Constant(_I64, n_kw), names_ptr, vals_ptr],
-            name=self._fresh("dataclasses.replace"),
+                self.builder.store(item, slot)
+        return (
+            self.builder.bitcast(names, _CSTR, name=self._fresh("replace.kwn.p")),
+            self.builder.bitcast(values, _CSTR, name=self._fresh("replace.kwv.p")),
         )
-        return self._publish_dataclass_replace_result(expr, result)
-
-    def _publish_dataclass_replace_result(self, expr, result):
-        """Both replacement helpers return the newly allocated instance owner."""
-        output = self._slot_call_result_sink(expr)
-        if output is not None:
-            self._publish_slot_call_owned(output, result, label="dataclass replacement")
-        self._note_owned_object_value(result)
-        return result
 
 
 __all__ = ["NativeDataclassesLoweringMixin"]

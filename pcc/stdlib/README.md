@@ -55,7 +55,7 @@ not rebuilding all of CPython.
 | `inspect` | skeleton | signature, predicates including isbuiltin, dynamic getmro, getmembers/getdoc/unwrap |
 | `weakref` | provider | builtin dispatch owns ref/proxy and the no-argument weak dictionaries; WeakSet from `_weakrefset` |
 | `_weakrefset` | port | CPython 3.15 `Lib/_weakrefset.py` over the native `ref` |
-| `dataclasses` | finite port | The compiler expands `@dataclass` and its field options; `fields`, `is_dataclass`, `asdict`, `astuple`, `replace`. `replace` does not run `__post_init__` yet, `ClassVar` fields count as ordinary ones, and `KW_ONLY` and `InitVar` are missing. |
+| `dataclasses` | finite port | The compiler expands `@dataclass` and its field options; `fields`, `is_dataclass`, `asdict`, `astuple`, `replace`, `ClassVar`, `InitVar`, `KW_ONLY` and the generated docstring. A docstring needs every annotation to be a name, a subscript or a union the compiler can write; `__replace__` is missing. |
 | `ast` | finite port | Node classes, `parse` through `_ast_parser`, `dump`, `literal_eval`, walkers, visitors and location helpers for the Python 3.15 grammar. No `unparse`, type comments, `feature_version` or `optimize`. |
 | `builtins` | skeleton | int/str/bytes/bool/list/dict/... constructors |
 

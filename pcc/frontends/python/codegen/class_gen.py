@@ -149,6 +149,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.class_body_statements import run_call_parts
+from pcc.frontends.python.dataclass_bodies import IMPORTED_CLASS, TYPES_ATTRIBUTE, UNKNOWN
 from pcc.frontends.python.method_decorators import (
     implicit_classmethod,
     public_method_name,
@@ -157,6 +158,7 @@ from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.pipeline_exports import (
     dataclass_field_flags,
     dataclass_kw_only,
+    dataclass_marker,
     dataclass_spec_fields,
     dataclass_spec_text,
 )
@@ -3283,7 +3285,9 @@ class ClassLowering:
             if info.dataclass_generated_init and not info.dynamic_layout:
                 # A field(init=False) without a default has a slot but no
                 # assignment in the constructor.
-                for field_name, _flags in dataclass_spec_fields(info.dataclass_spec):
+                for field_name, flags in dataclass_spec_fields(info.dataclass_spec):
+                    if "v" in flags or "x" in flags:
+                        continue  # an InitVar or a ClassVar has no slot
                     field_name = _mangle_private_name(cd.name, field_name)
                     if field_name not in info.field_names:
                         info.field_names.append(field_name)
@@ -3647,7 +3651,18 @@ class ClassLowering:
     ) -> FuncDef:
         span = cd.span
         str_ty = StrType(name="str")
-        expr: Expr = StrLit(span=span, ty=str_ty, value=cd.name + "(")
+        # The receiver's class, which may be a subclass of this one.
+        qualname = Attr(
+            span, DynType("dyn"), self._dataclass_self_attr(span, "__class__"), "__qualname__",
+        )
+        expr: Expr = BinOp(
+            span=span, ty=str_ty, op="+",
+            lhs=Call(
+                span, str_ty, Name(span, DynType("dyn"), "str"), (qualname,), (),
+                builtin_callee=True,
+            ),
+            rhs=StrLit(span=span, ty=str_ty, value="("),
+        )
         for idx, field_name in enumerate(field_names):
             if idx:
                 expr = BinOp(
@@ -3800,6 +3815,33 @@ class ClassLowering:
             is_async=False,
         )
 
+    def _dataclass_types(self, statement: Assign, user_has_init: bool) -> Assign:
+        """The annotation texts a dataclass publishes for its docstring, with
+        the module of each imported class. A leading "!" says that the
+        constructor is the program's own; line ``__init__`` has its parameters."""
+        lines = []
+        for line in statement.value.value.split("\n"):
+            name, _tab, text = line.partition("\t")
+            pieces = text.split(IMPORTED_CLASS)
+            resolved = pieces[0]
+            for piece in pieces[1:]:
+                end = 0
+                while end < len(piece) and (piece[end].isalnum() or piece[end] == "_"):
+                    end += 1
+                info = self.classes.get(piece[:end])
+                if info is None or not info.owning_module:
+                    resolved = UNKNOWN
+                    break
+                resolved += info.owning_module + "." + info.name + piece[end:]
+            lines.append(name + "\t" + resolved if name else "")
+        if user_has_init and not any(line.startswith("__init__\t") for line in lines):
+            lines.append("__init__\t" + UNKNOWN)
+        value = ("!" if user_has_init else "") + "\n".join(lines)
+        return Assign(
+            statement.span, statement.targets,
+            StrLit(statement.span, StrType(name="str"), value), None,
+        )
+
     def _maybe_expand_dataclass(self, cd: ClassDef) -> ClassDef:
         """If ``cd`` carries a ``@dataclass`` decorator, synthesize
         ``__init__`` (and keep the other runtime-expected methods as
@@ -3866,6 +3908,7 @@ class ClassLowering:
         remaining_body: list = []
         field_bindings = dataclasses_field_binding_names(self.parent.ast_module)
         class_kw_only = dataclass_kw_only(cd)
+        types_statement = None
         for stmt in cd.body:
             ann = _classgen_annotation_or_none(stmt)
             is_dataclass_field = (
@@ -3874,11 +3917,27 @@ class ClassLowering:
                 and _is_ast_node(stmt.targets[0], Name)
                 and ann is not None
             )
+            if (ann is None and _is_ast_node(stmt, Assign) and _is_ast_node(stmt.targets[0], Name)
+                    and stmt.targets[0].ident == TYPES_ATTRIBUTE):
+                types_statement = stmt
+                continue
+            marker = dataclass_marker(stmt) if is_dataclass_field else ""
+            if marker == "KW_ONLY":
+                class_kw_only = True
+                continue
+            if marker == "ClassVar":
+                fields[stmt.targets[0].ident] = (None, None, "x")
+                if stmt.has_value:
+                    remaining_body.append(Assign(stmt.span, stmt.targets, stmt.value, None))
+                continue
             if is_dataclass_field:
                 name = stmt.targets[0].ident
                 flags = dataclass_field_flags(
                     stmt.value if stmt.has_value else None, field_bindings, class_kw_only,
                 )
+                if marker == "InitVar":
+                    flags = "v" + flags
+                    ann = DynType("dyn")
                 default = (
                     _classgen_dataclass_factory_default(self.parent, stmt.value)
                     if stmt.has_value else None
@@ -3946,8 +4005,23 @@ class ClassLowering:
         hash_names: list[str] = []
         keyword_args: list = []
         dynamic = DynType(name="dyn")
+        post_init_arguments: list = []
         for fname, field in fields.items():
             ann, default, flags = field
+            if "x" in flags:
+                continue
+            if "v" in flags:
+                post_init_arguments.append(Name(span, dynamic, fname))
+                argument = Arg(
+                    name=fname, annotation=ann, default=default,
+                    kind="kw_only" if "k" in flags else "pos", has_default=default is not None,
+                )
+                if "k" in flags:
+                    keyword_args.append(argument)
+                else:
+                    positional_names.append(fname)
+                    init_args.append(argument)
+                continue
             if "r" not in flags:
                 repr_names.append(fname)
             if "c" not in flags:
@@ -4012,7 +4086,13 @@ class ClassLowering:
                 continue
             seen_post_init_bases[base_name] = True
             base_info = self.classes.get(base_name)
-            if base_info is None or base_info.expanded_cd is None:
+            if base_info is None:
+                continue
+            if base_info.expanded_cd is None:
+                # An imported class publishes its methods, inherited ones too.
+                inherited_post_init = (
+                    self.parent._resolve_method_mro(base_name, "__post_init__") is not None
+                )
                 continue
             for base_stmt in base_info.expanded_cd.body:
                 if (
@@ -4040,7 +4120,7 @@ class ClassLowering:
                             ),
                             name="__post_init__",
                         ),
-                        args=(),
+                        args=tuple(post_init_arguments),
                         kwargs=(),
                     ),
                 )
@@ -4076,12 +4156,14 @@ class ClassLowering:
         self._dataclass_generated_init[cd.name] = not user_has_init
         new_body = list(remaining_body)
         new_body.extend(self._dataclass_match_args(cd, options, remaining_body, positional_names))
-        if _class_has_dataclass_decorator(cd):
-            # dataclasses.fields() and is_dataclass() read this text.
-            new_body.append(Assign(
-                span, (Name(span, dynamic, "__pcc_dataclass_fields__"),),
-                StrLit(span, StrType(name="str"), spec), None,
-            ))
+        # dataclasses.fields(), is_dataclass() and replace() read this text; a
+        # valueclass is a dataclass too.
+        new_body.append(Assign(
+            span, (Name(span, dynamic, "__pcc_dataclass_fields__"),),
+            StrLit(span, StrType(name="str"), spec), None,
+        ))
+        if types_statement is not None:
+            new_body.append(self._dataclass_types(types_statement, user_has_init))
         if not user_has_init:
             new_body.append(synthetic_init)
         existing_methods = {s.name for s in new_body if _is_ast_node(s, FuncDef)}

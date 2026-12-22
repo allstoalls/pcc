@@ -5605,7 +5605,7 @@ def _class_fields_from_def(
     ctx: _InferCtx, stmt: ClassDef, bases: tuple[ClassType, ...] = (),
 ) -> tuple[tuple[str, Type], ...]:
     from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements
-    from pcc.frontends.python.pipeline_exports import _class_is_dataclass, export_dataclass_factory_default
+    from pcc.frontends.python.pipeline_exports import _class_is_dataclass, dataclass_marker, export_dataclass_factory_default
     from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
     from pcc.frontends.python.py_ast import assignment_storage_annotation, is_python_scalar_annotation
     from pcc.frontends.python.private_names import mangle_private_name
@@ -5645,7 +5645,7 @@ def _class_fields_from_def(
                         else:
                             class_none_defaults.discard(default_name)
             body_annotation = _annotation_or_none(body_stmt)
-            if body_annotation is None:
+            if body_annotation is None or (_class_is_dataclass(stmt) and dataclass_marker(body_stmt)):
                 continue
             field_ty = ctx.resolve_annotation(body_annotation)
             for target in body_stmt.targets:

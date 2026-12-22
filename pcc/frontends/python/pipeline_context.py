@@ -32,7 +32,7 @@ from pcc.frontends.python.pipeline_ast_wire import _PY_AST_BASE_NAME_OVERRIDES, 
 from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_assignable_scalar_globals, _closed_world_publish_assigned_scalar_globals, _closed_world_raw_module_attribute_writes, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
 from pcc.frontends.python.pipeline_exports import (
-    export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_spec_text,
+    export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
     compile_time_typevar_names,
     module_value_binding_names,
     protocol_class_names,
@@ -750,7 +750,7 @@ def build_closed_world_context(
                 if not _closed_world_is_node(declared_stmt, _Assign):
                     continue
                 declared_ann = _export_annotation_or_none(declared_stmt)
-                if declared_ann is None:
+                if declared_ann is None or (class_is_dataclass and dataclass_marker(declared_stmt)):
                     continue
                 for declared_target in _py_ast_field_value(declared_stmt, "targets", ()):
                     if _closed_world_is_node(declared_target, _Name):
@@ -773,6 +773,7 @@ def build_closed_world_context(
                 field_names[shared_name] = True
             methods = []
             body_binds_new = False
+            fields_kw_only = class_is_dataclass and dataclass_kw_only(stmt)
             for body_stmt in stmt_body:
                 if _closed_world_is_node(body_stmt, _Assign):
                     body_value = (
@@ -838,6 +839,26 @@ def build_closed_world_context(
                                 # unannotated constants as class attributes in
                                 # the exported constructor/schema too.
                                 continue
+                            marker = dataclass_marker(body_stmt) if class_is_dataclass else ""
+                            if marker == "KW_ONLY":
+                                fields_kw_only = True
+                                continue
+                            if marker:
+                                # No instance field: a ClassVar hides an
+                                # inherited one, and an InitVar is an argument.
+                                pseudo_flags = "x"
+                                if marker == "InitVar":
+                                    pseudo_flags = "v" + dataclass_field_flags(
+                                        body_stmt.value if body_stmt.has_value else None,
+                                        dataclasses_field_binding_names(ast_mod), fields_kw_only,
+                                    )
+                                init_field_defs[target_ident] = {
+                                    "name": target_ident, "annotation": None,
+                                    "default": body_value if marker == "InitVar" else None,
+                                    "has_default": marker == "InitVar" and body_value is not None,
+                                    "flags": pseudo_flags,
+                                }
+                                continue
                             if not class_is_valueclass:
                                 body_ann = assignment_storage_annotation(
                                     body_ann, body_value if body_value is not None else body_stmt.value,
@@ -854,7 +875,7 @@ def build_closed_world_context(
                             if class_is_dataclass:
                                 declared_field_def["flags"] = dataclass_field_flags(
                                     body_stmt.value if body_stmt.has_value else None,
-                                    dataclasses_field_binding_names(ast_mod), dataclass_kw_only(stmt),
+                                    dataclasses_field_binding_names(ast_mod), fields_kw_only,
                                 )
                                 init_field_defs[target_ident] = declared_field_def
                     continue
@@ -1082,7 +1103,8 @@ def build_closed_world_context(
                     [(name, field["flags"]) for name, field in init_field_defs.items()]
                 )
                 # Keyword-only fields follow the others in the constructor.
-                init_fields = [field for field in init_field_defs.values() if "i" not in field["flags"]]
+                init_fields = [field for field in init_field_defs.values()
+                               if "i" not in field["flags"] and "x" not in field["flags"]]
                 init_fields = ([field for field in init_fields if "k" not in field["flags"]]
                                + [field for field in init_fields if "k" in field["flags"]])
                 for field in init_fields:

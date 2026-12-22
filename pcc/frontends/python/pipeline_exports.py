@@ -1158,12 +1158,21 @@ def dataclass_kw_only(cd) -> bool:
     return False
 
 
+def dataclass_marker(statement) -> str:
+    """The marker (dataclass_bodies.py) that annotates a dataclass statement:
+    ``ClassVar``, ``InitVar``, ``KW_ONLY`` or empty for an ordinary field."""
+    annotation = _py_ast_field_value(statement, "annotation", None)
+    name = _py_ast_field_value(annotation, "name", "") if annotation is not None else ""
+    return name if name in ("ClassVar", "InitVar", "KW_ONLY") else ""
+
+
 def dataclass_field_flags(default, field_bindings, kw_only=False) -> str:
     """The options of one dataclass field, one letter each.
 
     ``i`` init=False, ``r`` repr=False, ``c`` compare=False, ``h`` hash=False,
     ``H`` hash=True, ``k`` keyword only, ``d`` a default and ``f`` a
-    default_factory. A field without options has no letters.
+    default_factory. A field without options has no letters. The callers add
+    ``v`` for an InitVar and use ``x`` for a ClassVar; neither is a field.
     """
     from pcc.frontends.python.py_ast import Attr, BoolLit, Call, Name, NoneLit
     letters = {"init": ("i", ""), "repr": ("r", ""), "compare": ("c", ""), "hash": ("h", "H"),

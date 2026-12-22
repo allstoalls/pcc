@@ -27,6 +27,12 @@ import sys
 from typing import Optional
 
 from pcc.frontends.python import py_ast as pa
+from pcc.frontends.python.dataclass_bodies import (
+    TYPES_ATTRIBUTE,
+    DataclassImports,
+    annotation_marker,
+    annotation_texts,
+)
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
 from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
@@ -103,6 +109,9 @@ def _parse_float_literal_lift(text: str) -> float:
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     L = _Lifter(filename)
     L.enter_marker_scope(mod.body, False, None)
+    for s in mod.body:
+        if isinstance(s, pp._ClassDef):
+            L.module_classes.add(s.name)
     # Use an explicit loop instead of a generator so we can attach
     # top-level stmt context to any LiftError raised from below.
     # See docs/investigations/pcc1-stage2-lift-expr-raw-value-leak.md.
@@ -232,6 +241,11 @@ class _Lifter:
         # lifted, innermost last. Annotations resolve machine-lane markers
         # through them (marker_binding).
         self.marker_scopes: list = []
+        # What the imports bind of typing and dataclasses, the module's own
+        # classes, and the scope depth of each dataclass body being lifted.
+        self.dataclass_imports = DataclassImports()
+        self.module_classes: set[str] = set()
+        self.dataclass_scopes: list[int] = []
 
     def enter_marker_scope(self, statements, is_class: bool, params) -> None:
         """Record the names that one scope binds before lifting its body.
@@ -463,7 +477,10 @@ class _Lifter:
         value = self.lift_expr(value_node)
         ann_type: Optional[pa.Type] = None
         if s.annotation is not None and s.annotation != "walrus":
-            ann_type = self._lift_annotation(s.annotation)
+            marker = ""
+            if self.dataclass_scopes and self.dataclass_scopes[-1] == len(self.marker_scopes):
+                marker = annotation_marker(s.annotation, self.dataclass_imports)
+            ann_type = pa.DynType(marker) if marker else self._lift_annotation(s.annotation)
         return pa.Assign(self._span(s.line), tuple(targets), value, ann_type, s.has_value)
 
     def _chain_assignment_targets(self, target):
@@ -587,7 +604,20 @@ class _Lifter:
             deco_list.append(self.lift_expr(d))
         decos = tuple(deco_list)
         self.enter_marker_scope(s.body, True, None)
-        class_body = self._lift_stmt_list(s.body)
+        if _names_dataclass(deco_list):
+            texts = annotation_texts(
+                s.name, s.body, self.dataclass_imports, self, self.module_classes,
+            )
+            self.dataclass_scopes.append(len(self.marker_scopes))
+            class_body = self._lift_stmt_list(s.body)
+            self.dataclass_scopes.pop()
+            span = self._span(s.line)
+            class_body = class_body + (pa.Assign(
+                span, (pa.Name(span, _DYN, TYPES_ATTRIBUTE),),
+                pa.StrLit(span, pa.StrType("str"), texts),
+            ),)
+        else:
+            class_body = self._lift_stmt_list(s.body)
         self.exit_marker_scope()
         return pa.ClassDef(
             self._span(s.line),
@@ -618,6 +648,7 @@ class _Lifter:
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
+            self.dataclass_imports.note_import(m, a)
             if m == "typing" or m == "typing_extensions":
                 self.typing_aliases.add(a if a else m)
             if m == "pcc" or m.startswith("pcc."):
@@ -629,6 +660,8 @@ class _Lifter:
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
+            if not s.level:
+                self.dataclass_imports.note_import_from(s.module, m, a)
             if (
                 m == "overload"
                 and not s.level
@@ -1424,6 +1457,19 @@ def _bind_marker_chain(target, bindings: dict) -> None:
         _bind_marker_chain(target.value, bindings)
     else:
         _bind_marker_target(target, bindings)
+
+
+def _names_dataclass(decorators) -> bool:
+    """Whether a lifted decorator list applies ``@dataclass``."""
+    for decorator in decorators:
+        if isinstance(decorator, pa.Call):
+            decorator = decorator.func
+        if isinstance(decorator, pa.Name) and decorator.ident == "dataclass":
+            return True
+        if (isinstance(decorator, pa.Attr) and decorator.name == "dataclass"
+                and isinstance(decorator.obj, pa.Name) and decorator.obj.ident == "dataclasses"):
+            return True
+    return False
 
 
 def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None:

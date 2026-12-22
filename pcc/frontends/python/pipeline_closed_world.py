@@ -1171,11 +1171,12 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     existing export/re-export logic.
     """
     from pcc.frontends.python.private_names import mangle_class_body
-    from pcc.frontends.python.py_lift import _Lifter as _ClosedWorldLifter
+    from pcc.frontends.python.py_lift import _Lifter as _ClosedWorldLifter, _names_dataclass
     from pcc.frontends.python.py_parse import _Assign as _PPAssign
     from pcc.frontends.python.py_parse import _ClassDef as _PPClassDef
     from pcc.frontends.python.py_parse import _Expr as _PPExpr
     from pcc.frontends.python.py_parse import _FuncDef as _PPFuncDef
+    from pcc.frontends.python.py_parse import _Import as _PPImport
     from pcc.frontends.python.py_parse import _ImportFrom as _PPImportFrom
     from pcc.frontends.python.py_parse import _Str as _PPStr
     from pcc.frontends.python import py_ast as _pa
@@ -1190,6 +1191,10 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
         raw_type = type(raw_stmt)
         if raw_type is _PPImportFrom:
             body.append(lifter.lift_stmt(raw_stmt))
+            continue
+        if raw_type is _PPImport:
+            # Only for the names it binds of typing and dataclasses.
+            lifter.lift_stmt(raw_stmt)
             continue
         if raw_type is _PPAssign:
             body.append(lifter.lift_stmt(raw_stmt))
@@ -1221,7 +1226,12 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
             continue
 
         class_body = []
+        decorators = []
+        for dec in raw_stmt.decorators:
+            decorators.append(lifter.lift_expr(dec))
         lifter.enter_marker_scope(raw_stmt.body, True, None)
+        if _names_dataclass(decorators):
+            lifter.dataclass_scopes.append(len(lifter.marker_scopes))
         for raw_body_stmt in raw_stmt.body:
             body_type = type(raw_body_stmt)
             if body_type is _PPAssign:
@@ -1241,6 +1251,8 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
                         method_body,
                     )
                 )
+        if _names_dataclass(decorators):
+            lifter.dataclass_scopes.pop()
         lifter.exit_marker_scope()
         bases = []
         keywords = []
@@ -1253,9 +1265,6 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
                 keywords.append((base[1], lifter.lift_expr(base[2])))
                 continue
             bases.append(lifter.lift_expr(base))
-        decorators = []
-        for dec in raw_stmt.decorators:
-            decorators.append(lifter.lift_expr(dec))
         body.append(
             _pa.ClassDef(
                 lifter._span(raw_stmt.line),

@@ -1,6 +1,6 @@
 """Execute instance-owner production bodies in a bounded memory/RC model.
 
-This covers physical storage, teardown and replacement ownership. Forwarding
+This covers physical storage, teardown and payload copies. Forwarding
 is injected only for the reserved payload while instance/class addresses stay
 stable; it does not qualify the legacy raw-entry ABI or native moving GC.
 Container mode (GC0 without the probe) copies under both instances' own
@@ -40,11 +40,9 @@ def _production_code():
     path = RUNTIME / "py_class.py"
     names = {
         "_instance_reserved_owner_slot", "_dynamic_attr_slot", "_instance_dict_of",
-        "_instance_fields_dict",
-        "_copy_instance_reserved_owner", "_instance_storage_slot_count",
+        "_instance_fields_dict", "_instance_storage_slot_count",
         "_instance_builtin_payload_slot", "py_instance_copy_builtin_payload",
         "py_instance_new", "py_instance_dealloc",
-        "py_dataclass_replace", "py_dataclass_replace_from_dict",
     }
     flags = {"_ABSTRACT_CLASS_FLAG", "_DICT_INSTANCE_FIELDS_FLAG"}
     body, constants = [], []
@@ -78,6 +76,8 @@ class _Memory:
         self.graph_locks, self.pair_locks = 0, []
         ns = dict(self.abi)
         ns.update({
+            # No class of the model derives from an exception.
+            "_class_has_exception_base": lambda cls: 0,
             "null": lambda: None, "ptr_is_null": lambda p: int(p is None),
             "ptr_add": self.add, "load_ptr": self.read_ptr,
             "load_i32": lambda p, o: self.read(p, o, 4, 0),
@@ -352,76 +352,6 @@ def test_resurrection_preserves_static_and_reserved_owners(backend, flags):
     assert model.read(inst, model.abi["PYOBJECTHEADER_FLAGS_OFFSET"], 4, 0) & 524288 == 0
 
 
-@pytest.mark.parametrize("relocate_payload", [False, True])
-@pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
-def test_reserved_owner_copy_retains_current_payload_once(flags, relocate_payload):
-    model = _Memory()
-    source, cls = model.instance(2, flags)
-    destination = model.ns["py_instance_new"](cls)
-    _fields, old = model.populate(source, 2)
-    current = old
-    if relocate_payload:
-        current = model.payload()
-
-        def forward():
-            old.alive = False
-            old.data[0] = 0
-            model.forward[old] = current
-
-        model.on_lock = forward
-    model.ns["_copy_instance_reserved_owner"](source, destination, cls)
-    assert model.depth == 0
-    assert model.read_ptr(model.reserved(source, 2)) is current
-    assert model.read_ptr(model.reserved(destination, 2)) is current
-    assert current.data[0] == 2 and model.retains[current] == 1
-    assert not model.releases
-    assert model.reserved(source, 2) in model.resolved_slots
-
-
-@pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
-def test_empty_reserved_owner_copy_is_balanced(flags):
-    model = _Memory()
-    source, cls = model.instance(0, flags)
-    destination = model.ns["py_instance_new"](cls)
-    # Each instance owns its class (py_instance_new); the copy retains nothing.
-    assert model.retains == Counter({cls: 2})
-    model.retains.clear()
-    model.ns["_copy_instance_reserved_owner"](source, destination, cls)
-    assert model.depth == 0
-    assert model.read_ptr(model.reserved(destination, 0)) is None
-    assert not model.retains and not model.releases
-
-
-@pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
-def test_container_mode_copies_reserved_owner_under_both_instances_locks(flags):
-    model = _Memory(0)
-    model.container_mode = 1
-    source, cls = model.instance(2, flags)
-    destination = model.ns["py_instance_new"](cls)
-    _fields, owner = model.populate(source, 2)
-    model.graph_locks = 0
-    model.ns["_copy_instance_reserved_owner"](source, destination, cls)
-    assert model.container_depth == 0 and model.graph_locks == 0
-    assert model.pair_locks == [(model.location(source)[0], model.location(destination)[0])]
-    assert model.read_ptr(model.reserved(source, 2)) is owner
-    assert model.read_ptr(model.reserved(destination, 2)) is owner
-    assert owner.data[0] == 2 and model.retains[owner] == 1
-    assert not model.releases
-
-
-@pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
-def test_container_mode_empty_reserved_owner_copy_is_balanced(flags):
-    model = _Memory(0)
-    model.container_mode = 1
-    source, cls = model.instance(0, flags)
-    destination = model.ns["py_instance_new"](cls)
-    model.retains.clear()
-    model.ns["_copy_instance_reserved_owner"](source, destination, cls)
-    assert model.container_depth == 0
-    assert model.read_ptr(model.reserved(destination, 0)) is None
-    assert not model.retains and not model.releases
-
-
 def test_container_mode_copies_builtin_payload_under_both_instances_locks():
     model = _Memory(0)
     model.container_mode = 1
@@ -443,31 +373,3 @@ def test_container_mode_copies_builtin_payload_under_both_instances_locks():
     assert model.read_ptr(destination, payload_offset) is payload
     assert payload.data[0] == 2 and model.retains == Counter({payload: 1})
     assert not model.releases
-
-
-@pytest.mark.parametrize("container_mode", [0, 1])
-@pytest.mark.parametrize("api", ["py_dataclass_replace", "py_dataclass_replace_from_dict"])
-@pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
-@pytest.mark.parametrize("n_fields", [-1, 2])
-def test_both_replacement_variants_preserve_and_balance_reserved_owner(api, flags, n_fields, container_mode):
-    model = _Memory(4 - 4 * container_mode)
-    model.container_mode = container_mode
-    source, _cls = model.instance(n_fields, flags)
-    fields, owner = model.populate(source, n_fields)
-    if api == "py_dataclass_replace":
-        destination = model.ns[api](source, 0, None, None)
-    else:
-        overrides = _Block(model.abi["PYDICTOBJECT_SIZE"], "dict")
-        overrides.data[model.abi["PYOBJECTHEADER_TYPE_TAG_OFFSET"]] = model.abi["PY_TYPE_DICT"]
-        overrides.data[model.abi["PYDICTOBJECT_ENTRIES_USED_OFFSET"]] = 0
-        destination = model.ns[api](source, overrides)
-    assert model.read_ptr(model.reserved(destination, n_fields)) is owner
-    assert all(value.data[0] == 2 and model.retains[value] == 1 for value in fields + [owner])
-    assert model.depth == 0
-    model.write(destination, 0, 0)
-    model.ns["py_instance_dealloc"](destination)
-    assert all(value.data[0] == 1 and model.releases[value] == 1 for value in fields + [owner])
-    assert model.read_ptr(model.reserved(source, n_fields)) is owner
-    model.write(source, 0, 0)
-    model.ns["py_instance_dealloc"](source)
-    assert all(value.data[0] == 0 and model.releases[value] == 2 for value in fields + [owner])

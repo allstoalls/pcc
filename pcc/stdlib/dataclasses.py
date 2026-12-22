@@ -14,6 +14,33 @@ class _MissingType:
 
 MISSING = _MissingType()
 
+# dataclass() and field() have parameters named ``repr``.
+_text_of = repr
+
+
+class _KW_ONLY_TYPE:
+    pass
+
+
+# ``_: KW_ONLY`` makes the fields declared after it keyword only.
+KW_ONLY = _KW_ONLY_TYPE()
+
+
+class InitVar:
+    """The annotation of an argument that only ``__post_init__`` receives."""
+
+    __slots__ = ("type",)
+
+    def __init__(self, type):
+        self.type = type
+
+    def __repr__(self):
+        name = self.type.__name__ if isinstance(self.type, type) else repr(self.type)
+        return "dataclasses.InitVar[" + name + "]"
+
+    def __class_getitem__(cls, type):
+        return InitVar(type)
+
 
 class _FieldSpec:
     def __init__(
@@ -51,6 +78,9 @@ class _Field:
         self.repr = repr
         self.compare = compare
         self.kw_only = kw_only
+        self._init_var = False
+        self._class_var = False
+        self._has_default = default is not MISSING
 
 
 def field(
@@ -99,16 +129,20 @@ class _DataclassFactory:
         )
 
 
-def _class_fields(cls):
+def _class_fields(cls, class_kw_only):
     annotations = getattr(cls, "__annotations__", {})
     out = {}
     for name in annotations:
+        annotation = annotations[name]
+        if annotation is KW_ONLY:
+            class_kw_only = True
+            continue
         default = getattr(cls, name, MISSING)
         default_factory = MISSING
         init = True
         repr_flag = True
         compare = True
-        kw_only = False
+        kw_only = class_kw_only
         if isinstance(default, _FieldSpec):
             spec = default
             default = spec.default
@@ -116,7 +150,7 @@ def _class_fields(cls):
             init = spec.init
             repr_flag = spec.repr
             compare = spec.compare
-            kw_only = spec.kw_only
+            kw_only = spec.kw_only or class_kw_only
             if default is not MISSING:
                 setattr(cls, name, default)
         out[name] = _Field(
@@ -128,6 +162,7 @@ def _class_fields(cls):
             compare,
             kw_only,
         )
+        out[name]._init_var = annotation is InitVar or isinstance(annotation, InitVar)
     return out
 
 
@@ -154,13 +189,21 @@ def dataclass(
             unsafe_hash=unsafe_hash,
         )
 
-    field_map = _class_fields(cls)
+    field_map = _class_fields(cls, kw_only)
     setattr(cls, "__dataclass_fields__", field_map)
     field_items = list(field_map.values())
 
     if init:
         def __init__(self, *args, **kwargs):
             arg_index = 0
+            init_values = []
+            accepted = [item.name for item in field_items if item.init]
+            for name in kwargs:
+                if name not in accepted:
+                    raise TypeError(
+                        type(self).__qualname__ + ".__init__() got an unexpected keyword argument "
+                        + _text_of(name)
+                    )
             for item in field_items:
                 if not item.init:
                     continue
@@ -175,7 +218,12 @@ def dataclass(
                     value = item.default
                 else:
                     raise TypeError("missing required dataclass field: " + item.name)
-                setattr(self, item.name, value)
+                if item._init_var:
+                    init_values.append(value)
+                else:
+                    setattr(self, item.name, value)
+            if hasattr(self, "__post_init__"):
+                self.__post_init__(*init_values)
 
         setattr(cls, "__init__", __init__)
 
@@ -183,9 +231,9 @@ def dataclass(
         def __repr__(self):
             parts = []
             for item in field_items:
-                if item.repr:
-                    parts.append(item.name + "=" + str(getattr(self, item.name)))
-            return type(self).__name__ + "(" + ", ".join(parts) + ")"
+                if item.repr and not item._init_var:
+                    parts.append(item.name + "=" + _text_of(getattr(self, item.name)))
+            return type(self).__qualname__ + "(" + ", ".join(parts) + ")"
 
         setattr(cls, "__repr__", __repr__)
 
@@ -194,7 +242,7 @@ def dataclass(
             if type(self) is not type(other):
                 return False
             for item in field_items:
-                if item.compare and getattr(self, item.name) != getattr(other, item.name):
+                if item.compare and not item._init_var and getattr(self, item.name) != getattr(other, item.name):
                     return False
             return True
 
@@ -204,7 +252,7 @@ def dataclass(
         def __hash__(self):
             values = []
             for item in field_items:
-                if item.compare:
+                if item.compare and not item._init_var:
                     values.append(getattr(self, item.name))
             return hash(tuple(values))
 
@@ -214,7 +262,7 @@ def dataclass(
 
 
 class _CompiledField:
-    """A field of a compiled dataclass.
+    """A field, or an InitVar or ClassVar, of a compiled dataclass.
 
     It has no ``type``, ``default``, ``default_factory`` or ``metadata``:
     reading one raises AttributeError instead of answering wrongly.
@@ -227,14 +275,17 @@ class _CompiledField:
         self.compare = "c" not in flags
         self.hash = True if "H" in flags else False if "h" in flags else None
         self.kw_only = "k" in flags
+        self._init_var = "v" in flags
+        self._class_var = "x" in flags
+        self._has_default = "d" in flags
 
 
 # The text a compiled class publishes -> its fields.
 _COMPILED_FIELDS = {}
 
 
-def _fields_of(cls):
-    """The fields of a dataclass, or None for another class."""
+def _declared_of(cls):
+    """What a dataclass declares, InitVars and ClassVars too; None for another class."""
     spec = getattr(cls, "__pcc_dataclass_fields__", None)
     if spec is not None:
         found = _COMPILED_FIELDS.get(spec)
@@ -248,6 +299,14 @@ def _fields_of(cls):
         return found
     raw = getattr(cls, "__dataclass_fields__", None)
     return None if raw is None else tuple(raw.values())
+
+
+def _fields_of(cls):
+    """The fields of a dataclass, or None for another class."""
+    declared = _declared_of(cls)
+    if declared is None:
+        return None
+    return tuple([item for item in declared if not item._init_var and not item._class_var])
 
 
 def fields(class_or_instance):
@@ -311,15 +370,24 @@ def astuple(obj, *, tuple_factory=tuple):
     return _convert(obj, tuple_factory, True)
 
 
-def replace(obj, **changes):
-    cls = type(obj)
-    kwargs = {}
-    for item in fields(obj):
-        if item.name in changes:
-            kwargs[item.name] = changes[item.name]
-        else:
-            kwargs[item.name] = getattr(obj, item.name)
-    return cls(**kwargs)
+def replace(obj, /, **changes):
+    if isinstance(obj, type) or _declared_of(type(obj)) is None:
+        raise TypeError("replace() should be called on dataclass instances")
+    for item in _declared_of(type(obj)):
+        if item._class_var:
+            continue
+        if not item.init:
+            if item.name in changes:
+                raise TypeError(
+                    "field " + item.name + " is declared with init=False, "
+                    "it cannot be specified with replace()"
+                )
+            continue
+        if item.name not in changes:
+            if item._init_var and not item._has_default:
+                raise TypeError("InitVar " + repr(item.name) + " must be specified with replace()")
+            changes[item.name] = getattr(obj, item.name)
+    return obj.__class__(**changes)
 
 
 def make_dataclass(cls_name: str, fields, **kwargs):

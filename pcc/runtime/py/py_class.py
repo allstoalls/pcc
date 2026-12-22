@@ -2168,67 +2168,6 @@ def py_dict_mark_instance_fields(d) -> None:
     atomic_rmw_i32("or", d, PYOBJECTHEADER_FLAGS_OFFSET, _DICT_INSTANCE_FIELDS_FLAG, "release")
 
 
-def _instance_copy_out_of_dict(source, destination, cls) -> int:
-    """Copy `source`'s attributes into the fresh `destination` with its
-    fields in their slots, for a source whose marked dict holds its fields.
-    The destination gets its own dict of the remaining attributes."""
-    fields_dict = _instance_fields_dict(source, cls)
-    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
-    if n_fields < 0:
-        n_fields = 0
-    rest = py_dict_new()
-    if ptr_is_null(rest) != 0:
-        return -1
-    py_dict_update(rest, fields_dict)
-    i: int = 0
-    while i < n_fields:
-        value = _instance_fields_dict_load(fields_dict, cls, i)
-        if ptr_is_null(value) == 0:
-            pcc_gc_store_field_ptr(
-                destination,
-                ptr_add(destination, PYINSTANCEOBJECT_FIELDS_OFFSET + i * C_POINTER_SIZE),
-                value,
-            )
-            py_decref(value)
-            _instance_fields_dict_store(rest, cls, i, null())
-        i = i + 1
-    if py_dict_len(rest) != 0:
-        pcc_gc_store_field_ptr(destination, _dynamic_attr_slot(destination), rest)
-    py_decref(rest)
-    if py_err_occurred() != 0:
-        return -1
-    return 0
-
-
-def _copy_instance_reserved_owner(obj, dst, cls) -> None:
-    # The surrounding legacy replace entry still owns its raw object-entry
-    # contract. Within this physical copy, heal the owning source and publish
-    # the additional destination owner in one graph transaction (on GC0, in
-    # both instances' own locks, which their field writers hold).
-    if _fields_lock_themselves() != 0:
-        plan = stack_alloc(56)
-        pcc_container_lock_pair(obj, dst)
-        destination = _instance_reserved_owner_slot(dst, cls)
-        value = pcc_gc_retain_plan_prepare_locked(
-            plan, load_ptr(_instance_reserved_owner_slot(obj, cls), 0)
-        )
-        if ptr_is_null(value) == 0:
-            store_ptr(destination, 0, value)
-            # GC0 has no slot barrier; the container-mode tracers shade the
-            # new referent without the graph lock under these locks.
-        pcc_container_unlock_pair(obj, dst)
-        pcc_gc_retain_plan_finish(plan)
-        return
-    pcc_py_gc_minor_graph_lock()
-    source = _instance_reserved_owner_slot(obj, cls)
-    destination = _instance_reserved_owner_slot(dst, cls)
-    value = pcc_gc_resolve_root_slot_unlocked(source, 0)
-    if ptr_is_null(value) == 0:
-        py_incref(value)
-        store_ptr(destination, 0, value)
-    pcc_py_gc_minor_graph_unlock()
-
-
 def _instance_dict_of(inst, cls):
     """The instance dict of a validated instance of `cls` (borrowed), or NULL:
     `_dynamic_attr_slot` without validating `inst` a second time."""
@@ -2399,7 +2338,23 @@ def _class_attr_lookup_in_mro(cls, name):
         i = i + 1
     if owned != 0:
         py_decref(key)
+    if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
+        return _generated_doc(pcc_gc_load_ptr(cls, ptr_add(mro, (i - 1) * 8)), found)
     return found
+
+
+py_dataclass_doc = extern("py_dataclass_doc", (c_ptr,), c_ptr)
+
+
+def _generated_doc(owner, absent):
+    """The docstring that a dataclass without one generates when it is first
+    read, or ``absent``. ``owner`` keeps the text, as in CPython."""
+    doc = py_dataclass_doc(owner)
+    if ptr_is_null(doc) != 0:
+        return absent if py_err_occurred() == 0 else null()
+    py_class_setattr_raw(owner, cstr("__doc__"), doc)
+    py_decref(absent)
+    return doc
 
 
 def _descriptor_method(descriptor, name):
@@ -7842,120 +7797,6 @@ def py_instance_dealloc(o) -> None:
     pcc_gc_note_object_freeing(o)
     py_gc_untrack(o)
     pcc_gc_free_object_memory(o)
-
-
-@c_abi_export("py_dataclass_replace")
-def py_dataclass_replace(obj, n_overrides: int, names, values):
-    if not _ptr_is_instance(obj):
-        return null()
-    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
-    dst = py_instance_new(cls)
-    if ptr_is_null(dst) != 0:
-        return null()
-
-    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
-    src_fields = ptr_add(obj, PYINSTANCEOBJECT_FIELDS_OFFSET)
-    dst_fields = ptr_add(dst, PYINSTANCEOBJECT_FIELDS_OFFSET)
-    if ptr_is_null(_instance_fields_dict(obj, cls)) == 0:
-        # The source keeps its fields in its dict; the copy gets them back
-        # in its slots and its own dict of the other attributes.
-        if _instance_copy_out_of_dict(obj, dst, cls) != 0:
-            py_decref(dst)
-            return null()
-    else:
-        i: int = 0
-        while i < n_fields:
-            v = pcc_gc_load_ptr(obj, ptr_add(src_fields, i * C_POINTER_SIZE))
-            if ptr_is_null(v) == 0:
-                py_incref(v)
-                store_ptr(dst_fields, i * C_POINTER_SIZE, v)
-            i = i + 1
-        _copy_instance_reserved_owner(obj, dst, cls)
-    py_instance_copy_builtin_payload(obj, dst)
-
-    j: int = 0
-    while j < n_overrides:
-        name_ptr = null()
-        if ptr_is_null(names) == 0:
-            name_ptr = load_ptr(names, j * C_POINTER_SIZE)
-        val_ptr = null()
-        if ptr_is_null(values) == 0:
-            val_ptr = load_ptr(values, j * C_POINTER_SIZE)
-        idx: int = _lookup_field_index(cls, name_ptr)
-        if idx < 0:
-            py_decref(dst)
-            return null()
-        # Inline py_instance_set_field — avoid passing idx (which is
-        # i64 here, but py_instance_set_field is i32 per ABI).
-        if idx < n_fields:
-            f_off: int = idx * C_POINTER_SIZE
-            old = load_ptr(dst_fields, f_off)
-            if ptr_is_null(val_ptr) == 0:
-                py_incref(val_ptr)
-            store_ptr(dst_fields, f_off, val_ptr)
-            if ptr_is_null(old) == 0:
-                py_decref(old)
-        j = j + 1
-    return dst
-
-
-@c_abi_export("py_dataclass_replace_from_dict")
-def py_dataclass_replace_from_dict(obj, overrides):
-    if not _ptr_is_instance(obj):
-        return null()
-    if not _ptr_can_have_header(overrides):
-        return null()
-    if load_i32(overrides, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
-        return null()
-
-    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
-    dst = py_instance_new(cls)
-    if ptr_is_null(dst) != 0:
-        return null()
-
-    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
-    src_fields = ptr_add(obj, PYINSTANCEOBJECT_FIELDS_OFFSET)
-    dst_fields = ptr_add(dst, PYINSTANCEOBJECT_FIELDS_OFFSET)
-    if ptr_is_null(_instance_fields_dict(obj, cls)) == 0:
-        # The source keeps its fields in its dict; the copy gets them back
-        # in its slots and its own dict of the other attributes.
-        if _instance_copy_out_of_dict(obj, dst, cls) != 0:
-            py_decref(dst)
-            return null()
-    else:
-        i: int = 0
-        while i < n_fields:
-            v = pcc_gc_load_ptr(obj, ptr_add(src_fields, i * C_POINTER_SIZE))
-            if ptr_is_null(v) == 0:
-                py_incref(v)
-                store_ptr(dst_fields, i * C_POINTER_SIZE, v)
-            i = i + 1
-        _copy_instance_reserved_owner(obj, dst, cls)
-    py_instance_copy_builtin_payload(obj, dst)
-
-    entries = load_ptr(overrides, PYDICTOBJECT_ENTRIES_OFFSET)
-    entries_used: int = load_i64(overrides, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-    j: int = 0
-    while j < entries_used:
-        ent_off: int = j * DICTENTRY_SIZE
-        key = load_ptr(entries, ent_off + DICTENTRY_KEY_OFFSET)
-        if ptr_is_null(key) == 0:
-            val_ptr = load_ptr(entries, ent_off + DICTENTRY_VALUE_OFFSET)
-            name_ptr = py_str_utf8(key)
-            idx: int = _lookup_field_index(cls, name_ptr)
-            if idx < 0:
-                py_decref(dst)
-                return null()
-            if idx < n_fields:
-                f_off: int = idx * C_POINTER_SIZE
-                old = load_ptr(dst_fields, f_off)
-                if ptr_is_null(val_ptr) == 0:
-                    py_incref(val_ptr)
-                store_ptr(dst_fields, f_off, val_ptr)
-                if ptr_is_null(old) == 0:
-                    py_decref(old)
-        j = j + 1
-    return dst
 
 
 # C3 keeps the existing 16-byte MergeSeq head@8/len@12 state. Sequence

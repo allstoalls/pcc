@@ -19,6 +19,8 @@ PROVIDERS = (
     # TypedDict class statements bound as typing forms (typeddict_classes.py).
     ("typeddict_classes", "lower_typeddict_classes", ("module",)),
     ("namedtuple_classes", "lower_namedtuple_classes", ("module",)),
+    ("dataclass_bodies", "annotation_marker", ("node", "imports")),
+    ("dataclass_bodies", "annotation_texts", ("class_name", "body", "imports", "lifter", "classes")),
     ("builtin_function_values", "inject_builtin_function_values", ("module",)),
     ("class_body_statements", "lower_class_body_statements", ("class_name", "body", "in_function")),
     ("method_decorators", "split_general_method_decorators", ("body",)),
