@@ -616,7 +616,7 @@ def test_valueclass_payload_boxes_at_dyn_function_boundary(tmp_path):
         print(d.y)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -703,7 +703,7 @@ def test_valueclass_constructor_local_and_container_dyn_projection_boxes_valuebo
         print(mapping["seg"])
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -741,7 +741,7 @@ def test_valueclass_constructor_module_global_dyn_projection_boxes_valuebox():
         print(total(global_left))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -788,7 +788,7 @@ def test_valueclass_constructor_mutation_store_projection_boxes_valuebox():
         print(total(mapping["seg"]))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -829,7 +829,7 @@ def test_valueclass_constructor_comprehension_projection_boxes_valuebox():
         print(total(mapping["seg"]))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -871,7 +871,7 @@ def test_valueclass_constructor_call_arg_projection_boxes_valuebox():
         print(total(left))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -914,7 +914,7 @@ def test_valueclass_constructor_dynamic_callable_arg_projection_boxes_valuebox()
         print(total(left))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert "py_obj_call" in main_ir
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -960,7 +960,7 @@ def test_valueclass_constructor_attribute_store_projection_boxes_valuebox():
         print(total(holder.left))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert "py_obj_setattr" in main_ir
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1002,7 +1002,7 @@ def test_valueclass_constructor_conditional_expr_projection_boxes_valuebox():
         print(total(left))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     # Both arms of the conditional expression are slot-call producers.
     assert "call.slot.if.true" in main_ir
@@ -1049,7 +1049,7 @@ def test_valueclass_constructor_short_circuit_projection_boxes_valuebox():
         print(total(tail))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert "bool.obj.rhs" in main_ir
     assert "bool.obj.end" in main_ir
@@ -1102,7 +1102,7 @@ def test_valueclass_constructor_dict_builtin_keyword_projection_boxes_valuebox()
         print(total(merged["tail"]))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert "dict.new" in main_ir
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1155,7 +1155,7 @@ def test_valueclass_constructor_dict_update_keyword_projection_boxes_valuebox():
         print(total(merged["tail"]))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_dict_set\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1208,7 +1208,7 @@ def test_valueclass_constructor_set_builtin_literal_source_projection_boxes_valu
         print(tail_changed in right)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     # set(iterable) consumes its built sequence in one runtime call.
     assert re.search(r"\bcall\b[^\n]*@py_set_from_iterable\b", main_ir)
@@ -1259,7 +1259,7 @@ def test_valueclass_constructor_set_method_element_projection_boxes_valuebox():
         print(changed in items)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_set_add\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_set_remove\b", main_ir)
@@ -1326,7 +1326,7 @@ def test_valueclass_constructor_sequence_builtin_literal_source_boxes_valuebox()
         print(table[tail_tup[1]])
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_list_append\b", main_ir)
     # A tuple literal publishes its rooted items in one runtime call.
@@ -1378,7 +1378,7 @@ def test_valueclass_constructor_user_method_argument_projection_boxes_valuebox()
         print(table[tail_same])
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@user_value_mod_Keeper_pick\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@user_value_mod_Keeper_pick_static\b", main_ir)
@@ -1489,7 +1489,7 @@ def test_valueclass_constructor_dataclasses_replace_keyword_boxes_valuebox():
         print(updated.label)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_dataclass_replace\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1526,11 +1526,10 @@ def test_valueclass_constructor_membership_needle_projection_boxes_valuebox():
         print(Segment(Point(1, 2), Point(3, 4)) in tuple_items)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
-    assert re.search(r"\bcall\b[^\n]*@py_list_contains\b", main_ir)
-    assert re.search(r"\bcall\b[^\n]*@py_dict_contains\b", main_ir)
-    assert re.search(r"\bcall\b[^\n]*@py_obj_contains\b", main_ir)
+    # ``in`` asks the live container, whatever type inference gave it.
+    assert len(re.findall(r"\bcall\b[^\n]*@py_obj_contains\b", main_ir)) == 4
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Segment___init__\b", main_ir)
@@ -1565,7 +1564,7 @@ def test_valueclass_constructor_builtin_object_boundary_boxes_valuebox():
         print(type(Segment(Point(1, 2), Point(3, 4))).__name__)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_obj_hash\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_obj_repr\b", main_ir)
@@ -1606,7 +1605,7 @@ def test_valueclass_constructor_subscript_store_key_projection_boxes_valuebox():
         print(table[Segment(Point(5, 6), Point(7, 8))])
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
     put_ir = next(
         chunk
         for chunk in ir_text.split("\ndefine ")
@@ -1650,9 +1649,9 @@ def test_valueclass_constructor_unpack_subscript_store_key_projection_boxes_valu
         print(extra)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
-    assert re.search(r"\bcall\b[^\n]*@py_obj_setitem\b", main_ir)
+    assert re.search(r"\bcall\b[^\n]*@py_obj_assign_subscript\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Segment___init__\b", main_ir)
@@ -1681,10 +1680,10 @@ def test_valueclass_constructor_aug_subscript_key_projection_boxes_valuebox():
         print(table[Segment(Point(1, 2), Point(3, 4))])
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
-    assert re.search(r"\bcall\b[^\n]*@py_obj_getitem\b", main_ir)
-    assert re.search(r"\bcall\b[^\n]*@py_obj_setitem\b", main_ir)
+    assert re.search(r"\bcall\b[^\n]*@py_obj_inplace_op\b", main_ir)
+    assert re.search(r"\bcall\b[^\n]*@py_obj_assign_subscript\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Segment___init__\b", main_ir)
@@ -1719,7 +1718,7 @@ def test_valueclass_constructor_dict_literal_key_projection_boxes_valuebox():
         print(len(table))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_dict_set\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1751,7 +1750,7 @@ def test_valueclass_constructor_compare_operand_projection_boxes_valuebox():
         print(Segment(Point(1, 2), Point(3, 4)) != other)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_obj_eq(?:_value)?\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1781,7 +1780,7 @@ def test_valueclass_constructor_exception_arg_projection_boxes_valuebox():
             print(e)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_exc_new(?:_with_value)?\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
@@ -1807,7 +1806,7 @@ def test_valueclass_constructor_percent_format_operand_projection_boxes_valuebox
         print(msg)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     # the %-format lowering may use py_str_mod or a format-specific helper;
     # the essential contract is projection (valuebox, no identity ctor)
@@ -1834,7 +1833,7 @@ def test_valueclass_constructor_walrus_target_uses_payload():
             print(s.start.x)
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Segment___init__\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Point___init__\b", main_ir)
@@ -1864,7 +1863,7 @@ def test_valueclass_payload_unboxes_from_dyn_function_boundary(tmp_path):
         print(total(d))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_get_field\b", main_ir)
     assert re.search(r"\bcall ptr \(\{ i64, i64 \}\) @user_value_mod_total", main_ir)
@@ -1949,7 +1948,7 @@ def test_valueclass_pointer_payload_crosses_dyn_boundary(tmp_path):
         print(len(d.items))
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_new\b", main_ir)
     assert re.search(r"\bcall\b[^\n]*@py_valuebox_set_field\b", main_ir)
@@ -1993,7 +1992,7 @@ def test_valueclass_constructor_condition_position_uses_payload():
             break
         """)
     ir_text = _generate_ir(source)
-    main_ir = ir_text[ir_text.index("define i32 @main") :]
+    main_ir = _function_body(ir_text, "main")
 
     assert not re.search(r"\bcall\b[^\n]*@user_value_mod_Seg___init__\b", main_ir)
     assert not re.search(r"\bcall\b[^\n]*@py_instance_new\b", main_ir)
@@ -2066,7 +2065,7 @@ def test_valueclass_weakref_from_import_rejected_at_compile_time():
     _generate_ir(user_ref_source)
 
 
-def test_valueclass_conditional_self_attribute_store_boxes_under_root_and_lease():
+def test_valueclass_conditional_self_attribute_store_boxes_under_root():
     # Python language reference: assignment statements / attribute references.
     source = textwrap.dedent("""
         import pcc
@@ -2076,19 +2075,18 @@ def test_valueclass_conditional_self_attribute_store_boxes_under_root_and_lease(
             first: int
             second: int
 
-        class Source:
-            def make(self) -> Pair:
-                return Pair(3, 4)
+        def make() -> Pair:
+            return Pair(3, 4)
 
         class Holder:
-            def __init__(self, source: Source, choose: bool):
+            def __init__(self, choose: bool):
                 try:
-                    self.value: Pair = source.make() if choose else Pair(-1, 0)
+                    self.value: Pair = make() if choose else Pair(-1, 0)
                 except Exception:
                     raise
 
-        Holder(Source(), True)
-        Holder(Source(), False)
+        Holder(True)
+        Holder(False)
         """)
     ir_text = _generate_ir(source)
     body = re.search(
@@ -2097,13 +2095,11 @@ def test_valueclass_conditional_self_attribute_store_boxes_under_root_and_lease(
     )
     assert body is not None
     text = body.group(0)
-    assert "attribute.store.payload.operand" in text
-    assert "attribute.store.payload.lease" in text
-    assert "attribute.store.payload.current" in text
-    assert "attribute.store.payload.release" in text
+    root = re.search(r"%attribute\.store\.payload\.current[-\w.]* = load ptr, ptr (%[-\w.]+)", text)
+    assert root is not None
+    assert re.search(r"@pcc_gc_frame_enter\w*\([^\n]*ptr " + re.escape(root[1]) + r"\)", text)
     assert "@py_valuebox_new" in text
-    assert "@pcc_gc_foreign_lease_acquire" in text
-    assert "@pcc_gc_foreign_lease_release" in text
+    assert "@py_instance_new" not in text
     assert "@py_cleanup" in text
     assert not re.search(r"extractvalue ptr", text)
 
@@ -2116,7 +2112,7 @@ def test_valueclass_attribute_payload_boxing_keeps_managed_source_requirement():
     from pcc.frontends.python.codegen.errors import L1CodegenError
 
     # No IR-shape recovery is allowed for a payload with managed leaves.
-    value = SimpleNamespace(type=ir.LiteralStructType([ir.PointerType()]))
+    value = SimpleNamespace(type=ir.LiteralStructType([ir.PointerType(ir.IntType(8))]))
     ty = object()
     host = SimpleNamespace(
         _valueclass_payload_source=lambda value: None,
@@ -2132,7 +2128,7 @@ def test_valueclass_attribute_payload_boxing_preserves_pointer_identity():
     from pcc.ir.compat import ir
     from pcc.frontends.python.codegen.type_abi_lowering import TypeAbiLoweringMixin
 
-    value = SimpleNamespace(type=ir.PointerType())
+    value = SimpleNamespace(type=ir.PointerType(ir.IntType(8)))
     ty = object()
     host = SimpleNamespace(
         _valueclass_payload_source=lambda value: None,

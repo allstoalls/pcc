@@ -1701,6 +1701,9 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
         while scope_cur:
             found = scope_cur.bindings.get(ident)
             if found is not None:
+                if _is_valueclass_type(found) and ident in scope_cur.class_objects:
+                    # The class itself is an ordinary object, not a payload.
+                    return _with_ty(expr, TYPE_DYN)
                 return _with_ty(expr, found)
             scope_cur = scope_cur.parent
         builtin = _BUILTIN_TYPES.get(ident)
@@ -1806,7 +1809,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 expr.func, _BUILTIN_TYPES.get(_name_ident(expr.func) or "", TYPE_DYN),
             )
         else:
-            callee = _infer_expr(ctx, scope, expr.func)
+            callee = _infer_class_name_or_expr(ctx, scope, expr.func)
         comprehension_args = _infer_comprehension_args(ctx, scope, expr)
         if comprehension_args is not None:
             new_args = comprehension_args
@@ -2494,7 +2497,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
 
     # Attribute / subscript / slice (Phase 1: opaque → dyn) --------------
     if isinstance(expr, Attr):
-        obj = _infer_expr(ctx, scope, expr.obj)
+        obj = _infer_class_name_or_expr(ctx, scope, expr.obj)
         obj_ty = ctx.resolve_type_refs(obj.ty)
         if _is_valueclass_type(obj_ty):
             if expr.name == "__dict__":
@@ -5110,6 +5113,15 @@ def _raise_frontend_error(
     raise PyFrontendError(span, message, hint)
 
 
+def _infer_class_name_or_expr(ctx: "_InferCtx", scope: "_Scope", expr: Expr) -> Expr:
+    """``expr`` where a class name stands for its class: called, or before a dot."""
+    if isinstance(expr, Name):
+        ident = _name_ident(expr)
+        if ident is not None and scope.is_class_object(ident):
+            return _with_ty(expr, scope.lookup(ident))
+    return _infer_expr(ctx, scope, expr)
+
+
 def _is_valueclass_type(ty: Type) -> bool:
     if isinstance(ty, ClassType):
         return ty.valueclass
@@ -5328,6 +5340,46 @@ def _slots_contains_identity_slot(expr: Expr) -> Optional[str]:
     return None
 
 
+def _valueclass_init_copies_fields(ctx: _InferCtx, stmt: ClassDef, init: FuncDef) -> bool:
+    """Whether ``init`` stores parameter N in field N and does nothing else.
+
+    A construction builds the payload from its arguments by position without
+    running ``__init__``, so any other body would have a different meaning.
+    """
+    fields: list[str] = []
+    field_types: list[Type] = []
+    for body_stmt in stmt.body:
+        if isinstance(body_stmt, Assign) and _annotation_or_none(body_stmt) is not None:
+            for target in body_stmt.targets:
+                ident = _name_ident(target) if isinstance(target, Name) else None
+                if ident is not None:
+                    fields.append(ident)
+                    field_types.append(ctx.resolve_annotation(_annotation_or_none(body_stmt)))
+    params = [arg.name for arg in init.args[1:]]
+    if init.decorators or init.is_async or len(params) != len(fields):
+        return False
+    if any(arg.kind != "pos" for arg in init.args):
+        return False
+    if field_types != [ctx.resolve_annotation(_annotation_or_none(arg)) for arg in init.args[1:]]:
+        return False
+    copied: dict[str, str] = {}
+    for index, init_stmt in enumerate(init.body):
+        if isinstance(init_stmt, Pass):
+            continue
+        if index == 0 and isinstance(init_stmt, ExprStmt) and isinstance(init_stmt.expr, StrLit):
+            continue
+        if not isinstance(init_stmt, Assign) or len(init_stmt.targets) != 1:
+            return False
+        target = init_stmt.targets[0]
+        if (not isinstance(target, Attr) or not isinstance(target.obj, Name)
+                or _name_ident(target.obj) != init.args[0].name
+                or not isinstance(init_stmt.value, Name) or target.name in copied):
+            return False
+        copied[target.name] = _name_ident(init_stmt.value) or ""
+    # The assignments also give the instance its field order.
+    return list(copied.items()) == list(zip(fields, params))
+
+
 def _validate_valueclass_shape(ctx: _InferCtx, stmt: ClassDef) -> None:
     """Reject source shapes the current boxed V0 valueclass subset cannot honor."""
     for base in stmt.bases:
@@ -5354,6 +5406,9 @@ def _validate_valueclass_shape(ctx: _InferCtx, stmt: ClassDef) -> None:
                     continue
                 target_ident = _name_ident(target)
                 if target_ident is None:
+                    continue
+                if target_ident == "__static_attributes__":
+                    # Class metadata the frontend adds for ``self.x = ...``.
                     continue
                 if target_ident == "__dict__" or target_ident == "__weakref__":
                     _raise_frontend_error(
@@ -5408,6 +5463,12 @@ def _validate_valueclass_shape(ctx: _InferCtx, stmt: ClassDef) -> None:
                                     f"valueclass field {stmt.name}.{target.name} needs a typed initializer",
                                     "annotate the __init__ parameter or the self-field assignment",
                                 )
+            if not _valueclass_init_copies_fields(ctx, stmt, body_stmt):
+                _raise_frontend_error(
+                    body_stmt.span,
+                    f"valueclass {stmt.name!r} __init__ must only copy its parameters to the fields in field order",
+                    "write one 'self.field = parameter' per declared field, in order, or use a normal identity class",
+                )
 
 
 def _class_properties_from_def(
@@ -9060,6 +9121,9 @@ def _infer_funcdef(
             and a.annotation is None
         ):
             ty = self_ty
+            if self_ty.valueclass and fn.name == "__init__":
+                # The initializer fills an instance; it holds no payload yet.
+                ty = TYPE_DYN
             self_ty_name = _class_type_name(self_ty)
             self_ty_module = _class_type_module(self_ty)
             if isinstance(self_ty, ClassType) and (

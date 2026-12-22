@@ -6913,6 +6913,8 @@ class ClassLowering:
         self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
         if info.slots_only:
             builder.call(runtime["py_class_mark_slots_only"], [cls_ptr])
+        if info.valueclass:
+            builder.call(runtime["py_class_mark_valueclass"], [cls_ptr])
         if self._class_subclasses_dict(info):
             builder.call(runtime["py_class_mark_dict_subclass"], [cls_ptr])
         if self._class_builtin_container_base(info) is not None:

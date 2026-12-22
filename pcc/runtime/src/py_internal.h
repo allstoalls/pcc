@@ -1099,6 +1099,7 @@ PyObject *py_class_new_from_objects(PyObject *name,
                                     PyObject *ns);
 void py_class_mark_slots_only(PyClassObject *cls);
 void py_class_mark_dict_subclass(PyClassObject *cls);
+void py_class_mark_valueclass(PyClassObject *cls);
 /* Immutable builtin backing is an appended traced owner after __dict__. */
 int64_t py_class_is_str_subclass(PyClassObject *cls);
 PyObject *py_str_payload(PyObject *value); /* immediate borrowed lookup only */

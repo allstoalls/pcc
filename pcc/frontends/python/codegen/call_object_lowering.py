@@ -3386,7 +3386,8 @@ class CallObjectLoweringMixin:
         projected = self._emit_slot_call_valueclass_attribute(expr, label)
         if projected is not None:
             return projected
-        if self._is_valueclass_payload_type(expr.obj.ty):
+        if (self._is_valueclass_payload_type(expr.obj.ty)
+                and not self._valueclass_binding_is_boxed(expr.obj)):
             raise L1CodegenError("slot-call valueclass attribute requires a payload-slot producer")
         return None
 

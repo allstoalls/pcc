@@ -8689,6 +8689,15 @@ def py_class_mark_exception_subclass(cls) -> None:
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _EXCEPTION_SUBCLASS_CLASS_FLAG, "relaxed")
 
 
+@c_abi_export("py_class_mark_valueclass")
+def py_class_mark_valueclass(cls) -> None:
+    # Every instance is a value, however the class is called: it hashes and
+    # compares by its fields, as the boxes the compiler makes do.
+    if ptr_is_null(cls) != 0:
+        return
+    store_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, PY_TYPE_VALUEBOX)
+
+
 @c_abi_export("py_class_mark_dict_subclass")
 def py_class_mark_dict_subclass(cls) -> None:
     # PY_FLAG_CLASS_DICT_SUBCLASS: this class subclasses the builtin

@@ -387,6 +387,21 @@ class OwnershipLoweringMixin:
         label = "owned.emitted" if self._value_is_owned_object(obj) else "owned"
         self._gc_release(obj, self._release_expr_label(label, source_expr))
 
+    def _valueclass_binding_is_boxed(self, expr: Expr) -> bool:
+        """Whether a value class name is stored as its box, not its fields.
+
+        A binding annotated ``Any`` holds the box, even where inference or an
+        isinstance() test gives the name its class.
+        """
+        if not isinstance(expr, Name):
+            return False
+        entry = self.env.get(expr.ident)
+        if entry is not None:
+            return isinstance(entry[1], ir.PointerType)
+        global_entry = self._module_globals.get(expr.ident)
+        return (global_entry is not None
+                and isinstance(global_entry[0].value_type, ir.PointerType))
+
     def _expr_returns_owned_object(self, expr: Expr) -> bool:
         if getattr(self, "_freestanding_module", False):
             # Every pointer in a freestanding module is raw: the module
@@ -404,7 +419,8 @@ class OwnershipLoweringMixin:
             return False
         expr_ty = getattr(expr, "ty", None)
         if expr_ty is not None and self._is_valueclass_payload_type(expr_ty):
-            return True
+            # A payload is boxed for this use; a box is lent by its binding.
+            return not self._valueclass_binding_is_boxed(expr)
         if isinstance(expr, Call):
             native_call = self._native_builtin_value_kind_for_expr(expr.func)
             if native_call in ("tempfile.TemporaryDirectory", "tempfile.mkdtemp", "tempfile.NamedTemporaryFile", "os.fdopen", "os.open", "os.close"):

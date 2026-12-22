@@ -45,6 +45,26 @@ def test_valueclass_accepts_typed_fields_and_typed_initializer():
             "        self.x = x\n",
             "needs a typed initializer",
         ),
+        *(
+            (
+                "import pcc\n"
+                "@pcc.valueclass\n"
+                "class Bad:\n"
+                "    x: int\n"
+                "    y: int\n"
+                "    def __init__(self, " + params + "):\n" + body,
+                "must only copy its parameters",
+            )
+            for params, body in (
+                ("a: int, b: int", "        self.x = b\n        self.y = a\n"),
+                ("y: int, x: int", "        self.x = x\n        self.y = y\n"),
+                ("x: int, y: int", "        self.y = y\n        self.x = x\n"),
+                ("x: int, y: int", "        self.x = x\n        self.y = y\n        print(x)\n"),
+                ("x: int, y: int", "        self.x = x\n"),
+                ("x: int", "        self.x = x\n        self.y = x\n"),
+                ("x: int, *, y: int", "        self.x = x\n        self.y = y\n"),
+            )
+        ),
         (
             "import pcc\n"
             "class Base:\n"

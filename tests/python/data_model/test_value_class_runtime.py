@@ -165,6 +165,124 @@ def test_valueclass_runtime_valuebox_survives_gc_collect(tmp_path):
     assert out == ["15", "15"]
 
 
+def test_boxed_valueclass_binding_lends_its_box(tmp_path):
+    """Reading an ``Any`` binding of a value class must not release its box."""
+    exe = _write_and_build_probe(
+        tmp_path,
+        """
+        from typing import Any
+
+        import pcc
+
+        @pcc.valueclass
+        class Point:
+            x: int
+            y: int
+
+        @pcc.valueclass
+        class Segment:
+            start: Point
+            end: Point
+
+        left: Any = Segment(Point(1, 2), Point(3, 4))
+        same: Any = Segment(Point(1, 2), Point(3, 4))
+        table = {left: 42}
+
+        def local() -> None:
+            here: Any = Segment(Point(1, 2), Point(3, 4))
+            for _ in range(50):
+                assert hash(here) == hash(left)
+                assert table[here] == 42 and here in table
+                assert repr(here) == repr(same)
+                other = here
+                assert other == here
+            print(here)
+
+        if __name__ == "__main__":
+            for _ in range(50):
+                assert hash(left) == hash(same)
+                assert table[same] == 42 and same in table
+                assert repr(left) == repr(same)
+                held = [left, same]
+                assert held[0] == held[1]
+            local()
+            print(left)
+            print(same)
+        """,
+    )
+    text = "Segment(start=Point(x=1, y=2), end=Point(x=3, y=4))"
+    assert _run_probe(exe) == [text] * 3
+
+
+def test_valueclass_construction_is_a_value_in_every_position(tmp_path):
+    """However a value class is called, the result hashes by its fields."""
+    exe = _write_and_build_probe(
+        tmp_path,
+        """
+        from typing import Any
+
+        import pcc
+
+        @pcc.valueclass
+        class Pair:
+            first: int
+            second: int
+
+        @pcc.valueclass
+        class Written:
+            first: int
+            second: int
+
+            def __init__(self, first: int, second: int = 4) -> None:
+                self.first = first
+                self.second = second
+
+        def check(value: Any) -> None:
+            assert value == Pair(3, 4) and Pair(3, 4) == value
+            assert hash(value) == hash(Pair(3, 4))
+            assert {Pair(3, 4): "found"}[value] == "found"
+
+        def returned(flag) -> Any:
+            return Pair(3, 4) if flag else None
+
+        def generated():
+            yield Pair(3, 4)
+
+        def build(kind, *args):
+            return kind(*args)
+
+        class Holder:
+            shared = Pair(3, 4)
+
+            def __init__(self, flag):
+                self.value: Any = Pair(3, 4) if flag else None
+
+        def main() -> None:
+            flag = len("ab") == 2
+            check(Pair(3, 4) if flag else 5)
+            check(None or Pair(3, 4))
+            check(flag and Pair(3, 4))
+            check(returned(flag))
+            check(next(generated()))
+            check(Holder.shared)
+            check(Holder(flag).value)
+            check((lambda: Pair(3, 4))())
+            check(build(Pair, 3, 4))
+            check(list(map(Pair, [3], [4]))[0])
+            kind: Any = Pair
+            check(kind(3, 4))
+            assert kind is Pair and [Pair, int][0] is Pair and {Pair: 1}[kind] == 1
+            made: Any = Written(3) if flag else None
+            assert made == Written(3, 4) and hash(made) == hash(Written(3))
+            print("ok")
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    assert _run_probe(exe) == ["ok"]
+
+
 def test_valueclass_runtime_type_error_survives_gc_collect(tmp_path):
     exe = _write_and_build_probe(
         tmp_path,
