@@ -344,9 +344,9 @@ def initialize_element(dtype, clauses, types, convert, scope):
             return lower_aggregate_initializer(dtype, clause.list_value, types, convert, scope=scope)
         return convert(clause, dtype, clause.node.coord)
     definition = unqualified(dtype).definition
-    if definition.aggregate and (not definition.members or unqualified(dtype).is_union):
+    if definition.aggregate and not definition.members:
         raise CppDiagnostic("cpp.unsupported.aggregate-brace-elision",
-                            "an empty class or a union requires its own braces here", clause.node.coord)
+                            "an empty class requires its own braces here", clause.node.coord)
     if not definition.aggregate:
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "class-copy and user-defined list conversions are not implemented", clause.node.coord)

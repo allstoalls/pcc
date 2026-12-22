@@ -1,24 +1,27 @@
 """Constant-initialized block statics, N4659 [basic.start.static], [stmt.dcl].
 
-Only integral/enum constants, ordinary string addresses for const-char
-pointers, explicit-brace arrays and scalar zero initialization are admitted.
+Admitted are scalars with a constant initializer or none, explicit-brace
+arrays, and class objects whose default constructor and destructor are trivial.
+An object without an initializer is zero-initialized ([dcl.init]/10).
 The shared C declaration owner supplies persistent internal
 storage, not a runtime guard. Dynamic initialization, destruction, inline/ODR
 sharing and switch-body declaration hoisting stay gated.
 """
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.objects import static_value
+from pcc.frontends.cpp.objects import static_initializer, static_value, zero_initializer
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, array_type, is_enum_type, qualify_const, unqualified,
+    ConstType, PointerType, ReferenceType, array_type, is_enum_type, pointer_type, qualify_const, unqualified,
 )
 
 
-def declare(parser, *, for_init=False):
-    keyword = parser._expect('static')
+def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=False):
+    if keyword is None:
+        keyword = parser._expect('static')
     # A constructor can be bound lazily while a calling function is active.
     # Its member owner, not the caller's current_function, owns this storage.
     owner = parser.member_function or parser.current_function
@@ -39,6 +42,8 @@ def declare(parser, *, for_init=False):
         raise CppDiagnostic('cpp.invalid-storage-specifier',
                             'multiple storage class specifiers', parser._peek().coord)
     dtype = parser._type(storage_specifiers=[keyword])
+    if constant:
+        dtype = qualify_const(dtype)
     name, dtype = parser._declarator(dtype, allow_class_element=True)
     if array_type(dtype):
         from pcc.frontends.cpp.local_static_arrays import declare
@@ -46,10 +51,15 @@ def declare(parser, *, for_init=False):
     if isinstance(dtype, ReferenceType):
         raise CppDiagnostic('cpp.unsupported.references',
                             'static reference initialization is not implemented', name.coord)
+    if constexpr:
+        from pcc.frontends.cpp.block_constexpr import object_type
+        dtype = object_type(parser, dtype, name.coord)
     string_pointer = unqualified(dtype) == PointerType(qualify_const("char"))
-    if not (parser.types.integral(dtype) or is_enum_type(dtype) or string_pointer):
+    if is_class_type(dtype):
+        return _class_object(parser, name, dtype)
+    if not (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
-                            'local statics currently require integral or enum objects', name.coord)
+                            'local statics currently require scalar, array or trivial class objects', name.coord)
     parser._check_object_type(dtype, name.coord)
     # C's static symbol identity contains the function and projected name.
     # Sibling C++ blocks may reuse a spelling but must not share one object.
@@ -58,7 +68,14 @@ def declare(parser, *, for_init=False):
         c_name=parser._fresh_projection_name('__pcc_cpp_static_'),
     ))
     proof = None
-    if parser._accept('='):
+    if constexpr:
+        from pcc.frontends.cpp.block_constexpr import initializer as constant_initializer
+        initializer, proof = constant_initializer(parser, dtype, name.coord)
+        symbol.constexpr_object = True
+    elif (parser._peek().value == '=' and not string_pointer
+          and not parser.types.integral(dtype) and not is_enum_type(dtype)):
+        initializer, proof = static_initializer(parser, dtype, name.coord)
+    elif parser._accept('='):
         if parser._peek().value == '{':
             if not string_pointer:
                 raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
@@ -92,9 +109,7 @@ def declare(parser, *, for_init=False):
         if string_pointer:
             raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                                 'a local static const-char pointer requires an ordinary string literal', name.coord)
-        if isinstance(dtype, ConstType):
-            raise CppDiagnostic('cpp.const-initializer', 'const objects require an initializer', name.coord)
-        initializer = parser._enum_constant_expression(dtype, 0, name.coord).node
+        initializer = zero_initializer(parser, dtype, name.coord)
     if parser._peek().value == ',':
         code = 'cpp.unsupported.for-declaration-list' if for_init else 'cpp.unsupported.init-declarator-list'
         raise CppDiagnostic(code, 'multiple static init-declarators are not implemented', parser._peek().coord)
@@ -104,5 +119,33 @@ def declare(parser, *, for_init=False):
     if isinstance(dtype, ConstType) and proof is not None:
         symbol.constant_fact = proof
     declaration = parser._decl(symbol.c_name, dtype, name.coord, initializer)
+    declaration.storage = ['static']
+    return declaration
+
+
+def _class_object(parser, name, dtype):
+    """`static C object;`: zero-initialized storage that needs no code, now or at exit."""
+    from pcc.frontends.cpp.classes import require_complete, trivial_special_members
+    from pcc.frontends.cpp.default_constructors import require_usable
+    coord = name.coord
+    require_complete(dtype, coord)
+    owner = unqualified(dtype)
+    definition = owner.definition
+    selected = next((symbol for symbol in definition.constructors.overloads if not symbol.parameters), None)
+    trivial = (trivial_special_members(dtype) if not definition.constructors.overloads
+               else getattr(selected, 'constructor_trivial', False) and definition.destructor is None)
+    if not trivial or isinstance(dtype, ConstType) or parser._peek().value != ';':
+        raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
+                            'a local static class object requires a trivial default constructor and destructor, '
+                            'and no initializer', coord)
+    if selected is not None:
+        parser.scope.check_member_access(selected, coord)
+        require_usable(selected, coord, object_type=dtype)
+    parser._check_object_type(dtype, coord)
+    symbol = parser.scope.declare(Symbol(name.value, 'value', coord, dtype=dtype,
+                                         c_name=parser._fresh_projection_name('__pcc_cpp_static_')))
+    parser._expect(';')
+    symbol.initialization_complete, symbol.jump_entry = True, 'static'
+    declaration = parser._decl(symbol.c_name, dtype, coord, c_ast.InitList([], coord))
     declaration.storage = ['static']
     return declaration

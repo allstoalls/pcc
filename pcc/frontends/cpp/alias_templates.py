@@ -14,7 +14,7 @@ template that keeps its tokens, a template-id can have dependent arguments. Its
 type-id then gives the dependent type that the same type written out gives, also
 in the mangled name. Other dependent template-ids keep their diagnostic.
 """
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
 from pcc.frontends.cpp.sema import Symbol, declaration_serial
 
 
@@ -22,6 +22,8 @@ class AliasTemplatePattern:
     def __init__(self, name, parameters, scope, coord, pack):
         self.name, self.parameters, self.scope, self.coord = name, parameters, scope, coord
         self.type_id, self.definition_serial = (), None
+        # Whether an expression over the parameters forms the type.
+        self.names_expression = False
         # An unnamed pack still requires binding and checking each argument.
         self.variadic = pack is not None
         if self.variadic:
@@ -52,6 +54,8 @@ def parse_declaration(parser, parameters, parent, member_definition, pack=None):
             raise CppDiagnostic("cpp.invalid-alias", "an alias template cannot define a type", token.coord)
         depth += {"(": 1, "[": 1, ")": -1, "]": -1}.get(token.value, 0)
     pattern.type_id = tuple(parser.cursor.tokens[start:parser.cursor.position])
+    from pcc.frontends.cpp.retained_types import type_id_names_expression
+    pattern.names_expression = type_id_names_expression(parser, start, pattern)
     if not pattern.type_id:
         raise CppDiagnostic("cpp.invalid-alias", "an alias template requires a type-id", name.coord)
     parser._expect(";")
@@ -98,7 +102,6 @@ def _type_id(parser, pattern, arguments, dependent):
             unsupported(parser._peek().coord, "this type-id of an alias template is not implemented")
         return dtype
     except CppDiagnostic as error:
-        raise CppDiagnostic(error.code, error.message + " (while resolving alias template " + pattern.name + ")",
-                            error.coord)
+        raise noted(error, "while resolving alias template " + pattern.name)
     finally:
         leave(parser, saved)

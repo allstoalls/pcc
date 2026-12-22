@@ -177,7 +177,7 @@ class DeclaratorParser:
 
     def __init__(self, cursor, parse_identifier, parse_parameters=None,
                  parse_array_bound=None, parse_functions=True, on_name=None, parse_noexcept=None,
-                 member_owner=None):
+                 member_owner=None, parse_trailing_type=None):
         self.cursor = cursor
         self.parse_identifier = parse_identifier
         self.parse_parameters = parse_parameters
@@ -185,6 +185,8 @@ class DeclaratorParser:
         self.parse_functions = parse_functions
         self.on_name = on_name
         self.parse_noexcept = parse_noexcept
+        # Reads `-> type-id` and keeps the type.
+        self.parse_trailing_type = parse_trailing_type
         # Reads `nested-name::*` (member_pointers.OwnerReader).
         self.member_owner = member_owner
 
@@ -294,6 +296,8 @@ class DeclaratorParser:
                     chunks[-1].exception_specification = self.parse_noexcept()
                 if self.cursor.peek().value in ("noexcept", "throw"):
                     _unsupported("exceptions", self.cursor.peek())
+                if self.cursor.peek().value == "->" and self.parse_trailing_type is not None:
+                    self.parse_trailing_type()
                 if self.cursor.peek().value == "->":
                     _unsupported("trailing-return-types", self.cursor.peek())
         chunks.extend(reversed(prefixes))

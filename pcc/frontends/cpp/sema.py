@@ -7,7 +7,7 @@ misparse C++ declaration/expression ambiguities.
 
 from types import MappingProxyType
 
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.types import (
     ConstType, ReferenceType, array_type, is_enum_type, mangle_function, mangle_object, pointer_type, unqualified,
 )
@@ -837,7 +837,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 scalar_reference = getattr(candidate, "scalar_reference_template", False)
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
                 bindings = deduce(candidate, source_arguments if cv_sources else arguments,
-                                  explicit_arguments, types)
+                                  explicit_arguments, types, lvalues=lvalues)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
                         if isinstance(formal, ReferenceType):
@@ -847,11 +847,15 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                                 raise CppDiagnostic("cpp.unsupported.references",
                                                     "reference template specialization requires mutable builtin scalar referents", coord)
             except CppDiagnostic as error:
-                binding_errors.append(error)
+                if not isinstance(error, SubstitutionFailure):
+                    binding_errors.append(error)
                 continue
             if bindings is None or not names_member_types(candidate, bindings):
                 continue
-            candidate = function_specialization(candidate, bindings, explicit_arguments)
+            try:
+                candidate = function_specialization(candidate, bindings, explicit_arguments)
+            except SubstitutionFailure:
+                continue
         ranks = []
         for index, (source, destination, null) in enumerate(zip(arguments, candidate.parameters, null_constants)):
             if index == 0 and getattr(candidate, "neutral_object", False):

@@ -19,9 +19,9 @@ from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 
 def owns(definition, parameters):
     """Whether an in-class definition of this member template is of this lane."""
-    from pcc.frontends.cpp.retained_templates import enumeration_parameter
+    from pcc.frontends.cpp.function_arguments import lane_parameter
     return (getattr(definition.dtype, "instantiation", None) is not None
-            or any(map(enumeration_parameter, parameters)))
+            or any(map(lane_parameter, parameters)))
 
 
 def retain(parser, definition, symbol, parameter_symbols):

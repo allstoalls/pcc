@@ -1,0 +1,86 @@
+"""`constexpr` objects of a block, N4659 [dcl.constexpr]/1,9 and [expr.const]/2.7.
+
+Such an object is implicitly const and its initializer is a constant
+expression. Its value is therefore known to later constant expressions, also
+for a floating type. Arithmetic, enumeration and pointer objects with an
+`= expression` initializer are implemented. `static constexpr` objects have
+static storage (local_statics.py).
+"""
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.types import (
+    ReferenceType, array_type, is_enum_type, pointer_type, qualify_const,
+)
+
+
+def ahead(parser):
+    """Whether the block declaration here has `constexpr` among its first specifiers."""
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    while tokens[index].value in ("const", "static"):
+        index += 1
+    return tokens[index].value == "constexpr"
+
+
+def parse(parser, for_init):
+    token = parser._peek()
+    if parser.template_function is not None or for_init:
+        raise CppDiagnostic("cpp.unsupported.constexpr-objects",
+                            "a constexpr object is not implemented in this declaration", token.coord)
+    specifiers = take_specifiers(parser)
+    constant = "const" in specifiers  # In `const char *p` it qualifies the pointee.
+    if "static" in specifiers:
+        from pcc.frontends.cpp.local_statics import declare
+        return declare(parser, token, constexpr=True, constant=constant)
+    from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead, deduced_type
+    dtype = deduced_type(parser) if placeholder_ahead(parser) else parser._type()
+    if constant:
+        dtype = qualify_const(dtype)
+    declarations = [_object(parser, dtype)]
+    while parser._accept(","):
+        declarations.append(_object(parser, dtype))
+    parser._expect(";")
+    return declarations
+
+
+def take_specifiers(parser):
+    """Take the leading `const`, `static` and `constexpr`, and return them."""
+    seen = set()
+    while parser._peek().value in ("const", "static", "constexpr"):
+        token = parser.cursor.take()
+        if token.value in seen:
+            raise CppDiagnostic("cpp.duplicate-specifier", "duplicate '" + token.value + "'", token.coord)
+        seen.add(token.value)
+    return seen
+
+
+def object_type(parser, dtype, coord):
+    """The const type of a constexpr object, if objects of this type are implemented."""
+    scalar = parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)
+    if isinstance(dtype, ReferenceType) or array_type(dtype) or not scalar:
+        raise CppDiagnostic("cpp.unsupported.constexpr-objects",
+                            "constexpr objects are implemented for arithmetic, enumeration and pointer types only",
+                            coord)
+    return qualify_const(dtype)
+
+
+def initializer(parser, dtype, coord):
+    """The constant initializer ahead, and the fact that a read of the object has."""
+    if parser._peek().value != "=":
+        if parser._peek().value in (";", ","):
+            raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
+        raise CppDiagnostic("cpp.unsupported.constexpr-objects",
+                            "a constexpr object requires an equals initializer here", coord)
+    from pcc.frontends.cpp.objects import static_initializer
+    return static_initializer(parser, dtype, coord)
+
+
+def _object(parser, dtype):
+    name, dtype = parser._declarator(dtype)
+    dtype = object_type(parser, dtype, name.coord)
+    parser._check_object_type(dtype, name.coord, initialized=True)
+    symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=dtype,
+                                         c_name=parser._local_projection_name(name.value)))
+    node, fact = initializer(parser, dtype, name.coord)
+    symbol.constexpr_object, symbol.constant_fact = True, fact
+    symbol.initialization_complete, symbol.jump_entry = True, "initialized"
+    return parser._decl(symbol.c_name, dtype, name.coord, node)

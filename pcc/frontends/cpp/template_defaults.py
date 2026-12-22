@@ -10,7 +10,7 @@ Lookup in namespaces sees only the declarations that precede the default, as
 for the other retained definitions ([temp.nondep]/1). A default that no
 template-id uses is not checked. [temp.res]/8 requires no diagnostic for it.
 """
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
 from pcc.frontends.cpp.sema import declaration_serial
 
 _OPENING, _CLOSING = ("(", "[", "{"), (")", "]", "}")
@@ -30,14 +30,12 @@ def has_default(parameter):
             or parameter.retained_default is not None)
 
 
-def _names_template(parser, index):
-    """Whether the name that ends at `index` names a template."""
+def named_symbol(parser, index):
+    """The declaration that the qualified name ending at `index` names, or None."""
     from pcc.frontends.cpp.parser import _KEYWORDS
     tokens = parser.cursor.tokens
     if tokens[index].kind != "ID" or tokens[index].value in _KEYWORDS:
-        return False
-    if tokens[index - 1].value == "template":
-        return True
+        return None
     start = index
     while True:
         before = start
@@ -50,7 +48,14 @@ def _names_template(parser, index):
             break
     with parser.cursor.tentative():
         parser.cursor.position = start
-        symbol = parser.scope.resolve_name(parser._name())
+        return parser.scope.resolve_name(parser._name())
+
+
+def names_template(parser, index):
+    """Whether the name that ends at `index` names a template."""
+    if parser.cursor.tokens[index - 1].value == "template":
+        return True
+    symbol = named_symbol(parser, index)
     if symbol is None:
         return False
     if symbol.kind == "function":
@@ -73,7 +78,7 @@ def _end(parser):
         elif value in _CLOSING:
             nested -= 1
         elif not nested:
-            if value == "<" and _names_template(parser, index - 1):
+            if value == "<" and names_template(parser, index - 1):
                 angles += 1
             elif value == ">>" and angles == 1:
                 return index, True
@@ -151,7 +156,7 @@ def bind(parser, parameter, bindings, coord):
                                 "this default template argument is not implemented", parser._peek().coord)
         return argument
     except CppDiagnostic as error:
-        raise CppDiagnostic(error.code, error.message + " (in a default template argument)", error.coord)
+        raise noted(error, "in a default template argument")
     finally:
         leave(parser, saved)
 

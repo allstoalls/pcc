@@ -7,7 +7,7 @@ copy/move synthesis retain their separate special-member boundaries.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_constructors import DeferredConstructor
 from pcc.frontends.cpp.types import ConstType, PointerType
@@ -68,7 +68,8 @@ def declare_implicit_default_constructor(parser, definition):
 def bind_defaulted_definitions(parser, definition):
     if not definition.defaulted_constructors:
         return
-    if any(is_class_type(member.dtype) for member in definition.members):
+    if any(is_class_type(member.dtype) and not trivial_special_members(member.dtype)
+           for member in definition.members):
         raise CppDiagnostic('cpp.unsupported.constructor-subobjects',
                             'defaulted C1 subobjects require recursive special-member deletion and initialization',
                             definition.dtype.coord)

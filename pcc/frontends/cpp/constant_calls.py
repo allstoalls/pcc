@@ -199,7 +199,7 @@ def _statement(parser, dtype):
         return _return(parser, dtype)
     if token.value == "if":
         return _if(parser, dtype)
-    if token.value in ("const", "constexpr") and parser._is_declaration():
+    if token.value == "constexpr" or token.value == "const" and parser._is_declaration():
         return _constant_object(parser, dtype, token.coord)
     raise CppDiagnostic("cpp.unsupported.constant-evaluation",
                         "constant evaluation of this statement is not implemented", token.coord)

@@ -495,7 +495,7 @@ def instantiate_body(parser, context):
             )
         else:
             body = parser._instantiate_statement(record.body, context.arguments, environment)
-        body.block_items = stores + body.block_items
+        body.block_items = list(symbol.parameter_objects) + stores + body.block_items
     finally:
         parser.class_template_instance = previous
         for field, value in saved.items():

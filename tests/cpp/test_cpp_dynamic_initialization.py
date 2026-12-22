@@ -74,6 +74,8 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'int g(){static double v=1.5;return v;}',
+    'struct S{union{int a;float b;};};S s;',
     'constexpr double n=1.5;constexpr double m=n*2+1;static_assert(m==4.0,"");',
     'constexpr double n=1.5;static_assert(n<2&&n>=1.5&&n!=0&&-n<0,"");',
     'constexpr float n=0.1f;static_assert(n!=0.1,"");',
@@ -172,9 +174,7 @@ GAPS = (
     ('struct S{int a;};constexpr S s={1};static_assert(s.a==1,"");', 'cpp.unsupported.constexpr-objects'),
     ('struct S{float a;};constexpr S s={1.5f};', 'cpp.unsupported.constexpr-objects'),
     ('struct A{int a;};struct S:A{int b;};S s={{1},2};', 'cpp.unsupported.static-class-lifetime'),
-    ('struct S{union{int a;float b;};};S s;', 'cpp.unsupported.classes'),
     ('double v(1.5);int n(3);', 'cpp.unsupported.syntax'),
-    ('int g(){static double v=1.5;return v;}', 'cpp.unsupported.static-initialization-analysis'),
     ('int f();int g(){static int v=f();return v;}', 'cpp.unsupported.dynamic-initialization'),
     ('int g(int x){static int v=x;return v;}', 'cpp.unsupported.dynamic-initialization'),
     ('int x=1;int&r=x;int y=r;', 'cpp.unsupported.references'),

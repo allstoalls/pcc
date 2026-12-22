@@ -159,7 +159,6 @@ DEFERRED = (
     ('defaulted-base-construction', 'struct B{B(){}};struct S:B{S()=default;};', 'cpp.unsupported.constructor-subobjects'),
     ('defaulted-base-default-member-initializer', 'struct B{int x=1;};struct S:B{S()=default;};',
      'cpp.unsupported.constructor-subobjects'),
-    ('explicit-exception-specification', 'struct S{S()noexcept=default;};', 'cpp.unsupported.exceptions'),
     ('aggregate-list-with-dmi-retains-existing-owner-gap', 'struct S{S()=default;int n=42;};void f(){S s{};}',
      'cpp.unsupported.default-member-initializer-path'),
     ('unknown-dmi-call-needs-implicit-exception-owner', 'int unknown();struct S{S()=default;int n=unknown();};'

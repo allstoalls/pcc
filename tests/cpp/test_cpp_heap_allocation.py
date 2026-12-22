@@ -144,7 +144,7 @@ def test_cpp_executables_link_weak_default_allocation_functions():
     'void f();void operator delete(void*p,unsigned long n)noexcept{f();}',
     'void f();void operator delete[](void*p,unsigned long n)noexcept{f();}',
     'void operator delete(void*p)noexcept(false){}',
-    'void f()noexcept{}',
+    'void f();void g()noexcept{f();}',
 ))
 def test_noexcept_deallocation_stays_closed_and_ordinary_contracts_rejected(source):
     with pytest.raises(CppDiagnostic) as error:

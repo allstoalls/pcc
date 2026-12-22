@@ -34,7 +34,6 @@ NEGATIVE = (
     ("ref-return-gap", "template<class T>T&f(T&n){return n;}int main(){return 0;}", "cpp.unsupported.references"),
     ("ref-overload-order-gap", "template<class T>void f(T&n){}void f(int&n){}int main(){int a=1;f(a);return 0;}", "cpp.unsupported.references"),
     ("ref-local-gap", "template<class T>void f(T&n){T&r=n;}int main(){return 0;}", "cpp.unsupported.references"),
-    ("rvalue-ref-gap", "template<class T>void f(T&&n){}int main(){return 0;}", "cpp.unsupported.references"),
 )
 
 def original(body):

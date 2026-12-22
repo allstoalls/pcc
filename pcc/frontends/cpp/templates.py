@@ -228,6 +228,8 @@ def type_key(dtype):
         return ('template-id', dtype.symbol, tuple(type_key(a) for a in dtype.arguments))
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
         return ('member-type', type_key(dtype.owner), dtype.name)
+    if getattr(dtype, 'cpp_retained_type', False):
+        return ('retained-type', dtype.key)
     if isinstance(dtype, ValueParameter):
         return ('value-parameter', dtype.index, type_key(dtype.dtype))
     if isinstance(dtype, VALUE_ARGUMENTS):
@@ -268,7 +270,8 @@ def substitute(dtype, arguments, instantiate_class=None):
             if not (isinstance(arg, (str, TypeParameter, ValueParameter, IntegralArgument,
                                      ConstType, VolatileType, PointerType, ReferenceType, ArrayType))
                     or getattr(arg, 'cpp_class_type', False)
-                    or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)):
+                    or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)
+                    or getattr(arg, 'cpp_template_member_type_pattern', False)):
                 raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                                     'class template value expression substitution is not implemented', dtype.coord)
         converted = tuple(substitute(arg, arguments, instantiate_class) for arg in dtype.arguments)
@@ -280,6 +283,8 @@ def substitute(dtype, arguments, instantiate_class=None):
         from pcc.frontends.cpp.template_id_members import select_member_type
         return select_member_type(substitute(dtype.owner, arguments, instantiate_class), dtype.name,
                                   dtype.scope, dtype.coord)
+    if getattr(dtype, 'cpp_retained_type', False):
+        return dtype.bind(arguments)
     if isinstance(dtype, (TypeParameter, ValueParameter)):
         return arguments[dtype.index]
     if isinstance(dtype, Pattern):
@@ -326,6 +331,8 @@ def _fully_explicit_pattern(dtype, explicit_count):
         return all(_fully_explicit_pattern(arg, explicit_count) for arg in dtype.arguments)
     if isinstance(dtype, IntegralArgument):
         return True
+    if getattr(dtype, 'cpp_retained_type', False):
+        return all(index < explicit_count for index in dtype.named)
     # Unknown dependent value expressions must not masquerade as fixed types.
     if (isinstance(dtype, (str, PointerType, ArrayType))
             or getattr(dtype, 'cpp_class_type', False) or is_enum_type(dtype)):
@@ -470,8 +477,7 @@ def bind_explicit(parameters, explicit, types, bind=None):
             if dependent(dtype):
                 raise CppDiagnostic("cpp.unsupported.non-type-template-deduction",
                                     "non-type parameter type requires an earlier explicit type argument", argument.coord)
-            from pcc.frontends.cpp.function_pointers import pointer_to_function
-            if pointer_to_function(dtype):
+            if isinstance(dtype, PointerType):
                 from pcc.frontends.cpp.function_arguments import convert
                 bindings[parameter.index] = convert(argument.value, dtype, argument.coord)
             else:
@@ -479,13 +485,20 @@ def bind_explicit(parameters, explicit, types, bind=None):
     return bindings
 
 
-def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_is_nonviable=False):
+def _forwarded(parameter, explicit_count):
+    """[temp.deduct.call]/3: whether this is `T &&` for a T that the call deduces."""
+    return (isinstance(parameter, ReferenceType) and parameter.rvalue and isinstance(parameter.referent, TypeParameter)
+            and parameter.referent.index >= explicit_count)
+
+
+def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_is_nonviable=False, lvalues=()):
     """Bind an explicit prefix, then deduce supported remaining type patterns.
 
     Values are inferred only from direct class-template argument positions,
     never runtime argument values or arithmetic expressions. Reference patterns
     preserve referent cv; the caller must supply the original argument type and
     separately enforce reference binding. Parameter ordinals survive renaming.
+    `lvalues` tells which arguments of a call are lvalues.
     """
     if len(function.parameters) != len(arguments):
         return None
@@ -498,13 +511,19 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
     # The overload resolver checks substituted parameter conversions separately.
     if len(explicit) == len(function.template_parameters):
         return tuple(bindings)
-    for parameter, argument in zip(function.parameters, arguments):
+    named_only = set()
+    for position, (parameter, argument) in enumerate(zip(function.parameters, arguments)):
         if _fully_explicit_pattern(parameter, len(explicit)):
             continue
         if getattr(_innermost(parameter), 'cpp_template_member_type_pattern', False):
             continue  # [temp.deduct.type]/5: a nested-name-specifier is not deduced.
+        if getattr(_innermost(parameter), 'cpp_retained_type', False):
+            named_only |= _innermost(parameter).named
+            continue
         # A by-value T discards top-level cv. A T& pattern does not.
         source = argument if isinstance(parameter, ReferenceType) else unqualified(argument)
+        if position < len(lvalues) and lvalues[position] and _forwarded(parameter, len(explicit)):
+            parameter, source = parameter.referent, ReferenceType(source)
         if not _deduce_type_pattern(parameter, source, bindings, len(explicit)):
             return None
     if function.retained_body is not None:
@@ -513,9 +532,12 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             if bindings[parameter.index] is None:
                 bindings[parameter.index] = default_argument(function, parameter, bindings)
     for parameter, binding in zip(function.template_parameters, bindings):
+        if binding is None and parameter.index in named_only:
+            raise CppDiagnostic("cpp.unsupported.non-type-template-deduction",
+                                "deducing a template argument from this parameter type is not implemented",
+                                parameter.coord)
         if binding is None and isinstance(parameter, ValueParameter):
-            from pcc.frontends.cpp.function_pointers import pointer_to_function
-            if unbound_is_nonviable or pointer_to_function(parameter.dtype):
+            if unbound_is_nonviable or isinstance(parameter.dtype, PointerType):
                 # This parameter has neither a deduced nor explicit argument,
                 # and there are no defaults in the admitted template syntax.
                 return None
@@ -542,7 +564,10 @@ def mangle_argument(argument, substitutions):
 
 def mangle_instance(function, arguments, substitutions=None):
     """Namespace-owned function template ABI, sharing all substitution entries."""
-    from pcc.frontends.cpp.template_abi import mangle_function_arguments, mangle_template_type
+    from pcc.frontends.cpp.template_abi import (
+        mangle_function_arguments, mangle_template_type, require_encoded_signature,
+    )
+    require_encoded_signature(function, arguments)
     path = function.owner.namespace_path() if function.owner is not None else ()
     substitutions = [] if substitutions is None else substitutions
     key = ('function-template-prefix', function)

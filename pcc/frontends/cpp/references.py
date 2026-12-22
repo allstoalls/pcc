@@ -28,7 +28,13 @@ def rvalue_reference(referent, coord):
 
 
 def substitute_reference(pattern, referent, coord):
-    """Rebuild the reference kind carried by a dependent declaration."""
+    """Rebuild the reference kind carried by a dependent declaration.
+
+    [dcl.ref]/6: a reference to a reference type refers to the same object. It
+    is an rvalue reference only if both are.
+    """
+    if isinstance(referent, ReferenceType):
+        return referent if not pattern.rvalue or not referent.rvalue else rvalue_reference(referent.referent, coord)
     make_reference = rvalue_reference if pattern.rvalue else lvalue_reference
     return make_reference(referent, coord)
 
@@ -160,11 +166,12 @@ def compare(source, first, second, types, null_pointer=False):
 def bind(parser, expression, destination, coord, *, allow_class=False):
     reject_pending('reference binding', coord, expression)
     if destination.rvalue:
-        if expression.lvalue:
+        if not expression.lvalue:
+            raise CppDiagnostic('cpp.unsupported.references',
+                                'binding an rvalue reference needs temporary lifetime tracking', coord)
+        if not expression.materialized:
             raise CppDiagnostic('cpp.invalid-reference-binding',
                                 'an rvalue reference cannot bind directly to an lvalue', coord)
-        raise CppDiagnostic('cpp.unsupported.references',
-                            'binding an rvalue reference needs temporary lifetime tracking', coord)
     if getattr(expression, "bit_field", False):
         if binds_temporary(destination.referent):
             raise CppDiagnostic('cpp.unsupported.reference-temporaries',
@@ -228,8 +235,8 @@ def convert_call_arguments(parser, arguments, parameters, coord):
 
 
 def materialize_arguments(parser, arguments, parameters, coord, *, result_type=None):
-    """[dcl.init.ref]/5.2.2: a temporary object for each `const T &` argument
-    that cannot bind directly. Returns their declarations and the arguments.
+    """[dcl.init.ref]/5.2: a temporary object for each argument of a `const T &`
+    or `T &&` parameter that cannot bind directly. Returns their declarations and the arguments.
     An argument that the C function has no parameter for becomes None, and its
     evaluation joins the declarations.
 
@@ -253,7 +260,7 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             result.append(None)
             continue
         value = None
-        if (isinstance(target, ReferenceType) and binds_temporary(target.referent)
+        if (isinstance(target, ReferenceType) and (target.rvalue or binds_temporary(target.referent))
                 and ordinary_class_result_context(parser) and not argument.assignment_result
                 and not directly_compatible(argument.dtype, target, argument.lvalue)
                 and not base_compatible(argument.dtype, target, argument.lvalue)):
@@ -282,7 +289,9 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             # two live references can be compared in the same expression.
             storage.append(parser._decl(name, referent, coord))
             declarations.append(c_ast.Assignment("=", c_ast.ID(name, coord), value, coord))
-        result.append(Expression(c_ast.ID(name, coord), referent, True))
+        held = Expression(c_ast.ID(name, coord), referent, True)
+        held.materialized = True
+        result.append(held)
     return declarations, result
 
 

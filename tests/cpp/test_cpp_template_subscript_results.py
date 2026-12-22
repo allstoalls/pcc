@@ -179,8 +179,6 @@ BOUNDARIES = (
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
     ('reference-temporary', 'const int&f(){return 42;}', 'cpp.unsupported.reference-temporaries'),
     ('reference-member', 'struct S{int&r;};', 'cpp.unsupported.references'),
-    ('reference-collapsing-substitution', 'using R=int&;template<class T>struct S{T&get();};'
-     'int f(S<R>*p){return p->get();}', 'cpp.unsupported.references'),
     ('enum-reference-pattern', 'enum E{A};template<class T>struct S{E&get();};',
      'cpp.unsupported.enum-templates'),
     # allocation-use moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.

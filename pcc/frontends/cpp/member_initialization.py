@@ -82,8 +82,8 @@ def initialize(parser, member, this, initializer, *, construction_calls=None):
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
                             "member construction requires an enclosing closed-construction proof", member.coord)
     from pcc.frontends.cpp.constructors import constructor_call
-    field = c_ast.StructRef(c_ast.ID(this.c_name, member.coord), "->",
-                           c_ast.ID(member.c_name, member.coord), member.coord)
+    from pcc.frontends.cpp.anonymous_unions import field as member_field
+    field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
     if not unqualified(member.dtype).definition.constructors.overloads:
         return _initialize_trivially(parser, member, field, initializer)
     address = c_ast.UnaryOp("&", field, member.coord)

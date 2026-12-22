@@ -118,10 +118,8 @@ DEFERRED = (
     ('switch-between-labels', 'int f(int n){switch(n){case 1:static int x=41;case 2:return ++x;}return 0;}', STATIC_GAP),
     ('switch-after-terminated-case', 'int f(int n){switch(n){case 1:return 1;static int x=42;case 2:return x;}return 0;}', STATIC_GAP),
     ('switch-nested-static', 'int f(int n){switch(n){case 1:{static int x=42;return x;}}return 0;}', STATIC_GAP),
-    ('pointer-static', 'void f(){static int*p=nullptr;}', STATIC_GAP),
     ('class-static', 'struct S{int n;};void f(){static S s{42};}', STATIC_GAP),
     ('reference-static', 'int f(){int n=42;static int&r=n;return r;}', 'cpp.unsupported.references'),
-    ('floating-static', 'void f(){static double n=42.0;}', STATIC_GAP),
     ('list-static', 'void f(){static int n{42};}', STATIC_GAP),
     ('reordered-storage', 'void f(){int static n=42;}', 'cpp.unsupported.syntax'),
 )

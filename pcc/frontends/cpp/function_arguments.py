@@ -10,12 +10,15 @@ conversion, the selection of an overload and the conversion of nullptr. The
 tokens of the template are kept (retained_templates.py), so its parameter type
 can depend on earlier parameters. Function templates and static variable
 templates have such parameters; those of classes, aliases and members do not.
+A parameter of object pointer type takes only a null pointer.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_pointers import overloaded, pointer_to_function, same_function
-from pcc.frontends.cpp.templates import FunctionArgument, ValueParameter, dependent, value_dependent
-from pcc.frontends.cpp.types import PointerType, function_type, unqualified
+from pcc.frontends.cpp.templates import (
+    FunctionArgument, TypeParameter, ValueParameter, dependent, value_dependent,
+)
+from pcc.frontends.cpp.types import PointerType, function_type, is_enum_type, unqualified
 
 
 class NullAddress:
@@ -24,8 +27,15 @@ class NullAddress:
     kind, c_name = "null", None
 
 
-def function_parameter(parameter):
-    return isinstance(parameter, ValueParameter) and pointer_to_function(parameter.dtype)
+def pointer_parameter(parameter):
+    return isinstance(parameter, ValueParameter) and isinstance(parameter.dtype, PointerType)
+
+
+def lane_parameter(parameter):
+    """A value parameter whose type only retained_templates.py binds."""
+    return isinstance(parameter, ValueParameter) and (
+        is_enum_type(parameter.dtype) or isinstance(parameter.dtype, PointerType)
+        or dependent(parameter.dtype) and not isinstance(parameter.dtype, TypeParameter))
 
 
 def declarator_ahead(parser):
@@ -77,6 +87,9 @@ def convert(expression, dtype, coord):
         return FunctionArgument(target, argument.name, argument.symbol)
     if expression.null_pointer and unqualified(expression.dtype) == "nullptr":
         return FunctionArgument(target, None)
+    if not pointer_to_function(target):
+        raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
+                            "a pointer to an object as a template argument is implemented only for nullptr", coord)
     if overloaded(expression):
         selected = next((candidate for candidate in expression.symbol.overloads
                          if not candidate.template_parameters and _has_type(candidate, target.pointee)), None)

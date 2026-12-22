@@ -196,7 +196,7 @@ specialization (`retained_templates.py`) when one of these holds:
 - it is `inline`, `static` or `constexpr`, or has default template arguments
 - it takes or returns a pointer, such as `T *` or `buffer<T> *`, or takes a
   reference other than `T&`, or takes a class by value
-- its signature names `typename T::type`
+- its signature names `typename T::type`, or has a trailing result type
 - it has a parameter of enumeration type or of function pointer type
 - its body has a dependent cast, a static variable template, a name such as `T::member`, `T{}`, a compiler
   builtin, a jump, or a call `f<T>(x)` of another such template
@@ -204,7 +204,7 @@ specialization (`retained_templates.py`) when one of these holds:
 A nondependent name is still looked up as of the template's definition; only
 argument-dependent lookup sees later declarations. `if constexpr` leaves the
 discarded statement out of an instantiation, and `static_assert` is checked in
-each one. A `noexcept` body must be proven not to throw. Other templates keep
+each one. A `noexcept` body must be proven not to throw (see below). Other templates keep
 the `Pattern` lane above, where `static_assert` and class values are still
 diagnosed. External specializations are weak definitions on x86-64 Linux and
 macOS arm64.
@@ -213,6 +213,18 @@ macOS arm64.
 Tag::type`) removes the template from overload resolution when the argument has
 no such type. Class templates accept `typename T::type` in data
 members and aliases, not in member function signatures.
+
+A type in a signature may have an argument that is an expression over the
+parameters, as in `EnableIf<sizeof(T) == 4> * = nullptr` or
+`If<IsSame<T, float>(), int, T>` (`retained_types.py`). It keeps its tokens and
+is parsed for each specialization. A failure there removes the candidate.
+Two declarations are the same if their tokens agree after each parameter is
+replaced by its position. Nothing is deduced from such a type. An internal
+function gets a private name for it. An external one needs the encoding of the
+expression in its symbol, which is not implemented, so it is diagnosed.
+
+`T &&` deduces `T` as an lvalue reference from an lvalue, and references
+collapse. `const T &&` is an ordinary rvalue reference.
 
 A default template argument of a class, alias or function template can depend
 on the parameters before it, as in `template <class T, class V = Plain<T>, bool =
@@ -318,7 +330,11 @@ diagnosed.
 
 A call may name a function that is declared `noexcept` or `[[noreturn]]`. The
 definition carries the obligation, and the definitions that pcc cannot prove
-stay diagnosed. Comma expressions work in statements, conditions and `return`.
+stay diagnosed. At the end of the unit, `nonthrowing.py` follows the calls of
+each `noexcept` function of namespace scope. Every callee must be proven too,
+be declared `noexcept`, or be a C library function that has no callback. Calls
+through a pointer and calls of functions without a definition here are not
+proven. A free function may have a trailing result type, except `decltype`. Comma expressions work in statements, conditions and `return`.
 
 `new (std::nothrow) T` returns null when the allocation fails, and
 `::operator new(n)` and `::operator delete(p)` work by name with `<new>`.
@@ -448,15 +464,28 @@ An empty class whose special members are all implicit can be a tag: `T{}`,
 `S<1>{}` and by-value parameters of free functions work (`empty_values.py`). On
 macOS arm64 and x86-64 Linux such an argument occupies no register and no stack,
 so the C function has no parameter for it. AArch64 Linux and Windows pass a
-byte, which stays diagnosed, as do empty results, copies and assignment, and
-by-value parameters of member functions. A derived class converts to its base
+byte, which stays diagnosed, as do assignment and by-value parameters of member
+functions. Functions return an empty class by value and a local object can be
+copied from one. A pointer to such a function is diagnosed. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
 
 A class template may derive from a template-id of its own parameters when its
 body is empty and each base is empty (`inheritance.py`). `std::is_base_of` is
 written that way over `__is_base_of(Base, Derived)`.
 
+A class may have anonymous unions of trivial members (`anonymous_unions.py`).
+Their members belong to the scope of the class. Copy and move members that are
+defaulted in the class are accepted where the implicit ones would be trivial
+(`defaulted_copies.py`). Anonymous structures, and defaulted copies that need
+code, are diagnosed.
+
 ### Constants, `<array>`, `<atomic>` and `<functional>`
+
+A block can declare `constexpr` and `static constexpr` objects of arithmetic,
+enumeration and pointer type with `=` (`block_constexpr.py`), and `static`
+objects of scalar type with a constant initializer or of trivial class type
+without one (`local_statics.py`). Arrays, braces and static objects that need
+code are diagnosed.
 
 Integral constants use two's complement: `1 << 31`, `~0`, `-8 >> 1` and
 `(int)4294967295u` have the values that every supported target gives them.
@@ -617,7 +646,9 @@ still blocks the unmodified build.
 
 The [GNU memory builtin tests](../tests/cpp/test_cpp_memory_builtins.py)
 cover `__builtin_memcpy`, `__builtin_memmove`, `__builtin_memset` and
-`__builtin_memcmp`. Calls use the target's `size_t` and the C library
+`__builtin_memcmp`. `__builtin_bswap16/32/64`, `__builtin_clz`, `__builtin_ctz`
+and their `ll` forms work in constant expressions and in code, and
+`__builtin_prefetch` evaluates its address. Memory calls use the target's `size_t` and the C library
 signatures even without a header. The Darwin run checks overlapping
 `memmove`, once-only argument evaluation and the returned destination
 addresses against an independent C++17 build.
@@ -1131,8 +1162,8 @@ call is explicitly unsupported until runtime termination and unwinding are
 implemented. This is not a new exception propagation ABI, nor a proof that
 an arbitrary potentially-throwing declaration is non-throwing.
 
-Explicitly defaulted C1 specifications, more general dependent specifications,
-ordinary noexcept function definitions and calls, throw/catch, partially
+More general dependent specifications, `noexcept` definitions with an unproven
+call, throw/catch, partially
 constructed object cleanup on an exceptional edge and actual termination
 remain separate obligations. The unchanged TinyXML2 constructor still has
 an unknown, potentially allocating call after its two class-member C1s.

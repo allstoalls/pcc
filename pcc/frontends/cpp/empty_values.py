@@ -1,4 +1,4 @@
-"""Values of empty classes: `T{}`, and parameters passed by value.
+"""Values of empty classes: `T{}`, results, and parameters passed by value.
 
 N4659 [expr.type.conv], [expr.call]/4, [over.best.ics]/6. A trivial copy of an
 empty class copies nothing. Its arguments occupy no register and no stack in
@@ -8,7 +8,11 @@ Windows and AArch64 Linux pass one byte, which is not implemented.
 
 The C object of such a class is one byte of padding. A base class subobject can
 share that byte with a member, so no value of an empty class is ever stored
-into an existing object.
+into an existing object. It can initialize a complete object of a block.
+
+The result of a function is that byte. Both conventions above, and those of
+AArch64 Linux, give the caller no result for such a class. The register that
+the C function sets is one that every call can change, and no caller uses it.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -44,6 +48,24 @@ def left_out(parser, dtype, coord):
     return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))
 
 
+def returned(parser, dtype, retained=False):
+    """Whether a function here, or a specialization of a retained template, can return this empty class."""
+    from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    return ((retained or ordinary_class_result_context(parser)) and empty_value(dtype)
+            and not is_x86_64_windows_triple(parser.types.target_triple))
+
+
+def initializer(parser, expression, dtype):
+    """The C value that copy-initializes a returned or declared empty object, or None."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if (not is_class_type(expression.dtype) or unqualified(expression.dtype) is not unqualified(dtype)
+            or not ordinary_class_result_context(parser) or not empty_value(dtype)):
+        return None
+    return expression.node
+
+
 def split_parameters(parser, declarations, symbols, dtypes):
     """The C parameters, and the objects that named empty parameters denote."""
     passed, objects = [], []
@@ -55,6 +77,25 @@ def split_parameters(parser, declarations, symbols, dtypes):
                                         c_ast.InitList([c_ast.Constant("int", "0", declaration.coord)],
                                                        declaration.coord)))
     return passed, objects
+
+
+def passed_parameters(parser, parameters, coord):
+    """The positions of the parameters that the C function has."""
+    return tuple(index for index, dtype in enumerate(parameters) if not left_out(parser, dtype, coord))
+
+
+def leave_out(parser, arguments, parameters, coord):
+    """Statements that evaluate left-out arguments, and the arguments with None for each of those."""
+    evaluations, result = [], []
+    for argument, target in zip(arguments, parameters):
+        if not accepts(parser, argument, target, coord):
+            result.append(argument)
+            continue
+        evaluated = evaluation(argument, coord)
+        if evaluated is not None:
+            evaluations.append(evaluated)
+        result.append(None)
+    return evaluations, result
 
 
 def accepts(parser, argument, target, coord):

@@ -162,6 +162,8 @@ class ClassDefinition:
         self.nested_declarations = []
         self.inline_constructors = []
         self.defaulted_constructors = []
+        # Copy and move members defaulted here, by name (defaulted_copies.py).
+        self.defaulted_copies = {}
         self.inline_methods = []
         self.member_templates = []
         self.pending_member_templates = []
@@ -231,6 +233,12 @@ class ClassDefinition:
         self.members.append(symbol)
         return symbol
 
+    def add_unnamed_member(self, symbol):
+        """The object of an anonymous union, which no name in the scope denotes."""
+        symbol.unnamed_object = True
+        symbol.access, symbol.mutable, symbol.class_owner = self.access, False, self.dtype
+        self.members.append(symbol)
+
     def finish(self):
         from pcc.frontends.cpp.member_initialization import require_declared_constructor
         if self.destructor is not None and not getattr(self.destructor, 'destructor_defaulted', False):
@@ -248,6 +256,8 @@ class ClassDefinition:
         from pcc.frontends.cpp.destructors import bind_exception_specification
         bind_exception_specification(self)
         self.complete = True
+        from pcc.frontends.cpp.defaulted_copies import check_completed
+        check_completed(self)
         return self
 
     @property
@@ -912,8 +922,8 @@ def _unnamed_member_class(parser, definition):
 
     The class has no name: only its members' declarators use it. Its ABI name
     is the unnamed-type-name counted in the enclosing class. Without a
-    declarator the members belong to the enclosing class ([class.union.anon]),
-    which is a different feature.
+    declarator the members of a union belong to the enclosing class
+    (anonymous_unions.py).
     """
     mutable = const = False
     while parser._peek().value in ("mutable", "const"):
@@ -940,7 +950,12 @@ def _unnamed_member_class(parser, definition):
     definition.nested_definitions.append(nested)
     const = parser._accept("const") is not None or const
     if parser._peek().value == ";":
-        _unsupported(keyword, "anonymous struct and union members are not implemented")
+        if not dtype.is_union or mutable or const:
+            _unsupported(keyword, "an anonymous struct or qualified anonymous union is not implemented")
+        from pcc.frontends.cpp.anonymous_unions import declare
+        declare(parser, definition, nested, keyword)
+        parser._expect(";")
+        return
     base = qualify_const(dtype) if const else dtype
     while True:
         member, member_type = parser._declarator(base)
@@ -1197,7 +1212,8 @@ def member_access(parser, expression, operator, member):
     result_type = symbol.dtype
     if isinstance(dtype, ConstType) and not symbol.mutable:
         result_type = qualify_const(result_type)
-    node = c_ast.StructRef(expression.node, operator, c_ast.ID(symbol.c_name, member.coord), member.coord)
+    from pcc.frontends.cpp.anonymous_unions import field
+    node = field(expression.node, operator, symbol, member.coord)
     result = type(expression)(node, result_type, lvalue=True, decltype_entity=symbol.dtype,
                               constant_fact=glvalue_fact(result_type, parser.types, member.coord))
     result.bit_field = getattr(symbol, "bool_bit_field", False)

@@ -14,7 +14,7 @@ gaps. The specialization owner itself rejects dependent template-ids.
 """
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.declarators import _scope_separator
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.types import unqualified
 
 
@@ -152,14 +152,16 @@ def names_member_type(owner, name, coord):
 
 def select_member_type(owner, name, scope, coord):
     if not is_class_type(owner):
-        raise CppDiagnostic('cpp.not-a-class', "'" + name + "' is looked up in a type that is not a class", coord)
+        raise SubstitutionFailure('cpp.not-a-class', "'" + name + "' is looked up in a type that is not a class",
+                                  coord)
     require_complete(owner, coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
     symbol, declaring = find_member(owner, name)
     if symbol is None:
-        raise CppDiagnostic('cpp.no-member', 'class template specialization has no member ' + name, coord)
+        raise SubstitutionFailure('cpp.no-member', 'class template specialization has no member ' + name, coord)
     if symbol.kind != 'type':
-        raise CppDiagnostic('cpp.template-member-not-type', 'qualified template member does not name a type', coord)
+        raise SubstitutionFailure('cpp.template-member-not-type', 'qualified template member does not name a type',
+                                  coord)
     if declaring is owner:
         scope.check_member_access(symbol, coord)
     else:

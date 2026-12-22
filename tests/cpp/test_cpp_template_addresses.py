@@ -145,6 +145,7 @@ template <class T> int later(T *p) { return (int)*p * 11; }
     ('two-units', 330564, USE),
 )
 ADMITTED = (
+    'template<class T> int g(T*); int run(){static int (*table)(int*)=&g<int>;return table!=nullptr;}',
     'template<class T> int f(T *p); int run(){int (*g)(int*)=f<int>;return g!=nullptr;} template<class T> int f(T *p){return *p;} ',
     'namespace a{template<class T> int f(T *p){return *p+1;}} int run(){int (*g)(int*)=a::template f<int>;int x=4;return g(&x);}',
     'namespace a{template<class T> int f(T *p){return *p+1;}} int run(){int x=4;return a::template f<int>(&x);}',
@@ -236,7 +237,6 @@ GAPS = (
     ('template<class T> int f(T*p){return 1;} int run(){return static_cast<int(*)(int*)>(f<int>)!=nullptr;}', 'cpp.unsupported.function-pointers'),
     ('template<class T> int f(T*p){return 1;} int run(){return reinterpret_cast<long>(f<int>)!=0;}', 'cpp.unsupported.function-pointers'),
     ('template<class T> int g(T*,int(*)(T)); int run(){return 1;}', 'cpp.unsupported.function-pointers'),
-    ('template<class T> int g(T*); int run(){static int (*table)(int*)=&g<int>;return table!=nullptr;}', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 

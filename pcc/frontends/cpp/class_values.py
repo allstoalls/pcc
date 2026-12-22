@@ -42,7 +42,8 @@ def trivially_copied(dtype):
     from pcc.frontends.cpp.constructors import is_copy_constructor
     if any(is_copy_constructor(constructor, owner) for constructor in definition.constructors.overloads):
         return False
-    if declares_move_assignment(definition):
+    from pcc.frontends.cpp.defaulted_copies import copy_constructor_deleted
+    if declares_move_assignment(definition) or copy_constructor_deleted(definition):
         return False
     for member in definition.members:
         dtype = unqualified(member.dtype)
@@ -216,7 +217,10 @@ def copy_initialize_local(parser, symbol, equals):
     expression = parser._expression()
     if start.value == "(":
         parser._expect(")")
+    from pcc.frontends.cpp.empty_values import initializer
     value = same_class_value(parser, expression, symbol.dtype)
+    if value is None:
+        value = initializer(parser, expression, symbol.dtype)
     if value is None:
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "class copy/direct initialization is not implemented", start.coord)
@@ -226,7 +230,8 @@ def copy_initialize_local(parser, symbol, equals):
 def assigned_trivially(dtype):
     """[class.copy.assign]/9, plus /7.2: a const member deletes assignment."""
     definition = unqualified(dtype).definition
-    if "operator=" in definition.scope.names:
+    from pcc.frontends.cpp.defaulted_copies import copy_assignment_deleted
+    if "operator=" in definition.scope.names or copy_assignment_deleted(definition):
         return False
     for member in definition.members:
         element = member.dtype

@@ -25,6 +25,7 @@ definition for a specialization that it names, another unit must provide it.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
 from pcc.frontends.cpp.function_pointers import pointer_to_function
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
@@ -33,12 +34,8 @@ from pcc.frontends.cpp.templates import (
     VALUE_ARGUMENTS, FunctionArgument, TypeParameter, dependent, parameter_members, substitute,
 )
 from pcc.frontends.cpp.types import (
-    ReferenceType, contains_array, contains_function, function_type, is_enum_type, pointer_type, unqualified,
+    ReferenceType, contains_array, contains_function, function_type, pointer_type, unqualified,
 )
-
-# [res.on.exception.handling]/2: these C library functions do not throw.
-_NONTHROWING_LIBRARY = frozenset(("memcpy", "memmove", "memset", "memcmp", "strlen"))
-
 
 def attribute_end(tokens, index):
     """The token after the attribute that starts at `index`."""
@@ -90,7 +87,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
         depth += {"{": 1, "}": -1}.get(value, 0)
         if not depth:
             return False
-        if value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast"):
+        if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast")
+                or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
             return True
@@ -132,11 +130,15 @@ def _names_class(parser, index):
     return symbol is not None and symbol.kind == "type" and is_class_type(symbol.dtype)
 
 
-def _signature_ahead(parser, names):
+def _signature_ahead(parser, parameters):
     """Where the declarator of this function template ends, and what it contains."""
     from pcc.frontends.cpp.operators import name_end
+    from pcc.frontends.cpp.retained_types import ahead as retained_type_ahead, arguments_end
+    from pcc.frontends.cpp.template_defaults import names_template
+    names = _type_names(parameters)
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    specifiers, depth, opening = set(), 0, None
+    specifiers, depth, opening, closed = set(), 0, None, False
+    list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
         if value == "__attribute__" and not depth:
@@ -144,12 +146,17 @@ def _signature_ahead(parser, names):
             continue
         if tokens[index].kind == "EOF" or not depth and value in (";", "{"):
             break
-        if value == "(":
+        if value == "<" and opening is None and index >= list_end and names_template(parser, index - 1):
+            list_end = arguments_end(parser, index, parameters)
+        if index < list_end:
+            specifiers.add(value)
+        elif value == "(":
             if not depth and opening is None:
                 opening = index
             depth += 1
         elif value == ")":
             depth -= 1
+            closed = closed or not depth
         elif value == "operator" and opening is None and not depth:
             index = name_end(tokens, index)
             if tokens[index].value != "(":
@@ -158,13 +165,15 @@ def _signature_ahead(parser, names):
             opening, depth = index, 1
         elif opening is None:
             specifiers.add(value)
-        elif value == "&" and (tokens[index - 1].value not in names or tokens[index - 2].value == "const"):
+        elif value == "&&" or value == "&" and (
+                tokens[index - 1].value not in names or tokens[index - 2].value == "const"):
             specifiers.add("reference")
         elif value == "*":
             specifiers.add("pointer")
-        if value == "typename" or tokens[index + 1].value == "<" and names_alias(parser, tokens[index]):
+        if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
+                names_alias(parser, tokens[index]) or retained_type_ahead(parser, index, parameters)):
             specifiers.add("typename")
-        if depth == 1 and value in ("(", ",") and _names_class(parser, index + 1):
+        if depth == 1 and not closed and value in ("(", ",") and _names_class(parser, index + 1):
             specifiers.add("class value")
         index += 1
     if (opening is None or "[" in specifiers or "operator" not in specifiers and (
@@ -173,41 +182,34 @@ def _signature_ahead(parser, names):
     return index, specifiers
 
 
-def enumeration_parameter(parameter):
-    """A value parameter that only this lane binds: an enumeration or a function."""
-    return not isinstance(parameter, TypeParameter) and (
-        is_enum_type(parameter.dtype) or pointer_to_function(parameter.dtype))
-
-
 def _type_names(parameters):
     return {parameter.name for parameter in parameters if isinstance(parameter, TypeParameter) and parameter.name}
 
 
 def definition_ahead(parser, parameters):
     """Whether this function template definition belongs to this lane."""
-    names = _type_names(parameters)
-    index, specifiers = _signature_ahead(parser, names)
+    index, specifiers = _signature_ahead(parser, parameters)
     if specifiers is None or parser.cursor.tokens[index].value != "{":
         return False
     return (bool(specifiers & (_SIGNATURES | {"inline", "static", "constexpr"}))
-            or any(map(has_default, parameters)) or any(map(enumeration_parameter, parameters))
-            or _body_needs_instantiation(parser, parser.cursor.tokens, index, names))
+            or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
+            or _body_needs_instantiation(parser, parser.cursor.tokens, index, _type_names(parameters)))
 
 
 def declaration_ahead(parser, parameters):
     """Whether this is a declaration that only this lane can define."""
-    index, specifiers = _signature_ahead(parser, _type_names(parameters))
+    index, specifiers = _signature_ahead(parser, parameters)
     return (specifiers is not None and parser.cursor.tokens[index].value == ";"
-            and (bool(specifiers & _SIGNATURES) or any(map(enumeration_parameter, parameters)))
+            and (bool(specifiers & _SIGNATURES) or any(map(lane_parameter, parameters)))
             and "constexpr" not in specifiers)
 
 
 def require_parameter_lane(parser, parameters, member_definition, coord):
-    """Only this lane binds a parameter of enumeration or function pointer type."""
-    if member_definition is None and any(map(enumeration_parameter, parameters)) and not (
+    """Only this lane binds a parameter of enumeration, pointer or dependent type."""
+    if member_definition is None and any(map(lane_parameter, parameters)) and not (
             definition_ahead(parser, parameters) or declaration_ahead(parser, parameters)):
         raise CppDiagnostic("cpp.unsupported.enum-templates",
-                            "an enum or function template parameter is not implemented in this declaration", coord)
+                            "this non-type template parameter is not implemented in this declaration", coord)
 
 
 def concrete_callbacks(types):
@@ -325,23 +327,6 @@ def require_specialization(parser, selected, coord):
                                 "function template instantiations require owned external-ODR definitions", coord)
 
 
-def _proven_nonthrowing(parser, body):
-    """Every call is to a library function, a defaulted constructor with a
-    closed body, or a noexcept specialization.
-
-    Each requested noexcept specialization is proven here or fails the unit.
-    """
-    pending = [body]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, c_ast.FuncCall):
-            name = node.name.name if isinstance(node.name, c_ast.ID) else None
-            if name not in _NONTHROWING_LIBRARY and name not in parser.nonthrowing_definitions:
-                return False
-        pending.extend(child for _name, child in node.children())
-    return True
-
-
 def skip_statement(parser):
     """Pass over the tokens of one statement without analyzing it."""
     from pcc.frontends.cpp.jumps import label_ahead
@@ -448,9 +433,9 @@ def instantiate_body(parser, instance, request_coord):
             instance.definition_linkage = declaration.definition_linkage = "external_odr"
         function = parser._bind_function_body(instance, instance.dtype, body_scope, parameters,
                                               declaration, None, None, origin.coord)
-        if origin.nonthrowing and not _proven_nonthrowing(parser, function.body):
-            raise CppDiagnostic("cpp.unsupported.exceptions",
-                                "a noexcept definition requires a body that is proven not to throw", origin.coord)
+        if origin.nonthrowing:
+            from pcc.frontends.cpp.nonthrowing import oblige
+            oblige(parser, instance, origin.coord)
     except CppDiagnostic as error:
         raise CppDiagnostic(error.code, error.message + " (while instantiating " + instance.c_name
                             + " requested at " + str(request_coord) + ")", error.coord)

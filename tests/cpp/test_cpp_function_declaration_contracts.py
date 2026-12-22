@@ -45,7 +45,7 @@ def test_redeclarations_preserve_the_canonical_contract():
     ('extern "C" int f() noexcept; namespace n{extern "C" int f();}', 'cpp.conflicting-exception-specification'),
     ('void f(); [[noreturn]] void f();', 'cpp.invalid-noreturn'),
     ('[[noreturn]] int object;', 'cpp.invalid-noreturn'),
-    ('int f() noexcept{return 42;}', 'cpp.unsupported.exceptions'),
+    ('int g();int f() noexcept{return g();}', 'cpp.unsupported.exceptions'),
     ('[[noreturn]] void f(){}', 'cpp.unsupported.exceptions'),
     ('[[noreturn]] void f(); void f(){}', 'cpp.unsupported.exceptions'),
     ('int x; int f() noexcept(x);', 'cpp.unsupported.exceptions'),
