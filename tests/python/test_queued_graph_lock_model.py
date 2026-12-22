@@ -279,7 +279,7 @@ def kernel_model(allocation_results=()):
               pcc_platform_abort=abort, pcc_platform_monotonic_us=clock,
               pcc_gc_record_graph_lock_wait=record_wait,
               graph_wait_clock_reads=clock_reads, graph_wait_records=wait_records)
-    wanted = {'_graph_wait_node', '_graph_wait_context', '_graph_wait_acquire',
+    wanted = {'_graph_wait_node', '_graph_wait_context', '_graph_wait_acquire', '_graph_wait_pause',
               '_graph_wait_release', 'pcc_thread_no_park_enter',
               'pcc_thread_graph_lock_acquire', 'pcc_thread_graph_lock_acquire_for',
               'pcc_thread_graph_lock_release',
@@ -830,3 +830,44 @@ def test_actual_slow_entry_refreshes_state_after_queue_or_oom_and_final_clock(
         assert memory[node, 16] == memory[context, 16] == 0
     ns['pcc_thread_no_park_exit']()
     assert memory[tls, 0] == registered
+
+
+@pytest.mark.parametrize('waiter', ('linked', 'head'))
+@pytest.mark.parametrize('failed_polls,yields', ((1024, 0), (1025, 1), (1100, 76)))
+def test_actual_long_wait_yields_the_cpu_to_a_thread_that_is_not_running(waiter, failed_polls, yields):
+    # With fewer CPUs than runnable threads, the owner cannot finish while
+    # its waiters use every CPU. Short waits never call the scheduler.
+    ns, memory, events = kernel_model()
+    node, predecessor, context, word = 10000, 11000, 12000, 9000
+    memory['pcc_tls_thread_state_py', 0] = 562949953421312
+    memory['pcc_tls_graph_wait_node_py', 0] = node
+    memory['pcc_graph_wait_context_head_py', 0] = context
+    memory[context, 0] = word
+    memory[context, 16] = predecessor if waiter == 'linked' else 0
+    memory[word, 0] = 1
+    polls, yielded = [], []
+    load, load_word = ns['atomic_load_i64'], ns['atomic_load_i32']
+
+    def granted(base, offset, order):
+        if waiter == 'linked' and (base, offset) == (node, ns['_GRAPH_WAIT_READY']):
+            polls.append(None)
+            return int(len(polls) > failed_polls)
+        return load(base, offset, order)
+
+    def released(base, offset, order):
+        assert waiter == 'head' and base == word
+        polls.append(None)
+        if len(polls) > failed_polls:
+            memory[word, 0] = 0
+        return load_word(base, offset, order)
+
+    def reschedule():
+        # Still linked and inside no-park: a stop waits for this queue.
+        assert memory[context, 16] == node
+        assert memory['pcc_tls_thread_state_py', 0] & 16777215 == 1
+        yielded.append(None)
+
+    ns.update(atomic_load_i64=granted, atomic_load_i32=released, sched_yield=reschedule)
+    assert ns['_graph_wait_acquire'](word) == 1
+    assert memory[word, 0] == 1 and len(polls) == failed_polls + 1
+    assert len(yielded) == yields and not events

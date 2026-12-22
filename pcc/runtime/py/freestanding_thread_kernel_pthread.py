@@ -1058,6 +1058,20 @@ def _graph_wait_context(lock_word):
         # discard its own unpublished context if the same key already won.
 
 
+def _graph_wait_pause(spins: int) -> int:
+    """Yield the CPU once a wait outlasts any graph critical section.
+
+    With more runnable threads than CPUs the owner, or the waiter next in
+    line, may not be running. Waiters that only spin then use up the CPU time
+    it needs: eight link threads spent 95% of their samples here. The budget
+    is that of pcc_mutex_lock. The waiter stays linked and no-park.
+    """
+    if spins < 1024:
+        return spins + 1
+    sched_yield()
+    return spins
+
+
 def _graph_wait_acquire(lock_word) -> int:
     # Allocation and registry lookup happen before linking or entering
     # no-park. OOM retains the original polling-CAS path, not a new abort.
@@ -1083,18 +1097,22 @@ def _graph_wait_acquire(lock_word) -> int:
     if predecessor_bits != 0:
         predecessor = int_to_ptr(predecessor_bits)
         atomic_store_i64(predecessor, _GRAPH_WAIT_NEXT, ptr_to_int(node), "release")
+        spins: int = 0
         while atomic_load_i64(node, _GRAPH_WAIT_READY, "acquire") == 0:
-            pass
+            spins = _graph_wait_pause(spins)
         # The queued predecessor retained lock_word=1. Its release grant
         # transfers physical ownership and publishes the critical section.
         return 1
     # A predecessor-less head still competes with an unqueued owner or fast
     # arrival. Poll read-only while held; followers wait on their own nodes.
     acquired: int = 0
+    polls: int = 0
     while acquired == 0:
         if atomic_load_i32(lock_word, 0, "acquire") == 0:
             if atomic_cas_i32(lock_word, 0, 0, 1, "acq_rel", "acquire") == 0:
                 acquired = 1
+        if acquired == 0:
+            polls = _graph_wait_pause(polls)
     return 1
 
 
