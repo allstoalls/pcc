@@ -297,6 +297,7 @@ def test_gc_collect_cycle_throughput(tmp_path):
                 i = i + 1
 
         def main() -> None:
+            gc.disable()   # an automatic pass would take some of the cycles
             make_cycles(10_000)
             n = gc.collect()
             print(n >= 20_000)   # expect 2 nodes per cycle

@@ -196,7 +196,7 @@ def test_numeric_address_decimal_uses_raw_nonzero_division_intrinsics(
     """Freestanding address formatting must not synthesize Python exceptions."""
     ir_text = _compile_platform_ir(tmp_path).read_text(encoding="utf-8")
     body = ir_text.split(
-        "define i64 @pcc_platform_socket_append_address_decimal", 1
+        "define external i64 @pcc_platform_socket_append_address_decimal", 1
     )[1].split("\ndefine ", 1)[0]
     assert "call ptr @py_exc_new" not in body
     assert " udiv i64 " in body
@@ -289,12 +289,17 @@ def test_runtime_archive_routes_socket_consumers_to_python_owner(
         ]
         for name in ("py_http_runtime.o", "py_asyncio_io_runtime.o")
     }
-    forbidden = {"getaddrinfo", "freeaddrinfo", "socket", "connect", "send", "recv"}
+    # pcc_platform_socket_send and _recv only forward to the libc call, and
+    # the cross-module inliner may put that call in the consumer.
+    forbidden = {"getaddrinfo", "freeaddrinfo", "socket", "connect"}
     for name, lines in consumers.items():
         imported = {line.rstrip().split()[-1].lstrip("_") for line in lines}
         assert not (imported & forbidden), (name, sorted(imported & forbidden))
-        assert "pcc_platform_socket_send" in imported, name
-        assert "pcc_platform_socket_recv" in imported, name
+        source = (PLATFORM_SOURCE.parent / name.replace(".o", ".py")).read_text(encoding="utf-8")
+        for operation in ("send", "recv"):
+            assert imported & {"pcc_platform_socket_" + operation, operation}, name
+            assert "pcc_platform_socket_" + operation in source, name
+            assert 'extern("' + operation + '"' not in source, name
         assert "pcc_platform_tcp_connect" in imported, name
     assert "pcc_platform_tcp_accept" in {
         line.rstrip().split()[-1].lstrip("_")

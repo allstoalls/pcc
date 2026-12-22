@@ -78,12 +78,15 @@ def entry_module_name_from_src(src_path: str) -> str:
     """The module name of a program's entry file.
 
     It is the file's own name, except when an import of that name finds
-    another file: a script ``t.py`` beside a package ``t`` is ``__main__``.
+    another module: a script ``t.py`` beside a package ``t``, or a script
+    ``gc.py``, is ``__main__``.
     """
     name = module_name_from_src(src_path)
     if "." in name:
         return name
     absolute = str(os.path.abspath(src_path))
+    if name in CPYTHON_CORE_BUILTIN_MODULES and not _is_stdlib_root(os.path.dirname(absolute)):
+        return "__main__"
     found = resolve_module_src(str(os.path.dirname(absolute)), name)
     if found is None or str(os.path.abspath(found)) == absolute:
         return name
@@ -172,9 +175,35 @@ def path_component_matches_case(path: str, expected_name: str) -> bool:
     return False
 
 
+# Modules every CPython build links into the interpreter (Modules/config.c
+# and Modules/Setup.bootstrap). Such a module has no ``__file__``: an
+# ImportError from it reads "(unknown location)" and carries no path, so
+# pcc's own port of one publishes none either.
+CPYTHON_CORE_BUILTIN_MODULES = frozenset(
+    {
+        "_abc", "_ast", "_codecs", "_collections", "_functools", "_imp", "_io",
+        "_locale", "_operator", "_signal", "_sre", "_stat", "_string",
+        "_symtable", "_thread", "_tokenize", "_tracemalloc", "_typing",
+        "_warnings", "_weakref", "atexit", "builtins", "errno", "faulthandler",
+        "gc", "itertools", "marshal", "posix", "pwd", "sys", "time",
+    }
+)
+
+
+def _is_stdlib_root(path: str) -> bool:
+    """Whether ``path`` is the directory of pcc's own standard library."""
+    absolute = str(os.path.abspath(path))
+    return (os.path.basename(absolute) == "stdlib"
+            and os.path.isfile(os.path.join(absolute, "_pcc_eval.py")))
+
+
 def resolve_module_src(root_dir: str, dotted_name: str) -> Optional[str]:
     """The file that ``dotted_name`` names under ``root_dir``; a package
-    directory wins over a module file of the same name, as in CPython."""
+    directory wins over a module file of the same name, as in CPython, and
+    a module linked into the interpreter wins over any file outside the
+    standard library."""
+    if dotted_name in CPYTHON_CORE_BUILTIN_MODULES and not _is_stdlib_root(root_dir):
+        return None
     parts = dotted_name.split(".")
     leaf = parts[len(parts) - 1]
     package_dir = str(os.path.join(root_dir, *parts))

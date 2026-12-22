@@ -49,7 +49,8 @@ def test_subscript_object_operand_publishes_immediately(receiver, key):
               'def probe(items, index, value, start, stop, step):\n'
               '    return slot_operand_probe(' + receiver + '[' + key + '])\n')
     text = _emit_operand_probe(source)
-    _assert_immediate_publication(text, 'py_obj_subscript')
+    # A dict display is an exact dict, which reads its own table.
+    _assert_immediate_publication(text, 'py_dict_getitem' if receiver.startswith('{') else 'py_obj_subscript')
     if ':' in key:
         _assert_immediate_publication(text, 'py_slice_new')
 

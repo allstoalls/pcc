@@ -596,6 +596,18 @@ def _cached_pcc_python_runtime(
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+def runtime_source_root(archive: Path) -> Path:
+    """Return the runtime sources an archive was built from.
+
+    A cached build is an immutable snapshot that keeps its sources beside the
+    archive. An archive selected with ``PCC_RUNTIME_ARCHIVE`` comes from an
+    owned build of this checkout and has none there.
+    """
+    if (archive.parent / "py").is_dir():
+        return archive.parent
+    return _REPO_ROOT / "pcc" / "runtime"
+
+
 def cached_pcc_python_runtime(*, runtime_source: Path | None = None) -> Path:
     """Build/reuse runtime sources with the compiler's effective thread mode."""
 

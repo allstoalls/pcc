@@ -748,7 +748,9 @@ def test_proven_literal_list_accumulator_defaults_to_unboxed_shape(tmp_path):
     body = _fn_body(ir_text, "sum_ints")
     assert body is not None, ir_text
     assert "@py_int_add" not in body, body
-    assert "@py_list_get_i64_nonnegative" in body, body
+    # One entry reads the current length and the raw item.
+    assert "@py_list_loop_i64(" in body, body
+    assert "@py_list_loop_item" not in body, body
     assert "@py_list_get(" not in body, body
     assert "@py_list_get_i64(" not in body, body
     assert "@py_obj_call" not in body, body
@@ -768,8 +770,9 @@ def test_unsafe_i64_typed_list_int_loop_keeps_accumulator_unboxed(
     ), ir_text
     body = _fn_body(ir_text, "sum_ints")
     assert body is not None, ir_text
-    assert "@py_list_len" in body, body
-    assert "@py_list_get_i64_nonnegative" in body, body
+    # One entry reads the current length and the raw item.
+    assert "@py_list_loop_i64(" in body, body
+    assert "@py_list_loop_item" not in body, body
     assert "@py_list_get(" not in body, body
     assert "@py_list_get_i64(" not in body, body
     assert "@py_int_to_i64" not in body, body

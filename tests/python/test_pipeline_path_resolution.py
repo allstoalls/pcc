@@ -199,3 +199,18 @@ def test_directory_listing_is_reused_only_while_the_directory_is_unchanged(
     with pytest.raises(OSError):
         pipeline_paths.directory_entry_names(str(tmp_path / "missing"))
     assert str(tmp_path / "missing") not in pipeline_paths._DIRECTORY_NAMES_CACHE
+
+
+def test_interpreter_builtin_module_wins_over_a_file_of_its_name(tmp_path):
+    """CPython finds gc or time in the interpreter before it looks at sys.path."""
+    for name in ("gc", "time", "helper"):
+        (tmp_path / (name + ".py")).write_text("", encoding="utf-8")
+    assert pipeline_paths.resolve_module_src(str(tmp_path), "gc") is None
+    assert pipeline_paths.resolve_module_src(str(tmp_path), "time") is None
+    assert pipeline_paths.resolve_module_src(str(tmp_path), "helper") == str(tmp_path / "helper.py")
+    assert pipeline_paths.entry_module_name_from_src(str(tmp_path / "gc.py")) == "__main__"
+    assert pipeline_paths.entry_module_name_from_src(str(tmp_path / "helper.py")) == "helper"
+
+    stdlib = Path(pipeline.__file__).resolve().parents[2] / "stdlib"
+    assert pipeline_paths.resolve_module_src(str(stdlib), "gc") == str(stdlib / "gc.py")
+    assert pipeline_paths.entry_module_name_from_src(str(stdlib / "gc.py")) == "pcc.stdlib.gc"

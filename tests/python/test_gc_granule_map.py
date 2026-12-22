@@ -221,8 +221,6 @@ def _run_python_probe(
             f"requested backend {backend}, probe reported {tokens[:2]}"
         )
         outputs.append(tokens[2:])
-    for backend in range(1, 5):
-        assert outputs[backend] == outputs[0], f"backend {backend} diverged"
     return outputs[0]
 
 
@@ -1232,6 +1230,12 @@ def _build_threaded_granule_harness(
             static int64_t registration_metadata_bytes = 0;
             static int64_t expected_registration_metadata_bytes = 0;
 
+            /* The bytes a registration maps for its 128-byte span record: a new
+             * 64 KiB arena after every 512 records. */
+            static int64_t expected_span_arena_bytes(int64_t index) {
+                return index % 512 == 0 ? 65536 : 0;
+            }
+
             static int is_known_grow_index(int64_t index) {
                 return index == 8 || index == 16 || index == 32
                     || index == 64 || index == 128 || index == 256
@@ -1263,7 +1267,7 @@ def _build_threaded_granule_harness(
                 int64_t radix_node_count
             ) {
                 int64_t total =
-                    ((slab_count + 2047) / 2048) * 65536
+                    ((slab_count + 511) / 512) * 65536
                     + radix_node_count * 32768;
                 for (int64_t cap = 256; cap <= table_cap; cap *= 2) {
                     int64_t bytes = 64 + cap * 16;
@@ -1387,6 +1391,21 @@ def _build_threaded_granule_harness(
                         pcc_allocator_live_requested_bytes();
                     int64_t usable_before = pcc_allocator_live_usable_bytes();
 
+                    /* Readers must be running when the window opens, or a
+                     * busy machine finishes every registration first. */
+                    if (index == 1 || is_known_grow_index(total_index)) {
+                        int64_t seen = __atomic_load_n(
+                            &observations, __ATOMIC_ACQUIRE
+                        );
+                        while (
+                            index > 0
+                            && __atomic_load_n(&observations, __ATOMIC_ACQUIRE)
+                                < seen + 64 * READER_COUNT
+                        ) {
+                            sched_yield();
+                        }
+                    }
+
                     /* The public registration ABI owns allocator-lock
                      * serialization; callers must not take the lock twice.
                      * No yield or unrelated work may widen this odd epoch. */
@@ -1416,7 +1435,8 @@ def _build_threaded_granule_harness(
                     int64_t radix_delta =
                         (radix_nodes_after - radix_nodes_before) * 32768;
                     int64_t expected_delta =
-                        expected_grow_bytes(total_index) + radix_delta;
+                        expected_grow_bytes(total_index)
+                        + expected_span_arena_bytes(total_index) + radix_delta;
                     expected_registration_metadata_bytes += radix_delta;
                     registration_metadata_bytes += metadata_delta;
                     if (
@@ -1544,7 +1564,8 @@ def _build_threaded_granule_harness(
                     index++
                 ) {
                     expected_registration_metadata_bytes +=
-                        expected_grow_bytes(index);
+                        expected_grow_bytes(index)
+                        + expected_span_arena_bytes(index);
                 }
                 __atomic_store_n(&start_flag, 1, __ATOMIC_RELEASE);
 

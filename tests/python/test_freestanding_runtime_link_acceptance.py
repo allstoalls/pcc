@@ -16,6 +16,7 @@ from pcc.tools.runtime_archive_provenance import (
     verify_runtime_archive_manifest,
 )
 from tests.python.test_pcc_native_extension_loader import _compile_demo_extension
+from tests.runtime_build_cache import runtime_source_root
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -254,10 +255,9 @@ def test_darwin_python_runtime_final_link_has_only_documented_libsystem_boundary
 
     manifest = verify_runtime_archive_manifest(
         pcc_runtime_archive,
-        # The fixture is an immutable content-addressed snapshot.  Verify the
-        # archive against the sources copied into that same snapshot rather
-        # than the concurrently mutable repository tree.
-        runtime_root=pcc_runtime_archive.parent,
+        # Verify a content-addressed snapshot against the sources copied into
+        # it rather than the concurrently mutable repository tree.
+        runtime_root=runtime_source_root(pcc_runtime_archive),
     )
     assert manifest["policy"] == PRODUCTION_POLICY
     manifested_members = {record["member"] for record in manifest["members"]}

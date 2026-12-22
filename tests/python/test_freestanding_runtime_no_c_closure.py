@@ -15,6 +15,7 @@ from pcc.tools.runtime_archive_provenance import (
     PRODUCTION_POLICY,
     verify_runtime_archive_manifest,
 )
+from tests.runtime_build_cache import runtime_source_root
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -153,7 +154,7 @@ def test_production_archive_has_no_handwritten_c_runtime_helpers(
     """Every member is bound to its pcc-Python source and object emitter."""
     manifest = verify_runtime_archive_manifest(
         pcc_runtime_archive,
-        runtime_root=pcc_runtime_archive.parent,
+        runtime_root=runtime_source_root(pcc_runtime_archive),
     )
     records = manifest["members"]
 

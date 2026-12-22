@@ -525,12 +525,19 @@ def test_all_direct_method_adapter_roles(tmp_path, monkeypatch):
     compile_python(str(path), str(output), emit_llvm_only=True, python_library=True,
                    backend='self', target_triple='arm64-apple-darwin')
     text = output.read_text()
-    # ``self.parked`` and ``Worker.parked`` read the function that the class
-    # statement published with its role; the bound classmethod is a new object.
-    for suffix in ('_Worker_parked_method_native_adapter', '_Worker_parked_class_classmethod_attr_adapter',
-                   '_Worker_parked_class_classmethod_native_adapter'):
-        records = _callable_role_records(text, suffix)
-        assert records and all(row[3] == 8388608 for row in records), (suffix, records)
+    # The class's own function objects carry the role from their creation.
+    for method in ('Worker_parked_method', 'Worker_parked_class_classmethod'):
+        assert re.search(r'@py_func_new_static_def\(ptr @[^\n ,]*' + method
+                         + r'_native_adapter,[^\n]*, i64 8388608, ', text), method
+    # A method reference reads that object, or marks the one it builds.
+    for suffix, load in (('Worker_expose', '@py_obj_getattr('), ('expose_class', None),
+                         ('expose_unbound', '@py_class_getattr(')):
+        body = re.search(r'^define[^\n]*@[^\n ]*' + suffix + r'\([^\n]*\)[^\n]*\{\n(.*?)^\}', text, re.M | re.S)
+        assert body is not None, suffix
+        if load is not None:
+            assert load in body.group(1), (suffix, body.group(1))
+        else:
+            assert re.search(r'atomicrmw or[^\n]*i32 8388608', body.group(1)), (suffix, body.group(1))
     (tmp_path / 'method_roles.o').write_bytes(emit_owned_object(text, 'arm64-apple-darwin'))
 
 

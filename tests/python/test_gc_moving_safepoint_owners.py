@@ -141,12 +141,17 @@ def test_runtime_saved_exception_stays_owned_across_callback(tmp_path, monkeypat
                    python_library=True, backend="self",
                    ir_scaffold_mode="on")
     body = _body(output.read_text(), symbol)
-    # Objects do not move: a reference keeps the exception for the callback.
-    saved = re.search(r"@py_incref\(ptr %saved_exc", body).start()
-    call = body.index(callback)
-    restored = re.search(r"@py_tls_exc_set\(ptr %saved_exc", body).start()
-    released = re.search(r"@py_decref\(ptr %saved_exc", body).start()
-    assert saved < call < restored < released
+    # The callback runs with no pending exception. The saved one keeps a
+    # reference of its own until the thread state owns it again; the collector
+    # never moves it, so it needs no pin.
+    saved = re.search(r"(%[\w.]+) = call ptr [^\n]*@py_current_exception\(\)", body)
+    assert saved is not None, body
+    retained = body.index("@py_incref", saved.end())
+    cleared = body.index("@py_tls_exc_set", retained)
+    call = body.index(callback, cleared)
+    restored = body.index("@py_tls_exc_set", call)
+    assert body.index("@py_decref", call) > restored
+    assert "@pcc_gc_pin" not in body
 
 
 NATIVE_PROGRAM = '''
@@ -300,6 +305,7 @@ def test_moving_loop_exits_reach_owned_object_emitter(tmp_path, monkeypatch, pas
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
+    monkeypatch.setenv("PCC_WITH_THREADS", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", passes)
     source = tmp_path / "moving.py"
     output = tmp_path / "moving.ll"

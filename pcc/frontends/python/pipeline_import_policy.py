@@ -405,20 +405,6 @@ REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
      "json", "math", "time", "shlex", "weakref"}
 )
 
-# Modules every CPython build links into the interpreter (Modules/config.c
-# and Modules/Setup.bootstrap). Such a module has no ``__file__``: an
-# ImportError from it reads "(unknown location)" and carries no path, so
-# pcc's own port of one publishes none either.
-CPYTHON_CORE_BUILTIN_MODULES = frozenset(
-    {
-        "_abc", "_ast", "_codecs", "_collections", "_functools", "_imp", "_io",
-        "_locale", "_operator", "_signal", "_sre", "_stat", "_string",
-        "_symtable", "_thread", "_tokenize", "_tracemalloc", "_typing",
-        "_warnings", "_weakref", "atexit", "builtins", "errno", "faulthandler",
-        "gc", "itertools", "marshal", "posix", "pwd", "sys", "time",
-    }
-)
-
 NATIVE_IMPORT_FROMS = {
     "builtins": frozenset(
         {

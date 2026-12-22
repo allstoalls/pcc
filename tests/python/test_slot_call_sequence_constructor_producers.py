@@ -83,7 +83,7 @@ def test_specialized_map_filter_uses_same_result_transaction(expression):
         "def probe(item):\n    return take(value=" + expression + ")\n"
     )
     _assert_immediate_publication(text, "py_list_new")
-    _assert_immediate_publication(text, "py_obj_getitem")
+    _assert_immediate_publication(text, "py_list_loop_item")
     if "tuple" in expression:
         _assert_immediate_publication(text, "py_tuple_from_list")
 

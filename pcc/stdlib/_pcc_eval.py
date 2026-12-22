@@ -135,6 +135,15 @@ def _parser_failure(message, parser, text, filename):
     if "expected INDENT" in message:
         return _indentation_error(
             "expected an indented block", text, token.line, token.col, filename)
+    duplicate = message.find("duplicate parameter '")
+    if duplicate >= 0:
+        # The parser's messages start with "<file>:<line>:".
+        fields = message[:duplicate].split(":")
+        line = token.line
+        if len(fields) > 1 and fields[1].isdigit():
+            line = int(fields[1])
+        return _syntax_error(
+            message[duplicate:] + " in function definition", text, line, 1, filename)
     return _syntax_error("invalid syntax", text, token.line, token.col, filename)
 
 

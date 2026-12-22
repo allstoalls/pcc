@@ -19,8 +19,7 @@ def _run_strategy_probe(
 ) -> subprocess.CompletedProcess[str]:
     """Link a C probe of the refcount ABI against one runtime archive.
 
-    The single-thread kernel is the non-atomic strategy (0); the pthread
-    kernel of a ``PCC_WITH_THREADS=1`` archive is the atomic one (1).
+    Every runtime is threaded, so its refcounts are atomic (strategy 1).
     """
     src = tmp_path / f"strategy_{strategy}.c"
     exe = tmp_path / f"strategy_{strategy}.out"
@@ -62,14 +61,6 @@ def _run_strategy_probe(
     )
     assert build.returncode == 0, build.stderr
     return subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
-
-
-def test_nonatomic_refcount_strategy_smoke(tmp_path, pcc_runtime_archive):
-    result = _run_strategy_probe(
-        tmp_path, pcc_runtime_archive, strategy=0, with_threads=1
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
 
 
 def test_atomic_refcount_strategy_smoke(tmp_path, threaded_pcc_runtime_archive):

@@ -166,6 +166,8 @@ def test_os_error_family_class_call_rejects_keywords(phase, tag, cls):
         py_list_len=len,
         py_list_get=keyword,
         py_exc_member_family=lambda _cls: 0,
+        py_dict_view_class_kind=lambda _cls: -1,
+        py_str_check=lambda value: int(value.tag == abi.PY_TYPE_STR),
     )
     caller = _Slots(16)
     caller.fields[0] = memory.argument_tuple(())

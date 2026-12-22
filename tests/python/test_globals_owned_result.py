@@ -13,6 +13,8 @@ from types import MethodType, SimpleNamespace
 
 import pytest
 
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_is_rebound
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -32,7 +34,7 @@ def _host_branch():
     helper_module = ast.parse((ROOT / "pcc/frontends/python/codegen/iterator_builtin_lowering.py").read_text())
     helper = next(node for node in ast.walk(helper_module)
                   if isinstance(node, ast.FunctionDef) and node.name == "_iterator_builtin_is_shadowed")
-    namespace = {}
+    namespace = {"builtin_name_is_rebound": builtin_name_is_rebound}
     tree = ast.fix_missing_locations(ast.Module(body=[wrapper, copy.deepcopy(helper)], type_ignores=[]))
     exec(compile(tree, "real_globals_emitter_branch", "exec"), namespace)
     return namespace["emit"], namespace["_iterator_builtin_is_shadowed"]
@@ -42,6 +44,7 @@ class _Host:
     def __init__(self, sink=None, pending=False, null=False):
         self.env = {}
         self._module_globals = {}
+        self._module_bound_builtin_names = frozenset()
         self.functions = {}
         self.class_lowering = SimpleNamespace(classes={})
         self._native_builtin_value_aliases = {}
@@ -97,7 +100,7 @@ class _Host:
 def test_globals_host_model_publishes_real_owner_first(with_sink):
     sink = object() if with_sink else None
     host = _Host(sink)
-    result = _host_branch()[0](host, SimpleNamespace(args=(), kwargs=(), span=None))
+    result = _host_branch()[0](host, SimpleNamespace(args=(), kwargs=(), span=None, builtin_callee=False))
     assert result is host.value
     events = [row[0] for row in host.operations]
     position = events.index("retain-result")
@@ -115,7 +118,7 @@ def test_globals_host_model_keeps_error_root_and_restores_emitter(with_sink, fai
     host = _Host(object() if with_sink else None, pending=failure == "pending", null=failure == "null")
     error = ValueError if failure == "pending" else MemoryError
     with pytest.raises(error):
-        _host_branch()[0](host, SimpleNamespace(args=(), kwargs=(), span=None))
+        _host_branch()[0](host, SimpleNamespace(args=(), kwargs=(), span=None, builtin_callee=False))
     events = [row[0] for row in host.operations]
     assert events[events.index("retain-result") + 1] == "publish"
     assert "take" not in events
@@ -132,7 +135,7 @@ def test_globals_host_model_does_not_admit_a_shadow(binding):
                "function": host.functions, "class": host.class_lowering.classes,
                "alias": host._native_builtin_value_aliases}[binding]
     mapping["globals"] = object()
-    assert _host_branch()[0](host, SimpleNamespace(args=(), kwargs=(), span=None)) is None
+    assert _host_branch()[0](host, SimpleNamespace(args=(), kwargs=(), span=None, builtin_callee=False)) is None
     assert host.operations == []
 
 

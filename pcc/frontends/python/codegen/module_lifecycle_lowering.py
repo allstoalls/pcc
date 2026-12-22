@@ -13,7 +13,7 @@ from pcc.backend.precise_stackmap import (
 from pcc.frontends.python.pipeline_dependency_closure import (
     _native_stdlib_root_for_path,
 )
-from pcc.frontends.python.pipeline_import_policy import CPYTHON_CORE_BUILTIN_MODULES
+from pcc.driver.paths import CPYTHON_CORE_BUILTIN_MODULES
 
 from pcc.frontends.python.py_ast import Call, ExprStmt, Name, Stmt
 from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_yield

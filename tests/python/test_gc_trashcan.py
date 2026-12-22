@@ -206,6 +206,8 @@ def test_recursive_call_depth_does_not_break_dealloc(tmp_path):
     the cascading release path must remain bounded. Build a chain
     inside a recursion."""
     result = _compile_and_run(tmp_path, """
+        import sys
+
         class N:
             def __init__(self):
                 self.next = None
@@ -219,6 +221,7 @@ def test_recursive_call_depth_does_not_break_dealloc(tmp_path):
             return head
 
         def main() -> None:
+            sys.setrecursionlimit(6000)
             head = make_chain(5000)   # built via 5k-deep recursion
             head = None               # released cleanly
             print("released")

@@ -227,11 +227,11 @@ def assert_iterator_target(roots, item):
     target = roots.slot(roots.args(transfers[0][2])[0])
     assert "value" in target[0]
     roots.require_owning(target)
-    previous = [row for row in roots.rows
-                if roots.called(row[2], "pcc_gc_store_root_take")
-                and _same(roots, roots.args(row[2])[0], target)
-                and roots.args(row[2])[1] != item]
-    assert len(previous) == 1 and _dominated(roots, previous[0], transfers[0])
+    # The slot starts out NULL, so the first transfer has nothing to release.
+    empty = [row for row in roots.rows
+             if row[2].kind == "store" and row[2].data[0].is_ptr and row[2].data[1] == "null"
+             and _same(roots, row[2].data[3], target)]
+    assert len(empty) == 1 and _dominated(roots, empty[0], transfers[0])
     assert any(roots.called(ins, "pcc_gc_root_copy_local")
                and _same(roots, roots.args(ins)[1], target)
                for _, _, ins in roots.rows), "target use must read its current owning cell"

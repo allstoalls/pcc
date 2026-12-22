@@ -134,9 +134,9 @@ def select_direct_indexed_route(
 
     The frontend then hands the self backend its indexed kernel instead of
     LLVM text that the emit workers parse back into the same kernel. Text
-    stays the route for LLVM/library output, cross targets and GPU host
-    lowering, and for debug builds: the indexed records hold no source
-    locations. An explicit ``PCC_DIRECT_INDEXED_KERNEL_*`` setting
+    stays the route for LLVM/library output, cross targets, GPU host lowering
+    and the ``PCC_SELF_LINK=cc`` reference link, and for debug builds: the
+    indexed records hold no source locations. An explicit ``PCC_DIRECT_INDEXED_KERNEL_*`` setting
     always wins; ``0`` selects the text route for debugging. Returns the
     variables set here, for ``restore_direct_indexed_route``.
     """
@@ -147,6 +147,8 @@ def select_direct_indexed_route(
         return []
     if normalize_native_backend_name(backend) != "self":
         return []
+    if os.environ.get("PCC_SELF_LINK", "").strip().lower() == "cc":
+        return []  # the host reference linker reads assembly text
     gpu = normalize_gpu_backend_name(
         gpu_backend if gpu_backend is not None else os.environ.get(GPU_BACKEND_ENV)
     )
