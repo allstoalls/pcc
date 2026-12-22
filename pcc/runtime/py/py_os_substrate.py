@@ -41,7 +41,6 @@ from pcc.unsafe import (
     null,
     ptr_add,
     ptr_is_null,
-    realloc,
     stack_alloc,
     store_i64,
     store_ptr,
@@ -53,6 +52,8 @@ from pcc.unsafe import (
 localtime_r = extern("localtime_r", (c_ptr, c_ptr), c_ptr)
 strftime = extern("strftime", (c_ptr, c_size_t, c_ptr, c_ptr), c_size_t)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_sys_stream_object = extern("py_sys_stream_object", (c_int64,), c_ptr)
+py_file_readline = extern("py_file_readline", (c_ptr, c_int64), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -75,7 +76,6 @@ py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 arc4random_buf = extern("arc4random_buf", (c_ptr, c_size_t), c_void)
-read_sys = extern("pcc_platform_read", (c_int64, c_ptr, c_int64), c_int64)
 write_sys = extern("pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64)
 pcc_platform_access = extern(
     "pcc_platform_access", (c_ptr, c_int64), c_int64
@@ -191,14 +191,6 @@ def _errno_os_error(number: int) -> None:
 def py_os_raise_errno(number: int) -> None:
     """Raise OSError for ``number`` without a filename, as an os call does."""
     _errno_os_error(number)
-
-
-def _platform_failure_errno(result: int) -> int:
-    # Darwin libSystem calls return -1 and publish errno; Linux raw syscalls
-    # return the negated errno. Read errno before anything else can run.
-    if result == -1 and load_i8(target_sys_platform(), 0) == 100:
-        return pcc_errno_get()
-    return 0 - result
 
 
 def _type_of(obj) -> int:
@@ -319,42 +311,15 @@ def py_time_strftime(fmt):
 def py_sys_stdin_readline():
     """sys.stdin.readline(): the next whole line with its newline, '' at EOF.
 
-    Descriptor 0 is read one byte at a time, so this unbuffered reader never
-    consumes input past the newline that another reader would see.
+    It reads through the same file object as iterating over sys.stdin does,
+    so no line is lost between the two.
     """
-    capacity: int = 256
-    buf = malloc(capacity)
-    if ptr_is_null(buf):
-        py_raise_owned(py_exc_new(19, cstr("could not allocate the stdin line buffer")))
+    stream = py_sys_stream_object(0)
+    if ptr_is_null(stream):
         return null()
-    pos: int = 0
-    reading: int = 1
-    while reading != 0:
-        if pos == capacity:
-            grown = realloc(buf, capacity * 2)
-            if ptr_is_null(grown):
-                free(buf)
-                py_raise_owned(py_exc_new(19, cstr("could not grow the stdin line buffer")))
-                return null()
-            buf = grown
-            capacity = capacity * 2
-        got: int = read_sys(0, ptr_add(buf, pos), 1)
-        if got < 0:
-            number: int = _platform_failure_errno(got)
-            if number != 4:
-                # EINTR (4 on Darwin and Linux) retries; others raise OSError.
-                free(buf)
-                _errno_os_error(number)
-                return null()
-        elif got == 0:
-            reading = 0
-        else:
-            pos = pos + 1
-            if load_i8(buf, pos - 1) == 10:
-                reading = 0
-    out = py_str_new(buf, pos)
-    free(buf)
-    return out
+    line = py_file_readline(stream, -1)
+    py_decref(stream)
+    return line
 
 
 @c_abi_export("py_os_urandom")

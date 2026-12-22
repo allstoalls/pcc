@@ -178,7 +178,29 @@ _SOURCES = {
     "getattr": _positional("getattr", 2, 3, {2: "return getattr(args[0], args[1])",
                                               3: "return getattr(args[0], args[1], args[2])"}),
     "hasattr": _positional("hasattr", 2, 2, {2: "return hasattr(args[0], args[1])"}),
-    "input": _positional("input", 0, 1, {0: "return input()", 1: "return input(args[0])"}),
+    # The text streams do all the work, as in CPython when they are not a
+    # terminal; on a terminal CPython may edit the line with readline.
+    "input": (("positional",),
+              "def " + BUILTIN_VALUE_PREFIX + "input(*args, **kwargs):\n"
+              "    import sys\n"
+              "    __pcc_builtin_positional(\"input\", args, kwargs, 0, 1)\n"
+              "    source = sys.stdin\n"
+              "    output = sys.stdout\n"
+              "    if source is None:\n"
+              "        raise RuntimeError(\"lost sys.stdin\")\n"
+              "    if output is None:\n"
+              "        raise RuntimeError(\"lost sys.stdout\")\n"
+              "    if args:\n"
+              "        output.write(str(args[0]))\n"
+              "    output.flush()\n"
+              "    line = source.readline()\n"
+              "    if not isinstance(line, str):\n"
+              "        raise TypeError(\"object.readline() returned non-string\")\n"
+              "    if not line:\n"
+              "        raise EOFError(\"EOF when reading a line\")\n"
+              "    if line[-1] == \"\\n\":\n"
+              "        return line[:-1]\n"
+              "    return line\n"),
     "isinstance": _positional("isinstance", 2, 2, {2: "return isinstance(args[0], args[1])"}),
     "issubclass": _positional("issubclass", 2, 2, {2: "return issubclass(args[0], args[1])"}),
     "iter": _positional("iter", 1, 2, {1: "return iter(args[0])", 2: "return iter(args[0], args[1])"}),
@@ -306,7 +328,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("compile", "eval", "exec")
+_WRAPPER_ONLY = ("compile", "eval", "exec", "input")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -678,7 +700,7 @@ def inject_builtin_function_values(module: Module) -> Module:
     for name in module_bound_names(module.body):
         # Unlike directly lowered calls, every read and call of these
         # names was already visited above. A declaration alone needs no
-        # wrapper that would import the source evaluator.
+        # wrapper that would import another module.
         if name in _WRAPPER_ONLY:
             continue
         if name in _SOURCES or name in SITE_BUILTIN_NAMES:

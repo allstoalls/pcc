@@ -173,9 +173,11 @@ def test_exact_string_hot_calls_avoid_snapshot_construction(monkeypatch):
     monkeypatch.setattr(values, "builtin_function_value_names", snapshot)
     call = SimpleNamespace(args=(), kwargs=())
     spellings = tuple(values._SOURCES) + ("ordinary_function",)
+    # A call without arguments: only these have no direct lowering for it.
+    wrapped = {"compile", "eval", "exec", "input", "open"}
     for spelling in spellings:
-        assert _Probe(spelling)._builtin_call_takes_wrapper(call, spelling) is False
+        assert _Probe(spelling)._builtin_call_takes_wrapper(call, spelling) is (spelling in wrapped)
     assert snapshots == []
     for spelling in spellings:
-        assert _legacy(_Probe(spelling), call, spelling) is False
+        assert _legacy(_Probe(spelling), call, spelling) is (spelling in wrapped)
     assert len(snapshots) == len(spellings)

@@ -47,9 +47,9 @@ def test_compile_adds_the_parser_only_for_a_builtin_reference(text, uses_parser)
     assert imports.count("_pcc_eval") == int(uses_parser)
 
 
-@pytest.mark.parametrize("name", ("eval", "exec", "compile"))
+@pytest.mark.parametrize("name", ("eval", "exec", "compile", "input"))
 @pytest.mark.parametrize("use", ("", "before", "after", "delete", "default"))
-def test_only_real_reads_of_wrapper_only_names_inject_the_evaluator(name, use):
+def test_only_real_reads_of_wrapper_only_names_inject_the_wrapper(name, use):
     from pcc.frontends.python.builtin_function_values import BUILTIN_VALUE_PREFIX
     from pcc.frontends.python.py_ast import FuncDef
     from pcc.frontends.python.py_lift import parse_and_lift
