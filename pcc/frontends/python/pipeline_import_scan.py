@@ -150,11 +150,19 @@ def _source_imported_module_names(masked_source: str) -> dict[str, str]:
     return bound
 
 
-def _source_module_attribute_names(masked_source: str) -> list[str]:
+def _source_module_attribute_names(masked_source: str) -> list[tuple[str, str]]:
     """The dotted names that a source reads through its imported modules:
-    ``np.ma.array`` after ``import numpy as np`` gives ``numpy.ma.array``."""
-    names: list[str] = []
-    for bound, module in _source_imported_module_names(masked_source).items():
+    ``np.ma.array`` after ``import numpy as np`` gives ``numpy``, ``ma.array``."""
+    names: list[tuple[str, str]] = []
+    imported = _source_imported_module_names(masked_source)
+    # An import statement names modules, not attributes of a bound one.
+    lines: list[str] = []
+    for line in masked_source.replace(";", "\n").splitlines():
+        words = line.split(None, 1)
+        if not words or words[0] not in ("import", "from"):
+            lines.append(line)
+    masked_source = "\n".join(lines)
+    for bound, module in imported.items():
         start = masked_source.find(bound + ".")
         while start >= 0:
             end = start + len(bound)
@@ -165,9 +173,9 @@ def _source_module_attribute_names(masked_source: str) -> list[str]:
                     if stop == end + 1:
                         break
                     end = stop
-                name = module + masked_source[start + len(bound):end].rstrip(".")
-                if name != module and name not in names:
-                    names.append(name)
+                name = masked_source[start + len(bound) + 1:end]
+                if name and (module, name) not in names:
+                    names.append((module, name))
             start = masked_source.find(bound + ".", end)
     return names
 

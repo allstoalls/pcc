@@ -101,13 +101,19 @@ def test_attribute_reads_through_an_import_name_the_submodule():
     source = scan._source_import_discovery_text(
         "import numpy as np, os.path\n"
         "import a.b\n"
+        "if x:\n"
+        "    import a.lazy\n"
+        "    from a.other import name\n"
+        "    import numpy.fft as f\n"
+        "    f.fft(x)\n"
+        "y = a.b.c\n"
         "x = np.ma.array(1); y = snp.foo  # np.comment\n"
         "z = 'np.text'\n"
         "def f():\n"
         "    return np.linalg.norm(x) + self.np.other\n"
     )
     assert scan._source_module_attribute_names(source) == [
-        "numpy.ma.array", "numpy.linalg.norm", "os.path", "a.b"]
+        ("numpy", "ma.array"), ("numpy", "linalg.norm"), ("a", "b.c"), ("numpy.fft", "fft")]
 
 
 @pytest.mark.parametrize("source, expected", [

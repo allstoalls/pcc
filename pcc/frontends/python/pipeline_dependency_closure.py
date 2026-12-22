@@ -352,17 +352,16 @@ def _top_level_import_targets(
     # imports ``numpy.ma`` on the first use. No import statement at module
     # scope names that submodule, so the attribute that reads it does.
     lazy_packages: dict[str, bool] = {}
-    for attribute_name in _source_module_attribute_names(masked_source):
-        parts = attribute_name.split(".")
-        for index in range(1, len(parts)):
-            package = ".".join(parts[:index])
+    for package, attribute_name in _source_module_attribute_names(masked_source):
+        for part in attribute_name.split("."):
             if package not in lazy_packages:
                 lazy_packages[package] = _package_defines_getattr(resolve(package))
-            submodule = package + "." + parts[index]
+            submodule = package + "." + part
             if lazy_packages[package]:
                 add_candidate(submodule)
             if submodule not in seen:
                 break
+            package = submodule
     # An absolute reference to a direct sibling needs the same source as
     # its relative spelling, even in a method body. Only admit immediate
     # children here. Imported packages outside the current package and
