@@ -2700,31 +2700,9 @@ class CallExpressionLoweringMixin:
 
         fn = self.functions.get(name)
         if fn is None:
-            native_star_val = self._load_from_native_extension_star_imports(name)
-            if native_star_val is not None:
-                kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
-                arg_exprs = expr.args
-                kwargs_expr = None
-                if kwdict_unpack is not None:
-                    arg_exprs, kwargs_expr = kwdict_unpack
-                args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-                kwargs_obj = self._emit_dynamic_call_kwargs_object(
-                    expr.kwargs,
-                    kwargs_expr,
-                    self._expr_span_or_none(expr),
-                )
-                result = self.builder.call(
-                    self.runtime["py_obj_call"],
-                    [native_star_val, args_tuple, kwargs_obj],
-                    name=self._fresh(f"{name}.native.star.call"),
-                )
-                self._note_owned_dynamic_call_value(result)
-                self._gc_release(args_tuple)
-                if expr.kwargs:
-                    self._gc_release(kwargs_obj)
-                self._gc_release(native_star_val)
-                self._emit_post_call_err_check(self._expr_span_or_none(expr))
-                return result
+            if getattr(self, "_native_extension_star_module_env", {}):
+                # A star import bound the name in this module's namespace.
+                return self._emit_slot_call_object(expr, name + ".native.star.call")
             # Fallback: route well-known CPython stdlib builtins
             # (``open`` / ``iter`` / ``next`` / ``sorted`` / ``zip`` /
             # ``super`` / ``hasattr`` / etc.) through the libpython

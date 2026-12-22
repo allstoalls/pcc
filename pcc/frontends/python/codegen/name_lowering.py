@@ -1141,6 +1141,7 @@ class NameLoweringMixin:
                 return self._emit_cpython_module_value(builtin_module)
             star_val = self._load_from_native_extension_star_imports(expr.ident)
             if star_val is not None:
+                self._note_owned_object_value(star_val)
                 return star_val
             if (expr.ident in self.functions
                     and self._module_def_binds_decorated_value(expr.ident)):
