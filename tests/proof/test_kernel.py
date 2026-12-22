@@ -779,3 +779,54 @@ def test_accepted_call_graphs_have_no_endless_run():
         accepted += 1
         assert not _has_an_endless_run(calls, 4), calls
     assert accepted > 50
+
+
+# -- what a caller hands over ------------------------------------------------
+
+def test_a_body_that_can_be_read_only_once_is_still_checked():
+    kernel = base_kernel()
+    data(kernel, "Void", [], [], [])
+    kernel.begin_functions([("bad", core(C("Void")), 0)])
+    with pytest.raises(KernelError, match="not a case tree"):
+        kernel.finish_functions(body for body in [("bad", None)])
+    kernel.abort()
+    kernel.begin_functions([("bad", core(C("Void")), 0)])
+    with pytest.raises(KernelError):
+        kernel.finish_functions(body for body in [("bad", Leaf(core(ZERO)))])
+    assert "bad" not in kernel.sig.functions
+
+
+def test_constructors_that_can_be_read_only_once_are_kept():
+    kernel = base_kernel()
+    kernel.add_data("One", 0, Sort(0), (con for con in [("one", core(C("One")))]))
+    assert kernel.sig.datas["One"].constructors == ("one",)
+    assert "one" in kernel.sig.constructors
+
+
+@pytest.mark.parametrize("level", [float("inf"), True, 0.0])
+def test_a_universe_level_is_an_integer(level):
+    kernel = base_kernel()
+    with pytest.raises(KernelError, match="malformed universe level"):
+        kernel.add_function("T", Sort(level), 0, Leaf(Sort(level)))
+    with pytest.raises(KernelError, match="malformed universe level"):
+        kernel.add_function("T", Sort(1), 0, Leaf(Sort(level)))
+
+
+def test_a_node_of_another_class_is_not_a_term():
+    class Sneaky(Sort):
+        pass
+
+    with pytest.raises(KernelError, match="not a core term"):
+        base_kernel().add_function("T", Sneaky(1), 0, Leaf(Sort(0)))
+
+
+def test_an_interrupt_leaves_no_half_declared_family(monkeypatch):
+    kernel = base_kernel()
+
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(kernel, "_check_constructor", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        kernel.add_data("One", 0, Sort(0), [("one", core(C("One")))])
+    assert "One" not in kernel.sig.datas

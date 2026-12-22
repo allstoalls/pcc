@@ -44,6 +44,7 @@ from pcc.proof.terms import (
     HVar,
     Lam,
     Leaf,
+    Meta,
     NatLit,
     Pi,
     Sort,
@@ -220,6 +221,65 @@ def reference_definition(operation, name, adder=None):
             ),
         )
     return type_term, tree
+
+
+# -- reading declarations ----------------------------------------------------
+
+def _exact(value, kind, what):
+    if type(value) is not kind:
+        raise KernelError(f"malformed {what}: {value!r}")
+    return value
+
+
+def read_term(term):
+    """A copy of ``term`` made only of this module's own node classes.
+
+    A caller's object may change after it was checked, answer differently the
+    second time, or hold a level such as infinity.  The kernel therefore
+    checks and keeps its own copy.
+    """
+    kind = type(term)
+    if kind is Var:
+        return Var(_exact(term.index, int, "variable"))
+    if kind is Const:
+        return Const(_exact(term.name, str, "name"))
+    if kind is App:
+        return App(read_term(term.fn), read_term(term.arg))
+    if kind is Lam:
+        return Lam(
+            _exact(term.name, str, "name"), read_term(term.domain), read_term(term.body)
+        )
+    if kind is Pi:
+        return Pi(
+            _exact(term.name, str, "name"), read_term(term.domain), read_term(term.codomain)
+        )
+    if kind is Sort:
+        return Sort(_exact(term.level, int, "universe level"))
+    if kind is NatLit:
+        return NatLit(_exact(term.value, int, "natural literal"))
+    if kind is Meta:
+        return term  # reported with its context by the declaration
+    raise KernelError(f"not a core term: {term!r}")
+
+
+def read_tree(tree):
+    """A copy of a case tree, for the reason :func:`read_term` gives."""
+    kind = type(tree)
+    if kind is Leaf:
+        return Leaf(read_term(tree.body))
+    if kind is Split:
+        branches = tuple(
+            (_exact(name, str, "name"), read_tree(subtree)) for name, subtree in tree.branches
+        )
+        return Split(_exact(tree.level, int, "variable"), branches)
+    if kind is With:
+        rebinds = tuple(
+            (_exact(level, int, "variable"), read_term(term)) for level, term in tree.rebinds
+        )
+        return With(
+            read_term(tree.scrutinee), read_term(tree.motive), read_tree(tree.body), rebinds
+        )
+    raise KernelError(f"not a case tree: {tree!r}")
 
 
 # -- contexts ----------------------------------------------------------------
@@ -412,6 +472,9 @@ class Kernel:
         is ``(name, type)`` with type ``Pi params. Pi args. D params indices``.
         """
         self._require_idle()
+        _exact(nparams, int, "parameter count")
+        type_term = read_term(type_term)
+        constructors = tuple((cname, read_term(ctype)) for cname, ctype in constructors)
         self._fresh_name(name)
         self._closed_type(name, type_term)
         machine = self.machine(Context())
@@ -442,17 +505,22 @@ class Kernel:
                 con = self._check_constructor(info, cname, ctype)
                 self.sig.constructors[cname] = con
                 added.append(cname)
-        except Exception:
-            for cname in added:
-                del self.sig.constructors[cname]
+            info.constructors = tuple(added)
+            info.positive = tuple(
+                not any(self._mentions(ctx, kind, position) for kind in ctx.types[position + 1 :])
+                and all(
+                    self._parameter_is_positive(info, cname, position)
+                    for cname in info.constructors
+                )
+                for position in range(nparams)
+            )
+        except BaseException:
+            # Also on an interrupt: a family without its constructors would
+            # look empty.
+            for cname, _ in constructors:
+                self.sig.constructors.pop(cname, None)
             del self.sig.datas[name]
             raise
-        info.constructors = tuple(cname for cname, _ in constructors)
-        info.positive = tuple(
-            not any(self._mentions(ctx, kind, position) for kind in ctx.types[position + 1 :])
-            and all(self._parameter_is_positive(info, cname, position) for cname in info.constructors)
-            for position in range(nparams)
-        )
 
     def _parameter_is_positive(self, data, cname, position):
         """Whether a constructor uses parameter ``position`` strictly positively."""
@@ -616,6 +684,10 @@ class Kernel:
         body none of them computes, and nothing else can be declared.
         """
         self._require_idle()
+        headers = tuple(
+            (name, read_term(type_term), _exact(arity, int, "arity"))
+            for name, type_term, arity in headers
+        )
         names = tuple(name for name, _, _ in headers)
         if not names or len(set(names)) != len(names):
             raise KernelError("a group needs distinct functions")
@@ -630,6 +702,7 @@ class Kernel:
 
     def finish_functions(self, bodies):
         """Check a case tree for each announced function, in the same order."""
+        bodies = tuple((name, read_tree(tree)) for name, tree in bodies)
         names = tuple(name for name, _ in bodies)
         if self._pending != ("function", names):
             raise KernelError(f"{', '.join(names)} was not announced")
@@ -640,7 +713,7 @@ class Kernel:
                 for ctx, term, params in sites:
                     self._collect_calls(name, names, ctx, term, ctx.env(), ctx.size, params, calls)
             self._check_termination(calls)
-        except Exception:
+        except BaseException:
             self.abort()
             raise
         for name, tree in bodies:
@@ -697,6 +770,7 @@ class Kernel:
         Call :meth:`abort` and then :meth:`add_data` with the real declaration.
         """
         self._require_idle()
+        type_term = read_term(type_term)
         self._fresh_name(name)
         self._closed_type(name, type_term)
         machine = self.machine(Context())

@@ -1,4 +1,10 @@
-"""Checking modules: loading, imports and the built-in declarations."""
+"""Checking modules: loading, imports and the built-in declarations.
+
+A module's name decides what its importers and readers believe was checked, so
+a name stands for one file in a session.  A second file with the same name, or
+an import that two files could satisfy, is an error.  Names under ``pcc.proof``
+always mean the files beside this one.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +33,7 @@ class Session:
 
     prelude_module = "pcc.proof.prelude"
     builtin_module = "pcc.proof.runtime"
+    trusted_package = "pcc.proof"
 
     def __init__(self, roots=()):
         self.kernel = Kernel()
@@ -35,6 +42,7 @@ class Session:
         #: (family, field) -> its projection, or a ``Missing`` reason
         self.projections = {}
         self.modules = {}
+        self.sources = {}  # module -> the real path it was read from
         self.reports = {}
         self.roots = [os.path.abspath(root) for root in roots]
         self.roots.append(_repository_root())
@@ -66,16 +74,37 @@ class Session:
 
     # -- locating modules ----------------------------------------------------
 
-    def find(self, module):
+    def is_trusted_name(self, module):
+        package = self.trusted_package
+        return module == package or module.startswith(package + ".")
+
+    def find(self, module, importer="<import>", line=0):
+        """The only file that ``module`` can name, or ``None``."""
         relative = module.replace(".", os.sep)
-        for root in self.roots:
+        roots = [_repository_root()] if self.is_trusted_name(module) else self.roots
+        found = []
+        for root in roots:
             for candidate in (
                 os.path.join(root, relative + ".py"),
                 os.path.join(root, relative, "__init__.py"),
             ):
                 if os.path.isfile(candidate):
-                    return candidate
-        return None
+                    path = os.path.realpath(candidate)
+                    if path not in found:
+                        found.append(path)
+        if len(found) > 1:
+            raise CheckError(
+                importer, line, f"module {module} is ambiguous: {found[0]} and {found[1]}"
+            )
+        return found[0] if found else None
+
+    def _require_source(self, module, path, importer, line):
+        """Fail unless ``module``, already loaded, was read from ``path``."""
+        known = self.sources.get(module)
+        if known is not None and path is not None and known != path:
+            raise CheckError(
+                importer, line, f"module {module} is {known} here, and {path} is another file"
+            )
 
     def module_name(self, path):
         """The dotted name of ``path``, and the root that name is relative to."""
@@ -93,11 +122,12 @@ class Session:
 
     def load(self, module, importer="<import>", line=0):
         """The exported scope of ``module``, checking it first if needed."""
+        path = self.find(module, importer, line)
         if module in self.modules:
+            self._require_source(module, path, importer, line)
             return self.modules[module]
         if module in self._loading:
             raise CheckError(importer, line, f"import cycle through {module}")
-        path = self.find(module)
         if path is None:
             raise CheckError(importer, line, f"cannot find module {module}")
         return self._check(path, module)
@@ -105,14 +135,25 @@ class Session:
     def check_file(self, path):
         """Check the module at ``path``; returns its dotted name."""
         module, root = self.module_name(path)
+        real = os.path.realpath(path)
+        if self.is_trusted_name(module) and real != self.find(module):
+            raise CheckError(path, 0, f"the name {module} is reserved for pcc's own file")
+        if module == self.builtin_module:
+            raise CheckError(path, 0, f"{module} is built into the checker and is not checked")
         if root not in self.roots:
             self.roots.insert(0, root)
-        if module not in self.modules:
-            self._check(os.path.abspath(path), module)
+        if module in self.modules:
+            if module not in self.sources:
+                raise CheckError(path, 0, f"module {module} is already loaded from elsewhere")
+            self._require_source(module, real, path, 0)
+        else:
+            self._check(real, module)
         return module
 
     def check_source(self, module, source, path="<source>"):
         """Check ``source`` as module ``module``; returns its exported scope."""
+        if self.is_trusted_name(module):
+            raise CheckError(path, 0, f"the name {module} is reserved for pcc's own file")
         if module in self.modules or module in self._loading:
             raise CheckError(path, 0, f"module {module} is already loaded")
         return self._check_source(path, module, source)
@@ -123,7 +164,9 @@ class Session:
                 source = handle.read()
         except OSError as error:
             raise CheckError(path, 0, f"cannot read: {error.strerror}")
-        return self._check_source(path, module, source)
+        scope = self._check_source(path, module, source)
+        self.sources[module] = path
+        return scope
 
     def _check_source(self, path, module, source):
         try:

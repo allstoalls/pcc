@@ -426,3 +426,34 @@ def test_negative_nesting_is_rejected(tmp_path, field):
         f"@dataclass(frozen=True)\nclass MkBad(Bad):\n    f: {field}\n",
         "positively|negatively",
     )
+
+
+def test_recursion_on_an_accessibility_proof_is_accepted(tmp_path):
+    """Well-founded recursion needs no kernel rule: ``h(y, _)`` is part of ``MkAcc(h)``."""
+    check(
+        tmp_path,
+        """
+class Lt[a: Nat, b: Nat](Data):
+    pass
+
+@dataclass(frozen=True)
+class LtS[a: Nat](Lt[a, suc(a)]):
+    pass
+
+class Acc[x: Nat](Data):
+    pass
+
+@dataclass(frozen=True)
+class MkAcc[x: Nat](Acc[x]):
+    below: Pi[Nat, lambda y: Fn[Lt[y, x], Acc[y]]]
+
+def count(x: Nat, a: Acc[x]) -> Nat:
+    match a:
+        case MkAcc(h):
+            match x:
+                case 0:
+                    return 0
+                case _:
+                    return suc(count(x - 1, h(x - 1)(LtS())))
+""",
+    )
