@@ -523,6 +523,7 @@ def marshal_from_object(
     runtime: Mapping[str, ir.Function],
     pyobj: ir.Value,
     target_ty: Type,
+    expected: bool = False,
 ) -> ir.Value:
     """Unpack a ``PyObject*`` into the native representation of ``target_ty``.
 
@@ -532,6 +533,9 @@ def marshal_from_object(
     * ``bool``  → ``py_obj_truthy`` truncated to i1.
     * ``str`` / ``list`` / ``dict`` / ``tuple`` / ``None`` → pass through
       (they already live as ``PyObject*`` natively).
+
+    ``expected`` marks an object whose type nothing has checked: one that is
+    not a number raises TypeError and answers zero, for the caller to check.
     """
     if isinstance(target_ty, RawPointerType):
         raise NotImplementedError("Python object cannot implicitly become a raw pointer")
@@ -558,12 +562,11 @@ def marshal_from_object(
         # ``py_int_to_i64`` returns for it made a wrong program instead of a
         # visible error (pcc1 folded ``10 ** 30`` to 0).  The overflow slot
         # still receives the flag.
+        convert = runtime["py_int_to_i64_checked" if expected else "py_int_to_i64_lane"]
         ov_slot = _stash_overflow_slot(builder)
         fn = builder._block.function
         if fn is None:
-            return builder.call(
-                runtime["py_int_to_i64_lane"], [pyobj, ov_slot], name="m.int_unbox"
-            )
+            return builder.call(convert, [pyobj, ov_slot], name="m.int_unbox")
         # A tagged small int is its own payload: shift the bits inline and
         # call the runtime only for a boxed (bignum) object.  Every indexed
         # load ``xs[i & 63]`` paid this call on a value the caller had just
@@ -587,9 +590,7 @@ def marshal_from_object(
         fast = builder.ashr(bits, one, name="m.int.untag")
         builder.branch(join_bb)
         builder.position_at_end(slow_bb)
-        slow = builder.call(
-            runtime["py_int_to_i64_lane"], [pyobj, ov_slot], name="m.int_unbox.slow"
-        )
+        slow = builder.call(convert, [pyobj, ov_slot], name="m.int_unbox.slow")
         builder.branch(join_bb)
         builder.position_at_end(join_bb)
         unboxed = builder.phi(_I64, name="m.int_unbox")
@@ -601,7 +602,8 @@ def marshal_from_object(
             return pyobj
         if isinstance(pyobj.type, ir.FloatType):
             return builder.fpext(pyobj, _DOUBLE, name="m.flt_widen")
-        return builder.call(runtime["py_float_to_f64"], [pyobj], name="m.flt_unbox")
+        convert = runtime["py_float_to_f64_checked" if expected else "py_float_to_f64"]
+        return builder.call(convert, [pyobj], name="m.flt_unbox")
     if isinstance(target_ty, BoolType) or target_name == "bool":
         if isinstance(pyobj.type, ir.IntType) and pyobj.type.width == 1:
             return pyobj

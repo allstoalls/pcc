@@ -100,7 +100,9 @@ def test_typed_attr_store_uses_slot_index(tmp_path):
     assert m, "main not found"
     body = m.group(1)
     assert len(re.findall(r"@py_obj_setattr\(", body)) == 0, "typed store still goes through setattr"
-    assert len(re.findall(r"@py_instance_set_field\(", body)) == 1
+    # ``p`` is a local, so the live object decides which field is written; the
+    # call site remembers the slot.
+    assert len(re.findall(r"@py_obj_set_declared_field\(", body)) == 1
     # ``total += p.v``: a slot read cannot allocate, so the loop opens no temp
     # root frame; the one remaining frame belongs to the ``print(...)``
     # argument tuple after the loop.

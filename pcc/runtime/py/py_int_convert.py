@@ -25,6 +25,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_INT,
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_STR,
@@ -57,6 +58,7 @@ py_int_value_i64     = extern("py_int_value_i64",     (c_ptr,),                 
 # shim that this port archive links.
 py_cext_number_to_i64 = extern("py_cext_number_to_i64", (c_ptr, c_ptr),          c_int64)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
@@ -233,6 +235,30 @@ def py_int_to_i64_lane(o, overflow: c_ptr) -> int:
                 py_exc_new(15, cstr("Python int too large to convert to C int64"))
             )
     return value
+
+
+@c_abi_export("py_int_to_i64_checked")
+def py_int_to_i64_checked(o, overflow: c_ptr) -> int:
+    """``py_int_to_i64_lane`` for a value whose type is not proven.
+
+    An int, a bool, an instance of an int subclass or a C extension's number
+    converts as that function reads it. Any other object raises TypeError and
+    answers 0, where that function answered 0 silently. NULL keeps the error
+    its producer raised.
+    """
+    if ptr_is_null(o):
+        return 0
+    number = py_number_payload(o)
+    if not ptr_is_null(number):
+        if is_tagged_int(number):
+            return py_int_to_i64_lane(o, overflow)
+        tag: int = load_i32(number, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+            return py_int_to_i64_lane(o, overflow)
+    elif load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) >= PY_TYPE_CEXT_TAG_BASE:
+        return py_int_to_i64_lane(o, overflow)
+    py_raise_type_named_error(cstr("must be int, not "), o, cstr(""))
+    return 0
 
 
 # Raw ABI callers hold counted address leases while these local roots are

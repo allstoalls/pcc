@@ -425,6 +425,10 @@ class CoercionLoweringMixin:
             ):
                 # CPython-dispatched call returned PyObject* when
                 # inference claimed a native scalar.
+                if isinstance(to_ty, FloatType) and v not in self._cpy_values:
+                    return self._unbox_expected_scalar(
+                        v, to_ty, getattr(source_expr, "span", None), False,
+                    )
                 return marshal.marshal_from_object(
                     self.builder,
                     self.module,

@@ -2149,7 +2149,7 @@ def test_valueclass_attribute_payload_missing_publication_fails_closed(monkeypat
     root, old_error, old_cpy, cleanup, ty = (object() for _ in range(5))
     host = SimpleNamespace(
         _maybe_emit_valueclass_constructor_payload=lambda actual, expr: None,
-        _emit_expr=lambda expr: value,
+        _emit_expr_keeping_object=lambda expr: value,
         _is_valueclass_payload_type=lambda actual: actual is ty,
         _new_slot_call_root=lambda label: root,
         _current_try_err_block=lambda: old_error,
@@ -2165,7 +2165,7 @@ def test_valueclass_attribute_payload_missing_publication_fails_closed(monkeypat
         return None
 
     host._emit_valueclass_payload_to_object = missing_publication
-    target = SimpleNamespace(obj=object(), span=None)
+    target = SimpleNamespace(obj=object(), ty=object(), span=None)
     expr = SimpleNamespace(ty=ty)
     with pytest.raises(L1CodegenError, match="did not publish"):
         attr_store_lowering.AttrStoreLoweringMixin._emit_attr_store(host, target, expr)

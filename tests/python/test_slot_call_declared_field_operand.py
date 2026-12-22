@@ -1,11 +1,12 @@
-"""A slot-call operand reads a declared instance field by its index.
+"""A slot-call operand reads a declared instance field without a by-name lookup.
 
 ``str(item.name)`` evaluates ``item.name`` as a slot-call operand. That path
 called py_obj_getattr for every attribute, while the ordinary read of the
 same expression loads the field slot (emit_self_attr_load). The operand now
-takes the ordinary read's decision: a declared field of a hinted receiver is
-read with py_instance_get_field; a live class attribute, a property or a
-class descriptor keeps the by-name lookup.
+takes the ordinary read's decision: a declared field is read by its index
+where the receiver's class is proven, and with py_obj_get_declared_field where
+an annotation names it; a live class attribute, a property or a class
+descriptor keeps the by-name lookup.
 """
 from __future__ import annotations
 
@@ -35,11 +36,11 @@ _CLASS = (
 )
 
 
-def test_hinted_receiver_reads_the_declared_field_slot():
+def test_hinted_receiver_reads_the_declared_field():
     body = _function(_emit(_CLASS + "def probe(item: Item):\n    return str(item.name)\n"))
-    fields = _calls(body, "py_instance_get_field")
-    assert len(fields) == 1 and fields[0].endswith(", i32 0"), fields
-    assert not _calls(body, "py_obj_getattr")
+    fields = _calls(body, "py_obj_get_declared_field")
+    assert len(fields) == 1 and "@.pyattr.name" in fields[0], fields
+    assert not _calls(body, "py_obj_getattr") and not _calls(body, "py_instance_get_field")
     # The field is published to its operand root, then checked for NULL.
     assert "attr.name.missing" in body
 

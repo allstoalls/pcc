@@ -1456,7 +1456,9 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
             method_body,
         )
         assert len(current_loads) == 1, (method, len(current_loads))
-        assert "@py_obj_getattr(" not in method_body, method
+        # Only the arm for another class than _SectionBuffer reads by name.
+        symbol = "user_pcc_backend_arm64_asm_driver_AArch64ModuleBuilder_" + method
+        assert _hot_dynamic_calls(assembler_ir, symbol, "py_obj_getattr") == [], method
         assert "@py_obj_setattr(" not in method_body, method
         assert "@user_pcc_backend_arm64_asm_driver__SectionBuffer_is_text(" in method_body, method
         assert "strict.nolib.stub" not in method_body, method

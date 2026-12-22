@@ -3484,9 +3484,15 @@ class CallObjectLoweringMixin:
                 # The getter returns a NEW reference, or NULL for an unset
                 # slot with no class fallback; ordinary reads raise the
                 # AttributeError for that NULL, and so does this one.
+                # A receiver whose class is only expected is resolved by name.
+                if self._receiver_class_is_proven(expr.obj):
+                    getter = "py_instance_get_field"
+                    field = ir.Constant(_I32, field_index)
+                else:
+                    getter = "py_obj_get_declared_field"
+                    field = self._attr_name_ptr(runtime_name)
                 self._slot_call_runtime_call(
-                    "py_instance_get_field", (receiver,), result_slot=output,
-                    suffix_args=(ir.Constant(_I32, field_index),), span=expr.span,
+                    getter, (receiver,), result_slot=output, suffix_args=(field,), span=expr.span,
                 )
                 self._emit_attribute_error_if_null(
                     self.builder.load(output, name=self._fresh(label + ".field")),
@@ -3661,7 +3667,7 @@ class CallObjectLoweringMixin:
             if boxed_valueclass is not None:
                 return boxed_valueclass
 
-        raw = self._emit_expr(arg)
+        raw = self._emit_expr_keeping_object(arg)
         if raw in self._cpy_values:
             return self._emit_value_as_pcc_object_or_bridge(
                 raw,

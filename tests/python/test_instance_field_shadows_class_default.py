@@ -128,19 +128,20 @@ def test_instance_field_shadow_reference(tmp_path):
     assert_reference_program(PROGRAM, EXPECTED, tmp_path)
 
 
-def test_instance_receivers_read_declared_fields_by_slot(tmp_path, monkeypatch):
+def test_instance_receivers_read_declared_fields(tmp_path, monkeypatch):
     text = _emit(tmp_path, monkeypatch)
     ready = _function_body(text, "Box_ready")
     # size, foo and err are declared instance fields with class defaults;
-    # conditions read them through their slots.
+    # conditions read the fields, not the live class namespace.
     for name in ("size", "foo", "err"):
-        assert "@.pyattr." + name + "," not in ready, name
-    assert ready.count("@py_instance_get_field(") == 3
+        assert re.search(r"@py_obj_get_declared_field\([^\n]*@\.pyattr\." + name + ",", ready), name
+    assert ready.count("@py_obj_get_declared_field(") == 3
+    assert "@py_obj_getattr(" not in ready
     assert "class.attribute.value" not in ready
     probe = _function_body(text, "probe")
-    # plain.limit reads its slot; Box.size and Plain.limit read the live
+    # plain.limit reads its field; Box.size and Plain.limit read the live
     # namespace of the class receiver.
-    assert probe.count("@py_instance_get_field(") == 1
+    assert probe.count("@py_obj_get_declared_field(") == 1
     assert probe.count("class.attribute.value") >= 2
     # A data descriptor still wins over Guarded's instance field.
     main = _function_body(text, "main")

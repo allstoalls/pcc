@@ -277,11 +277,11 @@ def test_actual_packed_relocation_reader_elides_one_receiver_owner():
         owners.append(_function_roots(verified, function))
     before, after = bodies
     # section.relocation_offset is a declared field of the typed parameter,
-    # read by index from the receiver's operand root; _RELOCATION.size is an
-    # attribute of a module value, looked up by name.
+    # read from the live object in the receiver's operand root;
+    # _RELOCATION.size is an attribute of a module value, looked up by name.
     for body in (before, after):
         assert len(_calls(body, "py_obj_getattr")) == 1
-        assert len(re.findall(r"%call\.slot\.runtime[^\n]*@py_instance_get_field\(", body)) == 1
+        assert len(re.findall(r"%call\.slot\.runtime[^\n]*@py_obj_get_declared_field\(", body)) == 1
     assert len(root_copy_calls(before, local=True, borrowed=True)) == 2
     assert len(root_copy_calls(after, local=True, borrowed=True)) == 1
     # One collector: no address lease is taken (item 2 (d)).

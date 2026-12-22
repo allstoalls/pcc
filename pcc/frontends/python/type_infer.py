@@ -436,6 +436,7 @@ _CLASS_LOWERING_HOST_METHODS = (
     "emit_class_attr_load",
     "emit_class_attr_store",
     "emit_class_statement_init",
+    "emit_declared_field_load",
     "emit_instantiate",
     "emit_isinstance",
     "emit_local_class_statement_init",

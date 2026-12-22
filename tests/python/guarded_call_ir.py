@@ -49,7 +49,10 @@ def _typed_receiver(lines: list[str]) -> str | None:
     return receiver
 
 
-def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
+_DYNAMIC_CALLS = r"py_obj_call\w*|py_valuebox_\w+"
+
+
+def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS) -> list:
     """Find dynamic calls on the native path, including inside loops.
 
     A guarded cross-module void method loads the live method and takes its
@@ -60,13 +63,15 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
     a hint compares the live method's native entry with the expected adapter:
     ``method.<name>.checked.direct`` must call that adapter's body, and only
     ``method.<name>.checked.live`` may load and call the receiver's own
-    attribute. ``raise C(...)`` constructs the exception
+    attribute. ``property.<name>.checked`` does the same for a property's
+    getter. ``raise C(...)`` constructs the exception
     through the ordinary call protocol (``%raise.construct.*``). Live imports
     need an exact entry guard and a real direct call to the matching body.
     A builtin-typed receiver (``symbol: str``) admits subclass instances, so
     its typed method tests the exact type tag: ``<label>.exact`` keeps the
     native route and only ``<label>.subclass`` loads the receiver's own
     attribute. Code reachable only from that subclass edge is the fallback.
+    ``reported`` is the pattern of the runtime entries to report.
     """
     body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)
     assert body is not None, symbol
@@ -143,12 +148,13 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
         if len(successors[name]) != 2 or ".checked.live." not in successors[name][1]:
             continue
         guard = re.search(
-            r"(%[-\w.$]+) = bitcast ptr @(user_[\w.$]+)_method_native_adapter to ptr\n"
-            r"  (%[-\w.$]+) = call i64 (?:\(ptr, ptr, ptr\) )?@py_obj_method_has_native_entry"
+            r"(%[-\w.$]+) = bitcast ptr @(user_[\w.$]+)_(?:method|property)_native_adapter to ptr\n"
+            r"  (%[-\w.$]+) = call i64 (?:\(ptr, ptr, ptr\) )?"
+            r"@py_obj_(?:method_has_native_entry|property_has_native_getter)"
             r"\(ptr %[-\w.$]+, [^\n]*(@\.pyattr\.[-\w.$]+)[^\n]*, ptr \1\)\n"
             r"  (%[-\w.$]+) = icmp ne i64 \3, 0\n"
-            r"  br i1 \5, label %(method\.[-\w.$]+\.checked\.direct\.\d+), "
-            r"label %(method\.[-\w.$]+\.checked\.live\.\d+)",
+            r"  br i1 \5, label %((?:method|property)\.[-\w.$]+\.checked\.direct\.\d+), "
+            r"label %((?:method|property)\.[-\w.$]+\.checked\.live\.\d+)",
             "\n".join(lines),
         )
         if guard is None:
@@ -176,7 +182,7 @@ def hot_dynamic_calls(ir_text: str, symbol: str) -> list:
         if name in fallback:
             continue
         for line in lines:
-            call = re.search(r"\bcall [^\n]*?@(py_obj_call\w*|py_valuebox_\w+)\(", line)
+            call = re.search(r"\bcall [^\n]*?@(" + reported + r")\(", line)
             if call is None or re.match(r"\s*%raise\.construct\.", line):
                 continue
             hot.append((name, call.group(1)))

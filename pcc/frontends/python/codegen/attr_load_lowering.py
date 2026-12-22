@@ -1749,6 +1749,10 @@ class AttrLoadLoweringMixin:
                         # The runtime property call binds the getter's
                         # other parameters; a field-slot read would bypass it.
                         return self._emit_runtime_attr_read(expr, obj_val, runtime_attr_name)
+                    if self._property_follows_receiver(expr.obj, info, expr.name, "getter"):
+                        return self._emit_checked_property_read(
+                            expr, info, getter, obj_val, runtime_attr_name,
+                        )
                     return self.builder.call(
                         getter,
                         [obj_val],
@@ -1758,6 +1762,11 @@ class AttrLoadLoweringMixin:
                     hint,
                     expr.name,
                 )
+                if data_descr is not None and not self._receiver_class_is_proven(expr.obj):
+                    # Another class can answer this name in its own way.
+                    return self._emit_runtime_attr_read(
+                        expr, self._emit_expr(expr.obj), runtime_attr_name,
+                    )
                 if data_descr is not None:
                     _owner_info, desc_info = data_descr
                     if "__get__" in desc_info.methods and (
@@ -1806,8 +1815,10 @@ class AttrLoadLoweringMixin:
                             expr.name,
                             obj_val,
                             expr.span,
+                            self._receiver_class_is_proven(expr.obj),
                         ),
                         expr.ty,
+                        expr,
                     )
                 if class_info is not None and not (
                     self.class_lowering.class_attr_overridden_by_subclass(
@@ -1900,7 +1911,7 @@ class AttrLoadLoweringMixin:
                 )
             return self._unbox_scalar_attr_result(
                 self.class_lowering.emit_self_attr_load(
-                    receiver_info, expr.name, self_val, expr.span,
+                    receiver_info, expr.name, self_val, expr.span, True,
                 ),
                 expr.ty,
             )
@@ -1954,8 +1965,10 @@ class AttrLoadLoweringMixin:
                             expr.name,
                             obj_val,
                             expr.span,
+                            self._receiver_class_is_proven(expr.obj),
                         ),
                         expr.ty,
+                        expr,
                     )
                     if isinstance(expr.obj, Attr):
                         # The receiver's own read produced an owner (a field
@@ -2041,6 +2054,10 @@ class AttrLoadLoweringMixin:
             self.builder.position_at_end(checked_bb)
         self._emit_attribute_error_if_null(result, expr.name, expr.span)
         if isinstance(expr.ty, (IntType, FloatType, BoolType)):
+            if not self._receiver_class_is_proven(expr.obj):
+                native_result = self._unbox_expected_scalar(result, expr.ty, expr.span, True)
+                self._gc_release_if_owned(obj, expr.obj)
+                return native_result
             native_result = marshal.marshal_from_object(
                 self.builder,
                 self.module,
@@ -2066,7 +2083,81 @@ class AttrLoadLoweringMixin:
         self._gc_release_if_owned(obj, expr.obj)
         return result
 
-    def _unbox_scalar_attr_result(self, result: ir.Value, result_ty: Type) -> ir.Value:
+    def _emit_checked_property_read(
+        self, expr: Attr, owner, getter: ir.Function, obj: ir.Value, runtime_attr_name: str,
+    ) -> ir.Value:
+        """Read a property whose class is a hint, not a proof.
+
+        Compare the live property's getter with the one the hinted class
+        published. A match calls that body directly. Any other receiver (an
+        unrelated class, a subclass with its own property, None) is read by
+        name. The runtime answers from recorded lookups only, so the first
+        read of a class goes by name and records it.
+        """
+        return_type = getter.function_type.return_type
+        lane = expr
+        if isinstance(return_type, ir.PointerType):
+            # Both arms own one object; no arm turns it into a scalar.
+            lane = Attr(span=expr.span, ty=DynType(name="dyn"), obj=expr.obj, name=expr.name)
+        entry = None
+        if self._frame_root_slot_for_operand(expr.obj) is not None:
+            entry = self._own_method_adapter(owner, expr.name)
+        if entry is None:
+            return self._emit_runtime_attr_read(lane, obj, runtime_attr_name)
+        label = "property." + expr.name + ".checked"
+        result = self._alloca_in_entry(return_type, name=self._fresh(label + ".result"))
+        matches = self.builder.call(
+            self.runtime["py_obj_property_has_native_getter"],
+            [obj, self._attr_name_ptr(runtime_attr_name), self.builder.bitcast(entry, _CSTR)],
+            name=self._fresh(label + ".entry.match"),
+        )
+        function = self.current_function
+        direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
+        live_bb = function.append_basic_block(self._fresh(label + ".live"))
+        done_bb = function.append_basic_block(self._fresh(label + ".done"))
+        self.builder.cbranch(
+            self.builder.icmp_signed("!=", matches, ir.Constant(matches.type, 0)), direct_bb, live_bb,
+        )
+        self.builder.position_at_end(direct_bb)
+        value = self._call_user(getter, [obj], self._fresh(label + ".value"), expr.span)
+        self.builder.store(value, result)
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(live_bb)
+        value = self._emit_runtime_attr_read(lane, obj, runtime_attr_name)
+        self.builder.store(value, result)
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(done_bb)
+        return self.builder.load(result, name=self._fresh(label + ".read"))
+
+    def _unbox_expected_scalar(self, value: ir.Value, scalar_ty: Type, span, owned: bool) -> ir.Value:
+        """The machine scalar of an object that is only expected to have one.
+
+        Another class, or a container filled from one, can hold any object
+        there. A number lane cannot represent it: that raises TypeError. A
+        bool lane takes its truth.
+        """
+        result = marshal.marshal_from_object(
+            self.builder, self.module, self.runtime, value, scalar_ty, expected=True,
+        )
+        if owned:
+            self._gc_release(value, self._release_context_label("expected.scalar"))
+        # A failed conversion answers zero, so only a zero asks for the error.
+        zero = ir.Constant(result.type, 0.0 if isinstance(scalar_ty, FloatType) else 0)
+        compare = (self.builder.fcmp_ordered if isinstance(scalar_ty, FloatType)
+                   else self.builder.icmp_signed)
+        failed = compare("==", result, zero, name=self._fresh("expected.zero"))
+        verify_bb = self.current_function.append_basic_block(self._fresh("expected.verify"))
+        ready_bb = self.current_function.append_basic_block(self._fresh("expected.ready"))
+        self.builder.cbranch(failed, verify_bb, ready_bb)
+        self.builder.position_at_end(verify_bb)
+        self._emit_post_call_err_check(span)
+        self.builder.branch(ready_bb)
+        self.builder.position_at_end(ready_bb)
+        return result
+
+    def _unbox_scalar_attr_result(
+        self, result: ir.Value, result_ty: Type, read: Optional[Attr] = None,
+    ) -> ir.Value:
         """Normalize boxed instance/class slots to the inferred scalar ABI.
 
         Instance fields and class attributes are stored as ``PyObject*`` even
@@ -2076,6 +2167,11 @@ class AttrLoadLoweringMixin:
         a pointer where LLVM requires a native scalar.
         """
         if isinstance(result_ty, (IntType, FloatType, BoolType)):
+            if (isinstance(result_ty, FloatType)
+                    or read is not None and not self._receiver_class_is_proven(read.obj)):
+                return self._unbox_expected_scalar(
+                    result, result_ty, getattr(read, "span", None), self._value_is_owned_object(result),
+                )
             native_result = marshal.marshal_from_object(
                 self.builder,
                 self.module,

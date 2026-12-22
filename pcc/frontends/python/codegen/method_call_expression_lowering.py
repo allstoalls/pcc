@@ -305,6 +305,10 @@ def _operands_can_lower_twice(operands) -> bool:
     return True
 
 
+# How a class statement names the adapter it publishes for a method, by kind.
+_PUBLISHED_ENTRY_ROLES = {"instance": "_method", "property_getter": "_property"}
+
+
 class MethodCallExpressionLoweringMixin:
     def _class_attr_needs_runtime_lookup(self, class_info, attr_name: str) -> bool:
         if class_info is None:
@@ -869,22 +873,28 @@ class MethodCallExpressionLoweringMixin:
         return adapter
 
     def _own_method_adapter(self, info, method_name):
-        """The native entry this module's class statement publishes, or None.
+        """The native entry this module's class statement publishes for a
+        method or property getter, or None.
 
         A call may be lowered before its class statement. The adapter is then
         only named here; the class statement, or the end of the module,
         defines it.
         """
         fn = info.methods.get(method_name)
-        fd = self.class_lowering._find_method_def(info.name, method_name)
+        kind = info.method_kinds.get(method_name, "instance")
+        role = _PUBLISHED_ENTRY_ROLES.get(kind)
+        if kind == "property_getter":
+            fd = self._property_accessor_definition(info, method_name, "getter")
+        else:
+            fd = self.class_lowering._find_method_def(info.name, method_name)
         if (not isinstance(fn, ir.Function) or fd is None or fd.name != method_name
                 or fd.is_async or fd.manual_pointer_abi or info.valueclass
                 or info.owning_module and info.owning_module != self.ast_module.name
-                or info.method_kinds.get(method_name, "instance") != "instance"
+                or role is None
                 or method_name.startswith("__") or fn.name in self._manual_pointer_abi_functions
                 or self.class_lowering.method_name_is_closure(info, method_name)):
             return None
-        orig_name = info.name + "_" + method_name + "_method"
+        orig_name = info.name + "_" + method_name + role
         adapter_name = (
             "user_" + self._module_symbol_suffix(self.ast_module.name or "mod")
             + "_" + identifier_symbol(orig_name) + "_native_adapter"
@@ -929,6 +939,25 @@ class MethodCallExpressionLoweringMixin:
                 made = self._class_hint_for_expr(receiver)
         return made is not None and self.class_lowering.constructor_makes_instance(made)
 
+    def _expected_receiver_class(self, receiver: Expr) -> Optional[str]:
+        """The class an annotation or an inferred type names for the instance
+        ``receiver``, or None when there is none or it is proven."""
+        return None if self._receiver_class_is_proven(receiver) else self._instance_receiver_class(receiver)
+
+    def _instance_receiver_class(self, receiver: Expr) -> Optional[str]:
+        """The class named for the instance ``receiver``, proven or not."""
+        classes = self.class_lowering.classes
+        if (isinstance(receiver, Name)
+                and (receiver.ident in classes or receiver.ident in self.env_class_object_hint)):
+            return None
+        hint = self._class_hint_for_expr(receiver)
+        info = classes.get(hint) if hint is not None else None
+        if (info is None or info.valueclass
+                or self._expr_looks_cpython(receiver)
+                or self._expr_returns_unsafe_raw_pointer(receiver)):
+            return None
+        return hint
+
     def _method_keeps_low_level_abi(self, info, method_name: str) -> bool:
         """Whether only a direct call reaches this method's body.
 
@@ -937,6 +966,22 @@ class MethodCallExpressionLoweringMixin:
         """
         return info.valueclass or not self._ordinary_call_needs_runtime_binding(
             None, self._native_class_method_def(info, method_name), True, True)
+
+    def _property_follows_receiver(self, receiver: Name, owner, name: str, kind: str) -> bool:
+        """Whether the live object chooses the ``kind`` accessor of property
+        ``name``, which the hinted class of ``receiver`` takes from ``owner``.
+
+        It does where the class is only a hint, unless only a direct call
+        reaches the accessor (see ``_method_keeps_low_level_abi``).
+        """
+        hinted = self.class_lowering.classes.get(self.env_class_hint.get(receiver.ident))
+        if (self._receiver_class_is_proven(receiver) or owner.valueclass
+                or hinted is not None and hinted.valueclass):
+            return False
+        fd = self._property_accessor_definition(owner, name, kind)
+        if fd is None:
+            return not (self._freestanding_module or self._runtime_port_module)
+        return self._ordinary_call_needs_runtime_binding(None, fd, True, True)
 
     def _call_loads_positional_method(self, expr: Call, owner, fd) -> bool:
         """Whether a runtime-bound call may load its method without binding it.

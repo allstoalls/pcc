@@ -124,6 +124,10 @@ def test_extern_subclass_preserves_untyped_inherited_slot_order(tmp_path):
 
             def get_return_type(fn: Function):
                 return fn.function_type.return_type
+
+            class Method(Function):
+                def own_type(self):
+                    return self.function_type
             """
         ).lstrip()
     , encoding="utf-8")
@@ -138,5 +142,12 @@ def test_extern_subclass_preserves_untyped_inherited_slot_order(tmp_path):
     )
     ir_text = out.read_text(encoding="utf-8")
 
-    assert re.search(r"py_instance_get_field\(ptr %fn[^,]*, i32 9\)", ir_text)
-    assert not re.search(r"py_instance_get_field\(ptr %fn[^,]*, i32 5\)", ir_text)
+    def body(symbol):
+        return re.search(rf"^define [^\n]*@{symbol}\(.*?^}}", ir_text, re.M | re.S).group(0)
+
+    # The class of ``self`` is known, so its slot is; ``fn`` can be any object.
+    own = body("user_main_Method_own_type")
+    assert re.findall(r"@py_instance_get_field\(ptr %[^,]*, i32 (\d+)\)", own) == ["9"]
+    hinted = body("user_main_get_return_type")
+    assert "@py_instance_get_field(" not in hinted
+    assert hinted.count("@py_obj_get_declared_field(") == 2

@@ -83,6 +83,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
@@ -3592,6 +3593,110 @@ def py_instance_get_field(inst, idx: int):
     if ptr_is_null(v) != 0:
         return _instance_unbound_field_read(inst, cls, idx)
     return v
+
+
+# Field sites: which slot holds `name` in instances of one class. Compiled code
+# that only expects a class (an annotation or an inferred local type) reads and
+# writes a declared field through these entries, so any object can arrive. Its
+# `name` is an immutable image constant, so an entry is keyed by the address of
+# the name and a hit compares no bytes. Only a FIELD resolution is recorded: no
+# data descriptor or builtin member answers for the name. The class epoch
+# retires an entry as it does the resolution it came from.
+#   +0 class  +8 name address  +16 epoch
+#   +20 byte offset of the field; bit 0 is set where a read may use it too,
+#       because the class is known to have no `__getattribute__`
+define_thread_local_ptr_null("py_field_site_table")
+_FIELD_SITE_ENTRIES = 16384
+_FIELD_SITE_ENTRY_SIZE = 24
+
+
+def _field_site_slot(table, cls, name):
+    slot: int = (
+        (ptr_to_int(cls) >> 4) ^ ptr_to_int(name)
+    ) & (_FIELD_SITE_ENTRIES - 1)
+    return ptr_add(table, slot * _FIELD_SITE_ENTRY_SIZE)
+
+
+def _field_site_record(obj, name) -> None:
+    """Record the slot of `name` for the class of `obj` if the ordinary
+    lookup has already proved that the slot alone answers."""
+    if not _ptr_is_instance(obj):
+        return
+    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+    # Builtin types and exceptions answer some names before their fields.
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return
+    if _instance_exc_member(cls, name) != 0:
+        return
+    resolution = _attr_res_find(cls, name, _ATTR_RES_FIELD)
+    if ptr_is_null(resolution) != 0:
+        return
+    table = global_load_ptr("py_field_site_table")
+    if ptr_is_null(table) != 0:
+        table = malloc(_FIELD_SITE_ENTRIES * _FIELD_SITE_ENTRY_SIZE)
+        if ptr_is_null(table) != 0:
+            return
+        memset(table, 0, _FIELD_SITE_ENTRIES * _FIELD_SITE_ENTRY_SIZE)
+        global_store_ptr("py_field_site_table", table)
+    entry = _field_site_slot(table, cls, name)
+    store_ptr(entry, 0, cls)
+    store_ptr(entry, 8, name)
+    store_i32(entry, 16, load_i32(resolution, 8))
+    offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(resolution, 16) * C_POINTER_SIZE
+    store_i32(entry, 20, offset | _no_getattribute_known(cls))
+
+
+def _field_site_offset(obj, name) -> int:
+    """The recorded byte offset of field `name` in `obj`, with its read bit,
+    or 0."""
+    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return 0
+    tag: int = load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    table = global_load_ptr("py_field_site_table")
+    if ptr_is_null(table) != 0:
+        return 0
+    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+    entry = _field_site_slot(table, cls, name)
+    if ptr_eq(load_ptr(entry, 0), cls) == 0 or ptr_eq(load_ptr(entry, 8), name) == 0:
+        return 0
+    if load_i32(entry, 16) != _class_attr_cache_epoch():
+        return 0
+    return load_i32(entry, 20)
+
+
+@c_abi_export("py_obj_get_declared_field")
+def py_obj_get_declared_field(obj, name):
+    """`obj.name` (a new reference) for any object, fast when `name` is a
+    stored field of its class. `name` must be an immutable image constant."""
+    offset: int = _field_site_offset(obj, name)
+    if (offset & 1) != 0:
+        out = stack_alloc(C_POINTER_SIZE)
+        if _instance_field_load(obj, offset - 1, out) != 0:
+            return null()
+        field = load_ptr(out, 0)
+        if ptr_is_null(field) == 0:
+            return field
+        # An unbound slot: the instance dict, the class or __getattr__ answers.
+        return py_obj_getattr(obj, name)
+    _field_site_record(obj, name)
+    return py_obj_getattr(obj, name)
+
+
+@c_abi_export("py_obj_set_declared_field")
+def py_obj_set_declared_field(obj, name, value) -> int:
+    """`obj.name = value` for any object, as py_obj_get_declared_field reads
+    it. A negative result raised an error or found no such attribute."""
+    offset: int = _field_site_offset(obj, name)
+    if offset != 0:
+        cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(_instance_fields_dict(obj, cls)) != 0:
+            pcc_gc_store_field_ptr(obj, ptr_add(obj, offset & -2), value)
+            return 0
+        return py_obj_setattr(obj, name, value)
+    _field_site_record(obj, name)
+    return py_obj_setattr(obj, name, value)
 
 
 @c_abi_export("py_instance_load_stored_field")
@@ -9416,6 +9521,35 @@ def py_obj_method_has_native_entry(obj, name, entry) -> int:
     if status == 1:
         py_decref(load_ptr(shadow, 0))
     if status != 0:
+        return 0
+    return 1
+
+
+@c_abi_export("py_obj_property_has_native_getter")
+def py_obj_property_has_native_getter(obj, name, entry) -> int:
+    """1 if `obj.name` is a property whose getter's native entry is `entry`.
+
+    As py_obj_method_has_native_entry, it answers from the recorded
+    resolution, so a caller that expects one class's property can call that
+    getter's body directly. A property is a data descriptor: nothing the
+    instance holds answers before it.
+    """
+    if not _ptr_is_instance(obj):
+        return 0
+    cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+    record = _attr_res_find(cls, name, _ATTR_RES_DATA_DESCRIPTOR)
+    if ptr_is_null(record) != 0 or _no_getattribute_known(cls) == 0:
+        return 0
+    descriptor = load_ptr(record, 16)
+    if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:
+        return 0
+    getter = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FGET_OFFSET))
+    if ptr_is_null(getter) != 0 or is_tagged_int(getter) != 0:
+        return 0
+    if load_i32(getter, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return 0
+    # Offsets 56 and 80 are the native entry and a bound function's receiver.
+    if ptr_eq(load_ptr(getter, 56), entry) == 0 or ptr_is_null(load_ptr(getter, 80)) == 0:
         return 0
     return 1
 

@@ -84,7 +84,7 @@ def _write_package(root: Path) -> Path:
     return package / "host.py"
 
 
-def test_attr_receiver_with_known_class_reads_field_by_index():
+def test_attr_receiver_with_known_class_reads_a_declared_field():
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
@@ -103,7 +103,9 @@ def test_attr_receiver_with_known_class_reads_field_by_index():
     text = str(codegen.generate(typed))
     read = re.search(r"define[^\n]*@user_pkg_helper_Helper_read\([^)]*\)[^{]*\{(.*?)\n\}", text, re.S).group(1)
     assert not re.search(r"py_obj_getattr[^\n]*pyattr\.env\b", read), read
-    assert re.search(r"@py_instance_get_field\(ptr %self\.parent[^,]*, i32 0\)", read), read
+    assert re.search(
+        r"@py_obj_get_declared_field\(ptr %self\.parent[^,]*, ptr [^\n]*@\.pyattr\.env\b", read,
+    ), read
 
 
 def test_attr_receiver_fields_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):

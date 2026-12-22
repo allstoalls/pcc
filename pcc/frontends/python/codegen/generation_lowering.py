@@ -142,7 +142,8 @@ def _emit_declared_method_adapters(host) -> None:
                 info = host.class_lowering.classes.get(stmt.name)
                 if info is not None:
                     for method_name in info.methods:
-                        host._own_method_adapter(info, method_name)
+                        if info.method_kinds.get(method_name, "instance") == "instance":
+                            host._own_method_adapter(info, method_name)
     declared = host._declared_method_adapters
     while declared:
         name = next(iter(declared))

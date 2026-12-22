@@ -88,7 +88,7 @@ class PrintLoweringMixin:
                 )
                 self._gc_release_if_owned(exact_obj, arg)
                 return
-        v = self._emit_expr(arg)
+        v = self._emit_expr_keeping_object(arg)
         if v in self._cpy_values:
             v_owned = self._cpy_value_is_owned(v)
             pcc_str = self.builder.call(
@@ -181,7 +181,7 @@ class PrintLoweringMixin:
                 self._gc_release_if_owned(exact_obj, arg)
                 return
 
-        value = self._emit_expr(arg)
+        value = self._emit_expr_keeping_object(arg)
 
         if value in self._cpy_values:
             value_owned = self._cpy_value_is_owned(value)
@@ -224,6 +224,8 @@ class PrintLoweringMixin:
                 self.builder, self.module, self.runtime, value, arg_ty
             )
             self.builder.call(self.runtime["py_print"], [obj])
+            if obj is value:
+                self._gc_release_if_owned(obj, arg)
             return
 
         boxed_valueclass = self._emit_valueclass_payload_to_object(value, arg_ty)

@@ -968,6 +968,8 @@ PyObject *py_bool_from_bit(int b);           /* b: 0 or 1 */
 PyObject *py_int_from_i64(int64_t v);
 int64_t   py_int_to_i64(PyObject *o, int *overflow);   /* returns 0 on overflow */
 int64_t   py_int_to_i64_lane(PyObject *o, int *overflow); /* raises OverflowError on overflow */
+/* For a value whose type is not proven: another type raises TypeError. */
+int64_t   py_int_to_i64_checked(PyObject *o, int *overflow);
 PyObject *py_int_add(PyObject *a, PyObject *b);
 PyObject *py_int_sub(PyObject *a, PyObject *b);
 PyObject *py_int_mul(PyObject *a, PyObject *b);
@@ -1552,6 +1554,15 @@ int64_t py_func_slot_has_native_entry(PyObject **slot, void *entry);
 /* 1 if `obj.name` is a plain method of the live class whose native entry is
  * `entry`. Answers from recorded resolutions only and runs no user code. */
 int64_t py_obj_method_has_native_entry(PyObject *obj, const char *name, void *entry);
+/* 1 if `obj.name` is a property of the live class whose getter's native entry
+ * is `entry`, under the same terms. */
+int64_t py_obj_property_has_native_getter(PyObject *obj, const char *name, void *entry);
+/* `obj.name` and `obj.name = value` for any object, fast when `name` is a
+ * stored field of its class. `name` must be an immutable image constant: its
+ * address identifies it. The getter returns a new reference or NULL, and the
+ * setter a negative status, as py_obj_getattr and py_obj_setattr do. */
+PyObject *py_obj_get_declared_field(PyObject *obj, const char *name);
+int64_t py_obj_set_declared_field(PyObject *obj, const char *name, PyObject *value);
 PyObject *py_func_new_named(void *entry, PyObject *captures_tuple, const char *name);
 /* Borrow evaluated authoritative inputs. Output must be distinct, registered
  * and empty. It may own NEW even on failure; caller must clean it up. */

@@ -110,7 +110,8 @@ def test_local_typed_class_field_access_uses_slot_load(tmp_path):
     )
     assert m_fn is not None, text[:500]
     body = m_fn.group(1)
-    assert "py_instance_get_field" in body, body
+    # The slot, after a check that the object is of the declared class.
+    assert "@py_obj_get_declared_field(" in body, body
     assert "py_obj_getattr" not in body, body
 
 

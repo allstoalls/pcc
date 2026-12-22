@@ -104,7 +104,8 @@ def build_export_subclassed_classes(native_exports):
 
 
 def build_export_moved_fields(native_exports):
-    """Per class identity, the fields some descendant stores at another index.
+    """Per class identity, the fields some descendant stores at another index
+    or hides behind a property.
 
     A method of a class is shared with every subclass instance. A class
     deriving from several bases with fields, or from a mixin with fields
@@ -154,6 +155,13 @@ def _moved_fields_for_graph(records, parents):
             seen.add(descendant)
             pending.extend(children.get(descendant, ()))
             layout = tuple(records[descendant].get("field_names", ()))
+            hidden = [
+                method["name"] for method in records[descendant].get("methods", ())
+                if method.get("kind") == "property_getter"
+            ]
+            for name in fields:
+                if name in hidden:
+                    moved.setdefault(key, set()).add(name)
             index = 0
             while index < len(fields):
                 if index >= len(layout) or layout[index] != fields[index]:

@@ -165,7 +165,7 @@ class ExprHelperLoweringMixin:
             exact = self._maybe_emit_exact_int_object(expr)
             if exact is not None:
                 return exact
-        v = self._emit_expr(expr)
+        v = self._emit_expr_keeping_object(expr)
         boxed_valueclass = self._emit_valueclass_payload_to_object(v, expr.ty)
         if boxed_valueclass is not None:
             return boxed_valueclass

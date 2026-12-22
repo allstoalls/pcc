@@ -105,14 +105,16 @@ def test_exact_type_arm_reads_the_condition_fields_by_slot():
         assert not row["flags"]["_runtime_port_module"]
         assert not row["flags"]["_freestanding_module"]
     assert baseline["attribute_sites"]["addend"] == baseline["attribute_sites"]["type"] == 1
-    # The exact-type arm proves a Relocation receiver, so both condition
-    # fields are read by slot; only the fallback arm keeps the by-name read.
+    # A cast names the class but does not prove it. In the exact-type arm both
+    # condition fields are read from the declared slot after a check of the
+    # live class; only the fallback arm looks them up by name.
     assert "addend" not in proposed["exact_arm_attribute_sites"]
     assert "type" not in proposed["exact_arm_attribute_sites"]
     assert proposed["attribute_sites"]["addend"] == proposed["attribute_sites"]["type"] == 1
-    assert proposed["py_instance_get_field_sites"] == 2
+    assert proposed["py_obj_get_declared_field_sites"] == 2
+    assert proposed["py_instance_get_field_sites"] == 0
     assert proposed["py_type_builtin_sites"] == 1
-    # The existing append helper reads every Relocation field by index.
+    # The existing append helper reads every Relocation field that way.
     assert "addend" not in existing["attribute_sites"]
     assert "type" not in existing["attribute_sites"]
-    assert existing["py_instance_get_field_sites"] > 0
+    assert existing["py_obj_get_declared_field_sites"] > 0

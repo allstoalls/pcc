@@ -1662,9 +1662,10 @@ class CompareMembershipLoweringMixin:
                 same = not same
             return ir.Constant(_I1, 1 if same else 0)
 
-        # Constant-fold ``<native> is None`` and ``<native> is not None``.
-        native_lhs = self._is_native_scalar_type(expr.lhs.ty)
-        native_rhs = self._is_native_scalar_type(expr.rhs.ty)
+        # Constant-fold ``<native> is None`` and ``<native> is not None``. A
+        # value that is only expected to be a number can be None.
+        native_lhs = self._is_native_scalar_type(expr.lhs.ty) and self._expected_scalar_type(expr.lhs) is None
+        native_rhs = self._is_native_scalar_type(expr.rhs.ty) and self._expected_scalar_type(expr.rhs) is None
         none_lhs = isinstance(expr.lhs, NoneLit) or isinstance(expr.lhs.ty, NoneType)
         none_rhs = isinstance(expr.rhs, NoneLit) or isinstance(expr.rhs.ty, NoneType)
         if (native_lhs and none_rhs) or (native_rhs and none_lhs):
@@ -2260,7 +2261,7 @@ class CompareMembershipLoweringMixin:
                     source,
                     newly_owned=True,
                 )
-        value = self._emit_expr(source)
+        value = self._emit_expr_keeping_object(source)
         source_is_cpy = value in self._cpy_values
         boxed = self._emit_value_as_pcc_object_or_bridge(
             value,

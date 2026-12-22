@@ -908,6 +908,7 @@ class LiteralLoweringMixin:
                         tuple(live_cpy_owned),
                         (),
                         tuple(live_pinned_pcc),
+                        keep_object=True,
                     )
             is_cpy = v in cpy_values
             if is_cpy:
@@ -1481,6 +1482,7 @@ class LiteralLoweringMixin:
                     tuple(live_cpy_owned),
                     (),
                     tuple(live_pinned_pcc),
+                    keep_object=True,
                 )
             if k in cpy_values:
                 self._guard_cpy_value_not_null(
@@ -1524,6 +1526,7 @@ class LiteralLoweringMixin:
                             tuple(live_cpy_owned),
                             (),
                             tuple(live_pinned_pcc),
+                            keep_object=True,
                         )
                     finally:
                         self._prefer_native_callable_values = previous_preference
@@ -2336,6 +2339,7 @@ class LiteralLoweringMixin:
                         tuple(live_cpy_owned),
                         (),
                         tuple(live_pinned_pcc),
+                        keep_object=True,
                     )
                 is_cpy = v in self._cpy_values
                 if is_cpy:
@@ -2505,6 +2509,7 @@ class LiteralLoweringMixin:
                     tuple(live_cpy_owned),
                     (),
                     tuple(live_pinned_pcc),
+                    keep_object=True,
                 )
             is_cpy = v in self._cpy_values
             if is_cpy:

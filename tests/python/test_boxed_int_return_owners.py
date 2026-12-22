@@ -581,7 +581,7 @@ def probe(owner: Holder) -> bool:
     return bool(result)
 """)
     callee = _body(text, "read")
-    producer = re.search(r"(%[^ ]+) = call ptr [^\n]*@py_instance_get_field\(", callee)
+    producer = re.search(r"(%[^ ]+) = call ptr [^\n]*@py_obj_get_declared_field\(", callee)
     assert producer is not None
     assert re.search(
         r"@pcc_gc_store_return_root\(ptr [^,]+, ptr " + re.escape(producer[1]) + r"\)",

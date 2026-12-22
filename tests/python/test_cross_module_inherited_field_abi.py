@@ -225,6 +225,13 @@ def touch(seed: Seed) -> None:
 
 def read_base(seed: Seed) -> int:
     return seed.base6
+
+class Local(Seed):
+    def touch_own(self) -> None:
+        self.arena.append4(1, 2, 3, 4)
+
+    def own_base(self) -> int:
+        return self.base6
 """.lstrip(),
         encoding="utf-8",
     )
@@ -251,9 +258,7 @@ def read_base(seed: Seed) -> int:
         target_triple="arm64-apple-darwin23.6.0",
     )
     ir_text = output.read_text(encoding="utf-8")
-    start = ir_text.index("define external void @user_consumer_touch")
-    end = ir_text.index("\n}", start)
-    body = ir_text[start:end]
+    body = function_body(ir_text, "user_consumer_Local_touch_own")
 
     # ``arena`` is subclass-local field 14 after seven imported Base fields.
     # The runtime layout is flattened, so the exact index is 7 + 14 = 21.
@@ -263,11 +268,20 @@ def read_base(seed: Seed) -> int:
     ), body
     assert "i32 14)" not in body
 
-    base_body = function_body(ir_text, "user_consumer_read_base")
+    base_body = function_body(ir_text, "user_consumer_Local_own_base")
     assert re.search(
         r"@py_instance_get_field\(ptr %[^,]+, i32 6\)",
         base_body,
     ), base_body
+
+    # An annotated receiver may be any object: the runtime finds the field.
+    for name, field in (("touch", "arena"), ("read_base", "base6")):
+        annotated = function_body(ir_text, "user_consumer_" + name)
+        assert "@py_instance_get_field(" not in annotated, annotated
+        assert re.search(
+            r"@py_obj_get_declared_field\(ptr %[^,]+, ptr [^\n]*@\.pyattr\." + field + ",",
+            annotated,
+        ), annotated
 
 
 @pytest.mark.integration

@@ -269,6 +269,15 @@ class ControlFlowLoweringMixin:
             )
             self._emit_post_call_err_check(None)
             return self.builder.trunc(truth, _I1, name=self._fresh("cond.rooted.i1"))
+        expected = self._expected_scalar_type(cond_expr)
+        if isinstance(expected, IntType) and isinstance(cond_expr, Attr):
+            if self._receiver_class_is_proven(cond_expr.obj):
+                # None in a declared int field already reads as zero.
+                expected = None
+        if expected is not None and not isinstance(expected, BoolType):
+            # Any object can be here, and a test takes any object. A bool
+            # lane already holds the truth of what arrived.
+            return self._emit_operand_truth(cond_expr, "expected.test")
         value = self._emit_expr(cond_expr)
         if value in self._cpy_values:
             if not self._cpy_value_is_owned(value):
@@ -298,6 +307,22 @@ class ControlFlowLoweringMixin:
             self._try_err_block = old_pcc
         self._gc_release(value)
         return result
+
+    def _emit_operand_truth(self, expr, label):
+        """The truth of ``expr``'s object, which its own root owns meanwhile."""
+        operand = self._emit_slot_call_operand(expr, label)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        self._try_err_block = self._slot_call_cleanup_block((operand,), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        try:
+            truth = self._slot_call_runtime_call("py_obj_truthy", (operand,), span=expr.span)
+            self._release_slot_call_roots((operand,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return self.builder.trunc(truth, _I1, name=self._fresh(label + ".bit"))
 
     def _frame_root_slot_for_operand(self, expr):
         """The current activation's own root slot holding ``expr``'s object.

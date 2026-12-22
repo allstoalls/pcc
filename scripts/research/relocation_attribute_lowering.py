@@ -172,6 +172,7 @@ def run(repo, *, ir_output=None):
             "function": owner + "." + function, "attribute_sites": attribute_calls(body),
             "py_type_builtin_sites": counts["py_type_builtin"],
             "py_instance_get_field_sites": counts["py_instance_get_field"],
+            "py_obj_get_declared_field_sites": counts["py_obj_get_declared_field"],
             "flags": flags, "owned_ir_verified": True,
         }
         if proposed:

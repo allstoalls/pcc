@@ -380,6 +380,7 @@ class CpyCallLoweringMixin:
         as_object: bool = False,
         as_i64: bool = False,
         rooted_pcc_lifetimes: tuple[tuple[ir.Value, bool], ...] = (),
+        keep_object: bool = False,
     ) -> ir.Value:
         """Evaluate a pcc-form operand while preserving outer CPython temps.
 
@@ -400,6 +401,8 @@ class CpyCallLoweringMixin:
                 return self._emit_expr_as_i64(expr)
             if as_pcc_object:
                 return self._emit_expr_as_pcc_object(expr)
+            if keep_object:
+                return self._emit_expr_keeping_object(expr)
             return self._emit_expr(expr)
         previous_cpy_cleanup = getattr(
             self,
@@ -445,6 +448,8 @@ class CpyCallLoweringMixin:
                 return self._emit_expr_as_i64(expr)
             if as_pcc_object:
                 return self._emit_expr_as_pcc_object(expr)
+            if keep_object:
+                return self._emit_expr_keeping_object(expr)
             return self._emit_expr(expr)
         finally:
             self._try_err_block = previous_pcc_target

@@ -973,6 +973,9 @@ class CallExpressionLoweringMixin:
 
         ``method_receiver`` is the rooted receiver of a method call that takes
         the ordinary attribute call, as one on an unannotated receiver does.
+
+        The callable found at run time can return any object. Where the
+        native body returns a machine number, another type raises TypeError.
         """
         def emit_object(label):
             if method_receiver is not None:
@@ -1009,14 +1012,16 @@ class CallExpressionLoweringMixin:
         try:
             emit_object(name + ".bound")
             if isinstance(scalar_ty, FloatType):
-                value = self._slot_call_runtime_call("py_float_to_f64", (output,), span=expr.span)
+                value = self._slot_call_runtime_call(
+                    "py_float_to_f64_checked", (output,), span=expr.span,
+                )
             elif isinstance(scalar_ty, BoolType):
                 truth = self._slot_call_runtime_call("py_obj_truthy", (output,), span=expr.span)
                 value = self.builder.trunc(truth, _I1, name=self._fresh(name + ".bound.bool"))
             else:
                 overflow = self._alloca_in_entry(_I64, name=self._fresh(name + ".bound.overflow"))
                 value = self._slot_call_runtime_call(
-                    "py_int_to_i64_lane", (output,), suffix_args=(overflow,), span=expr.span,
+                    "py_int_to_i64_checked", (output,), suffix_args=(overflow,), span=expr.span,
                 )
             self._release_slot_call_roots((output,))
             return value

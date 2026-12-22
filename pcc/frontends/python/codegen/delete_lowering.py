@@ -390,7 +390,8 @@ class DeleteLoweringMixin:
                     hint = self.env_class_hint.get(target.obj.ident)
                     if hint is not None:
                         info = self._resolve_property_deleter_mro(hint, target.name)
-                        if info is not None:
+                        if info is not None and not self._property_follows_receiver(
+                                target.obj, info, target.name, "deleter"):
                             deleter_fn = info.property_deleters[target.name]
                             if self._property_accessor_takes_protocol_args(
                                 info, target.name, "deleter", deleter_fn,

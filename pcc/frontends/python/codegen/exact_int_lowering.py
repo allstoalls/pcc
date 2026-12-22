@@ -7,7 +7,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Attr, Call, Compare, DictType, DynType, StrType, Expr, FloatType, For, FuncDef, If, IfExpr, ImportFrom, IntLit, IntType, ListType, Name, Slice, Subscript, TupleType, TupleExpr, Try, UnaryOp, While, With
+from pcc.frontends.python.py_ast import Assign, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Attr, Call, Compare, DictType, DynType, StrType, Expr, FloatType, For, FuncDef, If, IfExpr, ImportFrom, IntLit, IntType, ListType, Name, Slice, Subscript, TupleType, TupleExpr, Try, Type, UnaryOp, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, function_hidden_builtin_names
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -581,8 +581,8 @@ class ExactIntLoweringMixin:
             # itself holds the object (`py_instance_set_field` stores a ptr).
             #
             # Two primitives, picked by what is statically known:
-            #   * `py_instance_get_field` when the ordinary read would load a
-            #     declared field slot (_declared_instance_field_read_index);
+            #   * a declared field read (emit_declared_field_load) when the
+            #     ordinary read is one (_declared_instance_field_read_index);
             #   * `py_obj_getattr` otherwise: a class object, a live class
             #     attribute the field does not shadow, a property or a
             #     descriptor, or a receiver whose class hint does not resolve.
@@ -596,10 +596,9 @@ class ExactIntLoweringMixin:
                 release_receiver = self._owned_release_needed(container, expr.obj)
                 field_index = self._declared_instance_field_read_index(expr)
                 if field_index is not None and not release_receiver:
-                    got = self.builder.call(
-                        self.runtime["py_instance_get_field"],
-                        [container, ir.Constant(_I32, field_index)],
-                        name=self._fresh("exact.int.field.obj"),
+                    got = self.class_lowering.emit_declared_field_load(
+                        expr.name, field_index, container,
+                        self._receiver_class_is_proven(expr.obj), "exact.int.field.obj",
                     )
                     self._emit_attribute_error_if_null(got, expr.name, expr.span)
                     self._note_owned_dynamic_call_value(got)
@@ -1477,8 +1476,10 @@ class ExactIntLoweringMixin:
         if isinstance(expr, Attr) and isinstance(expr.obj, Name):
             # A slot read (`py_instance_get_field`) of a declared field
             # retains and returns the field; it never allocates or raises.
-            # A by-name read can run __get__ or raise.
-            if not hasattr(self, "class_lowering"):
+            # A by-name read can run __get__ or raise, and so can a declared
+            # field read of a receiver whose class is only expected.
+            if (not hasattr(self, "class_lowering")
+                    or not self._receiver_class_is_proven(expr.obj)):
                 return False
             return self._declared_instance_field_read_index(expr) is not None
         return False
@@ -1577,6 +1578,66 @@ class ExactIntLoweringMixin:
             name=self._fresh("exact.int.box"),
         )
 
+    def _emit_expr_keeping_object(self, expr: Expr) -> ir.Value:
+        """_emit_expr for a consumer that takes any object.
+
+        A number or bool read or returned through a receiver whose class is
+        only an annotation can be any object. It stays that object here,
+        instead of becoming a machine scalar that is boxed again.
+        """
+        if self._slot_call_result_sink(expr) is None and self._expected_scalar_type(expr) is not None:
+            return self._take_slot_call_root(
+                self._emit_slot_call_operand(expr, "expected.object"),
+            )
+        if isinstance(expr, (IfExpr, BoolExpr)) and self._selects_expected_scalar(expr):
+            return self._emit_expr_as_pcc_object(expr)
+        return self._emit_expr(expr)
+
+    def _selects_expected_scalar(self, expr: Expr) -> bool:
+        """Whether a conditional or ``and``/``or`` can yield such an operand."""
+        if isinstance(expr, IfExpr):
+            return self._selects_expected_scalar(expr.then_e) or self._selects_expected_scalar(expr.else_e)
+        if isinstance(expr, BoolExpr):
+            return self._selects_expected_scalar(expr.left) or self._selects_expected_scalar(expr.right)
+        return self._expected_scalar_type(expr) is not None
+
+    def _expected_scalar_type(self, expr: Expr) -> Optional[Type]:
+        """The type of ``expr`` where it lowers to a machine scalar only
+        because of an annotation, and any object can arrive; None otherwise.
+
+        That holds for whatever is read through a receiver whose class is an
+        annotation. It also holds for a declared field of a proven receiver:
+        ``self.rate: float = None`` stores None.
+        """
+        if self._freestanding_module or self._runtime_port_module:
+            return None
+        if isinstance(expr, Attr):
+            ty = expr.ty
+            scalar = isinstance(ty, (FloatType, BoolType)) or isinstance(ty, IntType) and ty.name == "int"
+            if not scalar:
+                return None
+            if not self._receiver_class_is_proven(expr.obj):
+                return ty if self._expected_receiver_class(expr.obj) is not None else None
+            hint = self._instance_receiver_class(expr.obj)
+            if hint is None:
+                return None
+            info = self.class_lowering.classes[hint]
+            return ty if self.class_lowering.declared_field_index(info, expr.name) is not None else None
+        if not isinstance(expr, Call) or not isinstance(expr.func, Attr):
+            return None
+        name = expr.func.name
+        expected = self._expected_receiver_class(expr.func.obj)
+        owner = self._resolve_method_mro(expected, name) if expected is not None else None
+        method = owner.methods.get(name) if owner is not None else None
+        if method is None or owner.valueclass or self._method_keeps_low_level_abi(owner, name):
+            return None
+        native = method.function_type.return_type
+        if isinstance(native, ir.DoubleType):
+            return FloatType(name="float")
+        if isinstance(native, ir.IntType) and native.width == 1:
+            return BoolType(name="bool")
+        return None
+
     def _emit_expr_as_pcc_object(self, expr: Expr) -> ir.Value:
         if isinstance(expr.ty, IntType):
             if isinstance(expr, IntLit):
@@ -1602,7 +1663,7 @@ class ExactIntLoweringMixin:
             )
             if boxed_valueclass is not None:
                 return boxed_valueclass
-        value = self._emit_expr(expr)
+        value = self._emit_expr_keeping_object(expr)
         if value in self._cpy_values:
             # CPython-bridge result (e.g. ``random.randint(...)`` as a
             # comprehension element) — convert to a pcc object before it

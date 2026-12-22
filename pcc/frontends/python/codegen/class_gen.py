@@ -1605,10 +1605,9 @@ def _classgen_recover_attr_value(
                     self_val = parent._emit_expr(obj)
                 except Exception:
                     return None
-            raw = parent.builder.call(
-                parent.runtime["py_instance_get_field"],
-                [self_val, _classgen_i32_index_constant(idx)],
-                name="classgen.arg." + attr_name,
+            raw = classgen.emit_declared_field_load(
+                attr_name, idx, self_val, parent._receiver_class_is_proven(obj),
+                "classgen.arg." + attr_name,
             )
             parent._emit_attribute_error_if_null(raw, attr_name, expr.span)
             return _classgen_maybe_unbox_recovered_arg(
@@ -1934,7 +1933,8 @@ def _classgen_recent_attr_call_matches(builder, start_index: int, ref: str) -> b
     while i < count:
         line = IRBuilder_instruction_text_at(builder, i)
         if line.startswith(prefix):
-            if "py_instance_get_field" in line or "py_obj_getattr" in line:
+            if ("py_instance_get_field" in line or "py_obj_getattr" in line
+                    or "py_obj_get_declared_field" in line):
                 return True
         i += 1
     return False
@@ -9408,7 +9408,8 @@ class ClassLowering:
         return idx
 
     def field_slot_is_stable(self, info: ClassInfo, name: str, idx: int) -> bool:
-        """True when every closed-world subclass keeps ``name`` in slot ``idx``.
+        """True when every closed-world subclass keeps ``name`` in slot ``idx``
+        and lets it answer.
 
         Python Language Reference 3.3.2.4 (``__slots__``) shows why one index
         cannot serve several bases with storage: a subclass lays out its
@@ -9444,8 +9445,22 @@ class ClassLowering:
                 if idx >= len(layout) or not _classgen_str_eq(layout[idx], name):
                     stable = False
                     break
+                if self._class_hides_field(other, name):
+                    stable = False
+                    break
         self._field_slot_stability[cache_key] = stable
         return stable
+
+    def _class_hides_field(self, info: ClassInfo, name: str) -> bool:
+        """Whether ``info`` itself binds ``name`` to a data descriptor, which
+        answers before the field a base class stores (Data model 3.3.2.3)."""
+        if name in info.properties:
+            return True
+        for attr_name, value_expr in info.class_attr_initializers:
+            if (_classgen_str_eq(attr_name, name)
+                    and self.parent._class_value_expr_may_be_data_descriptor(value_expr)):
+                return True
+        return False
 
     def own_class_facts(self, info: ClassInfo) -> Optional[dict]:
         """The complete-graph descendant facts of one of this module's classes.
@@ -9817,23 +9832,47 @@ class ClassLowering:
 
     # ------------------------------------------------------ self.attr emit
 
+    def emit_declared_field_load(
+        self, attr_name: str, idx: int, receiver: ir.Value, proven: bool, name: str,
+    ) -> ir.Value:
+        """Read the declared field ``attr_name``, which the receiver's class
+        keeps in slot ``idx``: a new reference, or NULL when the read failed.
+
+        The index only holds for an instance of that class. Where the class
+        is an annotation or an inferred type, any object can be there, so the
+        runtime resolves the name on the object it gets.
+        """
+        builder = self.parent.builder
+        runtime = self.parent.runtime
+        if proven:
+            return builder.call(
+                runtime["py_instance_get_field"],
+                [receiver, ir.Constant(_I32, idx)],
+                name=self._fresh(name),
+            )
+        return builder.call(
+            runtime["py_obj_get_declared_field"],
+            [receiver, self.parent._attr_name_ptr(self.private_field_key(attr_name))],
+            name=self._fresh(name),
+        )
+
     def emit_self_attr_load(
         self, info: ClassInfo, attr_name: str, self_val: ir.Value, span: Optional[SourceSpan],
+        proven: bool,
     ) -> ir.Value:
-        """Emit a ``self.<attr>`` load inside a method body.
+        """Emit an attribute load on a receiver whose class is ``info``, or
+        only expected to be ``info`` when ``proven`` is false.
 
         If the attribute name matches a declared field we go through
-        ``py_instance_get_field``. Otherwise fall back to
+        ``emit_declared_field_load``. Otherwise fall back to
         ``py_obj_getattr``.
         """
         builder = self.parent.builder
         runtime = self.parent.runtime
         idx = self.declared_field_index(info, attr_name)
         if idx is not None and self.field_slot_is_stable(info, self.private_field_key(attr_name), idx):
-            result = builder.call(
-                runtime["py_instance_get_field"],
-                [self_val, ir.Constant(_I32, idx)],
-                name=self._fresh(f"self.{attr_name}"),
+            result = self.emit_declared_field_load(
+                attr_name, idx, self_val, proven, f"self.{attr_name}",
             )
             self.parent._emit_attribute_error_if_null(result, attr_name, span)
             # The runtime getter returns a new reference even when the field

@@ -187,7 +187,7 @@ def test_declared_signature_uses_static_fields_without_memoization(
     # The Function-owned signature cache was measured and denied.  Preserve
     # the established current 0..25 layout with no cache slot or setter, while keeping
     # exact Functions statically narrowed so their established ftype/name
-    # fields use constant-index loads instead of dynamic getattr.  Field 23,
+    # fields use the declared-field read instead of dynamic getattr.  Field 23,
     # _has_raw_text_records (811125a0f), is a raw-text proof, not a cache.
     assert re.search(
         r"@py_instance_set_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
@@ -196,14 +196,14 @@ def test_declared_signature_uses_static_fields_without_memoization(
     assert "i32 26" not in init_body
     assert "_callee_signature_cache" not in ir_py_contextual_text
     assert re.search(
-        r"%self\.ftype\.[^\n]*@py_instance_get_field\([^\n]*i32 10\)",
+        r"%self\.ftype\.[^\n]*@py_obj_get_declared_field\([^\n]*@\.pyattr\.ftype,",
         call_body,
     )
     assert call_body.index("%self.ftype.") < call_body.index("%attr.ftype.")
     # ``str(exact_fn.name)`` reads the name as a slot-call operand: the
-    # exact branch loads slot 12, the dynamic branch after it looks it up
-    # by name.
-    exact_name = re.search(r"@py_instance_get_field\([^\n]*i32 12\)", call_body)
+    # exact branch reads the declared field, the dynamic branch after it
+    # looks it up by name.
+    exact_name = re.search(r"@py_obj_get_declared_field\([^\n]*@\.pyattr\.name,", call_body)
     dynamic_name = re.search(r"@py_obj_getattr\([^\n]*@\.pyattr\.name,", call_body)
     assert exact_name is not None and dynamic_name is not None
     assert exact_name.start() < dynamic_name.start()
@@ -238,7 +238,7 @@ def test_declared_signature_uses_static_fields_without_memoization(
         exact_body,
     )
     args_load = re.search(
-        r"(?P<value>%self\.args\.[\w.]+) = [^\n]*@py_instance_get_field\([^\n]*i32 1\)",
+        r"(?P<value>%self\.args\.[\w.]+) = [^\n]*@py_obj_get_declared_field\([^\n]*@\.pyattr\.args,",
         call_body,
     )
     assert args_load is not None

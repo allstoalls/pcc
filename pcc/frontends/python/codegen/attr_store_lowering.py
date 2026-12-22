@@ -5,7 +5,7 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
-from pcc.frontends.python.py_ast import Attr, Call, DictExpr, DynType, Expr, FloatType, IntType, Lambda, ListExpr, Name, Type
+from pcc.frontends.python.py_ast import Attr, BoolType, Call, DictExpr, DynType, Expr, FloatType, IntType, Lambda, ListExpr, Name, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.attr_load_lowering import _is_literal_class_value
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -394,7 +394,11 @@ class AttrStoreLoweringMixin:
                     )
                     return
                 info = self._resolve_property_setter_mro(hint, target.name)
+                proven = self._receiver_class_is_proven(target.obj)
                 if (
+                    info is not None
+                    and self._property_follows_receiver(target.obj, info, target.name, "setter")
+                ) or (
                     info is None
                     and self._resolve_property_mro(hint, target.name) is not None
                 ) or (
@@ -403,6 +407,7 @@ class AttrStoreLoweringMixin:
                         info, target.name, "setter", info.property_setters[target.name],
                     )
                 ):
+                    # Another class than the hinted one stores in its own way.
                     # Imported class metadata can retain a getter without its
                     # setter. That is not proof that the live descriptor is
                     # read-only. Let the runtime select the setter (including
@@ -451,7 +456,7 @@ class AttrStoreLoweringMixin:
                 )
                 if data_descr is not None:
                     _owner_info, desc_info = data_descr
-                    if "__set__" in desc_info.methods:
+                    if "__set__" in desc_info.methods and proven:
                         obj_val = self._emit_expr(target.obj)
                         value_obj = marshal.marshal_to_object(
                             self.builder,
@@ -560,18 +565,15 @@ class AttrStoreLoweringMixin:
         )
         slot_index = self._typed_instance_field_slot(target)
         if slot_index is not None:
-            # Same primitive ``self.x = v`` has always used: the receiver's
-            # class and the field's slot are statically known and no class in
-            # the MRO overrides __setattr__, so the string-keyed
-            # ``py_obj_setattr`` lookup (3661 instructions per store against
-            # CPython's 385) is replaced by a balanced slot store.
-            self.builder.call(
-                self.runtime["py_instance_set_field"],
-                [obj, ir.Constant(_I32, slot_index), value],
-            )
-            return
+            # The expected class keeps the field in a slot and no class in its
+            # MRO overrides __setattr__. Another object can still be here, so
+            # the runtime stores to the slot only after it has checked the
+            # receiver's own class, and otherwise as py_obj_setattr does.
+            setter = "py_obj_set_declared_field"
+        else:
+            setter = "py_obj_setattr"
         status = self.builder.call(
-            self.runtime["py_obj_setattr"],
+            self.runtime[setter],
             [obj, name_ptr, value],
             name=self._fresh(f"setattr.{target.name}.rc"),
         )
@@ -655,7 +657,10 @@ class AttrStoreLoweringMixin:
                         self._release_expr_label("owned", value_expr),
                     )
                     return
-            value = self._emit_expr(value_expr)
+            if isinstance(target.ty, (IntType, FloatType, BoolType)):
+                value = self._emit_expr(value_expr)
+            else:
+                value = self._emit_expr_keeping_object(value_expr)
         if (
             self._is_valueclass_payload_type(value_expr.ty)
             and not isinstance(value.type, ir.PointerType)

@@ -374,6 +374,9 @@ def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
     parent._resolve_property_mro = MethodType(resolve, parent)
     parent._property_accessor_takes_protocol_args = MethodType(takes_protocol_args, parent)
     parent._property_accessor_definition = MethodType(accessor_definition, parent)
+    # A receiver that can hold another class reads through a live check
+    # (test_unproven_receiver_field_access.py); this is the route without it.
+    parent._property_follows_receiver = lambda *_: False
     parent._emit_expr = lambda value: receiver
     parent._fresh = lambda value: value
     parent.builder = SimpleNamespace(call=direct, load=lambda slot, name: receiver)

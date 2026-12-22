@@ -59,6 +59,16 @@ A float argument of an `int` parameter raises the same TypeError at the call
 instead of being truncated. An `int` argument of a `float` parameter becomes a
 float, so `type(x)` in the body is `float` where CPython reports `int`.
 
+An annotation naming a class is a hint and is not checked. Any object passes,
+and its own attributes, properties and methods answer, as in CPython. A field
+annotated `int`, `float` or `bool` can hold None or another object, and stays
+that object when it is compared with None, printed, returned from a function
+without a return annotation or stored in a container. Arithmetic or a comparison
+on a `float` field, or on a number read through such a hint, needs a machine
+number: any other type raises TypeError there, also for `==`. An `int` field of
+`self` is not checked yet: one that holds another type reads as zero where a
+machine integer is needed, such as an index.
+
 `typing` is resolved at compile time. A `TypeAlias` and a class statement
 deriving from `TypedDict` name typing forms for annotations and bind no
 run-time value: reading one as a value, such as calling a `TypedDict` class
