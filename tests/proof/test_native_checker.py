@@ -17,8 +17,8 @@ from tests.proof.support import write_module
 
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARIES = (
-    "arithmetic", "bounded_loop", "candidate_revalidation", "handover", "integer",
-    "linear", "reachability", "root_slots", "vectors",
+    "arithmetic", "bounded_loop", "candidate_revalidation", "collection", "collector_verdict",
+    "handover", "heap_safety", "integer", "linear", "reachability", "root_slots", "vectors",
 )
 # name -> (source, words of the expected error)
 REJECTED = {
