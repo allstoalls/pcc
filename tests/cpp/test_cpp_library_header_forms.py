@@ -17,6 +17,12 @@ from tests.cpp.owned_execution import compile_host_cpp, unit_ir
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('ends-of-control', 42, '''
+static int kind(int x) { switch (x) { case 1: return 10; case 2: return 20; } __builtin_unreachable(); }
+static int positive(int x) { if (x < 0) __builtin_trap(); return x + 1; }
+constexpr int chosen(int x) { return x > 0 ? x : (__builtin_unreachable(), 0); }
+int cpp_test_entry() { static_assert(chosen(3) == 3, ""); return kind(1) + kind(2) + positive(7) + chosen(4); }
+'''),
     ('bit-builtins', 42, '''
 typedef unsigned int u32; typedef unsigned long long u64;
 int calls; const int *at(const int *p) { ++calls; return p; }
@@ -117,6 +123,9 @@ int cpp_test_entry() {
 '''),
 )
 INVALID = (
+    ('int f(){__builtin_trap(1);return 0;}', 'cpp.no-matching-function'),
+    ('constexpr int f(int x){return x>0?x:(__builtin_unreachable(),0);}static_assert(f(-3)==0,"");',
+     'cpp.nonconstant-static-assert'),
     ('int f(){constexpr int a;return a;}', 'cpp.invalid-constexpr-object'),
     ('int f(){constexpr int a=3;a=4;return a;}', 'cpp.const-assignment'),
     ('int f(){goto l;{constexpr int j=1;l:return j;}}', 'cpp.jump-bypasses-initialization'),

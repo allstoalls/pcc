@@ -19,6 +19,7 @@ The bit builtins convert their operand to an unsigned type of 16, 32 or 64
 bits, and have a value in a constant expression. `__builtin_clz(0)` and the
 other counts of a zero bit pattern are undefined, so they have none.
 `__builtin_prefetch` evaluates its address and requires constant options.
+`__builtin_trap` and `__builtin_unreachable` take nothing and do not return.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, c_size_type_name
@@ -56,7 +57,8 @@ MEMORY = {
     "__builtin_memset": "memset",
     "__builtin_memcmp": "memcmp",
 }
-FUNCTIONS = (CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
+ENDS = frozenset(("__builtin_trap", "__builtin_unreachable"))
+FUNCTIONS = (ENDS | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
              | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
              | {"__builtin_expect", "__builtin_prefetch"})
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
@@ -75,6 +77,9 @@ def parse(parser, token):
         return _atomic(parser, token, arguments, ATOMIC[name])
     if name == "__builtin_prefetch":
         return _prefetch(parser, token, arguments)
+    if name in ENDS:
+        _require_count(token, arguments, 0)
+        return _call(parser, name, [], "void", token.coord)
     _require_count(token, arguments, 1 if name in ONE_ARGUMENT else 3 if name in OVERFLOW else 2)
     if name in OVERFLOW:
         return _overflow(parser, token, arguments)
@@ -161,7 +166,7 @@ def _memory(parser, token, arguments):
 def _call(parser, name, nodes, result, coord):
     from pcc.frontends.cpp.parser import Expression
     call = c_ast.FuncCall(c_ast.ID(name, coord), c_ast.ExprList(nodes, coord), coord)
-    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_")
+    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_") or name in ENDS
             else unmodeled(result, "builtin constant evaluation is not implemented", coord))
     return Expression(call, result, constant_fact=fact)
 

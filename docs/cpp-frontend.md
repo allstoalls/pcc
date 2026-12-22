@@ -921,8 +921,9 @@ The [GNU memory builtin tests](../tests/cpp/test_cpp_memory_builtins.py)
 cover `__builtin_memcpy`, `__builtin_memmove`, `__builtin_memset` and
 `__builtin_memcmp`. `__builtin_bswap16/32/64`, `__builtin_clz`, `__builtin_ctz`,
 `__builtin_popcount` and their `l` and `ll` forms work in constant expressions
-and in code, and `__builtin_prefetch` evaluates its address. Memory calls use the target's `size_t` and the C library
-signatures even without a header. The Darwin run checks overlapping
+and in code, and `__builtin_prefetch` evaluates its address. `__builtin_trap`
+and `__builtin_unreachable` are never constant. Memory calls use the target's
+`size_t` and the C library signatures even without a header. The Darwin run checks overlapping
 `memmove`, once-only argument evaluation and the returned destination
 addresses against an independent C++17 build.
 
