@@ -2305,13 +2305,15 @@ class UserFunctionLoweringMixin:
             adapter_name = full_fn.name + "_native_adapter"
             declaration = self._declared_method_adapters.get(adapter_name)
         existing = self.module.globals.get(adapter_name)
-        if isinstance(existing, ir.Function) and declaration is None:
+        if isinstance(existing, ir.Function) and declaration is None and not existing.is_declaration:
             return existing
 
         if declaration is not None:
             del self._declared_method_adapters[adapter_name]
-            adapter_ir = existing
-        else:
+        # A module can call its own function through a package that exports it.
+        # That call declares the adapter first; this fills the declaration in.
+        adapter_ir = existing
+        if not isinstance(existing, ir.Function):
             adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
             adapter_ir = ir.Function(self.module, adapter_ty, name=adapter_name)
         self._native_adapter_bodies[adapter_name] = full_fn
