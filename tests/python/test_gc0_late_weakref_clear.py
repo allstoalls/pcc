@@ -85,17 +85,23 @@ class LateWeakrefCollection(WeakBatch):
         load_functions(SOURCE, {"py_weakref_queue_gc0_batch", "py_weakref_run_queued_callbacks"}, self.ns)
         load_functions(
             COLLECTOR,
-            {"_collect", "_recompute_reachability",
+            {"_collect", "_recompute_reachability", "_recheck_batch",
              "pcc_gc_backend0_is_weak_candidate"},
             self.ns,
         )
         actual_recompute = self.ns["_recompute_reachability"]
+        actual_recheck = self.ns["_recheck_batch"]
         actual_clear = self.ns["py_weakref_clear_gc0_candidates"]
 
         def recompute():
             self.recomputes += 1
             self.events.append(("recompute", self.recomputes))
             actual_recompute()
+
+        def recheck(unreachable, count):
+            self.recomputes += 1
+            self.events.append(("recompute", self.recomputes))
+            actual_recheck(unreachable, count)
 
         def silent_clear():
             assert self.stopped
@@ -116,6 +122,7 @@ class LateWeakrefCollection(WeakBatch):
             return result
 
         self.ns["_recompute_reachability"] = recompute
+        self.ns["_recheck_batch"] = recheck
         self.ns["py_weakref_clear_gc0_candidates"] = silent_clear
 
     def load(self, base, offset=0):
@@ -364,6 +371,31 @@ def test_finalizer_invalidated_original_node_is_not_rearmed_or_dereferenced(scop
     assert model.silent_passes == [(2, {first}, 1)]
     assert model.cleared == model.disposed == [first]
     assert model.load(model.nodes[removed], 0) == 0
+
+
+@pytest.mark.parametrize("scope", ("full", "subset"))
+def test_an_object_stored_in_new_garbage_is_not_freed_before_it(scope):
+    """The keeper is no member of the batch, so its reference is an owner.
+
+    Rechecking every node found both unreachable and freed the target alone:
+    the keeper, collected later, still referred to it.
+    """
+    model = LateWeakrefCollection()
+    target = model.target(finalizable=True)
+    keeper = model.target(rooted=True)
+
+    def store_in_keeper():
+        model.edges[keeper].append(target)
+        model.refcounts[target] += 1
+        model.refcounts[keeper] -= 1  # its last outside owner
+
+    model.finalizers[target] = store_in_keeper
+    assert model.collect(scope, [target, keeper]) == 0
+    assert model.cleared == model.disposed == []
+    assert model.edges[keeper] == [keeper, target]
+    # Now both are in one batch and leave together.
+    assert model.collect(scope, [target, keeper]) == 2
+    assert sorted(model.disposed) == sorted([target, keeper])
 
 
 @pytest.mark.parametrize("scope", ("full", "subset"))

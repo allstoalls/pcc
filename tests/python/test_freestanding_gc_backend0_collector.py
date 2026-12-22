@@ -28,6 +28,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_backend0_mark_root_slots",
     "pcc_gc_backend0_mark_runtime_roots",
     "pcc_gc_backend0_maybe_finalize_unreachable",
+    "pcc_gc_backend0_recheck_batch",
     "pcc_gc_backend0_recompute_reachability",
     "pcc_gc_backend0_visit_mapped_root_slots",
     "pcc_gc_backend0_visit_scheduler_root_slots",

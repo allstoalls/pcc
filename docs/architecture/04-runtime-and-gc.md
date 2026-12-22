@@ -122,12 +122,15 @@ reference implementation is kept under `docs/refs_docs/`
   stop the world, take the default table lock, compute each tracked node's
   count minus its internal edges, mark from the positive ones and the
   runtime roots; the rest is the unreachable batch. Each batch member is
-  held (one reference, `_COLLECTOR_HELD`, discounted by both recomputes);
+  held (one reference, `_COLLECTOR_HELD`, discounted by both verdicts);
   weak links are cleared and callbacks queued
   (`py_weakref_queue_gc0_candidates`); if any callback or finalizer must run
   (`py_user_del_pending`), the table lock and the world are released while
-  they run, then the world stops again and reachability is recomputed
-  (resurrection). Refs without callbacks are cleared late
+  they run, then the world stops again and the batch alone is rechecked
+  (resurrection, `_recheck_batch`): a reference from any object outside it
+  keeps a member, even when that object became garbage meanwhile, because it
+  is not freed with the batch
+  ([proof](../research/agda-class-proof-checker-exploration.md#no-interleaving-frees-a-reachable-object)). Refs without callbacks are cleared late
   (`py_weakref_clear_gc0_candidates`), referents are cleared, members are
   freed, and survivors drop their hold after the world resumes.
   `py_gc_collecting` keeps other GC0 collections out meanwhile.

@@ -6,7 +6,8 @@ extra collector reference. Its counts fit the runtime word and do not change
 during subtraction. The model marks roots directly. Reachability propagation
 can only retain more objects.
 
-This models the arithmetic in _recompute_subset and _recompute_reachability.
+This models the arithmetic in _recompute_subset, _recompute_reachability and
+_recheck_batch.
 Identity validation, synchronization, complete visitors and the handover
 between views remain runtime obligations. The proofs apply again after a
 finalizer, using the new counts.

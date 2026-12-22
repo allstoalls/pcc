@@ -405,6 +405,48 @@ def _recompute_reachability() -> None:
     _mark_runtime_roots()
 
 
+@c_abi_export("pcc_gc_backend0_recheck_batch")
+def _recheck_batch(unreachable, count: i64) -> None:
+    """The verdict on the batch again, after callbacks or finalizers ran.
+
+    Only references from the batch are subtracted. Any other object counts
+    as an owner, even one that became garbage meanwhile: it is not freed
+    with the batch and its own finalizer may still read what it refers to.
+    """
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            held: i64 = 0
+            if (load_i32(node, 16) & _COLLECTOR_HELD) != 0:
+                held = 1
+            store_i64(node, 8, load_i64(load_ptr(node, 0), 0) - held)
+            store_i32(node, 16, load_i32(node, 16) & (
+                _SUBSET_CANDIDATE | _COLLECTOR_FINALIZED_ZERO | _COLLECTOR_HELD
+            ))
+        i = i + 1
+    i = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            # A decrement that lands outside the batch changes only a scratch
+            # count, which the next collection computes afresh.
+            pcc_gc_backend0_visit_subtract(load_ptr(node, 0))
+        i = i + 1
+    i = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            obj = load_ptr(node, 0)
+            if load_i64(node, 8) > 0 or (
+                load_i64(obj, 0) == 0
+                and (load_i32(node, 16) & _COLLECTOR_FINALIZED_ZERO) == 0
+            ):
+                pcc_gc_backend0_mark_reachable(obj)
+        i = i + 1
+    _mark_runtime_roots()
+
+
 @c_abi_export("pcc_gc_backend0_maybe_finalize_unreachable")
 def _maybe_finalize_unreachable(unreachable, count: i64) -> i64:
     finalized: i64 = 0
@@ -656,8 +698,8 @@ def _collect(pairs, candidate_count: i64) -> i64:
         # Mutators ran: any of them may have resurrected a member.
         finalized = 1
     if weak_callbacks != 0 or finalized != 0:
-        _recompute_reachability()
-        # Recompute erased the batch bit; rearm only the original disposal
+        _recheck_batch(unreachable, count)
+        # The recheck erased the batch bit; rearm only the original disposal
         # set's still-unreachable members. Resurrected and newly allocated
         # targets do not belong to this cut.
         i = 0
