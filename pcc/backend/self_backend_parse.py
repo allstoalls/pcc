@@ -3447,8 +3447,10 @@ def _parse_blocks(
             # of inventing a named block that may collide with a later label.
             entry_slot = 0
             for arg in args:
-                if arg.name.isdigit():
-                    after_arg = int(arg.name) + 1
+                # A numbered argument keeps its sigil: ``%0``, not ``0``.
+                arg_slot = arg.name[1:] if arg.name.startswith("%") else arg.name
+                if arg_slot.isdigit():
+                    after_arg = int(arg_slot) + 1
                     if after_arg > entry_slot:
                         entry_slot = after_arg
             block_names.append(str(entry_slot))

@@ -94,12 +94,12 @@ kernel_module = lower_fill(folded, (2, 3))
 
 | Owner | What works in this layer | Next boundary |
 | --- | --- | --- |
-| [model.py](../../pcc/ir/structured/model.py) | `Builder.emit` and `verify` share operation declarations. `arg`, `const`, `add`, `sub`, `mul` admit matching i8/i16/i32/i64 operands and one result. | Frontend adapters, attributes, control flow and aggregate types. |
+| [model.py](../../pcc/ir/structured/model.py) | `Builder.emit` and `verify` share operation declarations. `arg`, `const`, `add`, `sub`, `mul` admit matching i8/i16/i32/i64 operands and one result. | Frontend adapters, attributes and aggregate types. Blocks and edges stay in the emitter's verified records, so this model holds one block. |
 | [uses.py](../../pcc/ir/structured/uses.py) | `uses(fn)` returns ordered (user, operand) pairs including duplicates and the return. An ID is a definition index in one immutable function. | PHI predecessors, exceptional edges, indexed mutation and invalidation. |
 | [effects.py](../../pcc/ir/structured/effects.py) | `permits(action, opcode)` admits pure scalars. Unknown effects and argument changes are refused. | Connect call, release, alias, suspension and device fence facts. Purity alone cannot establish dominance. |
 | [rewrite.py](../../pcc/ir/structured/rewrite.py) | One forward traversal redirects values or replaces definitions. Replacement types and effect permissions are checked. Rebuild uses after each new function. | Cross-block movement, convergence checks and provenance of transformations. |
 | [passes.py](../../pcc/ir/structured/passes.py) | `run(fn, names)` preflights the ordered list and reports every actual change. It preserves repeated names. | Share analysis lifetimes and per-pass reporting with the production dispatcher. |
-| [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates straight-line, wrapping bit patterns. It is independent of the constant folder. | Bounded control flow and PHIs. Runtime behavior remains a separate gate. |
+| [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates one structured function. `execute_ir(text, args, budget=..., name=...)` runs one integer definition with branches, switches and PHIs. It reads the blocks and edges that the emitters use, after their verifier accepts them. Every operation, PHI and terminator costs one step. Results are wrapped bit patterns, computed without the constant folder. Poison is followed, and a branch, divisor or result that depends on it is refused. So are calls, memory, floating point, pointers, integers above i64 and flags the parser does not record, on every path. | Calls and memory need defined effects first. Runtime behavior remains a separate gate. |
 | [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
 | [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
 | [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters and result are `pcc.i64` and whose body returns `+`, `-` or `*` of parameters and literals. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals and other statements are refused with their source location. | The ordinary compile route does not select it. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
@@ -174,6 +174,13 @@ Run the producer's own regression and the relevant consumer as well.
   `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_c_projection_matches_the_existing_c_route`.
   It links the projected function with the C route's own `f` at -O0 and
   the default level and compares their native results.
+- For a text pass, compare results with reference execution:
+  `uv run --frozen pytest -x -n0 tests/python/test_ir_reference_execution.py`.
+  [Seeded programs](../../tests/ir_programs.py) run through each scalar pass,
+  slot promotion and inlining. Every input with a defined result must keep it.
+  Reduce a failure to a named program there. For a backend change run
+  `uv run --frozen pytest -x -n0 tests/python/test_ir_metamorph.py -k "generated_programs or one_bit or narrow"`.
+  It executes the same programs natively on Darwin arm64 or Linux x86-64.
 - For indexed uses run `uv run --frozen pytest -x -n0 tests/python/test_direct_indexed_fused_uses_default.py`.
   Confirm local argument IDs, callee order and type errors across the codec.
   For the related static call checks run

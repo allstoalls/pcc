@@ -45,6 +45,7 @@ _COND_BR_RE = re.compile(
     r"^br\s+i1\s+(?P<cond>[^,]+)\s*,\s*label\s+%(?P<true>[\w.$-]+)\s*,\s*label\s+%(?P<false>[\w.$-]+)\s*$"
 )
 _BR_RE = re.compile(r"^br\s+label\s+%(?P<label>[\w.$-]+)\s*$")
+_LABEL_REF_RE = re.compile(r"\blabel\s+%([\w.$-]+)")
 _RET_RE = re.compile(r"^ret\s+(?P<ty>[^ ]+)\s+(?P<value>.+?)\s*$")
 _PHI_HEAD_RE = re.compile(
     r"^%(?P<name>[\w.$-]+)\s*=\s*phi\s+(?P<ty>[^ ]+)\s+(?P<rest>.+?)\s*$"
@@ -180,6 +181,11 @@ def _module_context_for_function(ir_text: str, fn_text: str) -> str:
 
 
 def _parse_blocks(fn_text: str) -> tuple[str, list[_Block], str]:
+    """Split a function into labelled blocks.
+
+    A quoted label or an entry block without one yields no blocks, which
+    leaves the function unchanged: joining would lose those lines.
+    """
     lines = fn_text.splitlines(keepends=True)
     if len(lines) < 2:
         return fn_text, [], ""
@@ -195,6 +201,9 @@ def _parse_blocks(fn_text: str) -> tuple[str, list[_Block], str]:
                 blocks.append(current)
             current = _Block(label=match.group("label"), lines=[])
             continue
+        code = line.split(";", 1)[0].strip()
+        if (current is None and code) or (code.startswith('"') and code.endswith('":')):
+            return fn_text, [], ""
         if current is not None:
             current.lines.append(line)
     if current is not None:
@@ -237,7 +246,8 @@ def _terminator_targets(block: _Block) -> list[str]:
         return [m.group("true"), m.group("false")]
     if m := _BR_RE.match(insts[-1]):
         return [m.group("label")]
-    return []
+    # A switch, invoke or indirectbr can span lines. Only terminators name labels.
+    return _LABEL_REF_RE.findall("\n".join(insts))
 
 
 def _predecessor_counts(blocks: list[_Block]) -> dict[str, int]:
@@ -259,21 +269,16 @@ def _canonicalize_hoisted_chain(
         stripped = line.strip()
         assign = _ASSIGN_RE.match(stripped)
         if assign is not None:
-            mapping[f"%{assign.group('name')}"] = f"%canon{next_id}"
+            mapping[assign.group("name")] = f"%canon{next_id}"
             next_id += 1
-        normalized = stripped
-        for old, new in mapping.items():
-            normalized = re.sub(r"%" + re.escape(old[1:]) + r"\b", new, normalized)
-        canonical_lines.append(normalized)
-    canonical_ret = ret_value
-    for old, new in mapping.items():
-        canonical_ret = re.sub(r"%" + re.escape(old[1:]) + r"\b", new, canonical_ret)
-    return canonical_lines, canonical_ret
+        canonical_lines.append(replace_local_names(stripped, mapping))
+    return canonical_lines, replace_local_names(ret_value, mapping)
 
 
 def _rewrite_label_refs(blocks: list[_Block], old: str, new: str) -> None:
     needle = "%" + old
-    branch_pattern = re.compile(r"label\s+%" + re.escape(old) + r"\b")
+    # A word boundary would also match the prefix of ``%old.1``.
+    branch_pattern = re.compile(r"label\s+%" + re.escape(old) + r"(?![\w.$-])")
     phi_pattern = re.compile(
         r"(\[\s*[^,\]]+,\s*)%" + re.escape(old) + r"(\s*\])"
     )
@@ -631,10 +636,7 @@ def _rewrite_phi_chain_operand(
     phi_name: str,
     replacement: str,
 ) -> list[str]:
-    return [
-        re.sub(r"%" + re.escape(phi_name) + r"\b", replacement, line)
-        for line in op_lines
-    ]
+    return [replace_local_names(line, {phi_name: replacement}) for line in op_lines]
 
 
 def _ssa_use_count(lines: list[str], name: str) -> int:

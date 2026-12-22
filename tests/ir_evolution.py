@@ -31,7 +31,7 @@ from pcc.frontends.python.type_infer import infer_module
 from pcc.ir import ir
 from pcc.ir.structured.cpu import lower_cpu
 from pcc.ir.structured.effects import permits
-from pcc.ir.structured.interpreter import execute
+from pcc.ir.structured.interpreter import execute, execute_ir
 from pcc.ir.structured.kernel import lower_fill
 from pcc.ir.structured.model import Builder, Function, Operation, verify
 from pcc.ir.structured.passes import run
@@ -385,6 +385,10 @@ def _dual_lowering(lower):
         assert execute_static_fill_reference(module).outputs["out"] == expected
 
 
+def _reference_execution(text, arguments, budget):
+    return execute_ir(text, arguments, budget=budget)
+
+
 @dataclass(frozen=True)
 class Case:
     name: str
@@ -413,7 +417,7 @@ CASES = (
          requires=("scalar-effects",)),
     Case("schedule", _schedule, _owned_schedule, owner="pcc/frontends/python/compiled_owned_passes.py",
          requires=("scalar-schedule", "text-rewrite")),
-    Case("interpret", _interpret, owner="pcc/ir/structured/interpreter.py",
+    Case("interpret", _interpret, _reference_execution, owner="pcc/ir/structured/interpreter.py",
          requires=("ssa", "scalar-execution")),
     Case("indexed-dce", _indexed_dce, owner="pcc/ir/direct_indexed_kernel.py",
          requires=("effects", "indexed-uses")),

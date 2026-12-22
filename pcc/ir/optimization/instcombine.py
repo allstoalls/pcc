@@ -182,6 +182,22 @@ def _is_neg_one(token: str, ty: str) -> bool:
     return value == -1 or value == unsigned_value(-1, width)
 
 
+def _in_range(token: str, ty: str) -> str:
+    """Spell an integer literal inside ``ty``; return other operands unchanged.
+
+    Combining two constants can leave the type, as in ``255 - -1`` for i8.
+    An i1 of -1 is ``true``, the only spelling a branch accepts.
+    """
+    value, width = _try_int(token), _int_width(ty)
+    if value is None or width is None:
+        return token
+    if width == 1 and value == -1:
+        return "true"
+    if -power_of_two(width - 1) <= value < power_of_two(width):
+        return token
+    return str(signed_value(value, width))
+
+
 def _format_line(
     *,
     indent: str,
@@ -192,6 +208,7 @@ def _format_line(
     lhs: str,
     rhs: str,
 ) -> str:
+    lhs, rhs = _in_range(lhs, ty), _in_range(rhs, ty)
     return f"{indent}%{result} = {op}{flags} {ty} {lhs}, {rhs}\n"
 
 
@@ -2354,6 +2371,21 @@ def _rewrite_function(
                 continue
 
 
+            if ty == "i1" and op in ("add", "sub", "mul"):
+                # One bit adds and subtracts as xor and multiplies as and.
+                # The integer rewrites below would shift it by its width.
+                lines[idx] = _format_line(
+                    indent=info["indent"],
+                    result=result,
+                    op="and" if op == "mul" else "xor",
+                    flags="",
+                    ty=ty,
+                    lhs=lhs,
+                    rhs=rhs,
+                )
+                state.changed = True
+                continue
+
             if op == "add" and lhs == rhs:
                 lines[idx] = _format_line(
                     indent=info["indent"],
@@ -2436,7 +2468,9 @@ def _rewrite_function(
                 int(match.group("value")), int(match.group("target")),
             )
             if folded is not None:
-                replacements[match.group("result")] = str(folded)
+                replacements[match.group("result")] = _in_range(
+                    str(folded), "i" + match.group("target")
+                )
                 lines[idx] = ""
                 state.changed = True
                 continue
@@ -2460,6 +2494,9 @@ def _rewrite_function(
             continue
 
     if replacements:
+        for name in replacements:
+            if name in binops:
+                replacements[name] = _in_range(replacements[name], binops[name]["ty"])
         for name in replacements:
             value = replacements[name]
             while value.startswith("%") and value[1:] in replacements:
