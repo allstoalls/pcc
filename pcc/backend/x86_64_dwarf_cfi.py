@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import struct
 
-from .self_backend_dwarf import _uleb
+from .dwarf_leb128 import _uleb
 from .x86_64_encode import X86EncodeError
 
 

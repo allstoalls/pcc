@@ -11,6 +11,7 @@ import struct
 
 from . import BackendUnavailable
 from . import macho_spec as spec
+from .dwarf_leb128 import _sleb, _uleb
 from .macho_obj import Relocation, Section
 from .self_backend_debug import (
     DebugLocation, DebugMetadata, DebugSource, FunctionDebugInfo, _reference, _string,
@@ -46,29 +47,6 @@ def function_debug(function):
 
 def has_source_debug(functions) -> bool:
     return any(function_debug(function) is not None for function in functions)
-
-
-def _uleb(value: int) -> bytes:
-    if value < 0:
-        raise BackendUnavailable("negative DWARF unsigned value")
-    data = []
-    while True:
-        byte = value & 127
-        value >>= 7
-        data.append(byte | (128 if value else 0))
-        if not value:
-            return bytes(data)
-
-
-def _sleb(value: int) -> bytes:
-    data = []
-    while True:
-        byte = value & 127
-        value >>= 7
-        done = (value == 0 and byte & 64 == 0) or (value == -1 and byte & 64 != 0)
-        data.append(byte | (0 if done else 128))
-        if done:
-            return bytes(data)
 
 
 def _cstring(value: str) -> bytes:

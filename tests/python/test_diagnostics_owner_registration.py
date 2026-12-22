@@ -92,6 +92,9 @@ def test_linker_source_closure_keeps_diagnostics_without_the_python_compiler():
         "pcc.backend.self_backend_x86_64_linux",
         "pcc.backend.self_backend_x86_64_windows",
         "pcc.backend.self_backend_emit",
+        # The unwind tables need two LEB128 helpers, not the IR parser and
+        # the debug records of the compiler.
+        "pcc.backend.self_backend_dwarf", "pcc.backend.self_backend_parse",
     })
 
 
