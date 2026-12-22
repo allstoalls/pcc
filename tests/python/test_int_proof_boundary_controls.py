@@ -54,8 +54,8 @@ assert sum_ints([1, 2, 3]) == 6
     text = output.read_text()
     assert re.search(r"define (?:external )?ptr @user_library_int_sum_ints\(ptr", text)
     body = re.search(r"(?ms)^define [^\n]*@user_library_int_sum_ints\(.*?\n\}", text).group(0)
-    assert "@py_list_get_i64_nonnegative" not in body
-    assert "@py_list_get(" in body
+    assert "@py_list_loop_i64" not in body
+    assert "@py_list_loop_item(" in body
     assert "@py_int_add" in body
     assert emit_owned_object(text, "x86_64-unknown-linux-gnu")[:4] == b"\x7fELF"
 

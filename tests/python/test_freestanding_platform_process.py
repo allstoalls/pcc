@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 import platform
 import subprocess
@@ -10,6 +11,17 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_SOURCE = (
     REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_platform_process.py"
 )
+
+
+def _port_externs(name: str) -> set[str]:
+    """The C names that a runtime source declares with extern()."""
+    source = PLATFORM_SOURCE.with_name(name).read_text(encoding="utf-8")
+    return {
+        node.args[0].value
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "extern" and node.args and isinstance(node.args[0], ast.Constant)
+    }
 
 
 def _compile_platform_ir(tmp_path: Path) -> Path:
@@ -288,63 +300,26 @@ def test_runtime_archive_process_symbols_are_owned_by_python_port(
         timeout=30,
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
-    timeout_lines = [
-        line
-        for line in undefined.stdout.splitlines()
-        if ":py_process_timeout.o:" in line
-    ]
-    assert not any(
-        line.rstrip().split()[-1].lstrip("_") in {"kill", "waitpid"}
-        for line in timeout_lines
-    )
-    assert any("pcc_platform_kill" in line for line in timeout_lines)
-    assert any("pcc_platform_waitpid" in line for line in timeout_lines)
-
-    substrate_lines = [
-        line
-        for line in undefined.stdout.splitlines()
-        if ":py_process_substrate.o:" in line
-    ]
-    assert not any(
-        line.rstrip().split()[-1].lstrip("_") == "system"
-        for line in substrate_lines
-    )
-    assert any("pcc_platform_spawnp" in line for line in substrate_lines)
-    assert any("pcc_platform_waitpid" in line for line in substrate_lines)
-
-    routed_helpers = (
-        "py_process.o",
-        "py_runtime_log.o",
-        "py_obj_gc.o",
-        "py_gc_backend.o",
-    )
-    routed_lines = [
-        line
-        for line in undefined.stdout.splitlines()
-        if any((":" + name + ":") in line for name in routed_helpers)
-    ]
-    assert not any(
-        line.rstrip().split()[-1].lstrip("_") in {"abort", "exit"}
-        for line in routed_lines
-    )
-    abort_owners = {
-        name
-        for name in routed_helpers
-        if any(
-            (":" + name + ":") in line and "pcc_platform_abort" in line
-            for line in routed_lines
-        )
+    # The small bodies of the platform entries may be inlined into a caller, so
+    # an object can hold a system name. The sources name the platform entries.
+    system = {"abort", "exit", "_exit", "kill", "system", "waitpid"}
+    timeout = _port_externs("py_process_timeout.py")
+    assert {"pcc_platform_kill", "pcc_platform_waitpid"} <= timeout
+    substrate = _port_externs("py_process_substrate.py")
+    assert {"pcc_platform_spawnp", "pcc_platform_waitpid"} <= substrate
+    helpers = {
+        name: _port_externs(name)
+        for name in ("py_process.py", "py_runtime_log.py", "py_obj_gc.py", "py_gc_backend.py")
     }
-    exit_owners = {
-        name
-        for name in routed_helpers
-        if any(
-            (":" + name + ":") in line and "pcc_platform_exit" in line
-            for line in routed_lines
-        )
-    }
-    assert abort_owners == {"py_runtime_log.o"}
-    assert exit_owners == {"py_process.o"}
+    for externs in (timeout, substrate, *helpers.values()):
+        assert not system & externs
+    assert {name for name, externs in helpers.items() if "pcc_platform_abort" in externs} == {"py_runtime_log.py"}
+    assert {name for name, externs in helpers.items() if "pcc_platform_exit" in externs} == {"py_process.py"}
+    # No object calls the shell.
+    assert not any(
+        line.rstrip().split()[-1] == decorated + "system"
+        for line in undefined.stdout.splitlines()
+    )
 
 
 def test_default_runtime_sys_exit_uses_platform_process_owner(

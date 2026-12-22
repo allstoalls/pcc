@@ -34,11 +34,13 @@ static int sample(int64_t *out) {
     return count==sizes[2*4] && requested==sizes[2*4+1];
 }
 
-static int churn(PyObject **roots,int n,const char *expected) {
+/* variant 1 holds an int, which os.path.join refuses with a TypeError. */
+static int churn(PyObject **roots,int n,const char *expected,int variant) {
     for(int i=0;i<n;i++) {
         roots[1]=py_os_path_join(roots[0]);
         if (expected==NULL) {
-            if (roots[1] || py_err_occurred()) return 0;
+            if (roots[1] || (variant==1 && !py_err_occurred())) return 0;
+            py_clear_exception();
         } else {
             if (!roots[1] || py_err_occurred() ||
                     strcmp(py_str_utf8(roots[1]),expected)!=0) return 0;
@@ -106,21 +108,21 @@ static int env_churn(PyObject **roots,int n) {
 }
 
 int main(int argc,char **argv) {
-    if(argc!=3) return 1;
+    if(argc!=2) return 1;
     PyObject *roots[3]={NULL,NULL,NULL};
     int32_t map[1]={3};
     int64_t before[WORDS],middle[WORDS],after[WORDS];
     pcc_gc_frame_enter(map,roots);
-    const char *expected[3]={argv[1],argv[2],NULL};
+    const char *expected[3]={argv[1],NULL,NULL};
     int64_t bad=pcc_gc_telemetry(PCC_GC_COUNTER_UNMANAGED_REFCOUNT_OPS);
     int64_t doubles=pcc_gc_telemetry(PCC_GC_COUNTER_ALLOCATOR_DOUBLE_FREES);
     for(int variant=0;variant<3;variant++) {
         if(!make_parts(roots,variant)) return 2+variant;
-        if(!churn(roots,64,expected[variant]) || !sample(before)) return 5+variant;
+        if(!churn(roots,64,expected[variant],variant) || !sample(before)) return 5+variant;
         int64_t initial_rc[3],final_rc[3];
         input_rc(roots[0],initial_rc);
-        if(!churn(roots,1024,expected[variant]) || !sample(middle)) return 8+variant;
-        if(!churn(roots,4096,expected[variant]) || !sample(after)) return 11+variant;
+        if(!churn(roots,1024,expected[variant],variant) || !sample(middle)) return 8+variant;
+        if(!churn(roots,4096,expected[variant],variant) || !sample(after)) return 11+variant;
         /* No collect/trim or reset between samples. */
         if(!same_rows(before,middle,after)) return 14+variant;
         input_rc(roots[0],final_rc);

@@ -180,6 +180,7 @@ reports/
 !docs/reports/
 docs/reports/*
 !docs/reports/disassemble-corpus.md
+!docs/reports/m1-package-canary-selection.md
 !docs/reports/pytorch-claim-policy.md
 platform.info
 pcc1_auto

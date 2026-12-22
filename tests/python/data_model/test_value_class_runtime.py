@@ -2265,3 +2265,47 @@ def test_valueclass_runtime_nested_valuebox_conditional_expr_projection_self_bac
         "10",
         "11",
     ]
+
+
+def test_valueclass_runtime_boxed_binding_keeps_its_object_and_loops_leave_early(tmp_path):
+    exe = _write_and_build_probe(
+        tmp_path,
+        """
+        from typing import Any
+
+        import pcc
+
+        @pcc.valueclass
+        class Point:
+            x: int
+            y: int
+
+        def find(points: list[Point], x: int) -> int:
+            for p in points:
+                if p.x == x:
+                    return p.y
+            return -1
+
+        def total(p: Point) -> int:
+            return p.x + p.y
+
+        def main() -> None:
+            points = [Point(1, 2), Point(3, 4)]
+            print(find(points, 3), find(points, 9), sum(p.y for p in points))
+            boxed: Any = Point(5, 6)
+            for _ in range(4):
+                print(boxed)
+            if isinstance(boxed, Point):
+                print(boxed)
+                print(boxed.x, str(boxed), [boxed])
+            print(total(boxed))
+
+        main()
+        print(shared := Point(7, 8))
+        print(shared)
+        print(total(shared))
+        """,
+        backend="self",
+    )
+    assert _run_probe(exe) == ["4 -1 6"] + ["Point(x=5, y=6)"] * 5 + [
+        "5 Point(x=5, y=6) [Point(x=5, y=6)]", "11", "Point(x=7, y=8)", "Point(x=7, y=8)", "15"]

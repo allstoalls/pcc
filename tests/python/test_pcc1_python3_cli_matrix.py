@@ -44,7 +44,7 @@ def test_parser_keeps_script_arguments_and_post_path_separator():
     assert (status, error) == (0, None)
     assert parsed is not None
     assert parsed[0] == "program.py"
-    assert parsed[8] == ["-x", "value"]
+    assert parsed[7] == ["-x", "value"]
     assert parsed[-3:] == ("text", None, False)
 
 

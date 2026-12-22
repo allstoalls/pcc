@@ -8830,11 +8830,21 @@ def _abc_function_is_abstract(function) -> int:
     attrs = pcc_gc_load_ptr(function, ptr_add(function, _FUNC_ATTRS_OFFSET))
     if ptr_is_null(attrs) != 0:
         return 0
-    key = _abc_text(cstr("__isabstractmethod__"))
+    # The function keeps its attribute dictionary under ``__dict__``.
+    key = _abc_text(cstr("__dict__"))
     if ptr_is_null(key) != 0:
         return -1
-    flag = py_dict_get(attrs, key)
+    own = py_dict_get(attrs, key)
     py_decref(key)
+    if ptr_is_null(own) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    key = _abc_text(cstr("__isabstractmethod__"))
+    if ptr_is_null(key) != 0:
+        py_decref(own)
+        return -1
+    flag = py_dict_get(own, key)
+    py_decref(key)
+    py_decref(own)
     if ptr_is_null(flag) != 0:
         return -1 if py_err_occurred() != 0 else 0
     truth: int = py_obj_truthy(flag)

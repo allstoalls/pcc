@@ -1166,20 +1166,28 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(condition)
         index = self.builder.load(index_slot, name=self._fresh("value.loop.current.index"))
         tuple_source = isinstance(iterable_type, TupleType)
-        element = self._new_slot_call_root("value.loop.element")
         if tuple_source:
             length = self._slot_call_runtime_call("py_tuple_len", (source,), span=iterable.span)
             more = self.builder.icmp_signed("<", index, length)
-        else:
-            self._slot_call_runtime_call("py_list_loop_item", (source,), result_slot=element,
-                                         suffix_args=(index,), span=iterable.span)
-            more = self.builder.icmp_unsigned(
-                "!=", self.builder.load(element), ir.Constant(_CSTR, None))
-        self.builder.cbranch(more, body, done)
-        self.builder.position_at_end(body)
+            self.builder.cbranch(more, body, done)
+            self.builder.position_at_end(body)
+        element = self._new_slot_call_root("value.loop.element")
         element_cleanup = self._slot_call_cleanup_block((element,), cleanup)
         self._try_err_block = element_cleanup
         self._cpy_operand_cleanup_block = element_cleanup
+        if not tuple_source:
+            # One live bounds check and read, NULL at the end. The element
+            # root is open on both ways out, so each closes it.
+            self._slot_call_runtime_call("py_list_loop_item", (source,), result_slot=element,
+                                         suffix_args=(index,), span=iterable.span)
+            exhausted = function.append_basic_block(self._fresh("value.loop.exhausted"))
+            more = self.builder.icmp_unsigned(
+                "!=", self.builder.load(element), ir.Constant(_CSTR, None))
+            self.builder.cbranch(more, body, exhausted)
+            self.builder.position_at_end(exhausted)
+            self._release_slot_call_roots((element,))
+            self.builder.branch(done)
+            self.builder.position_at_end(body)
         if tuple_source:
             self._slot_call_runtime_call("py_tuple_get", (source,), result_slot=element,
                                          suffix_args=(index,), span=iterable.span)

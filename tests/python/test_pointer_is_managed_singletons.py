@@ -20,6 +20,8 @@ SINGLETONS = {
     "py_False": 0x1020,
     "py_NotImplemented": 0x1030,
     "py_Ellipsis": 0x1040,
+    # The one empty tuple is static storage, named by its address.
+    "pcc_empty_tuple_storage": 0x1050,
 }
 HEAP = 0x7000_0010
 INDEXED = 0x7100_0010
@@ -36,6 +38,7 @@ class Probe:
             "is_tagged_int": lambda value: value & 1,
             "ptr_eq": lambda first, second: int(first == second),
             "global_load_ptr": self.load,
+            "global_addr": self.load,
             "pcc_gc_granule_is_object_start": lambda obj: self.probe("granule", obj == HEAP),
             "pcc_gc_object_index_seen": lambda obj: self.probe("index", obj == INDEXED),
             "pcc_gc_managed_pointer_index_seen": lambda obj: self.probe(
@@ -96,7 +99,7 @@ def test_every_other_pointer_still_takes_the_locked_chain(answer):
     assert probe.events[-3:] == ["lock", "locked-chain", "unlock"]
     assert [event for event in probe.events if event.startswith("load:")] == [
         "load:" + name
-        for name in ("py_None", "py_True", "py_False", "py_NotImplemented", "py_Ellipsis")
+        for name in SINGLETONS
     ]
 
 

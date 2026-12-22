@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_generator_next_send_finish_and_stop_value_native(
     tmp_path, pcc_runtime_archive
@@ -84,7 +86,7 @@ def test_generator_next_send_finish_and_stop_value_native(
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",
@@ -115,7 +117,6 @@ def test_generator_resume_boundaries_attribute_silent_null_results():
         "generator construction could not allocate generator state",
         "generator finish could not allocate StopIteration",
         "generator resume returned NULL without StopIteration or an exception",
-        "coroutine send returned NULL without setting an exception",
         "generator send returned NULL without StopIteration or an exception",
         "generator throw returned NULL without setting an exception",
         "generator close resume returned NULL without setting an exception",

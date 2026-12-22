@@ -285,10 +285,13 @@ def test_raw_addresses_execute_as_ints_on_the_self_backend(tmp_path: Path) -> No
 def test_pointer_difference_decodes_dynamic_address_arguments(tmp_path, pcc_runtime_archive, directive):
     src = tmp_path / "address_difference.py"
     exe = tmp_path / "address_difference"
-    src.write_text(directive + '''from pcc.unsafe import malloc, free, ptr_add, ptr_diff, null
-def difference(left, right):
+    # A runtime port names each raw pointer that crosses a function boundary.
+    typed, result = (": c_ptr", " -> c_ptr") if directive else ("", "")
+    src.write_text(directive + '''from pcc.extern import c_ptr
+from pcc.unsafe import malloc, free, ptr_add, ptr_diff, null
+def difference(leftTYPED, rightTYPED):
     return ptr_diff(left, right)
-def aligned_4k(pointer):
+def aligned_4k(pointerTYPED)RESULT:
     address = ptr_diff(pointer, null())
     return ptr_add(pointer, ((address + 4095) // 4096) * 4096 - address)
 def main():
@@ -302,7 +305,7 @@ def main():
     free(base)
     print("ADDRESS_DIFFERENCE_OK")
 main()
-''')
+'''.replace("TYPED", typed).replace("RESULT", result))
     compile_python(str(src), str(exe), ir_scaffold_mode="on",
                    backend="self", runtime_archive=str(pcc_runtime_archive))
     for backend in (0,):

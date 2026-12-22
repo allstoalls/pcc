@@ -280,8 +280,11 @@ def test_linux_platform_fs_lowers_to_raw_syscalls(tmp_path, monkeypatch):
     )
     ir_text = _compile_platform_ir(tmp_path).read_text(encoding="utf-8")
     declarations = [line for line in ir_text.splitlines() if line.startswith("declare ")]
-    for symbol in ("access", "getcwd", "mkdir", "readlink", "stat"):
+    for symbol in ("access", "mkdir", "readlink", "stat"):
         assert all("@" + symbol + "(" not in line for line in declarations)
+    # getcwd is a named C entry that the owned Linux leaf defines.
+    linux_leaf = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_linux_libc.py"
+    assert '@c_abi_typed_export("getcwd", "ptr", ("ptr", "u64"))' in linux_leaf.read_text(encoding="utf-8")
     assert ir_text.count("syscall") >= 6
     linux_ir = "\n".join(
         'target triple = "x86_64-unknown-linux-gnu"'

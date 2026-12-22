@@ -176,7 +176,7 @@ PROGRAM = textwrap.dedent(
     Done = type("Done", (Half,), {"perimeter": lambda self: 9})
     print(build(Dyn), Done().perimeter(), sorted(Dyn.__abstractmethods__), sorted(Done.__abstractmethods__))
     Half.__abstractmethods__ = frozenset()
-    print(type(Half()).__name__)
+    print(type(Half()).__name__, type(Half).__name__, type(Square).__name__, type(Box).__name__)
     Plain.__abstractmethods__ = frozenset({"f"})
     print(build(Plain))
     """
@@ -201,7 +201,7 @@ OUTPUT = (
     "(\"Can't instantiate abstract class Local without an implementation for abstract method 'go'\", 'done')\n"
     "Can't instantiate abstract class Dyn without an implementation for abstract method 'perimeter' 9"
     " ['perimeter'] []\n"
-    "Half\n"
+    "Half ABCMeta ABCMeta ABCMeta\n"
     "Can't instantiate abstract class Plain without an implementation for abstract method 'f'\n"
 )
 

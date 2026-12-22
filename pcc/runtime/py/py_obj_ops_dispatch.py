@@ -2264,6 +2264,14 @@ def _obj_type_name_cstr(o):
         return _type_name_cstr_for_tag(_func_type_tag(o))
     if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
         return cstr("frozenset")
+    if tag == PY_TYPE_CLASS:
+        metaclass = py_class_metaclass(o)
+        if ptr_is_null(metaclass) == 0:
+            # The class keeps its metaclass, and so the text.
+            meta_name = load_ptr(metaclass, PYCLASSOBJECT_NAME_OFFSET)
+            py_decref(metaclass)
+            if ptr_is_null(meta_name) == 0:
+                return meta_name
     return _type_name_cstr_for_tag(tag)
 
 

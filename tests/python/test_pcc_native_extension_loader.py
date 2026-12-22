@@ -3568,20 +3568,23 @@ def test_pcc_native_custom_type_pytype_ready_under_self_backend_no_libpython(tmp
         'print("has", hasattr(typedemo, "Foo"))\n'
         'print("notnone", typedemo.Foo is not None)\n'
         'print("type-meta", typedemo.Foo.__module__, typedemo.Foo.__name__)\n'
+        "def read_only_doc(descriptor):\n"
+        "    try:\n"
+        "        setattr(descriptor, '__doc__', 'doc')\n"
+        "    except AttributeError:\n"
+        "        return True\n"
+        "    return False\n"
         "x = typedemo.Foo()\n"
         'print("inst", x is not None)\n'
         "x.__module__ = 'demo'\n"
         "x.__qualname__ = 'Foo'\n"
         "print(x.__module__, x.__qualname__, x.itemsize)\n"
         "base_descriptor = typedemo.Foo.base\n"
-        "setattr(base_descriptor, '__doc__', 'base doc')\n"
-        "print(base_descriptor.__doc__, x.base)\n"
+        "print('base doc', read_only_doc(base_descriptor), x.base)\n"
         "member_descriptor = typedemo.Foo.itemsize\n"
-        "setattr(member_descriptor, '__doc__', 'member doc')\n"
-        "print(member_descriptor.__doc__)\n"
+        "print('member doc', read_only_doc(member_descriptor))\n"
         "ge_descriptor = typedemo.Foo.__ge__\n"
-        "setattr(ge_descriptor, '__doc__', 'ge doc')\n"
-        "print(ge_descriptor.__doc__, ge_descriptor(x, x))\n"
+        "print('ge doc', read_only_doc(ge_descriptor), ge_descriptor(x, x))\n"
         "print(issubclass(typedemo.Foo, typedemo.Base))\n"
         "print(issubclass(typedemo.Base, typedemo.Foo))\n",
         encoding="utf-8",
@@ -3623,9 +3626,9 @@ def test_pcc_native_custom_type_pytype_ready_under_self_backend_no_libpython(tmp
     assert "type-meta typedemo Foo" in run.stdout, run.stdout
     assert "inst True" in run.stdout, run.stdout
     assert "demo Foo 0" in run.stdout, run.stdout
-    assert "base doc 7" in run.stdout, run.stdout
-    assert "member doc" in run.stdout, run.stdout
-    assert "ge doc True" in run.stdout, run.stdout
+    assert "base doc True 7" in run.stdout, run.stdout
+    assert "member doc True" in run.stdout, run.stdout
+    assert "ge doc True True" in run.stdout, run.stdout
     assert run.stdout.splitlines()[-2:] == ["True", "False"], run.stdout
 
 
@@ -8212,7 +8215,14 @@ def test_pcc_native_extension_pyobject_call_class_constructor(tmp_path):
         "fn = [answer][0]\n"
         "print(calldemo.call0(fn))\n"
         "print(calldemo.call_object0(fn))\n"
-        "print(isinstance(calldemo.call_one(Box), Box))\n",
+        "class Held:\n"
+        "    def __init__(self, item):\n"
+        "        self.item = item\n"
+        "print(isinstance(calldemo.call_one(Held), Held))\n"
+        "try:\n"
+        "    calldemo.call_one(Box)\n"
+        "except TypeError as exc:\n"
+        "    print(exc)\n",
         encoding="utf-8",
     )
     exe = tmp_path / "main_bin"
@@ -8220,7 +8230,9 @@ def test_pcc_native_extension_pyobject_call_class_constructor(tmp_path):
     assert proc.returncode == 0, proc.stderr
     run = _run_main(site, exe)
     assert run.returncode == 0, run.stderr
-    assert run.stdout.splitlines() == ["True", "1", "42", "42", "True"]
+    assert run.stdout.splitlines() == [
+        "True", "1", "42", "42", "True", "Box() takes no arguments",
+    ]
 
 
 def test_pcc_native_extension_generic_vectorcall_preserves_one_argument(tmp_path):

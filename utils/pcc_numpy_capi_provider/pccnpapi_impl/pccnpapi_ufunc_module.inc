@@ -336,8 +336,7 @@ static PyObject *pccnp_to_scalar(void *data, PyArrayObject *arr) {
     return pccnp_getitem(arr, data);
 }
 
-static PyObject *pccnp_ufunc_callable_entry(PyObject *captures, PyObject *args) {
-    PyObject *capsule = PyTuple_GetItem(captures, 0);
+static PyObject *pccnp_ufunc_callable_entry(PyObject *capsule, PyObject *args) {
     if (capsule == NULL) return NULL;
     PccNpUFunc *ufunc = pccnp_ufunc_from_capsule(capsule);
     if (ufunc == NULL) return NULL;
@@ -493,6 +492,10 @@ static PyObject *pccnp_ufunc_callable_entry(PyObject *captures, PyObject *args) 
     return out_obj;
 }
 
+static PyMethodDef pccnp_ufunc_callable_def = {
+    "ufunc", pccnp_ufunc_callable_entry, METH_VARARGS, NULL
+};
+
 static PyObject *pccnp_ufunc_from_func_and_data(
     PyUFuncGenericFunction *func,
     void **data,
@@ -561,11 +564,9 @@ static PyObject *pccnp_ufunc_from_func_and_data(
         Py_DECREF(capsule);
         return NULL;
     }
-    PyObject *captures = PyTuple_Pack(1, capsule);
+    /* The callable owns the capsule as its self argument. */
+    PyObject *callable = PyCFunction_NewEx(&pccnp_ufunc_callable_def, capsule, NULL);
     Py_DECREF(capsule);
-    if (captures == NULL) return NULL;
-    PyObject *callable = py_func_new((void *)pccnp_ufunc_callable_entry, captures);
-    Py_DECREF(captures);
     return callable;
 }
 

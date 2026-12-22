@@ -475,7 +475,7 @@ run()
         str(output), entry_module="pcc.backend.span_canary",
         module_names=["pcc.backend.span_canary", "pcc.backend.self_backend_value_arena", "pcc.unsafe"],
         ir_scaffold_mode="on", backend="self",
-        recursive_stdlib=False, target_triple="arm64-apple-darwin23.6.0",
+        recursive_stdlib=False,
     )
     for backend in (0,):
         result = subprocess.run(

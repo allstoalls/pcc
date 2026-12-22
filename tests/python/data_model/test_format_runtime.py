@@ -4,6 +4,8 @@ import os
 import subprocess
 import textwrap
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_format_runtime_builtin_and_user_dunder(tmp_path, pcc_runtime_archive):
     src = tmp_path / "format_probe.c"
@@ -41,8 +43,8 @@ def test_format_runtime_builtin_and_user_dunder(tmp_path, pcc_runtime_archive):
     subprocess.run(
         [
             os.environ.get("CC", "cc"),
-            "-I", str(pcc_runtime_archive.parent / "include"),
-            "-I", str(pcc_runtime_archive.parent / "src"),
+            "-I", str(runtime_source_root(pcc_runtime_archive) / "include"),
+            "-I", str(runtime_source_root(pcc_runtime_archive) / "src"),
             str(src), str(pcc_runtime_archive),
             "-lm", "-o", str(exe),
         ],

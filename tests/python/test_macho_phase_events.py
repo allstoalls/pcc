@@ -1381,7 +1381,7 @@ def test_staged_native_ir_prunes_window_cleanup_and_exception_adapters():
     assert definition is not None
     body = result[definition.start():].split("\n}\n", 1)[0]
     assert "@py_cpy_" not in body and "__exit__" not in body and "exc_info" not in body
-    assert "@py_list_get" in body
+    assert "@py_list_loop_item" in body
 
 
 def test_staged_source_budget_counts_resident_window_and_refuses_unadmitted_copy(tmp_path):

@@ -319,11 +319,15 @@ class ExtensionMemory(CacheMemory):
             pcc_capi_module_from_def=lambda _definition: self.new_module(),
             pcc_capi_module_run_exec_slots=self.run_exec,
             pcc_capi_type_type_ready=lambda: None,
+            pcc_capi_publish_exceptions=lambda: 0,
             PyObject_GetAttrString=self.module_getattr,
             PyObject_SetAttrString=self.module_setattr,
         )
         tree = ast.parse(EXTENSION.read_text(), filename=str(EXTENSION))
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+        for function in functions:
+            # The export decorators only name symbols.
+            function.decorator_list = []
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(EXTENSION), "exec"), self.ns)
 
     def extension_atomic_load(self, slot, offset, order):

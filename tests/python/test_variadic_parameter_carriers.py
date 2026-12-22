@@ -165,7 +165,8 @@ def test_original_os_join_body_indexes_and_slices_the_tuple():
     codegen = L1CodeGen(module, ir_scaffold_mode="on")
     text = str(codegen.generate(module))
     body = _function(text)
-    assert "@py_tuple_getitem(" in body
+    # os.path.join takes any path-like part, so the index is the general one.
+    assert "@py_obj_subscript(" in body
     assert "@py_tuple_slice(" in body
     assert "@py_str_index(" not in body
     assert "@py_str_slice(" not in body

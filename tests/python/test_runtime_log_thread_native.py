@@ -39,7 +39,8 @@ PROGRAM = textwrap.dedent('''
     safepoint = extern('pcc_thread_safepoint', (), c_void)
     stop_world = extern('pcc_stop_the_world', (), c_int64)
     resume_world = extern('pcc_resume_world', (), c_int64)
-    scheduler_count = extern('py_virtual_thread_ready_count', (), c_int64)
+    # Counts the timers under the scheduler lock.
+    scheduler_count = extern('py_virtual_thread_timer_count', (), c_int64)
     scheduler_acquired = extern('pcc_thread_scheduler_lock_acquired', (), c_void)
     scheduler_released = extern('pcc_thread_scheduler_lock_released', (), c_void)
     no_park_enter = extern('pcc_thread_no_park_enter', (), c_void)

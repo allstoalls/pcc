@@ -458,6 +458,9 @@ class _MissingFieldMemory(_FieldMemory):
             'py_raise': lambda error: setattr(self, 'error', error),
             'py_decref': self.decref,
             'strlen': len,
+            # The byte lookup declines; the owned key takes the rooted path.
+            'pcc_dict_get_name_bytes': lambda dyn, name, length, slot: -1,
+            'py_exc_has_member': lambda cls, name: 0,
         })
 
     def class_attribute(self, cls, name):
@@ -968,7 +971,7 @@ class _PropertyAccessorMemory(_GetterMemory):
             'strcmp': lambda left, right: int(left != right),
         })
         tree = ast.parse((ROOT / 'pcc/runtime/py/py_obj_ops_dispatch.py').read_text())
-        names = {'py_obj_getattr', '_property_accessor_get', '_property_accessor_clear'}
+        names = {'py_obj_getattr', '_py_obj_getattr_impl', '_property_accessor_get', '_property_accessor_clear'}
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         self.namespace.update({node.targets[0].id: ast.literal_eval(node.value)
             for node in tree.body if isinstance(node, ast.Assign)

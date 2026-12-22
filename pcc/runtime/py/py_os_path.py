@@ -670,6 +670,11 @@ def _join_texts(parts):
     index: int = 0
     while index < count:
         part = _path_seq_borrow(parts, index)
+        if ptr_is_null(part) != 0:
+            # An unset slot of a tuple still being built names no path.
+            if ptr_is_null(texts) == 0:
+                py_decref(texts)
+            return null()
         if ptr_is_null(texts) != 0 and _type_of(part) != PY_TYPE_STR:
             texts = py_list_new(0)
             if ptr_is_null(texts) != 0:

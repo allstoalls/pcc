@@ -22,8 +22,8 @@ def test_freestanding_strtoint_matches_lp64_c_locale_edges(tmp_path: Path) -> No
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
-    assert "define i64 @strtol(" in ir_text
-    assert "define i64 @strtoul(" in ir_text
+    assert "define external i64 @strtol(" in ir_text
+    assert "define external i64 @strtoul(" in ir_text
     assert "@pcc_errno_set" in ir_text
 
     build = subprocess.run(

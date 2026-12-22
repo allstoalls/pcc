@@ -10,7 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run_worker(steps, ready_count, io_waits=0, io_ready=0):
+def run_worker(steps, ready_count, io_waits=0, io_ready=0,
+               registrations=lambda steps: 0, clock=lambda steps: 0):
     events = []
     state = {"steps": 0, "stop": 0, "carriers": 0, "failures": 0, "sleepers": 0}
     tls = {"pcc_current_virtual_thread_carrier_py": -1}
@@ -20,6 +21,10 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0):
             return state["stop"]
         if key == "pcc_vthread_ready_count_py":
             return 0
+        if key == "pcc_vthread_io_registration_epoch_py":
+            return registrations(state["steps"])
+        if key == "pcc_vthread_io_count_py":
+            return io_waits(state["steps"]) if callable(io_waits) else io_waits
         raise AssertionError(key)
 
     def add(key, value):
@@ -43,6 +48,7 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0):
     def io(mode):
         assert mode == 0
         events.append(("io", state["steps"]))
+        return 0
 
     def run_once():
         timers()
@@ -74,6 +80,7 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0):
         "load_i32": lambda key, offset: tls[key],
         "store_i32": lambda key, offset, value: tls.__setitem__(key, value),
         "global_addr": lambda key: key,
+        "_now_ms": lambda: clock(state["steps"]),
         "_counter": counter, "_counter_add": add,
         "py_virtual_thread_run_once": run_once, "_run_ready_step": step,
         "py_virtual_thread_poll_timers": timers, "py_virtual_thread_poll_io": io,
@@ -123,14 +130,20 @@ def test_pending_or_readied_io_is_repolled_within_eight_ready_steps(io_waits, io
 
 
 def test_new_fd_wait_interrupts_an_already_selected_compute_batch():
-    events, state = run_worker([1] * 10, 1000, io_waits=lambda steps: steps >= 1)
-    assert [step for event, step in events if event == "io"] == list(range(10))
+    # The registration at step 1 ends the batch at once; the wait it leaves
+    # behind then bounds the next batch.
+    events, state = run_worker([1] * 10, 1000, io_waits=lambda steps: int(steps >= 1),
+                               registrations=lambda steps: int(steps >= 1))
+    assert [step for event, step in events if event == "io"] == [0, 1, 9]
     assert state["steps"] == 10 and state["failures"] == 0
 
 
 @pytest.mark.parametrize("io_waits", [1, 512])
-def test_live_fd_waits_are_observed_between_ready_steps(io_waits):
+def test_live_fd_waits_are_observed_at_the_step_budget_and_the_clock_tick(io_waits):
+    # An unchanged listener costs no kernel poll between two steps.
     events, _state = run_worker([1] * 10, 1000, io_waits=io_waits)
+    assert [step for event, step in events if event == "io"] == [0, 8]
+    events, _state = run_worker([1] * 10, 1000, io_waits=io_waits, clock=lambda steps: steps)
     assert [step for event, step in events if event == "io"] == list(range(10))
 
 

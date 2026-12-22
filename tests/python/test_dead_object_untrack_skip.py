@@ -30,8 +30,8 @@ def finish(flags, tag=abi.PY_TYPE_LIST, weakrefs=True):
     events = []
     obj = {abi.PYOBJECTHEADER_FLAGS_OFFSET: flags}
     tree = ast.parse(RUNTIME.read_text())
-    node = next(node for node in tree.body
-                if isinstance(node, ast.FunctionDef) and node.name == "_py_decref_finish")
+    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+             and node.name in ("_py_decref_finish", "_py_decref_finish_values")]
     namespace = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     namespace.update({
         "GC_FREE_WATCH_BYTES": 24,
@@ -50,7 +50,7 @@ def finish(flags, tag=abi.PY_TYPE_LIST, weakrefs=True):
         "ptr_is_null": lambda value: int(value is None),
         "global_load_ptr": lambda name: "weakref" if weakrefs and name == "py_weakref_head" else None,
     })
-    code = compile(ast.Module([node], type_ignores=[]), str(RUNTIME), "exec")
+    code = compile(ast.Module(nodes, type_ignores=[]), str(RUNTIME), "exec")
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
             namespace[const.co_name] = types.FunctionType(const, namespace)
@@ -73,8 +73,8 @@ def test_the_flag_is_read_at_death_not_from_the_prepared_snapshot():
     events = []
     obj = {abi.PYOBJECTHEADER_FLAGS_OFFSET: abi.PY_FLAG_GC_TRACKED}
     tree = ast.parse(RUNTIME.read_text())
-    node = next(node for node in tree.body
-                if isinstance(node, ast.FunctionDef) and node.name == "_py_decref_finish")
+    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+             and node.name in ("_py_decref_finish", "_py_decref_finish_values")]
     namespace = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     namespace.update({
         "GC_FREE_WATCH_BYTES": 24, "global_addr": lambda name: name,
@@ -87,7 +87,7 @@ def test_the_flag_is_read_at_death_not_from_the_prepared_snapshot():
         "py_gen_finalize_from_dealloc": lambda o: 0,
         "ptr_is_null": lambda value: int(value is None), "global_load_ptr": lambda name: None,
     })
-    code = compile(ast.Module([node], type_ignores=[]), str(RUNTIME), "exec")
+    code = compile(ast.Module(nodes, type_ignores=[]), str(RUNTIME), "exec")
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
             namespace[const.co_name] = types.FunctionType(const, namespace)

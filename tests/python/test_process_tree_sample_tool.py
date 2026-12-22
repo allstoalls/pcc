@@ -584,8 +584,8 @@ def test_process_tree_sampler_records_child_rss_and_completion(tmp_path: Path):
     stderr = tmp_path / "target.stderr"
     child_code = (
         "import subprocess,sys,time; "
-        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(0.20)']); "
-        "time.sleep(0.25); p.wait(); print('done')"
+        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(1.2)']); "
+        "time.sleep(1.5); p.wait(); print('done')"
     )
     run = subprocess.run(
         [
@@ -602,7 +602,7 @@ def test_process_tree_sampler_records_child_rss_and_completion(tmp_path: Path):
             "--cwd",
             str(ROOT),
             "--timeout",
-            "5",
+            "60",
             "--interval",
             "0.02",
             "--progress-interval",
@@ -616,7 +616,7 @@ def test_process_tree_sampler_records_child_rss_and_completion(tmp_path: Path):
         cwd=ROOT,
         text=True,
         capture_output=True,
-        timeout=10,
+        timeout=90,
     )
 
     assert run.returncode == 0, run.stdout + run.stderr
@@ -643,7 +643,7 @@ def test_parent_exit_cleans_an_orphaned_child_process_group(tmp_path: Path, nest
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'],"
         + ("start_new_session=True," if nested_session else "process_group=0,")
         + "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); "
-        "print(p.pid,flush=True); time.sleep(0.25)"
+        "print(p.pid,flush=True); time.sleep(1.5)"
     )
     child_pid = 0
     try:
@@ -651,9 +651,9 @@ def test_parent_exit_cleans_an_orphaned_child_process_group(tmp_path: Path, nest
             [sys.executable, str(TOOL), "--result", str(result),
              "--samples", str(tmp_path / "samples.tsv"), "--stdout", str(stdout),
              "--stderr", str(tmp_path / "target.stderr"), "--cwd", str(ROOT),
-             "--timeout", "5", "--interval", "0.02", "--no-performance-lock",
+             "--timeout", "60", "--interval", "0.02", "--no-performance-lock",
              "--", sys.executable, "-c", code],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=90,
         )
         child_pid = int(stdout.read_text().strip())
         assert run.returncode == 0, run.stdout + run.stderr

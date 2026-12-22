@@ -34,7 +34,7 @@ class PositionalRuntime(FileRuntime):
         return super().read(value, offset)
 
     def snapshot(self, value):
-        assert self.frames and value.pins > 0
+        assert self.frames and value.pins == 0
         assert value.kind == 'bytes'
         out = value
         self.snapshots.append(out)
@@ -45,10 +45,12 @@ class PositionalRuntime(FileRuntime):
         assert self.frames
         snapshot = self.read(self.frames[-1], self.ns["_OS_POSITIONAL_SNAPSHOT"] * 8)
         if snapshot is not None:
-            assert snapshot.pins > 0
+            assert snapshot is self.snapshots[-1]
 
     def pwrite(self, fd, payload, length, offset):
-        assert self.frames and self.snapshots[-1].pins > 0
+        assert self.frames
+        rooted = self.read(self.frames[-1], self.ns["_OS_POSITIONAL_SNAPSHOT"] * 8)
+        assert rooted is self.snapshots[-1]
         data = self.raw_count(payload, length)
         self.calls.append(('pwrite', fd, data, offset))
         if self.interrupts:

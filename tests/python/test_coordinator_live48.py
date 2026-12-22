@@ -17,11 +17,17 @@ class HeaderSnapshot(Snapshot):
         super().__init__(**kwargs)
         self.out = self.stack(BYTES)
         self.ns["load_i32"] = self.load
+        self.ns["memset"] = self.memset
         load_functions(ALLOCATOR, {"pcc_allocator_live_object_requested_stopped"},
                        self.ns, local_helpers=False)
         load_functions(GC, {"_live48_header_add", "_live48_header_walk",
                             "pcc_gc_live_48_header_snapshot"},
                        self.ns, local_helpers=False)
+
+    def memset(self, base, value, size):
+        assert value == 0
+        for offset in range(0, size, 8):
+            self.store(base, offset, 0)
 
     def cell(self, requested, tag, flags=0, rc=1, **kwargs):
         obj = self.object(requested, **kwargs)
@@ -159,9 +165,8 @@ def test_native_direct_path_churn_live48(tmp_path, threaded_pcc_runtime_archive)
     exe=tmp_path/("windows_path_live48.exe" if sys.platform=="win32" else "windows_path_live48")
     compile_owned_c_with_runtime(src,exe,runtime_archive=threaded_pcc_runtime_archive)
     expected="root\\pcc\\driver" if sys.platform=="win32" else "root/pcc/driver"
-    converted="root\\42\\driver" if sys.platform=="win32" else "root/42/driver"
     for probe in ("0","2"):
-        run=subprocess.run([str(exe),expected,converted],capture_output=True,text=True,timeout=30,
+        run=subprocess.run([str(exe),expected],capture_output=True,text=True,timeout=30,
                            env=dict(os.environ,PATH="/nonexistent",PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
         assert run.returncode==0 and run.stdout.endswith("LIVE48_PATH_CHURN_OK\n"),run
 

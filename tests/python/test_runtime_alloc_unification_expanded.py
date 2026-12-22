@@ -27,9 +27,9 @@ def test_pcc_py_scalar_and_object_constructors_route_through_pcc_gc_alloc():
             "pcc_gc_alloc(24, 3, 0)",
             "pcc_gc_alloc(32, 16, 0)",
             "pcc_gc_alloc(24 + byte_len + 1, 17, 0)",
-            # bytearray: data offset 24 plus the trailing NUL, after the
-            # overflow check of the footprint (7b321141f).
-            "overhead: int = 24 + 1",
+            # bytearray: length, block, capacity and exports precede the data,
+            # plus the trailing NUL, after the overflow check of the footprint.
+            "overhead: int = 48 + 1",
             "pcc_gc_alloc(byte_len + overhead, 18, 0)",
             # memoryview: header, base and the field at offset 24.
             "pcc_gc_alloc(32, 19, 0)",

@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_user_dunder_str_hash_iter_next_native(tmp_path, pcc_runtime_archive):
     src = tmp_path / "dunder_probe.c"
@@ -83,9 +85,9 @@ def test_user_dunder_str_hash_iter_next_native(tmp_path, pcc_runtime_archive):
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             "-I",
-            str(pcc_runtime_archive.parent / "src"),
+            str(runtime_source_root(pcc_runtime_archive) / "src"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",
@@ -114,7 +116,7 @@ def test_iterator_runtime_guards_silent_null_before_state_cleanup():
         "iter(callable, sentinel) received NULL operand",
         "iter(callable, sentinel) could not allocate its state tuple",
         "sequence iterator allocation failed without setting an exception",
-        "dictionary iterator snapshot failed without setting an exception",
+        "dictionary iterator allocation failed without setting an exception",
         "set iterator snapshot failed without setting an exception",
         "generator next returned NULL without StopIteration or an exception",
         "callable iterator lost its callable",

@@ -1493,7 +1493,8 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                 wide: i64 = 1
                 offset = offset + 1
                 conversion = load_i8(format, offset)
-        elif conversion == 122:
+        elif conversion == 122 or conversion == 116 or conversion == 106:
+            # z, t and j: size_t, ptrdiff_t and intmax_t are 64-bit words.
             wide: i64 = 1
             offset = offset + 1
             conversion = load_i8(format, offset)

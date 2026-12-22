@@ -231,11 +231,10 @@ def test_live_waitset_retries_eintr_against_absolute_deadline(
 
 static volatile sig_atomic_t interrupted = 0;
 static void note_signal(int signum) { (void)signum; interrupted = 1; }
-static int64_t monotonic_ms(void) {
-    struct timespec value;
-    if (clock_gettime(CLOCK_MONOTONIC, &value) != 0) return -1;
-    return (int64_t)value.tv_sec * 1000 + value.tv_nsec / 1000000;
-}
+/* Deadlines are read against the runtime's own monotonic clock. Darwin's
+   CLOCK_MONOTONIC drifts from it by seconds over days of uptime. */
+extern int64_t pcc_io_waitset_monotonic_ms(void);
+static int64_t monotonic_ms(void) { return pcc_io_waitset_monotonic_ms(); }
 
 int main(void) {
     int64_t backend = pcc_io_waitset_default_backend();

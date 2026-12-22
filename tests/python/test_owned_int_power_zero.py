@@ -34,7 +34,7 @@ def _source_functions(relative, names):
 
 
 def runtime_model():
-    functions = _source_functions("pcc/runtime/py/py_int_ops.py", ("py_int_pow", "_int_shift_sign"))
+    functions = _source_functions("pcc/runtime/py/py_int_ops.py", ("py_int_pow", "_int_shift_sign", "_exact_int", "_exact_pair"))
     functions += _source_functions("pcc/runtime/py/py_obj_stubs.py", (
         "py_float_pow", "_f64_is_nan", "_f64_is_inf", "_f64_abs", "_f64_integer_kind",
     ))
@@ -62,7 +62,7 @@ def runtime_model():
         return value.value
     namespace = {
         "PYOBJECTHEADER_TYPE_TAG_OFFSET": 8, "PYINTOBJECT_SIGN_OFFSET": 16,
-        "PY_TYPE_BOOL": 1,
+        "PY_TYPE_BOOL": 1, "PY_TYPE_INT": 2,
         "is_tagged_int": lambda value: value.representation == "tagged",
         "untag_int": lambda value: value.value,
         "load_i32": load_i32,

@@ -123,7 +123,9 @@ def test_platform_io_object_has_only_named_darwin_boundary(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {"_close", "_getpid", "_read", "_write"}
+        assert set(undefined.stdout.split()) == {
+            "___error", "_close", "_ftruncate", "_getpid", "_pwrite", "_read", "_write",
+        }
     else:
         assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
         assert undefined.stdout.strip() == ""

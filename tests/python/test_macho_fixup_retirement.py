@@ -352,7 +352,7 @@ def test_native_ir_omits_host_only_none_slots_before_tuple_iteration():
     assert loop is not None
     step = loop[1]
     element = re.search(
-        r"(?P<value>%[-\w.]+) = call ptr \(ptr, i64\) @py_list_get\("
+        r"(?P<value>%[-\w.]+) = call ptr \(ptr, i64\) @py_list_loop_item\("
         r"ptr (?P<source>%[-\w.]+), i64 (?P<index>%[-\w.]+)\)", step,
     )
     assert element is not None

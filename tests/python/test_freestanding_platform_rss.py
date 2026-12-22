@@ -167,7 +167,9 @@ def test_linux_platform_rss_uses_proc_status_and_raw_syscalls(
         "mach_task_self_",
     ):
         assert all("@" + symbol not in line for line in declarations)
-    assert "/proc/self/status" in ir_text
+    # String data is written as hex escapes.
+    status_path = "".join("\\%02X" % byte for byte in b"/proc/self/status")
+    assert status_path in ir_text
     linux_ir = "\n".join(
         'target triple = "x86_64-unknown-linux-gnu"'
         if line.startswith("target triple = ")

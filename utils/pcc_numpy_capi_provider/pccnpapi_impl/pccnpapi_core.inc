@@ -933,7 +933,7 @@ static PyArray_Descr *pccnp_descr_new_byteorder(PyArray_Descr *base, char newend
 
 static PyObject *pccnp_getitem(PyArrayObject *arr, void *data);
 static int pccnp_setitem(PyArrayObject *arr, void *data, PyObject *item);
-static PyObject *pccnp_ufunc_callable_entry(PyObject *captures, PyObject *args);
+static PyObject *pccnp_ufunc_callable_entry(PyObject *capsule, PyObject *args);
 static PyObject *pccnp_copy(PyArrayObject *src_obj);
 static int pccnp_pyint_as_int(PyObject *obj);
 

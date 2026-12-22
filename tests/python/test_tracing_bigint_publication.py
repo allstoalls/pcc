@@ -19,16 +19,13 @@ SOURCE = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_int_core.py"
 
 
 class BigintMemory:
-    def __init__(self, tracing=True, initialized=True, fail_managed=False, fail_register=False):
+    def __init__(self, initialized=True, fail_register=False):
         self.memory = {}
         self.next_address = 4096
         self.events = []
-        self.tracing = tracing
-        self.fail_managed = fail_managed
         self.fail_register = fail_register
         self.globals = {
             "pcc_gc_config_initialized": int(initialized),
-            "pcc_gc_backend4_no_refcounts": int(tracing and initialized),
         }
         self.ns = dict(vars(abi))
         self.ns.update(
@@ -41,7 +38,6 @@ class BigintMemory:
             store_i32=self.store,
             store_i64=self.store,
             tag_int=lambda value: (value << 1) | 1,
-            pcc_gc_alloc=self.managed,
             pcc_gc_pointer_register=self.register,
             pcc_gc_config_ensure=self.configure,
             c_abi_export=lambda name: lambda fn: fn,
@@ -67,17 +63,6 @@ class BigintMemory:
         self.events.append(("scratch", obj, size))
         return obj
 
-    def managed(self, size, tag, flags):
-        self.events.append(("managed", size, tag, flags))
-        if self.fail_managed:
-            return 0
-        obj = self.next_address
-        self.next_address += size + 64
-        self.store(obj, abi.PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
-        self.store(obj, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, tag)
-        self.store(obj, abi.PYOBJECTHEADER_FLAGS_OFFSET, 32 | abi.PY_FLAG_GC_MALLOC_ALLOC)
-        return obj
-
     def register(self, obj):
         self.events.append(("register", obj))
         return -1 if self.fail_register else 0
@@ -85,8 +70,7 @@ class BigintMemory:
     def configure(self):
         self.events.append(("configure",))
         self.globals["pcc_gc_config_initialized"] = 1
-        self.globals["pcc_gc_backend4_no_refcounts"] = int(self.tracing)
-        return 4 if self.tracing else 0
+        return 0
 
     def value(self, obj):
         if obj & 1:
@@ -99,7 +83,9 @@ class BigintMemory:
 
 @pytest.mark.parametrize("sign", [-1, 1])
 @pytest.mark.parametrize("initialized", [False, True])
-def test_normalized_scratch_is_published_with_managed_header_and_exact_extent(sign, initialized):
+def test_normalized_scratch_is_published_in_place_with_a_registered_header(sign, initialized):
+    # The one collector never moves an object: the private buffer becomes the
+    # managed object, after the collector is configured.
     model = BigintMemory(initialized=initialized)
     scratch = model.ns["py_bigint_alloc"](100)
     model.store(scratch, abi.PYINTOBJECT_SIGN_OFFSET, sign)
@@ -107,15 +93,13 @@ def test_normalized_scratch_is_published_with_managed_header_and_exact_extent(si
     model.store(scratch, abi.PYINTOBJECT_DIGITS_OFFSET, 19)
     model.store(scratch, abi.PYINTOBJECT_DIGITS_OFFSET + 12, 1)
     result = model.ns["py_bigint_to_pyobject"](scratch)
-    assert result != scratch
+    assert result == scratch
     assert model.value(result) == sign * ((1 << 96) + 19)
     assert model.load(result, abi.PYOBJECTHEADER_REFCOUNT_OFFSET) == 1
     assert model.load(result, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET) == abi.PY_TYPE_INT
-    assert model.load(result, abi.PYOBJECTHEADER_FLAGS_OFFSET) == 32 | abi.PY_FLAG_GC_MALLOC_ALLOC
-    assert ("managed", abi.PYINTOBJECT_DIGITS_OFFSET + 16, abi.PY_TYPE_INT, 0) in model.events
-    assert model.events[-1] == ("free", scratch)
-    assert not any(event[0] == "register" for event in model.events)
-    assert (("configure",) in model.events) is not initialized
+    assert model.load(result, abi.PYOBJECTHEADER_FLAGS_OFFSET) == abi.PY_FLAG_GC_MALLOC_ALLOC
+    configured = [] if initialized else [("configure",)]
+    assert model.events[1:] == configured + [("register", result)]
 
 
 @pytest.mark.parametrize("value", [0, -7, 1 << 62, -(1 << 63)])
@@ -124,8 +108,7 @@ def test_explicit_heap_integer_preserves_heap_identity_even_for_small_values(val
     result = model.ns["py_int_new_heap"](value)
     assert result != 0 and result & 1 == 0
     assert model.value(result) == value
-    assert sum(event[0] == "managed" for event in model.events) == 1
-    assert sum(event[0] == "free" for event in model.events) == 1
+    assert [event[0] for event in model.events] == ["scratch", "register"]
 
 
 def test_tagged_result_discards_scratch_without_managed_allocation():
@@ -136,20 +119,14 @@ def test_tagged_result_discards_scratch_without_managed_allocation():
     assert [event[0] for event in model.events] == ["scratch", "free"]
 
 
-def test_managed_allocation_failure_consumes_the_private_scratch():
-    model = BigintMemory(fail_managed=True)
-    assert model.ns["py_int_new_heap"](1 << 62) == 0
-    assert [event[0] for event in model.events] == ["scratch", "managed", "free"]
-
-
-@pytest.mark.parametrize("fail_register", [False, True])
-def test_counted_publication_retains_its_existing_raw_allocation(fail_register):
-    model = BigintMemory(tracing=False, fail_register=fail_register)
-    scratch = model.ns["py_bigint_from_i64"](1 << 62)
-    result = model.ns["py_bigint_to_pyobject"](scratch)
-    assert result == (0 if fail_register else scratch)
-    assert model.load(scratch, abi.PYOBJECTHEADER_FLAGS_OFFSET) == abi.PY_FLAG_GC_MALLOC_ALLOC
-    assert [event[0] for event in model.events] == ["scratch", "register"] + (["free"] if fail_register else [])
+@pytest.mark.parametrize("constructor", ["py_bigint_to_pyobject", "py_int_new_heap"])
+def test_registration_failure_frees_the_private_buffer(constructor):
+    model = BigintMemory(fail_register=True)
+    if constructor == "py_int_new_heap":
+        assert model.ns[constructor](1 << 62) == 0
+    else:
+        assert model.ns[constructor](model.ns["py_bigint_from_i64"](1 << 62)) == 0
+    assert [event[0] for event in model.events] == ["scratch", "register", "free"]
 
 
 VALUES = '''
@@ -206,11 +183,6 @@ def test_published_bigints_enter_tracing_and_are_reclaimed(tmp_path, pcc_runtime
     binary = tmp_path / "bigint"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive), object_inputs=(str(helper),))
-    for backend, tracing in ((0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (4, 1)):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                     PCC_GC4_TRACING_ONLY=str(tracing)),
-        )
-        expected = ("31" if tracing else "5") + "\n0\n" + reference.stdout
-        assert (result.returncode, result.stdout, result.stderr) == (0, expected, ""), (backend, tracing)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, "5\n0\n" + reference.stdout, "")

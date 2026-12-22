@@ -4,6 +4,8 @@ import os
 import subprocess
 import textwrap
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_context_enter_exit_runtime(tmp_path, pcc_runtime_archive):
     src = tmp_path / "context_probe.c"
@@ -64,8 +66,8 @@ def test_context_enter_exit_runtime(tmp_path, pcc_runtime_archive):
     subprocess.run(
         [
             os.environ.get("CC", "cc"),
-            "-I", str(pcc_runtime_archive.parent / "include"),
-            "-I", str(pcc_runtime_archive.parent / "src"),
+            "-I", str(runtime_source_root(pcc_runtime_archive) / "include"),
+            "-I", str(runtime_source_root(pcc_runtime_archive) / "src"),
             str(src), str(pcc_runtime_archive),
             "-lm", "-o", str(exe),
         ],

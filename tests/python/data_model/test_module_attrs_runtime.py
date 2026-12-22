@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_module_attr_side_table_runtime(tmp_path, pcc_runtime_archive):
     src = tmp_path / "module_attrs_probe.c"
@@ -34,7 +36,7 @@ def test_module_attr_side_table_runtime(tmp_path, pcc_runtime_archive):
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",

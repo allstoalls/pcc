@@ -8,6 +8,8 @@ from pcc.frontends.python import parser, type_infer
 from pcc.frontends.python.py_ast import Assign, BytesLit, BytesType, Name
 from pcc.frontends.python.pipeline import compile_python
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_parser_preserves_bytes_literal_as_byteslit():
     mod = parser.parse('x = b"abc\\xff"\n', "bytes_probe.py")
@@ -80,7 +82,7 @@ def test_runtime_bytes_len_getitem_and_slice_native(tmp_path, pcc_runtime_archiv
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",

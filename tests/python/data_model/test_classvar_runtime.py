@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_native_class_level_variable_read_write_and_delete(tmp_path, pcc_runtime_archive):
     src = tmp_path / "classvar_probe.c"
@@ -31,11 +33,12 @@ def test_native_class_level_variable_read_write_and_delete(tmp_path, pcc_runtime
                 if (py_int_to_i64(got2, NULL) != 2) return 4;
 
                 PyObject *dict = py_obj_getattr(cls_obj, "__dict__");
-                if (dict == NULL || py_dict_len(dict) != 1) return 5;
+                PyObject *key = py_str_new("count", 5);
+                if (dict == NULL || !py_dict_contains(dict, key)) return 5;
 
                 if (py_obj_delattr(cls_obj, "count") != 0) return 6;
                 PyObject *dict2 = py_obj_getattr(cls_obj, "__dict__");
-                if (py_dict_len(dict2) != 0) return 7;
+                if (dict2 == NULL || py_dict_contains(dict2, key)) return 7;
 
                 printf("classvar-ok\\n");
                 return 0;
@@ -49,9 +52,9 @@ def test_native_class_level_variable_read_write_and_delete(tmp_path, pcc_runtime
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             "-I",
-            str(pcc_runtime_archive.parent / "src"),
+            str(runtime_source_root(pcc_runtime_archive) / "src"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",

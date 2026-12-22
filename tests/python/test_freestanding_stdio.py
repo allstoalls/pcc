@@ -496,6 +496,7 @@ def test_owned_integer_string_formatting_and_fprintf(tmp_path):
         r"""
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 typedef void FILE;
 
@@ -531,6 +532,10 @@ int main(int argc, char **argv) {
     if (call_vsnprintf(via_v, sizeof(via_v), "%s:%d:%x", "owned", 7, 255u) != 10) return 4;
     if (strcmp(via_v, "owned:7:ff") != 0) return 5;
     if (snprintf(small, sizeof(small), "abcdef") != 6) return 6;
+    /* t, z and j name 64-bit words. */
+    if (snprintf(via_v, sizeof(via_v), "%td:%zd:%ju", (ptrdiff_t)-4294967298LL,
+                 (long)4294967299LL, (uintmax_t)4294967300ULL) != 33) return 20;
+    if (strcmp(via_v, "-4294967298:4294967299:4294967300") != 0) return 21;
     if (small[0] != 'a' || small[3] != 'd' || small[4] != '\0') return 7;
     if (snprintf((char *)0, 0, "x:%d", 123) != 5) return 8;
     stream = fopen(argv[1], "w");

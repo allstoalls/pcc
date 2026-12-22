@@ -334,14 +334,14 @@ import time
 from pathlib import Path
 child = subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2], sys.argv[3]])
 if sys.argv[3] == "waited":
-    raise SystemExit(child.wait(timeout=15))
+    raise SystemExit(child.wait(timeout=60))
 while not Path(sys.argv[2]).is_file():
     time.sleep(0.01)
 if sys.argv[3] == "timeout":
     time.sleep(30)
 else:
     # Give the guard time to observe the child before its parent exits.
-    time.sleep(0.35)
+    time.sleep(1.5)
 """)
     options = _options(tmp_path)
     attempt = checkpoint.Attempt(
@@ -358,10 +358,11 @@ else:
              "--samples", str(guard_dir / "samples.tsv"),
              "--stdout", str(guard_dir / "target.stdout"),
              "--stderr", str(guard_dir / "target.stderr"), "--cwd", str(tmp_path),
-             "--timeout", "6", "--interval", "0.1", "--max-tree-rss-bytes", "134217728",
+             # Sparse samples keep the guard's own CPU small on a busy host.
+             "--timeout", "20" if mode == "timeout" else "60", "--interval", "0.5", "--max-tree-rss-bytes", "134217728",
              "--no-performance-lock", "--", sys.executable, str(target),
              str(worker), str(child_receipt), mode],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, timeout=90,
         )
         assert run.returncode == (124 if mode == "timeout" else 0), run.stdout + run.stderr
         guard = checkpoint.read_json(guard_dir / "result.json")

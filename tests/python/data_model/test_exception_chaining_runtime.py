@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.runtime_build_cache import runtime_source_root
+
 
 def test_exception_chaining_traceback_and_unhandled_print_native(
     tmp_path, pcc_runtime_archive
@@ -42,7 +44,7 @@ def test_exception_chaining_traceback_and_unhandled_print_native(
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",
@@ -85,7 +87,7 @@ def test_implicit_context_is_set_by_raise_native(tmp_path, pcc_runtime_archive):
         [
             os.environ.get("CC", "cc"),
             "-I",
-            str(pcc_runtime_archive.parent / "include"),
+            str(runtime_source_root(pcc_runtime_archive) / "include"),
             str(src),
             str(pcc_runtime_archive),
             "-lm",

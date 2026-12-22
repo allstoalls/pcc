@@ -206,7 +206,7 @@ print(sum_ints([1, 2, 3, 4]))
     text = output.read_text()
     body = re.search(r"(?ms)^define [^\n]*@user_bounded_sum_ints\(.*?\n\}", text).group(0)
     assert re.search(r"define (?:external )?i64 @user_bounded_sum_ints\(ptr", body)
-    assert "@py_list_get_i64_nonnegative" in body
+    assert "@py_list_loop_i64" in body
     assert "@py_int_add" not in body
     assert emit_owned_object(text, "x86_64-unknown-linux-gnu")[:4] == b"\x7fELF"
 
