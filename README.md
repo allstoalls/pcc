@@ -30,9 +30,10 @@ pcc is experimental and does not replace CPython yet.
   CPython on the machine, and must reproduce itself.
   See [Self-hosting](#self-hosting).
 
-pcc also aims to go beyond CPython. It has its own
-[garbage collector](#garbage-collection), [virtual threads](#virtual-threads)
-and machine-checked [proofs](#proofs).
+pcc also adds features that Python does not have:
+[virtual threads](#virtual-threads), [value types](#value-types) that need no
+heap allocation, [GPU kernels](#gpu-kernels) and machine-checked
+[proofs](#proofs). They are optional. See [Beyond CPython](#beyond-cpython).
 
 Two compilers appear throughout this page. **pcc0** is the compiler's Python
 source running on CPython, which is the `pcc` command you install below.
@@ -58,8 +59,11 @@ sets three levels. Each includes the ones before it.
 | Platforms | pcc1 builds for macOS arm64, Linux x86_64, Linux arm64 and Windows x86_64 passed their [installation checks](https://github.com/allstoalls/pcc/actions/runs/49009133085). The wheels are not published yet. |
 | Garbage collection | One collector, with reference counting and generational cycle collection, in every compiled program. Work on ownership and finalization bugs continues. |
 | Virtual threads | Compiled programs can wait on timers, channels and sockets. The [example](#virtual-threads) was run on macOS arm64. |
+| Value types | Local variables, arguments and return values can stay unboxed. An `int` field is 64 bits wide. Some conversions to objects are incomplete. |
+| GPU | Python kernels run on Apple silicon through Metal, in programs compiled by pcc0. |
 | Proofs | The checker accepts proofs about models of the collector. It runs on CPython and is not yet compiled by pcc. |
-| C | Single files, multi-file programs and Makefile projects compile. |
+| Performance | Annotated number loops run 2–3 times faster than on CPython. Dictionaries, closures, text and objects run about 1.5–3 times slower. See the [measurements](#performance). |
+| C | Single files, multi-file programs and Makefile projects compile. The tests build SQLite, zlib and PCRE. |
 | C++, Go, Rust and Java | Small single-file programs compile on macOS arm64. |
 
 [Current status](docs/status.md) lists the open blockers, and the
@@ -214,13 +218,11 @@ The commitments behind this example:
 
 - **Integers never overflow.** Small values use a fast path and grow into
   arbitrary precision. Fixed-width integers exist only as explicit types such
-  as `pcc.i64`.
+  as `pcc.i64`, which Python does not have.
 - **Objects keep their identity and lifetime.** This covers `is`, `id`, weak
   references, `__del__`, resurrection and suspended generators and coroutines.
 - **Missing features are reported.** pcc must reject what it cannot compile
   yet, with a diagnostic. It must not hand the work to CPython.
-- **Value types are opt-in.** `@pcc.valueclass` marks immutable types without
-  identity, whose values can stay unboxed. Ordinary classes are unaffected.
 
 One difference is deliberate: compiled programs have no GIL. Every native
 runtime is threaded and counts references atomically.
@@ -302,6 +304,32 @@ A measured run of this stage took about 8 minutes on an M2 Max with ten
 workers. A small machine can need over an hour. To install one `pcc1` on your `PATH` on macOS arm64,
 see the [toolchain guide](docs/developer-reference.md#one-installed-compiler-for-multiple-projects).
 
+## Performance
+
+pcc takes a faster path only where Python's behavior stays the same. A typed
+integer loop, for example, runs on machine integers and switches to arbitrary
+precision before a result could overflow.
+
+Most Python code does not have such a path yet and runs slower than on CPython.
+These are small programs, each stressing one thing, compared with
+CPython 3.15.0 on 2026-12-23 on an M2 Max:
+
+| Program | CPU time relative to CPython |
+|---|---|
+| Starting and exiting | 0.18 |
+| Loop over annotated integers | 0.35 |
+| Loop over annotated floats | 0.42 |
+| Recursive function calls | 1.14 |
+| Dictionary insertions | about 1.6 |
+| Calling closures from a list | about 1.8 |
+| Text formatting, splitting and sorting | about 2.1 |
+| Creating objects and calling methods | about 2.8 |
+
+Below 1, pcc is faster. The [full results](docs/performance/python-programs-2026-12-23.md)
+list the programs, the conditions and the command to repeat the run. The goal
+includes long-running programs, where pauses, memory use and throughput over
+time matter more than one fast run.
+
 ## Garbage collection
 
 pcc has its own collector, written in Python like the rest of the runtime. It
@@ -319,7 +347,20 @@ keeps the object lifetimes Python programs rely on:
 
 See the [collector reference](docs/developer-reference.md#garbage-collection).
 
-## Virtual threads
+## Beyond CPython
+
+Everything above is about running Python as it is. The features in this part are
+pcc's own additions. Python does not have them, and programs that do not use
+them behave as before.
+
+| Feature | How a program uses it | On CPython |
+|---|---|---|
+| [Virtual threads](#virtual-threads) | Calls to `pcc.virtual_thread` | Not available |
+| [Value types](#value-types) | The `@pcc.valueclass` decorator | Runs as a frozen dataclass |
+| [GPU kernels](#gpu-kernels) | The `@gpu.kernel` decorator and `gpu.launch` | Not available |
+| [Proofs](#proofs) | Types from `pcc.proof` | The checker itself runs there |
+
+### Virtual threads
 
 A virtual thread is a task that pcc's scheduler runs on a small pool of OS
 threads. Waiting for a timer, channel or socket parks only that task. The code
@@ -367,7 +408,115 @@ measured virtual threads against asyncio on CPython 3.15.0:
 | 1 process | 1 process | 1–2% fewer |
 | 1 process with 4 OS threads | 4 processes | 15–17% fewer |
 
-## Proofs
+### Value types
+
+Python has no value types: every object has an identity, which usually costs a
+heap allocation. pcc adds the `@pcc.valueclass` decorator for immutable classes
+that give up identity, so their fields can stay in registers. Save this as
+`points.py`:
+
+```python
+import pcc
+
+
+@pcc.valueclass
+class Point:
+    x: int
+    y: int
+
+
+def walk(steps: int) -> Point:
+    p = Point(0, 0)
+    for i in range(steps):
+        p = Point(p.x + i, p.y + 1)
+    return p
+
+
+end = walk(1_000_000)
+print(end.x, end.y)
+print(end == Point(499999500000, 1000000))
+```
+
+```bash
+uv run pcc points.py -o points
+./points
+```
+
+```text
+499999500000 1000000
+True
+```
+
+The loop in `walk` creates a million `Point` values and allocates none of them
+as objects. On CPython the decorator makes `Point` a frozen dataclass, so the
+same file runs there with the same output.
+
+Value types cannot be compared with `is`, define `__del__` or inherit from
+another class. pcc reports such code as an error. A value that reaches
+dynamically typed code is boxed into an object; some of these conversions are
+[incomplete](docs/design/v-p1-val-contract.md). An `int` field is 64
+bits wide, and storing a larger value raises `OverflowError`.
+
+### GPU kernels
+
+A function marked `@gpu.kernel` runs on the GPU, once per thread. pcc translates
+it to Metal shader code, and the compiled program launches it through the system
+Metal framework. Kernels keep Python's rules, including its exceptions. Save
+this as `gpu_divide.py`:
+
+```python
+import struct
+
+from pcc import gpu
+
+
+@gpu.kernel
+def divide(a: gpu.ptr_f32, b: gpu.ptr_f32, out: gpu.ptr_f32):
+    i = gpu.thread_id_x()
+    out[i] = a[i] / b[i]
+
+
+a = struct.pack("<4f", 1.0, 2.0, 3.0, 4.0)
+b = struct.pack("<4f", 2.0, 4.0, 8.0, 16.0)
+out = bytearray(16)
+gpu.launch(divide, a, b, out, count=4)
+print(struct.unpack("<4f", out))
+
+try:
+    gpu.launch(divide, a, bytes(16), out, count=4)
+except ZeroDivisionError as error:
+    print("ZeroDivisionError:", error)
+print(struct.unpack("<4f", out))
+```
+
+```bash
+uv run pcc --gpu-backend=metal gpu_divide.py -o gpu_divide
+./gpu_divide
+```
+
+```text
+(0.5, 0.5, 0.375, 0.25)
+ZeroDivisionError: division by zero
+(0.5, 0.5, 0.375, 0.25)
+```
+
+The second launch divides by zero on the GPU. The program gets a Python
+exception, and `out` keeps its earlier contents.
+
+- **Kernel code** can use loops, integer and float arithmetic, `math.sqrt`,
+  `math.exp`, and thread groups with shared memory and barriers.
+- **Tensors** stay on the GPU between launches. Model weights can be used
+  directly from a mapped file, without a copy.
+- **Inference** is the first real use. [pcc-llm](https://github.com/allstoalls/pcc-llm)
+  runs a small language model this way. In a test, 20 generated tokens and all
+  their scores matched a CPU reference bit for bit.
+
+Kernels need a Mac with Apple silicon and have been checked only in programs
+compiled by pcc0. pcc does not move ordinary Python code to the GPU. See the
+[interface](pcc/gpu.py) and the
+[design and results](docs/design/pcc-local-model-architecture.md).
+
+### Proofs
 
 Tests check some inputs. A proof covers all of them. pcc includes a proof
 checker whose definitions, statements and proofs are written in Python syntax.
@@ -423,6 +572,10 @@ Python, C, C++, Go, Rust, Java
    native executable + pcc runtime
 ```
 
+- **C frontend.** pcc has its own C preprocessor, parser and code generator. The
+  tests build SQLite, zlib and PCRE with pcc's own linker. PostgreSQL's `libpq`
+  and Lua still need the host C compiler to link. See
+  [Compiling C with pcc](docs/c-howto.md).
 - **C interop.** Compiled Python calls C functions through `pcc.extern`.
   CPython programs can use pcc as a library: on macOS arm64,
   `pcc.module("add.c")` compiles a C file and returns it as a module. See
@@ -434,9 +587,10 @@ Python, C, C++, Go, Rust, Java
   [their status](docs/multilanguage-status.md). None of them builds its target
   open-source project yet, and the Rust frontend still needs an external `rustc`
   check for some programs.
-- **GPU.** Kernels marked with `@gpu.kernel` compile to Metal shaders on Apple
-  silicon. General GPU acceleration of Python is not supported. See the
-  [GPU scope](docs/design/pcc-gpu-next-work.md).
+- **Tools.** `--emit-llvm=PATH` writes the IR, `-g` adds line information and
+  `--diagnostic-format=json` or `sarif` makes errors machine-readable. Commands
+  to inspect binaries and generate C bindings are
+  [in progress](docs/developer-reference.md#python-library-and-inspection-tools-in-progress).
 
 The [architecture overview](docs/architecture/01-overview.md) maps these parts
 to the source tree.

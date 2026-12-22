@@ -886,25 +886,14 @@ missing device is an explicit skip, never silent success.
 Annotate a kernel with `@gpu.kernel` and compile with `--gpu-backend=metal`. The
 executable embeds the generated Metal source and the system Metal framework
 compiles it at run time. The `.gpu/*.metal` files are kept for inspection. See
-the [kernel entry design](design/pcc-local-model-architecture.md#public-annotated-kernel-entry-m1a). The supported subset is
-small (elementwise vector-add-shaped kernels) and lowers through the canonical
+the [kernel entry design](design/pcc-local-model-architecture.md#public-annotated-kernel-entry-m1a). The
+[interface](../pcc/gpu.py) lists what a kernel may contain: scalar arithmetic,
+loops, `math.sqrt` and `math.exp`, and thread groups with shared memory,
+barriers and shuffles. Kernels lower through the canonical
 route `Kernel IR → validate_kernel() → TIRx-compatible freeze → Metal finalize →
 launch package`, not ad-hoc AST-to-Metal translation.
 
-```python
-# vec_add.py
-from pcc import gpu
-
-@gpu.kernel
-def add(a: gpu.ptr_f32, b: gpu.ptr_f32, out: gpu.ptr_f32, n: gpu.u32):
-    i = gpu.thread_id_x()
-    if i < n:
-        out[i] = a[i] + b[i]
-```
-
-This is a source illustration, not an executed host program or a current
-GPU launch receipt. Compilation and on-device launch were not rerun in this
-Linux audit.
+The README has a complete [program with a kernel](../README.md#gpu-kernels).
 
 The `pcc.kernel_ir` library API builds kernel modules directly for shapes the
 decorator subset does not cover (tiled/simdgroup GEMM, split-K with atomics,

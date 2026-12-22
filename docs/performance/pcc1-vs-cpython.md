@@ -1,9 +1,12 @@
 # pcc1 vs CPython Performance Comparison
 
+> Historical record of an older runtime. Current figures are in
+> [Python programs compared with CPython](python-programs-2026-12-23.md).
+
 Date: 2026-06-15
 Host: macOS 26.5.1, Darwin 25.5.0, arm64
 Python: 3.14.5
-pcc1: [/Users/jiamo/my/pcc/build/bootstrap-pytest-self-gc4/pcc1](/Users/jiamo/my/pcc/build/bootstrap-pytest-self-gc4/pcc1)
+pcc1: `build/bootstrap-pytest-self-gc4/pcc1`
 Mode: strict no-libpython unless stated otherwise (`--python-libpython=off --ir-scaffold=on`)
 
 This report compares several different things. They are not interchangeable:
