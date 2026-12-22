@@ -13,7 +13,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = [
@@ -127,7 +127,6 @@ INVALID = [
     ('#include <type_traits>\nstd::enable_if<false,int>::type x;int main(){return 0;}', 'cpp.no-member'),
 ]
 GAPS = [
-    ('struct A{int a;};struct V{V(const A&){}};int main(){V v{A{1}};return 0;}', 'cpp.unsupported.constructor-list-initialization'),
 ]
 
 
@@ -138,7 +137,8 @@ def units(source, target='arm64-apple-darwin'):
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
     linux = units(source, 'x86_64-unknown-linux-gnu')
-    assert compile_host_cpp(linux) == compile_host_cpp(linux)
+    artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+    assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

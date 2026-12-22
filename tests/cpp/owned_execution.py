@@ -35,6 +35,15 @@ class HostArtifact:
     owner: str = "host-python/pcc-cpp/pcc-self/pcc-elf"
 
 
+# Trapping stand-ins for what the programs call outside the unit: the static Linux link has no C or C++ library.
+TRAPPING_LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
+    '_Znwm', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_Znam', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm',
+    '_ZSt7nothrow', 'abort', 'pthread_create', 'pthread_join', 'pthread_mutex_destroy', 'pthread_mutex_lock',
+    'pthread_mutex_trylock', 'pthread_mutex_unlock', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock',
+    'pthread_rwlock_tryrdlock', 'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
+))
+
+
 def assert_exact(actual: Execution, expected: Execution) -> None:
     """No decoding, newline normalization, or returncode-only success bucket."""
     for field in ("returncode", "stdout", "stderr"):

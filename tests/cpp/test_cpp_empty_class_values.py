@@ -162,7 +162,6 @@ GAPS = (
     ('struct E{};struct H{int f(E,int a){return a;}};int run(){H h;return h.f(E{},3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};struct H{static int f(E,int a){return a;}};int run(){return H::f(E{},3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};int f(int a,E=E{}){return a;}int run(){return f(3);}', 'cpp.unsupported.class-values'),
-    ('struct E{};int f(int a,E){return a;}int run(){return f(3,{});}', 'cpp.unsupported.syntax'),
     ('struct E{};int run(){E a,b;a=b;return 3;}', 'cpp.unsupported.class-assignment'),
     ('struct B{};struct D:B{int v;};D mk(){D d;d.v=1;return d;}int f(const B&,int a){return a;}int run(){return f(mk(),3);}', 'cpp.unsupported.class-value-abi'),
     ('struct B{};struct D:B{};int run(){const B&b=D{};return 3;}', 'cpp.unsupported.reference-temporaries'),

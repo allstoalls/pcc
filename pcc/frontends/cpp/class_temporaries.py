@@ -48,11 +48,22 @@ def materialize(parser, expression, coord):
     address = Expression(c_ast.UnaryOp("&", c_ast.ID(symbol.c_name, coord), coord), PointerType(dtype))
     construction = c_ast.Compound([construct(parser, expression, dtype, address, coord)], coord)
     if evaluated:
-        owner.objects[construction] = symbol
-        parser.open_temporaries[construction] = symbol
+        own(parser, construction, symbol)
     held = Expression(c_ast.ID(symbol.c_name, coord), dtype, True, discarded_known=True)
     held.materialized = True
     return held, construction
+
+
+def own(parser, construction, symbol):
+    """The full-expression destroys `symbol` after `construction` made it."""
+    if parser.unevaluated_depth:
+        return
+    owner = parser.full_expression
+    if (owner is None or getattr(parser, "default_argument_binding", None) is not None
+            or getattr(parser, "default_initializer_receivers", None) is not None):
+        unsupported(symbol.coord, "a class temporary here has no full-expression that destroys it")
+    owner.objects[construction] = symbol
+    parser.open_temporaries[construction] = symbol
 
 
 def through_object(parser, expression, coord, use):

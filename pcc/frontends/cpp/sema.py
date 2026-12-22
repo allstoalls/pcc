@@ -914,6 +914,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 else:
                     first, second = candidate.parameters[index], other.parameters[index]
                     if (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
+                            or getattr(source, "cpp_braced_list", False)
                             or any(getattr(dtype, "cpp_class_type", False)
                                    for dtype in (source, unqualified(first), unqualified(second)))):
                         from pcc.frontends.cpp.references import compare

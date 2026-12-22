@@ -3,7 +3,7 @@
  * The elements must be trivially copyable and not bool. There is no
  * allocator parameter. An allocation that fails ends the program. There is no
  * move constructor or move assignment, so a vector is copied where C++ would
- * move it. The constructors from a range or a list, insert, erase, emplace,
+ * move it. The constructor from a range, insert, erase, emplace,
  * swap, at, reverse iterators and the comparisons are not provided, so a use
  * of them is diagnosed.
  */

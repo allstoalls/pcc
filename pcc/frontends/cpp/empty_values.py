@@ -133,17 +133,40 @@ def evaluation(argument, coord):
 
 def temporary(parser, dtype, coord):
     """`T{}` or `T()`; the opening bracket is ahead. None for another class."""
-    from pcc.frontends.cpp.class_values import value
-    from pcc.frontends.cpp.classes import empty_list_initialize
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    owner = unqualified(dtype)
+    if not ordinary_class_result_context(parser) or not empty_value(owner):
+        return None
+    if parser._peek().value == "{":
+        from pcc.frontends.cpp.initializers import parse_initializer_list
+        return listed(parser, owner, parse_initializer_list(parser), coord)
+    parser._expect("(")
+    if not parser._accept(")"):
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "a temporary of an empty class is implemented only with an empty initializer", coord)
+    return _object(parser, owner, coord)
+
+
+def listed(parser, dtype, clauses, coord):
+    """The value of a braced list that initializes an empty class, or None for another class."""
     from pcc.frontends.cpp.initializers import ListInitializer
     from pcc.frontends.cpp.references import ordinary_class_result_context
     owner = unqualified(dtype)
     if not ordinary_class_result_context(parser) or not empty_value(owner):
         return None
-    closing = "}" if parser.cursor.take().value == "{" else ")"
-    if not parser._accept(closing):
+    if clauses.clauses:
+        only = clauses.clauses[0]
+        if len(clauses.clauses) == 1 and not isinstance(only, ListInitializer) and unqualified(only.dtype) is owner:
+            return only
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a temporary of an empty class is implemented only with an empty initializer", coord)
+    return _object(parser, owner, coord)
+
+
+def _object(parser, owner, coord):
+    from pcc.frontends.cpp.class_values import value
+    from pcc.frontends.cpp.classes import empty_list_initialize
+    from pcc.frontends.cpp.initializers import ListInitializer
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer = empty_list_initialize(owner, coord, scope=parser.scope)
     body = [parser._decl(name, owner, coord, initializer), c_ast.ID(name, coord)]

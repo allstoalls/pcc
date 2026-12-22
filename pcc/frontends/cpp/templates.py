@@ -552,6 +552,12 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
         if getattr(_innermost(parameter), 'cpp_retained_type', False):
             named_only |= _innermost(parameter).named
             continue
+        if getattr(argument, 'cpp_braced_list', False):
+            from pcc.frontends.cpp.braced_lists import deduction_pairs
+            for pattern, element in deduction_pairs(parameter, argument):
+                if not _deduce_type_pattern(pattern, element, bindings, len(explicit)):
+                    return None
+            continue
         # A by-value T discards top-level cv. A T& pattern does not.
         source = argument if isinstance(parameter, ReferenceType) else unqualified(argument)
         if position < len(lvalues) and lvalues[position] and _forwarded(parameter, len(explicit)):

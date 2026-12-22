@@ -143,8 +143,6 @@ INVALID = (
 
 COPY_CLASS = 'struct S{S(int){}S(const S&){} };'
 DEFERRED = (
-    ('class-direct-list-initialization', COPY_CLASS + 'int f(){S a(1);S b{a};return 0;}', 'cpp.unsupported.constructor-list-initialization'),
-    ('class-copy-list-initialization', COPY_CLASS + 'int f(){S a(1);S b={a};return 0;}', 'cpp.unsupported.constructor-list-initialization'),
     ('implicit-copy-not-synthesized', 'struct S{S(int){} };int f(){S a(1);S b(a);return 0;}', 'cpp.unsupported.class-initialization'),
     ('extra-required-parameter-not-copy-constructor', 'struct S{S(int){}S(const S&,int){} };'
      'int f(){S a(1);S b(a);return 0;}', 'cpp.unsupported.class-initialization'),
@@ -152,8 +150,6 @@ DEFERRED = (
     # The original namespace object precedes the reference default and needs its own lifetime owner.
     ('class-reference-default', 'struct N{};N node;struct H{H(const N&n=node){}};',
      'cpp.unsupported.default-argument-context'),
-    ('incomplete-reference-list-candidate-set', 'struct N{};struct H{H(int){}H(const N&){} };'
-     'int f(){H h{42};return 0;}', 'cpp.unsupported.constructor-list-initialization'),
 )
 
 

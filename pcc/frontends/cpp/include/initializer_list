@@ -1,6 +1,5 @@
-/* C++17 [support.initlist]. Creating a list from braces is a language rule that
- * pcc does not implement yet, so a braced initializer that would call a
- * constructor with such a parameter is diagnosed.
+/* C++17 [support.initlist]. The compiler makes the lists of braced
+ * initializers: it stores the pointer and the size in the two data members.
  */
 #ifndef _PCC_CXX_INITIALIZER_LIST
 #define _PCC_CXX_INITIALIZER_LIST

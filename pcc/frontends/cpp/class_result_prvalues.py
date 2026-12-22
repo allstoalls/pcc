@@ -55,19 +55,27 @@ def parse_prvalue(parser, dtype, coord):
         complete_layout(coord)
     require_context(parser, dtype, coord)
     braced = parser._peek().value == '{'
-    if braced and (dtype.definition.aggregate or not dtype.definition.constructors.overloads):
+    if braced:
+        from pcc.frontends.cpp.initializers import parse_initializer_list
+        return list_prvalue(parser, dtype, parse_initializer_list(parser), coord)
+    from pcc.frontends.cpp.class_values import parse_call_arguments
+    from pcc.frontends.cpp.constructors import parse_constructor_argument
+    arguments = parse_call_arguments(parser, parse_constructor_argument)
+    if (len(arguments) == 1 and unqualified(arguments[0].dtype) is dtype and not arguments[0].lvalue
+            and arguments[0].xvalue_object is None):
+        return arguments[0]  # [dcl.init]/17.6.1: the prvalue itself.
+    return converted(parser, dtype, arguments, coord)
+
+
+def list_prvalue(parser, dtype, clauses, coord, *, copy_initialization=False):
+    """The value that a braced list initializes, of a class with constructors."""
+    require_context(parser, dtype, coord)
+    if dtype.definition.aggregate or not dtype.definition.constructors.overloads:
         raise CppDiagnostic('cpp.unsupported.class-initialization',
                             'a list that initializes a temporary of this class is not implemented', coord)
-    if braced:
-        from pcc.frontends.cpp.constructor_lists import parse_arguments
-        arguments = parse_arguments(parser)
-    else:
-        from pcc.frontends.cpp.class_values import parse_call_arguments
-        from pcc.frontends.cpp.constructors import parse_constructor_argument
-        arguments = parse_call_arguments(parser, parse_constructor_argument)
-        if len(arguments) == 1 and unqualified(arguments[0].dtype) is dtype and not arguments[0].lvalue:
-            return arguments[0]  # [dcl.init]/17.6.1: the prvalue itself.
-    return converted(parser, dtype, arguments, coord, direct_list=braced)
+    from pcc.frontends.cpp.constructor_lists import list_arguments
+    return converted(parser, dtype, list_arguments(parser, clauses), coord, direct_list=True,
+                     copy_initialization=copy_initialization)
 
 
 def converted(parser, dtype, arguments, coord, *, copy_initialization=False, direct_list=False):

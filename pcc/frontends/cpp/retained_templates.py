@@ -28,6 +28,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
 from pcc.frontends.cpp.function_pointers import pointer_to_function
+from pcc.frontends.cpp.range_loops import ahead as range_ahead
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 from pcc.frontends.cpp.template_defaults import has_default
 from pcc.frontends.cpp.templates import (
@@ -103,8 +104,11 @@ def _body_needs_instantiation(parser, tokens, index, names):
         depth += {"{": 1, "}": -1}.get(value, 0)
         if not depth:
             return False
-        if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template")
+        if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
+                      "auto", "try", "throw")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
+            return True
+        if value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None:
             return True
         if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
             return True

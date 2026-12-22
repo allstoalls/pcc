@@ -335,8 +335,8 @@ diagnosed. Alias templates work in namespaces and in classes
 the same type. In
 `const C name = expression`, where `C` is a class template, the arguments come
 from an expression that already is a specialization of `C`. Deduction from
-constructor arguments is diagnosed. `[const] auto name = expression` works for
-local objects and for `static constexpr` members.
+constructor arguments is diagnosed. `auto` works for local objects and for
+`static constexpr` members.
 
 ### Operators and calls
 
@@ -541,6 +541,22 @@ both directions, `void *` to an object pointer, and a class value to `void`
 and parameters bind to its object, and `decltype` gives `T &&`
 ([cast tests](../tests/cpp/test_cpp_static_cast_objects.py)).
 
+A braced list can be an argument, a returned value or the initializer of a
+scalar or a class (`braced_lists.py`). The type of the selected parameter
+decides what the list makes. Overload resolution ranks lists by
+[over.ics.list], and constructors that take a `std::initializer_list` come
+before the others ([over.match.list]). The array of such a list belongs to the
+enclosing block, or to the full-expression if its elements have destructors.
+Aggregates with a destructor, and list arguments that leave out the braces of a
+subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
+
+Range-based `for` works for arrays, lists and classes with `begin` and `end`
+as members or as associated functions (`range_loops.py`). `auto` declares block
+objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
+(`placeholder_types.py`). References to arrays, deduced return types and
+`decltype(auto)` are diagnosed
+([loop tests](../tests/cpp/test_cpp_range_loops.py)).
+
 Parameters, results and locals can be rvalue references (`references.py`). They
 bind to an xvalue or to a temporary, which a local reference keeps for its
 block. Move constructors and move assignments take part in overload resolution,
@@ -613,10 +629,10 @@ own Linux C library has no reader-writer locks, so a program that uses
 `std::vector<T>` holds trivially copyable elements other than `bool`. It grows
 through `operator new` and ends the program when that fails. It has the default,
 size and size-and-value constructors, iterators as pointers, element access,
-`reserve`, `resize`, `push_back`, `pop_back`, `clear` and copies. There is no
-move constructor, so a vector is copied where C++ would move it. Insertion,
-erasure and allocators are diagnosed. `<initializer_list>` provides the class,
-but braces do not create a list yet: `std::vector<int> v{3}` is diagnosed.
+`reserve`, `resize`, `push_back`, `pop_back`, `clear`, copies and construction
+from a `std::initializer_list`. There is no move constructor, so a vector is
+copied where C++ would move it. Insertion, erasure and allocators are
+diagnosed.
 
 Members of these classes that a unit does not use add nothing to its object
 file.
@@ -755,7 +771,7 @@ header that their error names:
 | --- | --- | --- |
 | Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. |
 | `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
-| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, vectors made from initializer lists, array classes with destructors, `try` and `catch` |
+| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, lambdas in templates, array classes with destructors, `try` and `catch` |
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)

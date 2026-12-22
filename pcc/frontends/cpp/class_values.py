@@ -161,25 +161,19 @@ def temporary(parser, dtype, coord):
     definition = owner.definition
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     braced = parser._peek().value == "{"
-    initializer, clauses, statements = None, None, []
-    if definition.constructors.overloads and not (braced and definition.aggregate):
-        if braced:
-            from pcc.frontends.cpp.constructor_lists import parse_arguments
-            arguments = parse_arguments(parser)
-        else:
-            arguments = parse_call_arguments(parser, parse_constructor_argument)
+    initializer, statements = None, []
+    if braced:
+        from pcc.frontends.cpp.initializers import parse_initializer_list
+        return listed(parser, owner, parse_initializer_list(parser), coord)
+    if definition.constructors.overloads:
+        arguments = parse_call_arguments(parser, parse_constructor_argument)
         copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None
         if copied is not None:
             return value(arguments[0].node, owner, coord)
         address = c_ast.UnaryOp("&", c_ast.ID(name, coord), coord)
-        statements = [constructor_call(parser, owner, arguments, address, coord, direct_list=braced,
+        statements = [constructor_call(parser, owner, arguments, address, coord,
                                        initialization_kind="default" if arguments else "value",
-                                       object_type=owner, temporaries=not braced, prvalue=True)]
-    elif braced:
-        from pcc.frontends.cpp.initializers import lower_aggregate_initializer, parse_initializer_list
-        clauses = parse_initializer_list(parser)
-        initializer = lower_aggregate_initializer(owner, clauses, parser.types,
-                                                  parser._convert, scope=parser.scope)
+                                       object_type=owner, temporaries=True, prvalue=True)]
     else:
         arguments = parse_call_arguments(parser, parse_constructor_argument)
         if arguments:
@@ -194,8 +188,39 @@ def temporary(parser, dtype, coord):
         from pcc.frontends.cpp.classes import empty_list_initialize
         initializer = empty_list_initialize(owner, coord, scope=parser.scope)
     body = [parser._decl(name, owner, coord, initializer), *statements, c_ast.ID(name, coord)]
+    return value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
+
+
+def listed(parser, owner, clauses, coord, *, copy_initialization=False):
+    """The class prvalue that a braced list initializes ([dcl.init.list]/3)."""
+    from pcc.frontends.cpp.braced_lists import initialized, list_element
+    from pcc.frontends.cpp.constructor_lists import list_arguments
+    from pcc.frontends.cpp.constructors import constructor_call
+    if list_element(owner) is not None:
+        return initialized(parser, clauses, owner, coord)
+    if not available(parser, owner):
+        from pcc.frontends.cpp.class_result_prvalues import list_prvalue
+        from pcc.frontends.cpp.empty_values import listed as empty_listed
+        return empty_listed(parser, owner, clauses, coord) or list_prvalue(parser, owner, clauses, coord, copy_initialization=copy_initialization)
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    initializer, statements = None, []
+    if owner.definition.aggregate:
+        from pcc.frontends.cpp.initializers import lower_aggregate_initializer
+        initializer = lower_aggregate_initializer(owner, clauses, parser.types, parser._convert, scope=parser.scope)
+    else:
+        arguments = list_arguments(parser, clauses)
+        copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None
+        if copied is not None:
+            return value(copied, owner, coord)
+        address = c_ast.UnaryOp("&", c_ast.ID(name, coord), coord)
+        statements = [constructor_call(parser, owner, arguments, address, coord, direct_list=True,
+                                       copy_initialization=copy_initialization,
+                                       initialization_kind="default" if arguments else "value",
+                                       object_type=owner, temporaries=True, prvalue=True)]
+    body = [parser._decl(name, owner, coord, initializer), *statements, c_ast.ID(name, coord)]
     result = value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
-    result.list_value = clauses
+    if initializer is not None:
+        result.list_value = clauses
     return result
 
 

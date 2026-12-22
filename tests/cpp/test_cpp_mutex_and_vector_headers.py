@@ -13,7 +13,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
@@ -124,13 +124,6 @@ int cpp_test_entry() {
 }
 '''),
 )
-# Trapping stand-ins for what the programs call outside the unit: the static Linux link has no C or C++ library.
-LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
-    '_Znwm', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_Znam', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm',
-    '_ZSt7nothrow', 'abort', 'pthread_create', 'pthread_join', 'pthread_mutex_destroy', 'pthread_mutex_lock',
-    'pthread_mutex_trylock', 'pthread_mutex_unlock', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock',
-    'pthread_rwlock_tryrdlock', 'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
-))
 ADMITTED = (
     '#include <vector>\nint f(){std::vector<int> v{};return v.size();}',
     '#include <initializer_list>\n#include <vector>\nint f(std::initializer_list<int> x){std::vector<int> v(x);return v.size()+x.size();}',
@@ -169,12 +162,8 @@ GAPS = (
     ('#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_lock<std::shared_mutex> g(m);return 0;}', 'cpp.undeclared'),
     ('#include <vector>\nint f(){std::vector<bool> v;return 0;}', 'cpp.static-assertion-failed'),
     ('#include <vector>\nstruct D{~D(){}};int f(){std::vector<D> v;return 0;}', 'cpp.static-assertion-failed'),
-    ('#include <vector>\nint f(){std::vector<int> v{3};return v[0];}', 'cpp.unsupported.constructor-list-initialization'),
-    ('#include <string>\nint f(){std::string s{"ab",1};return s[0];}', 'cpp.unsupported.constructor-list-initialization'),
-    ('#include <vector>\nint f(){std::vector<int> v={1,2};return v[0];}', 'cpp.unsupported.constructor-list-initialization'),
     ('#include <vector>\nint f(){std::vector<int> v;v.emplace_back(1);return v[0];}', 'cpp.no-member'),
     ('#include <vector>\nint f(){std::vector<int> v(3);v.insert(v.begin(),1);return v[0];}', 'cpp.no-member'),
-    ('#include <vector>\nint f(){std::vector<int> v(3);for(int x:v)return x;return 0;}', 'cpp.unsupported.range-for'),
     ('#include <vector>\nint f(){std::vector<int> v(3);return v.at(1);}', 'cpp.no-member'),
     ('#include <vector>\nstd::vector<int> v;int f(){return v.size();}', 'cpp.unsupported.static-class-lifetime'),
 )

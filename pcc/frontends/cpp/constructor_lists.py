@@ -32,25 +32,13 @@ def converting_candidates(group):
 
 
 def parse_arguments(parser):
-    initializer = parse_initializer_list(parser)
-    arguments = []
-    for clause in initializer.clauses:
-        if isinstance(clause, ListInitializer):
-            raise CppDiagnostic(
-                "cpp.unsupported.constructor-list-initialization",
-                "braced constructor arguments require list-specific overload resolution", clause.coord,
-            )
-        if is_class_type(clause.dtype) and len(initializer.clauses) == 1:
-            # [over.match.list] reaches the copy constructor of this class.
-            # The construction owner rejects every other class argument.
-            return [clause]
-        if is_class_type(clause.dtype):
-            raise CppDiagnostic(
-                "cpp.unsupported.class-initialization",
-                "class constructor arguments require copy/conversion lifetime semantics", clause.node.coord,
-            )
-        arguments.append(parser._decay_array(clause))
-    return arguments
+    """The clauses of the list ahead, as the arguments of a constructor."""
+    return list_arguments(parser, parse_initializer_list(parser))
+
+
+def list_arguments(parser, initializer):
+    from pcc.frontends.cpp.braced_lists import arguments_of
+    return [parser._decay_array(argument) for argument in arguments_of(initializer)]
 
 
 def require_simple_candidates(group, coord, arguments, owner):
@@ -81,7 +69,7 @@ def check_arguments(parser, arguments, parameters):
             if direct_binding(expression, dtype) or expression.xvalue_object is not None:
                 continue
             dtype = unqualified(dtype.referent)  # The temporary that the reference binds.
-        if not is_class_type(dtype):
+        if not is_class_type(dtype) and not getattr(expression.dtype, "cpp_braced_list", False):
             check_list_conversion(expression, dtype, parser.types, expression.node.coord)
 
 
@@ -93,14 +81,16 @@ def sequence_arguments(parser, arguments, parameters, *, result_type=None):
     cannot bind directly gets a temporary, as in an ordinary call. Saving the
     bound address, not the referent value, preserves aliasing across clauses.
     """
+    from pcc.frontends.cpp.constructors import convert_constructor_argument
     from pcc.frontends.cpp.references import materialize_arguments
     declarations, values = [], []
     for expression, dtype in zip(arguments, parameters):
         coord = expression.node.coord
-        if isinstance(dtype, ReferenceType):
-            bound, (expression,) = materialize_arguments(parser, [expression], [dtype], coord, result_type=result_type)
-            declarations.extend(bound)
-        converted = parser._convert(expression, dtype, coord)
+        bound, (expression,) = materialize_arguments(parser, [expression], [dtype], coord, result_type=result_type)
+        declarations.extend(bound)
+        if expression is None:
+            continue  # An empty class, which the C function has no parameter for.
+        converted = convert_constructor_argument(parser, expression, dtype, coord)
         name = parser._fresh_projection_name("__pcc_cpp_constructor_arg_")
         declarations.append(parser._decl(name, dtype, coord, converted))
         values.append(c_ast.ID(name, coord))

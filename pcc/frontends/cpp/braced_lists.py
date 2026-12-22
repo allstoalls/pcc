@@ -1,0 +1,358 @@
+"""Braced lists that initialize a parameter, and std::initializer_list.
+
+N4659 [dcl.init.list], [over.ics.list], [over.match.list]. A list has no type,
+so an argument that is one has the placeholder type BracedType. Overload
+resolution ranks it against each parameter with `rank`, and the selected
+parameter's type decides with `initialized` what the list makes.
+
+A std::initializer_list<E> refers to an array of its elements. The array has
+the storage of a temporary: it belongs to the enclosing block, or to the
+full-expression if its elements have destructors.
+
+Explicit gaps: lists of such elements that outlive their full-expression,
+aggregates whose subaggregates have no braces of their own as arguments,
+arrays by reference, and templates that bind their body once.
+"""
+from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.initializers import ListInitializer, check_list_conversion, parse_initializer_list
+from pcc.frontends.cpp.sema import Symbol, resolve_overload
+from pcc.frontends.cpp.types import ArrayType, PointerType, ReferenceType, array_type, function_type, unqualified
+
+
+class BracedType:
+    """Stands for the type of an argument that is a braced list."""
+
+    cpp_braced_list = True
+
+    def __init__(self, initializer, excluded=None):
+        self.initializer = initializer
+        # [over.best.ics]/4.5: the class whose only list element this is. The
+        # list does not convert to it for the class's own copy constructor.
+        self.excluded = excluded
+
+
+def braced(dtype):
+    return isinstance(dtype, BracedType)
+
+
+def unsupported(coord, message):
+    raise CppDiagnostic("cpp.unsupported.braced-lists", message, coord)
+
+
+def argument(initializer, excluded=None):
+    """The argument expression of a list."""
+    from pcc.frontends.cpp.parser import Expression
+    return Expression(c_ast.InitList([], initializer.coord), BracedType(initializer, excluded))
+
+
+def parse_argument(parser):
+    """The argument at `{`, or None if no list starts here."""
+    if parser._peek().value != "{":
+        return None
+    return argument(parse_initializer_list(parser))
+
+
+def list_element(dtype):
+    """E of std::initializer_list<E>, or None for another type."""
+    dtype = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
+    origin = getattr(dtype, "template_origin", None)
+    if (origin is None or origin.name != "initializer_list" or not dtype.template_arguments
+            or origin.owner is None or origin.owner.namespace_path() != ("std",)):
+        return None
+    return dtype.template_arguments[0]
+
+
+def _clause_rank(clause, dtype, types, user_conversions=True):
+    from pcc.frontends.cpp.references import conversion_rank, value_conversion_rank
+    if isinstance(clause, ListInitializer):
+        return rank(clause, dtype, types, user_conversions=user_conversions)
+    convert = conversion_rank if isinstance(dtype, ReferenceType) else value_conversion_rank
+    if convert is conversion_rank:
+        return conversion_rank(clause.dtype, dtype, clause.lvalue, types, clause.null_pointer,
+                               user_conversions=user_conversions)
+    return value_conversion_rank(clause.dtype, dtype, types, clause.null_pointer, lvalue=clause.lvalue,
+                                 user_conversions=user_conversions)
+
+
+def _complete(dtype, coord):
+    complete_layout = getattr(dtype, "complete_layout", None)
+    if complete_layout is not None and not dtype.complete:
+        complete_layout(coord)
+    return dtype.complete and dtype.definition is not None
+
+
+def rank(initializer, destination, types, *, user_conversions=True, excluded=None):
+    """[over.ics.list]: the rank of the conversion of this list to a parameter's type, or None."""
+    from pcc.frontends.cpp.references import USER_CONVERSION, binds_temporary
+    if isinstance(destination, ReferenceType):
+        if not destination.rvalue and not binds_temporary(destination.referent):
+            return None
+        destination = destination.referent
+    dtype = unqualified(destination)
+    clauses = initializer.clauses
+    element = list_element(dtype)
+    if element is not None:
+        worst = 0
+        for clause in clauses:
+            ranked = _clause_rank(clause, element, types, user_conversions)
+            if ranked is None:
+                return None
+            worst = max(worst, ranked)
+        return worst
+    if array_type(dtype) or function_type(dtype):
+        return None
+    if not is_class_type(dtype):
+        if not clauses:
+            return 0
+        if len(clauses) != 1 or isinstance(clauses[0], ListInitializer):
+            return None
+        return _clause_rank(clauses[0], dtype, types, user_conversions)
+    if len(clauses) == 1 and not isinstance(clauses[0], ListInitializer) and is_class_type(clauses[0].dtype):
+        ranked = _clause_rank(clauses[0], dtype, types, False)
+        if ranked is not None:
+            return ranked  # [over.ics.list]/2, for the same class or a derived one.
+    if not user_conversions or dtype is excluded or not _complete(dtype, initializer.coord):
+        return None
+    if dtype.definition.aggregate:
+        return USER_CONVERSION if _aggregate_accepts(dtype, clauses, types, initializer.coord) else None
+    if not clauses and any(not candidate.parameters for candidate in dtype.definition.constructors.overloads):
+        return USER_CONVERSION
+    try:
+        select(dtype, dtype.definition.constructors, arguments_of(initializer), types, initializer.coord)
+    except CppDiagnostic as error:
+        if error.code == "cpp.no-viable-overload":
+            return None
+        if error.code not in ("cpp.ambiguous-overload", "cpp.use-of-deleted-function"):
+            raise
+    return USER_CONVERSION
+
+
+def _aggregate_accepts(dtype, clauses, types, coord):
+    """[over.ics.list]/7: whether aggregate initialization from these clauses is possible."""
+    members = dtype.definition.members[:1] if dtype.is_union else dtype.definition.members
+    if len(clauses) > len(members):
+        if any(array_type(member.dtype) or is_class_type(member.dtype) for member in members):
+            unsupported(coord, "an argument list that leaves out the braces of a subaggregate is not implemented")
+        return False
+    for clause, member in zip(clauses, members):
+        if array_type(member.dtype) or is_class_type(member.dtype) and not isinstance(clause, ListInitializer) and (
+                _clause_rank(clause, member.dtype, types) is None):
+            unsupported(coord, "an argument list that initializes this subaggregate is not implemented")
+        if _clause_rank(clause, member.dtype, types) is None:
+            return False
+    return True
+
+
+def deduction_pairs(parameter, source):
+    """[temp.deduct.call]/1: the patterns and types that a list argument gives to deduction.
+
+    Only a parameter std::initializer_list<P'> deduces P', from each element.
+    """
+    pattern = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
+    symbol = getattr(pattern, "symbol", None)
+    if (not getattr(pattern, "cpp_template_id_pattern", False) or symbol.name != "initializer_list"
+            or symbol.owner is None or symbol.owner.namespace_path() != ("std",)):
+        return []
+    element = pattern.arguments[0]
+    pairs = []
+    for clause in source.initializer.clauses:
+        if isinstance(clause, ListInitializer):
+            continue
+        dtype = clause.dtype
+        if array_type(dtype):
+            dtype = PointerType(dtype.element)
+        elif function_type(dtype):
+            dtype = PointerType(dtype)
+        pairs.append((element, unqualified(dtype)))
+    return pairs
+
+
+def compare(source, first, second, types):
+    """[over.ics.rank]/3 for a list: -1 if it converts better to `first`, 1 if to `second`."""
+    from pcc.frontends.cpp.references import compare as compare_types
+    lists = list_element(first) is not None, list_element(second) is not None
+    if lists[0] != lists[1]:
+        return -1 if lists[0] else 1
+    a = rank(source.initializer, first, types, excluded=source.excluded)
+    b = rank(source.initializer, second, types, excluded=source.excluded)
+    if a != b:
+        return -1 if a < b else 1
+    first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
+    if first_ref and second_ref and unqualified(first.referent) == unqualified(second.referent):
+        return 0 if first.rvalue == second.rvalue else -1 if first.rvalue else 1
+    clauses = source.initializer.clauses
+    if len(clauses) == 1 and not isinstance(clauses[0], ListInitializer) and not lists[0]:
+        return compare_types(clauses[0].dtype, first, second, types, clauses[0].null_pointer)
+    return 0
+
+
+def arguments_of(initializer):
+    """The clauses as the arguments of a constructor."""
+    return [argument(clause) if isinstance(clause, ListInitializer) else clause for clause in initializer.clauses]
+
+
+def listed_again(arguments, coord):
+    """The list whose clauses these arguments are."""
+    return ListInitializer([item.dtype.initializer if braced(item.dtype) else item for item in arguments], coord)
+
+
+def _resolve(group, arguments, types, coord):
+    return resolve_overload(group, [item.dtype for item in arguments], types, coord,
+                            [item.null_pointer for item in arguments],
+                            [item.lvalue or item.assignment_result for item in arguments])
+
+
+def _takes_list(constructor):
+    """[dcl.init.list]/2: an initializer-list constructor."""
+    if not constructor.parameters or list_element(constructor.parameters[0]) is None:
+        return False
+    defaults = getattr(constructor, "default_arguments", ())
+    return len(constructor.parameters) == 1 or (
+        len(defaults) == len(constructor.parameters) and all(value is not None for value in defaults[1:]))
+
+
+def select(owner, group, arguments, types, coord):
+    """[over.match.list]: the constructor for a list and its arguments.
+
+    The constructors that take a std::initializer_list come first, with the
+    whole list as one argument. If none is viable, every constructor takes the
+    clauses as its arguments.
+    """
+    lists = Symbol(group.name, group.kind, group.coord)
+    lists.overloads = [candidate for candidate in group.overloads if _takes_list(candidate)]
+    if lists.overloads:
+        whole = [argument(listed_again(arguments, coord))]
+        try:
+            return _resolve(lists, whole, types, coord), whole
+        except CppDiagnostic as error:
+            if error.code != "cpp.no-viable-overload":
+                raise
+    if len(arguments) == 1 and braced(arguments[0].dtype):
+        arguments = [argument(arguments[0].dtype.initializer, owner)]
+    return _resolve(group, arguments, types, coord), arguments
+
+
+def initialized(parser, initializer, dtype, coord):
+    """The value that copy-list-initialization of a `dtype` object makes."""
+    from pcc.frontends.cpp.class_values import listed, value
+    from pcc.frontends.cpp.constants import converted_fact
+    from pcc.frontends.cpp.initializers import _lower_scalar
+    from pcc.frontends.cpp.parser import Expression
+    dtype = unqualified(dtype)
+    element = list_element(dtype)
+    clauses = initializer.clauses
+    if element is not None and not _copies(clauses, dtype):
+        return value(_backed(parser, dtype, element, clauses, coord), dtype, coord)
+    if is_class_type(dtype):
+        if _copies(clauses, dtype):
+            return clauses[0]
+        _complete(dtype, coord)
+        return listed(parser, dtype, initializer, coord, copy_initialization=True)
+    node = _lower_scalar(dtype, initializer, parser.types, parser._convert, coord)
+    typename = c_ast.Typename(None, [], parser._scalar_type(None, dtype, coord), coord)
+    fact = None
+    if clauses:
+        fact = converted_fact(parser._constant_fact(clauses[0]), dtype, parser.types, coord)
+    return Expression(c_ast.Cast(typename, node, coord), dtype, constant_fact=fact)
+
+
+def _copies(clauses, dtype):
+    """Whether the one clause is an object of this class or of a derived one."""
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    return (len(clauses) == 1 and not isinstance(clauses[0], ListInitializer) and is_class_type(clauses[0].dtype)
+            and (unqualified(clauses[0].dtype) is dtype or derived_to_base(clauses[0].dtype, dtype)))
+
+
+def _backed(parser, dtype, element, clauses, coord):
+    """[dcl.init.list]/5: the std::initializer_list<element> of an array with these elements."""
+    from pcc.frontends.cpp.class_values import full_expression_storage, trivially_copied
+    members = dtype.definition.members if _complete(dtype, coord) else ()
+    if len(members) != 2 or not isinstance(unqualified(members[0].dtype), PointerType):
+        unsupported(coord, "this std::initializer_list does not hold a pointer and a size")
+    name = parser._fresh_projection_name("__pcc_cpp_list_")
+    count = c_ast.Constant("int", str(len(clauses)), coord)
+    if not clauses:
+        first = c_ast.Constant("int", "0", coord)
+        return _object(parser, dtype, [], first, count, coord)
+    stored = unqualified(element)
+    if is_class_type(stored) and not trivially_copied(stored):
+        return _object(parser, dtype, [_constructed(parser, stored, name, clauses, coord)],
+                       c_ast.ID(name, coord), count, coord)
+    storage = full_expression_storage(parser)
+    if storage is None:
+        unsupported(coord, "a list here has no block that owns its elements")
+    storage.append(parser._decl(name, ArrayType(stored, len(clauses)), coord))
+    stores = []
+    for index, clause in enumerate(clauses):
+        target = c_ast.ArrayRef(c_ast.ID(name, coord), c_ast.Constant("int", str(index), coord), coord)
+        stores.append(c_ast.Assignment("=", target, _element(parser, clause, stored, coord), coord))
+    return _object(parser, dtype, stores, c_ast.ID(name, coord), count, coord)
+
+
+def _object(parser, dtype, statements, first, count, coord):
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    declaration = parser._decl(name, dtype, coord, c_ast.InitList([first, count], coord))
+    return c_ast.StmtExpr(c_ast.Compound([*statements, declaration, c_ast.ID(name, coord)], coord), coord)
+
+
+def _element(parser, clause, dtype, coord):
+    """The C value that copy-initializes one element."""
+    from pcc.frontends.cpp.class_values import converted_value, same_class_value
+    if isinstance(clause, ListInitializer):
+        return initialized(parser, clause, dtype, coord).node
+    if not is_class_type(dtype):
+        check_list_conversion(clause, dtype, parser.types, coord)
+        return parser._convert(clause, dtype, coord)
+    node = same_class_value(parser, clause, dtype)
+    if node is None:
+        node = converted_value(parser, clause, dtype, coord)
+    if node is None:
+        unsupported(coord, "this conversion of a list element is not implemented")
+    return node
+
+
+def _constructed(parser, dtype, name, clauses, coord):
+    """The statement that constructs an array of temporaries, which the full-expression destroys."""
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_result_lifetimes import construct
+    from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.class_temporaries import own
+    from pcc.frontends.cpp.parser import Expression
+    statements = []
+    for index, clause in enumerate(clauses):
+        place = c_ast.ArrayRef(c_ast.ID(name, coord), c_ast.Constant("int", str(index), coord), coord)
+        address = Expression(c_ast.UnaryOp("&", place, coord), PointerType(dtype))
+        if isinstance(clause, ListInitializer):
+            clause = initialized(parser, clause, dtype, coord)
+        if not pending_node(clause.node) or unqualified(clause.dtype) is not dtype:
+            clause = converted(parser, dtype, [parser._decay_array(clause)], coord, copy_initialization=True)
+        statements.append(construct(parser, clause, dtype, address, coord))
+    construction = c_ast.Compound(statements, coord)
+    own(parser, construction, Symbol("<temporary>", "value", coord, dtype=ArrayType(dtype, len(clauses)), c_name=name))
+    return construction
+
+
+def deduce_placeholder(parser, initializer, coord):
+    """[dcl.spec.auto]: `auto x = {...}` declares a std::initializer_list."""
+    from pcc.frontends.cpp.placeholder_types import initializer_type
+    elements = []
+    for clause in initializer.clauses:
+        if isinstance(clause, ListInitializer):
+            raise CppDiagnostic("cpp.invalid-placeholder", "a nested list has no type to deduce", clause.coord)
+        elements.append(initializer_type(parser, clause, coord))
+    if not elements or any(element != elements[0] for element in elements):
+        raise CppDiagnostic("cpp.invalid-placeholder", "the elements of this list do not have one type", coord)
+    return specialization(parser, elements[0], coord)
+
+
+def specialization(parser, element, coord):
+    """std::initializer_list<element>, whose template the unit must have declared."""
+    std = parser.scope.global_scope().names.get("std")
+    template = None if std is None or std.namespace_scope is None else std.namespace_scope.lookup_qualified(
+        "initializer_list", coord, ("class-template",))
+    if template is None:
+        raise CppDiagnostic("cpp.missing-initializer-list", "a list needs the header <initializer_list>", coord)
+    from pcc.frontends.cpp.class_templates import specialization as specialized
+    return specialized(parser, template, (element,), coord)

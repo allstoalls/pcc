@@ -8,7 +8,7 @@ setjmp/longjmp handling, temporary lifetime extension or an EH runtime.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import unqualified
+from pcc.frontends.cpp.types import array_type, unqualified
 
 
 class AutomaticLifetimes:
@@ -32,6 +32,8 @@ class AutomaticLifetimes:
 
     def register(self, parser, symbol, initializer=None, *, aggregate_initialization=False):
         owner = unqualified(symbol.dtype)
+        while array_type(owner):
+            owner = unqualified(owner.element)
         if not is_class_type(owner):
             return
         from pcc.frontends.cpp.destructors import member_destructors
@@ -79,6 +81,9 @@ class AutomaticLifetimes:
                     address = symbol.subobject_address(this, coord)  # A base subobject.
                 else:
                     object_node = c_ast.ID(symbol.c_name, coord)
+                    if array_type(symbol.dtype):
+                        calls.append(self._destroy_array(symbol, destructor, object_node, coord))
+                        continue
                     if this is not None:
                         object_node = c_ast.StructRef(c_ast.ID(this.c_name, coord), "->", object_node, coord)
                     address = c_ast.UnaryOp("&", object_node, coord)
@@ -88,6 +93,25 @@ class AutomaticLifetimes:
                     self.cleanup_destructors[call] = destructor
                 calls.append(call)
         return calls
+
+    def _destroy_array(self, symbol, destructor, array, coord):
+        """[class.dtor]: the elements in the reverse order of their construction."""
+        count, first = 1, array
+        dtype = symbol.dtype
+        while array_type(dtype):
+            count *= dtype.bound
+            first = c_ast.ArrayRef(first, c_ast.Constant("int", "0", coord), coord)
+            dtype = unqualified(dtype.element)
+        name = symbol.c_name + "_left"
+        place = c_ast.BinaryOp("+", c_ast.UnaryOp("&", first, coord), c_ast.ID(name, coord), coord)
+        call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([place], coord), coord)
+        if self.cleanup_destructors is not None:
+            self.cleanup_destructors[call] = destructor
+        left = c_ast.TypeDecl(name, [], c_ast.IdentifierType(["unsigned", "long"], coord), coord)
+        return c_ast.Compound([
+            c_ast.Decl(name, [], [], [], left, c_ast.Constant("int", str(count), coord), None, coord),
+            c_ast.While(c_ast.UnaryOp("p--", c_ast.ID(name, coord), coord), c_ast.Compound([call], coord), coord),
+        ], coord)
 
     def current_cleanup(self, coord):
         return self.cleanup(len(self.frames) - 1, coord)

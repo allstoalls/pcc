@@ -654,6 +654,13 @@ def construct_local(parser, symbol):
                 arguments = [expression]
             else:
                 arguments = [parser._decay_array(expression)]
+    from pcc.frontends.cpp.braced_lists import list_element
+    if direct_list and list_element(dtype) is not None and not (
+            len(arguments) == 1 and unqualified(arguments[0].dtype) is dtype):
+        # [dcl.init.list]/3.5: the elements live as long as this object.
+        from pcc.frontends.cpp.braced_lists import initialized, listed_again
+        arguments = [initialized(parser, listed_again(arguments, symbol.coord), dtype, symbol.coord)]
+        direct_list = False
     if len(arguments) == 1 and is_class_type(arguments[0].dtype):
         from pcc.frontends.cpp.class_values import same_class_value
         copied = same_class_value(parser, arguments[0], dtype)
@@ -685,6 +692,10 @@ def construct_local(parser, symbol):
 
 def parse_constructor_argument(parser):
     """A C1 reference slot may borrow a class glvalue without fetching it."""
+    from pcc.frontends.cpp.braced_lists import parse_argument
+    expression = parse_argument(parser)
+    if expression is not None:
+        return expression
     expression = parser._expression()
     # Ordinary function calls retain their separate class-value/ADL boundary.
     parser._require_value(expression, allow_class=True,
@@ -813,12 +824,14 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
     value_initialization = direct_list and not arguments and any(
         not candidate.parameters for candidate in group.overloads)
     if direct_list and not value_initialization:
-        from pcc.frontends.cpp.constructor_lists import require_simple_candidates
-        require_simple_candidates(group, coord, arguments, dtype)
-    selected = resolve_overload(group,
-                                [arg.dtype for arg in arguments], parser.types, coord,
-                                [arg.null_pointer for arg in arguments], [arg.lvalue or arg.assignment_result for arg in arguments],
-                                user_conversions=direct_list or not copy_initialization)
+        from pcc.frontends.cpp.braced_lists import select
+        selected, arguments = select(dtype, group, arguments, parser.types, coord)
+    else:
+        selected = resolve_overload(group,
+                                    [arg.dtype for arg in arguments], parser.types, coord,
+                                    [arg.null_pointer for arg in arguments],
+                                    [arg.lvalue or arg.assignment_result for arg in arguments],
+                                    user_conversions=direct_list or not copy_initialization)
     if access_object is None:
         parser.scope.check_member_access(selected, coord)
     else:

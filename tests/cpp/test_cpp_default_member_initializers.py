@@ -80,7 +80,6 @@ UNSUPPORTED_DMI = (
     'struct S{int n=42,m=1;};',
     'struct S{int n=42;};int f(){S s{};return s.n;}',
     'struct S{int n=42;};int f(){S s{1};return s.n;}',
-    'struct S{int n=42;};int f(){S s;S t=s;return t.n;}',
     'struct S{int n=42;};int f(){S s[2];return 0;}',
     'struct S{int n=42;};S s;',
     'struct S{int n=42;};int f(){S s();return 0;}',

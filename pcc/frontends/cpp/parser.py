@@ -2481,9 +2481,6 @@ class CppParser:
             jump = c_ast.Break(token.coord) if token.value == "break" else c_ast.Continue(token.coord)
             return self.lifetimes.jump(token.value, jump, token.coord)
         if self._accept("return"):
-            if self._peek().value == "{" and self.class_result_projection is not None:
-                raise CppDiagnostic("cpp.unsupported.returned-lists",
-                                    "a list that initializes this class result is not implemented", token.coord)
             if self._peek().value == "{":
                 from pcc.frontends.cpp.returned_lists import parse as parse_returned_list
                 expression = parse_returned_list(self, token.coord)
@@ -2698,10 +2695,15 @@ class CppParser:
             self.lifetimes.register(self, symbol, init, aggregate_initialization=aggregate_initialization)
             return declaration
         from pcc.frontends.cpp.function_pointers import select
-        if self._accept("="):
-            if is_enum_type(dtype) and self._peek().value == "{":
-                raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
-                                    "enum copy-list initialization is not implemented", self._peek().coord)
+        equals = self._accept("=")
+        if is_enum_type(dtype) and self._peek().value == "{":
+            raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
+                                "enum list initialization requires context-sensitive rules", self._peek().coord)
+        if self._peek().value == "{" and self.template_function is None:
+            from pcc.frontends.cpp.braced_lists import initialized
+            initializer = initialized(self, parse_initializer_list(self), dtype, name.coord)
+            init = self._convert(initializer, dtype, name.coord)
+        elif equals is not None:
             expression = select(self, self._expression(), dtype, name.coord)
             self._require_value(expression)
             init = self._convert(expression, dtype, name.coord)
@@ -2715,18 +2717,12 @@ class CppParser:
             initializer = expression
             direct_initializer = True
             self._expect(")")
-        elif is_enum_type(dtype) and self._peek().value == "{":
-            raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
-                                "enum direct-list initialization requires context-sensitive rules", self._peek().coord)
         # A dependent const local can become a class object. Its lifetime
         # gap or scalar initialization error belongs to typed substitution.
         if (isinstance(dtype, ConstType) and initializer is None
                 and not (getattr(self, 'class_template_method', None) is not None
                          and dependent(dtype))):
             raise CppDiagnostic("cpp.const-initializer", "const objects require an initializer", name.coord)
-        if for_init and self._peek().value == ":":
-            raise CppDiagnostic("cpp.unsupported.range-for",
-                                "range-for requires range binding and lifetime semantics", self._peek().coord)
         self._end_init_declarator()
         if init is not None and self.template_function is None:
             from pcc.frontends.cpp.class_temporaries import end_value
@@ -2760,6 +2756,10 @@ class CppParser:
     def _for_statement(self):
         start = self._expect("for")
         self._expect("(")
+        from pcc.frontends.cpp.range_loops import ahead as range_ahead, parse as parse_range_loop
+        colon = range_ahead(self.cursor.tokens, self.cursor.position)
+        if colon is not None:
+            return parse_range_loop(self, colon, start.coord)
         parent = self.scope
         self.scope = Scope(parent)
         self.lifetimes.enter()
@@ -4190,16 +4190,21 @@ class CppParser:
         self._expect(",")
         return False
 
+    def _call_argument(self, allow_class):
+        from pcc.frontends.cpp.braced_lists import parse_argument
+        expression = parse_argument(self)
+        if expression is None:
+            expression = self._expression()
+            self._require_value(expression, allow_class=allow_class,
+                                object_address=allow_class and is_class_type(expression.dtype))
+        return expression
+
     def _call_arguments(self):
         from pcc.frontends.cpp.references import ordinary_class_result_context
         arguments = []
         if not self._accept(")"):
             while True:
-                expression = self._expression()
-                allow_class = ordinary_class_result_context(self)
-                self._require_value(expression, allow_class=allow_class,
-                                    object_address=allow_class and is_class_type(expression.dtype))
-                arguments.append(expression)
+                arguments.append(self._call_argument(ordinary_class_result_context(self)))
                 if self._accept(")"):
                     break
                 self._expect(",")
@@ -4402,10 +4407,7 @@ class CppParser:
             allow_class_arguments = ordinary_class_result_context(self)
             if not self._accept(")"):
                 while True:
-                    expression = self._expression()
-                    self._require_value(expression, allow_class=allow_class_arguments,
-                                        object_address=allow_class_arguments and is_class_type(expression.dtype))
-                    arguments.append(expression)
+                    arguments.append(self._call_argument(allow_class_arguments))
                     if self._accept(")"):
                         break
                     self._expect(",")

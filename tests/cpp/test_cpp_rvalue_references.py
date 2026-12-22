@@ -12,7 +12,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = [
@@ -237,7 +237,6 @@ GAPS = [
     ('int main(){int x=3,y=4;return (x,static_cast<int&&>(y))-4;}', 'cpp.unsupported.references'),
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
     ('struct A{int v;A(int x):v(x){}A(const A&o):v(o.v+10){}A(A&&o):v(o.v+100){}~A(){}};struct B:A{B(int x):A(x){}};A f(B&b){return static_cast<B&&>(b);}int main(){B b(1);return f(b).v-101;}', 'cpp.unsupported.class-result-prvalue'),
-    ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v+10){}S(S&&o):v(o.v+100){}~S(){}};int main(){S a(1);S b=static_cast<S&&>(a);S c{static_cast<S&&>(a)};S&&d=static_cast<S&&>(a);S e(d);return b.v+c.v+e.v+d.v-214;}', 'cpp.unsupported.constructor-list-initialization'),
     ('struct S{int v;S(int x):v(x){}S(const S&)=delete;S(S&&o):v(o.v+1){}~S(){}};int f(S s){return s.v;}int main(){S a(4);return f(static_cast<S&&>(a))-5;}', 'cpp.unsupported.class-value-abi'),
     ('struct S{int v;S(int x):v(x){}S(S&&o):v(o.v+1){}};S*f(S&&s){return new S(static_cast<S&&>(s));}int main(){S a(4);S*p=f(static_cast<S&&>(a));int r=p->v;delete p;return r-5;}', 'cpp.unsupported.class-values'),
     ('struct S{int v;S(int x):v(x){}S(S&&o):v(o.v+1){}~S(){}};struct T{S s;T(int x):s(x){}};int main(){T a(4);T b(static_cast<T&&>(a));return b.s.v-5;}', 'cpp.unsupported.destructor-subobjects'),
@@ -252,7 +251,8 @@ def units(source, target='arm64-apple-darwin'):
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
     linux = units(source, 'x86_64-unknown-linux-gnu')
-    assert compile_host_cpp(linux) == compile_host_cpp(linux)
+    artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+    assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

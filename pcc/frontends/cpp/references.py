@@ -156,6 +156,10 @@ def base_compatible(source, destination, lvalue):
 
 
 def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, user_conversions=True):
+    if getattr(source, "cpp_braced_list", False):
+        from pcc.frontends.cpp.braced_lists import rank as list_rank
+        return list_rank(source.initializer, destination, types, user_conversions=user_conversions,
+                         excluded=source.excluded)
     if destination.rvalue:
         # [over.ics.ref]/3, [dcl.init.ref]/5.4: an rvalue reference does not
         # bind to an lvalue of its type or remove a const. It binds to the
@@ -186,6 +190,8 @@ USER_CONVERSION = 4
 
 def value_conversion_rank(source, destination, types, null_pointer=False, *, lvalue=False, user_conversions=True):
     """[over.best.ics]/6: the rank of initializing a parameter or a temporary."""
+    if getattr(source, "cpp_braced_list", False):
+        return conversion_rank(source, destination, lvalue, types, null_pointer, user_conversions=user_conversions)
     from pcc.frontends.cpp.inheritance import derived_to_base
     if derived_to_base(source, destination):
         return 2
@@ -198,6 +204,9 @@ def value_conversion_rank(source, destination, types, null_pointer=False, *, lva
 
 
 def compare(source, first, second, types, null_pointer=False):
+    if getattr(source, "cpp_braced_list", False):
+        from pcc.frontends.cpp.braced_lists import compare as compare_lists
+        return compare_lists(source, first, second, types)
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
     a = first.referent if first_ref else first
     b = second.referent if second_ref else second
@@ -320,6 +329,12 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
     declarations, result = [], []
     for index, argument in enumerate(arguments):
         target = parameters[index] if index < len(parameters) else None
+        if getattr(argument.dtype, "cpp_braced_list", False):
+            if target is None:
+                raise CppDiagnostic("cpp.invalid-conversion", "a braced list cannot initialize a variadic argument", coord)
+            from pcc.frontends.cpp.braced_lists import initialized
+            argument = initialized(parser, argument.dtype.initializer,
+                                   target.referent if isinstance(target, ReferenceType) else target, coord)
         if target is not None and accepts(parser, argument, target, coord):
             evaluated = evaluation(argument, coord)
             if evaluated is not None:

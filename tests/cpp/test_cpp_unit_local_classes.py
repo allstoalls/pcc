@@ -133,7 +133,6 @@ GAPS = (
     ('inline int f(){static int n=0;return ++n;}int main(){return f();}', 'cpp.unsupported.static-initialization-analysis'),
     ('inline int f(int a){if(a){static const int n=1;return n;}static const int n=2;return n;}int main(){return f(1);}', 'cpp.unsupported.static-initialization-analysis'),
     ('template<class T>int f(T x){static const double d=1.5;return x*d;}int main(){return f(1);}', 'cpp.unsupported.static-initialization-analysis'),
-    ('struct At{long v;At(long d):v(d){}At(const At&o):v(o.v+1){}};int main(){At b{5};At c{b};return c.v;}', 'cpp.unsupported.constructor-list-initialization'),
 )
 
 
