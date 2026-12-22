@@ -13,6 +13,7 @@ the same program.
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import subprocess
 
 import pytest
@@ -24,6 +25,8 @@ from pcc.diagnostics.ir_metamorph import (
     recovery_gaps,
     second_run_changes,
 )
+from pcc.ir.structured.interpreter import execute_ir
+from tests.ir_programs import inputs, matches, program, through_slots
 from tests.owned_ir_validation import verify_ir_text
 from tests.rust.str_execution import (
     DARWIN_U64_OBSERVER,
@@ -501,6 +504,112 @@ entry:
 """
     verify_ir_text(text)
     assert _link_and_run(text, tmp_path, "c-projection", monkeypatch, str(route)) == expected
+
+
+def _native_matches(text, checks, target=None):
+    target = target or HOST_TARGET
+    return f'target triple = "{target}"\n{text}' + matches(checks, "pcc_meta_entry")
+
+
+_ONE_BIT_CONSUMERS = {
+    "branch": "  br i1 %t, label %a, label %b\na:\n  ret i8 1\nb:\n  ret i8 0",
+    "phi": "  br label %m\nm:\n  %p = phi i1 [ %t, %entry ]\n  br i1 %p, label %a, label %b\n"
+           "a:\n  ret i8 1\nb:\n  ret i8 0",
+    "select": "  %r = select i1 %t, i8 1, i8 0\n  ret i8 %r",
+    "sext": "  %r = sext i1 %t to i8\n  ret i8 %r",
+    "equal": "  %c = icmp eq i1 %t, true\n  %r = zext i1 %c to i8\n  ret i8 %r",
+    "signed": "  %c = icmp slt i1 %t, false\n  %r = zext i1 %c to i8\n  ret i8 %r",
+    "unsigned": "  %c = icmp ult i1 false, %t\n  %r = zext i1 %c to i8\n  ret i8 %r",
+}
+
+
+def _one_bit_programs(consumer):
+    """Return the text and checks for every i1 producer read by ``consumer``."""
+    operations = ("add", "sub", "mul", "and", "or", "xor", "udiv", "sdiv", "urem", "srem",
+                  "shl", "lshr", "ashr")
+    producers = [f"  %m = icmp ugt i8 %x, 5\n  %t = {op} i1 {left}, {right}\n"
+                 for op in operations for other in ("%n", "%m", "true", "-1")
+                 for left, right in (("%n", other), (other, "%n"))]
+    producers.append("  %t = select i1 %n, i1 -1, i1 false\n")
+    producers += [f"  %w = zext i8 %x to i{width}\n  %s = add i{width} %w, 2\n"
+                  f"  %t = trunc i{width} %s to i1\n" for width in (16, 32, 64)]
+    producers += ["  %t = trunc i8 %x to i1\n", "  %t = trunc i64 6 to i1\n"]
+    text, checks = "", []
+    for index, producer in enumerate(producers):
+        name = f"q{index}"
+        source = (f"define i8 @{name}(i8 %x, i8 %y, i1 %n) {{\nentry:\n"
+                  f"{producer}{_ONE_BIT_CONSUMERS[consumer]}\n}}\n")
+        text += source
+        for arguments in ((x, 0, n) for x in (1, 2, 16) for n in (0, 1)):
+            try:
+                checks.append((name, 8, arguments, execute_ir(source, arguments)))
+            except ValueError:
+                pass  # Division by zero, overflow or a shift by the width.
+    assert len(checks) > 400
+    return text, checks
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+@pytest.mark.parametrize("consumer", _ONE_BIT_CONSUMERS)
+def test_one_bit_results_are_zero_or_one_for_every_consumer(consumer, tmp_path, monkeypatch):
+    text, checks = _one_bit_programs(consumer)
+    assert _link_and_run(_native_matches(text, checks), tmp_path, consumer, monkeypatch) == len(checks)
+
+
+def _narrow_programs():
+    text, checks = "", []
+    for width in (8, 16):
+        top = 1 << width
+        for op in ("mul", "udiv", "sdiv", "urem", "srem"):
+            for form, right in (("register", "%y"), ("literal", "3")):
+                name = f"{op}{width}_{form}"
+                source = (f"define i{width} @{name}(i{width} %x, i{width} %y, i1 %n) {{\nentry:\n"
+                          f"  %z = add i{width} %x, 0\n  %r = {op} i{width} %z, {right}\n"
+                          f"  ret i{width} %r\n}}\n")
+                text += source
+                for x, y in ((100, 7), (top - 5, 3), (top - 5, top - 2), (top // 2, 5), (3, top - 1)):
+                    checks.append((name, width, (x, y, 0), execute_ir(source, (x, y, 0))))
+    return text, checks
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+def test_narrow_multiply_and_divide_use_the_declared_width(tmp_path, monkeypatch):
+    text, checks = _narrow_programs()
+    assert _link_and_run(_native_matches(text, checks), tmp_path, "narrow", monkeypatch) == len(checks)
+
+
+@pytest.mark.parametrize("target", (
+    "arm64-apple-darwin", "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+))
+def test_every_backend_encodes_one_bit_and_narrow_operations(target):
+    """The x86-64 assembler refused narrow divides and byte multiplies."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+
+    for text, checks in (_narrow_programs(), *map(_one_bit_programs, _ONE_BIT_CONSUMERS)):
+        assert emit_owned_object(_native_matches(text, checks[:8], target), target)
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+@pytest.mark.parametrize("seed", range(3))
+def test_generated_programs_match_reference_execution(seed, tmp_path, monkeypatch):
+    """Native code, before and after the default passes, against ``execute_ir``."""
+    rng, sources, checks = random.Random(seed), [], []
+    for index in range(150):
+        name = f"f{index}"
+        width, text = program(rng, name)
+        for arguments in inputs(rng, width, 8):
+            try:
+                checks.append((name, width, arguments, execute_ir(text, arguments)))
+            except ValueError:
+                pass  # No defined result to compare.
+        sources.append(through_slots(rng, text))
+    assert len(checks) > 800
+    text = "".join(sources)
+    for tag, names in (("written", []), ("default", _default_passes()), ("runtime", _runtime_passes())):
+        output = _optimize(names)(text) if names else text
+        assert _link_and_run(_native_matches(output, checks), tmp_path, f"{tag}{seed}",
+                             monkeypatch) == len(checks), tag
 
 
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)

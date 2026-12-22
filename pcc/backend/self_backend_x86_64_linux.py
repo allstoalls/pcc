@@ -58,6 +58,8 @@ from .self_backend_ir import (
     aggregate_member_info,
     clear_text_key_mapping,
     reset_operand_intern,
+    one_bit_operation,
+    one_bit_predicate,
 )
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .self_backend_parse import (
@@ -1206,6 +1208,8 @@ def _materialize_value(func: ParsedFunction, value: str, type_desc: TypeDesc, re
         raise BackendUnavailable(
             f"x86_64 self backend cannot materialize value {value!r} as {type_desc.describe()} in {func.name!r}"
         )
+    if type_desc.is_int and type_desc.width == 1:
+        const_value &= 1
     return [f"  mov {reg}, {const_value}"]
 
 
@@ -2300,6 +2304,18 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend binop type not translated yet in {func.name!r}: {value_type.describe()}"
             )
+        if value_type.width == 1:
+            op = one_bit_operation(op)
+        elif value_type.width <= 8 and op == "mul":
+            # The two-operand multiply has no byte registers. The low bits of
+            # the product do not depend on the bits above them.
+            narrow_reg = _reg_name(value_type, 10)
+            lines = _materialize_value(func, lhs, value_type, narrow_reg)
+            lines.extend(_materialize_value(func, rhs, value_type, _reg_name(value_type, 11)))
+            lines.append("  imul r10d, r11d")
+            lines.extend(_truncate_reg_to_r10(value_type))
+            lines.extend(_store_reg_to_slot(narrow_reg, func.value_slots[dest].offset, value_type))
+            return lines
         lhs_reg = _reg_name(value_type, 10)
         rhs_reg = _reg_name(value_type, 11)
         lines = _materialize_value(func, lhs, value_type, lhs_reg)
@@ -2327,8 +2343,23 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
         elif op in {"sdiv", "srem", "udiv", "urem"}:
             dividend_reg = _reg_name(value_type, 0)
             divisor_reg = _reg_name(value_type, 10)
-            lines = _materialize_value(func, lhs, value_type, dividend_reg)
-            lines.extend(_materialize_value(func, rhs, value_type, divisor_reg))
+            narrow_reg = divisor_reg if value_type.width < 32 else ""
+            if narrow_reg:
+                # A narrow divide would take its dividend from ax or dx:ax.
+                # Extend both operands and divide them as 32-bit values.
+                if op in {"sdiv", "srem"}:
+                    extend = _sign_extend_reg_to_r10(value_type)
+                else:
+                    extend = _zero_extend_reg_to_r10(value_type)
+                lines = _materialize_value(func, lhs, value_type, narrow_reg)
+                lines.extend(extend)
+                lines.append("  mov eax, r10d")
+                lines.extend(_materialize_value(func, rhs, value_type, narrow_reg))
+                lines.extend(extend)
+                divisor_reg = "r10d"
+            else:
+                lines = _materialize_value(func, lhs, value_type, dividend_reg)
+                lines.extend(_materialize_value(func, rhs, value_type, divisor_reg))
             if value_type.width <= 32:
                 if op in {"sdiv", "srem"}:
                     lines.append("  cdq")
@@ -2338,6 +2369,10 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
                     lines.append("  xor edx, edx")
                     lines.append(f"  div {divisor_reg}")
                     result_reg = "eax" if op == "udiv" else "edx"
+                if narrow_reg:
+                    lines.append(f"  mov r10d, {result_reg}")
+                    lines.extend(_truncate_reg_to_r10(value_type))
+                    result_reg = narrow_reg
             else:
                 if op in {"sdiv", "srem"}:
                     # x86 ``idiv`` traps for INT64_MIN / -1.  The
@@ -2452,6 +2487,8 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
         lines = _materialize_value(func, lhs, value_type, lhs_reg)
         lines.extend(_materialize_value(func, rhs, value_type, rhs_reg))
         lines.append(f"  cmp {lhs_reg}, {rhs_reg}")
+        if value_type.is_int and value_type.width == 1:
+            cond = one_bit_predicate(cond)
         if cond == "eq":
             lines.append("  sete al")
         elif cond == "ne":

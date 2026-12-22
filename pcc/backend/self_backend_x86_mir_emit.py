@@ -8,7 +8,7 @@ belong to the MIR graph; the late frame-slot allocator is not run here.
 
 from . import self_backend_x86_64_linux as x64
 from . import BackendUnavailable
-from .self_backend_ir import TypeDesc, PARSED_INSTRUCTION_KINDS, _interned_operands
+from .self_backend_ir import TypeDesc, PARSED_INSTRUCTION_KINDS, _interned_operands, one_bit_operation, one_bit_predicate
 from .self_backend_parse import const_int_from_value
 from .self_backend_kernel import get_indexed_function_kernel
 from .self_backend_x86_mir import (
@@ -154,6 +154,8 @@ class Lowerer:
             return Location("imm", 0, width)
         integer = const_int_from_value(value)
         if integer is not None:
+            if ty.is_int and ty.width == 1:
+                integer &= 1
             return Location("imm", integer, width)
         if value.startswith("@") and ty.is_ptr:
             return Location("global", value, 8)
@@ -276,6 +278,8 @@ class Lowerer:
         if dest is None:
             return []
         left, right = self.location(lhs, ty), self.location(rhs, ty)
+        if ty.is_int and ty.width == 1:
+            op = one_bit_operation(op)
         if op in ("udiv", "sdiv", "urem", "srem"):
             return self.divide(op, dest_name, ty, left, right, dest)
         if op in ("shl", "lshr", "ashr"):
@@ -658,6 +662,9 @@ class Lowerer:
         if kind=="call":return self.call(data,operation,live_after)
         if kind=="binop":lines=self.binop(data)
         elif kind=="icmp":
+            if data[2].is_int and data[2].width==1:
+                predicate,name,ty,lhs,rhs=data
+                data=(one_bit_predicate(predicate),name,ty,lhs,rhs)
             mir_block=self.mir.blocks[block_id]
             fused=(position+1==len(mir_block.instructions)
                    and operation.result>=0

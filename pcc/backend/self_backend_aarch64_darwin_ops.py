@@ -223,6 +223,8 @@ def emit_cast(op: str, src_type: TypeDesc, dst_type: TypeDesc) -> list[str]:
             raise BackendUnavailable(
                 f"self backend trunc expects narrowing cast, got {src_type.describe()} -> {dst_type.describe()}"
             )
+        if dst_type.width == 1:
+            return [emitted_scalar_immediate_line("and", dst10, "w9", 1)]
         if dst_type.width <= 32:
             return [emitted_move_register_line(dst10, "w9")]
         return [emitted_move_register_line(dst10, "x9")]
@@ -367,6 +369,8 @@ def emit_cast_indexed(
             raise BackendUnavailable("self backend trunc type mismatch")
         if src.second <= dst.second:
             raise BackendUnavailable("self backend trunc expects a narrowing cast")
+        if dst.second == 1:
+            return [emitted_scalar_immediate_line("and", dst_w, src_w, 1)]
         return [
             emitted_move_register_line(
                 dst10,

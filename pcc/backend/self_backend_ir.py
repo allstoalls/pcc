@@ -723,6 +723,26 @@ _PARSED_INSTRUCTION_KIND_IDS = {
 }
 
 
+_ONE_BIT_OPERATIONS = {"add": "xor", "sub": "xor", "mul": "and", "ashr": "lshr"}
+
+
+def one_bit_operation(op: str) -> str:
+    """Return the i1 operation that computes ``op`` and yields only 0 or 1.
+
+    Branches, selects, compares and stores read the whole register or slot
+    byte of an i1, so no operation may leave a carry or a sign above bit 0.
+    """
+    return _ONE_BIT_OPERATIONS.get(op, op)
+
+
+_ONE_BIT_PREDICATES = {"slt": "ugt", "sle": "uge", "sgt": "ult", "sge": "ule"}
+
+
+def one_bit_predicate(predicate: str) -> str:
+    """Return the unsigned i1 predicate for ``predicate``: a signed 1 is -1."""
+    return _ONE_BIT_PREDICATES.get(predicate, predicate)
+
+
 class CompactParsedInstrView:
     """Read-only diagnostic/API projection of one dense arena record.
 

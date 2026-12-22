@@ -114,6 +114,7 @@ from .self_backend_ir import (
     parsed_function_value_slot_offset,
     parsed_function_value_slot_type,
     _PARSED_INSTRUCTION_KIND_IDS,
+    one_bit_operation,
 )
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .self_backend_parse import (
@@ -1363,6 +1364,8 @@ def emit_compute_instruction_by_id(
                 else indexed_kernel.call_texts[-binop_record.fourth - 1]
             )
             if value_type_header.first == TYPE_KIND_INT:
+                if value_type_header.second == 1:
+                    op = one_bit_operation(op)
                 if (
                     op == "mul"
                     and value_type_header.second == 64
@@ -1570,6 +1573,8 @@ def emit_compute_instruction_by_id(
             value_type = indexed_kernel.type_desc(value_type_id)
         else:
             op, dest, value_type, lhs, rhs = data
+            if value_type.is_int and value_type.width == 1:
+                op = one_bit_operation(op)
         if (
             op == "mul"
             and value_type.is_int
@@ -1961,6 +1966,7 @@ def emit_compute_instruction_by_id(
                         indexed_dest_id,
                         dst_type_id,
                         reg_name_indexed(indexed_kernel, dst_type_id, dst_index),
+                        canonical_boolean=op == "trunc" and dst_header.second == 1,
                     )
                 )
                 return lines
