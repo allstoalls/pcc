@@ -381,6 +381,24 @@ def test_unsafe_registry_requires_its_fresh_owned_set_union(damage):
 def test_union_result_does_not_inherit_operand_identity():
     flow = oracle._Flow('  %result = call ptr @py_obj_or(ptr %left, ptr %right)\n')
     assert not flow.reaches('%result', {'%left', '%right'})
+    _check_nested_unions_return_only_the_outermost_result()
+
+
+def _check_nested_unions_return_only_the_outermost_result():
+    sets = ''.join(f'  %{name} = call ptr @py_frozenset_new()\n' for name in ('a', 'b', 'c'))
+    inner = '  %inner = call ptr @py_obj_or(ptr %a, ptr %b)\n'
+
+    def results(text):
+        return oracle._owned_set_union_results(oracle._Flow(sets + text))
+
+    assert results(inner) == {'%inner'}
+    assert results(inner + '  %outer = call ptr @py_obj_or(ptr %inner, ptr %c)\n') == {'%outer'}
+    assert results(inner + '  store ptr %inner, ptr %slot\n  %loaded = load ptr, ptr %slot\n'
+                   '  %outer = call ptr @py_obj_or(ptr %loaded, ptr %c)\n') == {'%outer'}
+    # A repeated constructor, an unknown operand or another operator adds no set.
+    for damaged in ('@py_obj_or(ptr %inner, ptr %a)', '@py_obj_or(ptr %inner, ptr %unknown)',
+                    '@py_obj_or(ptr %inner, ptr %inner)', '@py_obj_xor(ptr %inner, ptr %c)'):
+        assert results(inner + '  %outer = call ptr ' + damaged + '\n') == {'%inner'}
 
 
 def test_other_table_initializers_do_not_admit_set_union_results():
@@ -558,20 +576,21 @@ def test_production_unsafe_registry_union_has_owned_strict_ir(tmp_path, monkeypa
     root = Path(__file__).resolve().parents[1]
     source = (root / 'pcc/frontends/python/codegen/unsafe_lowering.py').read_text()
     tree = ast.parse(source)
-    policy = 'pcc.frontends.python.unsafe_intrinsic_policy'
-    imported = next(node for node in tree.body
-                    if isinstance(node, ast.ImportFrom) and node.module == policy)
     registry = next(node for node in tree.body
                     if isinstance(node, ast.Assign) and len(node.targets) == 1
                     and isinstance(node.targets[0], ast.Name)
                     and node.targets[0].id == 'UNSAFE_INTRINSICS')
+    names = {node.id for node in ast.walk(registry.value) if isinstance(node, ast.Name)}
+    imported = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+                and names & {alias.asname or alias.name for alias in node.names}]
+    owners = [node.module for node in imported]
+    assert {alias.asname or alias.name for node in imported for alias in node.names} == names - {'frozenset'}
     # The production expression is deliberately extracted, not restated as a
     # smaller fixture that could drift away from the self-hosted initializer.
     probe = tmp_path / 'registry.py'
-    probe.write_text(ast.get_source_segment(source, imported) + '\n'
-                     + ast.get_source_segment(source, registry) + '\n')
-    paths = [str(probe), str(root / (policy.replace('.', '/') + '.py'))]
-    modules, exports, _ = build_closed_world_context(paths, [oracle._UNSAFE, policy])
+    probe.write_text(''.join(ast.get_source_segment(source, node) + '\n' for node in (*imported, registry)))
+    paths = [str(probe), *(str(root / (owner.replace('.', '/') + '.py')) for owner in owners)]
+    modules, exports, _ = build_closed_world_context(paths, [oracle._UNSAFE, *owners])
     sections = {}
     for module in modules:
         typed = infer_module(module, external_exports=exports)

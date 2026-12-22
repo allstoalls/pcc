@@ -355,8 +355,10 @@ def _owned_set_union_results(flow):
     """Prove a fresh set result without making union an identity edge.
 
     The owned py_obj_or dispatch calls py_set_union only when both actual
-    operands are native sets. Both registry constructors must produce frozen sets;
+    operands are native sets. Every registry constructor must produce a frozen set;
     a generic object OR, one missing operand or an unrelated call cannot do so.
+    An owned union is itself a frozen set, so ``a | b | c`` nests. Only the
+    outermost union is returned: an inner one lacks the remaining operands.
     """
     constructors = {result for result, callee, args, instruction in flow.calls
                     if result and instruction.startswith('call ptr ')
@@ -364,14 +366,16 @@ def _owned_set_union_results(flow):
                          or (callee == 'py_frozenset_from_iterable' and len(args) == 1
                              and args[0].startswith('ptr ')))}
 
-    def constructor_origin(argument):
+    unions, joined = {}, set()
+
+    def frozen_set_origin(argument):
         pending, seen, origins = list(_tokens(argument)), set(), set()
         while pending:
             value = pending.pop()
             if value in seen:
                 continue
             seen.add(value)
-            if value in constructors:
+            if value in constructors or value in unions:
                 origins.add(value)
             elif flow.edges.get(value):
                 pending.extend(flow.edges[value])
@@ -381,17 +385,21 @@ def _owned_set_union_results(flow):
                 return None
         return next(iter(origins)) if len(origins) == 1 else None
 
-    values = set()
     for result, callee, args, instruction in flow.calls:
         if (not result or callee != 'py_obj_or' or len(args) != 2
                 or not instruction.startswith('call ptr ')
                 or not all(arg.startswith('ptr ') for arg in args)):
             continue
-        left = constructor_origin(args[0])
-        right = constructor_origin(args[1])
-        if left is not None and right is not None and left != right:
-            values.add(result)
-    return values
+        left = frozen_set_origin(args[0])
+        right = frozen_set_origin(args[1])
+        if left is None or right is None:
+            continue
+        # Each operand must bring its own constructors.
+        left_sets, right_sets = unions.get(left, {left}), unions.get(right, {right})
+        if left_sets.isdisjoint(right_sets):
+            unions[result] = left_sets | right_sets
+            joined.update((left, right))
+    return set(unions) - joined
 
 
 def _initializer(section, module, tables, require_definition, bodies):
@@ -406,8 +414,8 @@ def _initializer(section, module, tables, require_definition, bodies):
         values = {result for result, callee, _args, _ in flow.calls if result and callee in constructors}
         if module == _UNSAFE and table == 'UNSAFE_INTRINSICS':
             # This registry combines its ordinary names with shared intrinsic
-            # metadata. Require the fresh union itself to reach the global:
-            # either operand alone, or a dormant unrelated union, is not enough.
+            # metadata. Require the fresh union itself to reach the global: one
+            # operand, a partial union or a dormant unrelated one is not enough.
             values = _owned_set_union_results(flow)
         assert values and flow.reaches('@"' + symbol + '"', values, rooted=True), (table, 'unbound construction')
         names = _literal_symbols(section, table)
