@@ -9,17 +9,21 @@ proof that it touches no freed or foreign storage.
 
 ``pcc.proof.extract`` writes the runtime's functions over these operations.
 
+A new block has a number that no block had before, as if addresses were never
+used twice. A local array of a function is a block that ends with the call.
+
 Counts are unbounded integers here, and flags are the seven bits that the
-collector uses. The two parts of the runtime that the verdict calls and does
-not change are parameters of a ``World``: the index from objects to their
-nodes, and the reference slots of an object.
+collector uses. The parts of the runtime that the verdict calls and does not
+change are parameters of a ``World``: the index from objects to their nodes,
+the reference slots of an object, for which blocks ``malloc`` finds storage,
+the native frames of all threads, and whether this thread stopped the world.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from pcc.proof.prelude import Cons, List, Nil, Tt, Unit
-from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Type, nonneg
+from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Type, nonneg, suc
 
 
 class Ptr(Data):
@@ -138,14 +142,21 @@ class Link(Cell):
     target: Ptr
 
 
+@dataclass(frozen=True)
+class Raw(Cell):
+    """Storage that nothing was written to yet."""
+
+
 class Memory(Data):
     pass
 
 
 @dataclass(frozen=True)
 class Mem(Memory):
+    """``next`` is the block that the next allocation gets."""
     heap: Fn[Nat, Nat, Cell]
     globals: Fn[Nat, Cell]
+    next: Nat
 
 
 class Out[A: Type](Data):
@@ -200,9 +211,9 @@ def poke(old: Fn[Nat, Nat, Cell], block: Nat, offset: Nat, new: Cell) -> Fn[Nat,
 def put(m: Memory, p: Ptr, offset: Nat, new: Cell) -> Memory:
     match p:
         case At(block, start):
-            return Mem(poke(m.heap, block, start + offset, new), m.globals)
+            return Mem(poke(m.heap, block, start + offset, new), m.globals, m.next)
         case Global(symbol):
-            return Mem(m.heap, lambda s: new if s == symbol else m.globals(s))
+            return Mem(m.heap, lambda s: new if s == symbol else m.globals(s), m.next)
         case Null():
             return m
         case Tagged(_):
@@ -245,6 +256,11 @@ def load_ptr(m: Memory, p: Ptr, offset: Nat) -> Out[Ptr]:
     return as_ptr(m, cell(m, p, offset))
 
 
+def load_number(m: Memory, p: Ptr, offset: Nat) -> Out[Int]:
+    """A 32-bit word that holds a number instead of flags."""
+    return as_count(m, cell(m, p, offset))
+
+
 def same_kind(old: Cell, new: Cell) -> Bool:
     match old, new:
         case (Count(_), Count(_)):
@@ -253,12 +269,76 @@ def same_kind(old: Cell, new: Cell) -> Bool:
             return True
         case (Link(_), Link(_)):
             return True
+        case (Raw(), _):
+            return True
         case _:
             return False
 
 
 def store(m: Memory, p: Ptr, offset: Nat, new: Cell) -> Out[Unit]:
     return Done(put(m, p, offset, new), Tt()) if same_kind(cell(m, p, offset), new) else Fault()
+
+
+# -- storage -----------------------------------------------------------------
+
+def is_gone(c: Cell) -> Bool:
+    match c:
+        case Gone():
+            return True
+        case _:
+            return False
+
+
+def carved(old: Fn[Nat, Nat, Cell], block: Nat, size: Nat) -> Fn[Nat, Nat, Cell]:
+    """The heap with ``size`` unwritten bytes as ``block``. Each cell is a word of eight."""
+    return lambda b: lambda o: (Raw() if o + 8 <= size else Gone()) if b == block else old(b)(o)
+
+
+def carve(m: Memory, size: Int) -> Out[Ptr]:
+    match size:
+        case nonneg(n):
+            return Done(Mem(carved(m.heap, m.next, n), m.globals, suc(m.next)), At(m.next, 0))
+        case _:
+            return Fault()
+
+
+def cleared(old: Fn[Nat, Nat, Cell], block: Nat) -> Fn[Nat, Nat, Cell]:
+    return lambda b: lambda o: Gone() if b == block else old(b)(o)
+
+
+def free(m: Memory, p: Ptr) -> Out[Unit]:
+    """End a block. A block that ended already, or a pointer into one, is a fault."""
+    match p:
+        case At(block, 0):
+            return Fault() if is_gone(m.heap(block)(0)) else Done(Mem(cleared(m.heap, block), m.globals, m.next), Tt())
+        case Null():
+            return Done(m, Tt())
+        case _:
+            return Fault()
+
+
+def present(row: Fn[Nat, Cell], words: Nat) -> Bool:
+    match words:
+        case 0:
+            return True
+        case _:
+            return not is_gone(row((words - 1) * 8)) and present(row, words - 1)
+
+
+def copied(old: Fn[Nat, Nat, Cell], target: Nat, source: Nat, words: Nat) -> Fn[Nat, Nat, Cell]:
+    return lambda b: lambda o: (old(source)(o) if o < words * 8 else old(target)(o)) if b == target else old(b)(o)
+
+
+def copy_words(m: Memory, to: Ptr, source: Ptr, count: Int) -> Out[Unit]:
+    """``memmove`` of ``count`` words between the starts of two blocks."""
+    match to, source, count:
+        case (At(a, 0), At(b, 0), nonneg(n)):
+            return (
+                Done(Mem(copied(m.heap, a, b, n), m.globals, m.next), Tt())
+                if present(m.heap(a), n) and present(m.heap(b), n) else Fault()
+            )
+        case _:
+            return Fault()
 
 
 # -- pointers ----------------------------------------------------------------
@@ -331,6 +411,23 @@ class World(Data):
 class Tables(World):
     node_of: Fn[Ptr, Ptr]
     slots_of: Fn[Ptr, List[Slot]]
+    room: Fn[Nat, Bool]
+    frames: List[Ptr]
+    stopped: Bool
+
+
+def malloc(w: World, m: Memory, size: Int) -> Out[Ptr]:
+    """New storage, or null when the system has none for this block."""
+    return carve(m, size) if w.room(m.next) else Done(m, Null())
+
+
+def visit_frames(action: Fn[Memory, Ptr, Out[Unit]], m: Memory, frames: List[Ptr]) -> Out[Unit]:
+    """The threads' kernel: call the action on each native frame in turn."""
+    match frames:
+        case Nil():
+            return Done(m, Tt())
+        case Cons(frame, rest):
+            return bind(action(m)(frame), lambda m: lambda _: visit_frames(action, m, rest))
 
 
 def visit_slots(action: Fn[Memory, Ptr, Int, Out[Unit]], m: Memory, slots: List[Slot]) -> Out[Unit]:

@@ -5,13 +5,13 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_of_eq, nat_eq_true, suc_add
 from pcc.proof.collector_refinement import (
-    Frame, Indexed, Layout, Ok, Ran, Reads, Scratch, Scratched, alone, and_false, and_left_false, bor_left, branch,
-    count_of, differ, distinct, look, not_a_node, one_if, or_right, otherwise, reads_count, reads_flags, reads_ptr,
-    scratch_word, state_of, step, stores_count, stores_state, subset_of, visits, without,
+    Frame, Indexed, Layout, Ok, Ran, Reads, Scratch, Scratched, alone, and_false, and_left_false, apart_from, bor_left,
+    branch, clear_of, count_of, differ, distinct, limit_of, look, missed, names_of, node_low, not_a_node, one_if, or_right, otherwise,
+    reads_count, reads_flags, reads_ptr, scratch_word, single_of, state_of, step, stores_count, stores_state, subset_of, visits, without,
 )
 from pcc.proof.collector_source import recheck_batch_loop1, recheck_batch_loop2
 from pcc.proof.memory import (
-    At, Bits, Cell, Count, Done, Flags, Link, Memory, Null, State, World, flags_and, flags_zero, load_ptr, put,
+    At, Bits, Cell, Count, Done, Flags, Gone, Link, Memory, Null, State, World, flags_and, flags_or, flags_zero, load_ptr, put,
 )
 from pcc.proof.prelude import (
     Cons, Eq, Inl, Inr, Just, List, Maybe, Nil, Nothing, Refl, cong, sym, trans,
@@ -193,9 +193,36 @@ def held_flag(f: Flags) -> Bool:
     return not flags_zero(flags_and(f, Bits(False, False, False, False, False, True, False)))
 
 
-def recheck_flags(f: Flags) -> Flags:
-    """The flags that a recheck keeps: candidate, finalized and held."""
-    return flags_and(f, Bits(False, False, True, True, False, True, False))
+class Turn(Data):
+    """Which of the three passes computes the counts. Each leaves other flags in a node."""
+
+
+@dataclass(frozen=True)
+class Recheck(Turn):
+    """Of a batch: candidate, finalized and held stay."""
+
+
+@dataclass(frozen=True)
+class Whole(Turn):
+    """Of every node: finalized and held stay."""
+
+
+@dataclass(frozen=True)
+class Subset(Turn):
+    """Of the recorded nodes, which this also makes the candidates."""
+
+
+def turned(t: Turn, f: Flags) -> Flags:
+    match t:
+        case Recheck():
+            return flags_and(f, Bits(False, False, True, True, False, True, False))
+        case Whole():
+            return flags_and(f, Bits(False, False, False, True, False, True, False))
+        case Subset():
+            return flags_or(
+                Bits(False, False, True, False, False, False, False),
+                flags_and(f, Bits(False, False, False, True, False, True, False)),
+            )
 
 
 def own_count(total: Nat, f: Flags) -> Int:
@@ -206,27 +233,27 @@ def at[A: Type](u: Nat, x: A, f: Fn[Nat, A]) -> Fn[Nat, A]:
     return lambda v: x if v == u else f(v)
 
 
-def flags_after(flags: Fn[Nat, Flags], items: List[Maybe[Nat]]) -> Fn[Nat, Flags]:
+def flags_after(t: Turn, flags: Fn[Nat, Flags], items: List[Maybe[Nat]]) -> Fn[Nat, Flags]:
     match items:
         case Nil():
             return flags
         case Cons(Nothing(), rest):
-            return flags_after(flags, rest)
+            return flags_after(t, flags, rest)
         case Cons(Just(u), rest):
-            return flags_after(at(u, recheck_flags(flags(u)), flags), rest)
+            return flags_after(t, at(u, turned(t, flags(u)), flags), rest)
 
 
 def counts_after(
-    flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], items: List[Maybe[Nat]],
+    t: Turn, flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], items: List[Maybe[Nat]],
 ) -> Fn[Nat, Int]:
     match items:
         case Nil():
             return left
         case Cons(Nothing(), rest):
-            return counts_after(flags, total, left, rest)
+            return counts_after(t, flags, total, left, rest)
         case Cons(Just(u), rest):
             return counts_after(
-                at(u, recheck_flags(flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left), rest
+                t, at(u, turned(t, flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left), rest
             )
 
 
@@ -301,7 +328,16 @@ def reset_scratch(
             ),
             pick_state(v == u, f, flags(v), m.heap(k.node(v))(16), state_of(scratch, v, tv)),
         ),
-        subset_of(scratch),
+        subset_of(scratch), single_of(scratch), limit_of(scratch),
+        lambda b: lambda o: lambda high: missed(
+            o == 16, b == k.node(u), State(f), put(m, At(k.node(u), 0), 8, Count(count)).heap(b)(o), Gone(),
+            apart_from(b, k.node(u), k.limit, high, node_low(k, index, u, tu)),
+            missed(
+                o == 8, b == k.node(u), Count(count), m.heap(b)(o), Gone(),
+                apart_from(b, k.node(u), k.limit, high, node_low(k, index, u, tu)), clear_of(scratch)(b)(o)(high),
+            ),
+        ),
+        names_of(scratch),
     )
 
 
@@ -347,7 +383,7 @@ def counts_batch(
     scratch: Scratched[k, active, flags, m, left], frame: Frame(k, before, m),
     apart: Eq[k.is_node(array), False], size: Eq[n, i + length(items)],
 ) -> Ran[
-    k, active, flags_after(flags, items), before, counts_after(flags, total, left, items),
+    k, active, flags_after(Recheck(), flags, items), before, counts_after(Recheck(), flags, total, left, items),
     recheck_batch_loop1(spare + suc(length(items)), w, m, At(array, base), nonneg(n), nonneg(i)),
 ]:
     """The first loop gives each object of the batch its count less the collector's hold."""
@@ -383,16 +419,16 @@ def counts_batch(
                     )), last, whole)
         case (Cons(Just(u), rest), Object(known, word, owner, plain, counted, _, more)):
             match counts_batch(
-                w, k, active, at(u, recheck_flags(flags(u)), flags), before,
-                reset(m, k.node(u), own_count(total(u), flags(u)), recheck_flags(flags(u))),
+                w, k, active, at(u, turned(Recheck(), flags(u)), flags), before,
+                reset(m, k.node(u), own_count(total(u), flags(u)), turned(Recheck(), flags(u))),
                 at(u, own_count(total(u), flags(u)), left), refs, total, array, base, suc(i), n, rest, spare, index,
                 more,
                 reset_scratch(
-                    w, k, active, flags, m, left, u, own_count(total(u), flags(u)), recheck_flags(flags(u)), index,
+                    w, k, active, flags, m, left, u, own_count(total(u), flags(u)), turned(Recheck(), flags(u)), index,
                     scratch, known,
                 ),
                 lambda b: lambda o: lambda e: reset_frame(
-                    w, k, before, m, u, own_count(total(u), flags(u)), recheck_flags(flags(u)), index, known, frame,
+                    w, k, before, m, u, own_count(total(u), flags(u)), turned(Recheck(), flags(u)), index, known, frame,
                     b, o, e,
                 ),
                 apart, next_size(i, n, length(rest), size),
@@ -425,7 +461,7 @@ def counts_batch(
                                                     ),
                                                     step(stores_state(
                                                         put(m, At(k.node(u), 0), 8, Count(own_count(total(u), flags(u)))),
-                                                        At(k.node(u), 0), 16, flags(u), recheck_flags(flags(u)),
+                                                        At(k.node(u), 0), 16, flags(u), turned(Recheck(), flags(u)),
                                                         state_of(scratch, u, known),
                                                     ), Refl()),
                                                 ),

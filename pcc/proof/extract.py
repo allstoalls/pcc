@@ -9,6 +9,8 @@ Each function becomes one expression over ``pcc.proof.memory``:
 
 * a load, a store or a call is a ``bind``, in the order of the source;
 * a loop becomes a function of its own that recurses on a bound, ``fuel``;
+* a function that calls itself recurses on ``fuel`` as well;
+* a local array is a block that ends when the function returns;
 * a call to a function outside the translated set is a ``Fault``, so nothing
   can be proved about a run that reaches one.
 """
@@ -26,16 +28,40 @@ RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCES = (
     ("freestanding_gc_backend0_slots.py", (
         "_in_collection", "pcc_gc_backend0_subtract_slot", "pcc_gc_backend0_visit_subtract",
+        "pcc_gc_backend0_mark_slot", "pcc_gc_backend0_mark_reachable",
     )),
-    ("freestanding_gc_backend0_collector.py", ("_recheck_batch",)),
+    ("freestanding_gc_backend0_collector.py", (
+        "_subset_node", "_mapped_root_count", "_mark_root_slot", "_mark_root_slots", "_visit_mapped_root_slots",
+        "_visit_scheduler_root_slots",
+    )),
+    ("freestanding_gc_mapped_roots.py", (
+        "pcc_gc_visit_mapped_root_slot", "pcc_gc_visit_mapped_root_slots", "pcc_gc_visit_one_native_root_frame",
+        "pcc_gc_visit_native_root_frames",
+    )),
+    ("freestanding_gc_backend0_collector.py", (
+        "_mark_runtime_roots", "_recheck_batch", "_recompute_subset", "_recompute_reachability",
+    )),
 )
-OUTSIDE = {"pcc_gc_backend0_mark_reachable", "_mark_runtime_roots"}
+#: Functions that stay outside, with their result types. The verdict reaches none of
+#: them: ``mark_slot`` starts a pass of its own only for a null context, and the
+#: root visitor's other modes belong to the tracing collectors.
+OUTSIDE = {
+    "pcc_gc_backend0_mark_reachable": "Unit", "pcc_gc_backend0_full_mark": "Unit",
+    "pcc_gc_resolve_borrowed_root_slot_unlocked": "Ptr", "pcc_gc_resolve_root_slot_unlocked": "Ptr",
+    "pcc_gc_mark_root_gray_if_known": "Unit", "pcc_gc_promote_cached_frame_slot": "Unit",
+    "pcc_gc_generational_retain_closed_young": "Unit", "pcc_gc_pointer_is_managed": "Int",
+    "_pcc_stack_diff_note_mapped": "Unit", "_pcc_registered_roots_hold": "Int",
+    "pcc_stop_the_world": "Int", "pcc_resume_world": "Int", "pcc_platform_abort": "Unit",
+    "pcc_thread_all_stopped_at_gates": "Int",
+}
 
 LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
 CELLS = {"store_i64": ("Count", "Int"), "store_i32": ("State", "Flags"), "store_ptr": ("Link", "Ptr")}
 ANNOTATIONS = {"i64": "Int", "c_ptr": "Ptr"}
 COMPARE = {ast.Eq: "==", ast.Lt: "<", ast.LtE: "<="}
 RESERVED = re.compile(r"m|w|fuel|slot|_|t\d+")  # names that the translation binds itself
+TAKEN = {"item"}  # a name that the generated module imports
+VISITOR = "slot"  # bound around a visitor's call, and also the name of its parameter
 FLAG_OPERATIONS = {ast.BitAnd: "flags_and", ast.BitOr: "flags_or"}
 
 
@@ -49,6 +75,13 @@ def flags(value):
     if value != sum(bit << i for i, bit in enumerate(bits)):
         raise ValueError(f"{value} has a flag that the model does not have")
     return "Bits(" + ", ".join(map(str, bits)) + ")"
+
+
+def named(node):
+    """The function that ``node`` may name, by itself or for ``function_addr``."""
+    if isinstance(node, ast.Name):
+        return node.id
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
 def always_returns(body):
@@ -110,10 +143,10 @@ class Module:
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read(), path)
         self.constants = {
-            item.targets[0].id: item.value.value
-            for item in tree.body
-            if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)
-            and isinstance(item.value, ast.Constant) and type(item.value.value) is int
+            target.id: item.value.value
+            for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign))
+            for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
+            if isinstance(target, ast.Name) and isinstance(item.value, ast.Constant) and type(item.value.value) is int
         }
         found = {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
         for name in names:
@@ -128,10 +161,19 @@ class Function:
         self.module = module
         self.node = node
         self.name = node.name.lstrip("_")
-        self.fuel = any(isinstance(n, ast.While) for n in ast.walk(node)) or any(
-            isinstance(n, ast.Name) and self.callee(n.id) and self.callee(n.id)[1][2]
-            for n in ast.walk(node)
+        taken = TAKEN | ({VISITOR} & set(assigned(node.body)))
+        for one in ast.walk(node):
+            if isinstance(one, ast.Name) and one.id in taken:
+                one.id += "_"
+        self.recursive = any(isinstance(n, ast.Name) and n.id == node.name for n in ast.walk(node))
+        self.fuel = self.recursive or any(isinstance(n, ast.While) for n in ast.walk(node)) or any(
+            name and self.callee(name) and self.callee(name)[1][2]
+            for name in map(named, ast.walk(node))
         )
+        self.masked = {  # names whose bits the function looks at
+            name.id for n in ast.walk(node) if isinstance(n, ast.BinOp) and type(n.op) in FLAG_OPERATIONS
+            for name in (n.left, n.right) if isinstance(name, ast.Name)
+        }
         self.loops = 0
         self.fresh = 0
 
@@ -161,9 +203,13 @@ class Function:
         for name in [*assigned(body), *(v for v in env if v != "slot")]:
             if RESERVED.fullmatch(name):
                 raise Unsupported(node, f"{name} is reserved")
+        signature = (tuple(env.values()), result, self.fuel)
+        if self.recursive:
+            self.module.functions[self.name] = signature
+            self.module.exported[node.name] = self.name
         text = self.block(body, dict(env), None)
-        self.define(self.name, env, result, f"    return {text}")
-        self.module.functions[self.name] = (tuple(env.values()), result, self.fuel)
+        self.define(self.name, env, result, self.stepped(text) if self.recursive else f"    return {text}")
+        self.module.functions[self.name] = signature
         self.module.exported[node.name] = self.name
         for decorator in node.decorator_list:
             self.module.exported[decorator.args[0].value] = self.name
@@ -172,6 +218,15 @@ class Function:
         fuel = "fuel: Nat, " if self.fuel else ""
         parameters = "".join(f", {v}: {t}" for v, t in env.items())
         self.module.lines.append(f"def {name}({fuel}w: World, m: Memory{parameters}) -> Out[{result}]:\n{body}\n")
+
+    def stepped(self, text):
+        return (
+            f"    match fuel:\n        case 0:\n            return Unfinished()\n"
+            f"        case _:\n            return {text}"
+        )
+
+    def fuel_for(self, target, needed):
+        return "" if not needed else "fuel - 1, " if target == self.name else "fuel, "
 
     def temporary(self):
         self.fresh += 1
@@ -188,12 +243,16 @@ class Function:
             if first.value is None:
                 return "Done(m, Tt())"
             return self.value(first.value, env, self.result, lambda text: f"Done(m, {text})")
+        if isinstance(first, ast.Assign) and isinstance(first.value, ast.Call) and first.value.func.id == "stack_alloc":
+            return self.local_array(first, rest, env, end)
         if isinstance(first, (ast.Assign, ast.AnnAssign)):
             (name,) = assigned([first])
             kind = env.get(name) or (
                 ANNOTATIONS[first.annotation.id] if isinstance(first, ast.AnnAssign) else None
             )
-            if isinstance(first, ast.AnnAssign) and self.kind(first.value, env) == "Flags":
+            if isinstance(first, ast.AnnAssign) and self.kind(first.value, env) == "Flags" and (
+                name in self.masked or not self.number(first.value)
+            ):
                 kind = "Flags"
             kind = kind or self.kind(first.value, env)
             after = dict(env)
@@ -209,6 +268,18 @@ class Function:
             return self.loop(first, rest, env, end)
         raise Unsupported(first, type(first).__name__)
 
+    def local_array(self, node, rest, env, end):
+        """The rest of the function runs with the block, which then ends."""
+        (name,) = assigned([node])
+        if end is not None or name in env:
+            raise Unsupported(node, "a local array below the top of a function")
+        after = {**env, name: "Ptr"}
+        t = self.temporary()
+        return self.value(node.value.args[0], env, "Int", lambda size: (
+            f"bind(carve(m, {size}), lambda m: lambda {name}: bind({self.block(rest, after, None)}, "
+            f"lambda m: lambda {t}: bind(free(m, {name}), lambda m: lambda _: Done(m, {t}))))"
+        ))
+
     def conditional(self, node, rest, env, end):
         def branches(test):
             if always_returns(node.body):
@@ -220,15 +291,19 @@ class Function:
                 )
             changed = [v for v in assigned(node.body + node.orelse) if v in env and v in self.wanted(rest, end)]
             if len(changed) > 1:
-                raise Unsupported(node, "an if that changes several names")
+                return (
+                    f"({self.block(node.body + rest, env, end)} if {test}"
+                    f" else {self.block(node.orelse + rest, env, end)})"
+                )
             name = changed[0] if changed else "_"
 
             def leave(_):
                 return f"Done(m, {name if changed else 'Tt()'})"
 
-            joined = (
-                f"({self.block(node.body, env, leave)} if {test} else {self.block(node.orelse, env, leave)})"
-            )
+            yes, no = self.block(node.body, env, leave), self.block(node.orelse, env, leave)
+            if yes == no == "Fault()":
+                return yes
+            joined = f"({yes} if {test} else {no})"
             return f"bind({joined}, lambda m: lambda {name}: {self.block(rest, env, end)})"
 
         return self.value(node.test, env, "Bool", branches)
@@ -257,10 +332,7 @@ class Function:
             f"({self.block(node.body, state, again)} if {test}"
             f" else Done(m, {changed[0] if changed else 'Tt()'}))"
         ))
-        self.define(name, state, kind, (
-            f"    match fuel:\n        case 0:\n            return Unfinished()\n"
-            f"        case _:\n            return {text}"
-        ))
+        self.define(name, state, kind, self.stepped(text))
         return (
             f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
             f"{self.block(rest, env, end)})"
@@ -288,8 +360,14 @@ class Function:
                 return "Bool"
             if self.callee(name):
                 return self.callee(name)[1][1]
-            return "Ptr"
+            if name == "pcc_thread_owns_stopped_world":
+                return "Int"
+            return OUTSIDE.get(name, "Ptr")
         return None
+
+    def number(self, node):
+        """Whether ``node`` loads a 32-bit word by itself, which may then be a number."""
+        return isinstance(node, ast.Call) and node.func.id == "load_i32"
 
     def literal(self, node):
         """The value of a constant expression, or None."""
@@ -297,9 +375,11 @@ class Function:
             return node.value
         if isinstance(node, ast.Name):
             return self.module.constants.get(node.id)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.BitOr, ast.Mult)):
             left, right = self.literal(node.left), self.literal(node.right)
-            return None if left is None or right is None else left | right
+            if left is None or right is None:
+                return None
+            return left | right if isinstance(node.op, ast.BitOr) else left * right
         return None
 
     def value(self, node, env, kind, then):
@@ -320,6 +400,8 @@ class Function:
         if isinstance(node, ast.UnaryOp):
             if isinstance(node.op, ast.Not) and kind == "Bool":
                 return self.value(node.operand, env, "Bool", lambda a: then(f"(not {a})"))
+            if isinstance(node.op, ast.USub) and kind == "Int" and self.literal(node.operand) is not None:
+                return then(f"(nonneg(0) - nonneg({self.literal(node.operand)}))")
             if isinstance(node.op, ast.Invert) and kind == "Flags":
                 return self.value(node.operand, env, "Flags", lambda a: then(f"flags_not({a})"))
         if isinstance(node, ast.Compare) and kind == "Bool":
@@ -331,6 +413,10 @@ class Function:
                 node.body, env, kind, lambda a: self.pure(
                     node.orelse, env, kind, lambda b: then(f"({a} if {test} else {b})"))))
         if isinstance(node, ast.Call):
+            if kind == "Int" and self.number(node):
+                t = self.temporary()
+                return self.place(node.args[0], node.args[1], env, lambda p, o: (
+                    f"bind(load_number(m, {p}, {o}), lambda m: lambda {t}: {then(t)})"))
             if self.kind(node, env) != kind:
                 raise Unsupported(node, f"{node.func.id} is not {kind}")
             return self.call(node, env, then)
@@ -418,6 +504,8 @@ class Function:
                 f"bind({name}(m, {p}, {o}), lambda m: lambda {t}: {then(t)})"))
         if name in CELLS:
             cell, kind = CELLS[name]
+            if name == "store_i32" and self.kind(args[2], env) == "Int":
+                cell, kind = CELLS["store_i64"]
             return self.place(args[0], args[1], env, lambda p, o: self.value(
                 args[2], env, kind, lambda v: f"bind(store(m, {p}, {o}, {cell}({v})), lambda m: lambda _: {then('')})"))
         if name == "pcc_gc_load_ptr":
@@ -435,20 +523,47 @@ class Function:
                 args[1], env, "Ptr", lambda q: then(f"same_ptr({p}, {q})")))
         if name == "global_addr":
             return then(self.module.symbol(args[0].value))
+        if name == "global_load_ptr":
+            t = self.temporary()
+            return f"bind(load_ptr(m, {self.module.symbol(args[0].value)}, 0), lambda m: lambda {t}: {then(t)})"
+        if name == "ptr_add":
+            return self.value(args[0], env, "Ptr", lambda p: self.value(
+                args[1], env, "Int", lambda o: then(f"item({p}, {o})")))
+        if name == "pcc_thread_owns_stopped_world":
+            return then("(nonneg(1) if w.stopped else nonneg(0))")
+        if name == "pcc_thread_visit_native_root_frames":
+            target, (_, _, needs_fuel) = self.callee(args[0].args[0].value)
+            fuel = self.fuel_for(target, needs_fuel)
+            return self.value(args[1], env, "Ptr", lambda context: (
+                f"bind(visit_frames(lambda m: lambda frame: {target}({fuel}w, m, frame, {context}), m, w.frames), "
+                f"lambda m: lambda _: {then('')})"))
         if name == "py_gc_index_find":
             return self.value(args[0], env, "Ptr", lambda p: then(f"w.node_of({p})"))
         if name == "pcc_gc_visit_object_slots":
             target, (_, _, needs_fuel) = self.callee(args[1].id)
-            fuel = "fuel, " if needs_fuel else ""
+            fuel = self.fuel_for(target, needs_fuel)
             return self.value(args[0], env, "Ptr", lambda p: self.value(args[2], env, "Ptr", lambda context: (
                 f"bind(visit_slots(lambda m: lambda slot: lambda role: {target}({fuel}w, m, slot, role, {context}), "
                 f"m, w.slots_of({p})), lambda m: lambda _: {then('')})")))
-        if name in OUTSIDE:
-            return "Fault()"
+        if name == "malloc":
+            t = self.temporary()
+            return self.value(args[0], env, "Int", lambda size: (
+                f"bind(malloc(w, m, {size}), lambda m: lambda {t}: {then(t)})"))
+        if name == "free":
+            return self.value(args[0], env, "Ptr", lambda p: f"bind(free(m, {p}), lambda m: lambda _: {then('')})")
+        if name == "memmove":
+            size = args[2]
+            if not (isinstance(size, ast.BinOp) and isinstance(size.op, ast.Mult) and self.literal(size.right) == 8):
+                raise Unsupported(node, "a copy that is not of whole words")
+            return self.value(args[0], env, "Ptr", lambda p: self.value(args[1], env, "Ptr", lambda q: self.value(
+                size.left, env, "Int", lambda n: (
+                    f"bind(copy_words(m, {p}, {q}, {n}), lambda m: lambda _: {then('')})"))))
         if self.callee(name):
             target, (kinds, result, needs_fuel) = self.callee(name)
             return self.arguments(args, kinds, env, [], lambda texts: self.called(
                 target, needs_fuel, result, texts, then))
+        if name in OUTSIDE:
+            return "Fault()"
         raise Unsupported(node, f"a call to {name}")
 
     def arguments(self, args, kinds, env, done, then):
@@ -458,7 +573,7 @@ class Function:
             args[1:], kinds[1:], env, [*done, a], then))
 
     def called(self, target, needs_fuel, result, texts, then):
-        fuel = "fuel, " if needs_fuel else ""
+        fuel = self.fuel_for(target, needs_fuel)
         name = self.temporary() if result != "Unit" else "_"
         arguments = "".join(f", {text}" for text in texts)
         return f"bind({target}({fuel}w, m{arguments}), lambda m: lambda {name}: {then(name)})"
@@ -474,8 +589,8 @@ from __future__ import annotations
 from pcc.proof.integer import int_add, int_eq, int_lt, int_mul, int_sub
 from pcc.proof.memory import (
     Bits, Count, Done, Fault, Flags, Global, Link, Memory, Null, Out, Ptr, State, Unfinished,
-    World, bind, flags_and, flags_not, flags_or, flags_zero, is_null, is_tagged, item, load_i32, load_i64,
-    load_ptr, same_ptr, store, visit_slots,
+    World, bind, carve, copy_words, flags_and, flags_not, flags_or, flags_zero, free, is_null, is_tagged, item,
+    load_i32, load_i64, load_number, load_ptr, malloc, same_ptr, store, visit_frames, visit_slots,
 )
 from pcc.proof.prelude import Tt, Unit
 from pcc.proof.runtime import Int, Nat, nonneg
@@ -489,7 +604,7 @@ def translate(root=RUNTIME):
     for name, functions in SOURCES:
         module.read(os.path.join(root, name), functions)
     symbols = "".join(f"\n``Global({number})`` is ``{name}``." for name, number in module.globals.items())
-    header = HEADER.format(files=" or\n".join(f"``{name}``" for name, _ in SOURCES), symbols=symbols + "\n")
+    header = HEADER.format(files=" or\n".join(f"``{name}``" for name in dict.fromkeys(name for name, _ in SOURCES)), symbols=symbols + "\n")
     return header + "\n\n".join(module.lines)
 
 

@@ -7,16 +7,16 @@ from pcc.proof.arithmetic import both, nat_eq_true, zero_add
 from pcc.proof.candidate_revalidation import positive, residual
 from pcc.proof.collection import Edge, Ref, inside, tally
 from pcc.proof.collector_batch import (
-    Entries, at, counts_after, counts_batch, flags_after, held_flag, length, own_count, recheck_flags, subtract_all,
-    subtracts_batch,
+    Entries, Recheck, Subset, Turn, Whole, at, counts_after, counts_batch, flags_after, held_flag, length, own_count,
+    subtract_all, subtracts_batch, turned,
 )
 from pcc.proof.collector_refinement import (
     Frame, Indexed, Layout, Ok, Scratched, and_left_false, branch, chosen, count_of, covered, differ, distinct, less, look, once, one_if, otherwise, reads_count,
     step, without,
 )
-from pcc.proof.collector_source import recheck_batch, recheck_batch_loop1, recheck_batch_loop2, recheck_batch_loop3
+from pcc.proof.collector_source import mark_runtime_roots, recheck_batch, recheck_batch_loop1, recheck_batch_loop2, recheck_batch_loop3
 from pcc.proof.integer import pick
-from pcc.proof.memory import At, Bits, Count, Done, Fault, Flags, Memory, Out, World, bind, load_i64
+from pcc.proof.memory import At, Bits, Count, Done, Flags, Memory, Out, World, bind, load_i64
 from pcc.proof.prelude import (
     Cons, Eq, Inl, Inr, Just, List, Maybe, Nil, Nothing, Refl, Tt, cong, cong2, monus, subst, sym, trans,
 )
@@ -249,15 +249,35 @@ def at_other[A: Type](u: Nat, x: A, f: Fn[Nat, A], v: Nat, e: Eq[v == u, False])
     return otherwise(e, Refl())
 
 
-def recheck_twice(f: Flags) -> Eq[recheck_flags(recheck_flags(f)), recheck_flags(f)]:
-    match f:
-        case Bits(b0, b1, b2, b3, b4, b5, b6):
+def turned_twice(t: Turn, f: Flags) -> Eq[turned(t, turned(t, f)), turned(t, f)]:
+    match f, t:
+        case (Bits(b0, b1, b2, b3, b4, b5, b6), Recheck()):
             return Refl()
+        case (Bits(b0, b1, b2, b3, b4, b5, b6), Whole()):
+            return Refl()
+        case (Bits(b0, b1, b2, b3, b4, b5, b6), Subset()):
+            match b3:
+                case True:
+                    match b5:
+                        case True:
+                            return Refl()
+                        case False:
+                            return Refl()
+                case False:
+                    match b5:
+                        case True:
+                            return Refl()
+                        case False:
+                            return Refl()
 
 
-def held_flag_kept(f: Flags) -> Eq[held_flag(recheck_flags(f)), held_flag(f)]:
-    match f:
-        case Bits(b0, b1, b2, b3, b4, b5, b6):
+def held_flag_kept(t: Turn, f: Flags) -> Eq[held_flag(turned(t, f)), held_flag(f)]:
+    match f, t:
+        case (Bits(b0, b1, b2, b3, b4, b5, b6), Recheck()):
+            return Refl()
+        case (Bits(b0, b1, b2, b3, b4, b5, b6), Whole()):
+            return Refl()
+        case (Bits(b0, b1, b2, b3, b4, b5, b6), Subset()):
             match b5:
                 case True:
                     return Refl()
@@ -265,43 +285,43 @@ def held_flag_kept(f: Flags) -> Eq[held_flag(recheck_flags(f)), held_flag(f)]:
                     return Refl()
 
 
-def own_count_kept(total: Nat, f: Flags) -> Eq[own_count(total, recheck_flags(f)), own_count(total, f)]:
-    return cong(lambda b: nonneg(total) - one_if(b), held_flag_kept(f))
+def own_count_kept(t: Turn, total: Nat, f: Flags) -> Eq[own_count(total, turned(t, f)), own_count(total, f)]:
+    return cong(lambda b: nonneg(total) - one_if(b), held_flag_kept(t, f))
 
 
-def recheck_same(f: Flags, g: Flags, e: Eq[f, recheck_flags(g)]) -> Eq[recheck_flags(f), recheck_flags(g)]:
-    return trans(cong(lambda x: recheck_flags(x), e), recheck_twice(g))
+def turned_same(t: Turn, f: Flags, g: Flags, e: Eq[f, turned(t, g)]) -> Eq[turned(t, f), turned(t, g)]:
+    return trans(cong(lambda x: turned(t, x), e), turned_twice(t, g))
 
 
-def own_count_same(total: Nat, f: Flags, g: Flags, e: Eq[f, recheck_flags(g)]) -> Eq[
+def own_count_same(t: Turn, total: Nat, f: Flags, g: Flags, e: Eq[f, turned(t, g)]) -> Eq[
     own_count(total, f), own_count(total, g)
 ]:
     match e:
         case Refl():
-            return own_count_kept(total, g)
+            return own_count_kept(t, total, g)
 
 
-def flags_written(flags: Fn[Nat, Flags], u: Nat, v: Nat, same: Eq[v == u, True]) -> Eq[
-    at(u, recheck_flags(flags(u)), flags)(v), recheck_flags(flags(v))
+def flags_written(t: Turn, flags: Fn[Nat, Flags], u: Nat, v: Nat, same: Eq[v == u, True]) -> Eq[
+    at(u, turned(t, flags(u)), flags)(v), turned(t, flags(v))
 ]:
     return trans(
-        at_same(u, recheck_flags(flags(u)), flags, v, same),
-        cong(lambda x: recheck_flags(flags(x)), sym(nat_eq_true(v, u, same))),
+        at_same(u, turned(t, flags(u)), flags, v, same),
+        cong(lambda x: turned(t, flags(x)), sym(nat_eq_true(v, u, same))),
     )
 
 
-def flags_step(flags: Fn[Nat, Flags], u: Nat, v: Nat, f: Flags, e: Eq[flags(v), recheck_flags(f)]) -> Eq[
-    at(u, recheck_flags(flags(u)), flags)(v), recheck_flags(f)
+def flags_step(t: Turn, flags: Fn[Nat, Flags], u: Nat, v: Nat, f: Flags, e: Eq[flags(v), turned(t, f)]) -> Eq[
+    at(u, turned(t, flags(u)), flags)(v), turned(t, f)
 ]:
     match look(v == u):
         case Inl(same):
-            return trans(flags_written(flags, u, v, same), recheck_same(flags(v), f, e))
+            return trans(flags_written(t, flags, u, v, same), turned_same(t, flags(v), f, e))
         case Inr(other):
-            return trans(at_other(u, recheck_flags(flags(u)), flags, v, other), e)
+            return trans(at_other(u, turned(t, flags(u)), flags, v, other), e)
 
 
 def counts_written(
-    flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], u: Nat, v: Nat, same: Eq[v == u, True],
+    t: Turn, flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], u: Nat, v: Nat, same: Eq[v == u, True],
 ) -> Eq[at(u, own_count(total(u), flags(u)), left)(v), own_count(total(v), flags(v))]:
     return trans(
         at_same(u, own_count(total(u), flags(u)), left, v, same),
@@ -310,13 +330,13 @@ def counts_written(
 
 
 def counts_step(
-    flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], u: Nat, v: Nat, f: Flags,
-    e: Eq[flags(v), recheck_flags(f)], c: Eq[left(v), own_count(total(v), f)],
+    t: Turn, flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], u: Nat, v: Nat, f: Flags,
+    e: Eq[flags(v), turned(t, f)], c: Eq[left(v), own_count(total(v), f)],
 ) -> Eq[at(u, own_count(total(u), flags(u)), left)(v), own_count(total(v), f)]:
     match look(v == u):
         case Inl(same):
             return trans(
-                counts_written(flags, total, left, u, v, same), own_count_same(total(v), flags(v), f, e)
+                counts_written(t, flags, total, left, u, v, same), own_count_same(t, total(v), flags(v), f, e)
             )
         case Inr(other):
             return trans(at_other(u, own_count(total(u), flags(u)), left, v, other), c)
@@ -330,83 +350,83 @@ def or_other(a: Bool, b: Bool, e: Eq[a or b, True], no: Eq[a, False]) -> Eq[b, T
             return e
 
 
-def flags_stay(flags: Fn[Nat, Flags], items: List[Maybe[Nat]], v: Nat, f: Flags, e: Eq[flags(v), recheck_flags(f)]) -> Eq[
-    flags_after(flags, items)(v), recheck_flags(f)
+def flags_stay(t: Turn, flags: Fn[Nat, Flags], items: List[Maybe[Nat]], v: Nat, f: Flags, e: Eq[flags(v), turned(t, f)]) -> Eq[
+    flags_after(t, flags, items)(v), turned(t, f)
 ]:
     match items:
         case Nil():
             return e
         case Cons(Nothing(), rest):
-            return flags_stay(flags, rest, v, f, e)
+            return flags_stay(t, flags, rest, v, f, e)
         case Cons(Just(u), rest):
             return flags_stay(
-                at(u, recheck_flags(flags(u)), flags), rest, v, f, flags_step(flags, u, v, f, e)
+                t, at(u, turned(t, flags(u)), flags), rest, v, f, flags_step(t, flags, u, v, f, e)
             )
 
 
-def flags_value(flags: Fn[Nat, Flags], items: List[Maybe[Nat]], v: Nat, here: Eq[listed(v, items), True]) -> Eq[
-    flags_after(flags, items)(v), recheck_flags(flags(v))
+def flags_value(t: Turn, flags: Fn[Nat, Flags], items: List[Maybe[Nat]], v: Nat, here: Eq[listed(v, items), True]) -> Eq[
+    flags_after(t, flags, items)(v), turned(t, flags(v))
 ]:
     match items:
         case Nil():
             return impossible(here)
         case Cons(Nothing(), rest):
-            return flags_value(flags, rest, v, here)
+            return flags_value(t, flags, rest, v, here)
         case Cons(Just(u), rest):
             match look(v == u):
                 case Inl(same):
                     return flags_stay(
-                        at(u, recheck_flags(flags(u)), flags), rest, v, flags(v), flags_written(flags, u, v, same)
+                        t, at(u, turned(t, flags(u)), flags), rest, v, flags(v), flags_written(t, flags, u, v, same)
                     )
                 case Inr(other):
                     return trans(
                         flags_value(
-                            at(u, recheck_flags(flags(u)), flags), rest, v, or_other(v == u, listed(v, rest), here, other)
+                            t, at(u, turned(t, flags(u)), flags), rest, v, or_other(v == u, listed(v, rest), here, other)
                         ),
-                        cong(lambda f: recheck_flags(f), at_other(u, recheck_flags(flags(u)), flags, v, other)),
+                        cong(lambda f: turned(t, f), at_other(u, turned(t, flags(u)), flags, v, other)),
                     )
 
 
 def counts_stay(
-    flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], items: List[Maybe[Nat]], v: Nat, f: Flags,
-    e: Eq[flags(v), recheck_flags(f)], c: Eq[left(v), own_count(total(v), f)],
-) -> Eq[counts_after(flags, total, left, items)(v), own_count(total(v), f)]:
+    t: Turn, flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], items: List[Maybe[Nat]], v: Nat, f: Flags,
+    e: Eq[flags(v), turned(t, f)], c: Eq[left(v), own_count(total(v), f)],
+) -> Eq[counts_after(t, flags, total, left, items)(v), own_count(total(v), f)]:
     match items:
         case Nil():
             return c
         case Cons(Nothing(), rest):
-            return counts_stay(flags, total, left, rest, v, f, e, c)
+            return counts_stay(t, flags, total, left, rest, v, f, e, c)
         case Cons(Just(u), rest):
             return counts_stay(
-                at(u, recheck_flags(flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left), rest, v, f,
-                flags_step(flags, u, v, f, e), counts_step(flags, total, left, u, v, f, e, c),
+                t, at(u, turned(t, flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left), rest, v, f,
+                flags_step(t, flags, u, v, f, e), counts_step(t, flags, total, left, u, v, f, e, c),
             )
 
 
 def counts_value(
-    flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], items: List[Maybe[Nat]], v: Nat,
+    t: Turn, flags: Fn[Nat, Flags], total: Fn[Nat, Nat], left: Fn[Nat, Int], items: List[Maybe[Nat]], v: Nat,
     here: Eq[listed(v, items), True],
-) -> Eq[counts_after(flags, total, left, items)(v), own_count(total(v), flags(v))]:
+) -> Eq[counts_after(t, flags, total, left, items)(v), own_count(total(v), flags(v))]:
     match items:
         case Nil():
             return impossible(here)
         case Cons(Nothing(), rest):
-            return counts_value(flags, total, left, rest, v, here)
+            return counts_value(t, flags, total, left, rest, v, here)
         case Cons(Just(u), rest):
             match look(v == u):
                 case Inl(same):
                     return counts_stay(
-                        at(u, recheck_flags(flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left), rest,
-                        v, flags(v), flags_written(flags, u, v, same), counts_written(flags, total, left, u, v, same),
+                        t, at(u, turned(t, flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left), rest,
+                        v, flags(v), flags_written(t, flags, u, v, same), counts_written(t, flags, total, left, u, v, same),
                     )
                 case Inr(other):
                     return trans(
                         counts_value(
-                            at(u, recheck_flags(flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left),
+                            t, at(u, turned(t, flags(u)), flags), total, at(u, own_count(total(u), flags(u)), left),
                             rest, v, or_other(v == u, listed(v, rest), here, other),
                         ),
                         cong(
-                            lambda f: own_count(total(v), f), at_other(u, recheck_flags(flags(u)), flags, v, other)
+                            lambda f: own_count(total(v), f), at_other(u, turned(t, flags(u)), flags, v, other)
                         ),
                     )
 
@@ -490,8 +510,8 @@ class Residuals[
     batch: Fn[Nat, Bool], edges: List[Edge], array: Nat, base: Nat, items: List[Maybe[Nat]], spare: Nat,
 ](Data):
     """The function runs its first two loops to their end and starts the third,
-    whose test on each node then gives the model's answer. What follows a seed
-    is outside the translation, which is the ``Fault`` in ``whole``."""
+    whose test on each node then gives the model's answer. ``whole`` names what
+    follows: that loop and the runtime's roots."""
 
 
 @dataclass(frozen=True)
@@ -519,12 +539,14 @@ class Computed[
             recheck_batch_loop3(
                 spare + suc(length(items)), w, after, At(array, base), nonneg(length(items)), nonneg(0)
             ),
-            lambda m: lambda _: Fault(),
+            lambda m: lambda _: bind(
+                mark_runtime_roots(spare + suc(length(items)), w, m), lambda m: lambda _: Done(m, Tt())
+            ),
         ),
     ]
     frame: Frame(k, before, after)
     seeds: Pi[Nat, lambda v: Fn[
-        Eq[listed(v, items), True], Eq[k.tracked(v), True], Eq[chosen(active, recheck_flags(flags(v))), True],
+        Eq[listed(v, items), True], Eq[k.tracked(v), True], Eq[chosen(active, turned(Recheck(), flags(v))), True],
         Eq[is_seed(after, k.node(v)), Done(
             after, positive(residual(total(v), inside(batch, edges, v), held_flag(flags(v))))
         )],
@@ -540,24 +562,24 @@ def replace_both(z: Int, x: Int, y: Int, a: Nat, b: Nat, p: Eq[z, x - nonneg(a)]
 
 
 def final_count(
-    k: Layout, active: Flags, flags: Fn[Nat, Flags], refs: Fn[Nat, List[Nat]], total: Fn[Nat, Nat],
+    t: Turn, k: Layout, active: Flags, flags: Fn[Nat, Flags], refs: Fn[Nat, List[Nat]], total: Fn[Nat, Nat],
     left: Fn[Nat, Int], items: List[Maybe[Nat]], batch: Fn[Nat, Bool], others: List[Edge], v: Nat,
     here: Eq[listed(v, items), True], known: Eq[k.tracked(v), True],
-    chosen_v: Eq[chosen(active, recheck_flags(flags(v))), True],
+    chosen_v: Eq[chosen(active, turned(t, flags(v))), True],
     all_in: All[batch, items], none: Eq[inside(batch, others, v), 0],
 ) -> Eq[
-    subtract_all(k, active, flags_after(flags, items), refs, counts_after(flags, total, left, items), items)(v),
+    subtract_all(k, active, flags_after(t, flags, items), refs, counts_after(t, flags, total, left, items), items)(v),
     own_count(total(v), flags(v)) - nonneg(inside(batch, graph(refs, items, others), v)),
 ]:
     return replace_both(
-        subtract_all(k, active, flags_after(flags, items), refs, counts_after(flags, total, left, items), items)(v),
-        counts_after(flags, total, left, items)(v), own_count(total(v), flags(v)), named_by(refs, items, v),
+        subtract_all(k, active, flags_after(t, flags, items), refs, counts_after(t, flags, total, left, items), items)(v),
+        counts_after(t, flags, total, left, items)(v), own_count(total(v), flags(v)), named_by(refs, items, v),
         inside(batch, graph(refs, items, others), v),
         subtracted_value(
-            k, active, flags_after(flags, items), refs, counts_after(flags, total, left, items), items, v,
-            both(known, trans(cong(lambda f: chosen(active, f), flags_value(flags, items, v, here)), chosen_v)),
+            k, active, flags_after(t, flags, items), refs, counts_after(t, flags, total, left, items), items, v,
+            both(known, trans(cong(lambda f: chosen(active, f), flags_value(t, flags, items, v, here)), chosen_v)),
         ),
-        counts_value(flags, total, left, items, v, here),
+        counts_value(t, flags, total, left, items, v, here),
         inside_graph(batch, refs, items, others, v, all_in, none),
     )
 
@@ -588,7 +610,7 @@ def recheck_computes_residuals(
     ):
         case Ok(middle, first, counted, partly):
             match subtracts_batch(
-                w, k, active, flags_after(flags, items), before, middle, counts_after(flags, total, left, items), refs,
+                w, k, active, flags_after(Recheck(), flags, items), before, middle, counts_after(Recheck(), flags, total, left, items), refs,
                 total, array, base, 0, length(items), items, spare, index, entries, counted, partly, apart,
                 sym(zero_add(length(items))),
             ):
@@ -597,13 +619,13 @@ def recheck_computes_residuals(
                         lambda chosen_v: seed_result(
                             after, k.node(v),
                             subtract_all(
-                                k, active, flags_after(flags, items), refs, counts_after(flags, total, left, items),
+                                k, active, flags_after(Recheck(), flags, items), refs, counts_after(Recheck(), flags, total, left, items),
                                 items,
                             )(v),
                             total(v), held_flag(flags(v)), inside(batch, graph(refs, items, others), v),
                             count_of(last, v, known),
                             final_count(
-                                k, active, flags, refs, total, left, items, batch, others, v, here, known, chosen_v,
+                                Recheck(), k, active, flags, refs, total, left, items, batch, others, v, here, known, chosen_v,
                                 all_in, none(v),
                             ),
                         )

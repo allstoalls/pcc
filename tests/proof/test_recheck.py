@@ -31,7 +31,13 @@ def proof_modules():
         path for path in library
         if "from pcc.proof.runtime import" in path.read_text("utf-8") and path.name != "extract.py"
     ]
-    return checked + sorted((EDITIONS / "church_turing").glob("[a-z]*.py"))
+    checked += sorted((EDITIONS / "church_turing").glob("[a-z]*.py"))
+    # A certificate holds what a module imports as well, so the modules that no other one imports cover all of them.
+    imported = {
+        node.module.rpartition(".")[2] for path in checked for node in ast.walk(ast.parse(path.read_text("utf-8")))
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    return [path for path in checked if path.stem not in imported]
 
 
 def session_of(path):

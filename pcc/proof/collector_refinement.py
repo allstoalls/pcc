@@ -7,14 +7,14 @@ from pcc.proof.arithmetic import both, nat_eq_of_eq, nat_eq_refl, nat_eq_true
 from pcc.proof.collector_source import in_collection, pcc_gc_backend0_subtract_slot
 from pcc.proof.integer import int_sub
 from pcc.proof.memory import (
-    At, Bits, Cell, Count, Done, Fault, Field, Flags, Global, Link, Memory, Null, Out, Ptr, Slot, State,
+    At, Bits, Cell, Count, Done, Fault, Field, Flags, Global, Gone, Link, Memory, Null, Out, Ptr, Slot, State,
     World, as_count, as_flags, as_ptr, bind, cell, flags_zero, is_null, is_tagged, load_i32, load_i64,
     load_ptr, put, same_kind, store, visit_slots,
 )
 from pcc.proof.prelude import (
     Cons, Empty, Eq, Inl, Inr, List, Nil, Or, Refl, Tt, Unit, absurd, cong, subst, sym, trans,
 )
-from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, nonneg
+from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, linear, nonneg
 
 
 def step[
@@ -191,7 +191,11 @@ def subtract_slot_result(
 # -- how the heap is laid out ------------------------------------------------
 
 class Layout(Data):
-    """Which objects have a node, where it is, and which blocks are nodes."""
+    """Which objects have a node, where it is, and which blocks are nodes.
+
+    Nothing is allocated from block ``limit`` on. The verdict reads the
+    ``words`` of the named globals and writes none of them.
+    """
 
 
 @dataclass(frozen=True)
@@ -199,6 +203,8 @@ class Nodes(Layout):
     tracked: Fn[Nat, Bool]
     node: Fn[Nat, Nat]
     is_node: Fn[Nat, Bool]
+    limit: Nat
+    words: Fn[Nat, Cell]
 
 
 def covered(k: Layout, active: Flags, flags: Fn[Nat, Flags], v: Nat) -> Bool:
@@ -218,6 +224,15 @@ class Index[w: World, k: Layout](Indexed[w, k]):
     alone: Pi[Nat, lambda u: Pi[Nat, lambda v: Fn[
         Eq[k.tracked(u), True], Eq[k.tracked(v), True], Eq[k.node(u), k.node(v)], Eq[u, v]
     ]]]
+    below: Pi[Nat, lambda b: Fn[Eq[k.is_node(b), True], Eq[b < k.limit, True]]]
+
+
+def no_flags() -> Flags:
+    return Bits(False, False, False, False, False, False, False)
+
+
+def Clear(k: Layout, m: Memory) -> Type:
+    return Pi[Nat, lambda b: Pi[Nat, lambda o: Fn[Eq[k.limit <= b, True], Eq[m.heap(b)(o), Gone()]]]]
 
 
 class Scratched[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: Fn[Nat, Int]](Data):
@@ -231,6 +246,10 @@ class Scratch[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: 
     counts: Pi[Nat, lambda v: Fn[Eq[k.tracked(v), True], Eq[m.heap(k.node(v))(8), Count(left(v))]]]
     states: Pi[Nat, lambda v: Fn[Eq[k.tracked(v), True], Eq[m.heap(k.node(v))(16), State(flags(v))]]]
     subset: Eq[m.globals(0), State(active)]
+    single: Eq[m.globals(1), State(no_flags())]
+    limit: Eq[k.limit <= m.next, True]
+    clear: Clear(k, m)
+    names: Pi[Nat, lambda x: Eq[m.globals(x), k.words(x)]]
 
 
 def scratch_word(o: Nat) -> Bool:
@@ -302,7 +321,7 @@ def alone[w: World, k: Layout](
     e: Eq[k.node(u), k.node(v)],
 ) -> Eq[u, v]:
     match index:
-        case Index(_, _, _, one):
+        case Index(_, _, _, one, _):
             return one(u)(v)(tu)(tv)(e)
 
 
@@ -362,14 +381,65 @@ def lowered_state(
             return old
 
 
-def lowered_subset(m: Memory, n: Nat, count: Int, hit: Bool, f: Cell, old: Eq[m.globals(0), f]) -> Eq[
-    lowered(m, n, count, hit).globals(0), f
+def lowered_global(m: Memory, n: Nat, count: Int, hit: Bool, s: Nat, f: Cell, old: Eq[m.globals(s), f]) -> Eq[
+    lowered(m, n, count, hit).globals(s), f
 ]:
     match hit:
         case True:
             return old
         case False:
             return old
+
+
+def lowered_next(m: Memory, n: Nat, count: Int, hit: Bool, limit: Nat, old: Eq[limit <= m.next, True]) -> Eq[
+    limit <= lowered(m, n, count, hit).next, True
+]:
+    match hit:
+        case True:
+            return old
+        case False:
+            return old
+
+
+def below_itself(n: Nat, limit: Nat, high: Eq[limit <= n, True], low: Eq[n < limit, True]) -> Empty:
+    return linear(high, low)
+
+
+def apart_from(b: Nat, n: Nat, limit: Nat, high: Eq[limit <= b, True], low: Eq[n < limit, True]) -> Eq[b == n, False]:
+    return differ(b, n, lambda e: below_itself(n, limit, subst(lambda x: Eq[limit <= x, True], e, high), low))
+
+
+def missed(ours: Bool, here: Bool, new: Cell, old: Cell, end: Cell, e: Eq[here, False], rest: Eq[old, end]) -> Eq[
+    (new if here else old) if ours else old, end
+]:
+    """A write to another block."""
+    match ours, e:
+        case (True, Refl()):
+            return rest
+        case (False, Refl()):
+            return rest
+
+
+def node_low[w: World](k: Layout, index: Indexed[w, k], c: Nat, tc: Eq[k.tracked(c), True]) -> Eq[
+    k.node(c) < k.limit, True
+]:
+    match index:
+        case Index(_, _, marked, _, below):
+            return below(k.node(c))(marked(c)(tc))
+
+
+def lowered_clear(
+    w: World, k: Layout, m: Memory, c: Nat, count: Int, hit: Bool, index: Indexed[w, k], tc: Eq[k.tracked(c), True],
+    clear: Clear(k, m), b: Nat, o: Nat, high: Eq[k.limit <= b, True],
+) -> Eq[lowered(m, k.node(c), count, hit).heap(b)(o), Gone()]:
+    match hit:
+        case False:
+            return clear(b)(o)(high)
+        case True:
+            return missed(
+                o == 8, b == k.node(c), Count(count - nonneg(1)), m.heap(b)(o), Gone(),
+                apart_from(b, k.node(c), k.limit, high, node_low(k, index, c, tc)), clear(b)(o)(high),
+            )
 
 
 def covered_child(k: Layout, active: Flags, flags: Fn[Nat, Flags], c: Nat, tc: Eq[k.tracked(c), True]) -> Eq[
@@ -391,7 +461,7 @@ def lowered_scratch(
     k, active, flags, lowered(m, k.node(c), left(c), chosen(active, flags(c))), once(k, active, flags, left, c)
 ]:
     match scratch:
-        case Scratch(counts, states, subset):
+        case Scratch(counts, states, subset, single, limit, clear, names):
             return Scratch(
                 lambda v: lambda tv: trans(
                     lowered_count(w, k, m, left, c, v, chosen(active, flags(c)), index, counts(v)(tv), tc, tv),
@@ -403,7 +473,13 @@ def lowered_scratch(
                 lambda v: lambda tv: lowered_state(
                     k, m, k.node(c), left(c), chosen(active, flags(c)), k.node(v), State(flags(v)), states(v)(tv)
                 ),
-                lowered_subset(m, k.node(c), left(c), chosen(active, flags(c)), State(active), subset),
+                lowered_global(m, k.node(c), left(c), chosen(active, flags(c)), 0, State(active), subset),
+                lowered_global(m, k.node(c), left(c), chosen(active, flags(c)), 1, State(no_flags()), single),
+                lowered_next(m, k.node(c), left(c), chosen(active, flags(c)), k.limit, limit),
+                lambda b: lambda o: lambda high: lowered_clear(
+                    w, k, m, c, left(c), chosen(active, flags(c)), index, tc, clear, b, o, high
+                ),
+                lambda x: lowered_global(m, k.node(c), left(c), chosen(active, flags(c)), x, k.words(x), names(x)),
             )
 
 
@@ -418,7 +494,7 @@ def not_a_node(
     here: Eq[scratch_word(o), True], apart: Eq[k.is_node(b) and scratch_word(o), False], e: Eq[b, k.node(c)],
 ) -> Empty:
     match index:
-        case Index(_, _, marked, _):
+        case Index(_, _, marked, _, _):
             return true_is_false(
                 k.is_node(b) and scratch_word(o),
                 both(trans(cong(lambda x: k.is_node(x), e), marked(c)(tc)), here), apart,
@@ -539,7 +615,7 @@ def unlowered(
 ) -> Scratched[k, active, flags, m, once(k, active, flags, left, c)]:
     """A child without a node has no scratch count to lower."""
     match scratch:
-        case Scratch(counts, states, subset):
+        case Scratch(counts, states, subset, single, limit, clear, names):
             return Scratch(
                 lambda v: lambda tv: trans(counts(v)(tv), less_same(
                     left(v), False, v == c and covered(k, active, flags, c),
@@ -547,8 +623,7 @@ def unlowered(
                         cong(lambda b: v == c and b, not_covered(k, active, flags, c, tc)), and_false(v == c)
                     )),
                 )),
-                states,
-                subset,
+                states, subset, single, limit, clear, names,
             )
 
 
@@ -556,7 +631,7 @@ def missing[w: World, k: Layout](index: Indexed[w, k], v: Nat, t: Eq[k.tracked(v
     w.node_of(At(v, 0)), Null()
 ]:
     match index:
-        case Index(_, miss, _, _):
+        case Index(_, miss, _, _, _):
             return miss(v)(t)
 
 
@@ -564,7 +639,7 @@ def found[w: World, k: Layout](index: Indexed[w, k], v: Nat, t: Eq[k.tracked(v),
     w.node_of(At(v, 0)), At(k.node(v), 0)
 ]:
     match index:
-        case Index(find, _, _, _):
+        case Index(find, _, _, _, _):
             return find(v)(t)
 
 
@@ -572,7 +647,7 @@ def count_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: F
     scratch: Scratched[k, active, flags, m, left], v: Nat, t: Eq[k.tracked(v), True],
 ) -> Eq[m.heap(k.node(v))(8), Count(left(v))]:
     match scratch:
-        case Scratch(counts, _, _):
+        case Scratch(counts, _, _, _, _, _, _):
             return counts(v)(t)
 
 
@@ -580,7 +655,7 @@ def state_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: F
     scratch: Scratched[k, active, flags, m, left], v: Nat, t: Eq[k.tracked(v), True],
 ) -> Eq[m.heap(k.node(v))(16), State(flags(v))]:
     match scratch:
-        case Scratch(_, states, _):
+        case Scratch(_, states, _, _, _, _, _):
             return states(v)(t)
 
 
@@ -588,7 +663,7 @@ def subset_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: 
     scratch: Scratched[k, active, flags, m, left],
 ) -> Eq[m.globals(0), State(active)]:
     match scratch:
-        case Scratch(_, _, subset):
+        case Scratch(_, _, subset, _, _, _, _):
             return subset
 
 
@@ -655,3 +730,35 @@ def visits(
                             ),
                         ),
                     )
+
+
+def single_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: Fn[Nat, Int]](
+    scratch: Scratched[k, active, flags, m, left],
+) -> Eq[m.globals(1), State(no_flags())]:
+    match scratch:
+        case Scratch(_, _, _, single, _, _, _):
+            return single
+
+
+def limit_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: Fn[Nat, Int]](
+    scratch: Scratched[k, active, flags, m, left],
+) -> Eq[k.limit <= m.next, True]:
+    match scratch:
+        case Scratch(_, _, _, _, limit, _, _):
+            return limit
+
+
+def clear_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: Fn[Nat, Int]](
+    scratch: Scratched[k, active, flags, m, left],
+) -> Clear(k, m):
+    match scratch:
+        case Scratch(_, _, _, _, _, clear, _):
+            return clear
+
+
+def names_of[k: Layout, active: Flags, flags: Fn[Nat, Flags], m: Memory, left: Fn[Nat, Int]](
+    scratch: Scratched[k, active, flags, m, left],
+) -> Pi[Nat, lambda x: Eq[m.globals(x), k.words(x)]]:
+    match scratch:
+        case Scratch(_, _, _, _, _, _, names):
+            return names

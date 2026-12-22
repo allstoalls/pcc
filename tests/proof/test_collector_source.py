@@ -13,7 +13,7 @@ import pytest
 from pcc.proof import collector_source as translated
 from pcc.proof import extract
 from pcc.proof.memory import (
-    At, Bits, Count, Done, Fault, Field, Gone, Link, Mem, Null, State, Tables, Tagged, Unfinished,
+    At, Bits, Count, Done, Fault, Field, Gone, Link, Mem, Null, Raw, State, Tables, Tagged, Unfinished,
 )
 from pcc.proof.prelude import Cons, Nil
 from pcc.proof.session import CheckError, Session
@@ -21,7 +21,7 @@ from tests.proof.support import check
 
 ROOT = Path(__file__).resolve().parents[2]
 PROOF = ROOT / "pcc" / "proof"
-SLOTS, COLLECTOR = (Path(extract.RUNTIME) / name for name, _ in extract.SOURCES)
+SLOTS, COLLECTOR, ROOTS = (Path(extract.RUNTIME) / name for name in dict.fromkeys(name for name, _ in extract.SOURCES))
 
 
 def test_translation_is_current():
@@ -33,27 +33,42 @@ def test_translation_is_current():
 # -- the premises can hold ---------------------------------------------------
 
 INSTANCE = '''
-from pcc.proof.arithmetic import nat_eq_true
-from pcc.proof.candidate_revalidation import positive, residual
-from pcc.proof.collection import inside
-from pcc.proof.collector_batch import End, Entries, Object
+from pcc.proof.arithmetic import nat_eq_true, zero_add
+from pcc.proof.candidate_revalidation import counted
+from pcc.proof.collection import Edge, First, Later, Member, Ref, inside, into
+from pcc.proof.collector_batch import Whole, held_flag, turned
+from pcc.proof.collector_frames import NoStack
+from pcc.proof.collector_lists import ChainEnd, ChainNode, Own
+from pcc.proof.collector_recheck import Judged, Verdict, finalizer_ran, judged_safe, setting
+from pcc.proof.collector_recompute import recompute_marks
 from pcc.proof.collector_refinement import (
-    Index, Indexed, Layout, Nodes, NoSlots, Scratch, Scratched, Strong,
+    Clear, Index, Indexed, Layout, Nodes, NoSlots, Reads, Scratch, Scratched, Strong, chosen, no_flags,
 )
-from pcc.proof.collector_verdict import AllJust, AllNil, Residuals, graph, recheck_computes_residuals
+from pcc.proof.collector_roots import AnObject, NoFrame, NoHandle
+from pcc.proof.collector_runtime import ByNodes, Kinds, NoRegistry, Rooted, Rooting, Roots, is_root
+from pcc.proof.collector_source import recompute_reachability
+from pcc.proof.collector_verdict import graph, listed
+from pcc.proof.collector_walk import Line, LineEnd, LineNode
+from pcc.proof.heap_safety import Good, Heap, Sound, State as Heap_
 from pcc.proof.memory import (
     At, Bits, Cell, Count, Field, Flags, Gone, Link, Mem, Memory, Null, Ptr, Slot, State, Tables, World,
 )
-from pcc.proof.prelude import Cons, Eq, Just, List, Nil, Refl, sym, trans
-from pcc.proof.runtime import Bool, Nat, impossible, nonneg
+from pcc.proof.prelude import Cons, Eq, Just, List, Maybe, Nil, Refl, cong, sym, trans
+from pcc.proof.runtime import Bool, Nat, impossible, linear, nonneg, suc
 
 
-# Object 1 refers to itself, its node is block 2 and the batch is block 3.
+# Object 1 refers to itself and its node is block 2. Nothing else refers to it.
+
+def old() -> Flags:
+    return Bits(True, False, False, False, False, False, False)
+
 
 def words(b: Nat, o: Nat) -> Cell:
     match b, o:
         case (1, 0):
             return Count(nonneg(1))
+        case (1, 12):
+            return State(no_flags())
         case (1, 16):
             return Link(At(1, 0))
         case (2, 0):
@@ -61,11 +76,25 @@ def words(b: Nat, o: Nat) -> Cell:
         case (2, 8):
             return Count(nonneg(7))
         case (2, 16):
-            return State(Bits(True, False, False, False, False, False, False))
-        case (3, 0):
-            return Link(At(2, 0))
+            return State(old())
+        case (2, 32):
+            return Link(Null())
         case (_, _):
             return Gone()
+
+
+def symbol(x: Nat) -> Cell:
+    match x:
+        case 0:
+            return State(no_flags())
+        case 1:
+            return State(no_flags())
+        case 4:
+            return Count(nonneg(0))
+        case 6:
+            return Link(At(2, 0))
+        case _:
+            return Link(Null())
 
 
 def node_of(p: Ptr) -> Ptr:
@@ -76,7 +105,7 @@ def node_of(p: Ptr) -> Ptr:
             return Null()
 
 
-def slots_of(p: Ptr) -> List[Slot]:
+def slots_of(_: Ptr) -> List[Slot]:
     return Cons(Field(At(1, 16), nonneg(0)), Nil())
 
 
@@ -88,24 +117,36 @@ def two(b: Nat) -> Bool:
     return b == 2
 
 
+def itself(_: Nat) -> List[Nat]:
+    return Cons(1, Nil())
+
+
+def items() -> List[Maybe[Nat]]:
+    return Cons(Just(1), Nil())
+
+
+def edges() -> List[Edge]:
+    return graph(lambda u: itself(u), items(), Nil())
+
+
+def total(v: Nat) -> Nat:
+    return into(edges(), v)
+
+
 def world() -> World:
-    return Tables(lambda p: node_of(p), lambda p: slots_of(p))
+    return Tables(lambda p: node_of(p), lambda p: slots_of(p), lambda _: True, Nil(), True)
 
 
 def layout() -> Layout:
-    return Nodes(lambda v: one(v), lambda _: 2, lambda b: two(b))
-
-
-def old() -> Flags:
-    return Bits(False, False, False, False, False, False, False)
+    return Nodes(lambda v: one(v), lambda _: 2, lambda b: two(b), 3, lambda x: symbol(x))
 
 
 def memory() -> Memory:
-    return Mem(lambda b: lambda o: words(b, o), lambda _: State(old()))
+    return Mem(lambda b: lambda o: words(b, o), lambda x: symbol(x), 3)
 
 
-def itself(_: Nat) -> List[Nat]:
-    return Cons(1, Nil())
+def none() -> Roots:
+    return Kinds(items(), Nil(), Nil(), Nil(), Nil(), Nil())
 
 
 def found(v: Nat, e: Eq[v, 1]) -> Eq[node_of(At(v, 0)), At(2, 0)]:
@@ -122,42 +163,153 @@ def missed(v: Nat, e: Eq[v == 1, False]) -> Eq[node_of(At(v, 0)), Null()]:
             return Refl()
 
 
+def low(b: Nat, e: Eq[b, 2]) -> Eq[b < 3, True]:
+    return linear(e)
+
+
 def index() -> Indexed[world(), layout()]:
     return Index(
         lambda v: lambda e: found(v, nat_eq_true(v, 1, e)), lambda v: lambda e: missed(v, e), lambda v: lambda e: Refl(),
         lambda u: lambda v: lambda a: lambda b: lambda _: trans(nat_eq_true(u, 1, a), sym(nat_eq_true(v, 1, b))),
+        lambda b: lambda e: low(b, nat_eq_true(b, 2, e)),
     )
 
 
-def entries() -> Entries[
-    world(), layout(), memory(), lambda u: itself(u), lambda _: 1, 3, 0, 0, Cons(Just(1), Nil())
+def unused(b: Nat, o: Nat, e: Eq[3 <= b, True]) -> Eq[words(b, o), Gone()]:
+    match b:
+        case 0:
+            return impossible(e)
+        case 1:
+            return impossible(e)
+        case 2:
+            return impossible(e)
+        case _:
+            return Refl()
+
+
+def slots() -> Reads[layout(), memory(), slots_of(Null()), itself(0)]:
+    return Strong(Refl(), Refl(), Refl(), NoSlots())
+
+
+def line() -> Line[world(), layout(), memory(), lambda u: itself(u), lambda v: total(v), At(2, 0), items()]:
+    return LineNode(Refl(), Refl(), Refl(), Refl(), slots(), Null(), Refl(), LineEnd())
+
+
+def scratch() -> Scratched[layout(), no_flags(), lambda _: old(), memory(), lambda _: nonneg(7)]:
+    return Scratch(
+        lambda v: lambda _: Refl(), lambda v: lambda _: Refl(), Refl(), Refl(), Refl(),
+        lambda b: lambda o: lambda e: unused(b, o, e), lambda x: Refl(),
+    )
+
+
+def member(v: Nat, e: Eq[v, 1]) -> Member[v, Cons(1, Nil())]:
+    match e:
+        case Refl():
+            return First()
+
+
+def is_one(v: Nat, e: Eq[listed(v, items()), True]) -> Eq[one(v), True]:
+    match v:
+        case 1:
+            return Refl()
+        case _:
+            return impossible(e)
+
+
+def rooted() -> Rooted[
+    setting(
+        Whole(), world(), layout(), memory(), lambda u: itself(u), lambda v: total(v), lambda _: old(), no_flags(),
+        lambda _: nonneg(7), Cons(1, Nil()), items(),
+    ),
+    memory(), lambda _: no_flags(), none(),
 ]:
-    return Object(
-        Refl(), Refl(), Refl(), Refl(), Refl(), Strong(Refl(), Refl(), Refl(), NoSlots()), End()
+    return Rooting(
+        nonneg(0), Null(), Null(), Null(), Refl(), Refl(), Refl(), Refl(), Refl(),
+        ByNodes(At(2, 0), Refl(), Refl(), ChainNode(
+            At(1, 0), Null(), Refl(), Refl(), AnObject(), Own(Refl(), Refl()), ChainEnd()
+        )),
+        NoRegistry(Refl()), NoStack(), NoFrame(), NoFrame(), NoHandle(),
     )
 
 
-def scratch() -> Scratched[layout(), old(), lambda _: Bits(True, False, False, False, False, False, False), memory(), lambda _: nonneg(7)]:
-    return Scratch(lambda v: lambda _: Refl(), lambda v: lambda _: Refl(), Refl())
+def bound(fuel: Nat, size: Eq[fuel, 12]) -> Eq[3 < fuel, True]:
+    return linear(size)
 
 
-def computed() -> Residuals[
-    world(), layout(), memory(), lambda _: 1, lambda _: Bits(True, False, False, False, False, False, False), old(), lambda v: one(v),
-    graph(lambda u: itself(u), Cons(Just(1), Nil()), Nil()), 3, 0, Cons(Just(1), Nil()), 0,
+def judged(fuel: Nat, size: Eq[fuel, 12]) -> Judged[
+    layout(), memory(), lambda v: listed(v, items()), edges(), lambda v: total(v), lambda _: held_flag(old()),
+    lambda v: is_root(none(), lambda _: no_flags(), v), lambda _: finalizer_ran(old()),
+    recompute_reachability(fuel, world(), memory()),
 ]:
-    return recheck_computes_residuals(
-        world(), layout(), memory(), lambda u: itself(u), lambda _: 1,
-        lambda _: Bits(True, False, False, False, False, False, False), old(), lambda _: nonneg(7), lambda v: one(v), Nil(), 3, 0,
-        Cons(Just(1), Nil()), 0, index(), entries(), scratch(), Refl(), AllJust(Refl(), AllNil()), lambda _: Refl(),
+    return recompute_marks(
+        fuel, world(), layout(), memory(), lambda u: itself(u), lambda v: total(v), lambda _: old(), no_flags(), lambda _: nonneg(7),
+        Cons(1, Nil()), Nil(), At(2, 0), items(), 10, lambda _: no_flags(), none(), index(), Refl(), Refl(), line(), scratch(),
+        lambda v: Refl(), lambda v: lambda _: slots(), lambda v: lambda e: member(v, nat_eq_true(v, 1, e)),
+        lambda b: lambda o: lambda e: unused(b, o, e), Refl(), lambda v: lambda e: is_one(v, e), lambda v: lambda _: Refl(),
+        rooted(), size, bound(fuel, size),
     )
 
 
-def unowned() -> Eq[positive(residual(1, inside(lambda v: one(v), graph(lambda u: itself(u), Cons(Just(1), Nil()), Nil()), 1), False)), False]:
-    return Refl()
+def source(s: Nat, v: Nat, e: Member[Ref(s, v), Cons(Ref(1, 1), Nil())]) -> Eq[one(s), True]:
+    match e:
+        case First():
+            return Refl()
+        case Later(more):
+            return impossible(more)
+
+
+def target(s: Nat, v: Nat, e: Member[Ref(s, v), Cons(Ref(1, 1), Nil())]) -> Eq[one(v), True]:
+    match e:
+        case First():
+            return Refl()
+        case Later(more):
+            return impossible(more)
+
+
+def no_owner(v: Nat, e: Eq[1 <= 0, True]) -> Eq[one(v), True]:
+    return impossible(e)
+
+
+def no_root(v: Nat, e: Eq[is_root(none(), lambda _: no_flags(), v), True]) -> Eq[one(v), True]:
+    match v:
+        case 1:
+            return Refl()
+        case _:
+            return impossible(e)
+
+
+def no_hold(v: Nat, e: Eq[held_flag(old()), True]) -> Eq[one(v), True]:
+    return impossible(e)
+
+
+def heap() -> Heap:
+    return Heap_(
+        lambda v: one(v), lambda _: 0, lambda v: total(v), lambda _: held_flag(old()),
+        lambda v: is_root(none(), lambda _: no_flags(), v), edges(),
+    )
+
+
+def sound() -> Sound[heap()]:
+    return Good(
+        lambda v: sym(zero_add(total(v))), lambda s: lambda v: lambda e: source(s, v, e), lambda s: lambda v: lambda e: target(s, v, e),
+        lambda v: lambda e: no_owner(v, e), lambda v: lambda e: no_root(v, e), lambda v: lambda e: no_hold(v, e),
+    )
+
+
+def verdict(fuel: Nat, size: Eq[fuel, 12]) -> Verdict[
+    layout(), memory(), heap(), lambda v: listed(v, items()), lambda _: finalizer_ran(old()),
+    recompute_reachability(fuel, world(), memory()),
+]:
+    return judged_safe(
+        layout(), memory(), lambda v: one(v), lambda _: 0, lambda v: total(v), lambda _: held_flag(old()),
+        lambda v: is_root(none(), lambda _: no_flags(), v), edges(), lambda v: listed(v, items()), lambda _: finalizer_ran(old()),
+        recompute_reachability(fuel, world(), memory()), sound(), judged(fuel, size),
+    )
 '''
 
 
 def test_the_premises_hold_for_an_unowned_cycle(tmp_path):
+    """The whole theorem applies to a memory with one dead cycle, down to the sound heap."""
     check(tmp_path, INSTANCE, header=False)
 
 
@@ -165,10 +317,6 @@ def test_the_premises_hold_for_an_unowned_cycle(tmp_path):
 
 class MemoryFault(Exception):
     pass
-
-
-class Marked(Exception):
-    """The source reached its third phase."""
 
 
 def number(flags):
@@ -183,20 +331,23 @@ def flags(value):
 class Machine:
     """The operations of ``pcc.unsafe`` that the source uses, over checked cells."""
 
-    def __init__(self, heap, symbols, nodes, slots):
+    def __init__(self, heap, symbols, nodes, slots, frames, room, limit):
         self.heap, self.symbols, self.nodes, self.slots = dict(heap), dict(symbols), nodes, slots
+        self.frames, self.room, self.next = frames, room, limit
         self.names = {
             "c_abi_export": lambda _: lambda function: function,
-            "extern": lambda name, *_: getattr(self, name, None),
-            "i64": int, "c_ptr": None, "c_void": None, "c_int64": None,
+            "i64": int,
             **{name: getattr(self, name) for name in (
-                "load_i64", "load_i32", "load_ptr", "store_i64", "store_i32", "ptr_add", "global_addr",
-                "pcc_gc_load_ptr", "py_gc_index_find", "pcc_gc_visit_object_slots",
-                "pcc_gc_backend0_mark_reachable", "_mark_runtime_roots",
+                "load_i64", "load_i32", "load_ptr", "store_i64", "store_i32", "store_ptr", "ptr_add", "global_addr",
+                "pcc_gc_load_ptr", "py_gc_index_find", "pcc_gc_visit_object_slots", "stack_alloc", "malloc", "free",
+                "memmove", "function_addr", "pcc_thread_visit_native_root_frames",
             )},
             "null": Null,
+            "global_load_ptr": lambda name: self.load_ptr(name, 0),
             "ptr_is_null": lambda p: int(p == Null()),
+            "ptr_eq": lambda p, q: int(p == q),
             "is_tagged_int": lambda p: int(isinstance(p, Tagged)),
+            "pcc_thread_owns_stopped_world": lambda: 1,
         }
 
     def key(self, p, offset):
@@ -206,15 +357,15 @@ class Machine:
             return self.symbols, p
         raise MemoryFault
 
-    def load(self, p, offset, kind):
+    def load(self, p, offset, *kinds):
         table, key = self.key(p, offset)
         found = table.get(key)
-        if not isinstance(found, kind):
+        if not isinstance(found, kinds):
             raise MemoryFault
         return found
 
     def store(self, p, offset, new):
-        self.load(p, offset, type(new))
+        self.load(p, offset, type(new), Raw)
         table, key = self.key(p, offset)
         table[key] = new
 
@@ -222,7 +373,8 @@ class Machine:
         return self.load(p, offset, Count).count
 
     def load_i32(self, p, offset):
-        return number(self.load(p, offset, State).flags)
+        found = self.load(p, offset, State, Count)
+        return number(found.flags) if isinstance(found, State) else found.count
 
     def load_ptr(self, p, offset):
         return self.load(p, offset, Link).target
@@ -233,11 +385,32 @@ class Machine:
     def store_i32(self, p, offset, value):
         self.store(p, offset, State(flags(value)))
 
+    def store_ptr(self, p, offset, value):
+        self.store(p, offset, Link(value))
+
     def ptr_add(self, p, distance):
         return At(p.block, p.offset + distance)
 
     def global_addr(self, name):
         return name
+
+    def stack_alloc(self, size):
+        block = self.next
+        self.next += 1
+        for offset in range(0, size, 8):
+            self.heap[block, offset] = Raw()
+        return At(block, 0)
+
+    def malloc(self, size):
+        return self.stack_alloc(size) if self.room(self.next) else Null()
+
+    def free(self, p):
+        for key in [key for key in self.heap if key[0] == p.block]:
+            del self.heap[key]
+
+    def memmove(self, to, source, size):
+        for offset in range(0, size, 8):
+            self.heap[to.block, offset] = self.heap[source.block, offset]
 
     def pcc_gc_load_ptr(self, _, slot):
         return self.load_ptr(slot, 0)
@@ -250,11 +423,12 @@ class Machine:
             action(slot.place, slot.role, context)
         return 0
 
-    def pcc_gc_backend0_mark_reachable(self, p):
-        raise Marked(p)
+    def function_addr(self, name):
+        return self.names[name]
 
-    def _mark_runtime_roots(self):
-        raise Marked(None)
+    def pcc_thread_visit_native_root_frames(self, action, context):
+        for frame in self.frames:
+            action(frame, context)
 
 
 def functions(path, names):
@@ -262,50 +436,100 @@ def functions(path, names):
     tree.body = [
         item for item in tree.body
         if isinstance(item, ast.FunctionDef) and item.name in names
-        or isinstance(item, ast.Assign) and isinstance(item.value, ast.Constant)
+        or isinstance(item, (ast.Assign, ast.AnnAssign)) and isinstance(item.value, ast.Constant)
     ]
     return compile(ast.fix_missing_locations(tree), str(path), "exec")
 
 
-CODE = [
-    functions(path, names) for path, (_, names) in zip((SLOTS, COLLECTOR), extract.SOURCES)
-]
+CODE = [functions(Path(extract.RUNTIME) / name, names) for name, names in extract.SOURCES]
+EXPORTED = {"_mark_root_slot": "pcc_gc_backend0_mark_root_slot"}
+SYMBOLS = (
+    "pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_gc_backend0_subset_pairs",
+    "pcc_gc_scheduler_root_head", "pcc_gc_backend3_oldify_suspended", "pcc_gc_backend0_subset_count", "py_gc_head",
+    "pcc_gc_root_slots", "pcc_gc_root_count", "pcc_gc_frame_head", "pcc_gc_continuation_root_head",
+)
 
 
-def random_heap(rng, broken):
-    count = rng.randrange(1, 5)
-    objects = range(1, count + 1)
-    heap, nodes, slots = {}, {}, {}
-    state = rng.choice([0, 1])
-    for u in objects:
-        heap[u, 0] = Count(rng.randrange(0, 4))
-        if rng.random() < 0.9:
-            nodes[At(u, 0)] = At(10 + u, 0)
-            heap[10 + u, 0] = Link(At(u, 0))
-            heap[10 + u, 8] = Count(rng.randrange(-2, 9))
-            heap[10 + u, 16] = State(flags(rng.randrange(128)))
-        slots[At(u, 0)] = []
-        for i in range(rng.randrange(0, 4)):
-            place = At(rng.choice([u, 30 + u]), 24 + 8 * i)
-            target = rng.choice([Null(), Tagged(5), *(At(v, 0) for v in objects)])
-            heap[place.block, place.offset] = Link(target)
-            slots[At(u, 0)].append(Field(place, rng.choice([0, 1, 2, 3])))
-    heap[25, 0] = Link(Null())  # a node whose object is gone
-    entries = [*nodes.values(), Null(), At(25, 0)]
-    rng.shuffle(entries)
-    for i, entry in enumerate(entries):
-        heap[40, 32 + 8 * i] = Link(entry)
-    if broken:
-        key = rng.choice(sorted(heap))
-        heap[key] = rng.choice([Gone(), Count(0), Link(Null()), State(flags(0))])
-    return heap, {"pcc_gc_backend0_subset_active": State(flags(state))}, nodes, slots, len(entries)
+class RandomHeap:
+    """A few objects with nodes, slots of each role, records, and roots of every kind."""
 
+    def __init__(self, rng, subset):
+        self.rng, self.heap, self.nodes, self.slots = rng, {}, {}, {}
+        self.objects = range(1, rng.randrange(1, 5) + 1)
+        heap, self.fresh = self.heap, 50
+        for u in self.objects:
+            heap[u, 0] = Count(rng.randrange(0, 4))
+            heap[u, 12] = State(flags(64 * (rng.random() < 0.1)))
+            if rng.random() < 0.9:
+                self.nodes[At(u, 0)] = At(10 + u, 0)
+                heap[10 + u, 0] = Link(At(u, 0))
+                heap[10 + u, 8] = Count(rng.randrange(-2, 9))
+                heap[10 + u, 16] = State(flags(rng.randrange(128)))
+            self.slots[At(u, 0)] = []
+            for i in range(rng.randrange(0, 4)):
+                place = At(rng.choice([u, 30 + u]), 24 + 8 * i)
+                heap[place.block, place.offset] = Link(self.target())
+                self.slots[At(u, 0)].append(Field(place, rng.choice([0, 1, 2, 3])))
+        heap[25, 0] = Link(Null())  # a node whose object is gone
+        entries = [*self.nodes.values(), Null(), At(25, 0)]
+        rng.shuffle(entries)
+        for i, entry in enumerate(entries):
+            heap[40, 32 + 8 * i] = Link(entry)
+        self.batch = len(entries)
+        listed = list(self.nodes.values())
+        rng.shuffle(listed)
+        for node, following in zip(listed, [*listed[1:], Null()]):
+            heap[node.block, 32] = Link(following)
+        records = [(node, heap[node.block, 0].target) for node in listed] + [(At(25, 0), At(1, 0)), (Null(), Null())]
+        rng.shuffle(records)
+        for i, (node, o) in enumerate(records):
+            heap[41, 16 * i], heap[41, 16 * i + 8] = Link(node), Link(o)
+        self.frames = [self.native_frame() for _ in range(rng.randrange(0, 3))]
+        registered = self.array(rng.randrange(0, 3))
+        values = (
+            State(flags(subset)), State(flags(0)), Link(At(41, 0)), Link(self.handles()), Count(0), Count(len(records)),
+            Link(listed[0] if listed else Null()), Link(registered[0]), Count(registered[1]), Link(self.chain()),
+            Link(self.chain()),
+        )
+        self.symbols = dict(zip(SYMBOLS, values, strict=True))
 
-def checked_memory(heap, symbols):
-    symbols = list(symbols.values())
-    return Mem(
-        lambda b: lambda o: heap.get((b, o), Gone()), lambda s: symbols[s] if s < len(symbols) else Gone()
-    )
+    def target(self):
+        return self.rng.choice([Null(), Tagged(5), *(At(v, 0) for v in self.objects)])
+
+    def block(self, *words):
+        self.fresh += 1
+        for i, word in enumerate(words):
+            self.heap[self.fresh, 8 * i] = word
+        return At(self.fresh, 0)
+
+    def array(self, count):
+        # Most root slots are empty, so that some objects stay unmarked.
+        words = [Link(self.target() if self.rng.random() < 0.2 else Null()) for _ in range(count)]
+        return (self.block(*words), count) if count else (Null(), 0)
+
+    def native_frame(self):
+        ranges = [self.array(self.rng.randrange(0, 3)) for _ in range(self.rng.randrange(0, 3))]
+        words = [word for p, n in ranges for word in (Link(p), Count(self.rng.choice([n, -n])))]
+        return self.block(Link(Null()), Link(self.block(*words)), Count(len(ranges)))
+
+    def chain(self):
+        frame = Null()
+        for _ in range(self.rng.randrange(0, 3)):
+            p, n = self.array(self.rng.randrange(0, 3))
+            sizes = [n, -n, 2**31 * -1, 100001] if n else [0]
+            frame = self.block(Link(self.block(Count(self.rng.choice(sizes)))), Link(p), Link(frame))
+        return frame
+
+    def handles(self):
+        handle = Null()
+        for _ in range(self.rng.randrange(0, 3)):
+            handle = self.block(Link(self.rng.choice([Null(), self.array(1)[0]])), Link(handle))
+        return handle
+
+    def damage(self):
+        """One word is missing, or is a pointer where a number was."""
+        key = self.rng.choice(sorted(self.heap))
+        self.heap[key] = Gone() if isinstance(self.heap[key], Link) else self.rng.choice([Gone(), Link(Null())])
 
 
 def as_list(items):
@@ -315,54 +539,84 @@ def as_list(items):
     return result
 
 
-@pytest.mark.parametrize("broken", [False, True], ids=["whole", "broken"])
-def test_translation_agrees_with_the_source(broken):
-    """Both readings end alike and leave the same words, faults included."""
-    rng = random.Random(20261223 + broken)
-    ends = {"fault": 0, "end": 0}
-    for _ in range(400):
-        heap, symbols, nodes, slots, count = random_heap(rng, broken)
-        machine = Machine(heap, symbols, nodes, slots)
-        for code in CODE:
-            exec(code, machine.names)
-        # The names of the translated files replace the stubs of the source's imports.
-        machine.names.update(
-            pcc_gc_backend0_mark_reachable=machine.pcc_gc_backend0_mark_reachable,
-            _mark_runtime_roots=machine._mark_runtime_roots,
-        )
-        try:
-            machine.names["_recheck_batch"](At(40, 32), count)
-            raise AssertionError("the source did not mark its roots")
-        except Marked as end:
-            first = end.args[0]
-        except MemoryFault:
-            first = "fault"
+def both_ends(heap, symbols, nodes, slots, frames, room, entry, *arguments):
+    """The words that remain after the source and after its translation, or None for a fault."""
+    limit = max(block for block, _ in heap) + 1
+    machine = Machine(heap, symbols, nodes, slots, frames, room, limit)
+    for code in CODE:
+        exec(code, machine.names)
+    machine.names.update((theirs, machine.names[ours]) for ours, theirs in EXPORTED.items())
+    try:
+        machine.names["_" + entry](*arguments)
+        first = {key: machine.heap.get(key) for key in heap}
+    except MemoryFault:
+        first = None
+    world = Tables(lambda p: nodes.get(p, Null()), lambda p: as_list(slots.get(p, ())), room, as_list(frames), True)
+    cells = list(symbols.values())
+    memory = Mem(lambda b: lambda o: heap.get((b, o), Gone()), lambda x: cells[x], limit)
+    out = getattr(translated, entry)(1000, world, memory, *arguments)
+    assert not isinstance(out, Unfinished)
+    second = None if isinstance(out, Fault) else {key: out.memory.heap(key[0])(key[1]) for key in heap}
+    return first, second
 
-        world = Tables(lambda p: nodes.get(p, Null()), lambda p: as_list(slots.get(p, ())))
-        memory = checked_memory(heap, symbols)
-        fuel = count + 1
-        out = translated.recheck_batch_loop1(fuel, world, memory, At(40, 32), count, 0)
-        if isinstance(out, Done):
-            out = translated.recheck_batch_loop2(fuel, world, out.memory, At(40, 32), count, 0)
-        if isinstance(out, Fault):
-            assert first == "fault"
-            ends["fault"] += 1
-            continue
-        after = out.memory
-        assert {key: after.heap(key[0])(key[1]) for key in heap} == (
-            machine.heap if first != "fault" else {key: after.heap(key[0])(key[1]) for key in heap}
+
+def test_the_symbols_are_numbered_as_listed():
+    module = extract.Module()
+    for name, names in extract.SOURCES:
+        module.read(os.path.join(extract.RUNTIME, name), names)
+    assert tuple(module.globals) == SYMBOLS
+
+
+@pytest.mark.parametrize("entry", ["recompute_reachability", "recompute_subset", "recheck_batch"])
+@pytest.mark.parametrize("broken", [False, True], ids=["whole", "broken"])
+def test_translation_agrees_with_the_source(broken, entry):
+    """Both readings end alike and leave the same words, faults included."""
+    rng = random.Random(f"{entry} {broken}")
+    faults = unmarked = 0
+    for _ in range(250):
+        subset = entry == "recompute_subset" or entry == "recheck_batch" and rng.random() < 0.5
+        made = RandomHeap(rng, subset)
+        if broken:
+            made.damage()
+        arguments = (At(40, 32), made.batch) if entry == "recheck_batch" else ()
+        first, second = both_ends(
+            made.heap, made.symbols, made.nodes, made.slots, made.frames, lambda _: True,
+            "recompute_reachability" if entry == "recompute_subset" else entry, *arguments,
         )
-        third = translated.recheck_batch_loop3(fuel, world, after, At(40, 32), count, 0)
-        # The third loop reaches the marker, which is outside the translation, or ends.
-        assert isinstance(third, Done if first is None else Fault)
-        ends["fault" if first == "fault" else "end"] += 1
-    assert ends["end"] >= 100 and (not broken or ends["fault"] >= 20), ends
+        assert first == second
+        faults += first is None
+        unmarked += first is not None and any(
+            not first[node.block, 16].flags.b0 for node in made.nodes.values()
+        )
+    assert unmarked >= 10, unmarked
+    assert faults >= 10 if broken else faults == 0, faults
+
+
+@pytest.mark.parametrize("room", [True, False])
+def test_a_wide_object_fills_the_worklist(room):
+    """More children than the first worklist holds, with and without storage for a larger one."""
+    count = 70
+    heap, nodes, slots = {}, {}, {}
+    for u in range(1, count + 1):
+        heap[u, 0], heap[u, 12] = Count(1), State(flags(0))
+        nodes[At(u, 0)], slots[At(u, 0)] = At(200 + u, 0), []
+        heap[200 + u, 0], heap[200 + u, 8], heap[200 + u, 16] = Link(At(u, 0)), Count(0), State(flags(0))
+        heap[200 + u, 32] = Link(At(201 + u, 0) if u < count else Null())
+    for v in range(2, count + 1):
+        heap[1, 16 * v] = Link(At(v, 0))
+        slots[At(1, 0)].append(Field(At(1, 16 * v), 0))
+    symbols = dict.fromkeys(SYMBOLS, Link(Null())) | {
+        SYMBOLS[0]: State(flags(0)), SYMBOLS[1]: State(flags(0)), SYMBOLS[4]: Count(0), "py_gc_head": Link(At(201, 0)),
+    }
+    first, second = both_ends(heap, symbols, nodes, slots, [], lambda _: room, "recompute_reachability")
+    assert first == second and all(first[200 + u, 16].flags.b0 for u in range(1, count + 1))
 
 
 def test_a_small_bound_is_not_an_end():
-    heap, symbols, nodes, slots, count = random_heap(random.Random(1), False)
-    world = Tables(lambda p: nodes.get(p, Null()), lambda p: as_list(slots.get(p, ())))
-    out = translated.recheck_batch_loop1(1, world, checked_memory(heap, symbols), At(40, 32), count, 0)
+    made = RandomHeap(random.Random(1), False)
+    world = Tables(lambda p: made.nodes.get(p, Null()), lambda _: Nil(), lambda _: True, Nil(), True)
+    memory = Mem(lambda b: lambda o: made.heap.get((b, o), Gone()), lambda x: list(made.symbols.values())[x], 100)
+    out = translated.recheck_batch_loop1(1, world, memory, At(40, 32), made.batch, 0)
     assert isinstance(out, Unfinished)
 
 
@@ -398,6 +652,27 @@ MUTANTS = {
                             "    i = 1\n    while i < count:\n        node = load_ptr(unreachable, i * 8)\n        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:\n            # A decrement"),
     "null node read": (COLLECTOR, "        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:\n            held",
                        "        if ptr_is_null(load_ptr(node, 0)) == 0:\n            held"),
+    "child not queued": (SLOTS, "store_i64(context, _MARK_COUNT, count + 1)", "store_i64(context, _MARK_COUNT, count)"),
+    "worklist not grown": (SLOTS, "    if count == capacity:", "    if count == capacity + 1:"),
+    "hold ignored by the first verdict": (
+        COLLECTOR, "        if (kept & _COLLECTOR_HELD) != 0:\n            held = 1\n        store_i64",
+        "        if (kept & _COLLECTOR_HELD) != 0:\n            held = 0\n        store_i64",
+    ),
+    "one owner is not enough": (
+        COLLECTOR, "        if load_i64(node, 8) > 0 or (\n            load_i64(obj, 0) == 0",
+        "        if load_i64(node, 8) > 1 or (\n            load_i64(obj, 0) == 0",
+    ),
+    "another flag pins": (
+        COLLECTOR, "is_tagged_int(obj) == 0:\n                if (load_i32(obj, 12) & 64) != 0:",
+        "is_tagged_int(obj) == 0:\n                if (load_i32(obj, 12) & 32) != 0:",
+    ),
+    "scheduler roots skipped": (
+        COLLECTOR, "        continuation = load_ptr(continuation, 16)\n\n    _visit_scheduler_root_slots()\n",
+        "        continuation = load_ptr(continuation, 16)\n",
+    ),
+    "borrowed native slots skipped": (
+        ROOTS, "        if ptr_is_null(slots) == 0 and count > 0:", "        if ptr_is_null(slots) == 0 and borrowed == 0 and count > 0:",
+    ),
 }
 
 
@@ -406,7 +681,7 @@ def test_a_wrong_source_has_no_proof(name, tmp_path):
     path, old, new = MUTANTS[name]
     text = path.read_text()
     assert text.count(old) == 1, text.count(old)
-    for source in (SLOTS, COLLECTOR):
+    for source in (SLOTS, COLLECTOR, ROOTS):
         shutil.copy(source, tmp_path / source.name)
     (tmp_path / path.name).write_text(text.replace(old, new))
     module = extract.translate(str(tmp_path))
@@ -414,7 +689,7 @@ def test_a_wrong_source_has_no_proof(name, tmp_path):
     session = Session()
     session._check_source("<mutant>", "pcc.proof.collector_source", module)  # a reserved name
     with pytest.raises(CheckError):
-        session.load("pcc.proof.collector_verdict")
+        session.load("pcc.proof.collector_recompute")
 
 
 # -- the translator refuses what it does not know ----------------------------

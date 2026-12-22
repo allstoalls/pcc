@@ -759,39 +759,53 @@ offset. A cell holds a count, flags or a pointer, or nothing. An access of the
 wrong kind or to a missing cell is a fault, so a proof of a normal end is also
 a proof that no freed storage is read or written.
 
-`recheck_computes_residuals` in
-[the verdict module](../../pcc/proof/collector_verdict.py) covers the first two
-of the three loops of `_recheck_batch`, with `subtract_slot`, `visit_subtract`
-and `node_in_collection` below them. For every heap and batch of any size:
+The verdict is proved as a whole, for all three ways the collector computes it:
 
-- Both loops end without a fault.
-- They change nothing but the scratch count and the flags of nodes.
-- On each object of the batch, the third loop's test "count above zero" gives
-  the answer of `positive(residual(...))` in the model. That is the count minus
-  the collector's hold and the references from the batch.
+| Source function | Theorem | What it covers |
+| --- | --- | --- |
+| `_recompute_reachability` | [`recompute_marks`](../../pcc/proof/collector_recompute.py) | Every node, by the list from `py_gc_head` |
+| `_recompute_subset` | [`subset_marks`](../../pcc/proof/collector_recompute.py) | The recorded candidates, stale records included |
+| `_recheck_batch` | [`recheck_marks`](../../pcc/proof/collector_recheck.py) | One batch, after callbacks or finalizers ran |
 
-Its premises are about the state before the call: the index finds each tracked
-object's node and no node twice, the array holds nodes or null, and the slot
-visitor reports each object's strong references once. A checked example, an
-unowned cycle, meets all of them.
+Below them are the subtraction of references, `mark_reachable` with a worklist
+that grows or finds no storage to grow, and `_mark_runtime_roots` with pinned
+objects, registered slots, native frames, mapped frames, suspended frames and
+scheduler handles. For a heap, a batch and roots of any size:
+
+- The function ends without a fault.
+- It changes nothing that existed before but the scratch count and the flags of nodes.
+- It marks each object of the batch that has an owner outside the batch, that a
+  root names, or that a parked last decrement is about to free.
+- Marks are closed under the strong references within the batch.
+
+[`judged_safe`](../../pcc/proof/collector_recheck.py) joins this to the model.
+If the heap was sound before the verdict, it is sound after every unmarked
+object of the batch is freed: counts stay exact, and no reference, owner or
+root names a freed object.
+
+The premises describe the state before the call. The world is stopped. The
+index finds each tracked object's node and no node twice. The arrays, lists and
+records are well formed. The slot visitor reports each object's strong
+references once. A registered map names at most 100000 slots, which is the
+walker's own limit. A checked example, an unowned cycle, meets all of them.
 
 [The tests](../../tests/proof/test_collector_source.py) repeat the translation
 and compare it with the checked-in text. They run the source under CPython and
-its translation on 800 random heaps, half of them damaged, and compare the
-memory and the faults. Seven wrong edits of the source leave the theorem
-without a proof. One of them, a loop that starts at index 1, was accepted at
-first and showed that the theorem had left out the body around the loops.
+its translation on 1500 random heaps, half of them damaged, and compare the
+memory and the faults. Fourteen wrong edits of the source leave the theorems
+without a proof.
 
-Not proved yet about the source: `mark_reachable`, the seed rule for a pending
-release, the runtime's roots, `_recompute_subset` and
-`_recompute_reachability`, disposal in `_collect`, and steps 4 to 6 above. The
-model theorems therefore do not yet apply to the running collector as a whole.
-Trusted here: the translator, the memory model with its unbounded counts, and
-the compiler.
+Not proved yet about the source: the selection of the batch, the hold, the
+clearing and the disposal in `_collect`, and steps 4 to 6 above. Trusted here:
+the translator, the memory model with its unbounded counts, and the compiler.
 
 The elaborator gained one rule. When nothing else decides an implicit argument,
 it takes two equal calls to have equal arguments. The kernel checks the
 finished term, so a wrong guess is an error and never a wrong proof.
+
+The kernel no longer evaluates an argument that the result type does not
+mention. Before, a proof by `linear` about the limit 100000 ran as a program
+and overflowed the stack. The argument's type is checked as before.
 
 [arena]: https://arena.lean-lang.org/
 [rpylean]: https://arena.lean-lang.org/checker/rpylean/
