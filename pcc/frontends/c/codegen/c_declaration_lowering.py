@@ -126,6 +126,7 @@ class CDeclarationLoweringMixin:
                                   or self._ir_type_align(ir_type) > 8):
                 storage.align = max(storage.align or 0, strictest)
         elif (strictest > self._backend_frame_alignment(ir_type)
+              and storage.type != ir_type  # A promoted object is a value, whose address nothing takes.
               and id(storage) not in getattr(self, "_aligned_local_slots", ())):
             raise CodegenError(f"over-aligned automatic object '{node.name}' ({strictest} bytes) requires "
                                "frame realignment, which is not implemented")
