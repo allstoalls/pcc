@@ -26,13 +26,21 @@ The [release workflow](../.github/workflows/workflow.yml) checks the complete
 set before upload. Verify [PyPI files](https://pypi.org/project/python-cc/#files) and
 hashes separately. Keep the other qualification requirements in #186.
 
-Publication is blocked. At `d15db3988`, the [four-platform build](https://github.com/allstoalls/pcc/actions/runs/49009133085)
-passed the installed Stage1 checks and the [300 MiB per-file limit](https://github.com/pypi/support/issues/12429#issuecomment-6637093273).
-The [validation at `5c2884209`](https://github.com/allstoalls/pcc/actions/runs/49109097974)
-built Stage1 on all four platforms. All four timed out during Stage2. Keep
-the shared 1,800 s for Stage2, Stage3 and the remaining integration tests.
-Across nine modules completed on all four targets, direct emission used
-66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
+The maintainer set the 0.1.8 bar on 2026-12-23. One revision must pass the
+release workflow on four platforms, the worker-prior gate, the ordinary CI
+contract lane and the downstream installs in
+[#209](https://github.com/allstoalls/pcc/issues/209). These requirements move to
+0.1.9 and stay open in the release notes: Stage2 and Stage3 within the shared
+1,800 s, both complete pytest selections, and the Go, Java and Rust project
+tests in the source-language integration lanes.
+
+The [validation at `b3eb80c0f`](https://github.com/allstoalls/pcc/actions/runs/50995554003)
+built, installed and ran the wheel on all four platforms. Its worker-prior and
+CI contract failures were stale test expectations. The
+[validation at `5c2884209`](https://github.com/allstoalls/pcc/actions/runs/49109097974)
+timed out in Stage2 on all four platforms. Across nine modules completed on all
+four targets, direct emission used 66–73% of cumulative codegen time on Linux
+and Windows. macOS deferred emission.
 
 The [local arm64 audit](research/reconstructed-runtime-research-directions.md#9-per-stage-hostpcc1-oracle-with-first-divergence-attribution)
 at `a32b8b81b` passed native smoke, CLI, import, C and cross-target IR checks.
@@ -45,7 +53,7 @@ CPython and both compiler binaries byte for byte within each target.
 | Linux arm64 container | 427.062 s | 881.366 s | 4.96 GiB | 6.12 GiB |
 
 Both runs used the maintainer's M2 Max; both Stage1 runs met that machine's 500 s
-reference. Stage2 exceeded Stage1 time on both and RSS on Linux. Keep all gates.
+reference. Stage2 exceeded Stage1 time on both and RSS on Linux. Keep the Stage2 and Stage3 gates for 0.1.9.
 Qualify Stage3 separately once both stages beat 500 s on that machine.
 [Earlier measurements and checks](https://github.com/allstoalls/pcc/blob/d676382165342194c64619bb54d6ce165df96815/docs/status.md#release-candidate)
 include the traceback and two-root ownership probes. Recheck both zero-fallback
