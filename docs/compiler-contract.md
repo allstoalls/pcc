@@ -75,7 +75,7 @@ applies; do not implement the native entrypoint by delegating to CPython.
 
 The [2026-11-24 decision](../AGENTS.md#project-intent) supersedes the
 2026-11-19 collector selection and retirement plan. PCC uses [one
-collector](../README.md#garbage-collection) with reference counting and
+collector](developer-reference.md#garbage-collection) with reference counting and
 generational cycle collection. Do not restore the selector or read
 `PCC_GC_BACKEND`.
 

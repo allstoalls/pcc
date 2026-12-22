@@ -289,7 +289,7 @@ runs any arm. Programs, inputs and compiler paths come from the live
 command. Saved JSON supplies no commands. Use a fresh output directory.
 
 For a runtime experiment, build all three arms with the same gateway
-package following the [handler setup](../README.md#reproduce-the-asyncio-comparison).
+package following the [handler setup](performance/handler-asyncio-comparison.md).
 This example assumes HEAD contains the base, the working tree contains
 the change and `PCC_PERF_HOME` points to a new directory. Replace the path
 and factor with the change being tested. Check the recorded changed files.

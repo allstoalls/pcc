@@ -1,5 +1,11 @@
 # pcc for Python — Limitations
 
+> Superseded. This page describes the April 2026 design, which fell back to
+> libpython. pcc now aims to replace CPython, including its standard library and
+> native extensions. See the
+> [replacement contract](compat/pcc1-cpython-replacement-matrix.json) and
+> [package status](compat/package-status.md).
+
 Current (2026-04-20). Tracked against
 `docs/plans/python-frontend-plan.md`. Everything here is a deliberate
 scope choice or a known future-phase item, not an accidental bug.

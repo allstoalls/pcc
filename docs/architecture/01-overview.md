@@ -17,7 +17,7 @@ flowchart LR
     IR --> Opt["ir/optimization: owned IR passes"]
     Opt --> Backend["backend: instruction selection, objects and linking"]
     Backend --> Native["native program"]
-    Runtime["runtime/py: semantic runtime and five GC backends"] --> Native
+    Runtime["runtime/py: semantic runtime and garbage collector"] --> Native
 ```
 
 IR text uses LLVM syntax. The IR builder and indexed capture are PCC code;
@@ -34,7 +34,7 @@ frontend; shared final-IR transformations live under `ir/optimization`.
 | `pcc/ir/` | Shared IR builder, thin imports, structured indexed capture and internal floating-point serialization helpers |
 | `pcc/ir/optimization/` | Owned mem2reg/SROA, scalar/CFG transforms, DCE and inlining |
 | `pcc/backend/` | Target ABI/instruction lowering, assemblers, object formats, relocations, linking and signing |
-| `pcc/runtime/py/` | Production runtime implementations authored in pcc-Python, including all five GC backends |
+| `pcc/runtime/py/` | Production runtime implementations authored in pcc-Python, including the garbage collector |
 | `pcc/runtime/src/`, `pcc/runtime/include/` | Runtime migration mirrors and ABI headers; source presence is not production-link evidence |
 | `pcc/stdlib/` | Owned standard-library providers selected by native import resolution |
 | `pcc/package/` | Package acquisition, metadata, install/build flows and generic array planning |
@@ -46,7 +46,7 @@ frontend; shared final-IR transformations live under `ir/optimization`.
 | `scripts/qualification/` | Host-side release contracts, workload catalogues and evidence validation |
 
 GPU kernel IR, distributed models and GPU GC models retain their own extension
-packages. They do not replace the self-host/five-GC qualification spine.
+packages. They do not replace the self-host and garbage collector qualification spine.
 
 ## Top-level file review
 

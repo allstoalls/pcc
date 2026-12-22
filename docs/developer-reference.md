@@ -140,9 +140,9 @@ NumPy compatibility; see their separate validation boundaries below.
 
 The first native Python compilation builds pcc's runtime library and caches it
 at `pcc/runtime/build_owned/<target>/<configuration>/libpy_runtime_pcc_py.a`.
-`<configuration>` is `single-atomic`, or `threads-atomic` with
-`PCC_WITH_THREADS=1`. A matching packaged runtime, when installed, is used
-first. To build the archive ahead of time at a chosen path:
+`<configuration>` is `threads-atomic`. Every native runtime is threaded, and
+pcc rejects `PCC_WITH_THREADS=0`. A matching packaged runtime, when installed,
+is used first. To build the archive ahead of time at a chosen path:
 
 ```bash
 uv run python -m pcc.frontends.python.owned_runtime_build \
@@ -202,9 +202,34 @@ window at 1 µs, and the report reconciles that exact difference. Snapshots
 from older 32-slot probes lack this information and are rejected. A report
 cannot be generated retroactively from ordinary aggregate counters.
 
+### Call C from CPython
+
+On macOS arm64, `pcc.module` compiles a C file into a shared library and loads
+it into CPython. In the repository root, save `add.c`:
+
+```c
+int add(int a, int b) { return a + b; }
+```
+
+and `call_c.py`:
+
+```python
+import pcc
+
+m = pcc.module("add.c")
+print(m.add(3, 4))
+```
+
+```bash
+uv run python call_c.py    # 7
+```
+
+`pcc.build` produces the library without loading it; see the
+[API source](../pcc/api.py).
+
 ### Python library and inspection tools (in progress)
 
-Native self-hosting and five-GC correctness remain the primary qualification
+Native self-hosting and collector correctness remain the primary qualification
 work. Host APIs, package tooling and embedding have their own execution
 boundaries. `import pcc` alone is not evidence that those capabilities run.
 
@@ -837,7 +862,7 @@ universal target coverage, or a current-source self-hosting result.
 `--python-libpython=off` means the emitted program does not embed or bridge to
 CPython. It does **not** by itself mean that the program is libc-free. pcc's
 stronger ownership target is to compile allocation, object headers, atomics,
-syscalls, threads, safepoints, stack maps, all five GC implementations, dynamic
+syscalls, threads, safepoints, stack maps, the garbage collector, dynamic
 loading, and extension ABI entrypoints from freestanding pcc-Python. Raw memory,
 atomic, syscall, and host-ABI operations remain compiler-owned machine
 intrinsics; existing C and vendored libc implementations remain differential
@@ -849,7 +874,7 @@ Python-frontend, x86_64 Linux self-backend, no-libpython mode,
 pcc-Python `_start`, raw `write`, and raw `exit_group`. Its gate observes no
 `PT_INTERP`, no `DT_NEEDED`, no undefined symbols, and no hand-written C,
 assembly, or libc runtime object. This does not yet prove the complete Python
-runtime, five-GC matrix, C frontend, or a pcc1 Linux cross-compile. See the
+runtime, garbage collector, C frontend, or a pcc1 Linux cross-compile. See the
 [bounded evidence](https://github.com/allstoalls/pcc/blob/2574f5857e89ed177b1b704409d6f05d577c15da/docs/goal/evidence/2026-08-03-linux-zero-libc-python-start.md)
 and the [remaining runtime-closure investigation](investigations/freestanding-runtime-final-no-c-closure.md).
 
@@ -859,11 +884,13 @@ an explicitly enumerated libSystem ABI and must not be described as zero-libc.
 
 ### GPU kernels (Metal, experimental)
 
-macOS/Metal only, requiring the Xcode Metal toolchain; a missing toolchain or
-device is an explicit skip, never silent success.
+macOS on Apple silicon only. Xcode's offline Metal tools are not needed. A
+missing device is an explicit skip, never silent success.
 
-Annotate a kernel with `@gpu.kernel` and select the Metal backend; compilation
-emits the host executable plus a `.metallib` sidecar. The supported subset is
+Annotate a kernel with `@gpu.kernel` and compile with `--gpu-backend=metal`. The
+executable embeds the generated Metal source and the system Metal framework
+compiles it at run time. The `.gpu/*.metal` files are kept for inspection. See
+the [kernel entry design](design/pcc-local-model-architecture.md#public-annotated-kernel-entry-m1a). The supported subset is
 small (elementwise vector-add-shaped kernels) and lowers through the canonical
 route `Kernel IR → validate_kernel() → TIRx-compatible freeze → Metal finalize →
 launch package`, not ad-hoc AST-to-Metal translation.
@@ -948,30 +975,20 @@ only with matching staged artifacts and the validation workflow's resource gates
 
 ## Garbage collection
 
-pcc ships **five GC backend slots**, informed by reference
-implementations documented in tree under
-[docs/refs_docs/gc-research/](refs_docs/gc-research/) so the algorithm reads
-alongside pcc's port. Select one at process start with a single value, for example
-`PCC_GC_BACKEND=0`; valid values are `0`, `1`, `2`, `3`, and `4`.
-`PCC_GC_BACKEND=0..4` is not a valid shell range or collector selection.
-Backend #0 is the default and rollback reference.
+pcc has one collector: reference counting with a generational cycle collector,
+the model CPython uses. An object outside a reference cycle is freed when its
+last reference goes. Newly tracked containers are young, and most automatic
+cycle collections examine only the young ones. A full collection follows once
+the tracked population has grown. It runs in bounded steps with the program
+running in between, instead of one stop over the whole heap, and it ends by
+returning the pages of empty object slabs to the system. By default, full
+collection can run on a background thread when multiple application threads
+are registered and the runtime uses atomic reference counts and container
+locks. A single application thread normally performs the steps itself.
 
-| Slot | Algorithm | Reference | Status |
-|---|---|---|---|
-| **#0** | refcount + STW cycle | CPython | Default/reference collector; selected current-source regressions passed. Full runtime qualification remains open. |
-| **#1** | incremental tricolor mark-sweep | Lua 5.4 | Selectable; selected regressions passed. Pacing, finalizers/resurrection and broader workloads remain separate gates. |
-| **#2** | concurrent mark-sweep | Go (greentea) | Selectable; selected regressions passed. Concurrent work-buffer, sweep and long-running behavior need broader proof. |
-| **#3** | generational young/old | OCaml | Selectable; selected regressions passed. Cross-domain/threaded graphs and workload performance remain open. |
-| **#4** | colored relocating / GenZGC | ZGC (OpenJDK) | Selected aggregate regressions passed; older concurrency crashes remain open. Historical bootstrap/long-run receipts do not establish current crash-free operation. |
-
-The per-backend bootstrap matrix is intended to check all five against the
-selected source; its current-source execution is still required.
-The runtime also
-ships a long-running measurement surface — pause count/sum/max + histogram, RSS
-and allocator heap bridges, and four steady-state workloads under
-[benchmarks/python/](../benchmarks/python/) — because the north-star obligation is
-efficiency **over time**, not single-shot speed. Historical runs helped identify frontend ownership leaks and GC4 defects;
-those fixes do not close the remaining concurrency and retention work.
+There is no collector selection. The tracing and relocating collectors that
+earlier versions offered as backends `1` to `4` have been removed, and the
+runtime no longer reads `PCC_GC_BACKEND`.
 
 **Threading:** the threaded runtime uses atomic refcounts and native thread
 primitives without a CPython GIL. Real parallel execution, object-lifetime
