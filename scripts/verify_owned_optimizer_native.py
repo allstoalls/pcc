@@ -36,8 +36,12 @@ MODULES = (
     'pcc.ir.optimization.foldselect',
     'pcc.ir.optimization.instcombine',
     'pcc.ir.optimization.dce',
+    'pcc.analysis.ownership.effects',
     'pcc.ir.optimization.inline',
+    'pcc.ir.optimization.jump_thread',
+    'pcc.ir.optimization.outline_slow_paths',
     'pcc.frontends.python.compiled_default_passes',
+    'pcc.frontends.python.fused_protocol_pass',
     'pcc.ir.optimization.ir_mutator',
     'pcc.ir.optimization.text_tokens',
     'pcc.ir.optimization.integer_fold_contract',
@@ -111,7 +115,7 @@ def _compile(output, archive):
     parsed, exports, derived = context.build_closed_world_context([str(path) for path in paths], list(MODULES))
     selected = [(node.module, alias.name) for node in ast.parse(paths[-2].read_text()).body
                 if isinstance(node, ast.ImportFrom) for alias in node.names]
-    assert len(selected) == 11
+    assert len(selected) == 13
     static = _default_native_module_exports(CONSUMER)
     for owner, name in selected:
         actual, declared = _signature(exports[owner][name]), _signature(static[owner][name])
@@ -212,7 +216,7 @@ def main():
         assert tuple(result.stdout.splitlines()) == EXPECTED_OUTPUT
         assert not result.stderr, result.stderr
         _verified_test_runtime_archive(str(archive), threads=True)
-    print('PASS: finite fifteen-source owned native optimizer semantics')
+    print(f'PASS: finite {len(MODULES)}-source owned native optimizer semantics')
 
 
 if __name__ == '__main__':

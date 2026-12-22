@@ -169,10 +169,13 @@ main()
     binary = tmp_path / "native-dce"
     # Compile the unmodified file as a standalone provider. Package-wide
     # imports and native export signatures have their own integration tests.
-    provider = Path(__file__).resolve().parents[2] / "pcc/ir/optimization/dce.py"
+    root = Path(__file__).resolve().parents[2]
+    effects = root / "pcc/analysis/ownership/effects.py"
+    provider = root / "pcc/ir/optimization/dce.py"
     compile_python_multi(
-        [str(provider), str(entry)], str(binary),
-        module_names=["dce", "dce_entry"], entry_module="dce_entry",
+        [str(effects), str(provider), str(entry)], str(binary),
+        module_names=["pcc.analysis.ownership.effects", "dce", "dce_entry"],
+        entry_module="dce_entry",
         backend="self", ir_scaffold_mode="on", recursive_stdlib=True,
         runtime_archive=str(pcc_runtime_archive),
     )

@@ -13,6 +13,7 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
+from pcc.analysis.ownership import effects as instruction_effects
 from pcc.backend.self_backend_indexed_codec import (
     decode_indexed_module_file,
     encode_indexed_module_file,
@@ -402,7 +403,7 @@ CASES = (
          requires=("constraints", "scalar-execution")),
     Case("c-input", _c_frontend, _c_projection, owner="pcc/frontends/c",
          requires=("constraints", "scalar-execution")),
-    Case("effects", _effects, owner="pcc/analysis/ownership",
+    Case("effects", _effects, instruction_effects.permits, owner="pcc/analysis/ownership",
          requires=("scalar-effects",)),
     Case("schedule", _schedule, owner="pcc/frontends/python/compiled_owned_passes.py",
          requires=("scalar-schedule", "text-rewrite")),

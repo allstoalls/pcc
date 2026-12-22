@@ -20,19 +20,8 @@ from __future__ import annotations
 
 import re
 
+from pcc.analysis.ownership.effects import erasable, instruction_code
 
-# Prove that the only observable effect is the result. For example, va_arg
-# advances its va_list even when its result has no users.
-_RESULT_ONLY_OPCODES = {
-    "add", "sub", "mul", "udiv", "sdiv", "urem", "srem",
-    "fadd", "fsub", "fmul", "fdiv", "frem", "fneg",
-    "shl", "lshr", "ashr", "and", "or", "xor",
-    "trunc", "zext", "sext", "fptrunc", "fpext", "fptoui", "fptosi",
-    "uitofp", "sitofp", "ptrtoint", "inttoptr", "bitcast", "addrspacecast",
-    "extractelement", "insertelement", "shufflevector", "extractvalue",
-    "insertvalue", "alloca", "getelementptr", "icmp", "fcmp", "phi",
-    "select", "freeze",
-}
 
 _ATTR_GROUP_RE = re.compile(
     r"^\s*attributes\s+(?P<group>#\d+)\s*=\s*\{(?P<body>[^}]*)\}\s*$"
@@ -48,24 +37,6 @@ _FUNC_ATTR_RE = re.compile(
     re.VERBOSE,
 )
 _ASSIGN_RE = re.compile(r"^\s*%([\w.$-]+)\s*=\s*(\w+)")
-_CALL_ASSIGN_RE = re.compile(
-    r"""
-    ^\s*
-    %(?P<result>[\w.$-]+)\s*=\s*
-    (?:(?:tail|notail)\s+)?
-    call\b[^@"]*@(?P<callee>[\w.$-]+)\(
-    """,
-    re.VERBOSE,
-)
-
-
-def _code(line: str) -> str:
-    """Ignore apparent SSA uses and call attributes in strings and comments."""
-    if '"' in line:
-        line = re.sub(r'"[^"]*"', '""', line)
-    if ";" in line:
-        line = line.split(";", 1)[0]
-    return line
 
 
 def dce_module_text(
@@ -80,8 +51,8 @@ def dce_module_text(
     for index, line in enumerate(lines):
         stripped = line.lstrip()
         if stripped.startswith("define "):
-            start = index + 1 if _code(line).rstrip().endswith("{") else -1
-        elif start >= 0 and stripped.startswith("}") and _code(stripped).strip() == "}":
+            start = index + 1 if instruction_code(line).rstrip().endswith("{") else -1
+        elif start >= 0 and stripped.startswith("}") and instruction_code(stripped).strip() == "}":
             if _remove_dead_definitions(lines, start, index, function_attrs):
                 changed = True
             start = -1
@@ -96,7 +67,7 @@ def _collect_function_attrs(ir_text: str) -> dict[str, set[str]]:
     for line in ir_text.splitlines():
         if not line.lstrip().startswith("attributes"):
             continue
-        match = _ATTR_GROUP_RE.match(_code(line))
+        match = _ATTR_GROUP_RE.match(instruction_code(line))
         if match is None:
             continue
         body = match.group("body").replace("{", " ").replace("}", " ")
@@ -110,7 +81,7 @@ def _collect_function_attrs(ir_text: str) -> dict[str, set[str]]:
     for line in ir_text.splitlines():
         if not line.lstrip().startswith(("define", "declare")):
             continue
-        match = _FUNC_ATTR_RE.match(_code(line))
+        match = _FUNC_ATTR_RE.match(instruction_code(line))
         if match is None:
             continue
         tail = match.group("tail")
@@ -126,30 +97,6 @@ def _collect_function_attrs(ir_text: str) -> dict[str, set[str]]:
     return attrs_by_func
 
 
-def _can_discard(opcode: str, line: str, attrs_by_func: dict[str, set[str]]) -> bool:
-    if opcode == "load":
-        return re.search(r"\b(?:volatile|atomic)\b", line) is None
-    if opcode not in ("call", "tail", "notail"):
-        return opcode in _RESULT_ONLY_OPCODES
-    # A callee's attributes do not describe operand bundle effects.
-    if '"' in line:
-        return False
-    match = _CALL_ASSIGN_RE.match(line)
-    if match is None:
-        return False
-    attrs = attrs_by_func.get(match.group("callee"), set())
-    return (
-        (
-            "readnone" in attrs
-            or "readonly" in attrs
-            or "memory(none)" in attrs
-            or "memory(read)" in attrs
-        )
-        and "willreturn" in attrs
-        and "nounwind" in attrs
-    )
-
-
 def _remove_dead_definitions(
     lines: list[str], start: int, end: int, function_attrs: dict[str, set[str]],
 ) -> bool:
@@ -157,7 +104,7 @@ def _remove_dead_definitions(
     uses: dict[str, int] = {}
     candidates: dict[str, tuple[int, list[str]]] = {}
     for index in range(start, end):
-        line = _code(lines[index])
+        line = instruction_code(lines[index])
         if '%"' in line:
             # A quoted local may refer to an unquoted definition.
             return False
@@ -166,7 +113,7 @@ def _remove_dead_definitions(
         if assignment is not None:
             # Exclude only the definition. Count repeated operands separately.
             operands = operands[1:]
-            if _can_discard(assignment.group(2), line, function_attrs):
+            if erasable(assignment.group(2), line, function_attrs):
                 candidates[assignment.group(1)] = (index, operands)
         for operand in operands:
             uses[operand] = uses.get(operand, 0) + 1

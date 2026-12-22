@@ -30,6 +30,8 @@ import re
 from dataclasses import dataclass
 
 
+from pcc.analysis.ownership.effects import speculatable
+
 from .dce import dce_module_text, _collect_function_attrs
 from .text_tokens import replace_local_names
 
@@ -440,6 +442,12 @@ def _direct_ret(block: _Block | None) -> tuple[str, str] | None:
     return match.group("ty"), match.group("value")
 
 
+def _hoistable(body: str) -> bool:
+    """Whether a pure operation may run before the branch that guards it."""
+    match = _PURE_OP_HEAD_RE.match(body)
+    return match is not None and speculatable(match.group("op"), body)
+
+
 def _simple_ret(block: _Block | None) -> tuple[list[str], str, str] | None:
     if block is None:
         return None
@@ -452,7 +460,7 @@ def _simple_ret(block: _Block | None) -> tuple[list[str], str, str] | None:
     if len(insts) != 2:
         return None
     assign = _ASSIGN_RE.match(insts[0])
-    if assign is None or _PURE_OP_HEAD_RE.match(assign.group("body")) is None:
+    if assign is None or not _hoistable(assign.group("body")):
         return None
     ret = _RET_RE.match(insts[1])
     if ret is None or ret.group("value") != f"%{assign.group('name')}":
@@ -474,7 +482,7 @@ def _pure_chain_ret(block: _Block | None) -> tuple[list[str], str, str] | None:
         return [], ret.group("ty"), ret.group("value")
     for line in op_lines:
         assign = _ASSIGN_RE.match(line)
-        if assign is None or _PURE_OP_HEAD_RE.match(assign.group("body")) is None:
+        if assign is None or not _hoistable(assign.group("body")):
             return None
     last_assign = _ASSIGN_RE.match(op_lines[-1])
     if last_assign is None or ret.group("value") != f"%{last_assign.group('name')}":
@@ -536,7 +544,7 @@ def _entry_available_phi_value(
         seen_defs: set[str] = set()
         for line in op_lines:
             assign = _ASSIGN_RE.match(line)
-            if assign is None or _PURE_OP_HEAD_RE.match(assign.group("body")) is None:
+            if assign is None or not _hoistable(assign.group("body")):
                 return None
             for ref in _SSA_NAME_RE.findall(assign.group("body")):
                 if ref in seen_defs:
