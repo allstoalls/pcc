@@ -84,9 +84,40 @@ _SIZES = {
 }
 
 
+def _format_text(fmt) -> str:
+    """The text of a format given as ``str`` or ``bytes``."""
+    if isinstance(fmt, bytes):
+        text = fmt.decode("latin-1")
+    elif isinstance(fmt, str):
+        text = fmt
+    else:
+        raise TypeError(
+            "Struct() argument 1 must be a str or bytes object, not "
+            + type(fmt).__name__
+        )
+    if not text.isascii():
+        raise ValueError("non-ASCII character in struct format")
+    return text
+
+
+def _buffer_argument(value):
+    """Return the contents of a buffer argument as bytes or bytearray.
+
+    ``bytes(value)`` alone accepts too much: an integer would become that many
+    zero bytes and a list of integers would become their byte values.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        return value
+    try:
+        view = memoryview(value)
+    except TypeError:
+        raise TypeError(
+            "a bytes-like object is required, not '" + type(value).__name__ + "'"
+        ) from None
+    return bytes(view)
+
+
 def _parse_format(fmt: str):
-    if not isinstance(fmt, str):
-        raise TypeError("Struct() argument 1 must be a str")
     if fmt == "":
         return "little", []
     prefix = fmt[0]
@@ -305,10 +336,21 @@ def _pack_plan(byteorder: str, plan, value_count: int, values) -> bytes:
 def _normalize_offset(buffer_len: int, offset: int) -> int:
     offset = int(offset)
     if offset < 0:
+        if offset + buffer_len < 0:
+            raise error(
+                "offset " + str(offset) + " out of range for "
+                + str(buffer_len) + "-byte buffer"
+            )
         offset += buffer_len
-    if offset < 0 or offset > buffer_len:
-        raise error("offset out of range")
     return offset
+
+
+def _short_buffer(function: str, verb: str, offset: int, size: int, total: int):
+    return error(
+        function + " requires a buffer of at least " + str(offset + size)
+        + " bytes for " + verb + " " + str(size) + " bytes at offset "
+        + str(offset) + " (actual buffer size is " + str(total) + ")"
+    )
 
 
 def _build_plan(fields) -> list[tuple[int, int, int, int]]:
@@ -449,14 +491,10 @@ def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
     # Only exact bytes have immutable data at object.bytes.data_offset.
     # Bytearrays have a different inline offset and can move to a growth
     # block. Use bounded field slices through their normal buffer operations.
-    raw = buffer if isinstance(buffer, (bytes, bytearray)) else bytes(buffer)
+    raw = _buffer_argument(buffer)
     offset = _normalize_offset(len(raw), offset)
     if offset + size > len(raw):
-        raise error(
-            "unpack_from requires a buffer of at least "
-            + str(offset + size)
-            + " bytes"
-        )
+        raise _short_buffer("unpack_from", "unpacking", offset, size, len(raw))
     if (_NATIVE_PAYLOAD_READS and type(raw) is bytes
             and byteorder == "little" and not _plan_has_float(plan)):
         return _unpack_native_little(plan, raw, offset)
@@ -643,7 +681,8 @@ def _unpack_native_qword_record(raw: bytes, start: int, count: int, signed_mask:
 
 
 class Struct:
-    def __init__(self, fmt: str):
+    def __init__(self, fmt):
+        fmt = _format_text(fmt)
         self.format = fmt
         self._byteorder, self._fields = _parse_format(fmt)
         self.size = _format_size(self._fields)
@@ -666,7 +705,9 @@ class Struct:
         return _pack_plan(self._byteorder, self._plan, self._value_count, values)
 
     def unpack(self, buffer) -> tuple:
-        raw = bytes(buffer)
+        raw = _buffer_argument(buffer)
+        if type(raw) is not bytes:
+            raw = bytes(raw)
         if len(raw) != self.size:
             raise error(
                 "unpack requires a buffer of " + str(self.size) + " bytes"
@@ -681,18 +722,10 @@ class Struct:
         shape = self._single_int
         if shape is not None:
             width, byteorder, sign_bit, modulus = shape
-            raw = (
-                buffer
-                if isinstance(buffer, (bytes, bytearray))
-                else bytes(buffer)
-            )
+            raw = _buffer_argument(buffer)
             start = _normalize_offset(len(raw), offset)
             if start + width > len(raw):
-                raise error(
-                    "unpack_from requires a buffer of at least "
-                    + str(start + width)
-                    + " bytes"
-                )
+                raise _short_buffer("unpack_from", "unpacking", start, width, len(raw))
             if (_NATIVE_PAYLOAD_READS and byteorder == "little" and type(raw) is bytes
                     and type(width) is int
                     and (width == 1 or width == 2 or width == 4 or width == 8)):
@@ -719,11 +752,8 @@ class Struct:
             count, signed_mask = fixed
             start = _normalize_offset(len(buffer), offset)
             if start + self.size > len(buffer):
-                raise error(
-                    "unpack_from requires a buffer of at least "
-                    + str(start + self.size)
-                    + " bytes"
-                )
+                raise _short_buffer(
+                    "unpack_from", "unpacking", start, self.size, len(buffer))
             return _unpack_native_qword_record(buffer, start, count, signed_mask)
         return _unpack_plan(
             self._byteorder, self._plan, self.size, buffer, offset
@@ -740,14 +770,18 @@ class Struct:
         stack-map check on every self-hosted link.
         """
         if self.size <= 0:
-            raise error("cannot iter_unpack from struct of size 0")
-        total = len(buffer)
+            raise error("cannot iteratively unpack with a struct of length 0")
+        raw = _buffer_argument(buffer)
+        total = len(raw)
         if total % self.size != 0:
             raise error(
-                "iter_unpack requires a buffer of a multiple of "
+                "iterative unpacking requires a buffer of a multiple of "
                 + str(self.size)
                 + " bytes"
             )
+        # A memoryview stays a view, so later writes to its exporter are seen.
+        if not isinstance(buffer, memoryview):
+            buffer = raw
         return self._iter_unpack_chunks(buffer, total)
 
     def _iter_unpack_chunks(self, buffer, total: int):
@@ -772,14 +806,21 @@ class Struct:
             offset = offset + self.size
 
     def pack_into(self, buffer, offset: int, *values) -> None:
+        self._pack_into(1, buffer, offset, values)
+
+    def _pack_into(self, position: int, buffer, offset, values) -> None:
+        if not isinstance(buffer, bytearray) and (
+                not isinstance(buffer, memoryview) or isinstance(buffer.obj, bytes)):
+            raise TypeError(
+                "pack_into() argument " + str(position)
+                + " must be read-write bytes-like object, not "
+                + ("None" if buffer is None else type(buffer).__name__)
+            )
         payload = self.pack(*values)
         offset = _normalize_offset(len(buffer), offset)
         if offset + len(payload) > len(buffer):
-            raise error(
-                "pack_into requires a buffer of at least "
-                + str(offset + len(payload))
-                + " bytes"
-            )
+            raise _short_buffer(
+                "pack_into", "packing", offset, len(payload), len(buffer))
         if type(buffer) is bytearray:
             buffer[offset:offset + len(payload)] = payload
             return
@@ -792,7 +833,7 @@ class Struct:
 _FORMAT_CACHE = {}
 
 
-def _cached_struct(fmt: str) -> Struct:
+def _cached_struct(fmt) -> Struct:
     # Module-level operations share a bounded immutable format plan, just as
     # an explicit Struct does. Rebuilding it for every record dominated native
     # object decoding even though the format strings were identical.
@@ -812,25 +853,25 @@ def _clearcache() -> None:
     _FORMAT_CACHE.clear()
 
 
-def calcsize(fmt: str) -> int:
+def calcsize(fmt) -> int:
     return _cached_struct(fmt).size
 
 
-def pack(fmt: str, *values) -> bytes:
+def pack(fmt, *values) -> bytes:
     return _cached_struct(fmt).pack(*values)
 
 
-def unpack(fmt: str, data: bytes) -> tuple:
-    return _cached_struct(fmt).unpack(data)
+def unpack(fmt, buffer) -> tuple:
+    return _cached_struct(fmt).unpack(buffer)
 
 
-def pack_into(fmt: str, buffer, offset: int, *values) -> None:
-    _cached_struct(fmt).pack_into(buffer, offset, *values)
+def pack_into(fmt, buffer, offset: int, *values) -> None:
+    _cached_struct(fmt)._pack_into(2, buffer, offset, values)
 
 
-def unpack_from(fmt: str, buffer, offset: int = 0) -> tuple:
+def unpack_from(fmt, buffer, offset: int = 0) -> tuple:
     return _cached_struct(fmt).unpack_from(buffer, offset)
 
 
-def iter_unpack(fmt: str, buffer):
+def iter_unpack(fmt, buffer):
     return _cached_struct(fmt).iter_unpack(buffer)
