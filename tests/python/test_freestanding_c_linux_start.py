@@ -81,8 +81,12 @@ def test_c_linux_start_preserves_kernel_stack_contract(tmp_path, monkeypatch):
     start_body = asm.split("_start:", 1)[1].split(".size _start", 1)[0]
     assert "  mov r11, rsp" in start_body
     assert "  and rsp, -16" in start_body
-    assert "  call main" in start_body
-    assert "  call pcc_platform_env_init" in start_body
+    # main runs under the shared process frame, which receives its dispatcher.
+    env_init = start_body.index("  call pcc_platform_env_init")
+    dispatcher = start_body.index("pcc_linux_dispatch_main[rip]")
+    assert env_init < dispatcher < start_body.index("  call pcc_process_call_main")
+    dispatch_body = asm.split("pcc_linux_dispatch_main:", 1)[1].split(".size pcc_linux_dispatch_main", 1)[0]
+    assert "  call main" in dispatch_body
     assert start_body.count("  syscall") >= 2
     assert "  ud2" in start_body
     assert "  ret" not in start_body
