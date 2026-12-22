@@ -446,7 +446,8 @@ external tools disabled. `--cython-zstd` stages one native libzstd for
 `compression.zstd` in the generator process. The report records the native
 tool and library hashes, generation status and C output hashes. Failed
 generation or a reference mismatch blocks that object and fails the replay.
-The optional limited API setting applies only to regenerated sources.
+`--cython-limited-api` defines `Py_LIMITED_API` in every Cython unit, regenerated or not.
+Without it the generated C includes headers of CPython's own implementation.
 Omit `--only` for a full census. A successful replay measures generation and
 object emission separately from the extension link, import and upstream tests.
 
@@ -456,8 +457,8 @@ for macros that NumPy's sources let a build override, such as those of
 `census.json` lists them, so a count with them is told from one without.
 
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
-full command to check `_multiarray_umath` and `_umath_linalg` separately.
-The host script checks both links for either compiler's object set. Build the
+full command to link every extension module separately.
+The host script checks the links for either compiler's object set. Build the
 archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
 from the same checkout. Keep its provenance and C API files alongside it.
 The check follows Meson's link order, resolves against the archive and
@@ -473,9 +474,10 @@ The linker reads the selected module's framework arguments from
 `link_args=["-framework", "Accelerate"]` to `pcc.build(..., kind="sharedlib")`
 selects that system framework. The [loader tests](../tests/c/test_owned_shared_api.py)
 check its bindings separately from libSystem and execute a matrix product.
-`census.json` records the core under `link` and linear algebra under
-`linalg_link`. A blocked link emits no library for that module and makes
-the command exit with status 1. The other module retains its own result.
+`census.json` records each extension under `links`, by Meson's output path.
+A linked extension is written to `<out>/site` under its package path with
+the native suffix. A blocked link emits no library for that module and makes
+the command exit with status 1. The other modules retain their own results.
 A successful link still requires independent loading and execution checks.
 
 NumPy support requires independent builds with pcc0 and pcc1. Each must

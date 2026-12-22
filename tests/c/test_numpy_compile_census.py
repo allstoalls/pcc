@@ -166,6 +166,7 @@ def test_linalg_inputs_follow_their_own_meson_target_and_math_archive(tmp_path):
         "build math.a: archive half.o math.o\n")
     assert module_link_inputs(tmp_path, "_umath_linalg") == (
         "_umath_linalg.so", ("linalg.o", "xerbla.o", "half.o", "math.o"))
+    assert census.extension_modules(tmp_path) == [(name + ".so", name) for name in names]
 
 
 def test_framework_args_belong_to_the_selected_link_only(tmp_path):
