@@ -74,8 +74,13 @@ _FRONTEND_IRRELEVANT_PREFIXES = (
 _FRONTEND_IRRELEVANT_FILES = frozenset(MACHO_LINK_SOURCE_PATHS)
 
 
+# Theorems about the runtime's collector. The compiler loads ``pcc.proof`` to
+# check a loop's certificate, and that proof imports none of them.
+_COLLECTOR_THEOREMS = "pcc/proof/collector_"
+
+
 def _is_frontend_relevant(relative: str) -> bool:
-    if relative in _FRONTEND_IRRELEVANT_FILES:
+    if relative in _FRONTEND_IRRELEVANT_FILES or relative.startswith(_COLLECTOR_THEOREMS):
         return False
     for prefix in _FRONTEND_IRRELEVANT_PREFIXES:
         if relative == prefix or relative.startswith(prefix + "/"):

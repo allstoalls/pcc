@@ -146,3 +146,20 @@ def test_python_parser_still_changes_the_identity(tmp_path):
         tmp_path, {**base, "pcc/frontends/python/py_lift.py": "lift = 2\n"}
     )
     assert before != after
+
+
+def test_collector_theorems_do_not_change_the_identity(tmp_path):
+    """The compiler's own certificates rest on other modules of the proof library."""
+    base = {"pcc/proof/collector_source.py": "a = 1\n", "pcc/proof/kernel.py": "b = 1\n"}
+    before = _identity_with(tmp_path, base)
+    assert before == _identity_with(tmp_path, {**base, "pcc/proof/collector_source.py": "a = 2\n"})
+    assert before != _identity_with(tmp_path, {**base, "pcc/proof/kernel.py": "b = 2\n"})
+
+
+def test_the_compiler_uses_no_collector_theorem():
+    from pcc.proof.session import Session
+
+    session = Session()
+    session.load("pcc.proof.bounded_loop")
+    assert "pcc.proof.bounded_loop" in session.modules
+    assert not [name for name in session.modules if name.startswith("pcc.proof.collector_")]
