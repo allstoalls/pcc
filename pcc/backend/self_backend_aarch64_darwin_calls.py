@@ -2305,7 +2305,9 @@ def emit_indexed_call_from_header(
         register_class = register_code // 8
         register_count = register_code % 8
         first_register_index = -1
-        if register_class == 2:
+        if arg_is_aggregate and kernel.type_desc(arg_type_id).is_aarch64_result_address:
+            first_register_index = 8
+        elif register_class == 2:
             if fpr_index + register_count > 8:
                 if arg_is_aggregate:
                     fpr_index = 8

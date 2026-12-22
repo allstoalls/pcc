@@ -214,7 +214,7 @@ class CppParser:
         self.full_expression = None
         self.class_result_projection = None
         self.open_temporaries = {}
-        self.result_register_functions = {}
+        self.uses_result_register = False
         self.return_type = None
         self.template_function = None
         self.member_function = None
@@ -336,10 +336,11 @@ class CppParser:
         if self.uses_member_pointers:
             from pcc.frontends.cpp.member_pointers import c_declaration
             declarations.insert(0, c_declaration(tokens[0].coord))
+        if self.uses_result_register:
+            from pcc.frontends.cpp.class_result_abi import c_declaration as result_register_record
+            declarations.insert(0, result_register_record(tokens[0].coord))
         from pcc.frontends.cpp.inline_functions import drop_unused
         declarations = drop_unused(declarations, self.inline_constant_objects + instances, self.inline_functions)
-        from pcc.frontends.cpp.class_result_abi import require_transport
-        require_transport(self, declarations + instances)
         if self.function_name_objects:
             from pcc.frontends.cpp.function_names import used_objects
             declarations = used_objects(self, declarations + instances) + declarations
@@ -2267,6 +2268,7 @@ class CppParser:
                 require_constructed_returns(body, self.class_result_constructed_returns, coord)
                 if result_object.symbol is not None:
                     place(body, result_object.symbol, symbol.class_result_hidden_name)
+                body.block_items[:0] = result_plan.received(self, symbol.class_result_hidden_name, coord)
         finally:
             self.scope = parent
             self.return_type = previous_return_type

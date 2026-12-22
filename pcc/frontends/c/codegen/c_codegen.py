@@ -12,6 +12,7 @@ from pcc.frontends.python.pipeline_targets import host_target_triple
 from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, target_os_name
 from pcc.ir.compat import add_raw_function_attribute
 from pcc.frontends.c.c_abi_layout import (
+    AARCH64_RESULT_ADDRESS_TAG,
     builtin_integer_is_unsigned,
     builtin_scalar_layout,
     c_target_predefines,
@@ -560,6 +561,8 @@ class CCodeGenerator(
         )
 
     def _aggregate_type_name(self, kind, name=None, scope_id=None):
+        if name == AARCH64_RESULT_ADDRESS_TAG:
+            return "pcc.c.aarch64.result_address"  # The backend passes it in x8.
         if name:
             active_scope_id = (
                 self._current_scope_id if scope_id is None else scope_id

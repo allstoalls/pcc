@@ -3,8 +3,8 @@
 N4659 [stmt.return], [class.copy.elision]/1.1, [class.copy.ctor]/6,10. A
 local object that every `return` names is built in the caller's object, so its
 address stays the same and nothing is copied. Another object is copied before
-the local objects are destroyed. GAPS are valid C++17 that is not implemented
-on AArch64; INVALID must be rejected by both compilers.
+the local objects are destroyed. GAPS are valid C++17 that is not implemented;
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -83,6 +83,20 @@ static A outer(int x) { A r(x); r.k++; return r; }
 static B derived(int x) { B r(x); r.k++; return r; }
 int cpp_test_entry() { A a = outer(3); B b = derived(2); return a.m.v * 10 + a.k + b.v * 5 + b.k + 1; }
 '''),
+    ('functions-of-any-linkage-and-member-functions', 42, '''
+struct S {
+    int v; S(int x) : v(x) {} S(const S &o) : v(o.v + 100) {}
+    S twice() const { return S(v * 2); }
+    S sum(const S &a, long b, double c, int d) const;
+};
+S make(int v) { return S(v); }
+S S::sum(const S &a, long b, double c, int d) const { S r(v + a.v); r.v += b + (int)c + d; return r; }
+int cpp_test_entry() {
+    S a = make(5), b = a.twice();
+    S c = make(1).sum(b, 20, 3.5, 7);
+    return c.v + (make(1).twice().v == 2) + (b.v == 10) - 1;
+}
+'''),
     ('constructors-take-class-values', 42, '''
 struct P { int a; long b; };
 struct S { long v; S(P p, int k = 1) : v(p.a + p.b * k) { p.a = 0; } S(P *p) : v(p->a) {} };
@@ -103,8 +117,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v){}};static S f(){S r(1);{S r(2);return r;}}int main(){S s=f();return s.v;}', 'cpp.unsupported.class-result-prvalue'),
-    ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v){}};S f(){return S(1);}int main(){S s=f();return s.v;}', 'cpp.unsupported.class-value-abi'),
-    ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v){}S twice()const{return S(v*2);}};int main(){S a(1);S s=a.twice();return s.v;}', 'cpp.unsupported.class-value-abi'),
 )
 
 

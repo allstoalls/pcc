@@ -1248,6 +1248,41 @@
       }
     },
     {
+      "id": "cpp.class-results-in-memory",
+      "title": "Functions that return classes with a destructor or copy of their own",
+      "chapter_ids": [
+        "dcl.fct",
+        "special",
+        "stmt"
+      ],
+      "scope": "Functions, static and non-virtual member functions and closures that return a class with a nontrivial copy, move or destructor. The caller provides the storage and the callee constructs the result there, without a copy where every return names one local object. The storage address is the hidden first argument on x86-64 and x8 on AArch64, so that objects of pcc and of another Itanium C++ compiler can call each other. Not virtual functions, calls through function pointers, function templates and members of class templates bound once, or class parameters by value with a destructor or copy of their own. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_result_abi_owner.py",
+        "tests/cpp/test_cpp_class_result_objects.py",
+        "tests/cpp/test_cpp_class_result_register.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:efd17a6e65446314fe3a1fdb02392def3a7eb71080417a3efd70842a1f0f48b8",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_aarch64_darwin_abi.py",
+            "sha256": "a4d6b69435976244b58715e1f2c83b6cfc1e44c1437f0edcefe9ebf5dad516ab"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_result_abi.py",
+            "sha256": "60d140545c498b705490e82bf022ae5db9d4acd974520b79e29c199409742d11"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_result_objects.py",
+            "sha256": "5e11133e27352c2aefc613c11942e7a6c6e1c7f50b184d8a5e1050a1a54802b0"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.classes.trivial-array-members",
       "title": "Scalar/pointer array member semantics, awaiting execution",
       "chapter_ids": [

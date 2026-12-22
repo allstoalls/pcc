@@ -513,9 +513,8 @@ assigns an aggregate.
 
 A class with a destructor or copy constructor is returned in storage that the
 caller provides (`class_result_objects.py`). A local object that every `return`
-names is built there, so nothing is copied or moved. On AArch64 the address belongs in
-`x8`, which the C backend does not set. Only functions with internal linkage and
-unused inline functions can return such a class there, and others are diagnosed.
+names is built there, so nothing is copied or moved. The caller passes the address
+as the hidden first argument on x86-64 and in `x8` on AArch64.
 
 A temporary of such a class lives until its full-expression ends
 (`class_temporaries.py`). It is destroyed in reverse order, and only if the

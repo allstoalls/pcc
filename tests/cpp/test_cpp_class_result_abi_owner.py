@@ -60,24 +60,15 @@ def test_classes_that_are_not_trivial_for_calls_use_the_callers_storage(source,t
     assert classify_result(parser,dtype,None)=='indirect'
 
 
-@pytest.mark.parametrize('source,code',[
-    ('H f(){return H(1);}','cpp.unsupported.class-value-abi'),
-    ('H f();int g(){H h=f();return h.n;}','cpp.unsupported.class-value-abi'),
-    ('H f();',None),
-    ('inline H f(){return H(1);}',None),
-    ('static H f(){return H(1);}int g(){H h=f();return h.n;}',None),
-    ('namespace{H f(){return H(1);}}int g(){H h=f();return h.n;}',None),
+@pytest.mark.parametrize('source',[
+    'H f(){return H(1);}',
+    'H f();int g(){H h=f();return h.n;}',
+    'struct P{int a;};H f(P p){return H(p.a);}',
+    'static H f(){return H(1);}int g(){H h=f();return h.n;}',
 ])
-def test_external_functions_need_the_aarch64_result_register(source,code):
-    source='struct H{int n;H(int x):n(x){}H(const H&h):n(h.n){}};'+source
-    CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source)
-    for target in ('aarch64-unknown-linux-gnu','arm64-apple-darwin'):
-        if code is None:
-            CppParser(target_triple=target).parse(source)
-            continue
-        with pytest.raises(CppDiagnostic) as error:
-            CppParser(target_triple=target).parse(source)
-        assert error.value.code==code
+@pytest.mark.parametrize('target',['x86_64-unknown-linux-gnu','aarch64-unknown-linux-gnu','arm64-apple-darwin'])
+def test_functions_of_any_linkage_return_through_the_callers_storage(source,target):
+    CppParser(target_triple=target).parse('struct H{int n;H(int x):n(x){}H(const H&h):n(h.n){}};'+source)
 
 
 def test_a_class_with_constructors_and_trivial_copies_is_a_c_aggregate():
