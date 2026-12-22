@@ -17,12 +17,14 @@ def test_hot_refcount_entries_keep_atomic_updates_outside_preparation_frames(tmp
         found = re.search(r'^define[^\n]*@' + re.escape(name) + r'\([^\n]*\n(.*?)^}', text, re.M | re.S)
         assert found is not None, name
         return found.group(1)
-    for name in ('py_incref', 'py_decref'):
+    # Only a terminal decref still prepares a record. An incref needs no
+    # frame on either path since the one collector stopped preparing it.
+    for name, cold_frame in (('py_incref', False), ('py_decref', True)):
         hot = body(name)
         cold_name = 'user_py_obj__' + name + '_checked_tail'
         assert '@' + cold_name + '(' in hot
         assert 'alloca ' not in hot
-        assert 'alloca ' in body(cold_name)
+        assert ('alloca ' in body(cold_name)) is cold_frame
         assert 'pcc_gc_refcount_atomic' in hot
         assert 'pcc_diagnostics_runtime_log_fast_state' in hot
     decrement = body('py_decref')

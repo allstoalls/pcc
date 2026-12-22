@@ -77,23 +77,22 @@ def _undefined(data):
 
 @pytest.fixture(params=TARGETS)
 def calendar_object(request, tmp_path, monkeypatch):
-    monkeypatch.setenv("PCC_WITH_THREADS", "0")
+    monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     monkeypatch.delenv("PCC_RUNTIME_IR_PASSES", raising=False)
     text, data = _compile_member(CALENDAR, request.param, tmp_path)
     return request.param, text, data
 
 
 @pytest.mark.parametrize("target", TARGETS)
-@pytest.mark.parametrize("threads", (False, True))
-def test_time_calendar_member_is_required_by_every_target_runtime(target, threads):
-    names = owned.runtime_modules(str(RUNTIME), target, threads)
+def test_time_calendar_member_is_required_by_every_target_runtime(target):
+    names = owned.runtime_modules(str(RUNTIME), target)
     assert names.count(CALENDAR) == 1
     assert len(names) == len(set(names))
     if target == DARWIN:
         assert "freestanding_time_format" not in names
     else:
         assert names.count("freestanding_time_format") == 1
-    config = {"threads": threads, "refcount": "atomic"}
+    config = {"threads": True, "refcount": "atomic"}
     manifest = {
         "target_triple": target,
         "members": [
@@ -108,12 +107,14 @@ def test_time_calendar_member_is_required_by_every_target_runtime(target, thread
     assert not owned._manifest_matches_config(manifest, str(RUNTIME), target, config)
 
 
-@pytest.mark.parametrize("threads", ("0", "1"))
-def test_make_inventory_includes_darwin_calendar(threads, capsys):
-    assert runtime_module_inventory.main([
-        "--runtime-root", str(RUNTIME), "--target", DARWIN, "--threads", threads,
-    ]) == 0
+def test_make_inventory_includes_darwin_calendar(capsys):
+    request = ["--runtime-root", str(RUNTIME), "--target", DARWIN, "--threads"]
+    assert runtime_module_inventory.main(request + ["1"]) == 0
     assert capsys.readouterr().out.split().count(CALENDAR) == 1
+    # The single-thread runtime was removed; its inventory must not resolve.
+    with pytest.raises(SystemExit) as error:
+        runtime_module_inventory.main(request + ["0"])
+    assert error.value.code == 2
 
 
 def test_calendar_exports_exact_raw_abi_without_libc_dependency(calendar_object):
