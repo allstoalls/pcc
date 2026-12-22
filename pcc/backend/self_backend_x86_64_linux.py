@@ -39,7 +39,7 @@ from .self_backend_float_bits import (
     float32_to_bits,
     float64_to_bits,
 )
-from .wide_float import encode_float_bits
+from .wide_float import encode_float_bits, float_bytes
 from .self_backend_instruction_dispatch import (
     emit_instruction_dispatch,
     emit_instruction_dispatch_parts,
@@ -92,6 +92,7 @@ from .x86_64_register_copies import retarget_and_forward_register_copies
 from .x86_64_symbol_names import assembly_symbol_name, object_symbol_name
 
 _WINDOWS_ABI = False
+_PIC_OBJECT = False
 _WINDOWS_SCRATCH_BASE = 0
 # Instruction-selection tests read the selector's own text with this off;
 # emission always runs the register, jump and copy passes over it.
@@ -518,9 +519,15 @@ def _stack_arg_addr(offset: int) -> str:
     return f"[rbp + {offset}]"
 
 
+def _is_fp80(type_desc: TypeDesc) -> bool:
+    return type_desc.is_fp and type_desc.width == 80
+
+
 def _reg_name(type_desc: TypeDesc, index: int) -> str:
     if index not in (0, 1, 10, 11):
         raise BackendUnavailable(f"x86_64 self backend scratch register index {index} not supported")
+    if _is_fp80(type_desc):
+        raise BackendUnavailable("x86_fp80 value/ABI lowering requires an explicit x87 operation")
     if type_desc.is_fp:
         return {0: "xmm0", 1: "xmm1", 10: "xmm10", 11: "xmm11"}[index]
     if type_desc.is_ptr:
@@ -558,6 +565,8 @@ def _aggregate_returned_indirect(ty: TypeDesc) -> bool:
     if _WINDOWS_ABI:
         from .self_backend_win64_abi import indirect
         return indirect(ty)
+    if ty.is_sysv_complex_x87:
+        return False
     if ty.is_array or ty.is_struct:
         from .self_backend_sysv_aggregates import classes
         return not bool(classes(ty))
@@ -687,6 +696,11 @@ def _iter_arg_locations(
     locations: list[tuple[str, object]] = []
     stack_offset = 0
     for arg_type in arg_types:
+        if _is_fp80(arg_type):
+            stack_offset = _align_to(stack_offset, 16)
+            locations.append(("stack_fp80", stack_offset))
+            stack_offset += 16
+            continue
         if arg_type.is_array or arg_type.is_struct:
             from .self_backend_sysv_aggregates import assign
             assigned, next_gp, next_fp = assign(arg_type, _ARG_REGS, _FP_ARG_REGS, gp_index, fp_index)
@@ -750,6 +764,8 @@ def _materialize_global_symbol_address(name: str, reg: str) -> list[str]:
     if global_ is None:
         if _WINDOWS_ABI:
             return [f"  movabs {reg}, OFFSET FLAT:{_asm_symbol(name)}"]
+        if _PIC_OBJECT:
+            return [f"  mov {reg}, QWORD PTR {_asm_symbol(name)}@GOTPCREL[rip]"]
         return [f"  lea {reg}, {_global_symbol_addr(name)}"]
     validate_x86_tls_global(global_)
     symbol = _asm_symbol(global_.name)
@@ -790,7 +806,7 @@ def _load_global_to_reg(name: str, reg: str, type_desc: TypeDesc) -> list[str]:
     if _WINDOWS_ABI and _tls_global(name) is None:
         from .self_backend_win64_abi import global_memory_access
         return global_memory_access(name, reg, type_desc, _WINDOWS_SCRATCH_BASE, False)
-    if _tls_global(name) is not None:
+    if _PIC_OBJECT or _tls_global(name) is not None:
         address_reg = "r11"
         lines = _materialize_global_address(name, address_reg)
         lines.extend(_load_from_address(address_reg, reg, type_desc))
@@ -805,7 +821,7 @@ def _store_reg_to_global(name: str, reg: str, type_desc: TypeDesc) -> list[str]:
     if _WINDOWS_ABI and _tls_global(name) is None:
         from .self_backend_win64_abi import global_memory_access
         return global_memory_access(name, reg, type_desc, _WINDOWS_SCRATCH_BASE, True)
-    if _tls_global(name) is not None:
+    if _PIC_OBJECT or _tls_global(name) is not None:
         address_reg = (
             "r10" if reg in {"r11", "r11d", "r11w", "r11b"} else "r11"
         )
@@ -1245,6 +1261,57 @@ def _materialize_pointer_storage_address(func: ParsedFunction, value: str, reg: 
     )
 
 
+def _fp80_copy_value(func: ParsedFunction, value: str, address: str) -> list[str]:
+    # The SysV slot occupies 16 bytes but the LLVM scalar store is only
+    # ten bytes. Padding need not be read or written during a scalar move.
+    if value in func.value_slots:
+        src = _slot_addr(func.value_slots[value].offset)
+        return [f"  lea r10, {src}"] + _copy_address_to_address("r10", address, 10)
+    if value in {"poison", "undef", "zeroinitializer"}:
+        return _zero_address(address, 10)
+    try:
+        payload = float_bytes(value, 80)
+    except ValueError as exc:
+        raise BackendUnavailable(f"x86_fp80 literal not translated: {value}") from exc
+    return _store_literal_bytes_to_address(payload[:10], address)
+
+
+def _fp80_load_value(func: ParsedFunction, value: str) -> list[str]:
+    if value in func.value_slots:
+        return [f"  fld TBYTE PTR {_slot_addr(func.value_slots[value].offset)}"]
+    if value in {"poison", "undef", "zeroinitializer"}:
+        return ["  fldz"]
+    lines = ["  sub rsp, 16", "  mov r11, rsp"]
+    lines.extend(_fp80_copy_value(func, value, "r11"))
+    lines.extend(["  fld TBYTE PTR [rsp]", "  add rsp, 16"])
+    return lines
+
+
+
+def _fp80_to_int(func, value, dest, dst_type, unsigned):
+    # LLVM truncates toward zero independently of the thread's current
+    # rounding direction. Save/restore only x87 control, not exception flags.
+    lines = _fp80_load_value(func, value)
+    lines.extend(["  sub rsp, 32", "  fnstcw WORD PTR [rsp]", "  movzx eax, WORD PTR [rsp]",
+                  "  or eax, 3840", "  mov WORD PTR [rsp + 2], ax", "  fldcw WORD PTR [rsp + 2]"])
+    if unsigned and dst_type.width == 64:
+        low = _value_label(func.name, dest, "xf_to_u64_low")
+        done = _value_label(func.name, dest, "xf_to_u64_done")
+        # 2**63 is exact in binary64. The subtraction is exact in x87 by
+        # Sterbenz, and the remaining value fits the signed 64-bit FISTP.
+        lines.extend(["  mov rax, 0x43e0000000000000", "  mov QWORD PTR [rsp + 16], rax",
+                      "  fld QWORD PTR [rsp + 16]", "  fucomip st(0), st(1)", f"  ja {low}",
+                      "  fld QWORD PTR [rsp + 16]", "  fsubp", "  fistp QWORD PTR [rsp + 8]",
+                      "  mov rax, QWORD PTR [rsp + 8]", "  mov r10, 9223372036854775808", "  or rax, r10", f"  jmp {done}",
+                      f"{low}:", "  fistp QWORD PTR [rsp + 8]", "  mov rax, QWORD PTR [rsp + 8]",
+                      f"{done}:"])
+    else:
+        lines.extend(["  fistp QWORD PTR [rsp + 8]", "  mov rax, QWORD PTR [rsp + 8]"])
+    lines.extend(["  fldcw WORD PTR [rsp]", "  add rsp, 32"])
+    lines.extend(_store_reg_to_slot(_reg_name(dst_type, 0), func.value_slots[dest].offset, dst_type))
+    return lines
+
+
 def _vector_elem_type(type_desc: TypeDesc) -> TypeDesc:
     if not type_desc.is_array or type_desc.elem is None:
         raise BackendUnavailable(
@@ -1311,6 +1378,12 @@ def _materialize_vector_value_to_address(
             )
         )
     return lines
+
+
+def _unsupported_vararg_storage_float(ty: TypeDesc) -> bool:
+    # SysV sends scalar x87 through the aligned memory argument area, not
+    # the vector save area. Aggregate/other extended ABI is not enabled here.
+    return ty.contains_storage_only_float and (_WINDOWS_ABI or not _is_fp80(ty))
 
 
 def _emit_vararg_start(func: ParsedFunction, ap_ptr: str) -> list[str]:
@@ -1616,6 +1689,9 @@ def _emit_sqrt_intrinsic_call(
             f"x86_64 self backend {callee} expects 1 arg in {func.name!r}"
         )
     value_type, value = args[0]
+    if _is_fp80(value_type) and _is_fp80(ret_type) and not _WINDOWS_ABI:
+        return (_fp80_load_value(func, value)
+                + ["  fsqrt", f"  fstp TBYTE PTR {_slot_addr(func.value_slots[dest].offset)}"])
     if (
         value_type.describe() != ret_type.describe()
         or not value_type.is_fp
@@ -1949,6 +2025,9 @@ def _emit_prologue(func: ParsedFunction, *, padding=()) -> list[str]:
         [arg.type for arg in func.args],
         gp_index=gp_start,
     )
+    if func.is_vararg and (_unsupported_vararg_storage_float(func.ret_type)
+                          or any(_unsupported_vararg_storage_float(a.type) for a in func.args)):
+        raise BackendUnavailable("non-scalar extended-float variadic function ABI is not implemented")
     for arg, (kind, payload) in zip(func.args, arg_locations, strict=False):
         if arg.name not in func.value_slots:
             continue
@@ -1982,6 +2061,12 @@ def _emit_prologue(func: ParsedFunction, *, padding=()) -> list[str]:
                     payload,
                 )
             )
+            continue
+        if kind == "stack_fp80":
+            src = _stack_arg_addr(16 + int(payload))
+            dst = _slot_addr(func.value_slots[arg.name].offset)
+            lines.extend([f"  lea r10, {src}", f"  lea r11, {dst}"])
+            lines.extend(_copy_address_to_address("r10", "r11", 10))
             continue
         if kind == "stack_scalar":
             stack_offset = 16 + int(payload)
@@ -2044,6 +2129,8 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
 
     if kind == "store":
         value_type, value, _ptr_type, ptr_name = data
+        if _is_fp80(value_type):
+            return _materialize_pointer_storage_address(func, ptr_name, "r11") + _fp80_copy_value(func, value, "r11")
         if value_type.is_array or value_type.is_struct:
             if ptr_name in func.alloca_slots:
                 lines = [f"  lea r11, {_slot_addr(func.alloca_slots[ptr_name].offset)}"]
@@ -2109,6 +2196,12 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
         dest, value_type, _ptr_type, ptr_name = data
         if dest not in func.value_slots:
             return []
+        if _is_fp80(value_type):
+            dst = _slot_addr(func.value_slots[dest].offset)
+            lines = _materialize_pointer_storage_address(func, ptr_name, "r10")
+            lines.append(f"  lea r11, {dst}")
+            lines.extend(_copy_address_to_address("r10", "r11", 10))
+            return lines
         if value_type.is_array or value_type.is_struct:
             if ptr_name in func.alloca_slots:
                 lines = [f"  lea r10, {_slot_addr(func.alloca_slots[ptr_name].offset)}"]
@@ -2425,6 +2518,11 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend fbinop type not translated yet in {func.name!r}: {value_type.describe()}"
             )
+        if _is_fp80(value_type):
+            instr = {"fadd": "faddp", "fsub": "fsubp", "fmul": "fmulp", "fdiv": "fdivp"}[op]
+            dst = _slot_addr(func.value_slots[dest].offset)
+            return (_fp80_load_value(func, lhs) + _fp80_load_value(func, rhs)
+                    + [f"  {instr}", f"  fstp TBYTE PTR {dst}"])
         lhs_reg = _reg_name(value_type, 10)
         rhs_reg = _reg_name(value_type, 11)
         lines = _materialize_value(func, lhs, value_type, lhs_reg)
@@ -2453,6 +2551,13 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend fneg type not translated yet in {func.name!r}: {value_type.describe()}"
             )
+        if _is_fp80(value_type):
+            dst = _slot_addr(func.value_slots[dest].offset)
+            lines = [f"  lea r11, {dst}"]
+            lines.extend(_fp80_copy_value(func, value, "r11"))
+            lines.extend(["  movzx eax, BYTE PTR [r11 + 9]", "  xor eax, 128",
+                          "  mov BYTE PTR [r11 + 9], al"])
+            return lines
         reg = _reg_name(value_type, 10)
         lines = _materialize_value(func, value, value_type, reg)
         if value_type.width <= 32:
@@ -2524,12 +2629,17 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend fcmp type not translated yet in {func.name!r}: {value_type.describe()}"
             )
-        lhs_reg = _reg_name(value_type, 10)
-        rhs_reg = _reg_name(value_type, 11)
-        lines = _materialize_value(func, lhs, value_type, lhs_reg)
-        lines.extend(_materialize_value(func, rhs, value_type, rhs_reg))
-        cmp_op = "ucomisd" if value_type.width > 32 else "ucomiss"
-        lines.append(f"  {cmp_op} {lhs_reg}, {rhs_reg}")
+        if _is_fp80(value_type):
+            # Push RHS first so ST(0) compares LHS to RHS; discard both.
+            lines = _fp80_load_value(func, rhs) + _fp80_load_value(func, lhs)
+            lines.extend(["  fucomip st(0), st(1)", "  fstp st(0)"])
+        else:
+            lhs_reg = _reg_name(value_type, 10)
+            rhs_reg = _reg_name(value_type, 11)
+            lines = _materialize_value(func, lhs, value_type, lhs_reg)
+            lines.extend(_materialize_value(func, rhs, value_type, rhs_reg))
+            cmp_op = "ucomisd" if value_type.width > 32 else "ucomiss"
+            lines.append(f"  {cmp_op} {lhs_reg}, {rhs_reg}")
         if cond == "olt":
             lines.extend(["  setb al", "  setnp bl", "  and al, bl"])
         elif cond == "ole":
@@ -2572,6 +2682,41 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
         op, dest, src_type, value, dst_type = data
         if dest not in func.value_slots:
             return []
+        if _is_fp80(src_type) or _is_fp80(dst_type):
+            dst = _slot_addr(func.value_slots[dest].offset)
+            if op == "fptrunc" and _is_fp80(src_type) and dst_type.is_fp and dst_type.width in (32, 64):
+                size = "DWORD" if dst_type.width == 32 else "QWORD"
+                return _fp80_load_value(func, value) + [f"  fstp {size} PTR {dst}"]
+            if op == "fpext" and _is_fp80(dst_type) and src_type.is_fp and src_type.width in (32, 64):
+                size = "DWORD" if src_type.width == 32 else "QWORD"
+                if value in func.value_slots:
+                    src = _slot_addr(func.value_slots[value].offset)
+                    return [f"  fld {size} PTR {src}", f"  fstp TBYTE PTR {dst}"]
+                reg = _reg_name(src_type, 10)
+                lines = _materialize_value(func, value, src_type, reg)
+                lines.append("  sub rsp, 16")
+                lines.extend(_store_reg_to_temp(reg, 0, src_type))
+                lines.extend([f"  fld {size} PTR [rsp]", "  add rsp, 16", f"  fstp TBYTE PTR {dst}"])
+                return lines
+            if op in ("sitofp", "uitofp") and _is_fp80(dst_type) and src_type.is_int and src_type.width <= 64:
+                _validate_integer_register_type(src_type)
+                lines = _materialize_value(func, value, src_type, _reg_name(src_type, 10))
+                if op == "sitofp":
+                    lines.extend(_sign_extend_reg_to_r10(src_type))
+                else:
+                    lines.extend(_zero_extend_reg_to_r10(src_type))
+                lines.extend(["  sub rsp, 16", "  mov QWORD PTR [rsp], r10", "  fild QWORD PTR [rsp]", "  add rsp, 16"])
+                if op == "uitofp" and src_type.width == 64:
+                    done = _value_label(func.name, dest, "xf_u64_done")
+                    lines.extend(["  test r10, r10", f"  jns {done}"])
+                    lines.extend(_fp80_load_value(func, "0xK403F8000000000000000"))
+                    lines.extend(["  faddp", f"{done}:"])
+                lines.append(f"  fstp TBYTE PTR {dst}")
+                return lines
+            if op in ("fptosi", "fptoui") and _is_fp80(src_type) and dst_type.is_int:
+                _validate_integer_register_type(dst_type)
+                return _fp80_to_int(func, value, dest, dst_type, op == "fptoui")
+            raise BackendUnavailable("x86_fp80 conversion not implemented for " + op)
         if op in {"trunc", "zext", "sext"} and src_type.is_int and dst_type.is_int:
             _validate_integer_register_type(src_type)
             _validate_integer_register_type(dst_type)
@@ -2762,6 +2907,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
         if is_aggregate_literal_value(value):
             literal_bytes = aggregate_literal_to_bytes(aggregate_type, value, type_context=func.type_context)
             field_bytes = literal_bytes[offset : offset + result_type.slot_size]
+            if _is_fp80(result_type):
+                dst = _slot_addr(func.value_slots[dest].offset)
+                return [f"  lea r11, {dst}"] + _store_literal_bytes_to_address(field_bytes[:10], "r11")
             field_value = str(int.from_bytes(field_bytes, byteorder="little", signed=False))
             lines = _materialize_value(func, field_value, result_type, _reg_name(result_type, 10))
             lines.extend(_store_reg_to_slot(_reg_name(result_type, 10), func.value_slots[dest].offset, result_type))
@@ -2773,9 +2921,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
         lines = [f"  lea r11, {_slot_addr(func.value_slots[value].offset)}"]
         if offset:
             lines.extend(_emit_add_immediate_to_r11(offset))
-        if result_type.is_array or result_type.is_struct:
+        if result_type.is_array or result_type.is_struct or _is_fp80(result_type):
             lines.append(f"  lea r10, {_slot_addr(func.value_slots[dest].offset)}")
-            lines.extend(_copy_address_to_address("r11", "r10", result_type.slot_size))
+            lines.extend(_copy_address_to_address("r11", "r10", 10 if _is_fp80(result_type) else result_type.slot_size))
             return lines
         lines.extend(_load_from_address("r11", _reg_name(result_type, 10), result_type))
         lines.extend(_store_reg_to_slot(_reg_name(result_type, 10), func.value_slots[dest].offset, result_type))
@@ -2815,6 +2963,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             lines.extend(_materialize_aggregate_value_address(func, elem_value, elem_type, "r10"))
             lines.extend(_copy_address_to_address("r10", "r11", elem_type.slot_size))
             return lines
+        if _is_fp80(elem_type):
+            lines.extend(_fp80_copy_value(func, elem_value, "r11"))
+            return lines
         lines.extend(_materialize_value(func, elem_value, elem_type, _reg_name(elem_type, 10)))
         lines.extend(_store_to_address("r11", _reg_name(elem_type, 10), elem_type))
         return lines
@@ -2828,6 +2979,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
                 f"x86_64 self backend freeze aggregate result not translated yet in {func.name!r}: "
                 f"{value_type.describe()}"
             )
+        if _is_fp80(value_type):
+            dst = _slot_addr(func.value_slots[dest].offset)
+            return [f"  lea r11, {dst}"] + _fp80_copy_value(func, value, "r11")
         lines = _materialize_value(func, value, value_type, _reg_name(value_type, 10))
         lines.extend(_store_reg_to_slot(_reg_name(value_type, 10), func.value_slots[dest].offset, value_type))
         return lines
@@ -2851,6 +3005,14 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
                 f"  je {false_label}",
             ]
         )
+        if _is_fp80(value_type):
+            dst = _slot_addr(func.value_slots[dest].offset)
+            lines.append(f"  lea r11, {dst}")
+            lines.extend(_fp80_copy_value(func, true_value, "r11"))
+            lines.extend([f"  jmp {done_label}", f"{false_label}:", f"  lea r11, {dst}"])
+            lines.extend(_fp80_copy_value(func, false_value, "r11"))
+            lines.append(f"{done_label}:")
+            return lines
         lines.extend(_materialize_value(func, true_value, value_type, _reg_name(value_type, 10)))
         lines.append(f"  jmp {done_label}")
         lines.append(f"{false_label}:")
@@ -2955,6 +3117,8 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
 
     if kind == "va_arg":
         dest, ap_type, ap, value_type = data
+        if (value_type.is_array or value_type.is_struct) and value_type.contains_storage_only_float:
+            raise BackendUnavailable("x86_fp80 aggregate va_arg is not implemented")
         return _emit_va_arg(func, dest, ap_type, ap, value_type)
 
     if kind == "gep":
@@ -2976,6 +3140,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend unresolved direct callee not translated yet in {func.name!r}"
             )
+        if _is_vararg_call and (_unsupported_vararg_storage_float(ret_type)
+                                or any(_unsupported_vararg_storage_float(ty) for ty, _ in args)):
+            raise BackendUnavailable("non-scalar extended-float variadic call ABI is not implemented")
         # Constant-size copies/fills unroll into wide moves; the shared
         # byte loop below is only the fallback for run-time sizes.
         if (
@@ -2998,6 +3165,102 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             intrinsic_lines = emit_extra_intrinsic(func, dest, ret_type, callee, args, windows=_WINDOWS_ABI)
             if intrinsic_lines is not None:
                 return intrinsic_lines
+        if not is_indirect and callee in ("llvm.pcc.x86.f80.asin", "llvm.pcc.x86.f80.atan",
+                                          "llvm.pcc.x86.f80.log", "llvm.pcc.x86.f80.log2",
+                                          "llvm.pcc.x86.f80.rint"):
+            if (_WINDOWS_ABI or len(args) != 1 or not _is_fp80(ret_type)
+                    or not _is_fp80(args[0][0])):
+                raise BackendUnavailable("malformed unary x87 intrinsic")
+            x = _fp80_load_value(func, args[0][1])
+            op = callee.rsplit(".", 1)[1]
+            if op == "asin":
+                lines = [*x, "  fld1", *x, "  fsubp", "  fld1", *x,
+                         "  faddp", "  fmulp", "  fsqrt", "  fpatan"]
+            elif op == "atan":
+                lines = [*x, "  fld1", "  fpatan"]
+            elif op == "rint":
+                lines = [*x, "  frndint"]
+            else:
+                constant = "  fldln2" if op == "log" else "  fld1"
+                lines = [constant, *x, "  fyl2x"]
+            if dest is not None and dest in func.value_slots:
+                slot = _slot_addr(func.value_slots[dest].offset)
+                lines.append(f"  fstp TBYTE PTR {slot}")
+            else:
+                lines.append("  fstp st(0)")
+            return lines
+        if not is_indirect and callee in ("llvm.pcc.x86.f80.acosh_near",
+                                          "llvm.pcc.x86.f80.acosh_mid",
+                                          "llvm.pcc.x86.f80.acosh_large"):
+            if (_WINDOWS_ABI or len(args) != 1 or not _is_fp80(ret_type)
+                    or not _is_fp80(args[0][0])):
+                raise BackendUnavailable("malformed x87 acosh intrinsic")
+            x = _fp80_load_value(func, args[0][1])
+            if callee.endswith("_large"):
+                # log(x)+log(2) avoids forming 2*x near the largest input.
+                lines = ["  fldln2", *x, "  fyl2x", "  fldln2", "  faddp"]
+            else:
+                # sqrt((x-1)*(x+1)), where x-1 is exact near one.
+                d = [*x, "  fld1", "  fsubp"]
+                r = [*d, *x, "  fld1", "  faddp", "  fmulp", "  fsqrt"]
+                if callee.endswith("_near"):
+                    lines = ["  fldln2", *r, *d, "  faddp", "  fyl2xp1"]
+                else:
+                    # Compensate the rounded sum t=x+r before taking the
+                    # logarithm. t-x and r-(t-x) are exact: x<=t<=2*x and
+                    # the recovered addend stays within a factor of two of r.
+                    # log(t+e) = log(t)+e/t to working precision.
+                    lines = [*r, "  fld st(0)", *x, "  faddp",           # t, r
+                             "  fld st(0)", *x, "  fsubp",              # t-x, t, r
+                             "  fld st(2)", "  fxch st(1)", "  fsubp",  # e, t, r
+                             "  fld st(1)", "  fdivp",                  # e/t, t, r
+                             "  fldln2", "  fld st(2)", "  fyl2x",      # log(t), e/t, t, r
+                             "  faddp", "  fstp st(1)", "  fstp st(1)"]
+            if dest is not None and dest in func.value_slots:
+                slot = _slot_addr(func.value_slots[dest].offset)
+                lines.append(f"  fstp TBYTE PTR {slot}")
+            else:
+                lines.append("  fstp st(0)")
+            return lines
+        if not is_indirect and callee in ("llvm.pcc.x86.f80.acos", "llvm.pcc.x86.f80.atan2"):
+            acos = callee.endswith(".acos")
+            if (_WINDOWS_ABI or len(args) != (1 if acos else 2) or not _is_fp80(ret_type)
+                    or any(not _is_fp80(ty) for ty, _ in args)):
+                raise BackendUnavailable("malformed x87 angle intrinsic")
+            if acos:
+                # atan2(sqrt((1-x)*(1+x)), x). The ordinary subtraction
+                # adjoining either endpoint is exact by Sterbenz's lemma.
+                x = _fp80_load_value(func, args[0][1])
+                lines = ["  fld1", *x, "  fsubp", "  fld1", *x,
+                         "  faddp", "  fmulp", "  fsqrt", *x]
+            else:
+                # FPATAN takes y in st(1), x in st(0), and pops once.
+                lines = _fp80_load_value(func, args[0][1]) + _fp80_load_value(func, args[1][1])
+            lines.append("  fpatan")
+            if dest is not None and dest in func.value_slots:
+                slot = _slot_addr(func.value_slots[dest].offset)
+                lines.append(f"  fstp TBYTE PTR {slot}")
+            else:
+                lines.append("  fstp st(0)")
+            return lines
+        if not is_indirect and callee == "llvm.pcc.x86.f80.fmod":
+            if (_WINDOWS_ABI or len(args) != 2 or not _is_fp80(ret_type)
+                    or any(not _is_fp80(ty) for ty, _ in args)):
+                raise BackendUnavailable("malformed x87 truncating remainder")
+            # FPREM completes incrementally, reducing the exponent gap by
+            # at least 32 bits per partial step. C2 marks an unfinished step.
+            func.platform_intrinsic_labels += 1
+            label = _value_label(func.name, str(func.platform_intrinsic_labels), "fp80_fmod")
+            lines = _fp80_load_value(func, args[1][1]) + _fp80_load_value(func, args[0][1])
+            lines.extend([f"{label}:", "  fprem", "  fnstsw ax", "  and eax, 1024",
+                          f"  jne {label}"])
+            if dest is not None and dest in func.value_slots:
+                dst = _slot_addr(func.value_slots[dest].offset)
+                lines.append(f"  fstp TBYTE PTR {dst}")
+            else:
+                lines.append("  fstp st(0)")
+            lines.append("  fstp st(0)")
+            return lines
         if not is_indirect and callee.startswith("llvm.floor."):
             return _emit_floor_intrinsic_call(func, dest, ret_type, callee, args)
         if not is_indirect and callee.startswith("llvm.sqrt."):
@@ -3131,11 +3394,19 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
                 lines.extend(_materialize_value(func, value, arg_type, _reg_name(arg_type, 10)))
                 lines.extend(_store_reg_to_temp(_reg_name(arg_type, 10), stack_offset, arg_type))
                 continue
+            if kind == "stack_fp80":
+                lines.append(f"  lea r11, [rsp + {int(payload)}]")
+                lines.extend(_fp80_copy_value(func, value, "r11"))
+                continue
             if kind == "stack_byval":
                 stack_offset = int(payload)
                 lines.append(f"  lea r11, [rsp + {stack_offset}]")
-                if value == "zeroinitializer":
+                if value in {"zeroinitializer", "undef", "poison"}:
                     lines.extend(_zero_address("r11", arg_type.slot_size))
+                    continue
+                if arg_type.is_sysv_complex_x87 and is_aggregate_literal_value(value):
+                    payload_bytes = aggregate_literal_to_bytes(arg_type, value, type_context=func.type_context)
+                    lines.extend(_store_literal_bytes_to_address(payload_bytes, "r11"))
                     continue
                 lines.extend(_materialize_aggregate_value_address(func, value, arg_type, "r10"))
                 lines.extend(_copy_address_to_address("r10", "r11", arg_type.slot_size))
@@ -3166,6 +3437,20 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             lines.append(f"  call {_asm_symbol(callee)}")
         if call_stack_size:
             lines.append(f"  add rsp, {call_stack_size}")
+        if ret_type.is_sysv_complex_x87:
+            if dest is None or dest not in func.value_slots:
+                lines.extend(["  fstp st(0)", "  fstp st(0)"])
+            else:
+                dst = _slot_addr(func.value_slots[dest].offset)
+                lines.extend([f"  lea r11, {dst}", "  fstp TBYTE PTR [r11]", "  fstp TBYTE PTR [r11 + 16]"])
+            return lines
+        if _is_fp80(ret_type):
+            if dest is None or dest not in func.value_slots:
+                lines.append("  fstp st(0)")
+            else:
+                dst = _slot_addr(func.value_slots[dest].offset)
+                lines.append(f"  fstp TBYTE PTR {dst}")
+            return lines
         if dest is None or ret_type.is_void or dest not in func.value_slots:
             return lines
         if ret_type.is_array or ret_type.is_struct:
@@ -3187,6 +3472,17 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
 def _emit_return_terminator(func: ParsedFunction, ret_type: TypeDesc, value: str) -> list[str]:
     if ret_type.is_void:
         return _emit_epilogue(func)
+    if ret_type.is_sysv_complex_x87:
+        if value in {"zeroinitializer", "poison", "undef"}:
+            return ["  fldz", "  fldz"] + _emit_epilogue(func)
+        if is_aggregate_literal_value(value):
+            lines = ["  sub rsp, 32", "  mov r11, rsp"]
+            payload = aggregate_literal_to_bytes(ret_type, value, type_context=func.type_context)
+            lines.extend(_store_literal_bytes_to_address(payload, "r11"))
+            lines.extend(["  fld TBYTE PTR [rsp + 16]", "  fld TBYTE PTR [rsp]", "  add rsp, 32"])
+            return lines + _emit_epilogue(func)
+        lines = _materialize_aggregate_value_address(func, value, ret_type, "r11")
+        return lines + ["  fld TBYTE PTR [r11 + 16]", "  fld TBYTE PTR [r11]"] + _emit_epilogue(func)
     if ret_type.is_array or ret_type.is_struct:
         if _aggregate_returned_indirect(ret_type):
             if func.hidden_sret_slot is None:
@@ -3235,6 +3531,8 @@ def _emit_return_terminator(func: ParsedFunction, ret_type: TypeDesc, value: str
         raise BackendUnavailable(
             f"x86_64 self backend return type not translated yet in {func.name!r}: {ret_type.describe()}"
         )
+    if _is_fp80(ret_type):
+        return _fp80_load_value(func, value) + _emit_epilogue(func)
     lines = _materialize_value(func, value, ret_type, _reg_name(ret_type, 0))
     lines.extend(_emit_epilogue(func))
     return lines
@@ -3302,6 +3600,10 @@ def _emit_phi_assignments(func: ParsedFunction, *, source_block: str, target_blo
         lines.append(f"  sub rsp, {total_temp}")
 
     for phi, match, offset in assignments:
+        if _is_fp80(phi.type):
+            lines.append(f"  lea r11, [rsp + {offset}]")
+            lines.extend(_fp80_copy_value(func, match.value, "r11"))
+            continue
         if phi.type.is_array or phi.type.is_struct:
             lines.append(f"  lea r11, [rsp + {offset}]")
             if phi.type.is_array and phi.type.elem is not None:
@@ -3319,6 +3621,11 @@ def _emit_phi_assignments(func: ParsedFunction, *, source_block: str, target_blo
         lines.extend(_store_reg_to_temp(reg, offset, phi.type))
 
     for phi, _match, offset in assignments:
+        if _is_fp80(phi.type):
+            dst = _slot_addr(func.value_slots[phi.dest].offset)
+            lines.extend([f"  lea r10, [rsp + {offset}]", f"  lea r11, {dst}"])
+            lines.extend(_copy_address_to_address("r10", "r11", 10))
+            continue
         if phi.type.is_array or phi.type.is_struct:
             lines.append(f"  lea r10, [rsp + {offset}]")
             lines.append(f"  lea r11, {_slot_addr(func.value_slots[phi.dest].offset)}")
@@ -3365,6 +3672,11 @@ def _phi_copies_without_temps(func: ParsedFunction, assignments) -> list[str] | 
                     return None
     lines: list[str] = []
     for phi, match, _offset in assignments:
+        if _is_fp80(phi.type):
+            dst = _slot_addr(func.value_slots[phi.dest].offset)
+            lines.append(f"  lea r11, {dst}")
+            lines.extend(_fp80_copy_value(func, match.value, "r11"))
+            continue
         reg = _reg_name(phi.type, 10)
         lines.extend(_materialize_value(func, match.value, phi.type, reg))
         lines.extend(_store_reg_to_slot(reg, func.value_slots[phi.dest].offset, phi.type))
@@ -3478,7 +3790,33 @@ def _emit_switch_terminator(
     return lines
 
 
+def _emit_fp80_volatile(func: ParsedFunction, kind: str, data: tuple) -> list[str] | None:
+    # A volatile access must use one ten-byte architectural memory
+    # operation, not the split integer copy used for ordinary storage.
+    if kind == "load" and _is_fp80(data[1]):
+        dest, _ty, _ptr_type, pointer = data
+        lines = _materialize_pointer_storage_address(func, pointer, "r10")
+        lines.append("  fld TBYTE PTR [r10]")
+        if dest in func.value_slots:
+            dst = _slot_addr(func.value_slots[dest].offset)
+            lines.append(f"  fstp TBYTE PTR {dst}")
+        else:
+            lines.append("  fstp st(0)")
+        return lines
+    if kind == "store" and _is_fp80(data[0]):
+        _ty, value, _ptr_type, pointer = data
+        # Materialize a possibly relocated pointer before putting an x87
+        # value on the stack. Literal materialization uses r10/r11, not r9.
+        return (_materialize_pointer_storage_address(func, pointer, "r9")
+                + _fp80_load_value(func, value) + ["  fstp TBYTE PTR [r9]"])
+    return None
+
+
 def _emit_instruction(func: ParsedFunction, block, instr: ParsedInstr) -> list[str]:
+    if instr.is_volatile:
+        volatile_fp80 = _emit_fp80_volatile(func, instr.kind, instr.data)
+        if volatile_fp80 is not None:
+            return volatile_fp80
     return emit_instruction_dispatch(
         func,
         block,
@@ -3545,10 +3883,15 @@ def _emit_indexed_instruction_parts(
         kernel.instruction_arithmetic_flags_by_id(instruction_id)
     else:
         kernel.instruction_arithmetic_flags(block_id, instruction_index)
+    kind = PARSED_INSTRUCTION_KINDS[kind_id]
+    if is_volatile:
+        volatile_fp80 = _emit_fp80_volatile(func, kind, data)
+        if volatile_fp80 is not None:
+            return volatile_fp80
     return emit_instruction_dispatch_parts(
         func,
         block,
-        PARSED_INSTRUCTION_KINDS[kind_id],
+        kind,
         _interned_operands(data),
         emit_memory=_emit_memory_instruction,
         emit_compute=_emit_compute_instruction,
@@ -3579,10 +3922,15 @@ def _emit_exact_indexed_instruction_parts(
     # Preserve the legacy projection's metadata check and operand interning.
     # x86 selection itself consumes only kind/data; the kernel retains flags.
     kernel.instruction_arithmetic_flags_by_id(instruction_id)
+    kind = PARSED_INSTRUCTION_KINDS[kind_id]
+    if is_volatile:
+        volatile_fp80 = _emit_fp80_volatile(func, kind, data)
+        if volatile_fp80 is not None:
+            return volatile_fp80
     return emit_instruction_dispatch_parts(
         func,
         block,
-        PARSED_INSTRUCTION_KINDS[kind_id],
+        kind,
         _interned_operands(data),
         emit_memory=_emit_memory_instruction,
         emit_compute=_emit_compute_instruction,
@@ -4032,13 +4380,17 @@ def _emit_x86_64_module(
     stack_map_plans_out=None,
     phase_timing=None,
     builder=None,
+    pic: bool = False,
 ) -> str:
-    global _WINDOWS_ABI, _X86_EMISSION_ACTIVE, _X86_TYPED_MIR, _X86_TYPED_MIR_COMPACT
+    global _WINDOWS_ABI, _PIC_OBJECT, _X86_EMISSION_ACTIVE, _X86_TYPED_MIR, _X86_TYPED_MIR_COMPACT
+    if pic and (windows or builder is not None):
+        raise BackendUnavailable("PIC currently requires textual Linux x86-64 object emission")
     if _X86_EMISSION_ACTIVE:
         raise BackendUnavailable("x86 emission is already active")
     _X86_EMISSION_ACTIVE = True
     _WINDOWS_ABI = windows
-    _X86_TYPED_MIR = not windows and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
+    _PIC_OBJECT = pic
+    _X86_TYPED_MIR = not windows and not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
     _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
         if _X86_TYPED_MIR:
@@ -4075,6 +4427,7 @@ def _emit_x86_64_module(
         _X86_TYPED_MIR = False
         _X86_TYPED_MIR_COMPACT = False
         _WINDOWS_ABI = False
+        _PIC_OBJECT = False
         _X86_EMISSION_ACTIVE = False
 
 
@@ -4142,6 +4495,9 @@ def _emit_prepared_x86_64_module(
     if phase_timing is not None:
         progress_start = begin_x86_backend_progress(phase_timing, "module_setup")
     triple = prepared.triple
+    unwind_tables = os.environ.get("PCC_SELF_X86_64_UNWIND_TABLES") == "1"
+    if unwind_tables and (_WINDOWS_ABI or _X86_TYPED_MIR):
+        raise BackendUnavailable("DWARF CFI requires the legacy x86-64 Linux emitter")
     validate_x86_tls_globals(prepared.globals_)
     _MODULE_SYMBOLS = prepared.module_symbols
     functions, _profile_decision = apply_function_order_profile(
@@ -4178,7 +4534,7 @@ def _emit_prepared_x86_64_module(
         builder.append_lines(chunks)
     label_lines = [] if stack_map_plans_out is None else None
     if builder is None:
-        global_lines = emit_globals(prepared.globals_, _MODULE_SYMBOLS)
+        global_lines = emit_globals(prepared.globals_, _MODULE_SYMBOLS, pic=_PIC_OBJECT)
         if global_lines:
             _append_assembly_chunk(chunks, label_lines, global_lines)
         del global_lines
@@ -4250,6 +4606,16 @@ def _emit_prepared_x86_64_module(
                                                    _detail=emit_detail)
             if emit_detail is not None:
                 detail_started = emit_detail.start()
+            if unwind_tables:
+                if _is_linux_process_entry(func):
+                    raise BackendUnavailable("DWARF CFI requires a called SysV function")
+                from .x86_64_dwarf_cfi import annotate_pcc_frame
+                emitted_lines = annotate_pcc_frame(
+                    emitted_lines, _asm_symbol(func.name),
+                    func.frame_size + func.platform_frame_extra,
+                    176 if func.is_vararg else 0,
+                    func.platform_frame_extra - CALLEE_SAVED_AREA_SIZE,
+                )
             if builder is None:
                 _append_assembly_chunk(chunks, label_lines, emitted_lines)
             else:

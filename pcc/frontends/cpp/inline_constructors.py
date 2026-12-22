@@ -97,6 +97,12 @@ def bind_definitions(parser, definition):
 
 def project_definition(parser, pending):
     """Attach the shared ODR contract to one requested, already-bound body."""
+    owner = pending.symbol.class_owner
+    if getattr(owner, 'closure_outer_scope', None) or getattr(owner, 'closure_policy_local', False):
+        pending.declaration.storage = ['static']
+        pending.declaration.definition_linkage = 'external'
+        pending.function.decl = deepcopy(pending.declaration)
+        return pending.function
     try:
         from pcc.backend.definition_linkage import supports_external_odr_function_definitions
     except ModuleNotFoundError as error:

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 from .elf_x86_64 import (
     R_X86_64_64,
+    R_X86_64_PC32,
     SHF_ALLOC,
     SHF_EXECINSTR,
     SHF_TLS,
@@ -82,6 +83,7 @@ _SECTION_SPECS = {
     ".text": (SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 1),
     ".rodata": (SHT_PROGBITS, SHF_ALLOC, 1),
     ".data": (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 1),
+    ".data.rel.ro": (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 1),
     ".pcc_stackmaps": (SHT_PROGBITS, SHF_ALLOC, 1),
     ".tdata": (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 1),
     ".tbss": (SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 1),
@@ -307,6 +309,9 @@ class X86ModuleBuilder:
         self.unwind_procedures: list[list] = []
         self.unwind_line_count = 0
         self.unwind_current: list | None = None
+        self.cfi_current = None
+        self.cfi_section = None
+        self.cfi_count = 0
 
     def append_literal_bytes(self, data: bytes) -> None:
         """Place a validated initializer with the same offsets as its .byte lines."""
@@ -366,14 +371,22 @@ class X86ModuleBuilder:
                     current.payload.append(encoded.code)
                     current.size += len(encoded.code)
                     continue
+            elif line.startswith(".cfi_"):
+                self._cfi_line(line, current)
+                continue
             elif line == ".text":
                 current = _switch_section(sections, order, ".text")
                 continue
             elif line == ".data":
+                if self.cfi_current is not None:
+                    raise X86EncodeError("DWARF CFI procedure changed sections")
                 current = _switch_section(sections, order, ".data")
                 continue
             elif line.startswith(".section"):
-                current = _switch_section(sections, order, _section_from_directive(line))
+                name = _section_from_directive(line)
+                if self.cfi_current is not None and name != ".text":
+                    raise X86EncodeError("DWARF CFI procedure changed sections")
+                current = _switch_section(sections, order, name)
                 continue
             elif line.startswith(".weak "):
                 name = line.split(None, 1)[1].strip()
@@ -543,6 +556,44 @@ class X86ModuleBuilder:
         self.current = current
         self.saw_syntax = saw_syntax
 
+    def _cfi_line(self, line: str, section: _SectionBuild | None) -> None:
+        from .x86_64_dwarf_cfi import _CIE, X86CfiProcedure
+
+        if self.unwind or section is None or section.name != ".text":
+            raise X86EncodeError("DWARF CFI is only supported in ELF .text")
+        fields = line.split(None, 1)
+        op = fields[0]
+        raw = fields[1] if len(fields) > 1 else ""
+        proc = self.cfi_current
+        if op == ".cfi_startproc" and not raw:
+            if proc is not None:
+                raise X86EncodeError("nested DWARF CFI procedure")
+            symbol = f".Lpcc_cfi_{self.cfi_count}"
+            if symbol in self.labels:
+                raise X86EncodeError(f"duplicate assembly label {symbol!r}")
+            self.labels[symbol] = (section.name, section.size)
+            section.labels.append(symbol)
+            self.cfi_current = X86CfiProcedure(section.size, symbol, section.size)
+            self.cfi_count += 1
+            return
+        if proc is None:
+            raise X86EncodeError("DWARF CFI directive outside a procedure")
+        if op == ".cfi_endproc" and not raw:
+            cfi = self.cfi_section
+            if cfi is None:
+                cfi = _SectionBuild(".eh_frame", SHT_PROGBITS, SHF_ALLOC, 8)
+                _append_data(cfi, _CIE)
+                self.cfi_section = cfi
+            offset = cfi.size
+            _append_data(cfi, proc.finish(section.size, offset))
+            cfi.relocations.append(_PendingRelocation(
+                cfi.name, offset + 8, proc.symbol, R_X86_64_PC32, 0,
+            ))
+            self.cfi_current = None
+            return
+        args = [_parse_int(item) for item in _data_items(raw)] if raw else []
+        proc.row(section.size, op, args)
+
     def _unwind_line(self, raw_line: str) -> str:
         # Mirrors the COFF text pass: every kept line counts, a directive
         # other than .seh_proc becomes a numbered marker label, and .seh_proc
@@ -580,6 +631,11 @@ class X86ModuleBuilder:
     def finish_layout(self):
         if self.unwind_current is not None:
             raise X86EncodeError("unterminated unwind procedure")
+        if self.cfi_current is not None:
+            raise X86EncodeError("unterminated DWARF CFI procedure")
+        if self.cfi_section is not None and ".eh_frame" not in self.sections:
+            self.sections[".eh_frame"] = self.cfi_section
+            self.order.append(".eh_frame")
         if not self.saw_syntax:
             raise X86EncodeError(
                 "owned x86 assembly must begin with .intel_syntax noprefix"

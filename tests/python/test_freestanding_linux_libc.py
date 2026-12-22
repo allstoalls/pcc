@@ -96,7 +96,7 @@ def test_linux_file_exports_have_owned_cross_target_abi(tmp_path, target):
     assert undefined == {
         "pcc_errno_set", "pcc_platform_abort", "malloc", "free", "fflush",
         "__fini_array_start", "__fini_array_end",
-        "pcc_errno_linux_c_locale_message", "pcc_errno_location",
+        "pcc_errno_linux_c_locale_message", "pcc_errno_location", "pcc_platform_getenv",
     }
     assert "freestanding_linux_libc" in runtime_modules(str(ROOT / "pcc/runtime"), target)
 

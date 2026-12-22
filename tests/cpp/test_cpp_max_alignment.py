@@ -41,3 +41,16 @@ def test_alignment_with_owned_headers(tmp_path, monkeypatch):
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_alignment_with_independent_platform_headers(tmp_path):
     assert run_reference_cpp((("align.cpp", SOURCE),), tmp_path) == 42
+
+
+def test_linux_sysv_max_align_t_matches_its_abi():
+    triple = "x86_64-unknown-linux-gnu"
+    source = """
+#include <cstddef>
+#include <stddef.h>
+#include <type_traits>
+static_assert(std::is_same<max_align_t, std::max_align_t>::value, "same declaration");
+static_assert(sizeof(std::max_align_t) == 32, "SysV Linux size");
+static_assert(alignof(max_align_t) == 16, "SysV Linux alignment");
+"""
+    CppParser(target_triple=triple).parse(preprocess_cpp(source, target_triple=triple))

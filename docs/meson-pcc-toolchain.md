@@ -23,4 +23,21 @@ python scripts/pcc_meson_setup.py --tool c main.o libexample.a -o program
 
 Unsupported options and interleaved source/object/archive order fail rather than silently selecting another tool or precision. There is no fallback to a system compiler, linker, archiver, target `libm` or downloaded generator. Use only trusted projects and Meson distributions: Meson build descriptions themselves can run programs; this adapter is not a security sandbox. Header dependency-file generation for native target graphs, dynamic/shared linkage, implicit named libraries, other languages and cross-compilation are not qualified here.
 
+An optional `--cython-source-generator /absolute/path/to/cython` binds a
+trusted Cython executable for C/C++ source generation only. It does not
+authorize any host C/C++ compiler, linker, or library lookup. Optional named
+libraries are reported missing; required named libraries fail Meson
+configuration unless the project otherwise provides the dependency.
+
 For the unmodified NumPy 2.4.4 source, completing Meson's C and C++ sanity checks is **not** success for the NumPy source gate. The project also requires Cython and further target probes. No `_numpyconfig.h`, package or Stage1/2/3 result is substituted for those checks.
+
+### Experimental SysV unwind-through metadata
+
+`PCC_SELF_X86_64_UNWIND_TABLES=1` adds ELF DWARF CIE/FDE metadata to
+ordinary objects emitted by the Linux x86-64 legacy backend's frame-pointer
+path. It describes how a compatible external unwinder can cross an ordinary
+PCC frame. It is not a C++ exception implementation: PCC still does not lower
+`throw`/`try`, emit handlers/personality tables, or register frames with an
+unwinder in its own links. It does not enable shared extensions or NumPy FFT.
+The flag refuses the process entry point and the typed MIR/Windows paths
+rather than giving them incorrect unwind rows.

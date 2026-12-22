@@ -17,13 +17,18 @@ from tests.x86_64_operand_whitespace import native_whitespace_source
 PRODUCTION_SOURCE = (
     Path(__file__).resolve().parents[1] / "pcc/backend/x86_64_encode.py"
 )
+X87_FIXED_COUNT = 16  # The remaining cases have an explicit stack or AX operand.
 X87_CASES = (
     ("faddp", b"\xde\xc1"), ("fsubp", b"\xde\xe9"),
     ("fmulp", b"\xde\xc9"), ("fdivp", b"\xde\xf9"),
     ("fchs", b"\xd9\xe0"), ("fabs", b"\xd9\xe1"),
     ("fsqrt", b"\xd9\xfa"), ("fprem", b"\xd9\xf8"),
-    ("frndint", b"\xd9\xfc"), ("fldz", b"\xd9\xee"),
+    ("fpatan", b"\xd9\xf3"), ("fld1", b"\xd9\xe8"),
+    ("fldln2", b"\xd9\xed"), ("fyl2x", b"\xd9\xf1"),
+    ("fyl2xp1", b"\xd9\xf9"), ("frndint", b"\xd9\xfc"),
+    ("fldz", b"\xd9\xee"), ("fwait", b"\x9b"),
     ("fxch st(1)", b"\xd9\xc9"), ("fld st(0)", b"\xd9\xc0"),
+    ("fld st(1)", b"\xd9\xc1"), ("fld st(2)", b"\xd9\xc2"),
     ("fstp st(0)", b"\xdd\xd8"), ("fstp st(1)", b"\xdd\xd9"),
     ("fucomip st(0), st(1)", b"\xdf\xe9"), ("fnstsw ax", b"\xdf\xe0"),
 )
@@ -48,7 +53,8 @@ def x87_provider_source() -> str:
     assert [node.targets[0].id for node in tables] == ["_X87_FIXED", "_X87_STACK"]
     assert all(len(node.targets) == 1 and isinstance(node.value, ast.Dict)
                for node in tables)
-    assert [len(node.value.keys) for node in tables] == [10, 6]
+    assert [len(node.value.keys) for node in tables] == [
+        X87_FIXED_COUNT, len(X87_CASES) - X87_FIXED_COUNT]
 
     def segment(node):
         first = min([node.lineno] + [item.lineno for item in

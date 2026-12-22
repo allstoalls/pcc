@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import sys
@@ -47,6 +48,12 @@ def dispatch(scope: Path, argv: list[str]) -> int:
         if len(argv) < 2:
             raise ValueError("missing configured tool")
         return run(argv[1], argv[2:])
+    cython = config.get("cython_generator")
+    if cython is not None:
+        generator = Path(cython)
+        if _digest(generator) != config["cython_generator_sha256"]:
+            raise ValueError("configured Cython generator bytes changed")
+        os.environ["CYTHON"] = shlex.quote(str(generator))
     commands = {tool: [sys.executable, str(scope / "launcher.py"), "--tool", tool]
                 for tool in ("c", "cpp", "ar")}
     for key, tool in (("CC", "c"), ("CXX", "cpp"), ("AR", "ar")):
@@ -56,7 +63,7 @@ def dispatch(scope: Path, argv: list[str]) -> int:
     from pcc_meson_compilers import activate
     if Path(mesonmain.__file__).resolve() != meson / "mesonbuild/mesonmain.py":
         raise ValueError("Meson provider differs from the selected source directory")
-    with activate(commands):
+    with activate(commands, cython_generator=cython):
         return mesonmain.run(argv, str(scope / "launcher.py"))
 
 
@@ -68,8 +75,19 @@ def checked_dispatch(scope: Path, argv: list[str]) -> int:
         return 2
 
 
-def prepare(source: Path, build: Path, meson: Path, *, config_only: bool = False) -> int:
+def prepare(
+    source: Path, build: Path, meson: Path, *, config_only: bool = False,
+    cython_generator: Path | None = None, meson_options=(),
+) -> int:
     source, build, meson = source.resolve(), build.resolve(), meson.resolve()
+    project_options = []
+    allowed = {"warning_level", "buildtype"}
+    for option in meson_options:
+        key, separator, value = option.partition("=")
+        if not separator or key not in allowed or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise ValueError("unsupported PCC Meson option: " + option)
+        project_options.append("-D" + option)
+
     if not (source / "meson.build").is_file() or not (meson / "mesonbuild/mesonmain.py").is_file():
         raise ValueError("expected a project meson.build and a trusted Meson source tree")
     if source in (build, *build.parents) or build in source.parents:
@@ -79,6 +97,14 @@ def prepare(source: Path, build: Path, meson: Path, *, config_only: bool = False
         raise ValueError("set PCC_RUNTIME_ARCHIVE to a current explicitly built PCC runtime")
     if build.exists() and (not build.is_dir() or any(build.iterdir())):
         raise ValueError("PCC Meson requires a fresh empty build directory")
+    config = {"meson": str(meson), "runtime": str(Path(runtime).resolve()),
+              "runtime_sha256": _digest(Path(runtime))}
+    if cython_generator is not None:
+        cython_generator = cython_generator.resolve()
+        if not cython_generator.is_file() or not os.access(cython_generator, os.X_OK):
+            raise ValueError("expected an executable Cython source generator")
+        config["cython_generator"] = str(cython_generator)
+        config["cython_generator_sha256"] = _digest(cython_generator)
     build.mkdir(parents=True, exist_ok=True)
     scope = build / "pcc-meson-toolchain"
     scope.mkdir(); host = scope / "host-tools"; host.mkdir()
@@ -87,9 +113,7 @@ def prepare(source: Path, build: Path, meson: Path, *, config_only: bool = False
         command = shutil.which(name)
         if command is not None:
             (host / name).symlink_to(Path(command).resolve())
-    archive = Path(runtime).resolve()
-    (scope / "config.json").write_text(json.dumps({"meson": str(meson), "runtime": str(archive),
-                                                "runtime_sha256": _digest(archive)}) + "\n", encoding="utf-8")
+    (scope / "config.json").write_text(json.dumps(config) + "\n", encoding="utf-8")
     # Meson saves the launcher for backend subprocesses. They must re-enter the
     # same adapter instead of rediscovering a host compiler on a later run.
     (scope / "launcher.py").write_text(
@@ -97,7 +121,7 @@ def prepare(source: Path, build: Path, meson: Path, *, config_only: bool = False
         + "sys.path[:0] = " + repr([str(ROOT / "scripts"), str(ROOT)]) + "\n"
         + "from pcc_meson_setup import checked_dispatch\n"
         + "raise SystemExit(checked_dispatch(Path(__file__).resolve().parent, sys.argv[1:]))\n", encoding="utf-8")
-    args = ["setup", str(build), str(source), "--wrap-mode=nodownload"]
+    args = ["setup", str(build), str(source), "--wrap-mode=nodownload", *project_options]
     if config_only:
         # Stock Meson's 'none' backend is for real configuration/installed
         # data only. It refuses projects with compiled targets.
@@ -118,10 +142,15 @@ def main():
     parser.add_argument("--meson-source", type=Path, required=True)
     parser.add_argument("--configuration-only", action="store_true",
                         help="select stock Meson's targetless 'none' backend; not for package build qualification")
+    parser.add_argument("--cython-source-generator", type=Path,
+                        help="explicit Cython executable for source generation only")
+    parser.add_argument("--meson-option", action="append", default=[],
+                        help="explicit warning_level or buildtype passed to stock Meson")
     parser.add_argument("source", type=Path)
     parser.add_argument("build", type=Path)
     args = parser.parse_args()
-    return prepare(args.source, args.build, args.meson_source, config_only=args.configuration_only)
+    return prepare(args.source, args.build, args.meson_source, config_only=args.configuration_only,
+                   cython_generator=args.cython_source_generator, meson_options=args.meson_option)
 
 
 if __name__ == "__main__":

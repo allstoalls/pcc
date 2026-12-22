@@ -189,6 +189,125 @@ def f64_sqrt(value: float) -> float:
     _trap("f64_sqrt")
 
 
+
+def f32_widen(value: float) -> float:
+    """Convert a raw binary32 value exactly to binary64."""
+    _trap("f32_widen")
+
+
+def f32_narrow(value: float) -> float:
+    """Round a raw binary64 value to the binary32 ABI lane."""
+    _trap("f32_narrow")
+
+
+def store_f32(ptr: Any, value: float) -> None:
+    """Store one binary32 value without overwriting adjacent C fields."""
+    _trap("store_f32")
+
+
+def f32_copysign(magnitude: float, sign: float) -> float:
+    """Copy a raw binary32 sign bit without converting the payload."""
+    _trap("f32_copysign")
+
+
+def f32_floor(value: float) -> float:
+    """Round a raw binary32 down to an integral value."""
+    _trap("f32_floor")
+
+
+def f32_sqrt(value: float) -> float:
+    """Compute the raw binary32 hardware square root."""
+    _trap("f32_sqrt")
+
+
+def f80_load(ptr: Any) -> float:
+    """Load a raw 10-byte x87 value without reading ABI padding."""
+    _trap("f80_load")
+
+
+def f80_store(ptr: Any, value: float) -> None:
+    """Store a raw 10-byte x87 value without writing ABI padding."""
+    _trap("f80_store")
+
+
+def f80_acosh_near(value: float) -> float:
+    _trap("f80_acosh_near")
+
+
+def f80_acosh_mid(value: float) -> float:
+    _trap("f80_acosh_mid")
+
+
+def f80_acosh_large(value: float) -> float:
+    _trap("f80_acosh_large")
+
+
+def f80_asin(value: float) -> float:
+    _trap("f80_asin")
+
+
+def f80_atan(value: float) -> float:
+    _trap("f80_atan")
+
+
+def f80_log(value: float) -> float:
+    _trap("f80_log")
+
+
+def f80_log2(value: float) -> float:
+    _trap("f80_log2")
+
+
+def f80_rint(value: float) -> float:
+    _trap("f80_rint")
+
+
+def f80_acos(value: float) -> float:
+    """Form the angle of a finite, in-domain x87 value without narrowing."""
+    _trap("f80_acos")
+
+
+def f80_atan2(y: float, x: float) -> float:
+    """Compute the x87 quadrant angle from raw extended operands."""
+    _trap("f80_atan2")
+
+
+def f80_fmod(value: float, divisor: float) -> float:
+    """Return the raw x87 truncating remainder."""
+    _trap("f80_fmod")
+
+
+def f80_sqrt(value: float) -> float:
+    """Compute the raw x87 hardware square root."""
+    _trap("f80_sqrt")
+
+
+def raw_float_is_negative(value: float) -> bool:
+    """Check whether a binary32 or x87 float is ordered below zero."""
+    _trap("raw_float_is_negative")
+
+
+
+def x86_fenv_round() -> int:
+    """Return the active x87 rounding direction encoding."""
+    _trap("x86_fenv_round")
+
+
+def x86_fenv_test(mask: int) -> int:
+    """Read selected Linux x86-64 floating-point exception flags."""
+    _trap("x86_fenv_test")
+
+
+def x86_fenv_clear(mask: int) -> int:
+    """Clear selected Linux x86-64 floating-point exception flags."""
+    _trap("x86_fenv_clear")
+
+
+def x86_fenv_raise(mask: int) -> int:
+    """Raise selected Linux x86-64 floating-point exceptions."""
+    _trap("x86_fenv_raise")
+
+
 def f64_signbit(value: float) -> int:
     """Return the IEEE-754 sign bit, including for negative zero/NaN."""
     _trap("f64_signbit")
@@ -240,6 +359,31 @@ def call_c_abi(fn: Any, restype: str, argtypes: tuple[str, ...], values: tuple, 
 def f64_pair_make(first: float, second: float) -> complex:
     """Build the compiler-owned ``{f64,f64}`` machine aggregate."""
     _trap("f64_pair_make")
+
+
+def f80_pair_first(value: complex) -> float:
+    """Extract the real component of a raw SysV complex x87 C ABI value."""
+    _trap("f80_pair_first")
+
+
+def f80_pair_second(value: complex) -> float:
+    """Extract the imaginary component of a raw SysV complex x87 C ABI value."""
+    _trap("f80_pair_second")
+
+
+def f80_copysign(magnitude: float, sign: float) -> float:
+    """Copy the sign bit between raw x87 scalars without narrowing."""
+    _trap("f80_copysign")
+
+
+def f32_pair_first(value: complex) -> float:
+    """Extract lane zero from a compiler-owned ``{f32,f32}`` aggregate."""
+    _trap("f32_pair_first")
+
+
+def f32_pair_second(value: complex) -> float:
+    """Extract lane one from a compiler-owned ``{f32,f32}`` aggregate."""
+    _trap("f32_pair_second")
 
 
 def f64_pair_first(value: complex) -> float:
@@ -1388,12 +1532,42 @@ __all__ = [
     "i64_to_float",
     "f64_div",
     "f64_sqrt",
+    "f32_widen",
+    "f32_narrow",
+    "store_f32",
+    "f32_copysign",
+    "f32_floor",
+    "f32_sqrt",
+    "f80_sqrt",
+    "f80_load",
+    "f80_store",
+    "f80_fmod",
+    "f80_acos",
+    "f80_asin",
+    "f80_atan",
+    "f80_log",
+    "f80_log2",
+    "f80_rint",
+    "f80_acosh_near",
+    "f80_acosh_mid",
+    "f80_acosh_large",
+    "f80_atan2",
+    "x86_fenv_test",
+    "x86_fenv_round",
+    "x86_fenv_clear",
+    "x86_fenv_raise",
+    "raw_float_is_negative",
     "f64_signbit",
     "f64_bits",
     "call_c_abi",
     "c_abi_sizeof",
     "c_abi_alignof",
     "f64_pair_make",
+    "f80_pair_first",
+    "f80_pair_second",
+    "f80_copysign",
+    "f32_pair_first",
+    "f32_pair_second",
     "f64_pair_first",
     "f64_pair_second",
     "null",

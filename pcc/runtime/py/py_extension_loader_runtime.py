@@ -9,7 +9,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE
 
-from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     access,
     atomic_cas_i64,
@@ -91,6 +91,7 @@ define_global_i32("pcc_extension_module_frame_map", _MI_COUNT)
 
 define_global_ptr_null("pcc_extension_modules")
 define_global_ptr_null("pcc_extension_code_owners")
+define_global_ptr_null("pcc_linked_extensions")
 
 
 def _cstr_equal(left, right) -> int:
@@ -153,6 +154,50 @@ def _find_module(module_name):
             return node
         node = load_ptr(node, 32)
     return null()
+
+
+def _find_linked_extension_from(node, module_name):
+    while not ptr_is_null(node):
+        if _cstr_equal(load_ptr(node, 0), module_name) != 0:
+            return load_ptr(node, 8)
+        node = load_ptr(node, 16)
+    return null()
+
+
+@c_abi_typed_export("pcc_register_linked_extension", "i32", ("ptr", "ptr"))
+def pcc_register_linked_extension(module_name, init) -> int:
+    # Only an embedding executable can register its already-linked PyInit.
+    # Names and nodes are copied, published once, and retained for the process.
+    if ptr_is_null(module_name) or ptr_is_null(init) or load_i8(module_name, 0) == 0:
+        return -1
+    slot = global_addr("pcc_linked_extensions")
+    head: int = atomic_load_i64(slot, 0, "acquire")
+    existing = _find_linked_extension_from(int_to_ptr(head), module_name)
+    if not ptr_is_null(existing):
+        return 0 if ptr_eq(existing, init) else -1
+    node = malloc(24)
+    if ptr_is_null(node):
+        return -1
+    name = _duplicate_cstr(module_name)
+    if ptr_is_null(name):
+        free(node)
+        return -1
+    store_ptr(node, 0, name)
+    store_ptr(node, 8, init)
+    while True:
+        store_ptr(node, 16, int_to_ptr(head))
+        observed: int = atomic_cas_i64(
+            slot, 0, head, ptr_to_int(node), "acq_rel", "acquire"
+        )
+        if observed == head:
+            return 0
+        head = observed
+        existing = _find_linked_extension_from(int_to_ptr(head), module_name)
+        if not ptr_is_null(existing):
+            free(name)
+            free(node)
+            return 0 if ptr_eq(existing, init) else -1
+    return -1
 
 
 def _find_code_owner(module_name):
@@ -311,7 +356,7 @@ def _runtime_error(prefix, detail):
     return null()
 
 
-def _native_extension_import_into(module_name, path, slots) -> None:
+def _native_extension_import_into(module_name, path, linked_init, slots) -> None:
     if (
         ptr_is_null(module_name) != 0
         or ptr_is_null(path) != 0
@@ -346,40 +391,44 @@ def _native_extension_import_into(module_name, path, slots) -> None:
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension import failed"), cstr("exception class initialization failed"))
         return
-    # Constructors run inside dlopen, before module/type registries exist.
-    # A managed executable's young-root proof ends before that first foreign
-    # instruction, even if the import later fails or unloads its module.
-    handle = dynamic_library_open_global(path)
-    if ptr_is_null(handle) != 0:
-        _runtime_error(cstr("dlopen failed"), dlerror())
-        return
+    handle = null()
+    init = linked_init
+    if ptr_is_null(init):
+        # Constructors run inside dlopen, before module/type registries exist.
+        # A managed executable's young-root proof ends before that first foreign
+        # instruction, even if the import later fails or unloads its module.
+        handle = dynamic_library_open_global(path)
+        if ptr_is_null(handle) != 0:
+            _runtime_error(cstr("dlopen failed"), dlerror())
+            return
 
-    symbol = _init_symbol(module_name)
-    if ptr_is_null(symbol) != 0:
-        dynamic_library_close(handle)
-        _runtime_error(
-            cstr("native extension import failed"), cstr("out of memory")
-        )
-        return
-    dlerror()
-    init = dynamic_library_symbol(handle, symbol)
-    symbol_error = dlerror()
-    if ptr_is_null(symbol_error) != 0 and ptr_is_null(init) == 0:
-        free(symbol)
-    else:
-        if ptr_is_null(symbol_error) != 0:
-            symbol_error = symbol
-        # Materialize the diagnostic while both the fallback symbol and
-        # loader-owned error text still have valid storage.
-        _runtime_error(cstr("dlsym failed"), symbol_error)
-        free(symbol)
-        dynamic_library_close(handle)
-        return
+        symbol = _init_symbol(module_name)
+        if ptr_is_null(symbol) != 0:
+            dynamic_library_close(handle)
+            _runtime_error(
+                cstr("native extension import failed"), cstr("out of memory")
+            )
+            return
+        dlerror()
+        init = dynamic_library_symbol(handle, symbol)
+        symbol_error = dlerror()
+        if ptr_is_null(symbol_error) != 0 and ptr_is_null(init) == 0:
+            free(symbol)
+        else:
+            if ptr_is_null(symbol_error) != 0:
+                symbol_error = symbol
+            # Materialize the diagnostic while both the fallback symbol and
+            # loader-owned error text still have valid storage.
+            _runtime_error(cstr("dlsym failed"), symbol_error)
+            free(symbol)
+            dynamic_library_close(handle)
+            return
 
-    # A retry after a failed PyInit reuses the first attempt's owner: dlopen
-    # returned the same handle, which stays retained.
+    # Keep the code-owner lifecycle identical for static and dynamic modules.
+    # A static initializer has process lifetime and needs no library handle.
     if ptr_is_null(_find_code_owner(module_name)) and _retain_extension_code(module_name, handle) != 0:
-        dynamic_library_close(handle)
+        if not ptr_is_null(handle):
+            dynamic_library_close(handle)
         _runtime_error(cstr("native extension import failed"), cstr("code ownership allocation failed"))
         return
     # An extension may read type's own slots straight from &PyType_Type.
@@ -406,7 +455,8 @@ def _native_extension_import_into(module_name, path, slots) -> None:
             _runtime_error(cstr("native extension exec failed"), module_name)
             return
         return
-    _set_module_file(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), path)
+    if ptr_is_null(linked_init):
+        _set_module_file(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), path)
     node = _register(module_name, path, handle)
     if ptr_is_null(node):
         _runtime_error(cstr("native extension import failed"), cstr("out of memory"))
@@ -460,7 +510,7 @@ def py_native_extension_import(module_name, path):
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
     pcc_gc_frame_enter(global_addr("pcc_extension_module_frame_map"), slots)
-    _native_extension_import_into(module_name, path, slots)
+    _native_extension_import_into(module_name, path, null(), slots)
     return py_sys_modules_owner_finish(slots)
 
 
@@ -537,6 +587,12 @@ def _native_extension_import_by_name_into(module_name, slots) -> None:
         return
     if _code_owner_initialized(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
+        return
+    linked_init = _find_linked_extension_from(int_to_ptr(atomic_load_i64(
+        global_addr("pcc_linked_extensions"), 0, "acquire"
+    )), module_name)
+    if not ptr_is_null(linked_init):
+        _native_extension_import_into(module_name, cstr("<statically linked>"), linked_init, slots)
         return
     sites = pcc_platform_getenv(cstr("PCC_PACKAGE_SITE"))
     if ptr_is_null(sites) or load_i8(sites, 0) == 0:

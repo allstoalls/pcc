@@ -429,6 +429,13 @@ class TypeDesc:
         return self.kind == "struct"
 
     @property
+    def is_sysv_complex_x87(self) -> bool:
+        return (self.is_struct and self.name == "%pcc.c.sysv.complex_x87"
+                and len(self.fields) == 2
+                and self.fields[0].is_fp and self.fields[0].width == 80
+                and self.fields[1].is_fp and self.fields[1].width == 80)
+
+    @property
     def contains_storage_only_float(self) -> bool:
         """An extended value needs lowering; pointers merely address storage."""
         if self.is_fp:

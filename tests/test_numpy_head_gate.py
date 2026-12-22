@@ -226,3 +226,48 @@ def test_cpp_compile_action_gets_fresh_pcc_headers_and_output(
     assert "-MQ" not in command
     assert "-MF" not in command
     assert "-fPIC" in command
+
+
+@pytest.mark.skipif(os.name != "posix", reason="native symbol tool required")
+@pytest.mark.parametrize(
+    ("symbol_table", "expected"),
+    [
+        ("                 U PyInit__multiarray_umath\n", False),
+        ("0000000000001000 T old_PyInit__multiarray_umath\n", False),
+        ("0000000000001000 D PyInit__multiarray_umath\n", False),
+        ("0000000000001000 T PyInit__multiarray_umath\n", True),
+    ],
+)
+def test_linux_pyinit_requires_exact_defined_dynamic_function(
+    tmp_path, monkeypatch, symbol_table, expected
+):
+    import subprocess
+
+    def run(command, **_kwargs):
+        return subprocess.CompletedProcess(command, 0, symbol_table, "")
+
+    monkeypatch.setattr(numpy_gate.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(numpy_gate, "_run_process", run)
+    assert numpy_gate._exports_pyinit(tmp_path / "test.so") is expected
+
+
+def test_linux_dynamic_tags_include_first_dep_and_ignore_non_dependencies(
+    tmp_path, monkeypatch
+):
+    import subprocess
+
+    dynamic = (
+        " 0x0000000000000001 (NEEDED) Shared library: [libpython3.15.so.1.0]\n"
+        " 0x000000000000001d (RUNPATH) Library runpath: [/opt/libLLVM]\n"
+        " 0x0000000000000001 (NEEDED) Shared library: [libm.so.6]\n"
+    )
+
+    def run(command, **_kwargs):
+        assert command[0] == "readelf"
+        return subprocess.CompletedProcess(command, 0, dynamic, "")
+
+    monkeypatch.setattr(numpy_gate.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(numpy_gate, "_run_process", run)
+    deps, process = numpy_gate._dynamic_dependencies(tmp_path / "test.so")
+    assert process.returncode == 0
+    assert deps == ["libpython3.15.so.1.0", "libm.so.6"]

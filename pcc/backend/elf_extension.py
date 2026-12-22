@@ -4,8 +4,9 @@ This publication profile is intended for an owned Linux loader over the existing
 ELF64 ET_REL section/symbol/RELA model. A PCC note names the only public exports
 and the explicit host imports.
 No runtime archive, dynamic linker, or second object format is introduced.
-Publication alone does not implement loading: ET_DYN, TLS, constructors, GOT
-relocations and dynamically registered stack maps remain explicit gaps.
+An explicit publisher mode materializes standard GOTPCREL slots without
+requiring the loader to recognize new relocations. ET_DYN, TLS, constructors,
+unwind metadata and dynamically registered stack maps remain explicit gaps.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def _inventory(values, label):
     return tuple(result)
 
 
-def _validate_inputs(objects):
+def _validate_inputs(objects, *, materialize_pic_got=False):
     if not objects:
         raise elf.ElfError("relocatable extension requires an explicit object")
     for obj in objects:
@@ -86,7 +87,11 @@ def _validate_inputs(objects):
                 raise elf.ElfError("extension initialization/unwind/stack-map metadata is unsupported: " + section.name)
             spans = []
             for relocation in section.relocations:
-                if relocation.type not in _RELOCATIONS:
+                accepted_got = (
+                    materialize_pic_got and relocation.type == elf.R_X86_64_GOTPCREL
+                    and relocation.addend == -4 and relocation.symbol_index != 0
+                )
+                if not accepted_got and relocation.type not in _RELOCATIONS:
                     raise elf.ElfError("unsupported extension relocation: " + str(relocation.type))
                 width = elf._relocation_width(relocation.type)
                 if width:
@@ -159,7 +164,9 @@ def _check_section_count(count):
         raise elf.ElfError("extension exceeds the ordinary ELF section-index range")
 
 
-def link_relocatable_extension(objects, *, export_symbols, host_import_symbols=()):
+def link_relocatable_extension(
+    objects, *, export_symbols, host_import_symbols=(), materialize_pic_got=False,
+):
     """Merge explicit objects without resolving host addresses or linking a runtime.
 
     Symbol and section indices are rewritten, not their payloads or addends.
@@ -170,7 +177,7 @@ def link_relocatable_extension(objects, *, export_symbols, host_import_symbols=(
     objects = list(objects)
     exports = _inventory(export_symbols, "extension exports")
     hosts = _inventory(host_import_symbols, "host imports")
-    _validate_inputs(objects)
+    _validate_inputs(objects, materialize_pic_got=materialize_pic_got)
     definitions = _admit_symbols(objects, exports, hosts)
     section_indices = {}
     source_sections = []
@@ -214,6 +221,28 @@ def link_relocatable_extension(objects, *, export_symbols, host_import_symbols=(
                 if old.binding == elf.STB_WEAK and symbol.binding == elf.STB_GLOBAL:
                     global_sources[symbol.name] = (object_index, symbol_index)
 
+    def got_target(object_index, symbol_index):
+        symbol = objects[object_index].symbols[symbol_index]
+        if symbol.binding == elf.STB_LOCAL:
+            return object_index, symbol_index
+        return definitions.get(symbol.name, global_sources[symbol.name])
+
+    got_slots = {}
+    if materialize_pic_got:
+        got_section = len(source_sections) + 1
+        for object_index, _, section in source_sections:
+            for row in section.relocations:
+                if row.type != elf.R_X86_64_GOTPCREL:
+                    continue
+                target = got_target(object_index, row.symbol_index)
+                if target not in got_slots:
+                    offset = len(got_slots) * 8
+                    got_slots[target] = len(symbols)
+                    symbols.append(elf.ElfSymbol(
+                        ".pcc.got.slot." + str(offset // 8), got_section, offset, 8,
+                        elf.STB_LOCAL, elf.STT_OBJECT,
+                    ))
+
     globals_by_name = {}
     for name in global_names:
         object_index, symbol_index = definitions.get(name, global_sources[name])
@@ -225,13 +254,31 @@ def link_relocatable_extension(objects, *, export_symbols, host_import_symbols=(
 
     sections = []
     for object_index, section_index, section in source_sections:
-        relocations = tuple(elf.ElfRelocation(
-            row.offset, symbol_indices[(object_index, row.symbol_index)], row.type, row.addend,
-        ) for row in section.relocations)
+        relocations = []
+        for row in section.relocations:
+            if row.type == elf.R_X86_64_GOTPCREL:
+                target = got_target(object_index, row.symbol_index)
+                relocations.append(elf.ElfRelocation(
+                    row.offset, got_slots[target], elf.R_X86_64_PC32, row.addend,
+                ))
+            else:
+                relocations.append(elf.ElfRelocation(
+                    row.offset, symbol_indices[(object_index, row.symbol_index)], row.type, row.addend,
+                ))
         name = ".pcc.ext." + str(object_index) + "." + str(section_index) + section.name
         sections.append(elf.ElfSection(
             name, section.type, section.flags, section.align, section.data,
-            section.mem_size, relocations,
+            section.mem_size, tuple(relocations),
+        ))
+    if got_slots:
+        # The loader applies ordinary ABS64 into these slots before enforcing
+        # section protections. The slot page is read-only after relocation.
+        sections.append(elf.ElfSection(
+            ".pcc.got", elf.SHT_PROGBITS, elf.SHF_ALLOC, 8,
+            bytes(len(got_slots) * 8),
+            relocations=tuple(elf.ElfRelocation(
+                offset * 8, symbol_indices[target], elf.R_X86_64_64,
+            ) for offset, target in enumerate(got_slots)),
         ))
     export_indices = tuple(globals_by_name[name] for name in exports)
     import_indices = tuple(

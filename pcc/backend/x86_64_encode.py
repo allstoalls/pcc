@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from .elf_x86_64 import (
     R_X86_64_64,
+    R_X86_64_GOTPCREL,
     R_X86_64_GOTTPOFF,
     R_X86_64_PC32,
     R_X86_64_PLT32,
@@ -154,12 +155,16 @@ _X87_FIXED = {
     "fmulp": b"\xde\xc9", "fdivp": b"\xde\xf9",
     "fchs": b"\xd9\xe0", "fabs": b"\xd9\xe1",
     "fsqrt": b"\xd9\xfa", "fprem": b"\xd9\xf8",
-    "frndint": b"\xd9\xfc", "fldz": b"\xd9\xee",
+    "fpatan": b"\xd9\xf3", "fld1": b"\xd9\xe8",
+    "fldln2": b"\xd9\xed", "fyl2x": b"\xd9\xf1", "fyl2xp1": b"\xd9\xf9",
+    "frndint": b"\xd9\xfc", "fldz": b"\xd9\xee", "fwait": b"\x9b",
 }
 
 _X87_STACK = {
     ("fxch", "st(1)"): b"\xd9\xc9",
     ("fld", "st(0)"): b"\xd9\xc0",
+    ("fld", "st(1)"): b"\xd9\xc1",
+    ("fld", "st(2)"): b"\xd9\xc2",
     ("fstp", "st(0)"): b"\xdd\xd8",
     ("fstp", "st(1)"): b"\xdd\xd9",
     ("fucomip", "st(0), st(1)"): b"\xdf\xe9",
@@ -237,10 +242,11 @@ def _parse_mem(text: str) -> _Mem | None:
     if raw.endswith("[rip]"):
         symbol = raw[:-5].strip()
         relocation = R_X86_64_PC32
-        suffix = "@gottpoff"
-        if symbol.lower().endswith(suffix):
-            symbol = symbol[:-len(suffix)]
-            relocation = R_X86_64_GOTTPOFF
+        for suffix, kind in (("@gotpcrel", R_X86_64_GOTPCREL), ("@gottpoff", R_X86_64_GOTTPOFF)):
+            if symbol.lower().endswith(suffix):
+                symbol = symbol[:-len(suffix)]
+                relocation = kind
+                break
         if not symbol:
             raise X86EncodeError(f"missing RIP-relative symbol in {text!r}")
         return _Mem(width, symbol=symbol, relocation=relocation)
@@ -1316,6 +1322,13 @@ def _encode_instruction_uncached(
         # Operand width belongs to the opcode, not a 66 prefix or REX.W.
         return _modrm_instruction(pc=pc, legacy=b"", opcode=bytes((opcode,)),
                                   width=32, reg=_Reg("group", group, 32), rm=operands[0])
+    if mnemonic in ("fnstenv", "fldenv"):
+        if len(operands) != 1 or not isinstance(operands[0], _Mem) or operands[0].width:
+            raise X86EncodeError(f"{mnemonic} requires one unsized 28-byte environment address")
+        # No operand-size override: the x87 environment is the 28-byte form.
+        return _modrm_instruction(pc=pc, legacy=b"", opcode=b"\xd9", width=32,
+                                  reg=_Reg("group", 6 if mnemonic == "fnstenv" else 4, 32),
+                                  rm=operands[0])
     if mnemonic in ("stmxcsr", "ldmxcsr"):
         if len(operands) != 1 or not isinstance(operands[0], _Mem) or operands[0].width != 32:
             raise X86EncodeError("MXCSR transfer requires one DWORD memory operand")

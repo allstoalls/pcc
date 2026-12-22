@@ -1,4 +1,4 @@
-"""Structural deduction for data-free class partial specializations.
+"""Structural deduction for class partial specializations.
 
 Direct and nested parameters use the same bindings. Compare matching
 type patterns by deduction in both directions. Incomparable matches and
@@ -6,7 +6,7 @@ overlapping pack patterns remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, IntegralArgument, dependent, same_type, type_key
-from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType
+from pcc.frontends.cpp.types import ConstType, FunctionType, PointerType, ReferenceType
 
 
 def unsupported(coord, message):
@@ -34,14 +34,22 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
         unsupported(name.coord, 'partial class template requires complete direct argument list')
     seen = set()
     constrained = False
-    for arg in args:
-        while isinstance(arg, (ConstType, PointerType, ReferenceType)):
+    pending = list(args)
+    while pending:
+        arg = pending.pop()
+        if isinstance(arg, ReferenceType):
             constrained = True
-            if isinstance(arg, ReferenceType):
-                arg = arg.referent
-            else:
-                arg = arg.base if isinstance(arg, ConstType) else arg.pointee
-        if isinstance(arg, (TypeParameter, ValueParameter)):
+            pending.append(arg.referent)
+        elif isinstance(arg, ConstType):
+            constrained = True
+            pending.append(arg.base)
+        elif isinstance(arg, PointerType):
+            constrained = True
+            pending.append(arg.pointee)
+        elif isinstance(arg, FunctionType):
+            constrained = True
+            pending.extend((arg.result, *arg.parameters))
+        elif isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
                 unsupported(name.coord, 'partial class template argument has foreign parameter identity')
             seen.add(arg.index)
@@ -74,7 +82,9 @@ def match(partial, arguments):
     if len(arguments) < count or len(arguments) > count and not partial.argument_expansion:
         return None
     bindings = [None] * len(partial.parameters)
-    for pattern, actual in zip(partial.partial_arguments, arguments):
+    pending = list(zip(partial.partial_arguments, arguments))
+    while pending:
+        pattern, actual = pending.pop()
         while isinstance(pattern, (ConstType, PointerType, ReferenceType)):
             if isinstance(pattern, ReferenceType):
                 if not isinstance(actual, ReferenceType) or pattern.rvalue != actual.rvalue:
@@ -88,7 +98,14 @@ def match(partial, arguments):
                 if not isinstance(actual, PointerType) or pattern.restricted != actual.restricted:
                     return None
                 pattern, actual = pattern.pointee, actual.pointee
-        if isinstance(pattern, (TypeParameter, ValueParameter)):
+        if isinstance(pattern, FunctionType):
+            if (not isinstance(actual, FunctionType)
+                    or pattern.language_linkage != actual.language_linkage
+                    or len(pattern.parameters) != len(actual.parameters)):
+                return None
+            pending.append((pattern.result, actual.result))
+            pending.extend(zip(pattern.parameters, actual.parameters))
+        elif isinstance(pattern, (TypeParameter, ValueParameter)):
             if isinstance(pattern, ValueParameter) != isinstance(actual, IntegralArgument):
                 return None
             prior = bindings[pattern.index]

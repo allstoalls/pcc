@@ -23,9 +23,14 @@ template<class _PccNonArithmetic> void norm(_PccNonArithmetic) = delete;
 #endif
 __PCC_REAL_NORM_FP(float)
 __PCC_REAL_NORM_FP(double)
-#undef __PCC_REAL_NORM_FP
-// No long-double implementation is claimed, including on extended-ABI targets.
+// Binary64 and x87 long double have complete arithmetic. A target whose long
+// double is binary128 keeps a declaration: the call itself is diagnosed there.
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+__PCC_REAL_NORM_FP(long double)
+#else
 long double norm(long double);
+#endif
+#undef __PCC_REAL_NORM_FP
 __PCC_REAL_NORM(bool)
 __PCC_REAL_NORM(char)
 __PCC_REAL_NORM(signed char)

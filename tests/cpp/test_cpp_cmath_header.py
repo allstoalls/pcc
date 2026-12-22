@@ -35,8 +35,8 @@ SOURCE = HEAD + '''int main(){
 }'''
 
 
-def compile_unit(source):
-    return CEvaluator(backend='self', target_triple=TARGET).compile_translation_units(
+def compile_unit(source, target=TARGET):
+    return CEvaluator(backend='self', target_triple=target).compile_translation_units(
         [TranslationUnit('math.cpp', None, source)], use_system_cpp=False,
         use_compile_cache=False, frontend_opt_level=0,
     )
@@ -90,7 +90,8 @@ def test_cmath_header_search_still_respects_nostdinc_and_explicit_include_dirs(h
     ('0.5L','cpp.unsupported.extended-float')))
 def test_cmath_unsupported_calls_do_not_fall_back_to_a_double_abi(operand,code):
     with pytest.raises(CppDiagnostic) as failure:
-        compile_unit(HEAD+'int main(){return int(std::sqrt('+operand+'));}')
+        target = 'aarch64-unknown-linux-gnu' if code == 'cpp.unsupported.extended-float' else TARGET
+        compile_unit(HEAD+'int main(){return int(std::sqrt('+operand+'));}', target)
     assert failure.value.code == code
 
 

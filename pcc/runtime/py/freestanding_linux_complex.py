@@ -1,11 +1,21 @@
-"""Owned double-complex component ABI (Linux x64/ARM64)."""
+"""Owned complex components and double-complex math (Linux x64/ARM64)."""
 
 from pcc.extern import c_abi_typed_export, c_abi_export, extern, c_double, c_int32, c_int64, c_ptr, c_void
 from pcc import i64
-from pcc.unsafe import (f64_pair_first, f64_pair_second, f64_pair_make,
+from pcc.unsafe import (f32_pair_first, f32_pair_second, f64_pair_first, f64_pair_second, f64_pair_make,
                         f64_bits, stack_alloc, store_i64, load_f64)
 
 __pcc_freestanding__ = True
+
+
+@c_abi_typed_export("crealf", "f32", ("{f32,f32}",))
+def pcc_crealf(value: complex) -> float:
+    return f32_pair_first(value)
+
+
+@c_abi_typed_export("cimagf", "f32", ("{f32,f32}",))
+def pcc_cimagf(value: complex) -> float:
+    return f32_pair_second(value)
 
 
 @c_abi_typed_export("creal", "f64", ("{f64,f64}",))

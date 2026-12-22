@@ -1213,6 +1213,10 @@ class CInitializerLoweringMixin:
                 if scalar_node is None:
                     return self._zero_initializer(ir_type)
                 if isinstance(scalar_node, c_ast.Constant):
+                    if (isinstance(ir_type, ir.X86FP80Type)
+                            and scalar_node.type in ("float", "double", "long double")
+                            and isinstance(self._float_literal_ir_type(scalar_node.value), ir.X86FP80Type)):
+                        return ir.Constant(ir_type, scalar_node.value)
                     try:
                         value = self._parse_float_constant(scalar_node.value)
                     except ValueError:

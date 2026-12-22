@@ -58,7 +58,34 @@ def test_extended_type_only_originals_match_real_cpp17(name,source,tmp_path,monk
     'int f(){long double object;return 0;}',
     'long double f();template<class T> int g(T x){f();return 0;}',
 ])
-def test_evaluated_extended_float_paths_still_fail_before_emission(source):
+def test_evaluated_fp128_paths_still_fail_before_emission(source):
     with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source)
+        CppParser(target_triple='aarch64-unknown-linux-gnu').parse(source)
     assert error.value.code=='cpp.unsupported.extended-float'
+
+
+ARRAY_STORAGE = (
+    'struct WideArray { char first; long double fields[2]; char last; };'
+    'int cpp_test_entry() { WideArray s; s.first=2; s.last=3;'
+    'return sizeof(s) + alignof(WideArray) + s.first + s.last - 43; }'
+)
+
+
+def test_x86_linux_extended_array_members_use_real_elf_storage(owned_only):
+    first = compile_host_cpp((("extended_array.cpp", ARRAY_STORAGE),))
+    assert "[2 x x86_fp80]" in first.ir[0]
+    assert first == compile_host_cpp((("extended_array.cpp", ARRAY_STORAGE),))
+
+
+@pytest.mark.integration
+def test_x86_linux_extended_array_members_match_cpp17(tmp_path, monkeypatch):
+    execute_and_record(tmp_path, monkeypatch, (("extended_array.cpp", ARRAY_STORAGE),), 42)
+
+
+def test_fp128_array_remains_rejected_at_field_declaration():
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(target_triple="aarch64-unknown-linux-gnu").parse(
+            "struct A { long double fields[2]; };"
+        )
+    assert error.value.code == "cpp.unsupported.extended-float"
+    assert error.value.coord.line == 1

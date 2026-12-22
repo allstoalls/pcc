@@ -90,9 +90,9 @@ class OverloadSemaTests(unittest.TestCase):
     def call(self, source):
         return self.parse(source).ext[-1].body.block_items[-1].expr
 
-    def diagnostic(self, source, code):
+    def diagnostic(self, source, code, target=LINUX):
         with self.assertRaises(CppDiagnostic) as context:
-            self.parse(source)
+            CppParser(target).parse(source, "overload.cpp")
         self.assertEqual(context.exception.code, code)
         self.assertEqual(context.exception.coord.file, "overload.cpp")
 
@@ -118,10 +118,10 @@ class OverloadSemaTests(unittest.TestCase):
 
     def test_extended_float_value_abi_gap_is_diagnosed_before_c_lowering(self):
         self.diagnostic("int f(double x){return 11;} int f(long double x){return 22;} "
-                        "int run(){return f(2.5f);}", "cpp.unsupported.extended-float")
-        self.diagnostic("long double f(){return 1;}", "cpp.unsupported.extended-float")
-        self.diagnostic("int run(){long double x=1;return 0;}", "cpp.unsupported.extended-float")
-        self.diagnostic("int run(){return 1.0L;}", "cpp.unsupported.extended-float")
+                        "int run(){return f(2.5f);}", "cpp.unsupported.extended-float", "aarch64-unknown-linux-gnu")
+        self.diagnostic("long double f(){return 1;}", "cpp.unsupported.extended-float", "aarch64-unknown-linux-gnu")
+        self.diagnostic("int run(){long double x=1;return 0;}", "cpp.unsupported.extended-float", "aarch64-unknown-linux-gnu")
+        self.diagnostic("int run(){return 1.0L;}", "cpp.unsupported.extended-float", "aarch64-unknown-linux-gnu")
         self.assertTrue(ArithmeticTypes("aarch64-apple-darwin").value_lowering_supported("long double"))
 
     def test_same_width_long_long_remains_a_distinct_overload(self):

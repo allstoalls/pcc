@@ -26,6 +26,11 @@ def _is_hex_token(text: str) -> bool:
     return body[2:].strip(_HEX_DIGITS) == ""
 
 
+def is_fp80_hex_literal(value: str) -> bool:
+    return (len(value) == 23 and value.startswith(("0xK", "0xk"))
+            and value[3:].strip(_HEX_DIGITS) == "")
+
+
 def _is_float_token(text: str) -> bool:
     body = _without_trailing_newline(text)
     if body.startswith("-"):
@@ -99,6 +104,7 @@ __all__ = [
     "fp_bitcast_initializer_bits",
     "is_aggregate_literal_value",
     "is_float_literal",
+    "is_fp80_hex_literal",
     "is_hex_literal",
 ]
 

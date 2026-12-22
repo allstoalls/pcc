@@ -355,6 +355,14 @@ uv run python scripts/numpy_compile_census.py --build-dir projects/numpy-2.4.4/b
 function without a prototype is listed as `implicit` and not counted, because
 the call would lose a floating or pointer result. The default count covers
 object emission only. `--compiler PCC1` selects a native compiler.
+On Linux x86-64, `--linux-config-runtime /path/to/libpy_runtime_pcc_py.a`
+replaces the copied Meson public and private headers with PCC-proved
+headers from the same source and runtime. The reference Meson build must
+use the stock scalar/no-BLAS options (`-Dblas=none -Dlapack=none
+-Dcpu-baseline=none -Dcpu-dispatch=none -Dcpu-baseline-detect=disabled
+-Ddisable-svml=true`); mismatched options or failed proofs stop the census.
+The proof directory and census record the runtime and header hashes. This
+does not make the reference Meson or Cython steps native, or verify links.
 Qualify current `pcc0` and `pcc1` independently on the same
 checkout, inputs and flags. Use a separate output directory for each.
 The census sets `PCC_C_WARN_IMPLICIT_DECLARATIONS=1` in both compiler

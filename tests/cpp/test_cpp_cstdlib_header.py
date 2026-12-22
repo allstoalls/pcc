@@ -67,7 +67,7 @@ def test_unimplemented_random_or_locale_policy_is_not_fake_numeric_value(name):
 def test_header_acquisition_does_not_erase_unsupported_runtime_contracts(tail,code):
     # Parse for the target the header was acquired for: on a host whose long
     # double is binary64 (Darwin arm64) strtold has a supported value ABI.
-    target='x86_64-unknown-linux-gnu'
+    target='aarch64-unknown-linux-gnu'
     source=preprocess_cpp('#include <cstdlib>\n'+tail,target_triple=target)
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target).parse(source)

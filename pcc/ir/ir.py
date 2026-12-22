@@ -3478,13 +3478,18 @@ class IRBuilder:
     def extract_value(self, agg: Value, indices, name: str = "") -> Value:
         if isinstance(indices, int):
             indices = [indices]
-        # Element type is tricky without struct-type info; default to i32
-        # for aggregates we don't know (pcc's uses are typically phi-
-        # aggregates of (ptr, i32) where index 1 → i32).
-        if isinstance(agg.type, LiteralStructType) and isinstance(indices[0], int):
-            elem_ty = agg.type.elements[indices[0]]
-        else:
-            elem_ty = IntType(32)
+        # An identified struct carries the same element type information
+        # as a literal struct. Preserve it for scalar casts after extraction,
+        # e.g. C's SysV complex long double uses a named x87 pair.
+        elem_ty = agg.type
+        for index in indices:
+            if isinstance(index, int) and isinstance(elem_ty, (LiteralStructType, IdentifiedStructType)) and elem_ty.elements is not None:
+                elem_ty = elem_ty.elements[index]
+            elif isinstance(index, int) and isinstance(elem_ty, ArrayType):
+                elem_ty = elem_ty.element
+            else:
+                elem_ty = IntType(32)
+                break
         v = self._next(name, elem_ty)
         direct_builder = self._direct_builder_plane()
         if self._direct_indexed_no_text and direct_builder is not None:

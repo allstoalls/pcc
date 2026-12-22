@@ -80,7 +80,7 @@ ORIGINAL_TARGET_DECLARATIONS = (
 
 
 @pytest.mark.parametrize('triple,long_size,extended_size,extended_align,value_supported', (
-    ('x86_64-unknown-linux-gnu', 8, 16, 16, False),
+    ('x86_64-unknown-linux-gnu', 8, 16, 16, True),
     ('x86_64-pc-windows-msvc', 4, 8, 8, True),
     ('x86_64-pc-windows-gnu', 4, 16, 16, False),
     ('aarch64-unknown-linux-gnu', 8, 16, 16, False),
@@ -113,7 +113,7 @@ def test_class_size_queries_use_target_scalar_facts(triple, long_size, extended_
 
 
 @pytest.mark.parametrize('triple', (
-    'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-gnu', 'aarch64-unknown-linux-gnu',
+    'x86_64-pc-windows-gnu', 'aarch64-unknown-linux-gnu',
 ))
 def test_original_extended_field_declaration_keeps_target_value_rejection(triple):
     # Retain the exact original normal-declaration input, rather than making

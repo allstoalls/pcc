@@ -68,12 +68,42 @@ UNSAFE_INTRINSICS = frozenset(
         "i64_to_float",
         "f64_div",
         "f64_sqrt",
+        "f32_copysign",
+        "f32_widen",
+        "f32_narrow",
+        "store_f32",
+        "f32_floor",
+        "f32_sqrt",
+        "f80_sqrt",
+        "f80_load",
+        "f80_store",
+        "f80_fmod",
+        "f80_acos",
+        "f80_asin",
+        "f80_atan",
+        "f80_log",
+        "f80_log2",
+        "f80_rint",
+        "f80_acosh_near",
+        "f80_acosh_mid",
+        "f80_acosh_large",
+        "f80_atan2",
+        "x86_fenv_test",
+        "x86_fenv_round",
+        "x86_fenv_clear",
+        "x86_fenv_raise",
+        "raw_float_is_negative",
         "f64_signbit",
         "f64_bits",
         "call_c_abi",
         "c_abi_sizeof",
         "c_abi_alignof",
         "f64_pair_make",
+        "f80_pair_first",
+        "f80_pair_second",
+        "f80_copysign",
+        "f32_pair_first",
+        "f32_pair_second",
         "f64_pair_first",
         "f64_pair_second",
         "ptr_eq",
@@ -284,9 +314,39 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'i64_to_float',
         'f64_div',
         'f64_sqrt',
+        'f32_copysign',
+        'f32_widen',
+        'f32_narrow',
+        'store_f32',
+        'f32_floor',
+        'f32_sqrt',
+        'f80_sqrt',
+        'f80_load',
+        'f80_store',
+        'f80_fmod',
+        'f80_acos',
+        'f80_asin',
+        'f80_atan',
+        'f80_log',
+        'f80_log2',
+        'f80_rint',
+        'f80_acosh_near',
+        'f80_acosh_mid',
+        'f80_acosh_large',
+        'f80_atan2',
+        'x86_fenv_test',
+        'x86_fenv_round',
+        'x86_fenv_clear',
+        'x86_fenv_raise',
+        'raw_float_is_negative',
         'f64_signbit',
         'f64_bits',
         'f64_pair_make',
+        'f80_pair_first',
+        'f80_pair_second',
+        'f80_copysign',
+        'f32_pair_first',
+        'f32_pair_second',
         'f64_pair_first',
         'f64_pair_second',
     ),
@@ -763,21 +823,18 @@ class UnsafeIntrinsicMixin:
     def _unsafe_f64_arg(self, expr: Expr) -> ir.Value:
         return self._to_double(self._emit_expr(expr), expr.ty)
 
-    def _unsafe_f64_pair_arg(self, expr: Expr) -> ir.Value:
+    def _unsafe_float_pair_arg(self, expr: Expr, width: int) -> ir.Value:
         value = self._emit_expr(expr)
         value_type = value.type
-        if not isinstance(value_type, ir.LiteralStructType):
-            raise NotImplementedError(
-                "pcc.unsafe f64-pair argument must be a {f64,f64} aggregate"
-            )
-        elements = value_type.elements
+        scalar = ir.FloatType if width == 32 else ir.DoubleType
         if (
-            len(elements) != 2
-            or not isinstance(elements[0], ir.DoubleType)
-            or not isinstance(elements[1], ir.DoubleType)
+            not isinstance(value_type, ir.LiteralStructType)
+            or len(value_type.elements) != 2
+            or not isinstance(value_type.elements[0], scalar)
+            or not isinstance(value_type.elements[1], scalar)
         ):
             raise NotImplementedError(
-                "pcc.unsafe f64-pair argument must be a {f64,f64} aggregate"
+                f"pcc.unsafe f{width}-pair argument must be a {{f{width},f{width}}} aggregate"
             )
         return value
 
@@ -2045,6 +2102,85 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_f64_arg(expr.args[1]),
                 name=self._fresh("unsafe.f64.div"),
             )
+        if intrinsic in ("f32_widen", "f32_narrow"):
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            arg = self._emit_expr(expr.args[0])
+            if intrinsic == "f32_widen" and arg.type == ir.FloatType():
+                return self.builder.fpext(arg, _DOUBLE, name=self._fresh("unsafe.binary32.widen"))
+            if intrinsic == "f32_narrow" and arg.type == _DOUBLE:
+                return self.builder.fptrunc(arg, ir.FloatType(), name=self._fresh("unsafe.binary32.narrow"))
+            raise NotImplementedError("unexpected operand for raw binary32 conversion")
+        if intrinsic == "store_f32":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            ptr, arg = [self._emit_expr(item) for item in expr.args]
+            if not isinstance(ptr.type, ir.PointerType) or arg.type != ir.FloatType():
+                raise NotImplementedError("store_f32 requires a raw pointer and binary32")
+            self.builder.store(arg, self.builder.bitcast(ptr, ir.FloatType().as_pointer()))
+            return ir.Constant(_I64, 0)
+        if intrinsic in ("f32_copysign", "f32_floor", "f32_sqrt", "f80_sqrt", "raw_float_is_negative"):
+            count = 2 if intrinsic == "f32_copysign" else 1
+            self._unsafe_expect_arity(intrinsic, expr, count)
+            args = [self._emit_expr(expr.args[i]) for i in range(count)]
+            ty = args[0].type
+            if intrinsic == "raw_float_is_negative":
+                if ty != ir.FloatType() and ty != ir.X86FP80Type():
+                    raise NotImplementedError("raw numeric sign test needs a binary32 or x87 scalar")
+                zero = ir.Constant(ty, "0xK00000000000000000000" if ty == ir.X86FP80Type() else 0.0)
+                return self.builder.fcmp_ordered("<", args[0], zero)
+            expected = ir.X86FP80Type() if intrinsic == "f80_sqrt" else ir.FloatType()
+            if any(a.type != expected for a in args):
+                raise NotImplementedError("raw numeric intrinsic has incompatible operands")
+            op = intrinsic.split("_", 1)[1]
+            suffix = "f80" if intrinsic == "f80_sqrt" else "f32"
+            symbol = "llvm." + op + "." + suffix
+            helper = self.module.globals.get(symbol)
+            if not isinstance(helper, ir.Function):
+                helper = ir.Function(self.module, ir.FunctionType(ty, [ty] * count), name=symbol)
+            return self.builder.call(helper, args, name=self._fresh("unsafe." + suffix + "." + op))
+        if intrinsic in ("x86_fenv_test", "x86_fenv_clear", "x86_fenv_raise", "x86_fenv_round"):
+            count = 0 if intrinsic == "x86_fenv_round" else 1
+            self._unsafe_expect_arity(intrinsic, expr, count)
+            if (not getattr(self, "_freestanding_module", False)
+                    or self._target_sys_platform_text() != "linux"
+                    or self._target_machine_text() != "x86_64"):
+                raise NotImplementedError("x86 fenv requires a freestanding Linux x86-64 module")
+            symbol = "llvm.pcc.x86.fenv." + intrinsic.removeprefix("x86_fenv_")
+            helper = self.module.globals.get(symbol)
+            if not isinstance(helper, ir.Function):
+                helper = ir.Function(self.module, ir.FunctionType(_I64, [_I64] * count), name=symbol)
+            # This is deliberately a side-effecting call, not a readnone
+            # arithmetic intrinsic: both ordering and unused clears matter.
+            values = [self._unsafe_i64_arg(arg) for arg in expr.args]
+            return self.builder.call(helper, values, name=self._fresh("unsafe.fenv"))
+        if intrinsic in ("f80_load", "f80_store", "f80_fmod", "f80_acos", "f80_atan2",
+                         "f80_acosh_near", "f80_acosh_mid", "f80_acosh_large",
+                         "f80_asin", "f80_atan", "f80_log", "f80_log2", "f80_rint"):
+            if (not getattr(self, "_freestanding_module", False)
+                    or self._target_sys_platform_text() != "linux"
+                    or self._target_machine_text() != "x86_64"):
+                raise NotImplementedError("raw x87 intrinsics require freestanding Linux x86-64")
+            unary = ("f80_load", "f80_acos", "f80_acosh_near", "f80_acosh_mid", "f80_acosh_large",
+                     "f80_asin", "f80_atan", "f80_log", "f80_log2", "f80_rint")
+            self._unsafe_expect_arity(intrinsic, expr, 1 if intrinsic in unary else 2)
+            ty = ir.X86FP80Type()
+            if intrinsic not in ("f80_load", "f80_store"):
+                values = [self._emit_expr(a) for a in expr.args]
+                if any(v.type != ty for v in values):
+                    raise NotImplementedError(intrinsic + " requires raw x87 operands")
+                # Preserve hardware exceptions: do not claim readnone.
+                symbol = "llvm.pcc.x86.f80." + intrinsic[4:]
+                helper = self.module.globals.get(symbol)
+                if not isinstance(helper, ir.Function):
+                    helper = ir.Function(self.module, ir.FunctionType(ty, [ty] * len(values)), name=symbol)
+                return self.builder.call(helper, values, name=self._fresh("unsafe.x87.angle"))
+            ptr = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), ty.as_pointer())
+            if intrinsic == "f80_load":
+                return self.builder.load(ptr, name=self._fresh("unsafe.x87.load"), align=1)
+            value = self._emit_expr(expr.args[1])
+            if value.type != ty:
+                raise NotImplementedError("f80_store requires a raw x87 value")
+            self.builder.store(value, ptr, align=1)
+            return ir.Constant(_I64, 0)
         if intrinsic == "f64_sqrt":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             sqrt = self.module.globals.get("llvm.sqrt.f64")
@@ -2100,11 +2236,40 @@ class UnsafeIntrinsicMixin:
                 pair_slot,
                 name=self._fresh("unsafe.f64.pair"),
             )
-        if intrinsic in ("f64_pair_first", "f64_pair_second"):
+        if intrinsic in ("f80_pair_first", "f80_pair_second"):
             self._unsafe_expect_arity(intrinsic, expr, 1)
+            value = self._emit_expr(expr.args[0])
+            if str(value.type) != "%pcc.c.sysv.complex_x87":
+                raise NotImplementedError("pcc.unsafe x87 extraction needs a SysV complex C ABI value")
+            component = 0 if intrinsic.endswith("_first") else 1
+            slot = self.builder.alloca(value.type, name=self._fresh("unsafe.x87.pair"))
+            self.builder.store(value, slot)
+            part = self.builder.gep(slot, [ir.Constant(_I32, 0), ir.Constant(_I32, component)])
+            return self.builder.load(part, name=self._fresh("unsafe.x87.part"))
+        if intrinsic == "f80_copysign":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            magnitude = self._emit_expr(expr.args[0])
+            sign = self._emit_expr(expr.args[1])
+            ty = ir.X86FP80Type()
+            if magnitude.type != ty or sign.type != ty:
+                raise NotImplementedError("pcc.unsafe f80_copysign needs two raw x87 scalars")
+            a = self.builder.alloca(ty, name=self._fresh("unsafe.x87.magnitude"))
+            b = self.builder.alloca(ty, name=self._fresh("unsafe.x87.sign"))
+            self.builder.store(magnitude, a)
+            self.builder.store(sign, b)
+            offset = ir.Constant(_I64, 9)
+            a_byte = self.builder.gep(self.builder.bitcast(a, _I8.as_pointer()), [offset])
+            b_byte = self.builder.gep(self.builder.bitcast(b, _I8.as_pointer()), [offset])
+            low = self.builder.and_(self.builder.load(a_byte), ir.Constant(_I8, 127))
+            high = self.builder.and_(self.builder.load(b_byte), ir.Constant(_I8, 128))
+            self.builder.store(self.builder.or_(low, high), a_byte)
+            return self.builder.load(a)
+        if intrinsic in ("f32_pair_first", "f32_pair_second", "f64_pair_first", "f64_pair_second"):
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            width = 32 if intrinsic.startswith("f32_") else 64
             return self.builder.extract_value(
-                self._unsafe_f64_pair_arg(expr.args[0]),
-                0 if intrinsic == "f64_pair_first" else 1,
+                self._unsafe_float_pair_arg(expr.args[0], width),
+                0 if intrinsic.endswith("_first") else 1,
                 name=self._fresh("unsafe." + intrinsic),
             )
         raise NotImplementedError(

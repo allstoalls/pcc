@@ -56,7 +56,7 @@ def _deny_external_build_tools():
     subprocess.Popen = forbidden_process
 
 
-def build(directory):
+def build(directory, *, pic=False):
     assert sys.implementation.name == "cpython", "this is the explicitly host-pcc0 fixture"
     selected = os.environ.get("PCC_RUNTIME_ARCHIVE")
     assert selected, "set PCC_RUNTIME_ARCHIVE to a source-matched owned archive; no provisioning"
@@ -81,7 +81,7 @@ def build(directory):
     )}
     config = owned_runtime_build.runtime_build_config()
     receipt = {
-        "status": "BUILDING", "compiler_owner": "host-pcc0", "target": TARGET,
+        "status": "BUILDING", "compiler_owner": "host-pcc0", "target": TARGET, "pic": pic,
         "codegen_checksum": codegen_checksum(), "inputs": inputs,
         "runtime_archive": str(archive), "runtime_members": manifest["member_count"],
         "runtime_config": config,
@@ -108,13 +108,19 @@ def build(directory):
         )
         assert len(units) == 1
         (directory / (name + ".ll")).write_text(units[0][1])
-        (directory / (name + ".o")).write_bytes(emit_owned_object(units[0][1], TARGET))
+        obj_path = directory / (name + ".o")
+        if pic and name == "extension":
+            evaluator.emit_compiled_units(units, emit_obj=str(obj_path), optimize=0, pic=True)
+        else:
+            obj_path.write_bytes(emit_owned_object(units[0][1], TARGET))
     extension = link_relocatable_extension(
         [elf.parse_relocatable((directory / "extension.o").read_bytes())],
-        export_symbols=EXPORTS, host_import_symbols=("host_add",),
+        export_symbols=EXPORTS, host_import_symbols=("host_add",), materialize_pic_got=pic,
     )
     parsed = parse_relocatable_extension(extension, host_import_symbols=("host_add",))
     assert parsed.export_symbols == EXPORTS and parsed.host_import_symbols == ("host_add",)
+    if pic:
+        assert any(section.name == ".pcc.got" for section in parsed.object.sections)
     (directory / "extension.pcc-elf").write_bytes(extension)
     malformed = bytearray(extension)
     malformed[0] = 0
@@ -195,6 +201,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("build", "execute"))
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--pic", action="store_true")
     arguments = parser.parse_args()
     sys.path.insert(0, str(ROOT))
-    {"build": build, "execute": execute}[arguments.phase](arguments.directory.resolve())
+    if arguments.phase == "build":
+        build(arguments.directory.resolve(), pic=arguments.pic)
+    else:
+        if arguments.pic:
+            parser.error("--pic applies only when building")
+        execute(arguments.directory.resolve())

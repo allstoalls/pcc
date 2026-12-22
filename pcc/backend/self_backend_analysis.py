@@ -40,6 +40,7 @@ from .self_backend_literals import (
     const_int_from_value,
     is_aggregate_literal_value,
     is_float_literal,
+    is_fp80_hex_literal,
     is_hex_literal,
 )
 
@@ -100,6 +101,7 @@ def _is_local_value_ref_uncached(value: str) -> bool:
         )
         or const_int_from_value(value) is not None
         or is_hex_literal(value)
+        or is_fp80_hex_literal(value)
         or is_float_literal(value)
     )
 

@@ -29,6 +29,7 @@ from .self_backend_literals import (
     const_int_from_value,
     is_aggregate_literal_value,
     is_float_literal,
+    is_fp80_hex_literal,
     is_hex_literal,
 )
 from .self_backend_ir import (
@@ -191,11 +192,11 @@ _BINOP_RE = re.compile(
 _FBINOP_RE = re.compile(
     rf"^(?P<dest>%.*)\s*=\s*"
     r"(?P<op>fadd|fsub|fmul|fdiv)(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+"
-    r"(?P<type>float|double)\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
+    r"(?P<type>float|double|x86_fp80)\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
 )
 _FNEG_RE = re.compile(
     rf"^(?P<dest>%.*)\s*=\s*fneg(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+"
-    r"(?P<type>float|double)\s+(?P<value>.+)$"
+    r"(?P<type>float|double|x86_fp80)\s+(?P<value>.+)$"
 )
 _ICMP_RE = re.compile(
     rf"^(?P<dest>%.*)\s*=\s*icmp(?:\s+samesign)?\s+"
@@ -693,6 +694,8 @@ def _decode_simple_value_token(token: str) -> str | None:
     if first == "@":
         return "@" + decode_global_name(token)
     if first == "0" and token.startswith("0x") and _is_hex_token(token):
+        return token
+    if first == "0" and is_fp80_hex_literal(token):
         return token
     if first.isdigit():
         if token.isdigit() or _is_float_token(token):

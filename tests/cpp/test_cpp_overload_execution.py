@@ -96,8 +96,14 @@ def test_cpp_extended_float_candidate_rejects_before_unsupported_backend_lowerin
         )
 
     monkeypatch.setattr(owned_object_emit, "emit_owned_object", forbidden)
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+
     with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp((("unsupported-extended-float.cpp", EXTENDED_FLOAT_SOURCE),))
+        CEvaluator(backend="self", target_triple="aarch64-unknown-linux-gnu").compile_translation_units(
+            [TranslationUnit("unsupported-extended-float.cpp", None, EXTENDED_FLOAT_SOURCE)],
+            use_system_cpp=False, use_compile_cache=False,
+        )
     assert error.value.code == "cpp.unsupported.extended-float"
     assert error.value.coord.file == "unsupported-extended-float.cpp"
 

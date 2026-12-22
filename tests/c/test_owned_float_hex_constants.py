@@ -253,34 +253,42 @@ def test_fp80_storage_without_target_context_is_rejected():
         parse_ir_type("x86_fp80")
 
 
-@pytest.mark.parametrize("body", [
-    "define x86_fp80 @probe() {\nentry:\n  ret x86_fp80 zeroinitializer\n}\n",
-    "define void @probe(x86_fp80 %value) {\nentry:\n  ret void\n}\n",
-    "define void @probe(%Wide %value) {\nentry:\n  ret void\n}\n",
-    "define void @probe(ptr %address) {\nentry:\n  %value = load x86_fp80, ptr %address\n  ret void\n}\n",
-    "define void @probe(ptr %address) {\nentry:\n  store x86_fp80 zeroinitializer, ptr %address\n  ret void\n}\n",
-    "define void @probe(ptr %ap) {\nentry:\n  %value = va_arg ptr %ap, x86_fp80\n  ret void\n}\n",
-    "declare void @consume(i32, ...)\ndefine void @probe() {\nentry:\n  call void @consume(i32 0, x86_fp80 1.0)\n  ret void\n}\n",
-    "declare x86_fp80 @produce()\ndefine void @probe() {\nentry:\n  %unused = call x86_fp80 @produce()\n  ret void\n}\n",
+@pytest.mark.parametrize(("body", "reason"), [
+    ("define void @probe(%Wide %value) {\nentry:\n  ret void\n}","x86_fp80 value/ABI lowering"),
+    ("define void @probe(ptr %ap) {\nentry:\n  %v = va_arg ptr %ap, %Pair\n  ret void\n}",
+     "x86_fp80 aggregate va_arg is not implemented"),
+    ("declare void @consume(i32, ...)\ndefine void @probe(%Pair %value) {\nentry:\n"
+     "  call void (i32, ...) @consume(i32 0, %Pair %value)\n  ret void\n}",
+     "non-scalar extended-float variadic call ABI"),
 ])
-def test_fp80_executable_values_fail_before_scalar_or_aggregate_abi_lowering(body):
+def test_fp80_rejects_unimplemented_abis_or_operations(body, reason):
     from pcc.backend import BackendUnavailable
 
-    text = 'target triple = "x86_64-unknown-linux-gnu"\n%Wide = type { x86_fp80 }\n' + body
-    with pytest.raises(BackendUnavailable, match="x86_fp80 value/ABI lowering"):
+    text = ('target triple = "x86_64-unknown-linux-gnu"\n%Wide = type { x86_fp80 }\n'
+            '%Pair = type { x86_fp80, x86_fp80 }\n' + body)
+    with pytest.raises(BackendUnavailable, match=reason):
         emit_x86_64_linux_asm(text)
 
 
-def test_fp80_arithmetic_remains_an_explicit_unsupported_instruction():
-    from pcc.backend import BackendUnavailable
-
-    text = (
-        'target triple = "x86_64-unknown-linux-gnu"\n'
-        'define void @probe() {\nentry:\n'
-        '  %value = fadd x86_fp80 1.0, 2.0\n  ret void\n}\n'
-    )
-    with pytest.raises(BackendUnavailable, match="does not support instruction.*fadd x86_fp80"):
-        emit_x86_64_linux_asm(text)
+def test_fp80_variadic_scalars_use_the_aligned_overflow_area():
+    assembly = emit_x86_64_linux_asm('''
+target triple = "x86_64-unknown-linux-gnu"
+declare void @consume(i32, ...)
+define x86_fp80 @next(ptr %ap) {
+entry:
+  %v = va_arg ptr %ap, x86_fp80
+  ret x86_fp80 %v
+}
+define void @pass() {
+entry:
+  call void (i32, ...) @consume(i32 0, x86_fp80 1.0)
+  ret void
+}
+''')
+    # The cursor rounds up to 16 bytes and advances by the whole slot.
+    assert "  add r10, 15\n  and r10, -16\n  lea rax, [r10 + 16]" in assembly
+    # An x87 argument uses no vector register, so AL stays zero.
+    assert "xmm0" not in assembly.split("pass:")[1]
 
 
 def test_fp80_preparsed_module_cannot_bypass_target_layout_validation():
@@ -308,3 +316,59 @@ def test_fp80_vector_does_not_inherit_array_storage_layout():
             '@value = global <2 x x86_fp80> zeroinitializer\n'
         )
     assert "x86_fp80 vector storage layout is not implemented" in str(error.value.__cause__)
+
+
+def test_volatile_fp80_has_one_architectural_access_per_operation():
+    text = '''
+target triple = "x86_64-unknown-linux-gnu"
+define void @used(ptr %source, ptr %destination) {
+entry:
+  %saved = load volatile x86_fp80, ptr %source
+  store volatile x86_fp80 %saved, ptr %destination
+  ret void
+}
+define void @unused(ptr %source) {
+entry:
+  %ignored = load volatile x86_fp80, ptr %source
+  ret void
+}
+'''
+    assembly = emit_x86_64_linux_asm(text)
+    assert assembly.count("fld TBYTE PTR [r10]") == 2
+    assert assembly.count("fstp TBYTE PTR [r9]") == 1
+
+
+def test_fp80_integer_conversion_restores_control_and_emits_exact_unsigned_path():
+    text = '''
+target triple = "x86_64-unknown-linux-gnu"
+define i64 @probe(x86_fp80 %number) {
+entry:
+  %converted = fptoui x86_fp80 %number to i64
+  ret i64 %converted
+}
+'''
+    assembly = emit_x86_64_linux_asm(text)
+    assert "fnstcw WORD PTR [rsp]" in assembly
+    assert "fldcw WORD PTR [rsp + 2]" in assembly
+    assert "fsubp" in assembly
+    assert "fldcw WORD PTR [rsp]" in assembly
+
+
+def test_c_fp80_static_complex_and_direct_literals_keep_extended_bits():
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+
+    target = "x86_64-unknown-linux-gnu"
+    source = """
+long double _Complex pair = __builtin_complex(0x1.0000000000000002p0L, -0.0L);
+long double big_static = 0x1p8000L;
+long double big_local(void) { return 0x1p8000L; }
+"""
+    compiled = CEvaluator(target_triple=target, backend="self").compile_translation_units(
+        [TranslationUnit("constants.c", None, source)],
+        use_system_cpp=False, use_compile_cache=False,
+    )
+    text = str(compiled[0][1])
+    assert "0xK3FFF8000000000000001" in text
+    assert "0xK80000000000000000000" in text
+    assert text.count("0xK5F3F8000000000000000") >= 2

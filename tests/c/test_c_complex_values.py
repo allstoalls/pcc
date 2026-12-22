@@ -286,8 +286,7 @@ def test_unreferenced_complex_prototypes_keep_the_ordinary_passes(use, dropped):
     "int f(); int g(double _Complex z) { return f(z); }",
     "#include <stdarg.h>\nvoid f(int n, ...) { va_list a; va_start(a, n);"
     " double _Complex z = va_arg(a, double _Complex); va_end(a); }",
-    "long double _Complex f(long double _Complex z) { return z; }",
-    "long double _Complex v = 1.0L;",
+    "long double _Complex v = 1.0L + 2.0L;",
 ))
 def test_unsupported_complex_semantics_are_diagnosed(source):
     with pytest.raises(CodegenError, match=GAP):

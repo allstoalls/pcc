@@ -393,3 +393,36 @@ def test_real_c_translation_units_use_owned_publication_without_external_tools(m
     assert names["helper"].section_index != elf.SHN_UNDEF
     assert names["host_api"].section_index == elf.SHN_UNDEF
     # This executes host development compilation, not pcc1 or a loaded image.
+
+
+def test_pic_got_materializes_deduplicated_local_slots_and_keeps_ownership():
+    from pcc.backend.owned_elf_link import assemble
+    target = "x86_64-unknown-linux-gnu"
+    source = """
+.intel_syntax noprefix
+.text
+.globl get_value
+.type get_value, @function
+get_value:
+  mov r10, QWORD PTR shared@GOTPCREL[rip]
+  mov r11, QWORD PTR shared@GOTPCREL[rip]
+  mov eax, DWORD PTR [r11]
+  ret
+"""
+    obj = assemble(source, target)
+    kwargs = dict(export_symbols=("get_value",),
+                  host_import_symbols=("shared",), materialize_pic_got=True)
+    first = extension.link_relocatable_extension([obj], **kwargs)
+    assert first == extension.link_relocatable_extension([obj], **kwargs)
+    published = extension.parse_relocatable_extension(first, host_import_symbols=("shared",))
+    pic = published.object
+    got = next(s for s in pic.sections if s.name == ".pcc.got")
+    assert got.data == bytes(8) and got.flags == elf.SHF_ALLOC
+    row, = got.relocations
+    assert row.type == elf.R_X86_64_64 and pic.symbols[row.symbol_index].name == "shared"
+    text = next(s for s in pic.sections if s.flags & elf.SHF_EXECINSTR)
+    assert len(text.relocations) == 2
+    assert len({r.symbol_index for r in text.relocations}) == 1
+    assert all(r.type == elf.R_X86_64_PC32 and r.addend == -4 for r in text.relocations)
+    with pytest.raises(elf.ElfError, match="no explicit host owner"):
+        extension.link_relocatable_extension([obj], **{**kwargs, "host_import_symbols": ()})

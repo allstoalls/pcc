@@ -1,7 +1,6 @@
 // PCC-owned C++17 common definitions, N4659 [cstddef.syn].
 // Target integer identities come from the same owned C ABI as stdint.h.
-// The Darwin arm64 ABI uses long double for max_align_t. Other targets
-// need their own maximum-alignment types. offsetof requires a layout query.
+// Maximum alignment is a target fact. offsetof requires a layout query.
 // std::byte's scoped type is real; its operator templates/to_integer are not
 // replaced with integer aliases or unchecked casts.
 #ifndef _PCC_CXX_CSTDDEF
@@ -11,6 +10,10 @@ using ptrdiff_t = __PTRDIFF_TYPE__;
 #include "__pcc_null.h"
 #if defined(__APPLE__) && defined(__aarch64__) && __LDBL_MANT_DIG__ == 53
 using max_align_t = long double;
+#elif defined(__linux__) && defined(__x86_64__) && __LDBL_MANT_DIG__ == 64
+// GCC-compatible SysV layout: 32 bytes and 16-byte alignment.
+struct __pcc_sysv_max_align { long long integer; long double extended; };
+using max_align_t = __pcc_sysv_max_align;
 #else
 struct __pcc_max_align_unimplemented;
 using max_align_t = __pcc_max_align_unimplemented;

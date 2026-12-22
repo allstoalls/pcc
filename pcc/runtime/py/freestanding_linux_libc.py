@@ -25,6 +25,7 @@ from pcc.unsafe import (
 __pcc_freestanding__ = True
 
 abort = extern("pcc_platform_abort", (), c_void)
+pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 pcc_errno_location = extern("pcc_errno_location", (), c_ptr)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 c_fflush = extern("fflush", (c_ptr,), c_int32)
@@ -48,6 +49,12 @@ def errno_location_c() -> c_ptr:
     return pcc_errno_location()
 
 
+@c_abi_typed_export("getenv", "ptr", ("ptr",))
+def getenv_c(name: c_ptr) -> c_ptr:
+    # Share the process environment with the Python runtime and its mutations.
+    return pcc_platform_getenv(name)
+
+
 @c_abi_export("mkdir")
 def mkdir_c(path, mode: i64) -> i64:
     return mkdir(path, mode)
@@ -65,6 +72,19 @@ def getcwd_c(buffer: c_ptr, size: i64) -> c_ptr:
         pcc_errno_set(0 - result)
         return null()
     return buffer
+
+
+@c_abi_typed_export("madvise", "i32", ("ptr", "u64", "i32"))
+def madvise_c(address: c_ptr, length: i64, advice: i64) -> i64:
+    # Linux x86-64 and AArch64 forward the advice unchanged and share
+    # the owned errno cell with all other libc-shaped wrappers.
+    machine = target_platform_machine()
+    number: i64 = 233 if load_i8(machine, 0) == 97 else 28
+    result: i64 = syscall6(number, address, length, advice, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
 
 
 @c_abi_export("isatty")

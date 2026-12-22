@@ -5,18 +5,24 @@ links and runs its sanity programs, evaluates the project's checks and emits
 its normal backend files. The ordinary PCC compiler does not import Meson.
 """
 from contextlib import contextmanager
+import os
 import subprocess
 
 from mesonbuild import build, coredata
 from mesonbuild.compilers import c, cpp, detect
 from mesonbuild.linkers import linkers
-from mesonbuild.mesonlib import EnvironmentException
+from mesonbuild.mesonlib import EnvironmentException, MachineChoice
+from mesonbuild.options import OptionKey
 from pcc.tools.meson_cc import banner, release
 
 
 class PCCLinker(linkers.PosixDynamicLinkerMixin, linkers.DynamicLinker):
     """Meson's linker interface; the qualified product is a static ET_EXEC."""
     id = "pcc-self"
+
+    def get_std_shared_lib_args(self):
+        # Do not silently reinterpret a shared target as a static ET_EXEC.
+        return ["-shared"]
 
 
 class PCCArchiver(linkers.StaticLinker):
@@ -34,15 +40,36 @@ class PCCOptions:
     internal_libs = []
     ignore_libs = []
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.base_options.add(OptionKey("b_staticpic"))
+
+    def get_pic_args(self):
+        return ["-fPIC"]
+
     def find_library(self, libname, env, extra_dirs, *args, **kwargs):
-        # No implicit system archives, shared-library lookup or pretend libm.
-        raise EnvironmentException(f"PCC named-library discovery is unsupported: {libname}; use an explicit archive")
+        # No implicit system archives or shared-library lookup. Meson treats
+        # None as a missing library and rejects it if the project requires it.
+        return None
 
     def get_dependency_gen_args(self, outtarget, outfile):
-        # No rule may certify incremental Ninja rebuilds without tracking the
-        # actual conditional include closure. Configuration probes do not use
-        # Ninja; target graph generation remains unsupported at this boundary.
-        raise EnvironmentException("PCC Meson target dependency-file generation is not implemented")
+        return ["-MD", "-MF", outfile, "-MQ", outtarget]
+
+    def compute_parameters_with_absolute_paths(self, parameter_list, build_dir):
+        result = []
+        path_option = False
+        for arg in parameter_list:
+            if path_option:
+                result.append(os.path.normpath(os.path.join(build_dir, arg)))
+                path_option = False
+            elif arg in ("-I", "-isystem"):
+                result.append(arg)
+                path_option = True
+            elif arg.startswith("-I") and len(arg) > 2:
+                result.append("-I" + os.path.normpath(os.path.join(build_dir, arg[2:])))
+            else:
+                result.append(arg)
+        return result
 
     def get_optimization_args(self, level):
         if level == "plain":
@@ -94,12 +121,20 @@ def _check_tool(env, machine, tool, expected):
 
 
 @contextmanager
-def activate(commands):
+def activate(commands, *, cython_generator=None):
     """Install discovery for one private, single-threaded Meson CLI process."""
     if coredata.version != "1.9.2":
         raise EnvironmentException("PCC adapter requires Meson 1.9.2")
 
+    old_compiler, old_ar = detect.compiler_from_language, build.detect_static_linker
+
     def choose_compiler(env, lang, machine):
+        if lang == "cython" and cython_generator is not None:
+            # Cython writes C/C++ text, not a target object or library.
+            selected = env.lookup_binary_entry(MachineChoice.BUILD, "cython")
+            if list(selected or ()) != [cython_generator] or env.is_cross_build(machine):
+                raise EnvironmentException("PCC requires its explicitly bound Cython generator")
+            return old_compiler(env, lang, machine)
         if lang not in ("c", "cpp"):
             raise EnvironmentException(f"PCC has no owned Meson compiler provider for {lang}")
         expected = commands[lang]
@@ -116,7 +151,6 @@ def activate(commands):
         _check_tool(env, compiler.for_machine, "ar", commands["ar"])
         return PCCArchiver(commands["ar"])
 
-    old_compiler, old_ar = detect.compiler_from_language, build.detect_static_linker
     detect.compiler_from_language, build.detect_static_linker = choose_compiler, choose_archive
     try:
         yield

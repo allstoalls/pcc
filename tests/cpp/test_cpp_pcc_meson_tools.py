@@ -136,6 +136,7 @@ def test_stock_meson_generates_header_from_real_target_and_reentry_binds_runtime
     src = tmp_path / "project"; src.mkdir(); build = tmp_path / "build"
     (src / "meson.build").write_text('''project('pcc-owned-probes','c','cpp',default_options:['c_std=c11','cpp_std=c++17','buildtype=plain','warning_level=0'])
 cc=meson.get_compiler('c')
+assert(not cc.find_library('m', required:false).found(), 'unowned libm was admitted')
 cpp=meson.get_compiler('cpp')
 assert(cc.get_id() == 'pcc' and cpp.get_id() == 'pcc', 'wrong compiler identity')
 assert(cc.compiles('int value(void){return 41;}') and not cc.compiles('#error invalid C'), 'C probes do not discriminate')
@@ -152,6 +153,15 @@ configure_file(output:'config.h',configuration:d)
                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=65)
     assert setup.returncode == 0, (setup.stdout, setup.stderr)
     assert '#define ACTUAL_TARGET_RESULT 42' in (build / 'config.h').read_text()
+    original = (src / "meson.build").read_text()
+    (src / "meson.build").write_text(original + "\ncc.find_library('m', required:true)\n")
+    required = subprocess.run(
+        [sys.executable, str(DRIVER), "--meson-source", str(MESON),
+         "--configuration-only", str(src), str(tmp_path / "required")],
+        cwd=tmp_path, env=env, text=True, capture_output=True, timeout=65,
+    )
+    assert required.returncode != 0 and "library 'm' not found" in required.stdout
+    (src / "meson.build").write_text(original)
     log = (build / 'meson-logs/meson-log.txt').read_text()
     assert 'sanitycheckc.exe` -> 0' in log and 'sanitycheckcpp.exe` -> 0' in log
     launch = build / 'pcc-meson-toolchain/launcher.py'
@@ -169,3 +179,111 @@ configure_file(output:'config.h',configuration:d)
     rejected = subprocess.run(cmd, cwd=tmp_path, env=env, text=True, capture_output=True, timeout=8)
     assert rejected.returncode != 0 and 'runtime bytes changed' in rejected.stderr
     assert program.read_bytes() == old
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
+def test_explicit_cython_generator_does_not_replace_owned_c_and_cpp(tmp_path):
+    from tests.owned_runtime_c_fixture import admitted_runtime
+
+    launcher = os.environ.get("PCC_TEST_CYTHON_GENERATOR")
+    if not launcher:
+        pytest.skip("requires an explicit Cython source generator")
+    src = tmp_path / "source"
+    src.mkdir()
+    (src / "meson.build").write_text("""project('pcc-cython-probe','c','cpp','cython')
+assert(meson.get_compiler('c').get_id() == 'pcc', 'C must stay owned')
+assert(meson.get_compiler('cpp').get_id() == 'pcc', 'C++ must stay owned')
+assert(meson.get_compiler('cython').get_id() == 'cython', 'expected Cython generator')
+""")
+    env = dict(os.environ, PCC_RUNTIME_ARCHIVE=str(admitted_runtime()), CYTHON="/missing/ambient/cython")
+    base = [sys.executable, str(DRIVER), "--meson-source", str(MESON), "--configuration-only"]
+    baseline = subprocess.run(
+        base + [str(src), str(tmp_path / "unbound")], env=env, cwd=tmp_path,
+        capture_output=True, text=True, timeout=65,
+    )
+    assert baseline.returncode != 0 and "no owned Meson compiler provider for cython" in baseline.stdout
+    selected = subprocess.run(
+        base + ["--cython-source-generator", launcher, str(src), str(tmp_path / "bound")],
+        env=env, cwd=tmp_path, capture_output=True, text=True, timeout=65,
+    )
+    assert selected.returncode == 0, (selected.stdout, selected.stderr)
+    assert "Cython compiler for the host machine:" in selected.stdout
+
+
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64",))
+@pytest.mark.parametrize("lang, suffix", [("c", "c"), ("cpp", "cpp")])
+def test_depfile_records_only_used_physical_headers_and_preserves_on_failure(
+    tmp_path, lang, suffix
+):
+    from pcc.tools.meson_cc import run
+
+    source = tmp_path / ("source." + suffix)
+    (tmp_path / "forced.h").write_text("#define SELECTED 1\n")
+    (tmp_path / "chosen file.h").write_text('#pragma once\n#line 5 "virtual.h"\n#define CHOSEN 42\n')
+    (tmp_path / "unused.h").write_text("#error must not be included\n")
+    source.write_text('''#if SELECTED
+#include "chosen file.h"
+#include "chosen file.h"
+#else
+#include "unused.h"
+#endif
+int answer(void) { return CHOSEN; }
+''')
+    out, dep = tmp_path / "work.o", tmp_path / "work.d"
+    args = ["-fPIC", "-include", "forced.h", "-MD", "-MF", str(dep),
+            "-MQ", "target file.o", "-c", str(source), "-o", str(out)]
+    run(lang, args)
+    line = dep.read_text()
+    assert line.startswith(r"target\ file.o: ")
+    assert str(source) in line and str(tmp_path / "forced.h") in line
+    assert line.count(r"chosen\ file.h") == 1
+    assert "virtual.h" not in line and "unused.h" not in line
+    old = out.read_bytes(), dep.read_bytes()
+    source.write_text('#include "not-present.h"\n')
+    with pytest.raises(RuntimeError, match="header not found"):
+        run(lang, args)
+    assert (out.read_bytes(), dep.read_bytes()) == old
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
+def test_real_meson_ninja_pic_archive_rebuilds_for_used_header(tmp_path):
+    import shutil
+    from tests.owned_runtime_c_fixture import admitted_runtime
+
+    ninja = shutil.which("ninja")
+    if not ninja:
+        pytest.skip("needs Ninja")
+    src, build = tmp_path / "input", tmp_path / "build"
+    src.mkdir()
+    (src / "meson.build").write_text("""project('pcc-deps','c','cpp',default_options:['buildtype=plain','warning_level=0'])
+static_library('picmath', ['value.c','other.cpp'])
+""")
+    (src / "value.c").write_text('#include "used.h"\nint one(void){return VAL;}\n')
+    (src / "other.cpp").write_text('#include "used.h"\nint two(){return VAL+1;}\n')
+    (src / "used.h").write_text("#define VAL 5\n")
+    (src / "unused.h").write_text("#define VAL 7\n")
+    env = dict(os.environ, PCC_RUNTIME_ARCHIVE=str(admitted_runtime()))
+    subprocess.run(
+        [sys.executable, str(DRIVER), "--meson-source", str(MESON), str(src), str(build)],
+        env=env, cwd=tmp_path, text=True, capture_output=True, check=True, timeout=90,
+    )
+    entries = (build / "compile_commands.json").read_text()
+    assert entries.count("-fPIC") >= 2 and entries.count("-MD") >= 2
+
+    def compile_once():
+        result = subprocess.run([ninja, "-C", str(build)], env=env, cwd=tmp_path,
+                                capture_output=True, text=True, timeout=65)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        return result.stdout
+
+    compile_once()
+    archive = build / "libpicmath.a"
+    previous = archive.read_bytes()
+    (src / "unused.h").write_text("#define VAL 8\n")
+    assert "no work to do." in compile_once()
+    assert archive.read_bytes() == previous
+    (src / "used.h").write_text("#define VAL 42\n")
+    assert "Compiling" in compile_once()
+    assert archive.read_bytes() != previous

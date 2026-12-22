@@ -304,8 +304,8 @@ def test_class_declarations_are_not_duplicated_as_template_prototypes():
     assert len(definitions) == 1
 
 
-def test_x86_64_long_double_class_member_is_not_lowered_as_double():
-    parser = CppParser(target_triple="x86_64-unknown-linux-gnu")
+def test_aarch64_fp128_class_member_is_not_lowered_as_double():
+    parser = CppParser(target_triple="aarch64-unknown-linux-gnu")
     with pytest.raises(CppDiagnostic) as error:
         parser.parse("struct S{long double value;};", "extended-class.cpp")
     assert error.value.code == "cpp.unsupported.extended-float"

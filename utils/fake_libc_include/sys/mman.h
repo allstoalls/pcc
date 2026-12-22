@@ -39,3 +39,13 @@ int munmap(void *addr, size_t len);
 int mlock(const void *addr, size_t len);
 int munlock(const void *addr, size_t len);
 void *mremap(void *addr, size_t old_size, size_t new_size, int flags, ...);
+
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#ifndef MADV_NORMAL
+#define MADV_NORMAL 0
+#endif
+#ifndef MADV_HUGEPAGE
+#define MADV_HUGEPAGE 14
+#endif
+int madvise(void *addr, size_t len, int advice);
+#endif

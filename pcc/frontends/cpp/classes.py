@@ -776,7 +776,15 @@ def _parse_class_definition(parser, keyword, dtype):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             storage, inline_specifiers = [], []
-            base = parser._type(storage_specifiers=storage, inline_specifiers=inline_specifiers)
+            type_token = parser._peek()
+            base = parser._type(check_lowering=False, storage_specifiers=storage,
+                                inline_specifiers=inline_specifiers)
+            extended_storage = False
+            if unqualified(base) == "long double" and not dtype.is_union:
+                from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+                extended_storage = is_x86_64_linux_triple(parser.types.target_triple)
+            if not extended_storage or storage or inline_specifiers:
+                parser._check_value_type(base, type_token)
             if storage or inline_specifiers:
                 if mutable:
                     raise CppDiagnostic("cpp.invalid-mutable", "mutable applies only to non-static data members", token.coord)
@@ -784,6 +792,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             if parser._peek().value == "operator":
+                if extended_storage:
+                    parser._check_value_type(base, type_token)
                 if mutable:
                     raise CppDiagnostic("cpp.invalid-mutable", "mutable applies only to data members", token.coord)
                 parser.cursor.position = member_start
@@ -796,6 +806,14 @@ def _parse_class_definition(parser, keyword, dtype):
                 # add_member() requires trivial special members of an array's class.
                 member, member_type = parser._declarator(
                     base, allow_class_element=True, parse_name=lambda: declaration_name(parser))
+                # The x86-64 Linux backend already lays out x86_fp80
+                # arrays. Only a complete non-static array subobject uses
+                # that storage path. Scalar operations and calling ABI keep
+                # their ordinary value guards in the parser and verifier.
+                if extended_storage and not (
+                        array_type(member_type) and member_type.bound is not None
+                        and unqualified(member_type.element) == "long double"):
+                    parser._check_value_type(base, type_token)
                 if member.kind == 'OPERATOR_FUNCTION_ID' and member.value.startswith('operator '):
                     _unsupported(member, 'this prefixed operator declarator requires separate operator semantics')
                 if member.kind == 'OPERATOR_FUNCTION_ID' and parser._peek().value != '(':

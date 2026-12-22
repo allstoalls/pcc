@@ -72,7 +72,7 @@ def test_linux_export_exact_abi_object(tmp_path, target, deny_external_compilers
         "void @_Exit(i32 ", "void @_exit(i32 ", "i32 @close(i32 ",
         "i32 @fcntl(i32 ", "void @exit(i32 ", "i32 @atexit(ptr ",
         "i32 @setpgid(i32 ", "i32 @open(ptr ", "i64 @lseek(i32 ",
-        "ptr @strerror(i32 ", "ptr @__errno_location()",
+        "ptr @strerror(i32 ", "ptr @__errno_location()", "ptr @getenv(ptr ",
     ):
         assert signature in text
     object_bytes = emit_owned_object(text, target)
@@ -80,11 +80,12 @@ def test_linux_export_exact_abi_object(tmp_path, target, deny_external_compilers
     obj = parse_relocatable(object_bytes)
     definitions = {s.name for s in obj.symbols if s.section_index != 0}
     assert {"_Exit", "_exit", "close", "fcntl", "exit", "atexit", "setpgid",
-            "open", "lseek", "strerror", "__errno_location"} <= definitions
+            "open", "lseek", "strerror", "__errno_location", "getenv"} <= definitions
     undefined = {s.name for s in obj.symbols if s.section_index == 0 and s.name}
     assert undefined <= {"pcc_errno_set", "pcc_platform_abort", "malloc", "free", "fflush",
                          "__fini_array_start", "__fini_array_end",
-                         "pcc_errno_linux_c_locale_message", "pcc_errno_location"}
+                         "pcc_errno_linux_c_locale_message", "pcc_errno_location",
+                         "pcc_platform_getenv"}
     assert not re.search(r"call[^\n]*@(py_box_|py_int_)", text)
 
 
@@ -602,3 +603,53 @@ def test_strerror_admits_only_exact_immutable_errno_lookup_boundary():
     for signature in ("(c_int64,), c_ptr", "(c_int32,), c_int64", "(c_ptr,), c_ptr"):
         wrong = 'message = extern("' + symbol + '", ' + signature + ')\n'
         assert symbol not in freestanding_allowed_external_symbols(wrong)
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_linux_madvise_provider_and_public_header(tmp_path, target, deny_external_compilers):
+    from tests.owned_runtime_c_fixture import runtime_ir
+
+    ir_path = tmp_path / "madvise-provider.ll"
+    runtime_ir(ROOT / "pcc/runtime/py/freestanding_linux_libc.py", ir_path, target)
+    text = ir_path.read_text()
+    assert re.search(r"define external i32 @madvise\(ptr [^,]+, i64 [^,]+, i32 ", text)
+    provider = parse_relocatable(emit_owned_object(text, target))
+    assert "madvise" in {s.name for s in provider.symbols if s.section_index}
+    source = """
+#include <sys/mman.h>
+int (*const madvise_prototype)(void *, size_t, int) = &madvise;
+int advise_normal(void *memory, size_t n) { return madvise(memory, n, MADV_NORMAL); }
+"""
+    _, units = _units(source, target)
+    caller = parse_relocatable(emit_owned_object(units[0][1], target))
+    assert {s.name for s in caller.symbols if s.name and not s.section_index} == {"madvise"}
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))
+def test_linux_madvise_kernel_execution_and_errno(tmp_path):
+    from tests.owned_runtime_c_fixture import link_c_harness
+
+    source = tmp_path / "control.c"
+    source.write_text("""
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+int main(void) {
+    const size_t size = 4096;
+    void *memory = malloc(size * 3);
+    if (!memory) return 2;
+    uintptr_t page = ((uintptr_t)memory + size - 1) & ~(uintptr_t)(size - 1);
+    errno = 123;
+    if (madvise((void *)page, size, MADV_NORMAL) != 0 || errno != 123) return 3;
+    if (madvise((void *)(page + 1), size, MADV_NORMAL) != -1 || errno != EINVAL) return 4;
+    if (madvise((void *)page, size, -1) != -1 || errno != EINVAL) return 5;
+    free(memory);
+    return 0;
+}
+""")
+    exe = tmp_path / "control"
+    link_c_harness(source, exe)
+    completed = subprocess.run([str(exe)], capture_output=True, timeout=20)
+    assert (completed.returncode, completed.stdout, completed.stderr) == (0, b"", b"")

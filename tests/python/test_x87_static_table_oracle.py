@@ -9,10 +9,12 @@ import re
 
 import pytest
 
+from tests.x86_64_x87_source import X87_FIXED_COUNT
 from tests.x87_static_table_oracle import require_x87_static_tables
 
 ROOT = Path(__file__).resolve().parents[2]
 INIT = '_pcc_py_module_top_pcc_backend_x86_64_encode'
+CREATE_FIXED = f'@py_dict_new_presized(i64 {X87_FIXED_COUNT})'
 
 
 @pytest.fixture(scope='module')
@@ -77,9 +79,9 @@ def test_corruption_does_not_satisfy_x87_contract(real_tables, mutation):
         section = section.replace('define internal void @_pcc_py_static_literals_pcc_backend_x86_64_encode()',
                                   'define internal void @other()', 1)
     elif mutation == 'constructor':
-        section = section.replace('@py_dict_new_presized(i64 10)', '@other(i64 10)', 1)
+        section = section.replace(CREATE_FIXED, f'@other(i64 {X87_FIXED_COUNT})', 1)
     elif mutation == 'size':
-        section = section.replace('@py_dict_new_presized(i64 10)', '@py_dict_new_presized(i64 9)', 1)
+        section = section.replace(CREATE_FIXED, f'@py_dict_new_presized(i64 {X87_FIXED_COUNT - 1})', 1)
     elif mutation in ('entry', 'duplicate-key', 'swapped-value'):
         entries = list(re.finditer(r'@py_dict_set\(ptr (%[\w.]+), ptr (@.pystr.obj.\d+), ptr (@.pybytes.obj.\d+)\)', section))
         first, second = entries[:2]

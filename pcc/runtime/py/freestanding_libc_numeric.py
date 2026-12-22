@@ -21,9 +21,12 @@ from pcc.unsafe import (
     f64_bits,
     f64_signbit,
     f64_sqrt,
+    f32_narrow,
+    f32_widen,
     float_to_i64,
     global_addr,
     i64_to_float,
+    load_i32,
     load_f64,
     load_i64,
     load_i8,
@@ -34,6 +37,7 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
     store_f64,
+    store_f32,
     store_i32,
     store_i64,
     store_ptr,
@@ -5698,3 +5702,139 @@ define_global_i64_array(
     0x91615E, 0xE61B08, 0x659985, 0x5F14A0, 0x68408D, 0xFFD880,
     0x4D7327, 0x310606, 0x1556CA, 0x73A8C9, 0x60E27B, 0xC08C6B,
 )
+
+
+@c_abi_typed_export("fmodf", "f32", ("f32", "f32"))
+def pcc_fmodf(left: float, right: float) -> float:
+    # Exact binary32 promotion. The finite remainder is representable in
+    # binary32: align the divisor to the dividend's binade, subtract exact
+    # multiples, and each reduction has at most the input significand width.
+    return f32_narrow(pcc_fmod(f32_widen(left), f32_widen(right)))
+
+
+@c_abi_typed_export("modff", "f32", ("f32", "ptr"))
+def pcc_modff(value: float, integer_part) -> float:
+    # Both parts of the binary32 value are exactly representable. Never
+    # pass the caller's 4-byte pointer to the binary64 implementation.
+    slot = stack_alloc(8)
+    fraction = pcc_modf(f32_widen(value), slot)
+    store_f32(integer_part, f32_narrow(load_f64(slot, 0)))
+    return f32_narrow(fraction)
+
+
+@c_abi_typed_export("logf", "f32", ("f32",))
+def pcc_logf(value: float) -> float:
+    # Input promotion is exact. For positive binary32 other than 1, the
+    # magnitude of log is far from the underflow/overflow range of binary32;
+    # the existing kernel supplies domain/pole errors before narrowing.
+    return f32_narrow(pcc_log(f32_widen(value)))
+
+
+@c_abi_typed_export("log2f", "f32", ("f32",))
+def pcc_log2f(value: float) -> float:
+    wide: float = f32_widen(value)
+    bits: i64 = f64_bits(wide)
+    exponent: i64 = logical_shift_right_i64(bits, 52) & 2047
+    # Widening normalizes even binary32 subnormals. Extract the exact
+    # answer for positive powers of two without raising FE_INEXACT.
+    if bits > 0 and exponent < 2047 and (bits & 4503599627370495) == 0:
+        return f32_narrow(i64_to_float(exponent - 1023))
+    return f32_narrow(pcc_log2(wide))
+
+
+@c_abi_typed_export("log1pf", "f32", ("f32",))
+def pcc_log1pf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 2.9802322387695312e-8:
+        # Here log(1+x) lies strictly between x and the midpoint to
+        # its next smaller float, even on binade boundaries. Construct
+        # an exact binary64 value inside the same interval. Narrowing
+        # raises inexact/underflow as appropriate, including for tiny
+        # inputs where the binary64 log kernel can just return x.
+        return f32_narrow(wide - _absolute(wide) * 1.4901161193847656e-8)
+    return f32_narrow(pcc_log1p(wide))
+
+
+@c_abi_typed_export("acosf", "f32", ("f32",))
+def pcc_acosf(value: float) -> float:
+    # Promotion is exact. For binary32 inputs strictly below one, even the
+    # nearest representable value gives a normal result; +1 maps to zero.
+    # The owned binary64 kernel handles the domain before narrowing.
+    return f32_narrow(pcc_acos(f32_widen(value)))
+
+
+@c_abi_typed_export("acoshf", "f32", ("f32",))
+def pcc_acoshf(value: float) -> float:
+    # Exact input widening; the entire finite positive output range of
+    # acosh on binary32 values fits in the normal binary32 range. Domain
+    # and signaling-NaN handling are owned by the binary64 kernel.
+    return f32_narrow(pcc_acosh(f32_widen(value)))
+
+
+@c_abi_typed_export("rintf", "f32", ("f32",))
+def pcc_rintf(value: float) -> float:
+    return f32_narrow(pcc_rint(f32_widen(value)))
+
+
+@c_abi_typed_export("asinf", "f32", ("f32",))
+def pcc_asinf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # At and below 2**-13 the true result is between x and the midpoint
+        # away from zero. Widened surrogates preserve that interval and
+        # let the narrowing observe the caller's rounding and fenv.
+        return f32_narrow(wide + wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_asin(wide))
+
+
+@c_abi_typed_export("asinhf", "f32", ("f32",))
+def pcc_asinhf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        return f32_narrow(wide - wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_asinh(wide))
+
+
+@c_abi_typed_export("atanf", "f32", ("f32",))
+def pcc_atanf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        return f32_narrow(wide - wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_atan(wide))
+
+
+@c_abi_typed_export("atanhf", "f32", ("f32",))
+def pcc_atanhf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        return f32_narrow(wide + wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_atanh(wide))
+
+
+@c_abi_typed_export("atan2f", "f32", ("f32", "f32"))
+def pcc_atan2f(y: float, x: float) -> float:
+    yy: float = f32_widen(y)
+    xx: float = f32_widen(x)
+    if xx > 0.0 and not _is_infinite(xx) and yy != 0.0 and not _is_nan(yy) and not _is_infinite(yy):
+        ratio: float = f64_div(_absolute(yy), xx)
+        if ratio <= 3.725290298461914e-9:  # 2**-28
+            # atan(u) is strictly below u, by less than 2**-57 relative
+            # here. Binary32 quotients that are not exactly on a float
+            # value or midpoint stay on the same side of that boundary.
+            bits: i64 = f64_bits(ratio)
+            exponent: i64 = logical_shift_right_i64(bits, 52) & 2047
+            shift: i64 = 29
+            if exponent < 897:  # a binary32 subnormal interval
+                shift = shift + 897 - exponent
+            if shift <= 53:
+                half: i64 = logical_shift_left_i64(1, shift - 1)
+                significand: i64 = (bits & 4503599627370495) | 4503599627370496
+                if (significand & (half - 1)) == 0:
+                    ratio = ratio - ratio * 1.4901161193847656e-8
+            slot = stack_alloc(4)
+            signed_angle: float = pcc_copysign(ratio, yy)
+            store_f32(slot, f32_narrow(signed_angle))
+            if (load_i32(slot, 0) & 2147483647) == 0:
+                pcc_errno_set(34)  # ERANGE only if the angle rounds to zero.
+            return f32_narrow(signed_angle)
+    return f32_narrow(pcc_atan2(yy, xx))

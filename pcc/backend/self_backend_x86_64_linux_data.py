@@ -247,8 +247,21 @@ def emit_global_initializer(global_: GlobalDef, module_symbols: PreparedModuleSy
 
 def _tls_initializer_is_zero(global_: GlobalDef) -> bool:
     init = global_.initializer.strip()
-    if global_.type.is_struct:
-        return init == "zeroinitializer"
+    ty = global_.type
+    if ty.is_struct or ty.is_array:
+        # A zero aggregate has no relocations. The x86-64 TLS image can
+        # reserve its ordinary ABI size without serializing any fields.
+        if init == "zeroinitializer":
+            return True
+        # The C frontend spells {NULL} in a pointer array as an explicit
+        # list of typed nulls. Reject addresses and noncanonical literals.
+        if ty.is_array and ty.elem is not None and ty.elem.is_ptr:
+            if init.startswith("[") and init.endswith("]"):
+                items = split_top_level(init[1:-1])
+                return len(items) == ty.count and all(
+                    item.split() == ["ptr", "null"] for item in items
+                )
+        return False
     if global_.type.is_int:
         if init in {"false", "zeroinitializer"}:
             return True
@@ -363,13 +376,13 @@ def validate_x86_tls_global(global_: GlobalDef) -> None:
                 f"initializer for {global_.name!r}, got {global_.initializer!r}"
             ) from exc
         return
-    if global_.type.is_ptr and _tls_initializer_is_zero(global_):
+    if (global_.type.is_ptr or global_.type.is_struct or global_.type.is_array) and _tls_initializer_is_zero(global_):
         return
     if _integer_tls_record(global_.type, global_.initializer):
         return
     raise BackendUnavailable(
         f"{_X86_TLS_DIAGNOSTIC_PREFIX} supports scalar integers and null "
-        f"pointers or flat integer records for {global_.name!r}, got {global_.type.describe()} "
+        f"pointers, zero aggregates, or flat integer records for {global_.name!r}, got {global_.type.describe()} "
         f"initialized by {global_.initializer!r}"
     )
 
@@ -381,12 +394,16 @@ def validate_x86_tls_globals(globals_: list[GlobalDef]) -> None:
 
 def emit_globals(
     globals_: list[GlobalDef], module_symbols: PreparedModuleSymbols,
-    byte_runs: list[tuple[int, bytes]] | None = None,
+    byte_runs: list[tuple[int, bytes]] | None = None, *, pic: bool = False,
 ) -> list[str]:
     lines: list[str] = []
     from .definition_linkage import checked_external_odr_data
     for global_ in globals_:
         weak_odr = checked_external_odr_data(global_, module_symbols.target_triple)
+        if pic and global_.tls_model:
+            raise BackendUnavailable("Linux PIC object emission does not yet support dynamic TLS")
+        pic_init = None
+
         if not global_.initializer:
             validate_x86_tls_global(global_)
             symbol = asm_symbol(global_.name, module_symbols)
@@ -424,6 +441,20 @@ def emit_globals(
                     f"x86_64 self backend does not place a section attribute yet for {global_.name!r}"
                 )
             section = ".section .rodata" if global_.is_constant else ".data"
+            if pic and global_.is_constant:
+                pic_init = emit_global_initializer(global_, module_symbols)
+                for row in pic_init.splitlines():
+                    fields = row.split()
+                    if len(fields) != 2 or fields[0] != ".quad":
+                        continue
+                    try:
+                        int(fields[1], 0)
+                    except ValueError:
+                        # A load-time relocation may write only to initially
+                        # writable data. The ELF loader can seal GNU_RELRO.
+                        section = ".section .data.rel.ro"
+                        break
+
         lines.append(section)
         alignment = (
             global_.alignment or global_.type.align
@@ -442,6 +473,8 @@ def emit_globals(
         lines.append(f"{symbol}:")
         if tls_zero:
             lines.extend(emit_zero_fill(global_.type.slot_size))
+        elif pic_init is not None:
+            lines.append(pic_init)
         elif byte_runs is not None and len(global_.initializer) >= 64:
             previous = len(byte_runs)
             initializer = emit_typed_initializer(

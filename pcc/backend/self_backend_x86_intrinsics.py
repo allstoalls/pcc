@@ -17,6 +17,9 @@ def emit(func, dest, ret_type, callee, args, windows=False):
     result = emit_integer(func, dest, ret_type, callee, args)
     if result is not None:
         return result
+    if callee.startswith("llvm.pcc.x86.fenv."):
+        from .self_backend_x86_fenv import emit as emit_fenv
+        return emit_fenv(func, dest, ret_type, callee, args, windows=windows)
     if callee == "llvm.assume":
         return []
     if callee in ("llvm.threadlocal.address", "llvm.threadlocal.address.p0"):

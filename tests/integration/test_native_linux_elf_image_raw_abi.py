@@ -28,7 +28,8 @@ DRIVER = ROOT / "tests/fixtures/native/elf_image_raw_abi.py"
 @pytest.mark.integration
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "linux" and platform.machine() == "x86_64"
                      and sys.implementation.name == "cpython")
-def test_linux_elf_image_raw_abi_pcc0(tmp_path):
+@pytest.mark.parametrize("pic", [False, True], ids=["ordinary", "pic"])
+def test_linux_elf_image_raw_abi_pcc0(tmp_path, pic):
     from scripts.platform_process_watchdog import run
 
     selected = os.environ.get("PCC_RUNTIME_ARCHIVE")
@@ -53,7 +54,8 @@ def test_linux_elf_image_raw_abi_pcc0(tmp_path):
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
     try:
         receipt["build_guard"] = run(
-            [sys.executable, "-B", str(DRIVER), "build", str(artifact)], cwd=ROOT, env=environment,
+            [sys.executable, "-B", str(DRIVER), "build", str(artifact), *(["--pic"] if pic else [])],
+            cwd=ROOT, env=environment,
             log_path=tmp_path / "build.log", timeout=300, rss_limit=4 * 1024**3,
         )
         receipt["status"] = "EXECUTING"

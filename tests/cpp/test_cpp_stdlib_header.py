@@ -72,9 +72,10 @@ def test_stdlib_selects_full_width_overload_without_narrowing_to_c_int(monkeypat
     ('int main(){return MB_CUR_MAX;}', 'cpp.incomplete-class'),
 ])
 def test_stdlib_does_not_erase_unimplemented_runtime_contracts(tail, code):
-    pp = preprocess_cpp('#include <stdlib.h>\n' + tail, target_triple=TARGET)
+    target = 'aarch64-unknown-linux-gnu' if code == 'cpp.unsupported.extended-float' else TARGET
+    pp = preprocess_cpp('#include <stdlib.h>\n' + tail, target_triple=target)
     with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple=TARGET).parse(pp)
+        CppParser(target_triple=target).parse(pp)
     assert error.value.code == code
 
 

@@ -50,6 +50,7 @@ int cpp_test_entry(){
     unsigned long long hi=18446744073709551615ULL;
     double accepted=18446744073709551616.0;
     if (std::norm(hi) != accepted*accepted) return 5;
+    if (std::norm(-1.5L) != 2.25L || sizeof(std::norm(1.5L)) != sizeof(long double)) return 6;
     return 42;
 }
 '''),
@@ -79,9 +80,7 @@ def test_real_compatibility_header_preserves_lookup_and_reserved_guards(suffix, 
     assert set(overloads) == {*FP, *INTEGER, 'long double'}
     for operand, f in overloads.items():
         assert f.dtype == ('double' if operand in INTEGER else operand)
-        assert f.defined == (operand != 'long double')
-        if f.defined:
-            assert f.definition_linkage == 'external_odr'
+        assert f.defined and f.definition_linkage == 'external_odr'
     with pytest.raises(RuntimeError, match='header not found'):
         preprocess_cpp('#include <'+suffix+'>\n', cpp_args=['-nostdinc'])
     (tmp_path/suffix).write_text('int user_owned_header;\n')
@@ -132,12 +131,17 @@ def test_target_without_external_odr_keeps_declarations_not_strong_fallback(targ
     'template<class T> int f(T) = delete; template<class U> int f(U x){return 2;}',
     'template<class T> int f(T) = delete; int g(){return f<int>(3);}',
 
-    HEAD + 'int f(){return int(std::norm(0.5L));}',
     HEAD + 'int f(){return int(std::conj(2));}',
 ))
 def test_invalid_or_unimplemented_operations_never_publish_an_object(source):
     with pytest.raises(CppDiagnostic):
         parse(source)
+
+
+def test_long_double_norm_is_diagnosed_without_binary128_arithmetic():
+    with pytest.raises(CppDiagnostic) as error:
+        parse(HEAD + 'int f(){return int(std::norm(0.5L));}', 'aarch64-unknown-linux-gnu')
+    assert error.value.code == 'cpp.unsupported.extended-float'
 
 
 def test_user_deleted_template_applies_only_after_normal_overload_selection():
@@ -147,19 +151,28 @@ def test_user_deleted_template_applies_only_after_normal_overload_selection():
     assert not next(f for f in group if f.deleted_template).instances
 
 
-def test_two_original_translation_units_coalesce_typed_definitions_and_execute(tmp_path, monkeypatch):
+def owned_artifact(monkeypatch):
     # Never invoke a host preprocessor/compiler/assembler/linker on the owned path.
     with monkeypatch.context() as m:
         def forbidden(*args, **kwargs):
             raise AssertionError('external process during owned C++ compile/object/link')
         m.setattr(subprocess, 'Popen', forbidden)
-        artifact = compile_host_cpp(tuple((n, preprocess_cpp(s, target_triple=TARGET)) for n,s in UNITS))
+        return compile_host_cpp(tuple((n, preprocess_cpp(s, target_triple=TARGET)) for n,s in UNITS))
+
+
+def test_two_original_translation_units_coalesce_typed_definitions(monkeypatch):
+    artifact = owned_artifact(monkeypatch)
     # External inline definitions are emitted only where used. Both units
     # must contribute the weak int overload that the linker coalesces.
-    for obj, used in zip(artifact.objects, ("i", "fdiby"), strict=True):
+    for obj, used in zip(artifact.objects, ("i", "fdibye"), strict=True):
         symbols = parse_relocatable(obj).symbols
         definitions = {s.name: s.binding for s in symbols if s.section_index and s.name.startswith('_ZSt4norm')}
         assert definitions == {'_ZSt4norm' + suffix: 2 for suffix in used}
+
+
+@pytest.mark.pcc_gate(platforms=('linux',), machines=('x86_64', 'amd64'))
+def test_two_original_translation_units_execute(tmp_path, monkeypatch):
+    artifact = owned_artifact(monkeypatch)
     output = tmp_path/'owned-elf'; write_host_executable(artifact, output)
     assert run_executable(output) == EXPECTED
 

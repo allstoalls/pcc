@@ -575,6 +575,21 @@ def _link_module(
 def _dynamic_dependencies(
     path: Path,
 ) -> tuple[list[str], subprocess.CompletedProcess[str]]:
+    if platform.system() == "Linux":
+        # Inspect only direct DT_NEEDED tags, without executing the artifact.
+        # Libraries loaded at runtime need a separate check.
+        process = _run_process(
+            ["readelf", "-dW", str(path)],
+            cwd=ROOT,
+            env={**os.environ, "LC_ALL": "C"},
+            timeout=30,
+        )
+        dependencies = re.findall(
+            r"^\s*0x[0-9a-fA-F]+\s+\(NEEDED\)\s+Shared library: \[([^\]\n]+)\]\s*$",
+            process.stdout,
+            flags=re.MULTILINE,
+        )
+        return dependencies, process
     command = (
         ["otool", "-L", str(path)]
         if platform.system() == "Darwin"
@@ -588,13 +603,25 @@ def _dynamic_dependencies(
 
 
 def _exports_pyinit(path: Path) -> bool:
-    command = (
-        ["nm", "-gU", str(path)]
-        if platform.system() == "Darwin"
-        else ["nm", "-g", str(path)]
-    )
+    system = platform.system()
+    symbol = f"PyInit_{MODULE_NAME}"
+    if system == "Darwin":
+        command = ["nm", "-gU", str(path)]
+        symbol = "_" + symbol
+    elif system == "Linux":
+        # A loader needs a defined function in .dynsym, not merely a name in
+        # the full symbol table (which may include undefined or hidden names).
+        command = ["nm", "-D", "-g", "--defined-only", str(path)]
+    else:
+        command = ["nm", "-g", str(path)]
     process = _run_process(command, cwd=ROOT, timeout=30)
-    return process.returncode == 0 and f"PyInit_{MODULE_NAME}" in process.stdout
+    if process.returncode != 0:
+        return False
+    for line in process.stdout.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[-2] in {"T", "W"} and fields[-1] == symbol:
+            return True
+    return False
 
 
 def classify_loader_output(
@@ -730,6 +757,9 @@ def _loader_probe(
         or "python.framework" in lowered_dependencies
     )
     links_llvm = "libllvm" in lowered_dependencies
+    if dep_process.returncode != 0:
+        links_libpython = None
+        links_llvm = None
     run_process = _run_process((str(executable),), cwd=ROOT, env=env, timeout=60)
     entered_pyinit, entered_exec, blocker = classify_loader_output(
         run_process.returncode, run_process.stdout, run_process.stderr
@@ -868,7 +898,11 @@ def run_gate(
                 dep_process.returncode if dep_process is not None else None
             ),
             "dependencies": dependencies,
-            "links_libpython": links_libpython,
+            "links_libpython": (
+                links_libpython
+                if dep_process is not None and dep_process.returncode == 0
+                else None
+            ),
             "exports_pyinit": (
                 _exports_pyinit(artifact) if artifact.is_file() else False
             ),
@@ -877,6 +911,8 @@ def run_gate(
             raise GateError(
                 f"NumPy core link failed with exit {link_process.returncode}"
             )
+        if dep_process is None or dep_process.returncode != 0:
+            raise GateError("NumPy artifact dependency inspection did not succeed")
         if links_libpython:
             raise GateError("NumPy pcc-native artifact links libpython")
         if result["link"]["exports_pyinit"] is not True:  # type: ignore[index]

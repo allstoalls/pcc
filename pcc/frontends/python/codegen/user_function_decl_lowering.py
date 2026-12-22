@@ -15,6 +15,22 @@ _CSTR = _I8.as_pointer()
 _VOID = ir.VoidType()
 
 
+def _typed_export_ir_type(name: str, module) -> ir.Type:
+    if name in ("f80", "complex_x87"):
+        from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+        if not is_x86_64_linux_triple(str(module.triple)):
+            raise ValueError("x87 C ABI exports require Linux x86-64")
+        scalar = ir.X86FP80Type()
+        if name == "f80":
+            return scalar
+        pair = module.context.get_identified_type("pcc.c.sysv.complex_x87")
+        if pair.is_opaque:
+            from pcc.ir.compat import set_struct_body
+            set_struct_body(pair, [scalar, scalar])
+        return pair
+    return _typed_c_abi_ir_type(name)
+
+
 def _typed_c_abi_ir_type(name: str) -> ir.Type:
     name = name.strip()
     if name.startswith("{") and name.endswith("}"):
@@ -225,7 +241,7 @@ class UserFunctionDeclLoweringMixin:
                 raise ValueError(
                     "typed C ABI parameter count mismatch for " + fd.name
                 )
-            param_types = [_typed_c_abi_ir_type(name) for name in typed_params]
+            param_types = [_typed_export_ir_type(name, self.module) for name in typed_params]
 
         is_generator = self._funcdef_has_yield_sentinel(fd)
         if (
@@ -237,7 +253,7 @@ class UserFunctionDeclLoweringMixin:
             self._generator_func_names.add(fd.name)
         return_is_none = _is_none_semantic_type(fd.return_ty)
         if c_abi_typed_signature is not None:
-            ret_ty = _typed_c_abi_ir_type(c_abi_typed_signature[0])
+            ret_ty = _typed_export_ir_type(c_abi_typed_signature[0], self.module)
         elif is_generator:
             ret_ty = _CSTR
         elif fd.is_async and return_is_none:

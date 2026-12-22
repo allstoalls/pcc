@@ -104,6 +104,42 @@ def test_stdarg_copy_from_parameter_preserves_original_cursor():
     assert result.returncode == 0, result.stderr
 
 
+def test_stdarg_copy_to_parameter_preserves_register_and_stack_cursors():
+    source = r"""
+        #include <stdarg.h>
+
+        static int read_mix(va_list ap) {
+            for (int i = 1; i <= 7; ++i) {
+                if (va_arg(ap, int) != i) return 0;
+            }
+            return va_arg(ap, double) == 2.5;
+        }
+
+        static int compare_copies(va_list destination, va_list incoming) {
+            va_list local;
+            va_copy(local, incoming);
+            va_copy(destination, local);
+            int valid = read_mix(local) && read_mix(destination);
+            va_end(destination);
+            va_end(local);
+            return valid;
+        }
+
+        static int check(int tag, ...) {
+            va_list incoming;
+            va_list destination;
+            va_start(incoming, tag);
+            int valid = compare_copies(destination, incoming) && read_mix(incoming);
+            va_end(incoming);
+            return valid;
+        }
+
+        int main(void) { return check(0, 1, 2, 3, 4, 5, 6, 7, 2.5) ? 0 : 1; }
+    """
+    result = compile_and_run_owned_c(source)
+    assert result.returncode == 0, result.stderr
+
+
 def test_stdarg_address_expression_is_evaluated_once():
     source = r"""
         #include <stdarg.h>

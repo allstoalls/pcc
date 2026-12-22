@@ -101,14 +101,24 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     deleted = ahead(parser)
     for _, dtype in params:
         if contains_function(dtype):
-            raise CppDiagnostic("cpp.unsupported.function-pointers", "constructor callback parameters require function-value semantics", name.coord)
+            from pcc.frontends.cpp.function_pointers import pointer_to_function, require_class_operands
+            if not pointer_to_function(dtype):
+                raise CppDiagnostic("cpp.unsupported.function-pointers",
+                                    "constructor callback parameters require a function pointer passed by value",
+                                    name.coord)
+            signature = unqualified(unqualified(dtype).pointee)
+            require_class_operands(parser, (signature.result, *signature.parameters), name.coord)
         if is_class_type(dtype):
             raise CppDiagnostic("cpp.unsupported.class-value-abi", "constructor class-by-value arguments require copy semantics", name.coord)
         plain = unqualified(dtype)
         pointee = plain
         while isinstance(pointee, (PointerType, ReferenceType)):
             pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType) else pointee.pointee)
-        if is_class_type(pointee) and pointee.internal_linkage and not deleted:
+        local_capture_parameter = (not outside and getattr(owner, 'closure_policy_local', False)
+                                   and isinstance(plain, ReferenceType) and not plain.rvalue
+                                   and isinstance(plain.referent, ConstType)
+                                   and getattr(pointee, 'closure_outer_scope', None))
+        if is_class_type(pointee) and pointee.internal_linkage and not deleted and not local_capture_parameter:
             raise CppDiagnostic("cpp.unsupported.class-linkage", "constructor signatures with internal-linkage class types require ABI support", name.coord)
         if is_enum_type(pointee) and pointee.internal_linkage:
             raise CppDiagnostic("cpp.unsupported.enum-linkage", "constructor signatures with internal-linkage enum types require ABI support", name.coord)
@@ -194,7 +204,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         defer_definition(definition, symbol, parameter_scope, declaration, this)
         return declaration
     if inline_definition:
-        if owner.internal_linkage:
+        if owner.internal_linkage and not getattr(owner, 'closure_policy_local', False):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class constructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition

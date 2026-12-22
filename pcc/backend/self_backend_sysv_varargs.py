@@ -27,9 +27,17 @@ def start(func, ap):
 def argument(func, dest, ap, ty):
     from .self_backend_x86_64_linux import (
         _materialize_pointer_storage_address, _load_from_address, _store_reg_to_slot,
-        _reg_name, _value_label,
+        _reg_name, _value_label, _is_fp80, _slot_addr, _copy_address_to_address,
     )
     from . import BackendUnavailable
+    if _is_fp80(ty):
+        lines = _materialize_pointer_storage_address(func, ap, "r11")
+        lines.extend(["  mov r10, QWORD PTR [r11 + 8]", "  add r10, 15", "  and r10, -16",
+                      "  lea rax, [r10 + 16]", "  mov QWORD PTR [r11 + 8], rax"])
+        if dest in func.value_slots:
+            lines.append(f"  lea r9, {_slot_addr(func.value_slots[dest].offset)}")
+            lines.extend(_copy_address_to_address("r10", "r9", 10))
+        return lines
     if ty.is_struct or ty.is_array:
         return aggregate_argument(func, dest, ap, ty)
     if not (ty.is_int or ty.is_ptr or ty.is_fp) or ty.bits > 64:

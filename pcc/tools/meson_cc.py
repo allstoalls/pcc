@@ -95,6 +95,9 @@ class _Invocation:
     output: Path | None
     object_only: bool
     level: int
+    pic: bool = False
+    depfile: Path | None = None
+    dep_target: str | None = None
 
     @property
     def inputs(self):
@@ -106,7 +109,8 @@ def _parse(lang, args):
         raise ValueError("expected explicit c or cpp language")
     flags, inputs = [], []
     output, obj, level = None, False, 0
-    preprocess = no_markers = False
+    preprocess = no_markers = pic = dependency_mode = False
+    depfile = dep_target = None
     operands = {"-I", "-D", "-U", "-isystem", "-include"}
     dialect = "-std=" + ("c11" if lang == "c" else "c++17")
     sequence = iter(args)
@@ -116,6 +120,24 @@ def _parse(lang, args):
             if obj:
                 raise ValueError("duplicate -c")
             obj = True
+        elif arg == "-MD":
+            if dependency_mode:
+                raise ValueError("duplicate -MD")
+            dependency_mode = True
+        elif arg in ("-MF", "-MQ"):
+            value = next(sequence, None)
+            if not value:
+                raise ValueError("missing operand for " + arg)
+            if arg == "-MF":
+                if depfile is not None:
+                    raise ValueError("duplicate -MF")
+                depfile = Path(value)
+            else:
+                if dep_target is not None:
+                    raise ValueError("duplicate -MQ")
+                dep_target = value
+        elif arg == "-fPIC":
+            pic = True
         elif arg == "-E":
             preprocess = True
         elif arg == "-P":
@@ -148,6 +170,13 @@ def _parse(lang, args):
                 raise ValueError("PCC requires sources, then objects, then archives in their original order")
             last_category = category
             inputs.append(arg)
+    if dependency_mode or depfile is not None or dep_target is not None:
+        if not dependency_mode or not obj or depfile is None or preprocess or no_markers:
+            raise ValueError("PCC dependency recording requires -MD -MF DEPFILE with compile-only -c")
+    if pic and not obj:
+        raise ValueError("PCC -fPIC requires compile-only -c (shared linking is not enabled)")
+    if pic:
+        flags = ["-D__PIC__=2", "-D__pic__=2", *flags]
     if not inputs:
         raise ValueError("no compiler inputs")
     first = Path(inputs[0])
@@ -161,13 +190,29 @@ def _parse(lang, args):
         return _Invocation(flags, inputs, None, False, level)
     if obj and (len(inputs) != 1 or first.suffix not in _SOURCE[lang]):
         raise ValueError("compile-only requires one source of the selected language")
-    return _Invocation(flags, inputs, output or (first.with_suffix(".o") if obj else Path("a.out")), obj, level)
+    return _Invocation(flags, inputs, output or (first.with_suffix(".o") if obj else Path("a.out")), obj, level, pic, depfile, dep_target)
 
 
 def parse(lang, args):
     """Return flags, input paths, destination, object-only flag and optimization level."""
     req = _parse(lang, args)
     return req.flags, req.inputs, req.output, req.object_only, req.level
+
+
+def _depfile_token(value: str) -> str:
+    # The finite make/Ninja format need not accept arbitrary control characters
+    # or backslashes, whose escaping differs between consuming parsers.
+    if any(char in value for char in "\r\n\t\\"):
+        raise ValueError("dependency path contains an unsupported character")
+    return value.replace("$", "$$").replace("#", "\\#").replace(" ", "\\ ").replace(":", "\\:")
+
+
+def _write_depfile(path: Path, target: str, dependencies: list[str], protected) -> None:
+    row = _depfile_token(target) + ": " + " ".join(
+        _depfile_token(name) for name in dict.fromkeys(dependencies)
+    ) + "\n"
+    with _product(path, protected) as draft:
+        draft.write_bytes(os.fsencode(row))
 
 
 def _preprocess_stdout(lang, name, flags, target):
@@ -243,7 +288,7 @@ def _run(tool, args):
         if not os.environ.get("PCC_RUNTIME_ARCHIVE"):
             raise ValueError("PCC Meson linking requires a current explicit PCC_RUNTIME_ARCHIVE")
         runtime = ev.validate_owned_freestanding_request()
-    with _product(output, inputs) as draft:
+    with _product(output, inputs + ([req.depfile] if req.depfile is not None else [])) as draft:
         units, objects, archives = [], [], []
         for path in inputs:
             if not path.is_file():
@@ -258,10 +303,17 @@ def _run(tool, args):
                 selected, _ = _collect_input_units(os.path.abspath(path))
                 units.extend(selected)
         if units:
+            dependencies = [os.path.abspath(req.names[0])] if req.depfile is not None else None
             compiled = ev.compile_translation_units(units, use_system_cpp=False, use_compile_cache=False,
-                                                      cpp_args=flags, frontend_opt_level=level)
+                                                      cpp_args=flags, frontend_opt_level=level,
+                                                      dependencies=dependencies)
             if obj:
-                ev.emit_compiled_units(compiled, emit_obj=str(draft), optimize=level)
+                ev.emit_compiled_units(compiled, emit_obj=str(draft), optimize=level, pic=req.pic)
+                if req.depfile is not None:
+                    headers = [Path(filename) for filename in dependencies]
+                    _protect_output(output, headers)
+                    _write_depfile(req.depfile, req.dep_target or str(output), dependencies,
+                                   [output, *headers])
             else:
                 ev.emit_executable(compiled, str(draft), optimize=level, link_args=objects + archives,
                                    freestanding_libc=True)

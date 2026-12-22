@@ -2,7 +2,7 @@
 #include "_fake_typedefs.h"
 
 /* C11 7.3. Only functions with a provider on the target are declared:
- * Linux has pcc's owned double-complex providers, and macOS links libSystem. */
+ * Linux has PCC-owned complex providers, and macOS links libSystem. */
 #ifndef __cplusplus
 #ifndef complex
 #define complex _Complex
@@ -15,6 +15,12 @@
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 double creal(double complex value);
 double cimag(double complex value);
+float crealf(float complex value);
+float cimagf(float complex value);
+#if defined(__x86_64__)
+long double creall(long double complex value);
+long double cimagl(long double complex value);
+#endif
 double complex conj(double complex value);
 double complex csin(double complex value);
 double complex ccos(double complex value);

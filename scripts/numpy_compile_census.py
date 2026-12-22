@@ -83,6 +83,76 @@ def use_scalar_configuration(source, generated):
             shutil.copyfile(rendered, header)
 
 
+def _require_stock_linux_options(build, expected):
+    """Do not reuse a capability proof for a different Meson configuration."""
+    rows = json.loads((build / "meson-info/intro-buildoptions.json").read_text())
+    by_name = {}
+    for row in rows:
+        name = row["name"]
+        if name not in expected:
+            continue
+        if name in by_name:
+            raise ValueError(f"duplicate Meson build option: {name}")
+        by_name[name] = row["value"]
+    mismatches = [name for name, value in expected.items()
+                  if type(by_name.get(name)) is not type(value) or by_name[name] != value]
+    if mismatches:
+        raise ValueError("owned Linux configuration requires matching Meson options: "
+                         + ", ".join(mismatches))
+
+
+def _install_linux_config_headers(generated, proof_dir, public, private):
+    if (public.get("status") != "PUBLIC_HEADER_EMITTED"
+            or private.get("status") != "PRIVATE_HEADERS_EMITTED"):
+        raise ValueError("owned Linux configuration did not prove both public and private headers")
+    rows = (
+        (proof_dir / "public-config/_numpyconfig.h",
+         generated / "numpy/_core/_numpyconfig.h", public["header_sha256"]),
+        (proof_dir / "private-config/config.h",
+         generated / "numpy/_core/config.h", private["generated_sha256"]["config.h"]),
+        (proof_dir / "private-config" / CPU_HEADER,
+         generated / "meson_cpu" / CPU_HEADER, private["generated_sha256"][CPU_HEADER]),
+    )
+    installed = {}
+    for source, destination, digest in rows:
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("verified Linux configuration header changed: " + source.name)
+        if destination.is_symlink() or not destination.is_file():
+            raise ValueError("Meson did not produce expected headers: " + destination.name)
+        installed[destination] = (data, digest)
+    for destination, (data, _) in installed.items():
+        destination.write_bytes(data)
+    return {path: digest for path, (_, digest) in installed.items()}
+
+
+def use_owned_linux_configuration(source, build, generated, proof_dir, archive):
+    """Replay only the stock target-proved x86-64 configuration, not host probes."""
+    from scripts import numpy_source_config
+    from scripts.numpy_private_config_plan import OPTIONS, plan
+    from scripts.numpy_source_frontier import (
+        MANIFEST, attempt_host_units, initial_report, verify_source,
+    )
+    if not numpy_source_config.host_supported():
+        raise ValueError("owned Linux configuration requires an x86-64 Linux host")
+    _require_stock_linux_options(build, OPTIONS)
+    manifest = json.loads(MANIFEST.read_text())
+    # The Meson reference may be outside the checkout. Authenticate its
+    # configuration inputs too; let the frontier verify the complete vendored tree.
+    plan(source, manifest)
+    numpy_source_config.plan(source, manifest)
+    proof = initial_report(manifest)
+    proof["source"] = verify_source(ROOT, manifest)
+    proof_dir.mkdir()
+    attempt_host_units(ROOT, manifest, proof_dir, proof, runtime_archive=archive, languages=())
+    (proof_dir / "result.json").write_text(json.dumps(proof, indent=1) + "\n")
+    private = proof["host_pcc_generated_private_config"]
+    installed = _install_linux_config_headers(
+        generated, proof_dir, proof["host_pcc_generated_inputs"], private,
+    )
+    return installed, private["admission"]["archive_sha256"]
+
+
 def _macos_sdk_defines(tokens, build):
     """Recover the SDK availability level lost when replaying with owned headers.
 
@@ -327,7 +397,11 @@ def main(argv=None):
                         help="add Py_LIMITED_API to regenerated units, for example 0x030e0000")
     parser.add_argument("--link-runtime", type=Path, metavar="ARCHIVE",
                         help="check Darwin arm64 core and linalg links using a verified pcc runtime")
+    parser.add_argument("--linux-config-runtime", type=Path, metavar="ARCHIVE",
+                        help="replace reference Linux config headers with target-proved stock headers")
     options = parser.parse_args(argv)
+    if options.linux_config_runtime and options.link_runtime:
+        parser.error("owned Linux configuration and Darwin link validation are separate")
     if (options.cython_reference or options.cython_limited_api or options.cython_zstd) and not options.cython:
         parser.error("Cython replay options require --cython")
     build, out = options.build_dir.resolve(), options.out.resolve()
@@ -363,7 +437,13 @@ def main(argv=None):
     require_implicit_diagnostics(out / "probe", target, compiler)
     generated = out / "generated"
     copy_generated(build, generated, replay_cython=options.cython is not None)
-    use_scalar_configuration(source, generated)
+    owned_headers = {}
+    if options.linux_config_runtime:
+        owned_headers, config_runtime = use_owned_linux_configuration(
+            source, build, generated, out / "linux-config-proof", options.linux_config_runtime,
+        )
+    else:
+        use_scalar_configuration(source, generated)
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     units = [unit for unit in read_units(build, generated)
              if not options.only or any(text in unit["output"] for text in options.only)]
@@ -383,6 +463,13 @@ def main(argv=None):
         "revision": revision(), "target": target, "configuration": "scalar",
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
+    if owned_headers:
+        from scripts.numpy_source_frontier import verify_headers
+        verify_headers(owned_headers)
+        report["owned_linux_config"] = {
+            "runtime_sha256": config_runtime,
+            "headers": {str(path.relative_to(generated)): digest for path, digest in owned_headers.items()},
+        }
     if options.cython:
         report["cython"] = replay
     if options.link_runtime:

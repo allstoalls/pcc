@@ -147,7 +147,7 @@ def native_env(runtime_archive=None) -> dict:
 def compile_c_artifact(
     unit, base_dir, use_system_cpp, include_dirs, cpp_args, cache_dir,
     use_compile_cache, frontend_opt_level=None, backend_sig=None,
-    target_triple=None, fsanitize=None, evaluation_entry=None, *,
+    target_triple=None, fsanitize=None, evaluation_entry=None, dependencies=None, *,
     _compiler=None, _runtime_archive=None,
 ):
     import hashlib
@@ -166,6 +166,8 @@ def compile_c_artifact(
         return os.fspath(value) if isinstance(value, os.PathLike) else value
 
     try:
+        if dependencies is not None:
+            raise TypeError("dependency collection is not part of the worker request")
         request = {
             "schema": REQUEST_SCHEMA,
             "unit": {"name": unit.name, "path": path(unit.path), "source": unit.source},
@@ -194,7 +196,7 @@ def compile_c_artifact(
         return host_job(
             unit, base_dir, use_system_cpp, include_dirs, cpp_args, cache_dir,
             use_compile_cache, frontend_opt_level, backend_sig, target_triple,
-            fsanitize, evaluation_entry,
+            fsanitize, evaluation_entry, dependencies,
         )
     request_sha = hashlib.sha256(request_bytes).hexdigest()
     env = native_env(_runtime_archive)

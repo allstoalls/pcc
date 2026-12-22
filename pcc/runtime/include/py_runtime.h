@@ -1512,6 +1512,9 @@ PyObject *py_module_attr_value_or_default(PyObject **slot,
                                           PyObject *default_value);
 int64_t   py_module_attr_del(const char *module_name, const char *attr_name);
 int64_t   py_module_attr_len(const char *module_name);
+/* Embedders register an already-linked PyInit before importing by name.
+ * The exact full name is copied. Identical registration is idempotent. */
+int pcc_register_linked_extension(const char *module_name, PyObject *(*init_fn)(void));
 PyObject *py_native_extension_import(const char *module_name, const char *path);
 PyObject *py_native_extension_import_by_name(const char *module_name);
 

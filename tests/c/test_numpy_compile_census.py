@@ -1,4 +1,5 @@
 """The census must not count a failed or a silently wrong unit as compiled."""
+import hashlib
 import json
 import shlex
 import subprocess
@@ -295,3 +296,47 @@ echo "$PATH $CC ${PYTHONPATH-unset} $PCC_REPO_ROOT" > "$object"
     assert [(row["status"], row["error"]) for row in rows] == [("object", ""), ("failed", "Error: no such name")]
     assert (tmp_path / "objects" / good["output"]).read_text().split() == [
         "/nonexistent", "/nonexistent", "unset", str(census.ROOT)]
+
+
+def test_owned_linux_options_reject_host_auto_configuration(recorded_build):
+    info = recorded_build / "meson-info"
+    info.mkdir()
+    path = info / "intro-buildoptions.json"
+    expected = {"blas": "none", "cpu-baseline-detect": "disabled"}
+    rows = [{"name": name, "value": value} for name, value in expected.items()]
+    path.write_text(json.dumps(rows))
+    census._require_stock_linux_options(recorded_build, expected)
+    rows[0]["value"] = "auto"
+    path.write_text(json.dumps(rows))
+    with pytest.raises(ValueError, match="matching Meson options: blas"):
+        census._require_stock_linux_options(recorded_build, expected)
+
+
+def test_owned_linux_configuration_verifies_both_headers_before_installing(tmp_path):
+    proof = tmp_path / "proof"
+    generated = tmp_path / "generated"
+    public = proof / "public-config/_numpyconfig.h"
+    private = proof / "private-config/config.h"
+    cpu = proof / "private-config" / census.CPU_HEADER
+    for path, data in [(public, b"target public"), (private, b"target private"), (cpu, b"target cpu")]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    public_report = {"status": "PUBLIC_HEADER_EMITTED", "header_sha256": digest(public)}
+    private_report = {"status": "PRIVATE_HEADERS_EMITTED",
+                      "generated_sha256": {path.name: digest(path) for path in (private, cpu)}}
+    generated_headers = generated / "numpy/_core"
+    pairs = {generated_headers / public.name: public, generated_headers / private.name: private,
+             generated / "meson_cpu" / cpu.name: cpu}
+    for target in pairs:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("host config")
+    private.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="verified Linux configuration header changed"):
+        census._install_linux_config_headers(generated, proof, public_report, private_report)
+    assert all(path.read_text() == "host config" for path in pairs)
+    private.write_bytes(b"target private")
+    result = census._install_linux_config_headers(generated, proof, public_report, private_report)
+    assert result == {target: digest(path) for target, path in pairs.items()}
+    assert all(target.read_bytes() == path.read_bytes() for target, path in pairs.items())

@@ -10,11 +10,15 @@ def is_cpp_path(path):
 
 
 def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
-                   target_triple=None, source_name=None, *, line_markers=True):
+                   target_triple=None, source_name=None, *, line_markers=True, dependencies=None):
     import os
 
     from pcc.backend.definition_linkage import supports_external_odr_function_definitions
-    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+    from pcc.backend.self_backend_target_match import (
+        is_aarch64_darwin_triple,
+        is_aarch64_linux_triple,
+        is_x86_64_linux_triple,
+    )
     from pcc.frontends.c.c_abi_layout import c_target_triple
     from pcc.driver.paths import resolve_pcc_dir_from_environment
     from pcc.frontends.c.preprocessor import preprocess
@@ -30,6 +34,8 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     if is_aarch64_darwin_triple(target):
         # Keep __has_include and include lookup on the same target surface.
         defaults.append(os.path.join(directory, "include-darwin"))
+    elif is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target):
+        defaults.append(os.path.join(directory, "include-linux"))
     arguments = ["-U__STDC__",
                  "-U__STDC_VERSION__", "-D__cplusplus=201703L"]
     # Keep declarations available to targets whose own object/linker has no
@@ -56,4 +62,5 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     # for C++ diagnostics; source_name names the main file in them.
     return preprocess(source, base_dir=base_dir, include_dirs=include_dirs,
                       cpp_args=arguments, target_triple=target_triple, language="c++17",
-                      line_markers=line_markers, source_name=source_name, default_system_dirs=defaults)
+                      line_markers=line_markers, source_name=source_name, default_system_dirs=defaults,
+                      dependencies=dependencies)

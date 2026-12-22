@@ -9,7 +9,7 @@ from dataclasses import dataclass
 # Both frontends use the owned IR builder.
 from pcc.ir.compat import ir_c as ir
 from pcc.frontends.python.pipeline_targets import host_target_triple
-from pcc.backend.self_backend_target_match import target_os_name
+from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, target_os_name
 from pcc.ir.compat import add_raw_function_attribute
 from pcc.frontends.c.c_abi_layout import (
     builtin_integer_is_unsigned,
@@ -33,6 +33,7 @@ from pcc.frontends.c.codegen.c_declaration_state import (
 )
 from pcc.frontends.c.codegen.c_layout import (
     BitFieldRef,
+    floating_ir_width,
     StructFieldLayout,
     StructStorageSegment,
     ir_type_align as _ir_type_align_static,
@@ -1416,9 +1417,15 @@ class CCodeGenerator(
         return lhs, rhs, self._is_unsigned_val(lhs)
 
     def _is_floating_ir_type(self, ir_type):
-        return isinstance(ir_type, (ir.HalfType, ir.FloatType, ir.DoubleType))
+        if isinstance(ir_type, (ir.HalfType, ir.FloatType, ir.DoubleType)):
+            return True
+        return isinstance(ir_type, ir.X86FP80Type) and is_x86_64_linux_triple(str(self.module.triple))
 
     def _common_float_type(self, lhs_type, rhs_type):
+        if isinstance(lhs_type, ir.X86FP80Type):
+            return lhs_type
+        if isinstance(rhs_type, ir.X86FP80Type):
+            return rhs_type
         if isinstance(lhs_type, ir.DoubleType) or isinstance(rhs_type, ir.DoubleType):
             return _double
         if isinstance(lhs_type, ir.FloatType) or isinstance(rhs_type, ir.FloatType):
@@ -2332,6 +2339,9 @@ class CCodeGenerator(
             return ir.Constant(ir.PointerType(ir.IntType(8)), None), None
         else:
             ir_type = self._float_literal_ir_type(node.value)
+            # The IR's wide literal encoder rounds directly to x87.
+            if isinstance(ir_type, ir.X86FP80Type):
+                return ir.values.Constant(ir_type, node.value), None
             return (
                 ir.values.Constant(ir_type, self._parse_float_constant(node.value)),
                 None,
@@ -3147,7 +3157,7 @@ class CCodeGenerator(
         resolved = self._resolve_type_str(type_str)
         if isinstance(resolved, ir.Type):
             return resolved
-        return get_ir_type(resolved, str(self.module.triple))
+        return self._owned_complex_abi_type(get_ir_type(resolved, str(self.module.triple)))
 
     def _is_unsigned_type_names(self, type_str):
         """Check if a type name list resolves to an unsigned type."""
@@ -3568,20 +3578,8 @@ class CCodeGenerator(
         if self._is_floating_ir_type(val.type) and self._is_floating_ir_type(
             target_type
         ):
-            float_width = (
-                16
-                if isinstance(val.type, ir.HalfType)
-                else 32
-                if isinstance(val.type, ir.FloatType)
-                else 64
-            )
-            target_width = (
-                16
-                if isinstance(target_type, ir.HalfType)
-                else 32
-                if isinstance(target_type, ir.FloatType)
-                else 64
-            )
+            float_width = floating_ir_width(val.type)
+            target_width = floating_ir_width(target_type)
             if float_width < target_width:
                 return self.builder.fpext(val, target_type)
             if float_width > target_width:
@@ -6169,7 +6167,7 @@ class CCodeGenerator(
             return existing
         return ir.Function(self.module, ir.FunctionType(ret_type, arg_types), name=name)
 
-    def _builtin_va_list_storage(self, expr):
+    def _builtin_va_list_storage(self, expr, *, for_copy=False):
         value, addr = self.codegen(expr)
         storage = addr if addr is not None else value
         from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
@@ -6181,6 +6179,10 @@ class CCodeGenerator(
             indirect_cursor = isinstance(cursor_type, ir.PointerType)
             if indirect_cursor:
                 cursor_type = cursor_type.pointee
+            array_cursor = (for_copy and not indirect_cursor
+                            and isinstance(cursor_type, ir.ArrayType) and cursor_type.count == 1)
+            if array_cursor:
+                cursor_type = cursor_type.element
             if _is_struct_ir_type(cursor_type):
                 members = self._aggregate_member_ir_types(cursor_type)
                 if (len(members) == 4
@@ -6195,6 +6197,12 @@ class CCodeGenerator(
                     storage = value
                     if indirect_cursor:
                         storage = self.builder.load(value, name="va_list.cursor")
+                    elif array_cursor:
+                        # va_copy needs equal pointee types for its load/store.
+                        # A local list and a parameter both denote one cursor.
+                        zero = ir.Constant(int32_t, 0)
+                        storage = self.builder.gep(value, [zero, zero], inbounds=True,
+                                                   name="va_list.cursor")
         if not isinstance(getattr(storage, "type", None), ir.PointerType):
             return None
         return storage
@@ -6232,8 +6240,8 @@ class CCodeGenerator(
     def _codegen_builtin_va_copy(self, node):
         if not node.args or len(node.args.exprs) < 2:
             return ir.Constant(int64_t, 0), None
-        dst_addr = self._builtin_va_list_storage(node.args.exprs[0])
-        src_addr = self._builtin_va_list_storage(node.args.exprs[1])
+        dst_addr = self._builtin_va_list_storage(node.args.exprs[0], for_copy=True)
+        src_addr = self._builtin_va_list_storage(node.args.exprs[1], for_copy=True)
         if dst_addr is None:
             return ir.Constant(int64_t, 0), None
         if src_addr is None:

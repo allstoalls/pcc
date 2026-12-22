@@ -138,7 +138,7 @@ def test_original_numpy_longdouble_alias_both_type_branches():
 ))
 def test_alias_does_not_admit_unsupported_extended_float_values(source):
     with pytest.raises(CppDiagnostic) as error:
-        parse(source)
+        parse(source, "aarch64-unknown-linux-gnu")
     assert error.value.code == "cpp.unsupported.extended-float"
 
 

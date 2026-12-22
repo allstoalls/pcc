@@ -526,10 +526,12 @@ class ArithmeticTypes:
                 or is_enum_type(name) and not name.scoped)
 
     def value_lowering_supported(self, name):
-        # The owned backend has extended-float storage, not value/call ABI
-        # lowering. Do not pretend those C++ operations lower to binary64.
         name = unqualified(name)
-        return name != "long double" or long_double_width(self.target_triple) == 64
+        if name != "long double":
+            return True
+        from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+        width = long_double_width(self.target_triple)
+        return width == 64 or (width == 80 and is_x86_64_linux_triple(self.target_triple))
 
     def promote(self, name):
         name = unqualified(name)

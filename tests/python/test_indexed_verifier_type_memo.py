@@ -8,10 +8,15 @@ from pcc.backend import BackendUnavailable
 from pcc.backend import self_backend_verify as verify
 from pcc.backend.self_backend_ir import TypeDesc
 from pcc.backend.self_backend_kernel import (
-    TYPE_KIND_FP,
+    TYPE_KIND_ARRAY,
     get_indexed_function_kernel,
 )
 from pcc.backend.self_backend_parse import parse_self_backend_module
+
+FP80 = TypeDesc("fp", width=80)
+# A 16-byte record around one fp80 needs register classes that are not
+# implemented. The scalar itself is an executable x86-64 Linux value.
+STORAGE_ONLY = TypeDesc("struct", fields=(FP80,))
 
 
 def _function(body=None):
@@ -40,10 +45,13 @@ def test_memo_checks_first_use_and_appended_types_then_retires():
         assert not (kernel._verifier_executable_type_mask & (1 << appended))
         verify._require_executable_type_id(func, kernel, appended, "new type")
         assert kernel._verifier_executable_type_mask & (1 << appended)
-        fp80 = kernel.intern_type(TypeDesc("fp", width=80))
+        scalar = kernel.intern_type(FP80)
+        verify._require_executable_type_id(func, kernel, scalar, "extended scalar")
+        assert kernel._verifier_executable_type_mask & (1 << scalar)
+        storage = kernel.intern_type(STORAGE_ONLY)
         with pytest.raises(BackendUnavailable, match="unsupported-value-type.*x86_fp80"):
-            verify._require_executable_type_id(func, kernel, fp80, "new storage type")
-        assert not (kernel._verifier_executable_type_mask & (1 << fp80))
+            verify._require_executable_type_id(func, kernel, storage, "new storage type")
+        assert not (kernel._verifier_executable_type_mask & (1 << storage))
     finally:
         kernel._verifier_executable_type_mask = -1
     verify.verify_parsed_function(func)
@@ -57,10 +65,10 @@ def test_large_type_id_keeps_canonical_check_without_mask_overflow():
     try:
         for width in range(100, 170):
             kernel.intern_type(TypeDesc("int", width=width))
-        fp80 = kernel.intern_type(TypeDesc("fp", width=80))
-        assert fp80 >= 63
+        storage = kernel.intern_type(STORAGE_ONLY)
+        assert storage >= 63
         with pytest.raises(BackendUnavailable, match="unsupported-value-type"):
-            verify._require_executable_type_id(func, kernel, fp80, "large storage id")
+            verify._require_executable_type_id(func, kernel, storage, "large storage id")
         assert kernel._verifier_executable_type_mask == 0
     finally:
         kernel._verifier_executable_type_mask = -1
@@ -71,10 +79,11 @@ def test_failed_verification_does_not_retain_old_type_facts():
     verify.verify_parsed_function(func)
     assert kernel._verifier_executable_type_mask == -1
     type_id = kernel.intern_type(func.ret_type)
+    element = kernel.intern_type(FP80)
     # Test-only mutation between two public verification calls: a stale
-    # positive fact must not admit an extended floating ABI value.
-    kernel.type_scalars.set_unchecked(type_id * 12, TYPE_KIND_FP)
-    kernel.type_scalars.set_unchecked(type_id * 12 + 1, 80)
+    # positive fact must not admit an aggregate without an ABI class.
+    kernel.type_scalars.set_unchecked(type_id * 12, TYPE_KIND_ARRAY)
+    kernel.type_scalars.set_unchecked(type_id * 12 + 3, element)
     with pytest.raises(BackendUnavailable, match="unsupported-value-type.*return ABI"):
         verify.verify_parsed_function(func)
     assert kernel._verifier_executable_type_mask == -1

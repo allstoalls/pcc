@@ -172,6 +172,13 @@ def run_gate(
             "dependency_returncode": dependency_process.returncode,
             "exports_pyinit": _exports_pyinit(artifact),
         }
+        if dependency_process.returncode != 0:
+            raise GateError("NumPy artifact dependency inspection did not succeed")
+        if any(
+            "libpython" in name.lower() or "python.framework" in name.lower()
+            for name in dependencies
+        ):
+            raise GateError("pcc-native NumPy artifact links libpython")
         if result["artifact"]["exports_pyinit"] is not True:
             raise GateError(f"artifact does not export PyInit_{MODULE_NAME}")
 

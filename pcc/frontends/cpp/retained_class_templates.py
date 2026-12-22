@@ -309,7 +309,8 @@ class DeferredMember:
     def request(self, parser, coord):
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol = self.pending.symbol
-        if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters):
+        if (not getattr(self.instantiation.dtype, 'closure_policy_local', False)
+                and has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters)):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
@@ -436,7 +437,16 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     try:
         declaration = _parse_class_definition(
             parser, CppToken(pattern.class_key, pattern.class_key, pattern.coord), dtype)
-        parser.class_template_declarations.extend(project_class_declarations(declaration, dtype.definition))
+        definition = dtype.definition
+        if getattr(dtype, 'closure_policy_local', False) and (
+                definition.base is not None or definition.polymorphic
+                or definition.destructor is not None or definition.defaulted_constructors
+                or definition.member_templates or definition.nested_definitions or definition.friend_classes
+                or any(getattr(symbol, 'static_data_member', False)
+                       or any(getattr(method, 'method_static', False) for method in symbol.overloads)
+                       for symbol in definition.scope.names.values())):
+            unsupported(coord, 'closure policy classes require ordinary nonvirtual methods and instance storage')
+        parser.class_template_declarations.extend(project_class_declarations(declaration, definition))
         _check_redeclarations(parser, pattern, arguments, dtype.definition)
     except CppDiagnostic as error:
         raise CppDiagnostic(error.code, error.message + " (while instantiating class " + pattern.name

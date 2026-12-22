@@ -700,6 +700,7 @@ class Preprocessor:
         # main-file name is also used when markers are disabled.
         self.line_markers = False
         self.source_name = None
+        self.dependencies = None
         self._marker_next = None
 
         # Language/platform predefines only. Library names and typedefs come
@@ -1019,6 +1020,8 @@ class Preprocessor:
             raise RuntimeError("owned preprocessor: include nesting limit: " + filepath)
         with open(filepath, "r", encoding="utf-8", errors="surrogateescape") as stream:
             source = stream.read()
+        if self.dependencies is not None:
+            self.dependencies.append(filepath)
         old_file, old_line = self._file, self._line_no
         old_physical_file = self._physical_file
         self._file = filepath
@@ -1431,7 +1434,13 @@ class Preprocessor:
         elif quoted:
             directories = [current_dir] + directories
         filename = spelling[1:-1]
-        return any(os.path.isfile(os.path.join(directory, filename)) for directory in directories)
+        for directory in directories:
+            path = os.path.join(directory, filename)
+            if os.path.isfile(path):
+                if self.dependencies is not None:
+                    self.dependencies.append(os.path.abspath(path))
+                return True
+        return False
 
     @staticmethod
     def _macro_tokens(text):
@@ -1732,7 +1741,7 @@ class Preprocessor:
 
 
 def preprocess(source, base_dir=None, defines=None, include_dirs=None, cpp_args=None, target_triple=None, language="c",
-               line_markers=False, source_name=None, default_system_dirs=None):
+               line_markers=False, source_name=None, default_system_dirs=None, dependencies=None):
     """Preprocess source in the explicitly selected language (C by default).
 
     line_markers adds a GNU line marker at each discontinuity of presumed file
@@ -1742,4 +1751,5 @@ def preprocess(source, base_dir=None, defines=None, include_dirs=None, cpp_args=
                       target_triple=target_triple, language=language, default_system_dirs=default_system_dirs)
     pp.line_markers = line_markers
     pp.source_name = source_name
+    pp.dependencies = dependencies
     return pp.preprocess(source)

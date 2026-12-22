@@ -6,16 +6,16 @@ verifies the complete module and emits/inspects the real target object.
 import ast
 import re
 
-from tests.x86_64_x87_source import X87_CASES
+from tests.x86_64_x87_source import X87_CASES, X87_FIXED_COUNT
 
 _SUFFIX = 'pcc_backend_x86_64_encode'
 _REF = r'[%@][\w.$]+'
 
 
 def require_x87_static_tables(source, section, initialization):
-    expected = {'_X87_FIXED': dict(X87_CASES[:10]),
+    expected = {'_X87_FIXED': dict(X87_CASES[:X87_FIXED_COUNT]),
                 '_X87_STACK': {tuple(key.split(' ', 1)): value
-                               for key, value in X87_CASES[10:]}}
+                               for key, value in X87_CASES[X87_FIXED_COUNT:]}}
     actual = {}
     for node in ast.parse(source).body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1:

@@ -845,12 +845,14 @@ def _rewrite_missing_clang_test_headers(source):
 
 
 def _preprocess_translation_unit_source(
-    source, base_dir, use_system_cpp, include_dirs=None, cpp_args=None, target_triple=None
+    source, base_dir, use_system_cpp, include_dirs=None, cpp_args=None, target_triple=None, dependencies=None
 ):
     codestr = _rewrite_embed_directives(
         _rewrite_missing_clang_test_headers(_strip_ignored_clang_pragmas(source))
     )
     if use_system_cpp:
+        if dependencies is not None:
+            raise ValueError("dependency recording requires owned preprocessing")
         codestr = CEvaluator._system_cpp(
             codestr,
             base_dir,
@@ -865,7 +867,7 @@ def _preprocess_translation_unit_source(
             base_dir=base_dir,
             include_dirs=include_dirs,
             cpp_args=list(_OWNED_C_EXTENSION_COMPAT_DEFINES) + list(cpp_args or []),
-            target_triple=target_triple,
+            target_triple=target_triple, dependencies=dependencies,
         )
     return _normalize_preprocessed_source(codestr, target_triple, strip_asm=bool(use_system_cpp))
 
@@ -1030,6 +1032,7 @@ def _compile_translation_unit_artifact_job(
     target_triple=None,
     fsanitize=None,
     evaluation_entry=None,
+    dependencies=None,
 ):
     unit_base_dir = os.path.dirname(unit.path) if unit.path else base_dir
     from pcc.frontends.cpp.driver import is_cpp_path, preprocess_cpp
@@ -1039,6 +1042,7 @@ def _compile_translation_unit_artifact_job(
         codestr = preprocess_cpp(
             unit.source, base_dir=unit_base_dir, include_dirs=include_dirs,
             cpp_args=cpp_args, target_triple=target_triple, source_name=unit.name,
+            dependencies=dependencies,
         )
     else:
         codestr = _preprocess_translation_unit_source(
@@ -1047,7 +1051,7 @@ def _compile_translation_unit_artifact_job(
             use_system_cpp,
             include_dirs=include_dirs,
             cpp_args=cpp_args,
-            target_triple=target_triple,
+            target_triple=target_triple, dependencies=dependencies,
         )
 
     # SEC-P1-UBSAN: when opt-in trapping is active the emitted IR differs from
@@ -1256,8 +1260,9 @@ class CEvaluator(object):
         cache_dir=None,
         use_compile_cache=True,
         frontend_opt_level=None,
+        dependencies=None,
     ):
-        if jobs <= 1 or len(units) <= 1:
+        if jobs <= 1 or len(units) <= 1 or dependencies is not None:
             return [
                 _compile_translation_unit_artifact_job(
                     unit,
@@ -1270,6 +1275,7 @@ class CEvaluator(object):
                     frontend_opt_level,
                     self.backend_sig,
                     self.target_triple,
+                    dependencies=dependencies,
                 )
                 for unit in units
             ]
@@ -1333,6 +1339,8 @@ class CEvaluator(object):
         use_compile_cache=True,
         cache_dir=None,
         frontend_opt_level=None,
+        *,
+        dependencies=None,
     ):
         if use_system_cpp is None:
             use_system_cpp = self.backend != "self" and self._has_system_cpp()
@@ -1346,7 +1354,7 @@ class CEvaluator(object):
             cpp_args=cpp_args,
             cache_dir=cache_dir,
             use_compile_cache=use_compile_cache,
-            frontend_opt_level=frontend_opt_level,
+            frontend_opt_level=frontend_opt_level, dependencies=dependencies,
         )
         compiled_units = [_artifact_to_compiled_unit(artifact) for artifact in artifacts]
         _raise_if_duplicate_external_definitions(compiled_units)
@@ -1454,6 +1462,8 @@ class CEvaluator(object):
         emit_asm=None,
         emit_llvm=None,
         optimize=True,
+        *,
+        pic: bool = False,
     ):
         """Emit compiled translation units to file(s) instead of running."""
         self._emit_compiled_units_self_backend(
@@ -1462,6 +1472,7 @@ class CEvaluator(object):
             emit_asm=emit_asm,
             emit_llvm=emit_llvm,
             optimize=optimize,
+            pic=pic,
         )
         return
 
@@ -1627,6 +1638,8 @@ class CEvaluator(object):
         emit_asm=None,
         emit_llvm=None,
         optimize=True,
+        *,
+        pic: bool = False,
     ):
         prepared_units = (
             self._prepare_self_backend_units(compiled_units, optimize=optimize)
@@ -1656,6 +1669,10 @@ class CEvaluator(object):
                 os.environ.get(_SELF_OBJECT_EMITTER_ENV),
                 target_identity,
             )
+        if pic and (not emit_obj or emit_asm or emit_llvm
+                    or target_identity != "self-x86_64-linux-v0"
+                    or object_emitter != _SELF_OBJECT_EMITTER_PCC):
+            raise BackendUnavailable("PIC requires owned Linux x86-64 object-only emission")
         asm_text = ""
         if emit_asm or (emit_obj and object_emitter != _SELF_OBJECT_EMITTER_PCC):
             asm_text = self._self_backend_asm_text(prepared_units)
@@ -1740,8 +1757,21 @@ class CEvaluator(object):
                     from pcc.backend.owned_elf_link import assemble
                     from pcc.backend.relocatable_merge import merge_elf_objects
 
-                    objects = [assemble(emit_self_asm(unit[1]), parse_self_backend_target_triple(unit[1]))
-                               for unit in prepared_units]
+                    if pic:
+                        from pcc.backend.self_backend_x86_64_linux import _emit_x86_64_module
+                        from pcc.backend.x86_64_pic import validate_pic_relocations
+
+                        objects = []
+                        for text in ir_texts:
+                            native = assemble(
+                                _emit_x86_64_module(text, pic=True),
+                                parse_self_backend_target_triple(text),
+                            )
+                            validate_pic_relocations(native)
+                            objects.append(native)
+                    else:
+                        objects = [assemble(emit_self_asm(unit[1]), parse_self_backend_target_triple(unit[1]))
+                                   for unit in prepared_units]
                     object_bytes = emit_relocatable(merge_elf_objects(objects))
                 elif target_identity == "self-x86_64-windows-v0":
                     from pcc.backend.coff_x86_64 import assemble, emit_object

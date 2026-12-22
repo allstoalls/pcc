@@ -15,6 +15,7 @@ from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+from pcc.frontends.c.codegen.c_float_constants import ConstFloatValue
 from pcc.frontends.c.codegen.c_layout import complex_element_type, complex_ir_type, is_complex_ir_type
 from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t
 
@@ -26,18 +27,38 @@ class ComplexInitializerError(CodegenError):
 
 
 class CComplexLoweringMixin:
+    def _owned_complex_abi_type(self, pair):
+        if not is_complex_ir_type(pair) or str(complex_element_type(pair)) != "x86_fp80":
+            return pair
+        from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
+        if not is_x86_64_linux_triple(str(self.module.triple)):
+            return pair
+        name = "pcc.c.sysv.complex_x87"
+        # Reserve a distinct ABI identity; a C++ struct with these same two
+        # elements uses the ordinary aggregate return convention.
+        identified = self.module.context.get_identified_type(name)
+        if identified.is_opaque:
+            element = complex_element_type(pair)
+            from pcc.ir.compat import set_struct_body
+            set_struct_body(identified, [element, element])
+            identified.is_complex = True
+        return identified
+
     def _complex_constructor_element(self, node):
         args = node.args.exprs if node.args else ()
         if len(args) != 2:
             raise CodegenError("__builtin_complex requires two real floating arguments")
         real = self._infer_sizeof_operand_ir_type(args[0])
         imag = self._infer_sizeof_operand_ir_type(args[1])
-        if not isinstance(real, (ir.FloatType, ir.DoubleType)) or real != imag:
-            raise CodegenError("__builtin_complex requires matching float or double arguments")
+        supported = isinstance(real, (ir.FloatType, ir.DoubleType))
+        if str(real) == "x86_fp80":
+            supported = str(self._owned_complex_abi_type(complex_ir_type(real))) == "%pcc.c.sysv.complex_x87"
+        if not supported or real != imag:
+            raise CodegenError("__builtin_complex requires matching supported floating arguments")
         return real
 
     def _complex_constructor_type(self, node):
-        return complex_ir_type(self._complex_constructor_element(node))
+        return self._owned_complex_abi_type(complex_ir_type(self._complex_constructor_element(node)))
 
     def _codegen_complex_constructor(self, node):
         # Construct both components directly. Multiplying the imaginary
@@ -84,14 +105,15 @@ class CComplexLoweringMixin:
         """
         if is_complex_ir_type(ir_type) and not isinstance(
                 complex_element_type(ir_type), (ir.FloatType, ir.DoubleType)):
-            raise CodegenError(GAP + " for by-value extended long double components")
+            if str(ir_type) != "%pcc.c.sysv.complex_x87":
+                raise CodegenError(GAP + " for by-value extended long double components")
 
     def _complex_common_type(self, lhs_type, rhs_type):
         """C11 6.3.1.8: the common real type decides the complex result type."""
         self._require_complex_arithmetic(lhs_type, rhs_type)
         lhs = complex_element_type(lhs_type) if is_complex_ir_type(lhs_type) else lhs_type
         rhs = complex_element_type(rhs_type) if is_complex_ir_type(rhs_type) else rhs_type
-        return complex_ir_type(self._usual_arithmetic_conversion_ir_type(lhs, rhs))
+        return self._owned_complex_abi_type(complex_ir_type(self._usual_arithmetic_conversion_ir_type(lhs, rhs)))
 
     def _convert_complex(self, value, target_type, target_unsigned=None):
         """C11 6.3.1.6-7 conversions to, from and between complex types."""
@@ -204,6 +226,8 @@ class CComplexLoweringMixin:
 
     def _const_complex_parts(self, node, element):
         """Fold a static complex initializer to Python component values."""
+        if not isinstance(element, (ir.FloatType, ir.DoubleType)):
+            raise ComplexInitializerError(GAP + " for extended static complex initialization")
         if (isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID)
                 and node.name.name == "__builtin_complex"):
             source = self._complex_constructor_element(node)
@@ -257,15 +281,41 @@ class CComplexLoweringMixin:
         except OverflowError:
             return math.copysign(float("inf"), value)
 
+    def _const_extended_real_component(self, node):
+        # Fold at the literal's own precision before promoting to x87.
+        # Never go through host binary64 for a source long-double literal.
+        if isinstance(node, c_ast.UnaryOp) and node.op in ("+", "-"):
+            value = self._const_extended_real_component(node.expr)
+            return value if node.op == "+" else -value
+        if isinstance(node, c_ast.Constant) and node.type in ("float", "double", "long double"):
+            typ = self._float_literal_ir_type(node.value)
+            width = 80 if isinstance(typ, ir.X86FP80Type) else 32 if isinstance(typ, ir.FloatType) else 64
+            return ConstFloatValue.convert(ConstFloatValue.parse(node.value, width), 80)
+        inferred = self._infer_sizeof_operand_ir_type(node)
+        if isinstance(inferred, ir.IntType):
+            value = self._eval_const_numeric(node)
+            if isinstance(value, int):
+                return ConstFloatValue.convert(value, 80)
+        raise ComplexInitializerError(GAP + " for computed extended static complex components")
+
+    def _const_extended_complex_values(self, node):
+        if (isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID)
+                and node.name.name == "__builtin_complex"):
+            self._complex_constructor_element(node)
+            return tuple(self._const_extended_real_component(arg) for arg in node.args.exprs)
+        return self._const_extended_real_component(node), ConstFloatValue.parse("0.0", 80)
+
     def _const_complex_values(self, init_node, ir_type):
         """The folded component pair, or None for an empty initializer."""
         node = self._complex_initializer_node(init_node)
         if node is None:
             return None
         element = complex_element_type(ir_type)
-        if not isinstance(element, (ir.FloatType, ir.DoubleType)):
-            raise ComplexInitializerError(GAP + " for a static initializer with " + str(element) + " components")
         try:
+            if str(ir_type) == "%pcc.c.sysv.complex_x87":
+                return self._const_extended_complex_values(node)
+            if not isinstance(element, (ir.FloatType, ir.DoubleType)):
+                raise ComplexInitializerError(GAP + " for a static initializer with " + str(element) + " components")
             return self._const_complex_parts(node, element)
         except ComplexInitializerError:
             raise
@@ -277,12 +327,18 @@ class CComplexLoweringMixin:
         if values is None:
             return self._zero_initializer(ir_type)
         element = complex_element_type(ir_type)
+        if str(ir_type) == "%pcc.c.sysv.complex_x87":
+            from pcc.backend.wide_float import llvm_float_literal
+            return ir.Constant(ir_type, [ir.Constant(element, llvm_float_literal(value.bits, 80))
+                                         for value in values])
         return ir.Constant(ir_type, [self._ir_constant_from_value(element, value) for value in values])
 
     def _const_complex_bytes(self, init_node, ir_type):
         values = self._const_complex_values(init_node, ir_type)
         if values is None:
             return self._zero_bytes(self._ir_type_size(ir_type))
+        if str(ir_type) == "%pcc.c.sysv.complex_x87":
+            return [ir.Constant(int8_t, byte) for value in values for byte in value.bits.to_bytes(16, "little")]
         code = "f" if isinstance(complex_element_type(ir_type), ir.FloatType) else "d"
         packed = struct.pack(("<" if self._is_little_endian() else ">") + code + code, *values)
         return [ir.Constant(int8_t, byte) for byte in packed]

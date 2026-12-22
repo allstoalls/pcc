@@ -70,7 +70,6 @@ def test_direct_double_complex_actual_provider_and_c_caller(tmp_path,target):
 
 
 @pytest.mark.parametrize("source",[
-    "long double _Complex f(long double _Complex z){return z;}",
     "double _Complex f(double _Complex z){return unknown(z);}",
     "double _Complex f(double _Complex z){if(0){return z*z;}return z;}",
 ])
@@ -234,3 +233,57 @@ def test_complex_typedef_values_need_a_qualified_target(source):
     assert emit_owned_object(compile_for(TARGETS[0])[0][1], TARGETS[0])
     with pytest.raises(CodegenError, match="C complex types are not implemented for target"):
         compile_for("x86_64-pc-windows-msvc")
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_linux_float_complex_components_are_prototyped_and_owned(tmp_path, target):
+    _, provider = _provider(tmp_path, target)
+    obj = parse_relocatable(provider)
+    defined = {symbol.name for symbol in obj.symbols if symbol.section_index}
+    assert {"crealf", "cimagf"} <= defined
+    payload = _owned_c("""#include <complex.h>
+float observe_real(float complex z) {return crealf(z);}
+float observe_imag(float complex z) {return cimagf(z);}
+""", "float-component-caller.c", target)
+    caller = parse_relocatable(payload)
+    assert {s.name for s in caller.symbols if s.name and not s.section_index} == {
+        "crealf", "cimagf",
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))
+def test_linux_float_complex_component_bits_against_gcc(tmp_path):
+    target = TARGETS[0]
+    _, provider = _provider(tmp_path, target)
+    _, numeric = _numeric(tmp_path, target)
+    errno = _owned_c(ERRNO_SINK, "component-errno-observer.c")
+    for name, blob in (("provider.o", provider), ("numeric.o", numeric), ("errno.o", errno)):
+        (tmp_path / name).write_bytes(blob)
+    c = tmp_path / "float-oracle.c"
+    c.write_text(r"""
+#include <complex.h>
+#include <stdint.h>
+#include <string.h>
+static float from_bits(uint32_t x) { float f; memcpy(&f, &x, 4); return f; }
+static uint32_t bits(float f) { uint32_t x; memcpy(&x, &f, 4); return x; }
+int main(void) {
+    const uint32_t values[] = {0, 0x80000000u, 1, 0x807fffffu, 0x3f800000u,
+                              0x7f800000u, 0x7fc12345u};
+    for (unsigned r = 0; r < 7; ++r) {
+        for (unsigned i = 0; i < 7; ++i) {
+            float complex z = CMPLXF(from_bits(values[r]), from_bits(values[i]));
+            if (bits(crealf(z)) != values[r] || bits(cimagf(z)) != values[i]) return 1;
+        }
+    }
+    return 0;
+}
+""")
+    gcc = shutil.which("gcc")
+    assert gcc is not None
+    exe = tmp_path / "float-oracle"
+    subprocess.run([gcc, "-std=c17", "-pedantic-errors", "-O0", "-fno-builtin",
+                    str(c), str(tmp_path / "provider.o"), str(tmp_path / "numeric.o"),
+                    str(tmp_path / "errno.o"), "-o", str(exe)],
+                   capture_output=True, timeout=30, check=True)
+    subprocess.run([str(exe)], capture_output=True, timeout=20, check=True)
