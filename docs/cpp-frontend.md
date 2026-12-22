@@ -170,12 +170,18 @@ expressions remain in the C AST, so their effects are evaluated before return
 or statement completion; no lifetime semantics are erased by this scalar slice.
 
 The emitted fundamental template signatures use Itanium parameter identities
-and substitutions, including the dependent return type. Weak/COMDAT ODR
-publication is **not** implemented: two translation units instantiating the
-same function currently fail at the owned linker's duplicate strong symbol
-check. The corresponding G++17 reference succeeds; a reference-only pass is not
-owned multi-TU template support. No candidate is silently deleted and no
-specialization is silently made TU-local to conceal that missing ABI behavior.
+and substitutions, including the dependent return type. Two translation units
+can instantiate the same function.
+
+Inline functions, functions that a class defines in its body and implicit
+instantiations are weak definitions. A unit emits only those that it calls or
+whose address it needs, so a header adds no reference to what its unused inline
+functions call. An explicit instantiation is always emitted. A branch of an
+`if` statement that a constant condition never takes is checked, but it is not
+emitted unless a label leads into it. A call in a dead operand of `?:`, `&&` or
+`||` still needs a definition. The
+[tests](../tests/cpp/test_cpp_shared_definitions.py) link two units and compare
+the emitted functions. Windows has no shared definitions yet.
 
 Extended `long double` value/call ABI lowering is still missing on targets whose
 format exceeds binary64. An executed x86-64 test retaining a `long double`
@@ -746,9 +752,6 @@ scalars. The product and the quotient of two complex values are diagnosed. The
 class is incomplete on Windows, and `complex<long double>` on Linux arm64. The
 [library tests](../tests/cpp/test_cpp_library_values.py) compare these classes with
 another standard library.
-
-Members of these classes that a unit does not use add nothing to its object
-file.
 
 ### Class members and declarations used by C-style headers
 

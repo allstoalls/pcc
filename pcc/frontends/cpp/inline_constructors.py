@@ -143,8 +143,5 @@ def project_definition(parser, pending):
 
 def publish_definitions(parser, definition, pending_definitions):
     """Project ordinary inline definitions after all class prototypes."""
-    library = definition.scope.namespace_path()[:1] == ("std",) and not definition.polymorphic
     for pending in pending_definitions:
         definition.method_declarations.append(project_definition(parser, pending))
-        if library:
-            parser.inline_functions.add(pending.declaration.name)

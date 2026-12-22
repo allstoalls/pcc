@@ -13,7 +13,6 @@ import sys
 
 import pytest
 
-from pcc.backend.elf_x86_64 import ElfError
 from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.owned_execution import (
     Execution,
@@ -80,14 +79,12 @@ MULTI_TU_TEMPLATE = (
 )
 
 
-def test_cpp_template_multi_tu_exposes_unimplemented_weak_odr(owned_only, tmp_path):
-    output = tmp_path / "unsupported-template-odr"
-    with pytest.raises(
-        ElfError, match="duplicate strong definition of '_Z2idIiET_S0_'"
-    ):
-        artifact = compile_host_cpp(MULTI_TU_TEMPLATE)
-        write_host_executable(artifact, output)
-    assert not output.exists()
+def test_cpp_template_multi_tu_links_one_weak_instance(owned_only, tmp_path):
+    output = tmp_path / "template-odr"
+    artifact = compile_host_cpp(MULTI_TU_TEMPLATE)
+    assert all("define weak_odr i32 @_Z2idIiET_S0_(" in ir for ir in artifact.ir)
+    write_host_executable(artifact, output)
+    assert output.exists()
 
 
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])

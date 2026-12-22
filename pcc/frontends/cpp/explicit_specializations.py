@@ -154,7 +154,6 @@ def _declare(parser, selected, name, inline, constexpr, parameters, symbols, par
     if inline and not selected.internal_linkage:
         selected.explicit_inline = True
         selected.definition_linkage = declaration.definition_linkage = "external_odr"
-        parser.inline_functions.add(selected.c_name)
     parsing = parser.parsing_template
     parser.parsing_template = False
     try:

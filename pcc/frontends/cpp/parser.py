@@ -265,7 +265,6 @@ class CppParser:
         self.function_names = {}
         self.function_name_objects = []
         # The C names of external inline functions defined at namespace scope.
-        self.inline_functions = set()
         # The parameter scope while a retained template body is being bound.
         self.retained_parameters = None
         # Whether `typename T::name` may stay dependent in this declaration.
@@ -341,7 +340,7 @@ class CppParser:
             from pcc.frontends.cpp.class_result_abi import c_declaration as result_register_record
             declarations.insert(0, result_register_record(tokens[0].coord))
         from pcc.frontends.cpp.inline_functions import drop_unused
-        declarations = drop_unused(declarations, self.inline_constant_objects + instances, self.inline_functions)
+        declarations, instances = drop_unused(self, declarations, instances)
         if self.function_name_objects:
             from pcc.frontends.cpp.function_names import used_objects
             declarations = used_objects(self, declarations + instances) + declarations
@@ -2213,7 +2212,6 @@ class CppParser:
                                         'external inline functions require external-ODR definition linkage', name.coord)
                 symbol.explicit_inline = True
                 symbol.definition_linkage = declaration.definition_linkage = 'external_odr'
-                self.inline_functions.add(symbol.c_name)
             return self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                             declaration, this_symbol, member_owner, name.coord)
         declaration = self._decl(symbol.c_name, result_type, name.coord)
@@ -2246,7 +2244,6 @@ class CppParser:
             # the body: do not turn one inline static local into one per TU.
             symbol.explicit_inline = True
             symbol.definition_linkage = declaration.definition_linkage = "external_odr"
-            self.inline_functions.add(symbol.c_name)
         from pcc.frontends.cpp.constant_calls import bind_body
         return bind_body(self, symbol, parameter_scope.parent, parameter_symbols,
                          lambda: self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
@@ -2533,7 +2530,8 @@ class CppParser:
             if alternative is not None:
                 children.append(alternative)
             return Pattern("if-constexpr" if constant else "if", token.coord, children=children)
-        return c_ast.If(condition.node, consequent, alternative, token.coord)
+        from pcc.frontends.cpp.inline_functions import if_statement
+        return if_statement(self._constant_fact(condition), condition.node, consequent, alternative, token.coord)
 
     def _init_declarator_list(self, base, for_init):
         """Each init-declarator after a `,` is its own declaration ([dcl.decl]/3)."""
@@ -4814,7 +4812,8 @@ class CppParser:
             consequent = self._instantiate_statement(pattern.children[1], bindings, environment)
             alternative = (self._instantiate_statement(pattern.children[2], bindings, environment)
                            if len(pattern.children) > 2 else None)
-            return c_ast.If(condition.node, consequent, alternative, coord)
+            from pcc.frontends.cpp.inline_functions import if_statement
+            return if_statement(self._constant_fact(condition), condition.node, consequent, alternative, coord)
         if kind == "if-constexpr":
             # [stmt.if]/2: the discarded substatement is not instantiated.
             condition = self._constant_condition_value(
@@ -4898,8 +4897,11 @@ class CppParser:
             else:
                 environment[id(symbol)] = Expression(address, dtype, True)
         declaration = self._decl(instance.c_name, instance.dtype, origin.coord)
+        from pcc.backend.definition_linkage import supports_external_odr_function_definitions
         if instance.internal_linkage:
             declaration.storage = ["static"]
+        elif supports_external_odr_function_definitions(self.types.target_triple):
+            instance.definition_linkage = declaration.definition_linkage = "external_odr"
         declaration.type = c_ast.FuncDecl(c_ast.ParamList(parameters, origin.coord),
                                           declaration.type, origin.coord)
         previous_return = self.return_type

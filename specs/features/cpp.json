@@ -851,6 +851,30 @@
       }
     },
     {
+      "id": "cpp.shared-definitions",
+      "title": "Weak definitions of inline functions and template instances",
+      "chapter_ids": [
+        "temp.inst",
+        "dcl.inline"
+      ],
+      "scope": "Inline functions, functions defined in a class and implicit instantiations are weak and emitted only where they are used. Explicit instantiations are always emitted. The branch that a constant if condition never takes is not emitted. Not on Windows. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_shared_definitions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a71607015c87cfa418f08df9e48dfde12326abcc6bd5ba589a1d3a909fe83a45",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/inline_functions.py",
+            "sha256": "1a7e2c3df40a4952eda7d8f090c94e70bb356968971348ed3103acd900330cbd"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.conversion-functions",
       "title": "Conversion functions to scalar types",
       "chapter_ids": [
