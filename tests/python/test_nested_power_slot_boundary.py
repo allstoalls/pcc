@@ -236,6 +236,8 @@ def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rh
     else:
         source = ("def probe():\n    value = 2\n    value **= " + rhs
                   + "\n    return value\n")
+        # A name's augmented assignment dispatches on both operands' tags.
+        helper = "py_obj_inplace_op"
     text = emit(source)
     verify_ir_text(text)
     assert len(_calls(text, "py_int_pow")) == 1
@@ -244,6 +246,15 @@ def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rh
     selected = "py_obj_inplace_op" if target == "name" else kernel
     assert [len(_calls(text, name)) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")] == [
         int(name == selected) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")]
+
+
+@pytest.mark.parametrize("expression", ("(base ** exponent) ** 2", "2 ** (base ** exponent)",
+                                        "(base ** exponent) ** exponent"))
+def test_object_power_result_selects_the_outer_power_by_its_tag(expression):
+    source = "def probe(base, exponent):\n    return slot_operand_probe(" + expression + ")\n"
+    text = _emit(source)
+    verify_ir_text(text)
+    assert len(assert_rooted_power(_probe_function(text), "py_obj_pow")) == 2
 
 
 @pytest.mark.parametrize("target", ("name", "typed-self"))

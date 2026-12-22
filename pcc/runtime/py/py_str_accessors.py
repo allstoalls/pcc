@@ -2275,6 +2275,11 @@ def py_str_rindex_of_range(s, sub, start: int, end: int) -> int:
 def py_textwrap_dedent(s):
     if ptr_is_null(s) != 0:
         return null()
+    value = s
+    s = py_str_payload(value)
+    if ptr_is_null(s) != 0:
+        py_raise_type_named_error(cstr("expected str object, not '"), value, cstr("'"))
+        return null()
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     margin_start: int = -1
