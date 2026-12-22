@@ -121,11 +121,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         pointee = plain
         while isinstance(pointee, (PointerType, ReferenceType)):
             pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType) else pointee.pointee)
-        local_capture_parameter = (not outside and getattr(owner, 'closure_policy_local', False)
-                                   and isinstance(plain, ReferenceType) and not plain.rvalue
-                                   and isinstance(plain.referent, ConstType)
-                                   and getattr(pointee, 'closure_outer_scope', None))
-        if (is_class_type(pointee) and pointee.internal_linkage and not deleted and not local_capture_parameter
+        if (is_class_type(pointee) and pointee.internal_linkage and not deleted
                 and not (static_definitions(owner) and static_definitions(pointee))):
             raise CppDiagnostic("cpp.unsupported.class-linkage", "constructor signatures with internal-linkage class types require ABI support", name.coord)
         if is_enum_type(pointee) and pointee.internal_linkage and not static_definitions(owner):
@@ -214,8 +210,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         defer_definition(definition, symbol, parameter_scope, declaration, this)
         return declaration
     if inline_definition:
-        if (owner.internal_linkage and not getattr(owner, 'closure_policy_local', False)
-                and not static_definitions(owner)):
+        if owner.internal_linkage and not static_definitions(owner):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class constructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition

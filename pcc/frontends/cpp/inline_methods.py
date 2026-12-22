@@ -12,9 +12,11 @@ def static_definitions(owner):
     """Whether the functions that the class `owner` defines are static in this unit.
 
     They are if the class is in an unnamed namespace, or has a template argument
-    from one. A local class has no name that is unique in the unit, so its
-    functions stay a gap.
+    from one. The class of a lambda-expression has a name that is unique in the
+    unit. Another local class has none, so its functions stay a gap.
     """
+    if owner.closure is not None:
+        return True
     scope = owner.declaration_scope
     while scope is not None and scope.kind == 'class':
         scope = scope.parent

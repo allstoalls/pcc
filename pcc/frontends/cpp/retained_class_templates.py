@@ -330,9 +330,8 @@ class DeferredMember:
     def request(self, parser, coord):
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol = self.pending.symbol
-        if (not getattr(self.instantiation.dtype, 'closure_policy_local', False)
-                and has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
-                                      unnamed_namespaces=not symbol.internal_linkage)):
+        if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
+                             unnamed_namespaces=not symbol.internal_linkage):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
@@ -377,7 +376,8 @@ _CONTEXT = (
     ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
-    ("temporary_storage", None), ("unevaluated_depth", 0), ("function_jumps", None), ("constexpr_if_depth", 0),
+    ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),
+    ("function_jumps", None), ("constexpr_if_depth", 0),
     ("class_result_projection", None), ("class_result_constructed_returns", None),
     ("class_result_object", None), ("full_expression", None),
     ("class_template_method", None),
@@ -499,14 +499,6 @@ def instantiate(parser, dtype, pattern, arguments, coord):
         declaration = _parse_class_definition(
             parser, CppToken(pattern.class_key, pattern.class_key, pattern.coord), dtype)
         definition = dtype.definition
-        if getattr(dtype, 'closure_policy_local', False) and (
-                definition.base is not None or definition.polymorphic
-                or definition.destructor is not None or definition.defaulted_constructors
-                or definition.member_templates or definition.nested_definitions or definition.friend_classes
-                or any(getattr(symbol, 'static_data_member', False)
-                       or any(getattr(method, 'method_static', False) for method in symbol.overloads)
-                       for symbol in definition.scope.names.values())):
-            unsupported(coord, 'closure policy classes require ordinary nonvirtual methods and instance storage')
         parser.class_template_declarations.extend(project_class_declarations(declaration, definition))
         _check_redeclarations(parser, pattern, arguments, dtype.definition)
     except CppDiagnostic as error:

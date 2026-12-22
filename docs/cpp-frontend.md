@@ -557,6 +557,19 @@ objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
 `decltype(auto)` are diagnosed
 ([loop tests](../tests/cpp/test_cpp_range_loops.py)).
 
+Each lambda-expression in a function body defines a closure class
+(`closures.py`). Automatic objects, `this` and init-captures can be captured,
+by copy or by reference, and a capture default captures what the body names.
+The result type can be deduced. Closures can be template arguments, and a
+specialization for one is local to the unit. Generic lambdas, conversion to a
+function pointer, `*this` captures, copies of arrays or of classes that are not
+copied trivially, and lambdas outside functions are diagnosed
+([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
+
+An assignment to a class object evaluates its right operand first, also when
+it calls an operator function
+([order tests](../tests/cpp/test_cpp_assignment_order.py)).
+
 Parameters, results and locals can be rvalue references (`references.py`). They
 bind to an xvalue or to a temporary, which a local reference keeps for its
 block. Move constructors and move assignments take part in overload resolution,
@@ -751,7 +764,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, parameter packs, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
 | Exceptions | Throw/catch matching, unwind cleanup, rethrow and noexcept; never erase handlers or destructors |
-| Statements | Remaining control flow, lambdas, captures, structured bindings and statement attributes |
+| Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |
 
@@ -771,7 +784,7 @@ header that their error names:
 | --- | --- | --- |
 | Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. |
 | `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
-| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, lambdas in templates, array classes with destructors, `try` and `catch` |
+| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, array classes with destructors, `try` and `catch` |
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)

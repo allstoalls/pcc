@@ -224,10 +224,7 @@ def call(parser, operator, operands, coord):
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.empty_values import empty_value
     from pcc.frontends.cpp.inheritance import find_member
-    from pcc.frontends.cpp.member_template_calls import has_templates
-    from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.references import ordinary_class_result_context
-    from pcc.frontends.cpp.sema import resolve_overload
     from pcc.frontends.cpp.types import unqualified
     name = 'operator' + operator
     if name not in OPERATOR_CODES or not ordinary_class_result_context(parser):
@@ -254,8 +251,17 @@ def call(parser, operator, operands, coord):
             return None
         return through_temporary(parser, receiver, coord,
                                  lambda held: call(parser, operator, (held, *arguments), coord))
-    if operator in COMPOUND_ASSIGNMENTS:
-        require_unobservable_receiver(receiver, coord)
+    if operator in COMPOUND_ASSIGNMENTS and _observable(receiver.node):
+        return _right_operand_first(parser, arguments[0], coord,
+                                    lambda held: _call(parser, operator, receiver, (held,), group, functions, coord))
+    return _call(parser, operator, receiver, arguments, group, functions, coord)
+
+
+def _call(parser, operator, receiver, arguments, group, functions, coord):
+    from pcc.frontends.cpp.member_template_calls import has_templates
+    from pcc.frontends.cpp.members import call_member, select_member_overload
+    from pcc.frontends.cpp.sema import resolve_overload
+    operands = (receiver, *arguments)
     if group is not None and functions is not None and has_templates(group):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'ranking member and non-member operator functions is not implemented', coord)
@@ -277,11 +283,51 @@ def call(parser, operator, operands, coord):
     return parser._call_expression(functions, list(operands), coord)
 
 
-def require_unobservable_receiver(receiver, coord):
-    """[expr.ass]/1: the right operand is sequenced before the left one."""
+def assigned_in_order(parser, receiver, argument, coord, use):
+    """`use(argument)`, which evaluates `receiver`, sequenced after the evaluation of `argument`."""
     if _observable(receiver.node):
+        return _right_operand_first(parser, argument, coord, use)
+    return use(argument)
+
+
+def _right_operand_first(parser, argument, coord, use):
+    """[expr.ass]/1: the right operand of an assignment is sequenced before the left one.
+
+    The operand is evaluated into a local: the address of its object, its
+    value, or the object that a class prvalue creates.
+    """
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_temporaries import after, through_object
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import xvalue
+    from pcc.frontends.cpp.types import PointerType, array_type, contains_function, unqualified
+    if pending_node(argument.node):
+        return through_object(parser, argument, coord, lambda held: use(xvalue(held, coord)))
+    if getattr(argument.dtype, 'cpp_braced_list', False) or contains_function(argument.dtype):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'the right operand of this assignment must be evaluated before the left one', coord)
+    denoted = argument if argument.xvalue_object is None else argument.xvalue_object
+    name = parser._fresh_projection_name('__pcc_cpp_right_operand_')
+    held = c_ast.ID(name, coord)
+    if denoted.lvalue and not argument.by_value and not argument.bit_field:
+        node = denoted.node
+        address = (node.expr if isinstance(node, c_ast.UnaryOp) and node.op == '*'
+                   else c_ast.UnaryOp('&', node, coord))
+        capture = parser._decl(name, PointerType(argument.dtype), coord, address)
+        value = Expression(c_ast.UnaryOp('*', held, coord), argument.dtype, True,
+                           constant_fact=argument.constant_fact)
+        if denoted is not argument:
+            value = xvalue(value, coord)
+    elif is_class_type(argument.dtype) or array_type(argument.dtype):
+        capture = parser._decl(name, unqualified(argument.dtype), coord, argument.node)
+        value = xvalue(Expression(held, unqualified(argument.dtype), True, discarded_known=True), coord)
+    else:
+        dtype = unqualified(argument.dtype)
+        capture = parser._decl(name, dtype, coord, argument.node)
+        value = Expression(held, dtype, null_pointer=argument.null_pointer, constant_fact=argument.constant_fact)
+    return after(parser, capture, use(value), coord)
 
 
 def arrow_receiver(parser, expression, coord):

@@ -68,6 +68,8 @@ class ClassType:
         # A class-virt-specifier belongs to this canonical nominal identity,
         # not a spelling, typedef, projected C tag or individual declaration.
         self.is_final = False
+        # What the body of a lambda-expression can name, if this is its class (closures.py).
+        self.closure = None
 
     @property
     def complete(self):
@@ -280,7 +282,8 @@ class ClassDefinition:
         # [dcl.init.aggr]/1 admits public non-virtual bases in C++17, but their
         # leading base elements are not modeled; keep derived classes outside
         # aggregate initialization (an explicit boundary at its use).
-        return (not self.polymorphic and self.base is None
+        # The class of a lambda-expression is none ([expr.prim.lambda.closure]/1).
+        return (not self.polymorphic and self.base is None and self.dtype.closure is None
                 and all(not getattr(constructor, "constructor_user_provided", True)
                         and not getattr(constructor, "constructor_explicit", False)
                         for constructor in self.constructors.overloads)
@@ -750,7 +753,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.static_data_members import declare_placeholder
                 if declare_placeholder(parser, definition):
                     continue
-            if token.value == "constexpr" or token.value == "__attribute__" and _internal_linkage_ahead(parser):
+            if (token.value == "constexpr" or token.value == "__attribute__" and _internal_linkage_ahead(parser)
+                    or token.value == "auto" and parser._trailing_result_ahead()):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             if token.value == "enum":

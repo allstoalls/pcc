@@ -144,7 +144,7 @@ def temporary(parser, dtype, coord):
     if not parser._accept(")"):
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a temporary of an empty class is implemented only with an empty initializer", coord)
-    return _object(parser, owner, coord)
+    return empty_object(parser, owner, coord)
 
 
 def listed(parser, dtype, clauses, coord):
@@ -160,10 +160,11 @@ def listed(parser, dtype, clauses, coord):
             return only
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a temporary of an empty class is implemented only with an empty initializer", coord)
-    return _object(parser, owner, coord)
+    return empty_object(parser, owner, coord)
 
 
-def _object(parser, owner, coord):
+def empty_object(parser, owner, coord):
+    """The value of an empty class, which one object of its own holds."""
     from pcc.frontends.cpp.class_values import value
     from pcc.frontends.cpp.classes import empty_list_initialize
     from pcc.frontends.cpp.initializers import ListInitializer

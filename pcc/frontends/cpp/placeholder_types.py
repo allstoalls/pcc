@@ -63,6 +63,7 @@ def _of_declarators(parser, constant, coord):
     position, parent = parser.cursor.position, parser.scope
     parser.scope = Scope(parent)
     parser.unevaluated_depth += 1
+    depth, parser.placeholder_depth = parser.placeholder_depth, parser.unevaluated_depth
     deduced = None
     try:
         while True:
@@ -88,6 +89,7 @@ def _of_declarators(parser, constant, coord):
             unsupported(parser._peek().coord, "this initializer of a placeholder type is not implemented")
     finally:
         parser.unevaluated_depth -= 1
+        parser.placeholder_depth = depth
         parser.scope = parent
         parser.cursor.position = position
     return deduced

@@ -729,17 +729,9 @@ def specialization(parser, symbol, arguments, coord):
     from pcc.frontends.cpp.class_template_partials import select
     selected, selected_arguments = select(pattern, arguments, coord)
     from pcc.frontends.cpp.class_template_members import has_tu_local_type
-    closure_local = has_tu_local_type(arguments, closure_only=True)
-    if closure_local and (selected.retained_body is None
-                          or any(has_tu_local_type((arg,)) and not
-                                 getattr(unqualified(arg), 'closure_outer_scope', None)
-                                 for arg in arguments)):
-        raise CppDiagnostic('cpp.unsupported.lambda',
-                            'class template instances with these local closure types require linkage ownership', coord)
     dtype = ClassType(pattern.name, pattern.qualified_name, coord,
-                      internal_linkage=pattern.scope.internal_linkage or closure_local or has_tu_local_type(arguments),
+                      internal_linkage=pattern.scope.internal_linkage or has_tu_local_type(arguments),
                       declaration_scope=pattern.scope)
-    dtype.closure_policy_local = closure_local
     dtype.template_origin, dtype.template_arguments = symbol, arguments
     # The ABI encoding is deterministic across TUs and preserves nominal and
     # integral-argument type identity; it is not a source spelling cache key.

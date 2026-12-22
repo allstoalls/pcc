@@ -5,7 +5,6 @@ import sys
 
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic
 from scripts.verify_nolibpython import check_native_linkage
 from tests.cpp.test_cpp_class_template_enums import lower
 
@@ -36,16 +35,12 @@ def test_local_closure_policy_definitions_are_internal():
     assert not any('linkonce_odr' in line and 'PolicyPair' in line for line in ir.splitlines())
 
 
-def test_indirect_closure_template_argument_cannot_gain_external_linkage():
-    with pytest.raises(CppDiagnostic, match='require linkage ownership'):
-        lower('template<class T> struct W { typedef T element; }; int main(){int x=3;'
-              'auto f=[x](int y)->int{return x+y;}; W<decltype(f)*> wrapper;}')
-
-
-def test_local_closure_policy_rejects_unmodeled_static_methods():
-    source = POLICY.replace('    Hash hash;', '    static int unrelated(){return 3;}\n    Hash hash;')
-    with pytest.raises(CppDiagnostic, match='ordinary nonvirtual methods and instance storage'):
-        lower(source)
+def test_every_member_of_such_a_specialization_is_internal():
+    ir = lower(POLICY.replace('    Hash hash;', '    static int unrelated(){return 3;}\n    Hash hash;')
+               .replace('return p.how_many', 'return p.unrelated() + p.how_many')
+               + 'template<class T> struct W { typedef T element; int k; int get() { return k; } };'
+                 'int main(){int x=3; auto f=[x](int y){return x+y;}; W<decltype(f)*> w; w.k=1; return w.get();}')
+    assert not any('linkonce_odr' in line for line in ir.splitlines())
 
 
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))

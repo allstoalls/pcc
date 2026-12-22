@@ -402,7 +402,7 @@ def _assign_prvalue(parser, lhs, rhs, coord):
     from pcc.frontends.cpp.class_result_prvalues import converted
     from pcc.frontends.cpp.class_temporaries import through_object
     from pcc.frontends.cpp.members import call_member
-    from pcc.frontends.cpp.operators import require_explicit_assignment_candidates, require_unobservable_receiver
+    from pcc.frontends.cpp.operators import assigned_in_order, require_explicit_assignment_candidates
     from pcc.frontends.cpp.references import ordinary_class_result_context
 
     def assigned(held):
@@ -411,7 +411,6 @@ def _assign_prvalue(parser, lhs, rhs, coord):
     owner = unqualified(lhs.dtype)
     if not is_class_type(owner) or not lhs.lvalue or not ordinary_class_result_context(parser):
         return None
-    require_unobservable_receiver(lhs, coord)
     group = owner.definition.scope.names.get("operator=")
     if unqualified(rhs.dtype) is not owner:
         if group is None:
@@ -422,7 +421,8 @@ def _assign_prvalue(parser, lhs, rhs, coord):
     if group is None:
         return through_object(parser, rhs, coord, assigned) if _assigned_as_memory(owner) else None
     require_explicit_assignment_candidates(owner, group, [rhs], coord)
-    return call_member(parser, group, parser._unary_expression("&", lhs, coord), [rhs], coord)
+    return assigned_in_order(parser, lhs, rhs, coord, lambda held: call_member(
+        parser, group, parser._unary_expression("&", lhs, coord), [held], coord))
 
 
 def assign(parser, lhs, rhs, coord):

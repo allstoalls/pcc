@@ -23,6 +23,7 @@ POSITIVE = (
     ("arguments-evaluated-once", "int* next(int*p,int*c){*c=*c+1;return p;}int main(){int a=17;int b=25;int c=0;int d=0;std::swap(*next(&a,&c),*next(&b,&d));return a==25&&b==17&&c==1&&d==1?42:1;}"),
     ("explicit-template-type", "int main(){double a=17.5;double b=24.5;std::swap<double>(a,b);return a==24.5&&b==17.5?42:1;}"),
     ("dependent-call-replay", "template<class P>void sort_two(P first,P last){std::swap(*first,*last);}int main(){int a=17;int b=25;sort_two(&a,&b);return a==25&&b==17?42:1;}"),
+    ("template-reference-result", "template<class T>T&f(T&n){return n;}int main(){int a=40;f(a)+=2;return a;}"),
     ("class-values", "struct X{int n;};int main(){X a{1};X b{2};std::swap(a,b);return a.n==2&&b.n==1?42:1;}"),
     ("generic-owner-not-stdlib-special", "template<class T>void assign(T&a,T&b){a=b;}int main(){long long a=0;long long b=4294967296LL;assign(a,b);return a==b?42:1;}"),
 )
@@ -31,7 +32,6 @@ NEGATIVE = (
     ("rvalue", "int main(){int a=1;std::swap(a,2);return 0;}", "cpp.no-viable-overload"),
     ("conflicting-type-deduction", "int main(){int a=1;long b=2;std::swap(a,b);return 0;}", "cpp.no-viable-overload"),
     ("array-values", "int main(){int a[2]{};int b[2]{};std::swap(a,b);return 0;}", "cpp.unsupported.array-templates"),
-    ("ref-return-gap", "template<class T>T&f(T&n){return n;}int main(){return 0;}", "cpp.unsupported.references"),
     ("ref-overload-order-gap", "template<class T>void f(T&n){}void f(int&n){}int main(){int a=1;f(a);return 0;}", "cpp.unsupported.references"),
     ("ref-local-gap", "template<class T>void f(T&n){T&r=n;}int main(){return 0;}", "cpp.unsupported.references"),
 )

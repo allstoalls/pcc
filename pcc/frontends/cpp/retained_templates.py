@@ -24,6 +24,7 @@ definition for a specialization that it names, another unit must provide it.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.alias_templates import names_alias
+from pcc.frontends.cpp.closures import introducer_ahead
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
@@ -108,7 +109,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
                       "auto", "try", "throw")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
-        if value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None:
+        if (value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None
+                or value == "[" and introducer_ahead(tokens, index)):
             return True
         if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
             return True
@@ -252,9 +254,30 @@ def definition_ahead(parser, parameters):
     index, specifiers = _signature_ahead(parser, parameters)
     if specifiers is None or parser.cursor.tokens[index].value != "{":
         return False
-    return (bool(specifiers & (_SIGNATURES | {"inline", "static", "constexpr"}))
+    return (bool(specifiers & (_SIGNATURES | {"inline", "static", "constexpr", "&", "&&"}))
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
-            or body_ahead(parser, index, parameters))
+            or _calls_parameter(parser, index, _type_names(parameters)) or body_ahead(parser, index, parameters))
+
+
+def _calls_parameter(parser, body, names):
+    """Whether the body that starts at `body` calls a parameter whose type is a template parameter."""
+    tokens, called = parser.cursor.tokens, set()
+    for index in range(parser.cursor.position, body):
+        before = index - 1
+        while tokens[before].value in ("&", "&&", "const"):
+            before -= 1
+        if tokens[index].kind == "ID" and tokens[before].value in names:
+            called.add(tokens[index].value)
+    index, depth = body, 0
+    while called and tokens[index].kind != "EOF":
+        depth += {"{": 1, "}": -1}.get(tokens[index].value, 0)
+        if not depth:
+            return False
+        if (tokens[index].value in called and tokens[index + 1].value == "("
+                and tokens[index - 1].value not in (".", "->", ":", "::")):
+            return True
+        index += 1
+    return False
 
 
 def body_ahead(parser, index, parameters):

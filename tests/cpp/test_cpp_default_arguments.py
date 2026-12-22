@@ -50,6 +50,8 @@ CASES = (
     ('class-static-later-function',
      'struct S{static int f(int n=answer()){return n;}static int answer(){return 42;}};'
      'int cpp_test_entry(){return S::f();}'),
+    ('template-parameter-type',
+     'template<class T> int f(T x=1){return x;}int cpp_test_entry(){return f<int>()+f(41);}'),
     ('later-parameter-does-not-hide-outer',
      'int n=40;struct S{int f(int x=n,int n=2){return x+n;}};'
      'int cpp_test_entry(){S s;S*p=&s;return p->f();}'),
@@ -148,7 +150,6 @@ def test_default_records_are_separate_from_function_type_and_abi():
     ('int f(int x=f());','cpp.undeclared'),
     ('int f(int x=1);int f(int x,int y=2);int g(){return f(1);}','cpp.ambiguous-overload'),
     ('int f(int x={1});','cpp.unsupported.default-argument-context'),
-    ('template<class T> int f(T x=1){return x;}','cpp.unsupported.default-argument-context'),
     ('int f(int x=1,...);','cpp.unsupported.default-argument-context'),
 ))
 def test_invalid_or_explicitly_unsupported_default_contexts(source,code):

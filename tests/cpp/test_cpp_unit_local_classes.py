@@ -126,7 +126,6 @@ INVALID = (
     ('int main(){const int a=1;int b;(b=2)=a;(a=b);return 0;}', 'cpp.const-assignment'),
 )
 GAPS = (
-    ('struct Sum{int n;Sum&operator+=(Sum o){n+=o.n;return *this;}};int main(){Sum s{1};(s+=Sum{2})+=Sum{3};return s.n;}', 'cpp.unsupported.class-operators'),
     ('namespace{struct A{static constexpr int n=7;};}int main(){const int*p=&A::n;return *p;}', 'cpp.unsupported.static-data-members'),
     ('namespace{struct A{static int n;};int A::n=4;}int main(){return A::n;}', 'cpp.unsupported.static-data-members'),
     ('int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}', 'cpp.unsupported.class-linkage'),

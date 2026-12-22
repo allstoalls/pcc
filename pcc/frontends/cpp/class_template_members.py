@@ -368,7 +368,7 @@ def declare_instances(parser, owner, definition, arguments):
 
 
 
-def has_tu_local_type(types, *, closure_only=False, unnamed_namespaces=True):
+def has_tu_local_type(types, *, unnamed_namespaces=True):
     """Inspect type identity only, never instantiate a specialization's layout.
 
     Without `unnamed_namespaces`, only types that have no unique name in the unit count.
@@ -384,16 +384,12 @@ def has_tu_local_type(types, *, closure_only=False, unnamed_namespaces=True):
         if id(dtype) in seen:
             continue
         seen.add(id(dtype))
-        if closure_only:
-            if (getattr(dtype, 'closure_outer_scope', None) is not None
-                    or getattr(dtype, 'closure_policy_local', False)):
-                return True
-        else:
-            if getattr(dtype, 'internal_linkage', False) and unnamed_namespaces:
-                return True
-            scope = getattr(dtype, 'declaration_scope', None)
-            if scope is not None and scope.kind not in ('namespace', 'class'):
-                return True
+        if getattr(dtype, 'internal_linkage', False) and unnamed_namespaces:
+            return True
+        scope = getattr(dtype, 'declaration_scope', None)
+        if (scope is not None and scope.kind not in ('namespace', 'class')
+                and getattr(dtype, 'closure', None) is None):
+            return True
         if isinstance(dtype, PointerType):
             pending.append(dtype.pointee)
         elif isinstance(dtype, ReferenceType):
