@@ -2575,8 +2575,16 @@ class IRBuilder:
         return Value(VoidType(), "")
 
     def fence(self, ordering: str, syncscope: Optional[str] = None) -> Value:
-        scope_text = 'syncscope("' + str(syncscope) + '") ' if syncscope else ""
-        self._emit("fence " + scope_text + str(ordering))
+        direct_builder = self._direct_builder_plane()
+        if self._direct_indexed_no_text and direct_builder is not None:
+            rec = self._emit_direct("fence")
+        else:
+            scope_text = 'syncscope("' + str(syncscope) + '") ' if syncscope else ""
+            rec = self._emit("fence " + scope_text + str(ordering))
+        if direct_builder is not None:
+            rec._direct_record_id = DirectIndexedFunctionBuilder.publish_fence(
+                direct_builder, str(ordering), str(syncscope or ""),
+            )
         return Value(VoidType(), "")
 
     def gep(

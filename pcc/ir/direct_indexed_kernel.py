@@ -697,6 +697,13 @@ class DirectIndexedFunctionBuilder:
             ptr_operand, expected_operand, desired_operand,
         )
 
+    def publish_fence(self, ordering: str, syncscope: str) -> int:
+        """Record a fence with the text parser's payload; it uses no value."""
+        if syncscope or ordering not in ("acquire", "release", "acq_rel", "seq_cst"):
+            raise BackendUnavailable("direct fence ordering or scope is not supported")
+        payload_id = self.seed.append_cold_instruction_data((ordering,))
+        return self._append_metadata("fence", payload_id, -1)
+
     def publish_fcmp(
         self,
         predicate: str,
