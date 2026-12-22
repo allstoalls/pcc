@@ -130,7 +130,9 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +13: a function that calls locals() keeps the binding of a nested
     # function it only calls, and a direct exec or eval lists the names an
     # assignment expression binds.
-    assert combined_lines <= 5954
+    # +14: the rename of hoisted names also reaches loop and with targets,
+    # the caught class of a handler and the operands of raise.
+    assert combined_lines <= 5968
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

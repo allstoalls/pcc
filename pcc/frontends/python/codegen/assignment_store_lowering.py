@@ -387,29 +387,39 @@ class AssignmentStoreLoweringMixin:
                     self.builder.store(ir.Constant(_I1, 0), flag)
                 self._owned_local_has_value.discard(lhs.ident)
             return
-        lhs_kind = type(lhs).__name__
-        if isinstance(lhs, TupleExpr) or lhs_kind == "TupleExpr":
-            for i, sub in enumerate(lhs.elems):
-                idx_box = self.builder.call(
-                    self.runtime["py_int_from_i64"],
-                    [ir.Constant(_I64, i)],
-                    name=self._fresh("unpack.nested.idx.box"),
-                )
-                elem = self.builder.call(
-                    self.runtime["py_obj_getitem"],
-                    [value, idx_box],
-                    name=self._fresh(f"unpack.nested.{i}"),
-                )
-                self._store_unpack_target(
-                    sub,
-                    elem,
-                    DynType(name="dyn"),
-                    value_is_owned=True,
-                )
+        if isinstance(lhs, (TupleExpr, ListExpr)):
+            self._store_nested_unpack_target(lhs, value, value_ty, unpack_value_is_owned)
             return
         raise NotImplementedError(
-            "Layer 1 tuple-unpack target kind " + lhs_kind + " not supported"
+            "Layer 1 tuple-unpack target kind " + type(lhs).__name__ + " not supported"
         )
+
+    def _store_nested_unpack_target(
+        self, lhs: Expr, value: ir.Value, value_ty: Type, value_is_owned: bool,
+    ) -> None:
+        """Unpack ``value`` into a tuple or list target, itself an iterable."""
+        if not self._is_object(value_ty):
+            value = marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, value, value_ty,
+            )
+            value_ty = DynType(name="dyn")
+            value_is_owned = True
+        previous = self._current_try_err_block()
+        error = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        root = self._new_slot_call_root("unpack.nested")
+        self.builder.call(
+            self.runtime["pcc_gc_store_root_take" if value_is_owned else "pcc_gc_store_root"],
+            [self._as_gc_ptr(root), value],
+        )
+        try:
+            self._try_err_block = self._slot_call_cleanup_block((root,), error)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._store_unpack_root_target(lhs, root, value_ty)
+            self._release_slot_call_roots((root,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
 
     def _store_value_at_name(
         self,

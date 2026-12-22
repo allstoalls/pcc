@@ -630,6 +630,9 @@ _BUILTIN_TYPES: dict[str, Type] = {
     "sum": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
     "slice": FuncType(name="callable", params=(TYPE_DYN,), ret=DynType(name="slice")),
     "__await__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
+    # ``async for`` (async_context_lowering.py).
+    "__async_iter__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
+    "__async_next__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
 }
 
 # Pointer-producing intrinsics.  Outside runtime-port (freestanding) mode a
@@ -2221,7 +2224,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=TYPE_DYN,
                 )
-            if bname == "__await__":
+            if bname in ("__await__", "__async_iter__", "__async_next__"):
                 return replace(
                     expr,
                     func=callee,

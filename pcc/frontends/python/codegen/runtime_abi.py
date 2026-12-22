@@ -1427,6 +1427,7 @@ def _runtime_signatures_part_32():
 def _runtime_signatures_part_33():
     return {
     "py_gc_get_count": (_I64, [_I32], False),
+    "py_gc_get_stat": (_I64, [_I64, _I64], False),
     "py_gc_get_threshold": (_I64, [_I32], False),
     "py_gc_set_threshold": (_VOID, [_I32, _I32, _I32], False),
     "py_gc_freeze": (_VOID, [], False),
@@ -2004,6 +2005,8 @@ FREESTANDING_GC_STATIC_GLOBALS: frozenset[str] = frozenset(
         "pcc_gc_tracked_shards",
         # Stack-region sharded pin balance and allocation count.
         "pcc_gc_metric_shards",
+        # gc.get_stats(): four words for each generation.
+        "pcc_gc_generation_stats",
         "py_none_storage",
         "py_true_storage",
         "py_false_storage",
@@ -2337,6 +2340,10 @@ def _cross_object_signatures_part_7():
     ),
     "pcc_gc_record_collection_stw_pause": (
         ("c_int64", "c_int64"),
+        "c_void",
+    ),
+    "pcc_gc_note_generation": (
+        ("c_int64", "c_int64", "c_int64", "c_int64", "c_int64"),
         "c_void",
     ),
     }

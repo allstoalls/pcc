@@ -1,0 +1,41 @@
+"""Programs about names and their binding print what CPython prints."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from pcc.frontends.python.pipeline import compile_python
+
+
+PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", [
+    "assignment_targets",
+    "async_iteration",
+    "closure_context_managers",
+    "coroutine_conditions_and_close",
+    "generator_loop_ownership",
+    "generator_saved_bindings",
+    "generator_unbound_locals",
+    "local_class_scopes",
+    "loop_else_in_generators",
+    "nested_starred_unpacking",
+    "nested_unpacking",
+    pytest.param("cpu_clocks_and_resource", marks=pytest.mark.skipif(
+        sys.platform == "win32", reason="CPython has no resource module on Windows")),
+])
+def test_program_matches_cpython(name, tmp_path, threaded_pcc_runtime_archive):
+    source = PROGRAMS / (name + ".py")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=120)
+    assert expected.returncode == 0, expected.stderr
+    executable = tmp_path / name
+    compile_python(str(source), str(executable), backend="self",
+                   runtime_archive=str(threaded_pcc_runtime_archive))
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")

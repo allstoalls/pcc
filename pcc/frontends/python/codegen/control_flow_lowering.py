@@ -25,6 +25,7 @@ from pcc.frontends.python.py_ast import (
     Name,
     NoneLit,
     NoneType,
+    Pass,
     StrLit,
     Try,
     TupleExpr,
@@ -72,6 +73,23 @@ def _jumping_conditions_enabled() -> bool:
     restores the ``cond.end`` phi lowering."""
     value = str(os.environ.get("PCC_JUMPING_CONDITIONS", "") or "").strip().lower()
     return value not in ("0", "false", "no", "off")
+
+
+def resumable_loop_else(host, stmt):
+    """The statements of a loop with an ``else`` clause in a resumable
+    function: the flag its breaks set is a variable of the frame, so a
+    suspension keeps it."""
+    span = stmt.span
+    broke = Name(span=span, ty=DynType(name="dyn"), ident=host._generator_loop_broke_name(stmt))
+
+    def assign(value):
+        return Assign(span=span, targets=(broke,),
+                      value=BoolLit(span=span, ty=BoolType(name="bool"), value=value))
+    return (
+        assign(False),
+        _replace(stmt, body=_tag_loop_breaks(stmt.body, assign(True)), else_body=()),
+        If(span=span, cond=broke, body=(Pass(span=span),), else_body=stmt.else_body),
+    )
 
 
 def _tag_loop_breaks(stmts, set_broke_true):
@@ -798,6 +816,9 @@ class ControlFlowLoweringMixin:
         return self._gc_retain(value, name=self._fresh("ternary.obj." + which + ".retain"))
 
     def _emit_while(self, stmt: While) -> None:
+        if stmt.else_body and self._generator_ctx_stack:
+            self._emit_stmts(resumable_loop_else(self, stmt))
+            return
         if stmt.else_body:
             broke_name = self._fresh("whileelse_broke")
             span = stmt.span

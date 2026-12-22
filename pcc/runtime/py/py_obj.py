@@ -134,6 +134,9 @@ pcc_runtime_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
 pcc_gc_record_explicit_pause = extern(
     "pcc_gc_record_explicit_pause", (c_int64, c_int64), c_void
 )
+pcc_gc_note_generation = extern(
+    "pcc_gc_note_generation", (c_int64, c_int64, c_int64, c_int64, c_int64), c_void
+)
 py_gc_collect = extern("py_gc_collect", (), c_int64)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
@@ -1815,6 +1818,14 @@ def _gc_full_turn() -> int:
     return stepped
 
 
+def _gc_verdict_generation(handed: int) -> int:
+    # The generation whose statistics count a young collection. The one that
+    # judges the last piece of a full collection completes it: 2.
+    if handed != 0 and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:
+        return 2
+    return 0
+
+
 def _gc_maybe_auto_collect() -> None:
     # The automatic collection pending for GC0..GC3 (they share the flag
     # that compiled gates poll with GC4's automatic step). py_gc_track
@@ -1874,10 +1885,10 @@ def _gc_maybe_auto_collect() -> None:
             return
     if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
         # No generations: every collection is a stopped-world full one.
-        pcc_gc_collect(0)
+        pcc_gc_collect(2)
     else:
         pcc_gc_young_request_set(1)
-        pcc_gc_collect(0)
+        pcc_gc_collect(_gc_verdict_generation(completed))
         # The full collection hands its candidates over in pieces. One turn
         # judges a few of them, each in a stop of its own, so that garbage
         # goes about as fast as allocation asks the cycle to work.
@@ -1888,7 +1899,7 @@ def _gc_maybe_auto_collect() -> None:
                 and _gc_automatic_collection_enabled() != 0
                 and _gc_full_turn() == 2):
             atomic_store_i32(global_addr("pcc_gc_full_finished"), 0, 0, "release")
-            pcc_gc_collect(0)
+            pcc_gc_collect(_gc_verdict_generation(1))
             pieces = pieces + 1
         pcc_gc_young_request_set(0)
         if pieces > 1:
@@ -2064,6 +2075,11 @@ def _pcc_gc_fire_callbacks(phase, phase_len: int) -> None:
 
 @c_abi_export("pcc_gc_collect")
 def pcc_gc_collect(reason: int) -> int:
+    """Collect now. *reason* is the generation whose statistics count it.
+
+    A full collection unless this thread asked for a young one; any reason
+    but 0 and 1 counts for generation 2.
+    """
     backend: int = _gc_backend_fast()
     # Reentrancy guard (CPython gc.collecting semantics): a gc.collect() invoked
     # from a finalizer (__del__) that runs DURING an in-progress tracing collect
@@ -2082,9 +2098,22 @@ def pcc_gc_collect(reason: int) -> int:
     collected: int = 0
     # G-P3: time backend 0's explicit cycle collect (its only
     # pause-like window) so pause telemetry covers all backends.
+    # A collection a finalizer asks for does nothing and is not counted.
+    counted: int = 1 if load_i32(global_addr("py_gc_collecting"), 0) == 0 else 0
+    pcc_gc_tracked_count_flush()
+    candidates: int = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
+    if reason == 0 and pcc_gc_young_requested() != 0:
+        # Only what was tracked since the last collection.
+        candidates = candidates - atomic_load_i64(
+            global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"
+        )
     pause_t0: int = pcc_runtime_monotonic_us()
     collected = py_gc_collect()
-    pcc_gc_record_explicit_pause(pause_t0, pcc_runtime_monotonic_us())
+    pause_t1: int = pcc_runtime_monotonic_us()
+    pcc_gc_record_explicit_pause(pause_t0, pause_t1)
+    if counted != 0:
+        generation: int = reason if reason == 0 or reason == 1 else 2
+        pcc_gc_note_generation(generation, 1, collected, candidates, pause_t1 - pause_t0)
     if pcc_gc_young_requested() == 0:
         # A full collection, not an automatic young one.
         _gc_return_free_slabs()

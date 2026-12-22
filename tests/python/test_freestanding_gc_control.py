@@ -25,6 +25,8 @@ PUBLIC_SYMBOLS = {
     "py_gc_is_enabled",
     "py_gc_is_tracked",
     "py_gc_get_count",
+    "py_gc_get_stat",
+    "pcc_gc_note_generation",
     "py_gc_get_threshold",
     "py_gc_set_threshold",
     "py_gc_freeze",
@@ -176,6 +178,7 @@ def test_gc_control_object_has_exact_raw_cross_object_closure(
     obj = _compile_control_object(tmp_path, emitter)
     expected_globals = _literal_global_imports()
     assert expected_globals == {
+        "pcc_gc_generation_stats",
         "py_gc_enabled",
         "py_gc_freeze_count",
         "py_gc_threshold0",

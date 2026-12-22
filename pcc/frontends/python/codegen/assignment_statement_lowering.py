@@ -356,57 +356,48 @@ def _emit_bounded_tuple_unpack(host, source, items, span, ready):
         host._cpy_operand_cleanup_block = saved_cpy
 
 
-def _emit_rooted_starred_unpack(host, stmt, target, source_root):
-    """``a, *b, c = value`` where the value is already owned by a root.
+def _starred_target_index(host, target) -> int:
+    """The position of the one ``*name`` among the targets, or -1."""
+    found = -1
+    for index, lhs in enumerate(target.elems):
+        if host._is_starred_unpack_expr(lhs):
+            if found >= 0:
+                raise L1CodegenError("multiple starred expressions in assignment")
+            found = index
+    return found
 
-    The runtime's UNPACK_EX makes one list of the leading items, the list of
-    middle ones and the trailing items; the targets are stored from it.
-    """
-    stars = [i for i, lhs in enumerate(target.elems) if host._is_starred_unpack_expr(lhs)]
-    if len(stars) != 1:
-        raise L1CodegenError("multiple starred expressions in assignment")
-    before = stars[0]
-    after = len(target.elems) - before - 1
-    previous = host._current_try_err_block()
-    error = previous if previous is not None else host._ensure_fn_err_exit()
-    saved_cpy = host._cpy_operand_cleanup_block
-    roots = []
-    try:
-        if source_root is None:
-            source_root = host._emit_slot_call_operand(stmt.value, "unpack.star.source")
-            roots.append(source_root)
-            host._iterator_install_cleanup(roots, error)
-        parts = host._new_slot_call_root("unpack.star.parts")
-        item = host._new_slot_call_root("unpack.star.item")
-        roots.extend((parts, item))
-        host._iterator_install_cleanup(roots, error)
+
+def _emit_starred_items_unpack(host, stmt, star, source_root, items, roots, error) -> None:
+    """CPython's UNPACK_EX of the source into ``items``, the starred one a list."""
+    if source_root is None:
+        source = host._emit_slot_call_operand(stmt.value, "unpack.source")
+    else:
+        source = host._new_slot_call_root("unpack.source")
+    roots.append(source)
+    host._iterator_install_cleanup(roots, error)
+    if source_root is not None:
+        host._slot_call_copy_source(source, source_root, span=stmt.span)
+    parts = host._new_slot_call_root("unpack.star.parts")
+    roots.append(parts)
+    host._iterator_install_cleanup(roots, error)
+    host._slot_call_runtime_call(
+        "py_obj_unpack_ex", (source,), result_slot=parts,
+        suffix_args=(ir.Constant(_I64, star), ir.Constant(_I64, len(items) - star - 1)),
+        span=stmt.span,
+    )
+    for index, item in enumerate(items):
         host._slot_call_runtime_call(
-            "py_obj_unpack_ex", (source_root,), result_slot=parts,
-            suffix_args=(ir.Constant(_I64, before), ir.Constant(_I64, after)), span=stmt.span,
+            "py_obj_getitem_i64", (parts,), result_slot=item,
+            suffix_args=(ir.Constant(_I64, index),), span=stmt.span,
         )
+    if source_root is not None:
+        # The parent's private container owner is consumed here.
         host.builder.call(
             host.runtime["pcc_gc_store_root"],
             [host._as_gc_ptr(source_root), ir.Constant(_CSTR, None)],
         )
-        for index, lhs in enumerate(target.elems):
-            host._slot_call_runtime_call(
-                "py_list_get", (parts,), result_slot=item,
-                suffix_args=(ir.Constant(_I64, index),), span=stmt.span,
-            )
-            if index == before:
-                host._store_unpack_root_target(
-                    lhs.args[0], item, ListType(name="list", elem=DynType(name="dyn"))
-                )
-            else:
-                host._store_unpack_root_target(lhs, item, DynType(name="dyn"))
-            host.builder.call(
-                host.runtime["pcc_gc_store_root"],
-                [host._as_gc_ptr(item), ir.Constant(_CSTR, None)],
-            )
-        host._release_slot_call_roots(tuple(roots))
-    finally:
-        host._try_err_block = previous
-        host._cpy_operand_cleanup_block = saved_cpy
+    host._iterator_install_cleanup(items, error)
+    host._release_slot_call_roots((source, parts))
 
 
 def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
@@ -414,18 +405,17 @@ def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
 
     Exact builtin lists/tuples use checked indexed loads. Other iterables
     consume at most N+1 items through the ordinary next/exception protocol.
+    A starred target takes the list of the items the others leave.
     """
     from pcc.frontends.python.codegen.iterator_builtin_lowering import _STOP_ITERATION_TAG
 
-    if any(host._is_starred_unpack_expr(lhs) for lhs in target.elems):
-        _emit_rooted_starred_unpack(host, stmt, target, source_root)
-        return
     previous = host._current_try_err_block()
     error = previous if previous is not None else host._ensure_fn_err_exit()
     saved_cpy = host._cpy_operand_cleanup_block
     roots = []
     items = []
     count = len(target.elems)
+    star = _starred_target_index(host, target)
     try:
         # Item frames outlive the source/iterator frames. Clear an item's
         # owner after its store, then leave lexical frames in reverse order.
@@ -434,6 +424,17 @@ def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
             items.append(item)
             roots.append(item)
             host._iterator_install_cleanup(roots, error)
+        if star >= 0:
+            _emit_starred_items_unpack(host, stmt, star, source_root, items, roots, error)
+            for index, lhs in enumerate(target.elems):
+                element_type = DynType(name="dyn")
+                if index == star:
+                    lhs = lhs.args[0]
+                    element_type = ListType(name="list", elem=element_type)
+                host._store_unpack_root_target(lhs, items[index], element_type)
+                host.builder.call(host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(items[index]), ir.Constant(_CSTR, None)])
+            host._release_slot_call_roots(tuple(items))
+            return
         if source_root is None:
             source = host._emit_slot_call_operand(stmt.value, "unpack.source")
         else:
@@ -2236,10 +2237,6 @@ class AssignmentStatementLoweringMixin:
                 "Layer 1 starred unpack assignment supports one starred target"
             )
         rhs = stmt.value
-        if (any(isinstance(lhs, (TupleExpr, ListExpr)) for lhs in target.elems)
-                and _assign_uses_owned_unpack(self, rhs)):
-            _emit_rooted_starred_unpack(self, stmt, target, None)
-            return
         rhs_ty = rhs.ty
         star_i = star_indices[0]
         before = star_i
@@ -2247,6 +2244,10 @@ class AssignmentStatementLoweringMixin:
         rest_target = target.elems[star_i]
         assert isinstance(rest_target, Call)
         rest_inner = rest_target.args[0]
+        if isinstance(rest_inner, (TupleExpr, ListExpr)) or any(
+                isinstance(lhs, (TupleExpr, ListExpr)) for lhs in target.elems):
+            _emit_live_import_sequence_unpack(self, stmt, target)
+            return
         # A captured name arrives as its cell subscript; store it like the
         # other unpack targets.
         if not isinstance(rest_inner, (Name, Subscript, Attr)):

@@ -824,7 +824,11 @@ def cpu_query(buffer: Any, size: int) -> int:
 
 
 def clock_gettime(kind: int, buffer: Any) -> int:
-    """Read wall (kind=0) or monotonic (kind=1) time into two i64 fields."""
+    """Read a clock into two i64 fields, seconds and nanoseconds.
+
+    kind is 0=wall, 1=monotonic, 2=the process's CPU time and 3=the calling
+    thread's CPU time.
+    """
     _trap("clock_gettime")
 
 

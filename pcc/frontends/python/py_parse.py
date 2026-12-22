@@ -669,6 +669,7 @@ class Parser:
         self._track_positions = True
         self.pos = 0
         self._match_counter = 0
+        self._with_counter = 0
         # Entered while parsing single-line suites produced by
         # ``_parse_block`` (for example ``if x: a(); b()``). In this
         # mode, semicolons stay available for the block parser to consume
@@ -951,6 +952,40 @@ class Parser:
         line = kw.line
         if line_override is not None:
             line = line_override
+        return self._with_statement(items, body, line, is_async)
+
+    def _with_statement(self, items: list, body: list, line: int, is_async: bool) -> _With:
+        """The statement for ``items`` around ``body``.
+
+        ``with a as (x, y), b:`` stores x and y inside a's block, before b is
+        entered. So a tuple, list or subscript target becomes an assignment
+        that starts the block, and the items after it a statement of their own.
+        """
+        index = 0
+        while index < len(items):
+            context, target = items[index]
+            if isinstance(target, (_Tuple, _List, _Subscript)):
+                temp = f"__pcc_with_{self._with_counter}"
+                self._with_counter += 1
+                store = [
+                    _Assign(
+                        target=target,
+                        value=_Name(temp, line),
+                        annotation=None,
+                        line=line,
+                    ),
+                    _Del(targets=[_Name(temp, line)], line=line),
+                ]
+                rest = items[index + 1:]
+                if rest:
+                    body = [self._with_statement(rest, body, line, is_async)]
+                return _With(
+                    items=items[:index] + [(context, temp)],
+                    body=store + body,
+                    line=line,
+                    is_async=is_async,
+                )
+            index += 1
         return _With(
             items=items,
             body=body,
@@ -967,14 +1002,13 @@ class Parser:
 
     def _parse_with_target(self):
         # A comma separates context managers, never unparenthesized targets.
-        if self._peek().kind != TK_NAME:
+        t = self._peek()
+        if t.kind != TK_NAME and not (t.kind == TK_OP and t.text in ("(", "[")):
             raise ParseError(f"{self.filename}: unsupported with target")
         target = self._parse_for_target_atom()
         if isinstance(target, _Name):
             return target.ident
-        if isinstance(target, _Attr):
-            return target
-        raise ParseError(f"{self.filename}: unsupported with target")
+        return target
 
     def _parse_assert(self) -> _Assert:
         kw = self._expect(TK_KEYWORD, "assert")
@@ -1381,10 +1415,45 @@ class Parser:
             return self._pos(_Tuple(elems=elems, line=line), start)
         return first
 
+    def _display_starts_primary(self) -> bool:
+        """Whether the bracketed group here goes on, as in ``(f or g)().x``:
+        then it is an expression, not a tuple or list target."""
+        depth = 0
+        ahead = 0
+        while True:
+            t = self._peek(ahead)
+            if t.kind == TK_EOF:
+                return False
+            if t.kind == TK_OP:
+                if t.text in ("(", "[", "{"):
+                    depth += 1
+                elif t.text in (")", "]", "}"):
+                    depth -= 1
+                    if depth == 0:
+                        after = self._peek(ahead + 1)
+                        return after.kind == TK_OP and after.text in (".", "(", "[")
+            ahead += 1
+
+    def _target_is_one_group(self, first: int) -> bool:
+        """Whether the target from token ``first`` to here is one ``(...)``."""
+        depth = 0
+        index = first
+        while index < self.pos:
+            text = self.tokens[index].text
+            if self.tokens[index].kind == TK_OP and text in ("(", "[", "{"):
+                depth += 1
+            elif self.tokens[index].kind == TK_OP and text in (")", "]", "}"):
+                depth -= 1
+                if depth == 0:
+                    return index + 1 == self.pos
+            index += 1
+        return False
+
     def _parse_for_target_atom(self):
         t = self._peek()
         start = self.pos
-        if t.kind == TK_OP and t.text == "(":
+        group = t.kind == TK_OP and t.text in ("(", "[") and not self._display_starts_primary()
+        if group and t.text == "(":
             self._advance()
             inner = self._parse_for_target()
             self._expect(TK_OP, ")")
@@ -1393,42 +1462,35 @@ class Parser:
                 inner.end_line = 0
                 self._pos(inner, start)
             return inner
-        if t.kind == TK_OP and t.text == "[":
+        if group:
+            # ``[a, b]`` is a list target, and so is ``[a]``; its range is
+            # its brackets'.
             self._advance()
+            first = self.pos
             inner = self._parse_for_target()
+            several = isinstance(inner, _Tuple) and not (
+                self.tokens[first].text == "(" and self._target_is_one_group(first))
             self._expect(TK_OP, "]")
-            if isinstance(inner, _Tuple):
-                # ``[a, b]`` is a list target, its range its brackets'.
-                inner = _List(elems=inner.elems, line=inner.line)
-            return self._pos(inner, start)
+            elems = inner.elems if several else [inner]
+            return self._pos(_List(elems=elems, line=t.line), start)
         if t.kind == TK_OP and t.text == "*":
             self._advance()
-            name = self._expect(TK_NAME)
+            if self._peek().kind == TK_OP and self._peek().text == "*":
+                self._expect(TK_NAME)
             return self._pos(
                 _Starred(
-                    value=self._pos(_Name(name.text, name.line), start + 1),
+                    value=self._parse_for_target_atom(),
                     is_kw=False,
                     line=t.line,
                 ),
                 start,
             )
-        name = self._expect(TK_NAME)
-        node = self._pos(_Name(name.text, name.line), start)
-        # Allow dotted attr or subscript (rare but legal): ``for obj.x in ...``.
-        while True:
-            p = self._peek()
-            if p.kind == TK_OP and p.text == ".":
-                self._advance()
-                attr_tok = self._expect(TK_NAME)
-                attr = attr_tok.text
-                node = self._pos(_Attr(node, attr, p.line), start)
-            elif p.kind == TK_OP and p.text == "[":
-                self._advance()
-                idx = self._parse_subscript()
-                self._expect(TK_OP, "]")
-                node = self._pos(_Subscript(obj=node, idx=idx, line=p.line), start)
-            else:
-                break
+        if t.kind != TK_NAME and not (t.kind == TK_OP and t.text in ("(", "[")):
+            self._expect(TK_NAME)
+        # A name, or an attribute or subscript of any primary: ``f().x``.
+        node = self._parse_atom_trailer()
+        if not isinstance(node, (_Name, _Attr, _Subscript)):
+            raise ParseError(f"{self.filename}:{t.line}: cannot assign to this target")
         return node
 
     def _parse_import(self) -> _Import:

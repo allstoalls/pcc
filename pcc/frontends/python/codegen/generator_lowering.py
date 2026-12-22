@@ -61,6 +61,12 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names as _ast_field_names
+from pcc.frontends.python.codegen.local_bound_lowering import (
+    generator_bound_frame_names,
+    generator_expression_binding_names,
+    mark_local_bound,
+    prepare_generator_boundness,
+)
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key
 from pcc.frontends.python.codegen.vthread_tcp_frame import TCP_ARGUMENTS, TCP_FIELDS
@@ -2419,6 +2425,12 @@ class GeneratorLoweringMixin:
         span = stmt.span
         return f"__pcc_for_iter_{span.line}_{span.col}"
 
+    def _generator_loop_broke_name(self, stmt) -> str:
+        # Whether ``break`` left a loop that has an ``else`` clause: a frame
+        # variable, for the loop's body can suspend before the clause asks.
+        span = stmt.span
+        return f"__pcc_loop_broke_{span.line}_{span.col}"
+
     def _generator_enum_cnt_name(self, stmt: For) -> str:
         # ``for ... in enumerate(...)`` desugars (in _normalise_for_enumerate)
         # to a synthetic running counter that is created *during* _emit_for,
@@ -2646,6 +2658,10 @@ class GeneratorLoweringMixin:
                     if hidden not in names:
                         names.append(hidden)
                 continue
+            if isinstance(s, (For, While)) and s.else_body:
+                hidden = self._generator_loop_broke_name(s)
+                if hidden not in names:
+                    names.append(hidden)
             if isinstance(s, For):
                 hidden = self._generator_for_iter_name(s)
                 if hidden not in names:
@@ -2923,6 +2939,8 @@ class GeneratorLoweringMixin:
             owner_class_name,
             delegate_sites,
         )
+        frame_names.extend(generator_expression_binding_names(self, fd, frame_names))
+        frame_names.extend(generator_bound_frame_names(self, fd))
         # A C extension can update the generator's handled exception even
         # outside any lexical handler. Use an unspellable managed frame name.
         frame_names.append(".handled.base")
@@ -3339,6 +3357,10 @@ class GeneratorLoweringMixin:
                 "operand_restores": [],
             }
         )
+        prepare_generator_boundness(self, fd, frame_slots)
+        for arg in fd.args:
+            if arg.name:
+                mark_local_bound(self, arg.name)
 
         worker_timing = str(
             os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", "") or ""

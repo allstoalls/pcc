@@ -488,7 +488,8 @@ class OwnershipLoweringMixin:
                 return True
             if self._weakref_call_expr_returns_owned_object(expr):
                 return True
-            if isinstance(expr.func, Name) and expr.func.ident == "__await__":
+            if (isinstance(expr.func, Name)
+                    and expr.func.ident in ("__await__", "__async_iter__", "__async_next__")):
                 return True
             if isinstance(expr_ty, (NoneType, BoolType, IntType, FloatType)):
                 return False

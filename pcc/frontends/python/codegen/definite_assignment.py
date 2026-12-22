@@ -58,6 +58,8 @@ def load_key(name):
 class _Context:
     def __init__(self, excluded: set) -> None:
         self.safe: set = set()
+        # Names of the loads the analysis could not prove.
+        self.unproven: set = set()
         self.excluded = excluded
         self.suppress = 0
         # One [break states, continue states] pair per enclosing loop.
@@ -66,13 +68,18 @@ class _Context:
 
 def definitely_bound_loads(fd) -> set:
     """Keys of loads (and ``del`` targets) of names bound on every path."""
+    return bound_load_facts(fd)[0]
+
+
+def bound_load_facts(fd) -> tuple:
+    """The proven load keys, and the names some other load may find unbound."""
     ctx = _Context(_nested_nonlocal_names(fd.body))
     state: set = set()
     for arg in fd.args:
         if arg.name:
             state.add(arg.name)
     _block(fd.body, state, ctx)
-    return ctx.safe
+    return ctx.safe, ctx.unproven
 
 
 def _meet(left, right):
@@ -270,10 +277,33 @@ def _try(stmt, state, ctx):
 
 
 def _mark(name, state, ctx) -> None:
-    if ctx.suppress == 0 and name.ident in state and name.ident not in ctx.excluded:
+    if ctx.suppress != 0:
+        return
+    if name.ident in state and name.ident not in ctx.excluded:
         key = load_key(name)
         if key is not None:
             ctx.safe.add(key)
+    else:
+        ctx.unproven.add(name.ident)
+
+
+def _scoped_loads(call, state, ctx) -> None:
+    """Names a scoped call may find unbound; none of its loads is proven."""
+    pending = [call.args, call.kwargs]
+    while pending:
+        node = pending.pop()
+        if node is None or isinstance(node, (str, int, float, bool, bytes)):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if isinstance(node, Name):
+            if node.ident not in state or node.ident in ctx.excluded:
+                ctx.unproven.add(node.ident)
+            continue
+        for field in _dataclass_field_names(node):
+            if field not in _SKIPPED_FIELDS:
+                pending.append(_dataclass_field_value(node, field, None))
 
 
 def _expr(expr, state, ctx) -> None:
@@ -291,6 +321,8 @@ def _expr(expr, state, ctx) -> None:
         if isinstance(node, (Lambda, FuncDef, ClassDef)):
             continue
         if isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident in _SCOPED_CALLS:
+            if ctx.suppress == 0:
+                _scoped_loads(node, state, ctx)
             continue
         for field in _dataclass_field_names(node):
             if field not in _SKIPPED_FIELDS:

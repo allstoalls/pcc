@@ -64,7 +64,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.local_bound_lowering import (
-    local_bound_flag,
+    load_local_bound,
     module_locals_are_globals,
     snapshot_local_bindings,
 )
@@ -638,7 +638,7 @@ class CallExpressionLoweringMixin:
             for name, boxed in bindings:
                 include = self.current_function.append_basic_block(self._fresh("locals.include"))
                 resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
-                self.builder.cbranch(self.builder.load(local_bound_flag(self, name)), include, resume)
+                self.builder.cbranch(load_local_bound(self, name), include, resume)
                 self.builder.position_at_end(include)
                 # The same read as a source Name preserves managed identity
                 # and roots a fresh box for a scalar until the dict owns it.
@@ -1365,6 +1365,9 @@ class CallExpressionLoweringMixin:
             return self._build_exception_value(expr)
         if name == "__await__":
             return self._emit_await_expr(expr)
+        if name in ("__async_iter__", "__async_next__"):
+            return self._emit_owned_unary_runtime_call(
+                expr, "py_obj_async_iter" if name == "__async_iter__" else "py_obj_async_next")
         # Comprehension sentinels emitted by the parser. Lowered to an
         # explicit loop that appends into a runtime list/dict/set.
         if name in ("__listcomp__", "_list_comp", "_gen_comp", "__genexpr__"):
