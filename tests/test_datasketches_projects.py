@@ -112,8 +112,8 @@ def test_go_module_stops_at_an_instantiated_generic_type():
     graph = {**std, **packages}
     imports = ''.join(f'import _ "{path}"\n' for path in sorted(packages) if path != GO_MODULE)
     graph['main'] = [('m.go', 'package main\n' + imports + 'func main() {}\n')]
-    # common/item_sketch_double.go: `func(reverseOrder bool) CompareFn[float64]`.
-    with pytest.raises(UnsupportedGo, match=r'^item_sketch_double\.go:33:58: Go: instantiated types require') as caught:
+    # common/types.go: `type ItemSketchHasher[C comparable] interface`.
+    with pytest.raises(UnsupportedGo, match=r'^types\.go:22:6: Go: generic aliases and data type declarations') as caught:
         compile_go_packages(graph, target_triple='x86_64-unknown-linux-gnu')
     assert caught.value.code == 'go.unsupported.generic-boundaries'
 
@@ -140,11 +140,11 @@ def preprocess(key, source, base, extra_includes=()):
 
 
 @pytest.mark.parametrize('header,missing', [
-    ('hll.hpp', 'cstdint'), ('theta_sketch.hpp', 'vector'), ('kll_sketch.hpp', 'memory'), ('cpc_sketch.hpp', 'iostream'),
+    ('hll.hpp', 'iostream'), ('theta_sketch.hpp', 'iterator'), ('kll_sketch.hpp', 'iostream'), ('cpc_sketch.hpp', 'iostream'),
 ])
 def test_cpp_headers_stop_at_the_missing_standard_library(header, missing):
     load_project('cpp')
-    # common_defs.hpp:23 includes <cstdint>; only C-library shims are owned.
+    # The owned headers cover the C library, <vector> and <memory>, not streams.
     with pytest.raises(RuntimeError, match='owned preprocessor: header not found: ' + missing + '$'):
         preprocess('cpp', f'#include "{header}"\n', ROOT / 'projects' / PROJECTS['cpp'])
 

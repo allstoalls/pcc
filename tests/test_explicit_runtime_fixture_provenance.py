@@ -6,7 +6,6 @@ The integration fixture is called directly here; no native compiler is run.
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import shutil
@@ -187,16 +186,12 @@ def test_concurrent_fixture_keeps_source_headers_separate_from_explicit_archive(
 
 @pytest.mark.parametrize("defect", [
     None, "missing-manifest", "changed-source", "wrong-target",
-    "unthreaded", "local-refcount", "in-runtime",
+    "unthreaded", "local-refcount",
 ])
-def test_carrier_fixture_delegates_verified_parent_without_provisioning(
+def test_threaded_fixture_delegates_verified_parent_without_provisioning(
     runtime_tree, monkeypatch, pytester, defect,
 ):
-    """Resolve the real overriding fixture, never collect its native consumers."""
-    # Match the sibling-import path provided when pytest collects tests/python.
-    monkeypatch.syspath_prepend(str(Path(__file__).parent / "python"))
-    carriers = importlib.import_module("tests.python.test_virtual_thread_pcc_py_carriers")
-
+    """Resolve the shared fixture, never collect its native consumers."""
     archive = _archive(
         runtime_tree,
         threads=True,
@@ -219,8 +214,6 @@ def test_carrier_fixture_delegates_verified_parent_without_provisioning(
                 member["runtime_build_config"]["threads"] = False
 
         _change_manifest(selected, change)
-    elif defect == "in-runtime":
-        monkeypatch.setattr(carriers, "RUNTIME", bundle)
 
     monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
     monkeypatch.setenv("PCC_THREADED_RUNTIME_ARCHIVE", str(selected))
@@ -228,13 +221,8 @@ def test_carrier_fixture_delegates_verified_parent_without_provisioning(
 
     def forbidden_builder(*_args, **_kwargs):
         builder_calls.append(True)
-        pytest.fail("carrier fixture attempted automatic provisioning")
+        pytest.fail("threaded fixture attempted automatic provisioning")
 
-    # Also catches the old module-local imported builder if it is reintroduced.
-    monkeypatch.setattr(
-        carriers, "cached_threaded_pcc_python_runtime", forbidden_builder,
-        raising=False,
-    )
     monkeypatch.setattr(shared_fixtures, "cached_threaded_pcc_python_runtime", forbidden_builder)
     monkeypatch.setattr(shared_fixtures, "require_native_provisioning_allowed", forbidden_builder)
     pytester.makeini("[pytest]\n")
@@ -244,7 +232,6 @@ def test_carrier_fixture_delegates_verified_parent_without_provisioning(
     body_marker = pytester.path / "fixture-consumer-ran"
     pytester.makepyfile(
         "from pathlib import Path\n"
-        "from tests.python.test_virtual_thread_pcc_py_carriers import threaded_pcc_runtime_archive\n"
         "def test_selected_archive(threaded_pcc_runtime_archive):\n"
         f"    assert threaded_pcc_runtime_archive == Path({str(selected)!r})\n"
         f"    Path({str(body_marker)!r}).write_text('verified', encoding='utf-8')\n"
@@ -263,7 +250,6 @@ def test_carrier_fixture_delegates_verified_parent_without_provisioning(
         assert not body_marker.exists()
         expected = (
             "cannot read provenance JSON" if defect == "missing-manifest"
-            else "AssertionError" if defect == "in-runtime"
             else "source does not match its receipt" if defect == "changed-source"
             else (
                 f"does not match {TARGET}: "

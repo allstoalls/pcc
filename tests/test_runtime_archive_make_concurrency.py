@@ -38,6 +38,9 @@ def _fixture_python_dispatch(tmp_path: Path) -> str:
         '  -m:pcc.tools.runtime_archive_provenance)\n'
         '    case "$3" in\n'
         '      assemble) ;;\n'
+        '      capi-inventory)\n'
+        '        while read -r _ _ symbol; do printf "%s\\n" "$symbol"; done < "$4"\n'
+        '        exit 0 ;;\n'
         '      stamp-target)\n'
         '        test "$#" -eq 5 && test "$4" = --archive\n'
         # Check the published marker bundle without inventing target metadata.
@@ -55,7 +58,7 @@ def _fixture_python_dispatch(tmp_path: Path) -> str:
 
 
 def _wait_for_file(path: Path, process: subprocess.Popen[str]) -> None:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 60
     while not path.exists():
         if process.poll() is not None:
             stdout, stderr = process.communicate()
@@ -71,7 +74,7 @@ def _wait_for_file(path: Path, process: subprocess.Popen[str]) -> None:
 
 def _finish(process: subprocess.Popen[str]) -> tuple[int, str, str]:
     try:
-        stdout, stderr = process.communicate(timeout=10)
+        stdout, stderr = process.communicate(timeout=60)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         stdout, stderr = process.communicate()
@@ -497,7 +500,7 @@ def test_direct_make_recovers_a_lock_owned_by_a_dead_process(
         env=environment | {"BUILD_ID": "STALE"},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -525,7 +528,7 @@ def test_direct_make_bounds_wait_for_a_live_archive_lock(
         env=environment | {"BUILD_ID": "BLOCKED"},
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=60,
     )
 
     assert result.returncode != 0

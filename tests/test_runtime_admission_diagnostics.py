@@ -12,7 +12,7 @@ from pcc.tools import runtime_archive_provenance as provenance
 TARGET = "x86_64-pc-windows-msvc"
 CURRENT = "a" * 64
 PREVIOUS = "b" * 64
-CONFIG = {"threads": False, "refcount": "atomic"}
+CONFIG = {"threads": True, "refcount": "atomic"}
 PREFIX = "explicit runtime archive does not match the target/source configuration: "
 
 
@@ -97,7 +97,7 @@ def admission(tmp_path, monkeypatch):
     archive.write_bytes(b"host-only admission fixture; never executed")
     manifest = {"target_triple": TARGET, "members": [
         {"member": name + ".o", "runtime_build_config": dict(CONFIG), "codegen_checksum": CURRENT}
-        for name in owned.runtime_modules(str(runtime), TARGET, False)
+        for name in owned.runtime_modules(str(runtime), TARGET)
     ]}
     calls = {"verify": 0, "inventory": 0, "checksum": 0}
     modules = owned.runtime_modules
@@ -146,7 +146,7 @@ def test_explicit_diagnostics_keep_rejection_and_do_not_repeat_work(admission, c
     elif change == "record":
         manifest["members"][0] = None
     elif change in ("threads", "refcount"):
-        manifest["members"][0]["runtime_build_config"][change] = True if change == "threads" else "local"
+        manifest["members"][0]["runtime_build_config"][change] = False if change == "threads" else "local"
     elif change == "missing_config":
         del manifest["members"][0]["runtime_build_config"]
     elif change == "inventory":

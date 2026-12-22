@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from pcc.frontends.c.evaluator import c_evaluator
+from pcc.frontends.python import pipeline_targets
 from tests import owned_runtime_c_fixture as owned
 from tests import runtime_fixture_provenance as provenance
 from tests.python import _gc_substrate_common as substrate
@@ -77,14 +79,14 @@ def test_owned_harness_pins_admitted_archive_and_restores_environment(
         return archive, {"members": [{
             "object_emitter": "pcc-self-backend-object-writer", "uses_host_cc": False,
         }]}
-    monkeypatch.setattr(owned, "_verified_test_runtime_archive", verify)
+    monkeypatch.setattr(provenance, "_verified_test_runtime_archive", verify)
     harness, extra, output = (tmp_path / name for name in ("main.c", "extra.c", "out"))
     harness.write_text("int main(void) { return helper(); }\n")
     extra.write_text("int helper(void) { return 0; }\n")
     calls = []
     class Evaluator:
         def __init__(self, **kwargs):
-            assert kwargs == {"backend": "self", "target_triple": owned.host_target_triple()}
+            assert kwargs == {"backend": "self", "target_triple": pipeline_targets.host_target_triple()}
         def compile_translation_units(self, units, **kwargs):
             assert os.environ["PCC_RUNTIME_ARCHIVE"] == str(archive)
             with pytest.raises(AssertionError, match="external build process"):
@@ -113,7 +115,7 @@ def test_owned_harness_pins_admitted_archive_and_restores_environment(
             if failure == "link":
                 raise ValueError("link failed")
             Path(path).write_bytes(b"mock executable; not native evidence")
-    monkeypatch.setattr(owned, "CEvaluator", Evaluator)
+    monkeypatch.setattr(c_evaluator, "CEvaluator", Evaluator)
     environment = dict(os.environ)
     def invoke():
         return owned.link_c_harness(
@@ -133,8 +135,8 @@ def test_owned_harness_pins_admitted_archive_and_restores_environment(
 def test_owned_harness_rejects_stale_archive_before_compilation(tmp_path, monkeypatch):
     def stale(explicit):
         raise ValueError("explicit test runtime is stale for current codegen")
-    monkeypatch.setattr(owned, "_verified_test_runtime_archive", stale)
-    monkeypatch.setattr(owned, "CEvaluator", _forbidden)
+    monkeypatch.setattr(provenance, "_verified_test_runtime_archive", stale)
+    monkeypatch.setattr(c_evaluator, "CEvaluator", _forbidden)
     monkeypatch.setattr(subprocess, "Popen", _forbidden)
     with pytest.raises(ValueError, match="stale for current codegen"):
         owned.link_c_harness(tmp_path / "main.c", tmp_path / "out",
@@ -147,7 +149,7 @@ def test_owned_harness_rejects_stale_archive_before_compilation(tmp_path, monkey
 ))
 def test_owned_archive_admission_rejects_hosted_members(tmp_path, monkeypatch, member):
     archive = tmp_path / "libpy_runtime_pcc_py.a"
-    monkeypatch.setattr(owned, "_verified_test_runtime_archive",
+    monkeypatch.setattr(provenance, "_verified_test_runtime_archive",
                         lambda explicit: (archive, {"members": [member]}))
     with pytest.raises(AssertionError):
         owned.admitted_runtime(archive)
@@ -162,7 +164,7 @@ def test_default_admission_preserves_environment_selection(tmp_path, monkeypatch
         return archive, {"members": [{
             "object_emitter": "pcc-self-backend-object-writer", "uses_host_cc": False,
         }]}
-    monkeypatch.setattr(owned, "_verified_test_runtime_archive", verify)
+    monkeypatch.setattr(provenance, "_verified_test_runtime_archive", verify)
     assert owned.admitted_runtime() == archive
     assert seen == [str(archive)]
     with pytest.raises(AssertionError, match="explicitly admitted"):

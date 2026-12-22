@@ -272,6 +272,13 @@ $(OBJDIR_PY)/freestanding_thread_kernel_pthread.o: $(PYDIR)/freestanding_thread_
 	mv $(OBJDIR_PY)/freestanding_thread_kernel_pthread.opt.ll $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
 
+# The process entries run before the runtime is initialized.
+$(OBJDIR_PY)/freestanding_process_main.o $(OBJDIR_PY)/freestanding_darwin_main.o: $(OBJDIR_PY)/%.o: $(PYDIR)/%.py | $(OBJDIR_PY)
+	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/$*.ll $<
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_RUNTIME_IR_PASSES)" $(OBJDIR_PY)/$*.ll $(OBJDIR_PY)/$*.opt.ll
+	mv $(OBJDIR_PY)/$*.opt.ll $(OBJDIR_PY)/$*.ll
+	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/$*.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
+
 # The logger's raw sink cannot suspend while it owns the sink lock. Suppress
 # automatic entry/backedge polls, retaining explicit thread_safepoint calls
 # in initialization and write-lock wait loops. Runtime provenance still uses

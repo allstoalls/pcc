@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -11,15 +12,14 @@ def test_threaded_pcc_python_runtime_selects_owned_pthread_kernel_source() -> No
     runtime = Path(__file__).absolute().parents[2] / "pcc" / "runtime"
     makefile = (runtime / "Makefile").read_text(encoding="utf-8")
 
-    assert "ifeq ($(PCC_WITH_THREADS),1)" in makefile
-    assert "PY_MODULES += freestanding_thread_kernel_pthread" in makefile
-    assert "FREESTANDING_PY_MODULES += freestanding_thread_kernel" in makefile
+    # Every runtime is threaded, so no condition guards the module.
+    assert "\nPY_MODULES += freestanding_thread_kernel_pthread\n" in makefile
+    assert "ifeq ($(PCC_WITH_THREADS),1)" not in makefile
+    kernels = set(re.findall(r"\bfreestanding_thread_kernel\w*", makefile))
+    assert kernels == {"freestanding_thread_kernel_pthread"}
 
 
-def test_default_pcc_python_thread_objects_remain_synchronous(
-    tmp_path,
-    monkeypatch,
-) -> None:
+def test_default_pcc_python_thread_object_runs_its_target(tmp_path) -> None:
     from pcc.frontends.python.pipeline import compile_python
 
     runtime = cached_pcc_python_runtime()
@@ -40,8 +40,8 @@ def test_default_pcc_python_thread_objects_remain_synchronous(
                 thread = Thread(target=worker)
                 print(len(values))
                 thread.start()
-                print(len(values))
                 thread.join()
+                print(len(values))
 
             if __name__ == "__main__":
                 main()
@@ -49,7 +49,6 @@ def test_default_pcc_python_thread_objects_remain_synchronous(
         ).lstrip(),
         encoding="utf-8",
     )
-    monkeypatch.setenv("PCC_WITH_THREADS", "0")
     compile_python(
         str(source),
         str(executable),

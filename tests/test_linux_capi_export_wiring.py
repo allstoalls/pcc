@@ -335,27 +335,40 @@ def test_inventory_snapshot_hash_rejects_aba_restoration(owned, tmp_path, monkey
     assert not output.exists()
 
 
-def test_snapshot_digest_is_checked_on_the_same_bytes_that_are_parsed(owned, tmp_path, monkeypatch):
+def test_snapshot_digest_covers_the_same_bytes_that_are_parsed(owned, tmp_path, monkeypatch):
     entry, archive, output, root = _files(tmp_path, monkeypatch)
     expected = hashlib.sha256(archive.read_bytes()).hexdigest()
     parsed = []
-    read_members = provenance.read_members
+    read_member_digests = provenance.read_member_digests
 
-    def checked_parse(data):
-        parsed.append(hashlib.sha256(data).hexdigest())
-        return read_members(data)
+    class Recorder:
+        """The one open archive stream, and every byte read from it."""
 
-    monkeypatch.setattr(provenance, "read_members", checked_parse)
+        def __init__(self, stream):
+            self.stream, self.data = stream, bytearray()
+
+        def read(self, size):
+            block = self.stream.read(size)
+            self.data += block
+            return block
+
+    def checked_parse(stream, new_hash, archive_hash=None):
+        recorder = Recorder(stream)
+        members = read_member_digests(recorder, new_hash, archive_hash)
+        parsed.append((hashlib.sha256(recorder.data).hexdigest(), archive_hash.hexdigest()))
+        return members
+
+    monkeypatch.setattr(provenance, "read_member_digests", checked_parse)
     receipt = provenance.verify_runtime_archive_manifest(
         archive, runtime_root=root, expected_archive_sha256=expected,
     )
-    assert parsed == [expected]
+    assert parsed == [(expected, expected)]
     assert receipt["target_triple"] == TARGET
     with pytest.raises(provenance.ProvenanceError, match="expected verified snapshot"):
         provenance.verify_runtime_archive_manifest(
             archive, runtime_root=root, expected_archive_sha256="0" * 64,
         )
-    assert parsed == [expected]
+    assert parsed == [(expected, expected)] * 2
 
 
 @pytest.mark.parametrize("options", [

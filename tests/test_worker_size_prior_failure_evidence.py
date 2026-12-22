@@ -279,39 +279,50 @@ def test_compile_cleanup_failure_keeps_original_exception_chain(
         print("synthetic interrupted compiler stderr", file=sys.stderr)
         process_timeout.run_process_group_timeout(["synthetic-command-never-run"], timeout=20)
 
-    with pytest.raises(PermissionError) as raised:
+    with pytest.raises(kind) as raised:
         _write_receipt(tmp_path, reporting_inputs, compiler, capfd)
-    assert raised.value is cleanup_error
-    assert cleanup_error.__context__ is original
-    assert cleanup_error.__cause__ is None
+    # The command's own reason stays primary; the failed cleanup is its cause.
+    assert raised.value is original
+    assert original.__cause__ is cleanup_error
     receipt = _receipt(tmp_path)
+    if not issubclass(kind, Exception):
+        # An interruption ends the run; it is not recorded as a compile error.
+        assert receipt["status"] == "COMPILING"
+        assert "exception_context" not in receipt and "error" not in receipt
+        return
     assert receipt["status"] == "COMPILE_FAILED"
-    assert receipt["error"] == "PermissionError: " + str(cleanup_error)
+    assert receipt["error"] == kind.__name__ + ": " + str(original)
     assert receipt["executions"] == [] and "binary_sha256" not in receipt
     context = receipt["exception_context"]
-    assert context["type"] == "PermissionError"
+    assert context["type"] == kind.__name__
     assert [frame["name"] for frame in context["traceback"]] == [
         "test_size_prior_native_processes_single_collector", "compiler",
         "run_process_group_timeout", "_run_process_group",
-        "_finish_after_process_group_kill", "_kill_process_group", "denied",
+        "_run_process_group", "communicate",
     ]
     assert context["chain_truncated"] is context["chain_cycle_detected"] is False
     assert len(context["chain"]) == 1
     linked = context["chain"][0]
-    assert linked["relation"] == "context" and linked["type"] == kind.__name__
+    assert linked["relation"] == "cause" and linked["type"] == "PermissionError"
     assert [frame["name"] for frame in linked["traceback"]] == [
-        "_run_process_group", "communicate",
+        "_run_process_group", "_finish_after_process_group_kill",
+        "_kill_process_group", "denied",
     ]
     assert linked["traceback"][0]["filename"] == process_timeout.__file__
     assert linked["traceback"][-1]["filename"] == __file__
     assert linked["frames_truncated"] is linked["text_truncated"] is False
-    assert secret not in json.dumps(receipt)
+    # Only the error line names the message, never the recorded frames.
+    assert secret not in json.dumps(context)
     assert calls == [
         ("popen", ["synthetic-command-never-run"], True),
         ("communicate", 20), ("killpg", child.pid, 15), ("poll",),
     ]
     assert (tmp_path / "compile.stdout").read_text() == "synthetic interrupted compiler stdout\n"
-    assert (tmp_path / "compile.stderr").read_text() == "synthetic interrupted compiler stderr\n"
+    assert (tmp_path / "compile.stderr").read_text() == (
+        "synthetic interrupted compiler stderr\n"
+        "Process-group cleanup failed; owned children may still be running: "
+        "PermissionError: " + str(cleanup_error) + "\n"
+    )
 
 
 def test_exception_chain_prefers_explicit_cause_and_respects_suppression():
