@@ -36,11 +36,13 @@ from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void
 from pcc.unsafe import (
     cstr,
     define_global_i32,
+    free,
     global_addr,
     stack_alloc,
     is_tagged_int,
     load_i32,
     load_ptr,
+    malloc,
     null,
     ptr_add,
     ptr_eq,
@@ -52,8 +54,6 @@ from pcc.unsafe import (
 py_handled_exception_slot = extern("py_handled_exception_slot", (), c_ptr)
 py_handled_context_head = extern("py_handled_context_head", (), c_ptr)
 py_handled_context_swap = extern("py_handled_context_swap", (c_ptr,), c_ptr)
-py_mem_alloc = extern("py_mem_alloc", (c_int64,), c_ptr)
-py_mem_free = extern("py_mem_free", (c_ptr,), c_void)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
 pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
 py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
@@ -296,7 +296,7 @@ def _drop_handled_base(record) -> None:
     py_handled_context_swap(null())
     py_cleanup_one_root_preserving_exception(ptr_add(record, _HANDLED_VALUE))
     pcc_gc_scheduler_root_unregister_handle(load_ptr(record, _HANDLED_HANDLE))
-    py_mem_free(record)
+    free(record)
 
 
 @c_abi_export("py_handled_context_retire")
@@ -321,7 +321,7 @@ def py_handled_context_set(value) -> None:
     if ptr_is_null(record) != 0:
         if clear != 0:
             return
-        record = py_mem_alloc(_HANDLED_BYTES)
+        record = malloc(_HANDLED_BYTES)
         if ptr_is_null(record):
             pcc_platform_abort()
             return
@@ -331,7 +331,7 @@ def py_handled_context_set(value) -> None:
         store_ptr(slot, 0, null())
         handle = pcc_gc_scheduler_root_register_handle(slot)
         if ptr_is_null(handle):
-            py_mem_free(record)
+            free(record)
             pcc_platform_abort()
             return
         store_ptr(record, _HANDLED_HANDLE, handle)

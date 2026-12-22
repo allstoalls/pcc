@@ -133,6 +133,7 @@ _UNSAFE_RAW_POINTER_RETURNS = frozenset(
         "call_ptr3",
         "dynamic_library_open",
         "dynamic_library_open_global",
+        "darwin_library_open_first",
         "dynamic_library_symbol",
         "darwin_libsystem_symbol",
         "darwin_errno_location",

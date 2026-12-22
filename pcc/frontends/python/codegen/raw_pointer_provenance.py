@@ -16,7 +16,8 @@ _RAW_VIEW_INTRINSICS = frozenset({
     'memset', 'memcpy', 'memmove', 'getenv', 'call_ptr0', 'call_ptr1', 'call_ptr2',
     'call_ptr3', 'call_ptr4', 'call_ptr_ptr_i64', 'call_ptr_ptr_ptr_i32',
     'call_ptr_ptr_ptr_i64_ptr', 'call_ptr_i64_i64', 'dynamic_library_open',
-    'dynamic_library_open_global', 'dynamic_library_symbol', 'darwin_libsystem_symbol',
+    'dynamic_library_open_global', 'darwin_library_open_first', 'dynamic_library_symbol',
+    'darwin_libsystem_symbol',
     'darwin_errno_location', 'page_alloc', 'getcwd', 'va_arg_ptr', 'va_cursor',
     'uname_field', 'initial_environ', 'va_start',
 })
