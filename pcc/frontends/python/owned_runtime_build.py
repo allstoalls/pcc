@@ -8,10 +8,24 @@ lowering and object emission. Existing provenance receipts remain authoritative.
 import os
 import json
 from pathlib import Path
-from pcc.backend.self_backend_target_match import (
-    is_x86_64_linux_triple, is_x86_64_windows_triple, target_os_name,
-)
+from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, target_os_name
 from pcc.driver.native_provisioning import require_native_provisioning_allowed
+from pcc.frontends.python.runtime_object_step import (
+    OUTLINE_PASS,
+    _NO_IMPLICIT_POLL_MODULES,
+    _THREAD_KERNEL_MODULE,
+    _without_pass,
+    cross_module_inline_target,
+    defers_outlining,
+    emit_runtime_object,
+    host_load_guard,
+    imports_cross_module_definitions,
+    link_time_ir,
+    mark_image_local_declarations,
+    read_ir,
+    run_object_worker,
+    runtime_image_local_globals,
+)
 from pcc.frontends.python.worker_process_pool import run_worker_processes
 from pcc.frontends.python.thread_runtime_config import reject_single_thread_runtime_request
 
@@ -32,13 +46,6 @@ _RUNTIME_IR_OUTPUT_ENV = (
     "PCC_DEFER_FRONTEND_OUTPUT",
     "PCC_DEFER_SELF_LINK_PLAN",
 )
-
-
-def typed_mir_runtime_target(target: str) -> bool:
-    """Targets whose runtime objects come from the graph-colouring x86-64
-    route. It is a property of the target, so receipts and cache paths carry
-    no key for it."""
-    return is_x86_64_linux_triple(target) or is_x86_64_windows_triple(target)
 
 
 def runtime_build_config() -> dict:
@@ -62,67 +69,21 @@ def runtime_build_config() -> dict:
     return config
 
 
-# The Makefile compiles these modules with automatic safepoint polls off
-# (PCC_IMPLICIT_THREAD_SAFEPOINTS=0) and the kernel without the runtime pass
-# list; the owned builder mirrors both settings.
-_THREAD_KERNEL_MODULE = "freestanding_thread_kernel_pthread"
-_NO_IMPLICIT_POLL_MODULES = (
-    _THREAD_KERNEL_MODULE, "freestanding_process_main", "freestanding_darwin_main",
-    "py_runtime_log", "py_tempfile", "py_os_mkdir",
-    "py_cleanup_runtime", "py_exc_traceback",
-    "py_capi_method_entry", "py_list_native_entry",
-    "freestanding_gc_pressure",
-)
-
-
 _CROSS_MODULE_INLINE_FILE = "cross-module-inline.json"
 
 
-def cross_module_inline_target(target: str) -> bool:
-    """Targets whose archive imports small definitions across modules
-    (runtime_cross_module_inline). Only arm64 Darwin's owned linker is
-    executed here with a thread-local variable another object defines; the
-    other targets keep each module's own definitions."""
-    return target.startswith(("arm64-apple-darwin", "aarch64-apple-darwin"))
-
-
-OUTLINE_PASS = "outline-slow-paths"
-
-
-def _without_pass(passes: str, pass_name: str) -> str:
-    return ",".join(name.strip() for name in passes.split(",")
-                    if name.strip() and name.strip() != pass_name)
-
-
 def _defers_outlining(runtime_dir, name: str, target: str, passes: str) -> bool:
-    """Whether a two-phase build outlines ``name``'s slow paths in its object
-    phase instead of its IR phase.
-
-    The object phase inlines cross-module definitions into an importing
-    module. Outlining before that would let the inliner copy a fast path,
-    with the tail calls into its slow functions, into a caller, where those
-    calls are ordinary calls that need the caller's frame. So the outlining
-    of an importing module runs after the import, whether or not anything
-    is imported.
-    """
-    return (OUTLINE_PASS in [part.strip() for part in passes.split(",")]
-            and cross_module_inline_target(target)
-            and _imports_cross_module_definitions(runtime_dir, name))
+    return defers_outlining(_imports_cross_module_definitions(runtime_dir, name), target, passes)
 
 
 def _imports_cross_module_definitions(runtime_dir, name: str) -> bool:
-    """Freestanding modules allow no helper beyond their exports, the kernel
-    keeps its uninlined paths and modules without implicit polls must not
-    gain a copy's polls."""
-    if name in _NO_IMPLICIT_POLL_MODULES:
-        return False
     source = os.path.join(runtime_dir, "py", name + ".py")
     try:
         with open(source, encoding="utf-8") as stream:
             text = stream.read()
     except OSError:
         return False
-    return "\n__pcc_freestanding__ = True" not in text
+    return imports_cross_module_definitions(name, text)
 
 
 def runtime_ir_passes(runtime_dir: str) -> str:
@@ -294,136 +255,51 @@ def runtime_build_jobs(module_count: int) -> int:
 
 
 _IMAGE_LOCAL_GLOBALS_FILE = "image-local-globals.txt"
-_NOT_IMAGE_DEFINITIONS = ("external", "extern_weak", "internal", "private", "available_externally")
 
 
-def _global_line_prefix(line: str) -> tuple[str, list[str], str]:
-    """(``@name``, linkage/attribute words before global/constant, rest)."""
-    head, sep, rest = line.partition(" = ")
-    if not sep:
-        return "", [], ""
-    prefix: list[str] = []
-    found = False
-    for word in rest.split():
-        if word == "global" or word == "constant":
-            found = True
-            break
-        prefix.append(word)
-    if not found:
-        return "", [], ""
-    return head, prefix, rest
-
-
-def runtime_image_local_globals(ir_texts: list[str]) -> frozenset[str]:
-    """``@name`` of every data global a runtime module defines publicly.
-
-    The runtime archive is linked whole into one image, so a declaration of
-    such a name in another runtime module resolves inside that image.
-    Thread-local globals keep their TLV path and are not listed.
-    """
-    names: set[str] = set()
-    for text in ir_texts:
-        for line in text.splitlines():
-            if not line.startswith("@"):
-                continue
-            head, prefix, _rest = _global_line_prefix(line)
-            if not head:
-                continue
-            local = True
-            for word in prefix:
-                if word in _NOT_IMAGE_DEFINITIONS or word.startswith("thread_local"):
-                    local = False
-            if local:
-                names.add(head)
-    return frozenset(names)
-
-
-def mark_image_local_declarations(ir_text: str, image_local: frozenset[str]) -> str:
-    """Mark ``external`` declarations of image-local globals ``dso_local``.
-
-    LLVM's "resolved within this linkage unit": the backend then addresses
-    them with adrp + PAGEOFF instead of a GOT load. Other declarations (the
-    platform's ``environ``) are unchanged.
-    """
-    lines = ir_text.split("\n")
-    changed = False
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        if line.startswith("@"):
-            head, prefix, rest = _global_line_prefix(line)
-            if (head in image_local and prefix and prefix[0] == "external"
-                    and "dso_local" not in prefix and rest.startswith("external ")):
-                thread_local = False
-                for word in prefix:
-                    if word.startswith("thread_local"):
-                        thread_local = True
-                if not thread_local:
-                    lines[index] = head + " = external dso_local " + rest[len("external "):]
-                    changed = True
-        index += 1
-    if not changed:
-        return ir_text
-    return "\n".join(lines)
-
-
-def _read_image_local_globals(path: str) -> frozenset[str]:
-    with open(path, encoding="utf-8") as stream:
-        return frozenset(line.strip() for line in stream.read().split("\n") if line.strip())
+def _gc_pressure_source(source: str, name: str, interval: int) -> tuple[str, dict | None]:
+    """The instrumented source and its receipt entry; None when unchanged."""
+    from pcc.frontends.python.runtime_gc_pressure import instrument_source, KIND
+    import hashlib
+    with open(source, encoding="utf-8") as stream:
+        original = stream.read()
+    effective = instrument_source(original, name, interval)
+    if effective == original:
+        return effective, None
+    return effective, {
+        "kind": KIND,
+        "interval": interval,
+        "effective_source_sha256": hashlib.sha256(effective.encode("utf-8")).hexdigest(),
+    }
 
 
 def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
                           phase: str = "all", image_local_globals: frozenset[str] | None = None,
-                          inline_table: dict | None = None) -> bytes:
+                          inline_table: dict | None = None, ir_suffix: str = ".ll") -> bytes:
     """Compile, optimize and emit one runtime module; write its object and receipt.
 
-    ``phase`` "ir" stops after writing the optimized IR; "object" emits from
-    that IR. ``image_local_globals`` (from ``runtime_image_local_globals``)
-    marks their declarations ``dso_local`` before emission.
+    ``phase`` "ir" stops after writing the optimized IR to the module's
+    ``ir_suffix`` file; "object" emits from that IR.
+    ``image_local_globals`` (from ``runtime_image_local_globals``) marks
+    their declarations ``dso_local`` before emission.
     """
-    from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.ir.optimization.driver import optimize_ir
-    from pcc.tools.runtime_archive_provenance import write_pcc_python_receipt
 
     source = os.path.join(runtime_dir, "py", name + ".py")
-    ir_path = os.path.join(output_dir, name + ".ll")
+    ir_path = os.path.join(output_dir, name + ir_suffix)
     object_path = os.path.join(output_dir, name + ".o")
     source_transform = None
     pressure_every = config.get("gc_stress_every", 0)
     if phase == "object":
         if pressure_every:
-            from pcc.frontends.python.runtime_gc_pressure import instrument_source, KIND
-            import hashlib
-            with open(source, encoding="utf-8") as stream:
-                original = stream.read()
-            effective = instrument_source(original, name, pressure_every)
-            if effective != original:
-                source_transform = {
-                    "kind": KIND,
-                    "interval": pressure_every,
-                    "effective_source_sha256": hashlib.sha256(effective.encode("utf-8")).hexdigest(),
-                }
-        # Phase "ir" wrote this file in host text mode; take it back as LF
-        # text, as the single-phase build kept it in memory.
-        with open(ir_path, "rb") as stream:
-            ir_text = stream.read().decode("utf-8").replace("\r\n", "\n")
-        outlined = False
-        deferred = _defers_outlining(runtime_dir, name, target, passes)
-        if inline_table and _imports_cross_module_definitions(runtime_dir, name):
-            from pcc.frontends.python.runtime_cross_module_inline import (
-                IMPORT_PASSES,
-                import_cross_module_definitions,
-            )
-            imported, copies = import_cross_module_definitions(ir_text, inline_table, name)
-            if copies:
-                import_passes = IMPORT_PASSES if deferred else _without_pass(IMPORT_PASSES, OUTLINE_PASS)
-                ir_text = optimize_ir(imported, import_passes)
-                outlined = deferred
-                # The receipt hashes the IR the object is emitted from.
-                with open(ir_path, "w", encoding="utf-8") as stream:
-                    stream.write(ir_text)
-        if deferred and not outlined:
-            ir_text = optimize_ir(ir_text, OUTLINE_PASS + ",dce")
+            source_transform = _gc_pressure_source(source, name, pressure_every)[1]
+        optimized = read_ir(ir_path)
+        ir_text = link_time_ir(
+            optimized, name, _imports_cross_module_definitions(runtime_dir, name),
+            _defers_outlining(runtime_dir, name, target, passes), inline_table,
+        )
+        if ir_text != optimized:
+            # The receipt hashes the IR the object is emitted from.
             with open(ir_path, "w", encoding="utf-8") as stream:
                 stream.write(ir_text)
         return _emit_runtime_module_object(
@@ -431,12 +307,8 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
             source_transform, image_local_globals,
         )
     if pressure_every:
-        from pcc.frontends.python.runtime_gc_pressure import instrument_source, KIND
-        import hashlib
-        with open(source, encoding="utf-8") as stream:
-            original = stream.read()
-        effective = instrument_source(original, name, pressure_every)
-        if effective != original:
+        effective, source_transform = _gc_pressure_source(source, name, pressure_every)
+        if source_transform is not None:
             # Preserve the established staged-runtime source identity. A
             # generic temporary directory makes py_obj an ordinary library:
             # implicit root reads then make the read barrier call itself.
@@ -446,11 +318,6 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
             generated = os.path.join(generated_dir, name + ".py")
             with open(generated, "w", encoding="utf-8", newline="\n") as stream:
                 stream.write(effective)
-            source_transform = {
-                "kind": KIND,
-                "interval": pressure_every,
-                "effective_source_sha256": hashlib.sha256(effective.encode("utf-8")).hexdigest(),
-            }
             frontend_prefix = _compile_runtime_module(
                 name, generated, ir_path, target, runtime_dir=runtime_dir
             )
@@ -482,9 +349,6 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
 
 def _emit_runtime_module_object(name, source, ir_path, object_path, ir_text, target, runtime_dir,
                                 config, source_transform, image_local_globals) -> bytes:
-    from pcc.backend.owned_object_emit import emit_owned_object
-    from pcc.tools.runtime_archive_provenance import write_pcc_python_receipt
-
     if image_local_globals:
         marked = mark_image_local_declarations(ir_text, image_local_globals)
         if marked != ir_text:
@@ -492,97 +356,176 @@ def _emit_runtime_module_object(name, source, ir_path, object_path, ir_text, tar
             # The receipt hashes the IR the object was emitted from.
             with open(ir_path, "w", encoding="utf-8") as stream:
                 stream.write(ir_text)
-    if typed_mir_runtime_target(target):
-        # An application's own selection must not reach its runtime objects.
-        keys = ("PCC_SELF_X86_TYPED_MIR", "PCC_SELF_X86_TYPED_MIR_COMPACT")
-        previous = {key: os.environ.get(key) for key in keys}
-        try:
-            for key in keys:
-                os.environ[key] = "1"
-            data = emit_owned_object(ir_text, target)
-        finally:
-            for key in keys:
-                value = previous[key]
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-    else:
-        data = emit_owned_object(ir_text, target)
+    data = emit_runtime_object(ir_text, target)
     with open(object_path, "wb") as stream:
         stream.write(data)
+    _write_receipt(source, ir_path, object_path, data, target, runtime_dir, config, source_transform)
+    return data
+
+
+def _write_receipt(source, ir_path, object_path, data, target, runtime_dir, config, source_transform) -> None:
+    from pcc.tools.runtime_archive_provenance import write_pcc_python_receipt
+
     write_pcc_python_receipt(object_path=Path(object_path), ir_path=Path(ir_path),
                              source_path=Path(source), runtime_root=Path(runtime_dir),
                              target_triple=target, object_emitter="pcc", object_bytes=data,
                              runtime_build_config=config, source_transform=source_transform)
-    return data
 
 
 RUNTIME_MODULE_WORKER_ARG = "--pcc-runtime-module-worker"
 
 
 def run_runtime_module_worker(manifest_path: str) -> int:
-    """Worker entry: build every module a manifest names, in order."""
+    """Worker entry: run one build step for the modules a manifest names."""
     with open(manifest_path, encoding="utf-8") as stream:
         manifest = json.loads(stream.read())
-    config = runtime_build_config()
-    phase = manifest.get("phase", "all")
-    image_local = None
-    if manifest.get("image_local_path"):
-        image_local = _read_image_local_globals(manifest["image_local_path"])
-    inline_table = None
-    if manifest.get("inline_table_path"):
-        with open(manifest["inline_table_path"], encoding="utf-8") as stream:
-            inline_table = json.loads(stream.read())
+    guard = host_load_guard(manifest)
+    if manifest["phase"] == "object":
+        return run_object_worker(manifest, guard)
     for name in manifest["names"]:
-        _build_runtime_module(manifest["runtime_dir"], name, manifest["target"],
-                              manifest["output_dir"], manifest["passes"], config,
-                              phase=phase, image_local_globals=image_local,
-                              inline_table=inline_table)
+        _build_runtime_module(manifest["runtime_dir"], name, manifest["target"], manifest["output_dir"],
+                              manifest["passes"], manifest["config"], phase="ir", ir_suffix=".opt.ll")
+        if guard is not None:
+            guard.check(name)
     return 0
 
 
-def _build_runtime_modules_in_workers(runtime_dir, names, target, output_dir, passes, jobs,
-                                      phase="all", image_local_path="", inline_table_path=""):
-    """Compile *names* in worker batches; a failed worker fails the build."""
-    from pcc.frontends.python.pipeline import _python_frontend_worker_command_prefix, _shell_quote_arg
+def _runtime_worker_command(prefix: list[str], phase: str) -> list[str]:
+    """How ``prefix`` runs a worker for ``phase``, up to the manifest path.
 
-    prefix = _python_frontend_worker_command_prefix()
-    if not prefix:
-        raise ValueError("runtime build workers have no compiler executable")
+    A native compiler has one entry. The host starts the module that owns the
+    step, so that a worker loads the step's own compiler sources and nothing
+    of the command line. ``-P`` and the leading PYTHONPATH entry make it load
+    them from this package: plain ``-m`` prefers a ``pcc`` directory below
+    the current directory, which can be another checkout.
+    """
+    if len(prefix) == 1:
+        return prefix + [RUNTIME_MODULE_WORKER_ARG]
+    package_parent = str(Path(__file__).resolve().parents[3])
+    inherited = str(os.environ.get("PYTHONPATH", "") or "")
+    command = ["PYTHONPATH=" + package_parent + (os.pathsep + inherited if inherited else ""), prefix[0], "-P", "-m"]
+    if phase == "object":
+        return command + ["pcc.frontends.python.runtime_object_step"]
+    return command + ["pcc.frontends.python.owned_runtime_build", RUNTIME_MODULE_WORKER_ARG]
+
+
+def _build_runtime_modules_in_workers(prefix, names, jobs, manifest) -> None:
+    """Run ``manifest``'s step for *names* in worker batches; a failed worker
+    fails the build."""
+    from pcc.frontends.python.pipeline import _shell_quote_arg
+
+    runtime_dir = manifest["runtime_dir"]
     # Largest sources first, dealt across more batches than workers, so the
     # pool keeps every worker busy while one module is still compiling.
     ordered = sorted(names, key=lambda name: -_runtime_source_size(runtime_dir, name))
     batch_count = min(len(ordered), jobs * 4)
-    batches = [ordered[index::batch_count] for index in range(batch_count)]
-    # A worker that never wrote its object must not let a previous build's
-    # object stand in for it.
-    for name in names:
-        stale = os.path.join(output_dir, name + ".o")
-        if os.path.exists(stale):
-            os.remove(stale)
     commands = []
-    manifests = []
-    for index, batch in enumerate(batches):
-        manifest = os.path.join(output_dir, "worker-" + str(index) + ".json")
-        manifests.append(manifest)
-        with open(manifest, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps({
-                "runtime_dir": runtime_dir, "target": target, "output_dir": output_dir,
-                "passes": passes, "names": batch, "phase": phase,
-                "image_local_path": image_local_path,
-                "inline_table_path": inline_table_path,
-            }))
-        argv = list(prefix) + [RUNTIME_MODULE_WORKER_ARG, manifest]
+    paths = []
+    for index in range(batch_count):
+        path = os.path.join(manifest["output_dir"], "worker-" + str(index) + ".json")
+        paths.append(path)
+        batch = dict(manifest)
+        batch["names"] = ordered[index::batch_count]
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(batch))
+        argv = _runtime_worker_command(prefix, manifest["phase"]) + [path]
         commands.append(" ".join(_shell_quote_arg(arg) for arg in argv))
-    run_worker_processes(commands, jobs)
-    for manifest in manifests:
-        os.remove(manifest)
+    run_worker_processes(commands, min(jobs, batch_count))
+    for path in paths:
+        os.remove(path)
 
 
 def _runtime_source_size(runtime_dir, name) -> int:
     source = os.path.join(runtime_dir, "py", name + ".py")
     return os.path.getsize(source) if os.path.isfile(source) else 0
+
+
+# Both builds have two phases: every module's optimized IR first, then
+# objects, so each module learns which declared globals the archive defines
+# and which small functions of other modules it can import.
+def _cross_module_inline_table(target: str, names: list[str], ir_texts: list[str]) -> dict | None:
+    if not cross_module_inline_target(target):
+        return None
+    from pcc.frontends.python.runtime_cross_module_inline import cross_module_inline_table
+    return cross_module_inline_table(dict(zip(names, ir_texts)))
+
+
+def _build_objects_in_process(runtime_dir, names, target, output_dir, passes, config) -> None:
+    """Build every module here, from nothing: the reference for the workers.
+
+    It leaves no step records. A process that has been running for a while
+    can hold compiler modules older than the sources on disk.
+    """
+    from pcc.frontends.python.runtime_step_records import discard_step_records
+
+    discard_step_records(output_dir)
+    for name in names:
+        _build_runtime_module(runtime_dir, name, target, output_dir, passes, config, phase="ir")
+    ir_texts = []
+    for name in names:
+        with open(os.path.join(output_dir, name + ".ll"), encoding="utf-8") as stream:
+            ir_texts.append(stream.read())
+    image_local = runtime_image_local_globals(ir_texts)
+    inline_table = _cross_module_inline_table(target, names, ir_texts)
+    ir_texts = []
+    for name in names:
+        _build_runtime_module(runtime_dir, name, target, output_dir, passes, config, phase="object",
+                              image_local_globals=image_local, inline_table=inline_table)
+
+
+def _build_objects_in_workers(runtime_dir, names, target, output_dir, passes, config, jobs) -> None:
+    """Run the steps whose inputs changed since the last build into
+    ``output_dir`` (runtime_step_records), then write every receipt."""
+    from pcc.frontends.python.pipeline import _python_frontend_worker_command_prefix
+    from pcc.frontends.python.runtime_step_records import RuntimeSteps
+    from pcc.tools.runtime_archive_provenance import _codegen_source_root
+
+    prefix = _python_frontend_worker_command_prefix()
+    if not prefix:
+        raise ValueError("runtime build workers have no compiler executable")
+    steps = RuntimeSteps(runtime_dir, names, target, output_dir, passes, config,
+                         str(_codegen_source_root()), prefix, _RUNTIME_IR_OUTPUT_ENV)
+    manifest = {
+        "phase": "ir", "runtime_dir": runtime_dir, "target": target, "output_dir": output_dir,
+        "passes": passes, "config": config,
+    }
+    stale = steps.stale("ir")
+    if stale:
+        manifest.update(steps.worker_facts("ir"))
+        _build_runtime_modules_in_workers(prefix, stale, jobs, manifest)
+        steps.finish("ir", stale)
+    ir_texts = [steps.ir_text(name) for name in names]
+    image_local = runtime_image_local_globals(ir_texts)
+    inline_table = _cross_module_inline_table(target, names, ir_texts)
+    steps.set_archive_facts(dict(zip(names, ir_texts)), image_local, inline_table)
+    ir_texts = []
+    stale = steps.stale("object")
+    if stale:
+        image_local_path = os.path.join(output_dir, _IMAGE_LOCAL_GLOBALS_FILE)
+        with open(image_local_path, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("".join(name + "\n" for name in sorted(image_local)))
+        inline_table_path = ""
+        if inline_table is not None:
+            inline_table_path = os.path.join(output_dir, _CROSS_MODULE_INLINE_FILE)
+            with open(inline_table_path, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(json.dumps(inline_table, sort_keys=True))
+        manifest.update(steps.worker_facts("object"))
+        manifest.update({"phase": "object", "image_local_path": image_local_path,
+                         "inline_table_path": inline_table_path})
+        _build_runtime_modules_in_workers(prefix, stale, jobs, manifest)
+        steps.finish("object", stale)
+    # A reused object keeps its bytes and gets the receipt a rebuild would
+    # write: its source and compiler can have changed without changing it.
+    for name in names:
+        source = os.path.join(runtime_dir, "py", name + ".py")
+        source_transform = None
+        if config.get("gc_stress_every", 0):
+            source_transform = _gc_pressure_source(source, name, config["gc_stress_every"])[1]
+        object_path = steps.path(name, ".o")
+        with open(object_path, "rb") as stream:
+            data = stream.read()
+        _write_receipt(source, steps.path(name, ".ll"), object_path, data, target, runtime_dir, config,
+                       source_transform)
 
 
 def build_runtime_archive(runtime_dir: str, archive: str, target: str) -> None:
@@ -619,44 +562,14 @@ def build_runtime_archive(runtime_dir: str, archive: str, target: str) -> None:
         capi = set()
         names = runtime_modules(runtime_dir, target, threads, config.get("gc_stress_every", 0))
         jobs = runtime_build_jobs(len(names))
-        # Two phases: every module's optimized IR first, then objects, so each
-        # module learns which declared globals the archive defines.
         if jobs > 1:
-            _build_runtime_modules_in_workers(runtime_dir, names, target, output_dir, passes, jobs,
-                                              phase="ir")
+            _build_objects_in_workers(runtime_dir, names, target, output_dir, passes, config, jobs)
         else:
-            for name in names:
-                _build_runtime_module(runtime_dir, name, target, output_dir, passes, config, phase="ir")
-        ir_texts = []
-        for name in names:
-            with open(os.path.join(output_dir, name + ".ll"), encoding="utf-8") as stream:
-                ir_texts.append(stream.read())
-        image_local = runtime_image_local_globals(ir_texts)
-        inline_table = None
-        inline_table_path = ""
-        if cross_module_inline_target(target):
-            from pcc.frontends.python.runtime_cross_module_inline import cross_module_inline_table
-            inline_table = cross_module_inline_table(dict(zip(names, ir_texts)))
-            inline_table_path = os.path.join(output_dir, _CROSS_MODULE_INLINE_FILE)
-            with open(inline_table_path, "w", encoding="utf-8", newline="\n") as stream:
-                stream.write(json.dumps(inline_table, sort_keys=True))
-        ir_texts = []
-        image_local_path = os.path.join(output_dir, _IMAGE_LOCAL_GLOBALS_FILE)
-        with open(image_local_path, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write("".join(name + "\n" for name in sorted(image_local)))
-        if jobs > 1:
-            _build_runtime_modules_in_workers(runtime_dir, names, target, output_dir, passes, jobs,
-                                              phase="object", image_local_path=image_local_path,
-                                              inline_table_path=inline_table_path)
+            _build_objects_in_process(runtime_dir, names, target, output_dir, passes, config)
         for name in names:
             object_path = os.path.join(output_dir, name + ".o")
-            if jobs > 1:
-                with open(object_path, "rb") as stream:
-                    data = stream.read()
-            else:
-                data = _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
-                                             phase="object", image_local_globals=image_local,
-                                             inline_table=inline_table)
+            with open(object_path, "rb") as stream:
+                data = stream.read()
             members.append((name + ".o", data))
             objects.append(Path(object_path))
             _kind, definitions = _defined_symbols(data)
@@ -787,16 +700,21 @@ def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: st
 
 def main(argv=None):
     import argparse
+    import sys
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if len(arguments) == 2 and arguments[0] == RUNTIME_MODULE_WORKER_ARG:
+        return run_runtime_module_worker(arguments[1])
     from pcc.frontends.python.pipeline_targets import host_target_triple
     parser = argparse.ArgumentParser(description="Build pcc's owned target runtime")
     parser.add_argument("--target", default=host_target_triple())
     parser.add_argument("--output", required=True)
     parser.add_argument("--runtime-dir", default=str(Path(__file__).resolve().parents[2] / "runtime"))
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     require_native_provisioning_allowed()
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     build_runtime_archive(args.runtime_dir, os.path.abspath(args.output), args.target)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

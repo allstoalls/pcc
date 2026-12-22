@@ -7,8 +7,15 @@ compiled stage binary cannot cheaply hash its own implementation sources.
 Both ``scripts/bootstrap.py`` and the pytest bootstrap helper derive their
 namespaces here so equivalent invocations share one cache.
 
-This module is host-side tooling; it is not part of the pcc1 bootstrap
-closure.
+Two questions have two answers here:
+
+* ``bootstrap_source_sha256`` hashes the broad set that is recorded with a
+  bootstrap stage: a stage compiles the compiler's sources as a program.
+* ``frontend_ir_source_sha256`` and ``runtime_compiler_sha256`` hash the
+  sources that can change what the compiler makes of a Python module: the
+  modules it can load for that (``source_closure``). A C++ or Rust frontend
+  edit is outside, a module that a code generator imports inside a function
+  is inside.
 """
 
 from __future__ import annotations
@@ -21,6 +28,7 @@ from pcc.backend.self_backend_cache_identity import (
     MACHO_LINK_SOURCE_PATHS,
     self_backend_emitter_source_identity,
 )
+from pcc.driver.source_closure import SourceTree, import_closure, loaded_modules
 
 _SOURCE_SUFFIXES = (".py", ".c", ".h", ".sh")
 
@@ -29,7 +37,7 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-# Subtrees that cannot change the frontend IR a module compiles to.  The
+# Subtrees left out of the broad set, because other keys bind them.  The
 # per-module cache key already binds the module's own sources, its transitive
 # imports, the compiler binary's sha256, the target and the options; this
 # identity is only the surrounding namespace.  Hashing all 999 bootstrap
@@ -92,7 +100,7 @@ def _is_frontend_relevant(relative: str) -> bool:
 
 
 def bootstrap_source_files(root: str | Path | None = None) -> tuple[Path, ...]:
-    """Sources that can change the frontend IR a bootstrap stage produces."""
+    """The broad source set recorded with a bootstrap stage."""
 
     base = repo_root() if root is None else Path(root).resolve()
     roots = (base / "pcc", base / "scripts" / "bootstrap.py")
@@ -114,7 +122,7 @@ def bootstrap_source_files(root: str | Path | None = None) -> tuple[Path, ...]:
 
 
 def bootstrap_source_sha256(root: str | Path | None = None) -> str:
-    """Frontend IR cache namespace: hash of the bootstrap-relevant sources."""
+    """Hash of the broad source set recorded with a bootstrap stage."""
 
     base = repo_root() if root is None else Path(root).resolve()
     digest = hashlib.sha256()
@@ -126,6 +134,112 @@ def bootstrap_source_sha256(root: str | Path | None = None) -> str:
     return digest.hexdigest()
 
 
+_PYTHON_FRONTEND = "pcc.frontends.python."
+_COMMAND_LINE = "pcc.driver.cli_bootstrap"
+_ENTRY = "pcc.__main__"
+_RUNTIME_MAKEFILE = "pcc/runtime/Makefile"
+
+# What the two steps of a runtime build call (owned_runtime_build).
+_RUNTIME_ROOTS = (
+    _PYTHON_FRONTEND + "owned_runtime_build",
+    _PYTHON_FRONTEND + "pipeline",
+    "pcc.ir.optimization.driver",
+)
+_RUNTIME_OBJECT_ROOTS = (_PYTHON_FRONTEND + "runtime_object_step",)
+# The Makefile's route to the same objects.
+_RUNTIME_ARCHIVE_ROOTS = _RUNTIME_ROOTS + _RUNTIME_OBJECT_ROOTS + ("pcc.tools.ir_to_obj",)
+
+# Modules the frontend imports for programs that a runtime module is not.
+# Every build worker compares what it loaded with the closure
+# (runtime_build_guard), so a runtime module that starts to need one of these
+# fails its build instead of producing an object its identity does not cover.
+RUNTIME_OUTSIDE = (
+    # The preloaded host worker re-enters the command line for a program build.
+    _COMMAND_LINE,
+    # Certificates for bounded integer loops of typed programs.
+    "pcc.proof",
+    # @gpu functions.
+    "pcc.kernel_ir",
+    "pcc.gpu_runtime",
+    # The table of the compiler's own IR-builder classes, for self-hosting.
+    "pcc.frontends.c.codegen.c_codegen",
+)
+
+
+def _command_line_modules(tree: SourceTree) -> tuple[list[str], list[str]]:
+    """What a ``pcc --python-library --emit-llvm`` command runs besides its
+    compiler: modules to follow, and files that count as text.
+
+    The command line only turns arguments into options, which every cache key
+    binds, so its other commands (packages, C, Rust, ...) are not followed.
+    What it loads at start and its Python frontend entries are.
+    """
+    roots = set()
+    for module in (_ENTRY, _COMMAND_LINE):
+        loaded, deferred = loaded_modules(tree, module)
+        roots.update(loaded)
+        for name in deferred:
+            if name.startswith(_PYTHON_FRONTEND):
+                roots.add(name)
+    roots.discard(_COMMAND_LINE)
+    return sorted(roots), [tree.module_path(_ENTRY), tree.module_path(_COMMAND_LINE)]
+
+
+def frontend_ir_source_files(tree: SourceTree) -> list[str]:
+    """Sources that can change the IR of a Python module.
+
+    All of ``pcc/stdlib`` is included: the frontend reads providers for facts
+    about modules that the compiled module does not import.
+    """
+    roots, texts = _command_line_modules(tree)
+    files = set(import_closure(tree, [_PYTHON_FRONTEND + "pipeline"] + roots, (_COMMAND_LINE,)))
+    files.update(texts)
+    for path in tree.every_module():
+        if path.startswith("pcc/stdlib/"):
+            files.add(path)
+    if tree.has_file("scripts/bootstrap.py"):
+        files.add("scripts/bootstrap.py")
+    return sorted(files)
+
+
+def frontend_ir_source_sha256(root: str | Path | None = None) -> str:
+    """Frontend IR cache namespace: hash of the sources that shape the IR."""
+
+    tree = SourceTree(repo_root() if root is None else Path(root).resolve())
+    return tree.framed_sha256(frontend_ir_source_files(tree))
+
+
+def runtime_compiler_files(tree: SourceTree, step: str = "", native: bool = False) -> list[str]:
+    """Sources that can change a runtime module's IR or object.
+
+    ``step`` "ir" and "object" name the steps of ``owned_runtime_build``; ""
+    is everything behind an archive member, whichever route built it. The
+    Makefile's rules run the command line. ``native`` adds the
+    standard-library providers that a pcc-compiled compiler runs.
+    """
+    if step:
+        roots = _RUNTIME_ROOTS if step == "ir" else _RUNTIME_OBJECT_ROOTS
+        return import_closure(tree, roots, RUNTIME_OUTSIDE, native)
+    # The module inventory, the pass list and the Makefile's own rules. The
+    # steps take the first two as explicit inputs.
+    if not tree.has_file(_RUNTIME_MAKEFILE):
+        raise FileNotFoundError("compiler source tree has no " + _RUNTIME_MAKEFILE)
+    commands, texts = _command_line_modules(tree)
+    files = set(import_closure(tree, list(_RUNTIME_ARCHIVE_ROOTS) + commands, RUNTIME_OUTSIDE, native))
+    files.update(texts)
+    return sorted(files) + [_RUNTIME_MAKEFILE]
+
+
+def runtime_compiler_sha256(root: str | Path | None = None) -> str:
+    """Identity of the compiler behind a runtime archive member.
+
+    It covers what pcc0 and pcc1 run, so both give one value for one tree.
+    """
+
+    tree = SourceTree(repo_root() if root is None else Path(root).resolve())
+    return tree.framed_sha256(runtime_compiler_files(tree, "", True))
+
+
 def bootstrap_object_cache_identity(root: str | Path | None = None) -> str:
     """Self-backend object cache namespace: emitter source identity."""
 
@@ -135,13 +249,13 @@ def bootstrap_object_cache_identity(root: str | Path | None = None) -> str:
 
 
 def main() -> int:
-    """Print the two identities, one per line, for shell consumption.
+    """Print the two cache namespaces, one per line, for shell consumption.
 
     Line 1: ``PCC_PY_FRONTEND_IR_CACHE_IDENTITY`` value.
     Line 2: ``PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY`` value.
     """
 
-    print(bootstrap_source_sha256())
+    print(frontend_ir_source_sha256())
     print(bootstrap_object_cache_identity())
     return 0
 

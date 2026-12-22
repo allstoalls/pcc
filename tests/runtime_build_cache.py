@@ -34,6 +34,7 @@ from pcc.backend.precise_stackmap import precise_stackmap_tables_enabled
 from pcc.backend.self_backend_cache_identity import (
     self_backend_emitter_source_identity,
 )
+from pcc.driver.bootstrap_cache_identity import frontend_ir_source_sha256
 from pcc.frontends.python.pipeline_runtime_archive import target_id, write_target_stamp
 from pcc.tools.runtime_archive_provenance import (
     ProvenanceError,
@@ -352,6 +353,9 @@ def _pcc_runtime_cache_key(
     # archive that the explicit-runtime fixture correctly rejects as stale.
     digest.update(b"\0codegen\0")
     digest.update(codegen_checksum().encode("ascii"))
+    # Make has no guard on what a compile loads (runtime_build_guard), so the
+    # key binds everything the frontend can load for any Python module.
+    digest.update(frontend_ir_source_sha256().encode("ascii"))
     # A table-enabled runtime emits different objects from the same compiler.
     if precise_stackmap_tables_enabled():
         digest.update(b"\0precise-stackmap-tables\0")

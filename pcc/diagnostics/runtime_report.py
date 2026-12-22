@@ -370,19 +370,16 @@ def _pinned_bytes(path: Path, expected: str) -> bytes:
 
 
 def _archive_source_identity(root: Path) -> str:
-    """Compute the existing codegen identity formula at an explicit root.
+    """Compute the codegen identity at an explicit root.
 
     Do not import or execute the alternate source tree, change the ambient
     source selector, or relabel a historical archive as current.
     """
-    from pcc.driver.bootstrap_cache_identity import bootstrap_source_sha256
-    from pcc.tools.runtime_archive_provenance import _runtime_emitter_source_identity
+    from pcc.tools.runtime_archive_provenance import codegen_checksum_for_root
 
     if not (root / "pcc/__init__.py").is_file() or not (root / "scripts/bootstrap.py").is_file():
         raise ValueError("runtime evidence compiler source tree is incomplete")
-    return hashlib.sha256(
-        (bootstrap_source_sha256(root) + ":" + _runtime_emitter_source_identity(root)).encode("ascii")
-    ).hexdigest()
+    return codegen_checksum_for_root(root)
 
 
 def _read_archive_evidence(

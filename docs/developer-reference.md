@@ -152,6 +152,33 @@ archive whose source, codegen, target or configuration (`PCC_WITH_THREADS`,
 `PCC_REFCOUNT_KIND`) does not match the compile. This builds the runtime
 library only, not `pcc1`.
 
+A build into the same path compiles only what an edit can change. The
+`<archive>.objects` directory next to the archive holds each module's
+optimized IR, its object and a record of the inputs of both steps
+([`runtime_step_records.py`](../pcc/frontends/python/runtime_step_records.py)):
+
+| Edit | Compiled again |
+| --- | --- |
+| One runtime module | Its IR. If that changed, its object and the objects of modules that inline one of its changed functions or use a global whose defining archive member appeared or disappeared |
+| `py_abi_constants.py` | The IR of the modules that import it, then every changed object |
+| A compiler file that no runtime compile can load | Nothing |
+| A Python frontend file | The IR of every module, then every changed object |
+| A backend, IR or optimizer file | Everything it can reach: normally both steps of every module |
+
+Which compiler files count is read from their import statements, including
+imports inside functions
+([`source_closure.py`](../pcc/driver/source_closure.py)). Host build workers
+check this against the modules and files they really used, and fail the build
+on a difference. If a build reports that a runtime module `used compiler files
+outside its build identity`, remove that module from `RUNTIME_OUTSIDE` in
+[`bootstrap_cache_identity.py`](../pcc/driver/bootstrap_cache_identity.py).
+
+A missing or changed record, output or `PCC_*` setting also compiles the
+module again. Deleting `<archive>.objects` forces a complete build, and
+`PCC_RUNTIME_BUILD_JOBS=1` always does one, in a single process. Do not edit
+sources during a build: it stops with an error instead of recording objects
+of mixed sources.
+
 ### Diagnose a tracing collector's pause phases
 
 A normal executable has only count, sum and maximum (telemetry 119–121).

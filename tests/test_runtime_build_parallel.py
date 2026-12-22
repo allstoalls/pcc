@@ -30,7 +30,7 @@ MODULES = [
 
 
 def _build(tmp_path, monkeypatch, jobs, label, modules=MODULES):
-    monkeypatch.setattr(build, "runtime_modules", lambda runtime_dir, target, threads=False: list(modules))
+    monkeypatch.setattr(build, "runtime_modules", lambda *_args: list(modules))
     monkeypatch.setattr(build, "require_native_provisioning_allowed", lambda: None)
     monkeypatch.setenv("PCC_RUNTIME_BUILD_JOBS", str(jobs))
     archive = tmp_path / label / "libpy_runtime_pcc_py.a"

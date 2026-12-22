@@ -34,6 +34,7 @@ from pcc.driver.bootstrap_cache_identity import (
     bootstrap_object_cache_identity,
     bootstrap_source_files,
     bootstrap_source_sha256,
+    frontend_ir_source_sha256,
 )
 import shutil
 import sys
@@ -150,6 +151,11 @@ def _bootstrap_source_files() -> tuple[Path, ...]:
 @functools.lru_cache(maxsize=1)
 def _bootstrap_source_sha256() -> str:
     return bootstrap_source_sha256(_REPO_ROOT)
+
+
+@functools.lru_cache(maxsize=1)
+def _frontend_ir_source_sha256() -> str:
+    return frontend_ir_source_sha256(_REPO_ROOT)
 
 
 @functools.lru_cache(maxsize=1)
@@ -471,7 +477,7 @@ def _configure_bootstrap_compiler_caches(env: dict[str, str]) -> None:
         "PCC_SELF_BACKEND_OBJECT_CACHE_DIR",
         str(_BOOTSTRAP_OBJECT_CACHE_DIR),
     )
-    env["PCC_PY_FRONTEND_IR_CACHE_IDENTITY"] = _bootstrap_source_sha256()
+    env["PCC_PY_FRONTEND_IR_CACHE_IDENTITY"] = _frontend_ir_source_sha256()
     env["PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY"] = (
         _bootstrap_self_backend_object_identity()
     )
@@ -1750,7 +1756,7 @@ def test_bootstrap_stage1_and_later_stages_share_content_cache_namespace(
 ):
     monkeypatch.setattr(
         sys.modules[__name__],
-        "_bootstrap_source_sha256",
+        "_frontend_ir_source_sha256",
         lambda: "source-content-id",
     )
     monkeypatch.setattr(

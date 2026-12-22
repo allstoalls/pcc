@@ -414,26 +414,14 @@ def _codegen_source_root() -> Path:
     return root
 
 
-def _runtime_emitter_source_identity(source_root: str | Path | None = None) -> str:
-    # A freshness check is not an object-emission request. In particular,
-    # checking a prebuilt runtime must not import llvmlite or load LLVM.
-    #
-    # pcc now writes these objects with its own assembler and Mach-O object
-    # writer, so that surface is part of "which emitter produced this object"
-    # exactly as ir_to_obj.py is.  `macho_linker_source_identity` already
-    # enumerates it for the link action; reuse it rather than restate it.
-    from pcc.backend.self_backend_cache_identity import (
-        macho_linker_source_identity,
-    )
+def codegen_checksum_for_root(root: str | Path) -> str:
+    """``codegen_checksum`` of the compiler sources under ``root``, uncached.
 
-    root = _codegen_source_root() if source_root is None else Path(source_root)
-    digest = hashlib.sha256()
-    digest.update((root / "pcc/tools/ir_to_obj.py").read_bytes())
-    digest.update(
-        (root / "pcc/backend/owned_object_emit.py").read_bytes()
-    )
-    digest.update(macho_linker_source_identity(root).encode("ascii"))
-    return digest.hexdigest()
+    Reads the tree without importing it. Raises when it is incomplete.
+    """
+    from pcc.driver.bootstrap_cache_identity import runtime_compiler_sha256
+
+    return runtime_compiler_sha256(root)
 
 
 def codegen_checksum() -> str:
@@ -447,22 +435,16 @@ def codegen_checksum() -> str:
     DialectChecksum, for the same stated reason -- false cache hits are very
     hard to debug.
 
-    Reuses `bootstrap_source_sha256`, which already hashes the frontend- and
-    backend-relevant source set, so there is one definition of "the compiler
-    changed" rather than two that can drift.
+    `runtime_compiler_sha256` hashes what the compiler can load to turn a
+    runtime module into an object, read from the imports. A file outside that
+    set cannot change an object; a module that nothing classifies is inside.
     """
     try:
         root = _codegen_source_root()
         cached = _CODEGEN_CHECKSUM_CACHE.get("value")
         if cached is not None and _CODEGEN_CHECKSUM_CACHE.get("root") == str(root):
             return cached
-        from pcc.driver.bootstrap_cache_identity import bootstrap_source_sha256
-
-        # Frontend identity excludes pcc/tools; bind emitter source without
-        # importing its LLVM implementation into the self compilation path.
-        value = _sha256_bytes(
-            (bootstrap_source_sha256(root) + ":" + _runtime_emitter_source_identity(root)).encode("ascii")
-        )
+        value = codegen_checksum_for_root(root)
     except Exception:
         # Never fail an object build over provenance metadata; an unknown
         # identity is recorded verbatim so a reader can tell it apart from a
