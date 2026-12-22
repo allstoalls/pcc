@@ -170,3 +170,50 @@ def test_raw_call_use_order_and_argument_ids_match_text(monkeypatch, tmp_path, i
             assert (arg.second, arg.third) == (value, -1)
         assemblies.append(emit_indexed_assembly(graph, optimize=False))
     assert assemblies[0] == assemblies[1] == assemblies[2]
+
+
+def _interleaved_edges(monkeypatch, *, direct):
+    """Two PHIs of one block and two switches fill their edges in turns."""
+    flag = "1" if direct else "0"
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", flag)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", flag)
+    module = ir.Module(name="interleaved")
+    module.triple = "aarch64-apple-darwin"
+    i64 = ir.IntType(64)
+    fn = ir.Function(module, ir.FunctionType(i64, [i64, i64]), name="join")
+    x, y = fn.args
+    x.name, y.name = "x", "y"
+    entry, left, right, done = (
+        fn.append_basic_block(name) for name in ("entry", "left", "right", "done")
+    )
+    b = ir.IRBuilder(entry)
+    first_switch = b.switch(x, left)
+    b.position_at_end(left)
+    second_switch = b.switch(y, done)
+    first_switch.add_case(1, right)
+    second_switch.add_case(3, right)
+    first_switch.add_case(2, done)
+    b.position_at_end(right)
+    b.branch(done)
+    b.position_at_end(done)
+    first, second = b.phi(i64, name="first"), b.phi(i64, name="second")
+    for index, block in enumerate((entry, left, right)):
+        first.add_incoming(ir.Constant(i64, 10 + index), block)
+        second.add_incoming(ir.Constant(i64, 20 + index), block)
+    b.ret(b.sub(first, second, name="result"))
+    return module
+
+
+def test_edges_published_in_turns_stay_with_their_owner(monkeypatch):
+    expected = emit_indexed_assembly(
+        parse_self_backend_module(str(_interleaved_edges(monkeypatch, direct=False))),
+        optimize=False,
+    )
+    module = _interleaved_edges(monkeypatch, direct=True).direct_indexed_module()
+    verify_parsed_module(module)
+    kernel = get_indexed_function_kernel(module.functions[0])
+    phis = [kernel.diagnostic_phi(3, index) for index in range(2)]
+    assert [[edge.value for edge in phi.incoming] for phi in phis] == [
+        ["10", "11", "12"], ["20", "21", "22"],
+    ]
+    assert emit_indexed_assembly(module, optimize=False) == expected

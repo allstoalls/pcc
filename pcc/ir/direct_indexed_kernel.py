@@ -80,6 +80,23 @@ _DIRECT_VOID_TYPE = TypeDesc("void")
 _DIRECT_OPAQUE_PTR_TYPE = TypeDesc("ptr", pointee=_DIRECT_VOID_TYPE)
 
 
+def _open_pair_span(arena: CompilerIntArena, start: int, count: int) -> int:
+    """Return where a span of pairs starts once the next append extends it.
+
+    A PHI or switch reads its edges as one span. Move the pairs published so
+    far to the end when another owner has appended in between.
+    """
+    end = arena._length // 2
+    if start + count == end:
+        return start
+    index = start
+    while index < start + count:
+        pair: CompilerInt2 = arena.get2_unchecked(index)
+        arena.append2(pair.first, pair.second)
+        index += 1
+    return end
+
+
 class DirectIndexedFunctionBuilder:
     """Compact construction owner populated while owned IR operands live."""
 
@@ -1104,6 +1121,8 @@ class DirectIndexedFunctionBuilder:
         metadata: CompilerInt4 = self.record_metadata.get4_unchecked(record_id)
         phi_id = metadata.second
         phi: CompilerInt4 = self.phi_scalars.get4_unchecked(phi_id)
+        start = _open_pair_span(self.phi_incoming_scalars, phi.third, phi.fourth)
+        self.phi_scalars.set_unchecked(phi_id * 4 + 2, start)
         self.phi_incoming_scalars.append2(
             self._operand_value_ref(value_ref),
             self._target_id(block_name),
@@ -1156,6 +1175,8 @@ class DirectIndexedFunctionBuilder:
         span: CompilerInt4 = self.terminator_scalars.get4_unchecked(
             terminator_id * 2 + 1
         )
+        start = _open_pair_span(self.terminator_case_scalars, span.second, span.third)
+        self.terminator_scalars.set_unchecked(terminator_id * 8 + 5, start)
         self.terminator_case_scalars.append2(
             int(value),
             self._target_id(target_name),
