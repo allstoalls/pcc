@@ -135,7 +135,8 @@ def select_direct_indexed_route(
     The frontend then hands the self backend its indexed kernel instead of
     LLVM text that the emit workers parse back into the same kernel. Text
     stays the route for LLVM/library output, cross targets and GPU host
-    lowering. An explicit ``PCC_DIRECT_INDEXED_KERNEL_*`` setting
+    lowering, and for debug builds: the indexed records hold no source
+    locations. An explicit ``PCC_DIRECT_INDEXED_KERNEL_*`` setting
     always wins; ``0`` selects the text route for debugging. Returns the
     variables set here, for ``restore_direct_indexed_route``.
     """
@@ -150,6 +151,10 @@ def select_direct_indexed_route(
         gpu_backend if gpu_backend is not None else os.environ.get(GPU_BACKEND_ENV)
     )
     if gpu != "none":
+        return []
+    from pcc.frontends.python.codegen.debug_info_lowering import debug_info_requested
+
+    if debug_info_requested():
         return []
     # The Mach-O policy records per-module linkage and attributes from IR.
     from pcc.frontends.python import pipeline_semantic_layout

@@ -13,7 +13,8 @@ BASE = dict(backend=None, emit_llvm_only=False, python_library=False,
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     monkeypatch.delenv("PCC_MACHO_SEMANTIC_LAYOUT", raising=False)
-    for name in NAMES + ("PCC_PYTHON_IR_PASSES", "PCC_BACKEND", "PCC_GPU_BACKEND"):
+    for name in NAMES + ("PCC_PYTHON_IR_PASSES", "PCC_BACKEND", "PCC_GPU_BACKEND",
+                         "PCC_PY_DEBUG_INFO"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
 
@@ -32,6 +33,13 @@ def test_host_executable_selects_and_restores_the_direct_route():
 ])
 def test_text_outputs_and_other_modes_keep_the_text_route(change):
     assert modes.select_direct_indexed_route(**dict(BASE, **change)) == []
+    assert not any(name in os.environ for name in NAMES)
+
+
+def test_debug_builds_keep_the_text_route(monkeypatch):
+    # The indexed records hold no source locations, so their object has no line table.
+    monkeypatch.setenv("PCC_PY_DEBUG_INFO", "1")
+    assert modes.select_direct_indexed_route(**BASE) == []
     assert not any(name in os.environ for name in NAMES)
 
 
