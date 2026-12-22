@@ -706,6 +706,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_slot_call_operand",
     "_emit_slot_call_operand_lowered",
     "_ordinary_call_needs_runtime_binding",
+    "_super_call_needs_runtime_binding",
     "_emit_runtime_bound_user_call",
     "_emit_direct_user_function_call",
     "_native_class_method_def",

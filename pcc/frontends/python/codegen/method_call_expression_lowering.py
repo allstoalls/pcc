@@ -2057,11 +2057,12 @@ class MethodCallExpressionLoweringMixin:
                 receiver_param = self._super_receiver_param(from_class)
                 receiver_name = receiver_param.name if receiver_param is not None else ""
                 operands = (expr.args, expr.kwargs)
+                parent_fd = self.class_lowering._find_method_def(parent_info.name, attr.name)
+                skip_self = parent_info.method_kinds.get(attr.name, "instance") != "static"
                 if self._has_unpacked_operands(expr.args, expr.kwargs):
-                    operands = _literal_super_arguments(
-                        self, expr, self.class_lowering._find_method_def(parent_info.name, attr.name),
-                        parent_info.method_kinds.get(attr.name, "instance") != "static",
-                    )
+                    operands = _literal_super_arguments(self, expr, parent_fd, skip_self)
+                elif self._super_call_needs_runtime_binding(expr.args, expr.kwargs, parent_fd, skip_self):
+                    operands = None
                 if operands is None or self._super_receiver_needs_runtime_check(
                     super_args, current_method_kind, receiver_name,
                 ) or (

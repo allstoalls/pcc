@@ -251,3 +251,124 @@ def test_super_unpacked_arguments_use_the_parent_signature(
     )
     expected = _cpython_output(source)
     _run_on_five_collectors(tmp_path, "super_unpack", source, expected)
+
+
+def test_super_calls_bind_defaults_and_keywords_like_the_parent(
+    tmp_path,
+    monkeypatch,
+    pcc_runtime_archive,
+):
+    # A default is evaluated once, where the parent's def statement ran: a
+    # call through super() must not evaluate it again in the child's scope,
+    # and a dataclass field default is a name of the parent's class body.
+    # Keyword arguments run in source order, also ahead of ones that the
+    # parent takes with ``**kwargs``, and a wrong argument count is a
+    # TypeError when the call runs.
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+
+    source = textwrap.dedent(
+        """
+        from dataclasses import dataclass, field
+
+        LIMIT = 5
+
+
+        def make(tag):
+            print("make", tag)
+            return [tag]
+
+
+        def say(value):
+            print("say", value)
+            return value
+
+
+        class Base:
+            room = 7
+
+            def __init__(self, x, shared=make("base"), top=LIMIT, own=room, neg=-1, rate=1.5):
+                self.fields = (x, top, own, neg, rate)
+                self.shared = shared
+
+            def total(self, by: int = room) -> int:
+                return by
+
+            @staticmethod
+            def pick(a, b=make("static")):
+                return b
+
+            @classmethod
+            def build(cls, a, b=make("class")):
+                return cls.__name__, b
+
+            def order(self, a, b, c=3):
+                return (a, b, c)
+
+            def extras(self, a, *rest, key=make("key"), **more):
+                return (a, rest, key, more)
+
+
+        class Child(Base):
+            def __init__(self):
+                super().__init__(1)
+
+            def total(self) -> int:
+                return super().total() + super().total(by=2)
+
+            def pick(self):
+                return super().pick(1)
+
+            @classmethod
+            def build(cls):
+                return super().build(1)
+
+            def order(self):
+                return super().order(b=say(2), a=say(1))
+
+            def extras(self):
+                return super().extras(1, 2, 3, z=4), super().extras(z=say("z"), a=say("a"))
+
+            def wrong(self):
+                return super().order(1, 2, 3, 4)
+
+            def short(self):
+                return super().order(1)
+
+
+        @dataclass
+        class Data:
+            x: int
+            top: int = LIMIT
+            tags: tuple = ()
+            pair: tuple = field(default=(1, 2), compare=False)
+            items: list = field(default_factory=list)
+
+
+        class DataChild(Data):
+            def __init__(self, x):
+                super().__init__(x)
+
+
+        def attempt(tag, call):
+            try:
+                print(tag, call())
+            except TypeError as error:
+                print(tag, "TypeError")
+
+
+        LIMIT = 6
+        child = Child()
+        attempt("fields", lambda: child.fields)
+        attempt("shared", lambda: child.shared is Child().shared)
+        attempt("total", child.total)
+        attempt("pick", lambda: child.pick() is Base.pick(1))
+        attempt("build", lambda: (Child.build()[0], Child.build()[1] is Base.build(1)[1]))
+        attempt("order", child.order)
+        attempt("extras", child.extras)
+        attempt("wrong", child.wrong)
+        attempt("short", child.short)
+        attempt("data", lambda: vars(DataChild(1)))
+        attempt("items", lambda: DataChild(1).items is DataChild(2).items)
+        """
+    )
+    _run_on_five_collectors(tmp_path, "super_defaults", source, _cpython_output(source))

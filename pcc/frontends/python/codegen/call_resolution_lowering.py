@@ -138,6 +138,67 @@ def _statically_bindable_call(args, kwargs, formals, skip_self, local_strings: b
 
 
 class CallResolutionLoweringMixin:
+    def _is_low_level_call_target(self, fd) -> bool:
+        return (self._freestanding_module or self._runtime_port_module
+                or self._module_has_c_abi_export or fd is None
+                or fd.manual_pointer_abi
+                or self._func_c_abi_export_symbol(fd) is not None)
+
+    def _has_machine_signature(self, fd) -> bool:
+        """Whether a parameter or the result has no ordinary object form."""
+        types = [fd.return_ty]
+        for formal in fd.args:
+            types.append(formal.annotation)
+        for ty in types:
+            if (isinstance(ty, (RawPointerType, ValueArrayType))
+                    or isinstance(ty, IntType) and ty.name != "int"
+                    or ty is not None and self._is_valueclass_payload_type(ty)):
+                return True
+        return False
+
+    def _super_call_needs_runtime_binding(self, args, kwargs, fd, skip_self) -> bool:
+        """Whether only the published parent method can bind this super() call.
+
+        A default is one object, made where the ``def`` statement ran, so the
+        caller cannot evaluate its expression again. Surplus arguments of a
+        parent with ``*args`` or ``**kwargs`` bind directly.
+        """
+        if self._is_low_level_call_target(fd) or self._has_machine_signature(fd):
+            return False
+        formals = []
+        names = []
+        positional = 0
+        rest = extra = False
+        for index, formal in enumerate(fd.args):
+            if formal.kind == "*args":
+                rest = True
+                continue
+            if formal.kind == "**kwargs":
+                extra = True
+                continue
+            formals.append(formal)
+            if skip_self and index == 0 or formal.name == "":
+                continue
+            if formal.kind != "pos_only":
+                names.append(formal.name)
+            if formal.kind != "kw_only":
+                positional += 1
+        if rest:
+            args = args[:positional]
+        if extra:
+            # Arguments are evaluated from left to right, and the direct call
+            # evaluates the ones that ``**kwargs`` takes last.
+            count = 0
+            for index, pair in enumerate(kwargs):
+                if pair[0] in names:
+                    if index != count:
+                        return True
+                    count += 1
+            kwargs = kwargs[:count]
+        return not _statically_bindable_call(
+            args, kwargs, formals, skip_self, funcdef_defined_here(self, fd),
+        )
+
     def _ordinary_call_needs_runtime_binding(self, expr, fd, skip_self=False, require_object_result=False):
         """Classify before emitting anything or rearranging the original Call.
 
@@ -148,10 +209,7 @@ class CallResolutionLoweringMixin:
         never an arity proof. Explicit low-level/value boundaries retain their
         separate ABI.
         """
-        if (self._freestanding_module or self._runtime_port_module
-                or self._module_has_c_abi_export or fd is None
-                or fd.manual_pointer_abi
-                or self._func_c_abi_export_symbol(fd) is not None):
+        if self._is_low_level_call_target(fd):
             return False
         if fd.is_async:
             # Calling an async function creates a coroutine object regardless
@@ -160,14 +218,8 @@ class CallResolutionLoweringMixin:
             # consumer's registered output slot before retiring arguments.
             # The direct adapter path returns a raw coroutine after cleanup.
             return True
-        types = [fd.return_ty]
-        for formal in fd.args:
-            types.append(formal.annotation)
-        for ty in types:
-            if (isinstance(ty, (RawPointerType, ValueArrayType))
-                    or isinstance(ty, IntType) and ty.name != "int"
-                    or ty is not None and self._is_valueclass_payload_type(ty)):
-                return False
+        if self._has_machine_signature(fd):
+            return False
         if require_object_result:
             # Some direct ABIs still return a raw object after argument
             # cleanup. An object-operand consumer requires publication into
