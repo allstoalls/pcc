@@ -116,6 +116,13 @@ _BIT_COUNTS = {
 }
 
 
+# GNU `__sync` names: the operation, whether the call returns the new value, and the ordering.
+_SYNC_FETCH_OPERATIONS = {"__sync_lock_test_and_set": ("xchg", False, "acquire")}
+for _operation in ("add", "sub", "or", "and", "xor"):
+    _SYNC_FETCH_OPERATIONS["__sync_fetch_and_" + _operation] = (_operation, False, "seq_cst")
+    _SYNC_FETCH_OPERATIONS["__sync_" + _operation + "_and_fetch"] = (_operation, True, "seq_cst")
+
+
 class SemanticError(ValueError):
     pass
 
@@ -5913,10 +5920,17 @@ class CCodeGenerator(
                 return self._codegen_builtin_copysign(node, _double)
             if callee == "__sync_synchronize":
                 return self._codegen_builtin_sync_synchronize(node)
-            if callee == "__sync_fetch_and_add":
-                return self._codegen_builtin_sync_fetch_and_add(node)
+            if callee in _SYNC_FETCH_OPERATIONS:
+                operation, return_new, ordering = _SYNC_FETCH_OPERATIONS[callee]
+                return self._codegen_builtin_atomic_fetch_op(
+                    node, operation, return_new=return_new, ordering=ordering
+                )
+            if callee == "__sync_val_compare_and_swap":
+                return self._codegen_builtin_sync_compare_and_swap(node, return_old=True)
             if callee == "__sync_bool_compare_and_swap":
-                return self._codegen_builtin_sync_bool_compare_and_swap(node)
+                return self._codegen_builtin_sync_compare_and_swap(node, return_old=False)
+            if callee == "__sync_lock_release":
+                return self._codegen_builtin_atomic_clear(node, ordering="release")
             if callee == "__atomic_load_n":
                 return self._codegen_builtin_atomic_load(node)
             if callee == "__atomic_store_n":
@@ -6839,26 +6853,8 @@ class CCodeGenerator(
         self.builder.fence("seq_cst")
         return ir.Constant(int64_t, 0), None
 
-    def _codegen_builtin_sync_fetch_and_add(self, node):
-        if not node.args or len(node.args.exprs) < 2:
-            return ir.Constant(int64_t, 0), None
-        ptr, _ = self.codegen(node.args.exprs[0])
-        value, _ = self.codegen(node.args.exprs[1])
-        if not isinstance(getattr(ptr, "type", None), ir.PointerType):
-            return ir.Constant(int64_t, 0), None
-        pointee_type = ptr.type.pointee
-        if not isinstance(pointee_type, ir.IntType):
-            return ir.Constant(int64_t, 0), None
-        if value.type != pointee_type:
-            value = self._implicit_convert(value, pointee_type)
-        result = self.builder.atomic_rmw(
-            "add", ptr, value, "seq_cst", name="sync.fetch_add"
-        )
-        if self._is_unsigned_pointee(ptr):
-            self._tag_unsigned(result)
-        return result, ptr
-
-    def _codegen_builtin_sync_bool_compare_and_swap(self, node):
+    def _codegen_builtin_sync_compare_and_swap(self, node, *, return_old):
+        """`__sync_val_compare_and_swap` returns the old value, the `bool` form whether it stored."""
         if not node.args or len(node.args.exprs) < 3:
             return ir.Constant(int32_t, 0), None
         ptr, _ = self.codegen(node.args.exprs[0])
@@ -6871,14 +6867,20 @@ class CCodeGenerator(
             expected = self._implicit_convert(expected, pointee_type)
         if desired.type != pointee_type:
             desired = self._implicit_convert(desired, pointee_type)
+        cell = self._compare_exchange_object(ptr)
         pair = self.builder.cmpxchg(
-            ptr,
-            expected,
-            desired,
+            cell,
+            self._atomic_value(expected, cell.type.pointee),
+            self._atomic_value(desired, cell.type.pointee),
             "seq_cst",
             "seq_cst",
             name="sync.cmpxchg",
         )
+        if return_old:
+            old = self._atomic_value(self.builder.extract_value(pair, 0, name="sync.cas.old"), pointee_type)
+            if self._is_unsigned_pointee(ptr):
+                self._tag_unsigned_loaded_value(old)
+            return old, None
         success = self.builder.extract_value(pair, 1, name="sync.cas.success")
         result = self.builder.zext(success, int32_t, name="sync.cas.i32")
         self._clear_unsigned(result)
@@ -7044,10 +7046,20 @@ class CCodeGenerator(
             return self.builder.bitcast(ptr, ir.IntType(8).as_pointer(), name="atomic.bool.byte")
         return ptr
 
+    def _compare_exchange_object(self, ptr):
+        """Address a pointer as an integer of the same width: `cmpxchg` compares integers."""
+        if isinstance(ptr.type.pointee, ir.PointerType):
+            return self.builder.bitcast(ptr, int64_t.as_pointer(), name="atomic.pointer.word")
+        return self._atomic_object(ptr)
+
     def _atomic_value(self, value, dtype):
-        """Convert between a `_Bool` value and its stored byte, which is 0 or 1."""
+        """Convert between a `_Bool` or pointer value and the integer that stores it."""
         if value.type == dtype:
             return value
+        if isinstance(value.type, ir.PointerType):
+            return self.builder.ptrtoint(value, dtype, name="atomic.pointer.stored")
+        if isinstance(dtype, ir.PointerType):
+            return self.builder.inttoptr(value, dtype, name="atomic.pointer.value")
         if value.type == ir.IntType(1):
             return self.builder.zext(value, dtype, name="atomic.bool.stored")
         return self.builder.trunc(value, dtype, name="atomic.bool.value")
@@ -7083,13 +7095,14 @@ class CCodeGenerator(
         self.builder.store_atomic(self._atomic_value(value, cell.type.pointee), cell, ordering, align)
         return ir.Constant(int64_t, 0), None
 
-    def _codegen_builtin_atomic_fetch_op(self, node, op, *, return_new=True):
+    def _codegen_builtin_atomic_fetch_op(self, node, op, *, return_new=True, ordering=None):
         # return_new=True  -> __atomic_<op>_fetch (returns the NEW value)
         # return_new=False -> __atomic_fetch_<op> (returns the OLD value,
         #                     which is exactly what atomicrmw yields). Without
         #                     this the fetch_* family fell through to an
         #                     undefined `__atomic_fetch_<op>` libcall.
-        if not node.args or len(node.args.exprs) < 3:
+        # The older `__sync` names carry their ordering instead of an argument.
+        if not node.args or len(node.args.exprs) < (3 if ordering is None else 2):
             return ir.Constant(int64_t, 0), None
         ptr, _ = self.codegen(node.args.exprs[0])
         value, _ = self.codegen(node.args.exprs[1])
@@ -7102,7 +7115,8 @@ class CCodeGenerator(
             return ir.Constant(int64_t, 0), None
         if value.type != pointee_type:
             value = self._implicit_convert(value, pointee_type)
-        ordering = self._atomic_rmw_ordering(node.args.exprs[2])
+        if ordering is None:
+            ordering = self._atomic_rmw_ordering(node.args.exprs[2])
         cell = self._atomic_object(ptr) if op == "xchg" else ptr
         old = self.builder.atomic_rmw(
             op, cell, self._atomic_value(value, cell.type.pointee), ordering, name=f"atomic.{op}.old"
@@ -7137,7 +7151,7 @@ class CCodeGenerator(
         if not isinstance(getattr(expected_ptr, "type", None), ir.PointerType):
             return ir.Constant(int32_t, 0), None
         pointee_type = ptr.type.pointee
-        if not isinstance(pointee_type, ir.IntType):
+        if not isinstance(pointee_type, (ir.IntType, ir.PointerType)):
             return ir.Constant(int32_t, 0), None
         expected = self._safe_load(expected_ptr)
         if expected.type != pointee_type:
@@ -7146,7 +7160,7 @@ class CCodeGenerator(
             desired = self._implicit_convert(desired, pointee_type)
         success_order = self._atomic_rmw_ordering(node.args.exprs[4])
         failure_order = self._atomic_ordering(node.args.exprs[5], is_store=False)
-        cell = self._atomic_object(ptr)
+        cell = self._compare_exchange_object(ptr)
         pair = self.builder.cmpxchg(
             cell,
             self._atomic_value(expected, cell.type.pointee),
@@ -7191,20 +7205,22 @@ class CCodeGenerator(
         self._clear_unsigned(result)
         return result, None
 
-    def _codegen_builtin_atomic_clear(self, node):
-        if not node.args or len(node.args.exprs) < 2:
+    def _codegen_builtin_atomic_clear(self, node, *, ordering=None):
+        if not node.args or len(node.args.exprs) < (2 if ordering is None else 1):
             return ir.Constant(int64_t, 0), None
         ptr, _ = self.codegen(node.args.exprs[0])
         if not isinstance(getattr(ptr, "type", None), ir.PointerType):
             return ir.Constant(int64_t, 0), None
         pointee_type = ptr.type.pointee
-        if not isinstance(pointee_type, ir.IntType):
+        if not isinstance(pointee_type, (ir.IntType, ir.PointerType)):
             return ir.Constant(int64_t, 0), None
-        ordering = self._atomic_ordering(node.args.exprs[1], is_store=True)
+        if ordering is None:
+            ordering = self._atomic_ordering(node.args.exprs[1], is_store=True)
         align = max(1, self._ir_type_align(pointee_type))
         cell = self._atomic_object(ptr)
         self.builder.store_atomic(
-            ir.Constant(cell.type.pointee, 0), cell, ordering, align
+            ir.Constant(cell.type.pointee, None if isinstance(pointee_type, ir.PointerType) else 0),
+            cell, ordering, align
         )
         return ir.Constant(int64_t, 0), None
 
