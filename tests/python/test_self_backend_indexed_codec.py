@@ -1713,6 +1713,10 @@ def _native_private_columns_source():
     control = control.replace("_read_native_arena(fd, count)", replacement)
     prelude = '''    seed = function.seed
     native = True
+    compact = False
+    projected_compact = False
+    compact_sizes: list[int] = []
+    function_index = 0
     stream = 0
     inventory = [("value_scalars", counts[0]), ("definition_positions", counts[1]),
                  ("used_value_ids", counts[2])]
@@ -1793,6 +1797,14 @@ def _replace_seed_arena(seed: ColumnSeed, seed_field: str, arena: CompilerIntAre
 
 def _read_host_arena(stream: int, count: int) -> CompilerIntArena:
     raise AssertionError("native private columns must not use the host reader")
+
+_VALUE_SCALARS_WIRE_INDEX = 0
+
+def _read_projected_value_scalars(stream: int, count: int, size: int) -> CompilerIntArena:
+    raise AssertionError("compact columns are outside this native boundary")
+
+def _read_compact_arena(stream: int, count: int, size: int) -> CompilerIntArena:
+    raise AssertionError("compact columns are outside this native boundary")
 
 def _columns_observed_read(fd: int, count: int, wire_name: str) -> CompilerIntArena:
     if wire_name == _columns_read_failure:
