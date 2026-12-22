@@ -641,6 +641,25 @@ entry:
     assert 'flags@gottpoff[rip]' in assembly
 
 
+def test_x86_64_tls_weak_odr_definitions_and_integer_arrays():
+    assembly = emit_x86_64_linux_asm('''
+target triple = "x86_64-unknown-linux-gnu"
+@count = weak_odr thread_local global i32 7, align 4
+@state = weak_odr thread_local global [3 x i32] [i32 0, i32 4, i32 -1], align 4
+@empty = weak_odr thread_local global [4 x i64] zeroinitializer, align 8
+define ptr @get() {
+entry:
+  ret ptr @state
+}
+'''.strip())
+    for name in ("count", "state", "empty"):
+        assert '.weak ' + name + '\n' in assembly
+    assert 'count:\n  .long 7' in assembly
+    assert 'state:\n  .long 0\n  .long 4\n  .long -1' in assembly
+    assert 'empty:\n  .zero 32' in assembly
+    assert 'state@gottpoff[rip]' in assembly
+
+
 @pytest.mark.parametrize("element, value", (
     ("i24", "i24 1"), ("i32", "i32 undef"), ("ptr", "ptr null"),
     ("i64", "i64 ptrtoint (ptr @flags to i64)"), ("i32", "i8 42"),
@@ -768,7 +787,8 @@ entry:
 '''.strip()
     aggregate_ir = r'''
 target triple = "x86_64-unknown-linux-gnu"
-@tls_value = thread_local global [2 x i32] [i32 7, i32 9], align 4
+@tls_target = global i32 1, align 4
+@tls_value = thread_local global [2 x ptr] [ptr @tls_target, ptr null], align 8
 
 define ptr @main() {
 entry:

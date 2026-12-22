@@ -311,6 +311,9 @@ def test_aarch64_elf_section_api_cannot_silently_drop_weak_definition():
                     symbols=(TextSymbol("f", 0, external=False, weak_definition=True),))
     with pytest.raises(elf.ElfError, match="named external"):
         from_sections([local])
-    for name in ("__data", "__thread_data"):
-        with pytest.raises(elf.ElfError, match="weak definition section"):
-            from_sections([Section(name, "__DATA", b"1234", symbols=section.symbols)])
+    with pytest.raises(elf.ElfError, match="weak definition section"):
+        from_sections([Section("__data", "__DATA", b"1234", symbols=section.symbols)])
+    # Each thread has its own copy of a thread-local object, so code may write it.
+    thread = from_sections([Section("__thread_data", "__DATA", b"1234", flags=macho_spec.S_THREAD_LOCAL_REGULAR,
+                                    symbols=(TextSymbol("t", 0, weak_definition=True),))])
+    assert (thread.symbols[1].binding, thread.symbols[1].type) == (elf.STB_WEAK, elf.STT_TLS)

@@ -28,7 +28,7 @@ from .x86_64_symbol_names import assembly_symbol_name
 _X86_TLS_DIAGNOSTIC_PREFIX = "self-x86_64-linux ELF TLS lowering"
 _SUPPORTED_TLS_MODELS = frozenset({"default", "initialexec"})
 _SUPPORTED_TLS_PREFIX_WORDS = frozenset(
-    {"external", "dso_local", "internal", "private", "local_unnamed_addr", "unnamed_addr"}
+    {"external", "dso_local", "internal", "private", "local_unnamed_addr", "unnamed_addr", "weak_odr"}
 )
 _THREAD_LOCAL_PREFIX_RE = re.compile(r"\bthread_local(?:\([^()]*\))?")
 
@@ -283,21 +283,25 @@ def _tls_initializer_is_zero(global_: GlobalDef) -> bool:
 
 
 def _integer_tls_record(ty: TypeDesc, initializer: str) -> bool:
-    """The ordinary struct emitter can lay out these fields without relocations."""
-    if not ty.is_struct or not ty.fields:
+    """The ordinary struct or array emitter can lay out these integers without relocations."""
+    if ty.is_array and ty.elem is not None and ty.elem.is_int and ty.count:
+        fields, opening, closing = [ty.elem] * ty.count, "[", "]"
+    elif ty.is_struct and ty.fields:
+        fields, opening, closing = ty.fields, "{", "}"
+    else:
         return False
-    for field in ty.fields:
+    for field in fields:
         if not field.is_int or field.width not in (1, 8, 16, 32, 64):
             return False
     initializer = initializer.strip()
     if initializer == "zeroinitializer":
         return True
-    if not initializer.startswith("{") or not initializer.endswith("}"):
+    if not initializer.startswith(opening) or not initializer.endswith(closing):
         return False
     items = split_top_level(initializer[1:-1])
-    if len(items) != len(ty.fields):
+    if len(items) != len(fields):
         return False
-    for field, item in zip(ty.fields, items):
+    for field, item in zip(fields, items):
         words = item.split()
         if len(words) != 2 or words[0] != "i" + str(field.width):
             return False

@@ -67,11 +67,13 @@ class CDeclarationLoweringMixin:
             element = node.type
             while isinstance(element, c_ast.ArrayDecl):
                 element = element.type
-            if (not self.in_global or not node.name or node.storage or node.funcspec or
+            # Every thread has its own copy of a thread-local object, so code may write it.
+            odr_thread_data = node.storage == ["thread_local"]
+            if (not self.in_global or not node.name or node.storage and not odr_thread_data or node.funcspec or
                     node.align or node.attributes or node.init is None or
                     not isinstance(element, c_ast.TypeDecl) or
                     not isinstance(element.type, (c_ast.IdentifierType, c_ast.Struct)) or
-                    element.quals != ["const"]):
+                    element.quals != ["const"] and not odr_thread_data):
                 raise CodegenError("external_odr data requires a public initialized const scalar, "
                                    "array or structure")
         requested = self._declared_alignment(node)
@@ -103,7 +105,7 @@ class CDeclarationLoweringMixin:
                                     not isinstance(storage.initializer.value, int))):
                 raise CodegenError("external_odr data requires concrete integer storage or a constant aggregate")
             storage.linkage = "weak_odr"
-            storage.global_constant = True
+            storage.global_constant = not odr_thread_data
         if section is not None:
             if (not isinstance(storage, ir.GlobalVariable) or isinstance(ir_type, ir.FunctionType)
                     or storage.linkage == "external"):
