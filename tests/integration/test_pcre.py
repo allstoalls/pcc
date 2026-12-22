@@ -8,12 +8,11 @@ Run:  uv run pytest tests/integration/test_pcre.py -v
 """
 
 import os
-import re
 import subprocess
 import tempfile
 import pytest
 from pcc.ir import ir
-from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, _normalize_preprocessed_source
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
 from pcc.driver.project import TranslationUnit
@@ -27,13 +26,6 @@ pcre_dir = os.path.join(projects_dir, "pcre-8.45")
 pcre_test_main = os.path.join(projects_dir, "test_pcre_main.c")
 
 
-_TYPEDEF_CLEANUP = re.compile(
-    r"typedef\s+(int|char|short|long|double|float|void)\s+\1\s*;"
-)
-_VA_LIST_TYPEDEF = re.compile(
-    r"^typedef\s+.*\b(__builtin_va_list|__darwin_va_list)\b.*;$", re.MULTILINE
-)
-_VA_LIST_USE = re.compile(r"\b(__builtin_va_list|__darwin_va_list)\b")
 PCRE_CPP_ARGS = ("-DHAVE_CONFIG_H",)
 
 # Core pcre files (skip 16/32-bit variants, JIT, tools)
@@ -72,9 +64,7 @@ def _compile_pcre_file(fname):
             base_dir=pcre_dir,
             cpp_args=PCRE_CPP_ARGS,
         )
-        processed = _TYPEDEF_CLEANUP.sub("", processed)
-        processed = _VA_LIST_TYPEDEF.sub("", processed)
-        processed = _VA_LIST_USE.sub("char *", processed)
+        processed = _normalize_preprocessed_source(processed)
         stage = "preprocess"
 
         ast = CParser().parse(processed)
@@ -112,10 +102,7 @@ PCRE_LIB_FILES = PCRE_CORE_FILES
 def test_pcre_source_compile(fname):
     """Test PCRE .c file: preprocess → parse → codegen → LLVM verify."""
     stage, result = _compile_pcre_file(fname)
-    if stage == "ok":
-        pass
-    else:
-        pytest.xfail(f"Stage '{stage}': {result}")
+    assert stage == "ok", f"after stage {stage!r}: {result}"
 
 
 def _compile_native_pcre():

@@ -141,3 +141,47 @@ def test_headerless_wchar_parameter_is_a_type_after_parameter_separator(
     tree = make_c_parser().parse(processed)
     definitions = [node for node in tree.ext if type(node).__name__ == 'FuncDef']
     assert [node.decl.name for node in definitions] == ['wmain', 'dllmain']
+
+
+GLIBC_FLOATS = """
+extern _Float32 strtof32(const char *, char **);
+extern _Float64 strtof64(const char *, char **);
+extern _Float32x strtof32x(const char *, char **);
+_Float32 half(_Float32 value) { return value / 2; }
+_Float64 twice(_Float64 value) { return value * 2; }
+int sizes(void) { return sizeof(_Float32) * 100 + sizeof(_Float64) * 10 + sizeof(_Float32x); }
+"""
+
+
+@pytest.mark.parametrize("target", [row[0] for row in TARGETS])
+def test_interchange_float_names_have_their_format_on_every_target(target):
+    ir = _compile(GLIBC_FLOATS, target)
+    assert "define float @\"half\"(float" in ir.replace("@half", '@"half"')
+    assert "define double @\"twice\"(double" in ir.replace("@twice", '@"twice"')
+
+
+@pytest.mark.parametrize("target,extended,quad", [
+    ("x86_64-unknown-linux-gnu", "x86_fp80", None),
+    ("aarch64-unknown-linux-gnu", "fp128", "fp128"),
+])
+def test_wide_float_names_use_only_a_type_of_the_same_format(target, extended, quad):
+    declarations = "extern _Float64x strtof64x(const char *, char **);\nextern _Float128 strtof128(const char *, char **);\n"
+    ir = _compile(declarations + "_Float64x same(_Float64x value) { return value; }\n", target)
+    assert "define " + extended in ir
+    from pcc.backend import BackendUnavailable
+    from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+    from tests.owned_ir_validation import verify_ir_text
+    for use in ("_Float128 same(_Float128 value) { return value; }",
+                "int size(void) { return sizeof(_Float128); }",
+                "_Float128 variable;",
+                "int call(void) { strtof128(0, 0); return 0; }"):
+        if quad:
+            assert quad in _compile(declarations + use, target) or "size" in use
+        else:
+            with pytest.raises((CodegenError, BackendUnavailable)):
+                verify_ir_text(_compile(declarations + use, target))
+
+
+def test_interchange_float_names_keep_a_header_typedef():
+    source = "typedef float _Float32;\n_Float32 value;\n"
+    assert normalize_builtin_type_compat(source, "x86_64-unknown-linux-gnu") == source

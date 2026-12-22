@@ -3736,6 +3736,8 @@ class CCodeGenerator(
             raise CodegenError('variable array query requires an existing runtime extent')
         if isinstance(ir_type, ir.ArrayType):
             return ir_type.count * self._ir_type_size(ir_type.element)
+        if getattr(ir_type, "is_opaque", False):
+            raise CodegenError("a structure or union with an incomplete type has no size")
         return _ir_type_size_static(ir_type)
 
     @staticmethod
@@ -4558,6 +4560,36 @@ class CCodeGenerator(
         except Exception:
             return False
 
+    def _infer_operand_ir_type(self, node):
+        """The type of an operand's value; a bit-field is promoted (C17 6.3.1.1p2).
+
+        A bit-field has no type for ``sizeof`` itself, which stays an error.
+        """
+        try:
+            return self._infer_sizeof_operand_ir_type(node)
+        except BitFieldAddressError:
+            if not isinstance(node, c_ast.StructRef):
+                raise
+        current = self._infer_member_aggregate_type(node)
+        for index in self._aggregate_field_path(current, node.field.name):
+            if getattr(current, "has_custom_layout", False):
+                current = self._aggregate_layout_by_index(current, index).semantic_ir_type
+            else:
+                current = self._refine_member_ir_type(
+                    current, index, self._aggregate_member_ir_type(current, index))
+        return self._integer_promotion_ir_type(current)
+
+    def _infer_member_aggregate_type(self, node):
+        """The structure or union that a member access selects from."""
+        base_type = self._infer_sizeof_operand_ir_type(node.name)
+        if node.type != "->":
+            return base_type
+        if isinstance(base_type, (ir.ArrayType, UnevaluatedVLAType)):
+            return base_type.element
+        if not isinstance(base_type, ir.PointerType):
+            raise CodegenError(f"sizeof operand is not a pointer for '->': {base_type}")
+        return base_type.pointee
+
     def _infer_sizeof_operand_ir_type(self, node):
         """Infer the operand type for sizeof without emitting runtime IR."""
         cached = self._get_expr_ir_type(node)
@@ -4599,19 +4631,8 @@ class CCodeGenerator(
             return self._compound_literal_ir_type(node.type.type, init_node=node.init)
 
         if isinstance(node, c_ast.StructRef):
-            base_type = self._infer_sizeof_operand_ir_type(node.name)
-            aggregate_type = base_type
-            if node.type == "->":
-                if isinstance(base_type, (ir.ArrayType, UnevaluatedVLAType)):
-                    aggregate_type = base_type.element
-                elif not isinstance(base_type, ir.PointerType):
-                    raise CodegenError(
-                        f"sizeof operand is not a pointer for '->': {base_type}"
-                    )
-                else:
-                    aggregate_type = base_type.pointee
             _, field_type = self._get_aggregate_field_info(
-                aggregate_type, node.field.name
+                self._infer_member_aggregate_type(node), node.field.name
             )
             return field_type
 
@@ -4645,7 +4666,7 @@ class CCodeGenerator(
                     )
                 return base_type.pointee
             if node.op in ("+", "-", "~"):
-                base_type = self._infer_sizeof_operand_ir_type(node.expr)
+                base_type = self._infer_operand_ir_type(node.expr)
                 if isinstance(base_type, ir.IntType):
                     return self._integer_promotion_ir_type(base_type)
                 return base_type
@@ -4657,12 +4678,8 @@ class CCodeGenerator(
                 return int64_t
 
         if isinstance(node, c_ast.BinaryOp):
-            lhs_type = self._decay_ir_type(
-                self._infer_sizeof_operand_ir_type(node.left)
-            )
-            rhs_type = self._decay_ir_type(
-                self._infer_sizeof_operand_ir_type(node.right)
-            )
+            lhs_type = self._decay_ir_type(self._infer_operand_ir_type(node.left))
+            rhs_type = self._decay_ir_type(self._infer_operand_ir_type(node.right))
 
             if node.op in ("&&", "||", "==", "!=", "<", "<=", ">", ">="):
                 return int32_t
@@ -4692,9 +4709,9 @@ class CCodeGenerator(
             return self._usual_arithmetic_conversion_ir_type(lhs_type, rhs_type)
 
         if isinstance(node, c_ast.TernaryOp):
-            true_type = self._infer_sizeof_operand_ir_type(
+            true_type = self._infer_operand_ir_type(
                 node.iftrue if node.iftrue is not None else node.cond)
-            false_type = self._infer_sizeof_operand_ir_type(node.iffalse)
+            false_type = self._infer_operand_ir_type(node.iffalse)
             true_type = self._decay_ir_type(true_type)
             false_type = self._decay_ir_type(false_type)
             if true_type == false_type:
@@ -4723,10 +4740,10 @@ class CCodeGenerator(
         if isinstance(node, c_ast.Assignment):
             # The converted result has the left operand's type, but is not
             # an addressable C lvalue. Runtime assignment still occurs once.
-            return self._infer_sizeof_operand_ir_type(node.lvalue)
+            return self._infer_operand_ir_type(node.lvalue)
 
         if isinstance(node, c_ast.ExprList) and node.exprs:
-            return self._decay_ir_type(self._infer_sizeof_operand_ir_type(node.exprs[-1]))
+            return self._decay_ir_type(self._infer_operand_ir_type(node.exprs[-1]))
 
         if isinstance(node, c_ast.StmtExpr):
             return self._infer_unevaluated_statement_expression(node)
@@ -7210,6 +7227,8 @@ class CCodeGenerator(
         arg = self._decay_array_expr_to_pointer(arg_node, arg, "argarraydecay")
         if arg.type == expected:
             return arg
+        if getattr(expected, "is_transparent_union", False):
+            return self._transparent_union_argument(arg, expected, arg_node)
         # Array values decay to pointers at the call site; do not try to
         # synthesize globals from function-local SSA array values here.
         if isinstance(arg.type, ir.ArrayType) and isinstance(expected, ir.PointerType):
@@ -7221,6 +7240,46 @@ class CCodeGenerator(
             return self.builder.bitcast(arg, expected)
         # Numeric conversions
         return self._implicit_convert(arg, expected)
+
+    def _transparent_union_argument(self, arg, expected, arg_node):
+        """GCC "Common Type Attributes": pass one member's value as the union.
+
+        ``_mark_transparent_union`` admitted only unions of pointer-size
+        pointers and integers, which every supported target passes like that
+        member. A pointer needs a pointer member; an integer needs an integer
+        member or must be a null pointer constant.
+        """
+        kind = ir.PointerType if isinstance(arg.type, ir.PointerType) else ir.IntType
+        member = next((member for member in expected.member_types_by_index if isinstance(member, kind)), None)
+        if member is None and kind is ir.IntType and self._is_null_pointer_constant(arg_node):
+            member = expected.member_types_by_index[0]
+            arg = ir.Constant(member, None)
+        if member is None or not isinstance(arg.type, kind) and not isinstance(arg.type, ir.PointerType):
+            raise CodegenError("the argument matches no member of the transparent union parameter")
+        slot = self._alloca_in_entry(expected, "transparentunion")
+        self.builder.store(self._implicit_convert(arg, member),
+                           self.builder.bitcast(slot, ir.PointerType(member)))
+        return self.builder.load(slot)
+
+    def _is_null_pointer_constant(self, node):
+        """An integer constant expression with the value 0 (C17 6.3.2.3p3)."""
+        if node is None:
+            return False
+        try:
+            return int(self._eval_const_numeric(node)) == 0
+        except Exception:
+            return False
+
+    def _mark_transparent_union(self, union_type):
+        """Honor GNU ``transparent_union`` where the union travels like its members."""
+        members = getattr(union_type, "member_types_by_index", ())
+        if (not members or getattr(union_type, "bitfield_member_indices", ())
+                or self._ir_type_size(union_type) != 8
+                or any(not isinstance(member, (ir.PointerType, ir.IntType)) or self._ir_type_size(member) != 8
+                       for member in members)):
+            raise CodegenError("GNU attribute 'transparent_union' is implemented only for a union "
+                               "whose members are all 8-byte pointers or integers")
+        union_type.is_transparent_union = True
 
     def _implicit_function_name_literal(self, node):
         """Share the implicit array's spelling and extent without emitting IR."""
@@ -7269,10 +7328,10 @@ class CCodeGenerator(
     def _subscript_is_integer_first(self, name, subscript):
         """True for E1[E2] with an integer E1 and a pointer or array E2."""
         try:
-            name_type = self._infer_sizeof_operand_ir_type(name)
+            name_type = self._infer_operand_ir_type(name)
             if not isinstance(name_type, ir.IntType):
                 return False
-            subscript_type = self._infer_sizeof_operand_ir_type(subscript)
+            subscript_type = self._infer_operand_ir_type(subscript)
         except CodegenError:
             return False
         return isinstance(subscript_type, (ir.ArrayType, ir.PointerType, UnevaluatedVLAType))
@@ -7292,8 +7351,8 @@ class CCodeGenerator(
                 prepared_subscript = self._codegen_scoped_address_operand(subscript)
                 base_type, index_type = prepared_name[2], prepared_subscript[2]
             else:
-                base_type = self._infer_sizeof_operand_ir_type(name)
-                index_type = self._infer_sizeof_operand_ir_type(subscript)
+                base_type = self._infer_operand_ir_type(name)
+                index_type = self._infer_operand_ir_type(subscript)
             if isinstance(base_type, UnevaluatedVLAType):
                 base_type = self._decay_ir_type(base_type)
             if isinstance(index_type, UnevaluatedVLAType):
@@ -7912,6 +7971,7 @@ class CCodeGenerator(
         record_alignment = gnu_alignment(getattr(node, "attributes", ()), self._eval_const_numeric)
         if record_alignment is not None:
             max_align = max(max_align, record_alignment)
+        transparent = bool(attributes_named(getattr(node, "attributes", ()), "transparent_union"))
         # Use a struct {align_type, [padding x i8]} to preserve alignment
         # Pick an alignment element: i64 for 8, i32 for 4, i16 for 2, i8 for 1
         align_map = {8: int64_t, 4: int32_t, 2: int16_t, 1: int8_t}
@@ -7941,6 +8001,8 @@ class CCodeGenerator(
             # The IR body cannot carry this alignment; record the C layout.
             union_type.custom_align = max_align
             union_type.custom_size = self._align_up(max_size, max_align)
+        if transparent:
+            self._mark_transparent_union(union_type)
 
         if node.name:
             self.define(self._tag_type_key(node.name), (union_type, None))
@@ -8913,6 +8975,12 @@ class CCodeGenerator(
 
     def codegen_Typedef(self, node):
         # typedef int myint; / typedef int* intptr; / typedef struct{...} Name;
+        self._define_typedef(node)
+        from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named
+        if attributes_named(getattr(node, "attributes", ()), "transparent_union"):
+            self._mark_transparent_union(self._get_ir_type([node.name]))
+
+    def _define_typedef(self, node):
         unsigned_pointee = self._has_unsigned_scalar_pointee(node.type)
         self._record_typedef_ast_type(node.name, node.type)
         self.define(f"__typedef_unsigned_pointee_{node.name}", unsigned_pointee)

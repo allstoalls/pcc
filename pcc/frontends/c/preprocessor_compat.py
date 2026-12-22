@@ -1,13 +1,21 @@
 """Shared C frontend compatibility predefinitions for preprocessing and compilation."""
 
+import re
+
+# An external preprocessor marks each attribute instead of deleting it, so that
+# keep_type_attributes can retain the ones that change which calls are valid.
+_ATTRIBUTE_MARK = "__pcc_gnu_attribute__"
+_QUOTED = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.DOTALL)
+_KEPT_ATTRIBUTES = re.compile(r"\b(?:__transparent_union__|transparent_union)\b")
+
 # GCC/Clang extensions pycparser does not understand, mapped to plain C.
 # Both preprocessors apply them: the host ``cc -E`` path for the LLVM
 # backend and the owned preprocessor for the self backend.  The owned path
 # ran without them after the self backend stopped using ``cc -E``, so
 # ``__attribute__``/``__builtin_*`` sources stopped parsing there.
 _C_EXTENSION_COMPAT_DEFINES = (
-    "-D__attribute(x)=",
-    "-D__attribute__(x)=",
+    f"-D__attribute(x)={_ATTRIBUTE_MARK} x",
+    f"-D__attribute__(x)={_ATTRIBUTE_MARK} x",
     "-D__extension__=",
     "-D__FUNCTION__=__func__",
     "-D__inline=inline",
@@ -83,3 +91,31 @@ _OWNED_C_EXTENSION_COMPAT_DEFINES = ("-D__PCC_HAS_POINTER_SLOT=1",) + tuple(
     define for define in _C_EXTENSION_COMPAT_DEFINES
     if not define.startswith(("-D__attribute__(", "-D__attribute(", "-Dasm(", "-D__asm__(", "-D__asm("))
 )
+
+
+def keep_type_attributes(text):
+    """Drop the attributes an external preprocessor marked, except transparent_union.
+
+    Host headers use many attributes that pcc does not model, and this path
+    has always ignored them. glibc's socket functions, however, take a
+    transparent union, and a call is only valid while that attribute is known.
+    """
+    pieces, start = [], 0
+    while (mark := text.find(_ATTRIBUTE_MARK, start)) >= 0:
+        opening = text.index("(", mark)
+        depth, end = 0, opening
+        while True:
+            character = text[end]
+            if character in "\"'":
+                end = _QUOTED.match(text, end).end()
+                continue
+            depth += (character == "(") - (character == ")")
+            end += 1
+            if depth == 0:
+                break
+        pieces.append(text[start:mark])
+        kept = _KEPT_ATTRIBUTES.search(text, opening, end)
+        if kept:
+            pieces.append("__attribute__((" + kept.group() + "))")
+        start = end
+    return "".join(pieces) + text[start:] if pieces else text

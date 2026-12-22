@@ -23,7 +23,7 @@ from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_tex
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.preprocessor import preprocess
 from pcc.frontends.c.preprocessor_compat import (
-    _C_EXTENSION_COMPAT_DEFINES, _OWNED_C_EXTENSION_COMPAT_DEFINES,
+    _C_EXTENSION_COMPAT_DEFINES, _OWNED_C_EXTENSION_COMPAT_DEFINES, keep_type_attributes,
 )
 from pcc.driver.project import TranslationUnit
 from pcc.driver.paths import resolve_pcc_dir_from_environment
@@ -2313,6 +2313,7 @@ class CEvaluator(object):
             system_header_compat_defs = []
             first_cpp_error = None
             def _postprocess_preprocessed_text(text):
+                text = keep_type_attributes(text)
                 if postgres_header_compat:
                     text = re.sub(r"\b__restrict__\b", "", text)
                     text = re.sub(r"\b__restrict\b", "", text)

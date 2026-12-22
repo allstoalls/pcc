@@ -8,6 +8,7 @@ reuse the declarations consumed by the owned standard headers.
 from pcc.frontends.c.c_abi_layout import (
     c_size_type_name,
     c_target_predefines,
+    long_double_width,
 )
 from pcc.frontends.c.preprocessor import (
     _CPP_TOKEN_RE,
@@ -83,6 +84,22 @@ def _has_ordinary_declaration(tokens, name):
     return False
 
 
+def _interchange_float_types(target_triple):
+    """Give the TS 18661-3 names that glibc headers use a type of the same format.
+
+    glibc declares the same aliases for compilers without these keywords, so
+    each name is an alias here too, not a distinct type for ``_Generic``.
+    ``_Float128`` has no same-format type where ``long double`` is narrower.
+    It is incomplete there: declarations parse, and any use is an error.
+    """
+    width = long_double_width(target_triple)
+    types = [("_Float32", "float"), ("_Float32x", "double"), ("_Float64", "double")]
+    if width > 64:
+        types.append(("_Float64x", "long double"))
+        types.append(("_Float128", "long double" if width == 128 else "struct __pcc_unsupported_float128"))
+    return types
+
+
 def _implicit_keyword_declarations(tokens, target_triple):
     declarations = []
     if "wchar_t" in tokens and not (
@@ -93,6 +110,9 @@ def _implicit_keyword_declarations(tokens, target_triple):
         _declares_typedef(tokens, "bool") or _has_ordinary_declaration(tokens, "bool")
     ):
         declarations.append("typedef _Bool bool;")
+    for name, spelling in _interchange_float_types(target_triple):
+        if name in tokens and not _declares_typedef(tokens, name):
+            declarations.append("typedef " + spelling + " " + name + ";")
     constants = [name + " = " + value for name, value in (("false", "0"), ("true", "1"))
                  if name in tokens and not _has_ordinary_declaration(tokens, name)]
     if constants:

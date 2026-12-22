@@ -154,6 +154,22 @@ PROGRAMS = {
                  + (offsetof(struct S, x) == 16) + (sizeof(struct S) == 32) + (offsetof(struct T, y) == 16) - 3;
         }
     ''', 42),
+    "transparent-union-arguments": (r'''
+        struct A { int a; }; struct B { long skip; int b; };
+        typedef union { struct A *a; struct B *b; const char *text; long number; } any
+            __attribute__((__transparent_union__));
+        union __attribute__((transparent_union)) either { struct A *a; void *raw; };
+        static int kind(int which, any value) {
+            return which == 0 ? value.a->a : which == 1 ? value.b->b : which == 2 ? value.text[1] : (int)value.number;
+        }
+        static int empty(union either value) { return value.a == 0; }
+        int main(void) {
+            struct A a = {3}; struct B b = {9, 5}; any whole; int (*fp)(int, any) = kind;
+            whole.a = &a;
+            return kind(0, &a) + kind(1, &b) + kind(2, "A!") + kind(3, 7L) + fp(0, whole) + fp(1, &b)
+                 + empty(0) + empty((void *)0) - empty(&a) - 16;
+        }
+    ''', 42),
     "inert-attributes-in-every-position": (r'''
         static int __attribute__((noinline, noclone)) helper(int x __attribute__((unused))) { return 40; }
         extern int proto(void) __attribute__((pure));
@@ -178,6 +194,9 @@ GAPS = {
     "aligned-typedef-in-cast": "typedef int aint __attribute__((aligned(16))); int main(void) { return (aint)1; }",
     "aligned-typedef-pointer": "typedef int aint __attribute__((aligned(16))); aint *p; int main(void) { return 0; }",
     "aligned-typedef-parameter": "typedef int aint __attribute__((aligned(16))); int f(aint a) { return a; } int main(void) { return 0; }",
+    "transparent-union-of-a-float": "typedef union { double d; long l; } u __attribute__((transparent_union)); int main(void) { return 0; }",
+    "transparent-union-of-narrow-members": "typedef union { int i; void *p; } u __attribute__((transparent_union)); int main(void) { return 0; }",
+    "transparent-struct": "struct s { void *p; } __attribute__((transparent_union)); int main(void) { return 0; }",
     "packed-enum": "enum __attribute__((packed)) E { A, B }; int main(void) { return 0; }",
     "unknown": "int x __attribute__((not_a_gcc_attribute)); int main(void) { return 0; }",
     "mode-on-pointer": "int *p __attribute__((mode(SI))); int main(void) { return 0; }",
@@ -374,3 +393,20 @@ def test_gnu_attribute_programs_match_the_reference_compiler(name, tmp_path):
                            capture_output=True, timeout=60)
     assert built.returncode == 0, built.stderr
     assert subprocess.run([str(binary)], capture_output=True, timeout=30).returncode == expected
+
+
+def test_transparent_union_argument_must_match_a_member():
+    from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+    unit = "typedef union { void *p; char *q; } u __attribute__((transparent_union)); int f(u v) { return v.p == 0; } "
+    for argument in ("1", "2.0"):
+        with pytest.raises(CodegenError, match="matches no member"):
+            CEvaluator().evaluate(unit + "int main(void) { return f(" + argument + "); }")
+
+
+def test_external_preprocessor_keeps_only_type_attributes():
+    from pcc.frontends.c.preprocessor_compat import _ATTRIBUTE_MARK as mark, keep_type_attributes
+    text = (f'int f(int) {mark} ((nonnull(1), section(")\\"("))) {mark} ((cold));\n'
+            f"typedef union {{ int *p; }} u {mark} ((__transparent_union__));\nint x;\n")
+    assert keep_type_attributes(text) == (
+        "int f(int)  ;\ntypedef union { int *p; } u __attribute__((__transparent_union__));\nint x;\n")
+    assert keep_type_attributes("int x;\n") == "int x;\n"

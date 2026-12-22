@@ -8,7 +8,8 @@ record. This owner decides, before code generation, what each one means:
   format, noreturn, visibility, ...). Ignoring them preserves C semantics.
 * honored: ``aligned`` on objects, members, records and typedefs, ``packed``
   on records, members and bit-fields, integer ``mode`` (rewritten by the
-  parser), ``weak``, ``constructor`` and ``destructor`` on file-scope
+  parser), ``transparent_union`` on a union or its typedef when every member
+  is an 8-byte pointer or integer, ``weak``, ``constructor`` and ``destructor`` on file-scope
   function definitions, ``section`` on object definitions, and an asm label
   (``__asm("sym")``) on a file-scope extern object declaration.
 * every other attribute, or an honored one in a position this owner does not
@@ -266,7 +267,8 @@ def check_translation_unit(ast, target_triple=""):
             # IdentifierType. Its enclosing unary query owns layout only.
             continue
         if isinstance(node, (c_ast.Struct, c_ast.Union)):
-            _check(node.attributes, "a struct or union", HONORED)
+            _check(node.attributes, "a struct or union",
+                   HONORED | {"transparent_union"} if isinstance(node, c_ast.Union) else HONORED)
             unplaced_declarations.update(id(decl) for decl in node.decls or ())
         elif isinstance(node, c_ast.ParamList):
             unplaced_declarations.update(id(param) for param in node.params or ())
@@ -275,7 +277,7 @@ def check_translation_unit(ast, target_triple=""):
         elif isinstance(node, c_ast.Enum):
             _check(node.attributes, "an enum", frozenset())
         elif isinstance(node, c_ast.Typedef):
-            _check(node.attributes, "a typedef", frozenset({"aligned"}))
+            _check(node.attributes, "a typedef", frozenset({"aligned", "transparent_union"}))
         elif isinstance(node, c_ast.Decl):
             honored = HONORED | set(DEFINITION_ATTRIBUTES) if id(node) in definition_declarations else HONORED
             automatic = in_function and not any(word in (node.storage or ()) for word in ("static", "extern"))

@@ -12,6 +12,28 @@ from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 
 
 class TestBitfields(unittest.TestCase):
+    def test_bit_field_operands_have_their_promoted_type(self):
+        """The value matches clang; a bit-field alone still has no sizeof."""
+        record = """
+            struct R { struct R *main; int pad; unsigned status:2; int sign:3; unsigned long wide:40; };
+            struct T { int len; int data; };
+            union U { unsigned bit:5; int whole; };
+        """
+        self.assertEqual(CEvaluator().evaluate(record + """
+            struct T t[4] = {{1,2},{3,4},{5,6},{7,8}};
+            int main(void) {
+                struct R r; struct R *p = &r; union U u; int *q = &t[0].len;
+                r.main = &r; r.pad = 1; r.status = 3; r.sign = -1; r.wide = 2; u.whole = 0; u.bit = 1;
+                return t[p->main->status - 1].len + t[p->main->status].data + t[p->status + p->sign].len
+                    + t[p->wide].len + t[u.bit].len + t[p->pad ? p->status : p->status].data
+                    + (int)sizeof(p->status + 0) + (int)sizeof(-p->status) + (int)sizeof(p->wide + 0)
+                    + (int)sizeof(p->status = 3) + p->status[q] - 1;
+            }
+        """), 57)
+        for operand in ("p->status", "p->main->wide"):
+            with self.assertRaisesRegex(Exception, "bit-field"):
+                CEvaluator().evaluate(record + "int main(void) { struct R r; struct R *p = &r; return sizeof(" + operand + "); }")
+
     def test_sqlite_style_bitfield_layout_matches_native_bytes(self):
         ret = CEvaluator().evaluate(
             r'''

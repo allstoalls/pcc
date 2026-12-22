@@ -18,7 +18,7 @@ import tempfile
 import pytest
 from pcc.ir import ir
 
-from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, _normalize_preprocessed_source
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
 from pcc.driver.project import (
@@ -58,19 +58,6 @@ NGINX_INCLUDE_SUBDIRS = (
 )
 
 NGINX_MAKE_GOAL = "build"
-
-_TYPEDEF_CLEANUP = re.compile(
-    r"typedef\s+(int|char|short|long|double|float|void)\s+\1\s*;"
-)
-_VA_LIST_TYPEDEF = re.compile(
-    r"^typedef\s+.*\b(__builtin_va_list|__darwin_va_list)\b.*;$", re.MULTILINE
-)
-_VA_LIST_USE = re.compile(r"\b(__builtin_va_list|__darwin_va_list)\b")
-_BARE_VA_LIST = re.compile(r"\bva_list\b")
-# macOS system headers use C23 fixed-width enums: typedef enum : uint32_t { ... }
-_FIXED_WIDTH_ENUM = re.compile(
-    r"typedef\s+enum\s*:\s*\w+\s*\{[^}]*\}\s*\w+\s*;", re.DOTALL
-)
 
 pytestmark = pytest.mark.xdist_group(name="vendor_builds")
 
@@ -180,26 +167,6 @@ def _nginx_cpp_args():
     return tuple(include_args)
 
 
-def _clean_nginx_preprocessed_source(processed):
-    processed = _TYPEDEF_CLEANUP.sub("", processed)
-    processed = _VA_LIST_TYPEDEF.sub("", processed)
-    processed = _VA_LIST_USE.sub("char *", processed)
-    processed = _BARE_VA_LIST.sub("char *", processed)
-    processed = _FIXED_WIDTH_ENUM.sub("", processed)
-    for enum_base in (
-        "uint8_t",
-        "uint16_t",
-        "uint32_t",
-        "uint64_t",
-        "int8_t",
-        "int16_t",
-        "int32_t",
-        "int64_t",
-    ):
-        processed = processed.replace(f"enum : {enum_base}", "enum")
-    return processed
-
-
 def _nginx_source_files():
     """Get the list of nginx source files from make goal."""
     _ensure_nginx_configured()
@@ -238,26 +205,18 @@ def _nginx_preprocessed_units():
             TranslationUnit(
                 unit.name,
                 unit.path,
-                _clean_nginx_preprocessed_source(processed),
+                _normalize_preprocessed_source(processed),
             )
         )
     return processed_units, base_dir
 
 
 def _nginx_link_args():
-    """Linker args for nginx: system pcre2 + zlib."""
+    """The libraries that nginx's own link step names, such as -lcrypt on Linux."""
     _ensure_nginx_built_natively()
-    link_args = ["-lz"]
-    # Detect system pcre2 or pcre link flags
-    result = subprocess.run(
-        ["pkg-config", "--libs", "libpcre2-8"],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode == 0:
-        link_args.extend(result.stdout.strip().split())
-    else:
-        link_args.append("-lpcre")
+    with open(NGINX_MAKEFILE, encoding="utf-8") as f:
+        link_args = re.findall(r"(?<!\S)-[lL]\S+", f.read())
+    assert "-lz" in link_args, "no link libraries found in nginx's Makefile"
     return link_args
 
 
@@ -275,7 +234,7 @@ def _compile_nginx_file(fname):
             base_dir=NGINX_DIR,
             cpp_args=_nginx_cpp_args(),
         )
-        processed = _clean_nginx_preprocessed_source(processed)
+        processed = _normalize_preprocessed_source(processed)
         stage = "preprocess"
 
         ast = CParser().parse(processed)
@@ -355,10 +314,7 @@ def test_nginx_make_goal_collects_source_files():
 def test_nginx_source_compile(fname):
     """Test nginx .c file: preprocess → parse → codegen → LLVM verify."""
     stage, result = _compile_nginx_file(fname)
-    if stage == "ok":
-        pass
-    else:
-        pytest.xfail(f"Stage '{stage}': {result}")
+    assert stage == "ok", f"after stage {stage!r}: {result}"
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(NGINX_DIR) else "nginx-1.28.3 not found")
