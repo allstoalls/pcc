@@ -45,12 +45,16 @@ def test_only_admitted_bounded_leaf_omits_implicit_polls(tmp_path, monkeypatch):
 
 @c_abi_export("ordinary_tuple_length")
 def ordinary(value) -> int:
-    return load_i64(value, 16)
+    count: int = load_i64(value, 16)
+    while count > 0:
+        count -= load_i64(value, 24)
+    return count
 ''')
     leaf = _function(text, "py_tuple_len")
     assert "call " not in leaf
     assert "pcc_thread_stop_requested" not in leaf
     assert "load i64" in leaf
+    # A runtime port polls at loop back-edges, not at every entry.
     assert "@pcc_thread_safepoint(" in _function(text, "ordinary_tuple_length")
 
 
@@ -125,8 +129,12 @@ def test_tuple_payload_iteration_uses_healed_leaf_inputs(tmp_path):
     compile_python(str(source), str(output), emit_llvm_only=True)
     body = _function(output.read_text(encoding="utf-8"), "user_tuple_leaf_total")
     assert "@py_tuple_len(" in body
-    assert "call.slot.leaf.argument" in body
-    assert re.search(r"call.slot.leaf.argument[^\n]*@pcc_gc_load_borrowed_ptr", body)
+    # The borrowed load is inlined: the leaf reads the loop source's root.
+    argument = re.search(r"@py_tuple_len\(ptr (%call\.slot\.leaf\.argument[-\w.$]*)\)", body)
+    assert argument is not None
+    slot = re.search(re.escape(argument[1]) + r" = load ptr, ptr (%[-\w.$]+)", body)
+    assert slot is not None
+    assert re.search(re.escape(slot[1]) + r" = select i1 [^\n]*, ptr %value\.loop\.source\.[-\w.$]*\n", body)
 
 
 @pytest.mark.integration

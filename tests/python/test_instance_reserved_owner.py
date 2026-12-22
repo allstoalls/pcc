@@ -40,19 +40,23 @@ def _production_code():
     path = RUNTIME / "py_class.py"
     names = {
         "_instance_reserved_owner_slot", "_dynamic_attr_slot", "_instance_dict_of",
+        "_instance_fields_dict",
         "_copy_instance_reserved_owner", "_instance_storage_slot_count",
         "_instance_builtin_payload_slot", "py_instance_copy_builtin_payload",
         "py_instance_new", "py_instance_dealloc",
         "py_dataclass_replace", "py_dataclass_replace_from_dict",
     }
-    body = []
+    flags = {"_ABSTRACT_CLASS_FLAG", "_DICT_INSTANCE_FIELDS_FLAG"}
+    body, constants = [], []
     for node in ast.parse(path.read_text(), filename=str(path)).body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
             node.decorator_list = []
             body.append(node)
-    assert {node.name for node in body} == names
+        elif isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in flags:
+            constants.append(node)
+    assert {node.name for node in body} == names and len(constants) == len(flags)
     future = ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)
-    module = ast.Module(body=[future] + body, type_ignores=[])
+    module = ast.Module(body=[future] + constants + body, type_ignores=[])
     return compile(ast.fix_missing_locations(module), str(path), "exec")
 
 
@@ -69,7 +73,7 @@ class _Memory:
         self.forward, self.finalizers = {}, {}
         self.retains, self.releases = Counter(), Counter()
         self.allocations, self.freed, self.tracked = [], [], []
-        self.store_calls, self.resolved_slots, self.barriers = [], [], []
+        self.store_calls, self.resolved_slots = [], []
         self.container_mode, self.container_depth = 0, 0
         self.graph_locks, self.pair_locks = 0, []
         ns = dict(self.abi)
@@ -89,7 +93,6 @@ class _Memory:
             "pcc_gc_load_ptr": lambda _owner, slot: self.read_ptr(slot, 0),
             "pcc_gc_resolve_root_slot_unlocked": self.resolve_slot,
             "pcc_gc_store_ptr": self.store_owner,
-            "pcc_gc_note_slot_write_barrier": self.barrier,
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
             "py_incref": self.retain, "py_decref": self.release,
@@ -104,6 +107,7 @@ class _Memory:
             "pcc_gc_object_index_find": lambda p: p,
             "_gc_backend_selected_fast": lambda: self.backend,
             "_lookup_field_index": lambda _cls, _name: -1,
+            "_class_has_exception_base": lambda _cls: 0,
             "_fields_lock_themselves": lambda: self.container_mode,
             "stack_alloc": lambda size: {"size": size},
             "pcc_container_lock_pair": self.lock_pair,
@@ -257,12 +261,6 @@ class _Memory:
         self.resolved_slots.append(location)
         return value
 
-    def barrier(self, owner, slot, value):
-        assert self.depth > 0
-        assert self.location(owner)[0] is self.location(slot)[0]
-        assert self.read_ptr(slot) is value
-        self.barriers.append((self.location(slot), value))
-
     def store_owner(self, owner, slot, value):
         self.store_calls.append((self.location(owner)[0], self.location(slot), value))
         old = self.read_ptr(slot)
@@ -378,7 +376,6 @@ def test_reserved_owner_copy_retains_current_payload_once(flags, relocate_payloa
     assert current.data[0] == 2 and model.retains[current] == 1
     assert not model.releases
     assert model.reserved(source, 2) in model.resolved_slots
-    assert model.barriers == [(model.reserved(destination, 2), current)]
 
 
 @pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
@@ -392,7 +389,7 @@ def test_empty_reserved_owner_copy_is_balanced(flags):
     model.ns["_copy_instance_reserved_owner"](source, destination, cls)
     assert model.depth == 0
     assert model.read_ptr(model.reserved(destination, 0)) is None
-    assert not model.retains and not model.releases and not model.barriers
+    assert not model.retains and not model.releases
 
 
 @pytest.mark.parametrize("flags", [0, SLOTS_ONLY])
@@ -409,7 +406,7 @@ def test_container_mode_copies_reserved_owner_under_both_instances_locks(flags):
     assert model.read_ptr(model.reserved(source, 2)) is owner
     assert model.read_ptr(model.reserved(destination, 2)) is owner
     assert owner.data[0] == 2 and model.retains[owner] == 1
-    assert not model.releases and not model.barriers
+    assert not model.releases
 
 
 @pytest.mark.parametrize("flags", [0, SLOTS_ONLY])

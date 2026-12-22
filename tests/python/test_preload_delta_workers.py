@@ -156,7 +156,8 @@ def test_class_preload_surface_preserves_recursive_owners_and_enum_ambiguity(tmp
     sources["facade"].write_text("from owner import Record as Alias\n")
     sources["consumer"].write_text(
         "import enum as standard_enum\nfrom facade import Alias\n"
-        "class Color(standard_enum.Enum):\n    RED = 1\n    BLUE = 2\n"
+        # Literal members would expand the class and leave out its enum base.
+        "class Color(standard_enum.Enum):\n    def label(self) -> str:\n        return 'color'\n"
         "class Child(Alias):\n    ref: Alias\n"
     )
     sources["functions"].write_text("def f() -> int:\n    return 1\n")

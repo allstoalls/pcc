@@ -611,7 +611,7 @@ def test_condition_token_protocol_reaches_owned_emitter(tmp_path, monkeypatch, t
     # No independent sleep polling: the native waiter blocks in the exited
     # kernel waits of _wait_until, which a notify ends at once.
     assert "@pcc_platform_sleep_ns(" not in body
-    assert "while.latch" in body and "thread.safepoint" in body
+    assert "while.cond" in body and "thread.safepoint" in body
     wait_until = re.search(
         r"^define [^\n]*@user_py_threading__wait_until\([^\n]*\n(.*?)^}",
         text, re.M | re.S,

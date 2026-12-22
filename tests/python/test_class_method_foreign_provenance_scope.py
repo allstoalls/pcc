@@ -43,10 +43,10 @@ def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     text = str(codegen.generate(module))
     native = _body(text, "write_native")
     foreign = _body(text, "read_foreign")
-    # decimal is not part of this compile: the method that uses it is the
-    # fail-closed stub, and the other method keeps its native body.
-    assert "strict.nolib.stub" in foreign
-    assert "strict.nolib.stub" not in native
+    # decimal is not part of this compile: its class is an ordinary object
+    # imported at run time, and both methods keep their native bodies.
+    assert "strict.nolib.stub" not in text
+    assert "%Decimal.obj.call" in foreign
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     # One collector: a borrowed parameter is copied by the status-only
     # local root copy (24ae31a11).
@@ -54,7 +54,7 @@ def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     verify_ir_text(text)
 
 
-def test_method_foreign_capture_is_the_stub():
+def test_method_foreign_capture_stays_native():
     module, codegen = _codegen(
         "from decimal import Decimal\n"
         "class Probe:\n"
@@ -64,7 +64,8 @@ def test_method_foreign_capture_is_the_stub():
     )
     text = str(codegen.generate(module))
     body = _body(text, "capture_foreign")
-    assert "strict.nolib.stub" in body
+    assert "strict.nolib.stub" not in text
+    assert "%Decimal.obj.call" in body
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     verify_ir_text(text)
 
@@ -128,7 +129,7 @@ def test_generator_method_does_not_inherit_prior_foreign_local():
     verify_ir_text(text)
 
 
-def test_method_using_a_foreign_module_global_is_the_stub():
+def test_method_using_a_foreign_module_global_stays_native():
     module, codegen = _codegen(
         "from decimal import Decimal as foreign_global\n"
         "class Probe:\n"
@@ -137,6 +138,7 @@ def test_method_using_a_foreign_module_global_is_the_stub():
     )
     text = str(codegen.generate(module))
     body = _body(text, "read_foreign_global")
-    assert "strict.nolib.stub" in body
+    assert "strict.nolib.stub" not in text
+    assert "%foreign_global.obj.call" in body
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     verify_ir_text(text)

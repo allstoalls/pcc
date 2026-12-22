@@ -31,11 +31,12 @@ def _body(text):
     'format(17, make_spec())', 'format(make_value(), make_spec())',
     'f"prefix:{make_value()}:suffix"',
 ])
-def test_format_of_a_foreign_provider_value_is_the_stub(tmp_path, expression):
+def test_format_of_a_foreign_provider_value_stays_native(tmp_path, expression):
     text = _emit('from compatibility_provider import make_value, make_spec\n'
                  'def probe():\n    return ' + expression + '\n')
     (tmp_path / 'probe.ll').write_text(text)
-    assert _body(text).startswith('strict.nolib.stub:')
+    assert 'strict.nolib.stub' not in text
+    assert '%make_' in _body(text)
     assert not re.search(r'\bcall [^\n]*@py_cpy_', text)
 
 
@@ -79,6 +80,6 @@ def test_original_class_global_name_formatting_source(tmp_path):
     assert method_ir is not None
     # The program leaves out the compiler modules that provide
     # module_symbol_suffix and identifier_symbol: their import raises where
-    # it runs, and the method that formats their results is the stub.
-    assert 'strict.nolib.stub' in method_ir[1]
+    # it runs, and the method formats their results as ordinary objects.
+    assert 'strict.nolib.stub' not in text
     assert not re.search(r'\bcall [^\n]*@py_cpy_', text)
