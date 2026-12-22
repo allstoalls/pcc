@@ -78,7 +78,7 @@ GAPS = (
     ('member-array-local', 'template<class T>struct S{int f(){int local[2]{};return local[0];}};', 'cpp.unsupported.array-templates'),
     ('dependent-class-local', 'struct Tag{Tag(){}};template<class T>struct S{int f(){const T local;return 42;}};int g(S<Tag>*p){return p->f();}', 'cpp.unsupported.member-templates'),
     ('callback-local', 'using Callback=int(int);template<class T>struct S{int f(){Callback*local=nullptr;return 0;}};', 'cpp.unsupported.function-pointers'),
-    ('volatile-local', 'template<class T>struct S{int f(){volatile int local=0;return local;}};', 'cpp.unsupported.volatile'),
+    ('volatile-local', 'template<class T>struct S{int f(){volatile int local=0;return local;}};int g(S<int>*p){return p->f();}', 'cpp.unsupported.volatile'),
 )
 
 

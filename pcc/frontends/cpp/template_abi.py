@@ -6,8 +6,8 @@ into template declarations or erase their dependent parameter identity.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution,
-    restrict_qualified, unqualified,
+    ArrayType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution,
+    qualifier_code, unqualified,
 )
 
 
@@ -67,11 +67,8 @@ def mangle_template_type(dtype, substitutions):
         encoded = 'T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_'
     elif isinstance(dtype, ReferenceType):
         encoded = ('O' if dtype.rvalue else 'R') + mangle_template_type(dtype.referent, substitutions)
-    elif restrict_qualified(dtype):
-        prefix = 'rK' if isinstance(dtype, ConstType) else 'r'
-        encoded = prefix + mangle_template_type(unqualified(dtype), substitutions)
-    elif isinstance(dtype, ConstType):
-        encoded = 'K' + mangle_template_type(dtype.base, substitutions)
+    elif not isinstance(dtype, ArrayType) and qualifier_code(dtype):
+        encoded = qualifier_code(dtype) + mangle_template_type(unqualified(dtype), substitutions)
     elif isinstance(dtype, FunctionType):
         encoded = ('F' + ('Y' if dtype.language_linkage == 'C' else '') + mangle_template_type(dtype.result, substitutions)
                    + (''.join(mangle_template_type(p, substitutions) for p in dtype.parameters) or 'v') + 'E')

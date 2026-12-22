@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import PointerType, const_qualified, unqualified
+from pcc.frontends.cpp.types import PointerType, const_qualified, retains_qualifiers, unqualified
 
 BASE_FIELD = "__pcc_cpp_base"
 ACCESS_ORDER = {"public": 0, "protected": 1, "private": 2}
@@ -221,7 +221,7 @@ def _require_single_base(parser):
 def _require_trivial_empty_base(base, coord):
     from pcc.frontends.cpp.classes import require_complete, trivial_special_members
     require_complete(base, coord)
-    if not is_empty_class(base) or not trivial_special_members(base):
+    if not is_empty_class(base) or not trivial_special_members(base, True):
         unsupported("concrete template-id bases currently require trivial empty specializations", coord)
 
 
@@ -506,6 +506,6 @@ def derived_to_base_pointer(source, destination):
     derived, base = unqualified(source.pointee), unqualified(destination.pointee)
     if not isinstance(derived, ClassType) or not isinstance(base, ClassType):
         return False
-    if const_qualified(source.pointee) and not const_qualified(destination.pointee):
+    if not retains_qualifiers(source.pointee, destination.pointee):
         return False
     return is_proper_base(base, derived)

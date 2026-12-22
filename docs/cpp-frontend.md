@@ -214,6 +214,11 @@ Tag::type`) removes the template from overload resolution when the argument has
 no such type. Class templates accept `typename T::type` in data
 members and aliases, not in member function signatures.
 
+A default template argument of a class, alias or function template can depend
+on the parameters before it, as in `template <class T, class V = Plain<T>, bool =
+Small<V>()>` (`template_defaults.py`). It is bound for each template-id that omits
+the argument. The template-id itself must have no dependent arguments.
+
 A one-dimensional array parameter of such a template may have a bound, as in
 `int a[2]` or `T a[2]`. A bound that depends on a template parameter is
 diagnosed.
@@ -335,6 +340,23 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
 | Internal `constinit thread_local` objects | supported | An integral initializer or same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
 | General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies, separate `constexpr` declarations and conversion functions remain diagnosed under `cpp.unsupported.classes`. |
+
+A call of a `constexpr` function in a constant expression takes its value from
+the function body, bound with the values of the arguments (`constant_calls.py`).
+Parameters and results are arithmetic or enumeration types. The body may contain
+blocks, `if`, `static_assert`, type aliases, const scalar objects and `return`.
+Recursion is evaluated up to 40 nested calls. An operand or branch that the
+evaluation does not reach is not evaluated. Loops, `switch`, assignment to
+objects, omitted default arguments and class or pointer operands have no modeled
+value, which a context that requires a constant reports. Explicit specializations
+of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
+compare values and rejections with a C++17 reference.
+
+A `volatile` type is a distinct template argument, partial specialization pattern
+and mangled name, and `sizeof` accepts it. Volatile objects and accesses have no
+lowering and stay under `cpp.unsupported.volatile`. Partial specializations also
+match `T[]` and `T[N]`, and `char16_t` and `char32_t` are distinct types
+([tests](../tests/cpp/test_cpp_qualified_template_types.py)).
 
 For [class.bit], named `bool` fields of literal width one are supported in
 non-union classes. They share unsigned byte storage, starting with the low

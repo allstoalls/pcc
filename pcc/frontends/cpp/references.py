@@ -17,7 +17,8 @@ from pcc.frontends.cpp.class_result_guards import reject_pending
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, ReferenceType, RvalueReferenceType, array_type, function_type, unqualified,
+    ReferenceType, RvalueReferenceType, array_type, const_qualified, function_type, retains_qualifiers,
+    unqualified, volatile_qualified,
 )
 
 
@@ -55,13 +56,18 @@ def check_result(dtype, coord, *, allow_class=False):
     from pcc.frontends.cpp.types import contains_array, function_type
     if not isinstance(dtype, ReferenceType):
         return
+    if is_class_type(dtype.referent) and volatile_qualified(dtype.referent):
+        raise CppDiagnostic('cpp.unsupported.volatile', 'volatile class objects are not implemented', coord)
     if ((is_class_type(dtype.referent) and not allow_class)
             or contains_array(dtype.referent) or function_type(unqualified(dtype.referent))):
         raise CppDiagnostic('cpp.unsupported.references', 'reference results require scalar or object-pointer referents', coord)
 
 
-def call_result(node, dtype, coord, *, allow_class=False, selected=None):
-    """A reference call returns an address in C and a referent lvalue in C++."""
+def call_result(node, dtype, coord, *, allow_class=False, selected=None, constant_fact=None):
+    """A reference call returns an address in C and a referent lvalue in C++.
+
+    `constant_fact` is the value of a call that constant_calls.py evaluates.
+    """
     from pcc.frontends.cpp.constants import not_constant, unmodeled
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.parser import Expression
@@ -72,6 +78,8 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None):
                           discarded_known=no_fetch, discarded_node=node if no_fetch else None,
                           constant_fact=not_constant(unqualified(dtype.referent), 'reference call', coord))
     dtype = unqualified(dtype)
+    if constant_fact is not None:
+        return Expression(node, dtype, constant_fact=constant_fact)
     declared = getattr(selected, 'template_origin', None) or selected
     if getattr(declared, 'constexpr_function', False):
         fact = unmodeled(dtype, 'constexpr function evaluation is not implemented', coord)
@@ -83,7 +91,12 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None):
 def directly_compatible(source, destination, lvalue):
     referent = destination.referent
     return (lvalue and unqualified(source) == unqualified(referent)
-            and (not isinstance(source, ConstType) or isinstance(referent, ConstType)))
+            and retains_qualifiers(source, referent))
+
+
+def binds_temporary(referent):
+    """[dcl.init.ref]/5: only a reference to a non-volatile const type."""
+    return const_qualified(referent) and not volatile_qualified(referent)
 
 
 def base_compatible(source, destination, lvalue):
@@ -91,7 +104,7 @@ def base_compatible(source, destination, lvalue):
     from pcc.frontends.cpp.inheritance import derived_to_base
     referent = destination.referent
     return (lvalue and derived_to_base(source, referent)
-            and (not isinstance(source, ConstType) or isinstance(referent, ConstType)))
+            and retains_qualifiers(source, referent))
 
 
 def conversion_rank(source, destination, lvalue, types, null_pointer=False):
@@ -107,7 +120,7 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False):
         return 0
     if base_compatible(source, destination, lvalue):
         return 2  # [over.ics.ref]/1: a derived-to-base Conversion
-    if isinstance(destination.referent, ConstType):
+    if binds_temporary(destination.referent):
         # Keep otherwise-valid temporary bindings in overload resolution. If
         # selected, bind() rejects their missing lifetime implementation; do
         # not silently select a worse by-value overload by dropping them here.
@@ -128,7 +141,8 @@ def compare(source, first, second, types, null_pointer=False):
     if first_ref and second_ref and first.rvalue != second.rvalue and unqualified(a) == unqualified(b):
         return -1 if first.rvalue else 1  # [over.ics.rank]/3.2.3: both bind to an rvalue here.
     if first_ref and second_ref and unqualified(a) == unqualified(b):
-        return int(isinstance(a, ConstType)) - int(isinstance(b, ConstType))
+        # [over.ics.rank]/3.2.6: the less cv-qualified referent is better.
+        return int(retains_qualifiers(b, a)) - int(retains_qualifiers(a, b))
     from pcc.frontends.cpp.inheritance import is_proper_base
     from pcc.frontends.cpp.classes import is_class_type
     if is_class_type(source) and is_class_type(a) and is_class_type(b):
@@ -152,7 +166,7 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
         raise CppDiagnostic('cpp.unsupported.references',
                             'binding an rvalue reference needs temporary lifetime tracking', coord)
     if getattr(expression, "bit_field", False):
-        if isinstance(destination.referent, ConstType):
+        if binds_temporary(destination.referent):
             raise CppDiagnostic('cpp.unsupported.reference-temporaries',
                                 'binding a bit-field requires a separate temporary', coord)
         raise CppDiagnostic('cpp.invalid-reference-binding',
@@ -170,7 +184,7 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
         require_accessible_base(parser.scope, unqualified(expression.dtype), unqualified(destination.referent), coord)
         expression = base_subobject(parser, expression, unqualified(destination.referent), coord)
     if not directly_compatible(expression.dtype, destination, expression.lvalue):
-        if isinstance(destination.referent, ConstType) and value_conversion_rank(
+        if binds_temporary(destination.referent) and value_conversion_rank(
                 expression.dtype, destination.referent, parser.types, expression.null_pointer) is not None:
             raise CppDiagnostic('cpp.unsupported.reference-temporaries',
                                 'reference binding that materializes a temporary requires lifetime support', coord)
@@ -239,7 +253,7 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             result.append(None)
             continue
         value = None
-        if (isinstance(target, ReferenceType) and isinstance(target.referent, ConstType)
+        if (isinstance(target, ReferenceType) and binds_temporary(target.referent)
                 and ordinary_class_result_context(parser) and not argument.assignment_result
                 and not directly_compatible(argument.dtype, target, argument.lvalue)
                 and not base_compatible(argument.dtype, target, argument.lvalue)):

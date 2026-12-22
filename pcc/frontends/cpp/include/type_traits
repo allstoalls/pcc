@@ -1,8 +1,8 @@
 // PCC-owned bounded C++17 [meta.help], [meta.trans.other], [meta.rel] and
 // [meta.unary.cat]/[meta.unary.prop] query surface. The frontend's admitted
 // scalar/cv types use the real template identities and constexpr objects;
-// conversion/call operators, volatile types and unrelated traits are not
-// yet part of the owned source domain.
+// conversion/call operators and unrelated traits are not yet part of the
+// owned source domain.
 #ifndef _PCC_CXX_TYPE_TRAITS
 #define _PCC_CXX_TYPE_TRAITS
 namespace std {
@@ -43,6 +43,7 @@ _PCC_INTEGRAL(unsigned long)
 _PCC_INTEGRAL(long long)
 _PCC_INTEGRAL(unsigned long long)
 #undef _PCC_INTEGRAL
+template<class T> struct is_integral<volatile T> : is_integral<T> {};
 
 template<class T> struct is_unsigned : integral_constant<bool, false> {};
 #define _PCC_UNSIGNED(T) \
@@ -59,6 +60,7 @@ template<> struct is_unsigned<char> : integral_constant<bool, (static_cast<char>
 template<> struct is_unsigned<const char> : integral_constant<bool, (static_cast<char>(-1) > 0)> {};
 template<> struct is_unsigned<wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) > 0)> {};
 template<> struct is_unsigned<const wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) > 0)> {};
+template<class T> struct is_unsigned<volatile T> : is_unsigned<T> {};
 
 template<class T> struct is_floating_point : integral_constant<bool, false> {};
 template<class T> struct is_signed : integral_constant<bool, false> {};
@@ -83,6 +85,8 @@ template<> struct is_signed<char> : integral_constant<bool, (static_cast<char>(-
 template<> struct is_signed<const char> : integral_constant<bool, (static_cast<char>(-1) < 0)> {};
 template<> struct is_signed<wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) < 0)> {};
 template<> struct is_signed<const wchar_t> : integral_constant<bool, (static_cast<wchar_t>(-1) < 0)> {};
+template<class T> struct is_floating_point<volatile T> : is_floating_point<T> {};
+template<class T> struct is_signed<volatile T> : is_signed<T> {};
 
 // [meta.trans.sign]: bool, floating, enumeration and wide character
 // arguments have no specialization here, so using one is an error.

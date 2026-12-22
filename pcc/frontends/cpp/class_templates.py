@@ -29,13 +29,14 @@ from pcc.frontends.cpp.classes import ClassDefinition, ClassType
 from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
+from pcc.frontends.cpp.template_defaults import has_default
 from pcc.frontends.cpp.templates import (
     ArrayBoundPattern, IntegralArgument, Pattern, TypeParameter, ValueParameter,
     convert_integral_argument, dependent, substitute, type_key, value_dependent,
 )
 from pcc.frontends.cpp.types import (
-    ArrayType, ConstType, PointerType, ReferenceType, array_type,
-    contains_function, is_enum_type, qualify_const, unqualified,
+    ArrayType, ConstType, PointerType, ReferenceType, VolatileType, array_type,
+    contains_function, is_enum_type, qualify_const, qualify_volatile, unqualified,
 )
 
 
@@ -257,7 +258,7 @@ def validate_type_default(dtype, index, coord):
         return
     if isinstance(dtype, (ValueParameter, IntegralArgument, Pattern, ArrayType, InjectedClassPattern)):
         unsupported(coord, 'unsupported class template type default')
-    if isinstance(dtype, ConstType):
+    if isinstance(dtype, (ConstType, VolatileType)):
         validate_type_default(dtype.base, index, coord)
     elif isinstance(dtype, PointerType):
         validate_type_default(dtype.pointee, index, coord)
@@ -324,11 +325,10 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     elif previous is None:
         seen_default = False
         for parameter in parameters:
-            has_default = isinstance(parameter, TypeParameter) and parameter.default_type is not None
-            if seen_default and not has_default:
+            if seen_default and not has_default(parameter):
                 raise CppDiagnostic('cpp.invalid-template-default-order',
                                     'class template parameters following a default require defaults', parameter.coord)
-            seen_default = seen_default or has_default
+            seen_default = seen_default or has_default(parameter)
         pattern = ClassTemplatePattern(name.value, parameters, parent, keyword.value, name.coord)
         previous = parent.declare(Symbol(name.value, 'class-template', name.coord, dtype=pattern))
     elif previous.kind != 'class-template':
@@ -339,8 +339,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         pattern = previous.dtype
         if parameter_key(pattern.parameters) != parameter_key(parameters):
             raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
-        if any(isinstance(parameter, TypeParameter) and parameter.default_type is not None
-               for parameter in parameters):
+        if any(map(has_default, parameters)):
             raise CppDiagnostic('cpp.unsupported.template-default-arguments',
                                 'class template default redeclarations require a merge owner', name.coord)
     if pattern.variadic:
@@ -509,13 +508,15 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     if partial:
         # The existing empty-base owner proves offset zero and requires no
         # constructor/destructor actions. Admit just one completed, trivial
-        # concrete template-id base; other partial storage/lifetime shapes
+        # concrete template-id base, or a dependent one that instantiate_base
+        # checks per specialization; other partial storage/lifetime shapes
         # retain the original explicit capability diagnostic.
         if pattern.base is not None:
             from pcc.frontends.cpp.classes import trivial_special_members
             from pcc.frontends.cpp.inheritance import is_empty_class
             base_type = pattern.base.dtype
-            if (getattr(base_type, 'template_origin', None) is None
+            if not getattr(base_type, 'cpp_template_id_pattern', False) and (
+                    getattr(base_type, 'template_origin', None) is None
                     or not is_empty_class(base_type) or not trivial_special_members(base_type)):
                 unsupported(name.coord, 'partial class template base requires a trivial empty template specialization')
         if pattern.members or pattern.methods or pattern.nested_classes:
@@ -597,8 +598,7 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
 def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dependent, allow_function_patterns,
                    allow_default_patterns):
     if (len(explicit) > len(parameters)
-            or any(not isinstance(parameter, TypeParameter) or parameter.default_type is None
-                   for parameter in parameters[len(explicit):])):
+            or not all(map(has_default, parameters[len(explicit):]))):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
     bindings = []
     for parameter, argument in zip(parameters, explicit):
@@ -639,12 +639,16 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
             dtype = substitute(parameter.dtype, bindings)
             bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
     for parameter in parameters[len(explicit):]:
-        if not isinstance(parameter, TypeParameter) or parameter.default_type is None:
-            raise CppDiagnostic('cpp.template-argument-count',
-                                'class template argument count differs from its parameter list', pattern.coord)
         if any(dependent(binding) for binding in bindings if not isinstance(binding, IntegralArgument)):
             raise CppDiagnostic('cpp.unsupported.template-default-arguments',
                                 'omitted defaults on a dependent template-id are not implemented', pattern.coord)
+        if parameter.retained_default is not None:
+            from pcc.frontends.cpp.template_defaults import bind
+            bindings.append(bind(parser, parameter, bindings, pattern.coord))
+            continue
+        if parameter.default_value is not None:
+            bindings.append(parameter.default_value)
+            continue
         default = substitute(parameter.default_type, bindings,
                              lambda symbol, args, at: specialization(parser, symbol, args, at))
         if dependent(default):
@@ -734,6 +738,8 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
         return instance
     if isinstance(dtype, ConstType):
         return qualify_const(substitute_member(dtype.base, arguments, instance, coord, parser))
+    if isinstance(dtype, VolatileType):
+        return qualify_volatile(substitute_member(dtype.base, arguments, instance, coord, parser))
     if isinstance(dtype, ReferenceType):
         from pcc.frontends.cpp.references import substitute_reference
         return substitute_reference(
@@ -775,6 +781,8 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
         raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
     dtype.layout_state = 'in-progress'
     previous_specialization = getattr(parser, 'template_specialization', None)
+    from pcc.frontends.cpp.constant_calls import resume, suspend
+    evaluation = suspend(parser)
     try:
         if pattern.retained_body is not None:
             from pcc.frontends.cpp.retained_class_templates import instantiate
@@ -847,6 +855,7 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
         raise
     finally:
         parser.template_specialization = previous_specialization
+        resume(parser, evaluation)
 
 
 def emit_instance(parser, entry):

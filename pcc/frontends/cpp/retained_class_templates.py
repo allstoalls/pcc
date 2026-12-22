@@ -364,7 +364,7 @@ _CONTEXT = (
     ("function_template_type_patterns", False), ("class_template_signature", False),
     ("free_scalar_reference_parameters", False), ("class_array_alias", False),
     ("direct_destruction_member_graph", None), ("default_initializer_receivers", None),
-    ("last_class_definition", None),
+    ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
 )
 
 
@@ -399,6 +399,8 @@ def parameter_scope(parent, parameters, arguments):
     """The template parameters as declarations of their arguments."""
     scope = Scope(parent)
     for parameter, argument in zip(parameters, arguments):
+        if not parameter.name:
+            continue
         declare_argument(scope, parameter.name, argument, parameter.coord)
     return scope
 

@@ -14,7 +14,11 @@ def parse(parser):
         raise CppDiagnostic("cpp.unsupported.template-static-assert",
                             "dependent static_assert requires replay of its declaration", coord)
     parser._expect("(")
-    expression = parser._expression()
+    parser.constant_manifest += 1
+    try:
+        expression = parser._expression()
+    finally:
+        parser.constant_manifest -= 1
     parser._require_value(expression)
     parser._convert(expression, "bool", coord, contextual=True)
     fact = parser._constant_fact(expression)

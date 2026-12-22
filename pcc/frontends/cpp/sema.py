@@ -45,6 +45,11 @@ class Symbol:
         self.parameters = parameters
         self.variadic = False
         self.constexpr = False
+        self.constexpr_function = False
+        # The definition that a call in a constant expression evaluates
+        # (constant_calls.py), and the value of a parameter meanwhile.
+        self.constant_body = None
+        self.evaluated_value = None
         self.nonthrowing = False
         self.noreturn = False
         self.overloads = []

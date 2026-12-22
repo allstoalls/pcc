@@ -37,8 +37,6 @@ def parse_declaration(parser, parameters, parent, member_definition, pack=None):
     keyword = parser._expect("using")
     if member_definition is not None or parent.kind != "namespace":
         unsupported(keyword.coord, "alias templates of a class are not implemented")
-    if any(parameter.default_value is not None for parameter in parameters):
-        unsupported(keyword.coord, "default values of alias template parameters are not implemented")
     name = parser._identifier()
     if parser._peek().value in ("[", "__attribute__"):
         unsupported(name.coord, "attributes of an alias template are not implemented")

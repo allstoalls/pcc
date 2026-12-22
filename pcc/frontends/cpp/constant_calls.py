@@ -1,0 +1,265 @@
+"""Constant evaluation of calls of constexpr functions.
+
+N4659 [expr.const]/2, [dcl.constexpr]. A call with known scalar arguments
+binds the tokens of the function body again, with each parameter naming its
+value. The expressions of the body are then typed and evaluated by the same
+rules as any other constant expression. No C declaration comes out of this:
+a call that also runs keeps its ordinary definition.
+
+The body may contain blocks, `if`, `static_assert`, type aliases, const scalar
+objects and `return`. An operand or a branch that the evaluation does not
+reach is not evaluated. Other statements, parameters and results leave the
+call without a modeled value, which a context that requires a constant
+reports. So does a call beyond the limits below.
+"""
+from pcc.frontends.cpp.constants import (
+    KNOWN, converted_fact, not_constant, operands_fact, unmodeled,
+)
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.floating_constants import FLOATING
+from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
+from pcc.frontends.cpp.types import is_enum_type, unqualified
+
+# [implimits] recommends 512 nested calls. The parser uses the host stack.
+MAX_DEPTH = 40
+MAX_CALLS = 4096
+
+
+class ConstantCalls:
+    """The evaluation state of one translation unit."""
+
+    def __init__(self):
+        self.depth = 0
+        self.calls = 0
+        # Known results by function and argument values.
+        self.results = {}
+        # The specializations that only constant expressions have used. Nothing
+        # requests their definitions from the instance registry.
+        self.used = set()
+
+
+def suspend(parser):
+    """Start a definition that the expression being parsed needs; resume() ends it."""
+    saved = parser.constant_skipped, parser.constant_manifest
+    parser.constant_skipped = parser.constant_manifest = 0
+    return saved
+
+
+def resume(parser, saved):
+    parser.constant_skipped, parser.constant_manifest = saved
+
+
+class ConstantBody:
+    """The definition of a constexpr function that is not a retained template."""
+
+    def __init__(self, tokens, scope, serial, parameters):
+        self.tokens = tuple(tokens)
+        self.scope = scope
+        self.serial = serial
+        self.parameters = tuple(parameters)
+
+
+def bind_body(parser, symbol, scope, parameters, bind):
+    """Bind the `{...}` ahead of an ordinary function or an explicit specialization.
+
+    The definition is available to constant expressions after it.
+    """
+    start, serial = parser.cursor.position, declaration_serial()
+    function = bind()
+    if symbol.constexpr_function:
+        tokens = parser.cursor.tokens[start:parser.cursor.position]
+        symbol.constant_body = ConstantBody(tokens, scope, serial, parameters)
+    return function
+
+
+def _selected_function(parser, selected):
+    """The specialization that a call names: an explicit one replaces the template's."""
+    origin = selected.template_origin
+    if origin is None:
+        return selected
+    from pcc.frontends.cpp.explicit_specializations import ExplicitSpecialization
+    entry = parser.instance_registry.get((origin, selected.template_arguments))
+    if entry is not None and isinstance(entry.context, ExplicitSpecialization):
+        return entry.value
+    return origin
+
+
+def _scalar(parser, dtype):
+    return parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
+
+
+def call_fact(parser, selected, arguments, coord):
+    """The fact of a call of `selected` with these converted-to-be arguments."""
+    dtype = unqualified(selected.dtype)
+    function = _selected_function(parser, selected)
+    if not getattr(function, "constexpr_function", False):
+        return not_constant(dtype, "call to a non-constexpr function", coord)
+    state = parser.constant_calls
+    if parser.constant_skipped or parser.template_function is not None:
+        return unmodeled(dtype, "this call is not evaluated here", coord)
+    if (selected.variadic or len(arguments) != len(selected.parameters) or not _scalar(parser, dtype)
+            or not all(_scalar(parser, parameter) for parameter in selected.parameters)):
+        return unmodeled(dtype, "constexpr function evaluation is not implemented for this signature", coord)
+    facts = [converted_fact(parser._constant_fact(argument), unqualified(parameter), parser.types, coord)
+             for argument, parameter in zip(arguments, selected.parameters)]
+    if any(fact.status not in (KNOWN, FLOATING) for fact in facts):
+        return operands_fact(dtype, facts, "an argument has no modeled constant value", coord)
+    key = None
+    if all(fact.status == KNOWN for fact in facts):
+        key = (function, selected.template_arguments, tuple([fact.value for fact in facts]))
+        known_result = state.results.get(key)
+        if known_result is not None:
+            return known_result
+    if state.depth == 0:
+        state.calls = 0
+    if state.depth == MAX_DEPTH or state.calls == MAX_CALLS:
+        return unmodeled(dtype, "constant evaluation exceeds the implementation limit", coord)
+    state.calls += 1
+    state.depth += 1
+    try:
+        result = _evaluate(parser, function, selected, facts, dtype, coord)
+    except CppDiagnostic as error:
+        result = unmodeled(dtype, "'" + selected.name + "' has no constant value: " + error.message, coord)
+    finally:
+        state.depth -= 1
+    if key is not None and result.status == KNOWN:
+        state.results[key] = result
+    return result
+
+
+def _evaluate(parser, function, selected, facts, dtype, coord):
+    from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    from pcc.frontends.cpp.retained_templates import bind_type
+    if function.template_parameters and function.constant_body is None:
+        if function.retained_body is None:
+            return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
+        arguments = selected.template_arguments
+        scope = names = parameter_scope(function.definition_scope, function.template_parameters, arguments)
+        tokens, serial = function.retained_body, function.definition_serial
+        parameters = [None if source is None
+                      else (source.name, bind_type(parser, source.dtype, arguments), source.coord)
+                      for source in function.parameter_symbols]
+    else:
+        body = function.constant_body
+        if body is None:
+            return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
+        scope, names, tokens, serial = body.scope, None, body.tokens, body.serial
+        parameters = [None if source is None else (source.name, source.dtype, source.coord)
+                      for source in body.parameters]
+    saved = enter(parser, tokens, Scope(scope), names, serial)
+    try:
+        parser.constant_manifest = 1
+        parser.temporary_storage = []
+        parser.current_function = selected
+        for parameter, fact in zip(parameters, facts):
+            if parameter is not None:
+                name, declared, at = parameter
+                symbol = parser.scope.declare(Symbol(name, "value", at, dtype=declared))
+                symbol.evaluated_value = fact
+        result = _statement(parser, dtype)
+        if result is None:
+            return not_constant(dtype, "control reaches the end of '" + selected.name + "'", coord)
+        return result
+    finally:
+        leave(parser, saved)
+
+
+def _block(parser, dtype):
+    parser._expect("{")
+    parent = parser.scope
+    parser.scope = Scope(parent)
+    parser.lifetimes.enter()
+    try:
+        while parser._peek().value != "}":
+            result = _statement(parser, dtype)
+            if result is not None:
+                return result
+        parser._expect("}")
+    finally:
+        parser.lifetimes.leave()
+        parser.scope = parent
+    return None
+
+
+def _statement(parser, dtype):
+    """Evaluate one statement. A result is the fact of the call; None goes on after it."""
+    token = parser._peek()
+    if token.value == "{":
+        return _block(parser, dtype)
+    if parser._accept(";"):
+        return None
+    if token.value == "static_assert":
+        from pcc.frontends.cpp.static_asserts import parse
+        parse(parser)
+        return None
+    if token.value in ("using", "typedef"):
+        parser._alias()
+        return None
+    if token.value == "return":
+        return _return(parser, dtype)
+    if token.value == "if":
+        return _if(parser, dtype)
+    if token.value in ("const", "constexpr") and parser._is_declaration():
+        return _constant_object(parser, dtype, token.coord)
+    raise CppDiagnostic("cpp.unsupported.constant-evaluation",
+                        "constant evaluation of this statement is not implemented", token.coord)
+
+
+def _constant_object(parser, dtype, coord):
+    """A const object. Its initialization belongs to the evaluation even if nothing reads it."""
+    names = parser.scope.names
+    before = set(names)
+    parser._statement()
+    for name in names:
+        if name not in before:
+            fact = parser._symbol_constant_fact(names[name], coord)
+            if fact.status != KNOWN:
+                return operands_fact(dtype, [fact], fact.reason, coord)
+    return None
+
+
+def _return(parser, dtype):
+    from pcc.frontends.cpp.conditional_expressions import expression_sequence
+    coord = parser.cursor.take().coord
+    expression = expression_sequence(parser)
+    parser._expect(";")
+    parser._require_value(expression)
+    parser._convert(expression, dtype, coord)
+    return converted_fact(parser._constant_fact(expression), dtype, parser.types, coord)
+
+
+def _if(parser, dtype):
+    from pcc.frontends.cpp.retained_templates import skip_statement
+    coord = parser.cursor.take().coord
+    parser._accept("constexpr")
+    parser._expect("(")
+    condition = parser._expression()
+    parser._expect(")")
+    parser._convert(condition, "bool", coord, contextual=True)
+    fact = converted_fact(parser._constant_fact(condition), "bool", parser.types, coord)
+    if fact.status != KNOWN:
+        return operands_fact(dtype, [fact], fact.reason, coord)
+    if fact.value:
+        result = _substatement(parser, dtype)
+        if result is not None:
+            return result
+        if parser._accept("else"):
+            skip_statement(parser)
+        return None
+    skip_statement(parser)
+    return _substatement(parser, dtype) if parser._accept("else") else None
+
+
+def _substatement(parser, dtype):
+    parent = parser.scope
+    parser.scope = Scope(parent)
+    try:
+        return _statement(parser, dtype)
+    finally:
+        parser.scope = parent
+
+
+def reached(condition, value):
+    """Whether evaluation goes on to the operand that `condition == value` selects."""
+    fact = condition.constant_fact
+    return fact is not None and fact.status == KNOWN and bool(fact.value) == value

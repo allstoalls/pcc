@@ -28,6 +28,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
 from pcc.frontends.cpp.function_pointers import pointer_to_function
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
+from pcc.frontends.cpp.template_defaults import has_default
 from pcc.frontends.cpp.templates import (
     VALUE_ARGUMENTS, FunctionArgument, TypeParameter, dependent, parameter_members, substitute,
 )
@@ -37,10 +38,6 @@ from pcc.frontends.cpp.types import (
 
 # [res.on.exception.handling]/2: these C library functions do not throw.
 _NONTHROWING_LIBRARY = frozenset(("memcpy", "memmove", "memset", "memcmp", "strlen"))
-
-
-def has_default(parameter):
-    return parameter.default_type is not None or parameter.default_value is not None
 
 
 def attribute_end(tokens, index):
@@ -183,7 +180,7 @@ def enumeration_parameter(parameter):
 
 
 def _type_names(parameters):
-    return {parameter.name for parameter in parameters if isinstance(parameter, TypeParameter)}
+    return {parameter.name for parameter in parameters if isinstance(parameter, TypeParameter) and parameter.name}
 
 
 def definition_ahead(parser, parameters):
@@ -229,7 +226,9 @@ def concrete_callbacks(types):
 
 def declare(parser, symbol):
     """Give the canonical declaration the signature rules of this lane."""
+    from pcc.frontends.cpp.template_defaults import bind
     symbol.bind_signature_type = lambda dtype, bindings: bind_type(parser, dtype, bindings)
+    symbol.bind_default = lambda parameter, bindings: bind(parser, parameter, bindings, parameter.coord)
 
 
 def external_declaration(parser, instance, coord):
@@ -269,15 +268,25 @@ def bind_type(parser, dtype, bindings):
                       lambda symbol, arguments, coord: specialization(parser, symbol, arguments, coord))
 
 
+def _retained_default(function, parameter, bindings):
+    if any(binding is None for binding in bindings[:parameter.index]):
+        return None
+    return function.bind_default(parameter, bindings[:parameter.index])
+
+
 def default_argument(function, parameter, bindings):
     """[temp.arg.explicit]/3: an argument that nothing else supplied."""
     if not isinstance(parameter, TypeParameter):
         default = parameter.default_value
+        if default is None and parameter.retained_default is not None:
+            return _retained_default(function, parameter, bindings)
         if isinstance(default, FunctionArgument) and dependent(default.dtype):
             dtype = function.bind_signature_type(default.dtype, bindings)
             return None if dependent(dtype) else FunctionArgument(dtype, default.name, default.symbol)
         return default
     default = parameter.default_type
+    if default is None and parameter.retained_default is not None:
+        return _retained_default(function, parameter, bindings)
     if default is None or any(bindings[member.owner.index] is None for member in parameter_members(default)):
         return None
     return function.bind_signature_type(default, bindings)

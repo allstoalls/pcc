@@ -52,6 +52,41 @@ def make_array_type(element, bound_expression, types, coord, allow_class_element
     return ArrayType(element, fact.value)
 
 
+def array_type_argument(parser, dtype, partial_pattern):
+    """The array type-id `T[]`, `T[4]` or, in a partial specialization, `T[N]`.
+
+    It names a type and creates no object, so a class element needs neither
+    completeness nor lifetime rules here.
+    """
+    from pcc.frontends.cpp.templates import (
+        ArrayBoundParameter, Pattern, TypeParameter, ValueParameter, dependent, value_dependent,
+    )
+    bounds = []
+    while parser._peek().value == "[":
+        coord = parser.cursor.take().coord
+        bound = None if parser._peek().value == "]" else parser._expression()
+        parser._expect("]")
+        bounds.append((bound, coord))
+    for bound, coord in reversed(bounds):
+        if dependent(dtype) and not partial_pattern:
+            raise CppDiagnostic("cpp.unsupported.template-type-arguments",
+                                "dependent array template type arguments are not implemented", coord)
+        if bound is None or not value_dependent(bound):
+            if isinstance(unqualified(dtype), TypeParameter):
+                dtype = ArrayType(dtype, make_array_type("int", bound, parser.types, coord).bound)
+            else:
+                dtype = make_array_type(dtype, bound, parser.types, coord, PARAMETER)
+            continue
+        node = bound.node
+        parameter = node.value if isinstance(node, Pattern) and node.kind == "template-value" else None
+        if not partial_pattern or not isinstance(parameter, ValueParameter) or not parser.types.integral(parameter.dtype):
+            raise CppDiagnostic("cpp.unsupported.template-type-arguments",
+                                "this dependent array bound is not implemented in a template argument", coord)
+        dtype = ArrayType(dtype, ArrayBoundParameter(
+            parameter, parser.types.width(parameter.dtype), parser.types.unsigned(parameter.dtype)))
+    return dtype
+
+
 def require_complete_array(dtype, coord):
     if not array_type(dtype):
         return

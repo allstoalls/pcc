@@ -5,7 +5,7 @@ unsupported semantic operation may raise the same diagnostic as a direct type
 composition. Those failures must never be hidden by this check.
 """
 from pcc.frontends.cpp.templates import TypeParameter
-from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, unqualified
+from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, VolatileType, unqualified
 
 
 def immediate_reference_to_void(function, bindings):
@@ -21,7 +21,7 @@ def immediate_reference_to_void(function, bindings):
             if isinstance(referent, TypeParameter):
                 return unqualified(bindings[referent.index]) == 'void'
             return invalid(dtype.referent)
-        if isinstance(dtype, ConstType):
+        if isinstance(dtype, (ConstType, VolatileType)):
             return invalid(dtype.base)
         if isinstance(dtype, PointerType):
             return invalid(dtype.pointee)

@@ -5,8 +5,12 @@ type patterns by deduction in both directions. Incomparable matches and
 overlapping pack patterns remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, IntegralArgument, dependent, same_type, type_key
-from pcc.frontends.cpp.types import ConstType, FunctionType, PointerType, ReferenceType
+from pcc.frontends.cpp.templates import (
+    ArrayBoundParameter, IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key,
+)
+from pcc.frontends.cpp.types import (
+    ArrayType, ConstType, FunctionType, PointerType, ReferenceType, VolatileType, without_qualifier,
+)
 
 
 def unsupported(coord, message):
@@ -19,7 +23,8 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
     if previous is None or previous.kind != 'class-template' or previous.owner is not parent:
         unsupported(name.coord, 'partial class template requires its primary declaration in this namespace')
     primary = previous.dtype
-    if any(getattr(param, 'default_type', None) is not None for param in parameters):
+    from pcc.frontends.cpp.template_defaults import has_default
+    if any(map(has_default, parameters)):
         unsupported(name.coord, 'partial class template defaults are not implemented')
     args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
                           partial_pattern=True)
@@ -40,12 +45,17 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
         if isinstance(arg, ReferenceType):
             constrained = True
             pending.append(arg.referent)
-        elif isinstance(arg, ConstType):
+        elif isinstance(arg, (ConstType, VolatileType)):
             constrained = True
             pending.append(arg.base)
         elif isinstance(arg, PointerType):
             constrained = True
             pending.append(arg.pointee)
+        elif isinstance(arg, ArrayType):
+            constrained = True
+            pending.append(arg.element)
+            if isinstance(arg.bound, ArrayBoundParameter):
+                pending.append(arg.bound.parameter)
         elif isinstance(arg, FunctionType):
             constrained = True
             pending.extend((arg.result, *arg.parameters))
@@ -85,20 +95,32 @@ def match(partial, arguments):
     pending = list(zip(partial.partial_arguments, arguments))
     while pending:
         pattern, actual = pending.pop()
-        while isinstance(pattern, (ConstType, PointerType, ReferenceType)):
+        while isinstance(pattern, (ConstType, VolatileType, PointerType, ReferenceType)):
             if isinstance(pattern, ReferenceType):
                 if not isinstance(actual, ReferenceType) or pattern.rvalue != actual.rvalue:
                     return None
                 pattern, actual = pattern.referent, actual.referent
-            elif isinstance(pattern, ConstType):
-                if not isinstance(actual, ConstType):
+            elif isinstance(pattern, (ConstType, VolatileType)):
+                actual = without_qualifier(actual, type(pattern))
+                if actual is None:
                     return None
-                pattern, actual = pattern.base, actual.base
+                pattern = pattern.base
             else:
                 if not isinstance(actual, PointerType) or pattern.restricted != actual.restricted:
                     return None
                 pattern, actual = pattern.pointee, actual.pointee
-        if isinstance(pattern, FunctionType):
+        if isinstance(pattern, ArrayType):
+            if not isinstance(actual, ArrayType):
+                return None
+            pending.append((pattern.element, actual.element))
+            if isinstance(pattern.bound, ArrayBoundParameter):
+                bound = pattern.bound.argument(actual.bound)
+                if bound is None:
+                    return None
+                pending.append((pattern.bound.parameter, bound))
+            elif pattern.bound != actual.bound:
+                return None
+        elif isinstance(pattern, FunctionType):
             if (not isinstance(actual, FunctionType)
                     or pattern.language_linkage != actual.language_linkage
                     or len(pattern.parameters) != len(actual.parameters)):

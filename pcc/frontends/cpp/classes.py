@@ -33,7 +33,7 @@ from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
     TYPE_WORDS, ConstType, PointerType, array_type, contains_function, pointer_type,
-    qualify_const, unqualified,
+    qualify_const, unqualified, volatile_qualified,
 )
 
 
@@ -108,6 +108,8 @@ def c_record(dtype, declarations, coord):
 
 def c_class_type(name, dtype, coord):
     """Project a class type reference, retaining top-level const qualifiers."""
+    if volatile_qualified(dtype):
+        raise CppDiagnostic("cpp.unsupported.volatile", "volatile class objects are not implemented", coord)
     qualifiers = ["const"] if isinstance(dtype, ConstType) else []
     dtype = unqualified(dtype)
     if not isinstance(dtype, ClassType):

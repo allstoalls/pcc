@@ -18,7 +18,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import Pattern, dependent
 from pcc.frontends.cpp.types import (
     PointerType, ReferenceType, const_qualified, contains_array,
-    pointer_type, qualify_const, unqualified,
+    pointer_type, qualify_const, qualify_volatile, unqualified, volatile_qualified,
 )
 
 
@@ -52,6 +52,8 @@ def _lvalue_type(first, second):
     a, b = unqualified(first.dtype), unqualified(second.dtype)
     if a != b:
         return None
+    if volatile_qualified(first.dtype) or volatile_qualified(second.dtype):
+        a = qualify_volatile(a)
     return qualify_const(a) if const_qualified(first.dtype) or const_qualified(second.dtype) else a
 
 
@@ -74,7 +76,7 @@ def _discarded_node(parser, expression, coord):
         return (expression.discarded_node if expression.discarded_node is not None
                 else c_ast.Constant('int', '0', coord))
     if expression.lvalue:
-        # All admitted cv types are nonvolatile. [expr]/12 does not apply
+        # Volatile objects have no C projection. [expr]/12 does not apply
         # lvalue-to-rvalue conversion here, including to an uninitialized int.
         return _cast(parser, _address(expression, coord), 'void', coord)
     return parser._discarded_value_node(expression)

@@ -200,7 +200,6 @@ NEGATIVE_CASES = (
     ("pointer-parameter", "template<int *P> int f(){return 1;}", "cpp.unsupported.non-type-template-parameters"),
     ("reference-parameter", "template<int &P> int f(){return 1;}", "cpp.unsupported.non-type-template-parameters"),
     ("float-parameter", "template<double V> int f(){return 1;}", "cpp.unsupported.non-type-template-parameters"),
-    ("dependent-default", "template<int N,int M=N+1> int f(){return M;}", "cpp.unsupported.template-constant-expression"),
     ("shadow-function-parameter", "template<int N> int f(int N){return N;}", "cpp.template-parameter-shadowing"),
     ("shadow-local", "template<int N> int f(){{int N=1;}return N;}", "cpp.template-parameter-shadowing"),
     ("shadow-type-parameter", "template<class T,int T> int f(){return 1;}", "cpp.template-parameter-shadowing"),

@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, ConstType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution, encode_namespaces,
-    encoded_operator, is_enum_type, scalar_mangling_code, unqualified,
+    ArrayType, ConstType, FunctionType, PointerType, ReferenceType, VolatileType, _mangle_type, _substitution,
+    const_qualified, encode_namespaces, encoded_operator, is_enum_type, scalar_mangling_code, unqualified,
+    volatile_qualified, without_qualifier,
 )
 
 
@@ -22,6 +23,8 @@ class TypeParameter:
         self.coord = coord
         self.default_type = None
         self.default_value = None
+        # A default that is bound per template-id (template_defaults.py).
+        self.retained_default = None
 
 
 class ValueParameter:
@@ -35,6 +38,7 @@ class ValueParameter:
         self.default_type = None
         # The converted IntegralArgument of a nondependent default.
         self.default_value = None
+        self.retained_default = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,22 @@ class ArrayBoundPattern:
     def __init__(self, expression):
         self.expression = expression
         self.coord = expression.node.coord
+
+
+@dataclass(frozen=True)
+class ArrayBoundParameter:
+    """The `N` of `T[N]` in a partial specialization, with the range of its type."""
+
+    parameter: object
+    width: int
+    unsigned: bool
+
+    def argument(self, bound):
+        """[temp.deduct.type]/17-18: the value that N has for this bound, or None."""
+        limit = 1 if self.parameter.dtype == "bool" else (1 << (self.width - (not self.unsigned))) - 1
+        if bound is None or bound > limit:
+            return None
+        return IntegralArgument(self.parameter.dtype, bound, self.width, self.unsigned)
 
 
 def value_dependent(expression):
@@ -178,12 +198,12 @@ def dependent(dtype):
     if (dtype is None or isinstance(dtype, TypeParameter) or getattr(dtype, 'cpp_class_pattern', False)
             or getattr(dtype, 'cpp_dependent_type', False)):
         return True
-    if isinstance(dtype, ConstType):
+    if isinstance(dtype, (ConstType, VolatileType)):
         return dependent(dtype.base)
     if isinstance(dtype, PointerType):
         return dependent(dtype.pointee)
     if isinstance(dtype, ArrayType):
-        return dependent(dtype.element) or isinstance(dtype.bound, ArrayBoundPattern)
+        return dependent(dtype.element) or isinstance(dtype.bound, (ArrayBoundPattern, ArrayBoundParameter))
     if isinstance(dtype, FunctionType):
         return dependent(dtype.result) or any(map(dependent, dtype.parameters))
     return isinstance(dtype, ReferenceType) and dependent(dtype.referent)
@@ -194,10 +214,14 @@ def type_key(dtype):
         return ("rvalue-reference" if dtype.rvalue else "lvalue-reference", type_key(dtype.referent))
     if isinstance(dtype, ConstType):
         return ("const", type_key(dtype.base))
+    if isinstance(dtype, VolatileType):
+        return ("volatile", type_key(dtype.base))
     if isinstance(dtype, PointerType):
         return ("restrict-pointer" if dtype.restricted else "pointer", type_key(dtype.pointee))
     if isinstance(dtype, ArrayType):
-        return ("array", type_key(dtype.element), dtype.bound)
+        bound = dtype.bound
+        return ("array", type_key(dtype.element),
+                type_key(bound.parameter) if isinstance(bound, ArrayBoundParameter) else bound)
     if isinstance(dtype, FunctionType):
         return ("function", type_key(dtype.result), tuple(map(type_key, dtype.parameters)), dtype.language_linkage)
     if getattr(dtype, 'cpp_template_id_pattern', False):
@@ -216,12 +240,14 @@ def same_type(lhs, rhs):
 
 
 def substitute(dtype, arguments, instantiate_class=None):
-    from pcc.frontends.cpp.types import qualify_const
+    from pcc.frontends.cpp.types import qualify_const, qualify_volatile
     if isinstance(dtype, ReferenceType):
         from pcc.frontends.cpp.references import substitute_reference
         return substitute_reference(dtype, substitute(dtype.referent, arguments, instantiate_class), None)
     if isinstance(dtype, ConstType):
         return qualify_const(substitute(dtype.base, arguments, instantiate_class))
+    if isinstance(dtype, VolatileType):
+        return qualify_volatile(substitute(dtype.base, arguments, instantiate_class))
     if isinstance(dtype, PointerType):
         pointee = substitute(dtype.pointee, arguments, instantiate_class)
         if isinstance(unqualified(pointee), ReferenceType):
@@ -240,7 +266,7 @@ def substitute(dtype, arguments, instantiate_class=None):
                                 'dependent template-id substitution requires an instantiation context', dtype.coord)
         for arg in dtype.arguments:
             if not (isinstance(arg, (str, TypeParameter, ValueParameter, IntegralArgument,
-                                     ConstType, PointerType, ReferenceType, ArrayType))
+                                     ConstType, VolatileType, PointerType, ReferenceType, ArrayType))
                     or getattr(arg, 'cpp_class_type', False)
                     or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)):
                 raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
@@ -292,7 +318,7 @@ def _fully_explicit_pattern(dtype, explicit_count):
         return dtype.index < explicit_count
     if isinstance(dtype, ReferenceType):
         return _fully_explicit_pattern(dtype.referent, explicit_count)
-    if isinstance(dtype, ConstType):
+    if isinstance(dtype, (ConstType, VolatileType)):
         return _fully_explicit_pattern(dtype.base, explicit_count)
     if isinstance(dtype, PointerType):
         return _fully_explicit_pattern(dtype.pointee, explicit_count)
@@ -311,7 +337,7 @@ def _innermost(dtype):
     while True:
         if isinstance(dtype, ReferenceType):
             dtype = dtype.referent
-        elif isinstance(dtype, ConstType):
+        elif isinstance(dtype, (ConstType, VolatileType)):
             dtype = dtype.base
         elif isinstance(dtype, PointerType):
             dtype = dtype.pointee
@@ -359,17 +385,24 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
             return False
         bindings[formal.index] = actual
         return True
-    if exact and isinstance(formal, (ReferenceType, ConstType, PointerType)) and dependent(formal):
+    if exact and isinstance(formal, (ConstType, VolatileType)) and dependent(formal):
+        inner = without_qualifier(actual, type(formal))
+        return inner is not None and _deduce_type_pattern(formal.base, inner, bindings, explicit_count, True)
+    if exact and isinstance(formal, (ReferenceType, PointerType)) and dependent(formal):
         if type(formal) is not type(actual):
             return False
-        inner = 'referent' if isinstance(formal, ReferenceType) else (
-            'base' if isinstance(formal, ConstType) else 'pointee')
+        inner = 'referent' if isinstance(formal, ReferenceType) else 'pointee'
         return _deduce_type_pattern(getattr(formal, inner), getattr(actual, inner), bindings, explicit_count, True)
     if isinstance(formal, ReferenceType):
         actual = actual.referent if isinstance(actual, ReferenceType) else actual
         return _deduce_type_pattern(formal.referent, actual, bindings, explicit_count)
-    if isinstance(formal, ConstType):
-        return _deduce_type_pattern(formal.base, unqualified(actual), bindings, explicit_count)
+    if isinstance(formal, (ConstType, VolatileType)):
+        # [temp.deduct.call]/4: only the qualifiers that P names may be missing.
+        inner = without_qualifier(actual, type(formal))
+        inner = actual if inner is None else inner
+        if not const_qualified(inner) and not volatile_qualified(inner):
+            inner = unqualified(inner)
+        return _deduce_type_pattern(formal.base, inner, bindings, explicit_count)
     if isinstance(formal, PointerType):
         actual = unqualified(actual)
         if not isinstance(actual, PointerType):
@@ -408,7 +441,8 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
             elif dependent(parameter):
                 if not _deduce_type_pattern(parameter, argument, bindings, explicit_count, True):
                     return False
-            elif isinstance(parameter, (str, ConstType, PointerType, ReferenceType)) or getattr(parameter, 'cpp_class_type', False):
+            elif (isinstance(parameter, (str, ConstType, VolatileType, PointerType, ReferenceType))
+                    or getattr(parameter, 'cpp_class_type', False)):
                 if not same_type(parameter, argument):
                     return False
             else:
