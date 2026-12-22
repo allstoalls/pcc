@@ -119,6 +119,8 @@ Options:
   env info [--json]         Inspect the selected pcc package environment.
   inspect PATH [--json]     Inspect a native artifact without executing it.
   bindgen HEADER [-o PATH]  Generate extern declarations from expanded C prototypes.
+  kernel-image FILE.py -o PATH
+                            Build a bootable AArch64 kernel from Python.
   -m MODULE [ARGS...]       Compile and run a Python module through pcc1.
   -c COMMAND [ARGS...]      Compile and run a Python command through pcc1.
   - [ARGS...]               Compile and run Python source read from stdin.

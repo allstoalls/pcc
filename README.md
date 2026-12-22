@@ -437,6 +437,8 @@ services and model inference. All of these projects are experimental.
   [virtual threads](docs/developer-reference.md#virtual-threads-effects-and-proof-checks)
 - [Compiler contract](docs/compiler-contract.md): what pcc must do without
   outside tools
+- [Kernels in Python](docs/kernel-images.md): bootable AArch64 images, a pcc
+  extension
 - [Contributing](AGENTS.md), the [validation workflow](docs/validation-workflow.md)
   and [development tools](docs/development-tools.md)
 - [Investigation index](docs/investigations/INDEX.md) and

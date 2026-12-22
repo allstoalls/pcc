@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from . import macho_spec as spec
 from .aarch64_fp_immediates import direct_fp_immediate_encoding
+from .aarch64_system import fixed_system_word, system_register_word
 from .macho_obj import Relocation
 
 
@@ -103,6 +104,13 @@ def _vreg8b(tok: str) -> int:
         if 0 <= n <= 31:
             return n
     raise EncodeError(f"bad vector register {tok!r} (only vN.8b is proven)")
+
+
+def _vector_register(tok: str) -> int:
+    t = tok.strip().lower()
+    if t[:1] == "q" and t[1:].isdigit() and int(t[1:]) <= 31:
+        return int(t[1:])
+    raise EncodeError(f"bad vector register {tok!r}")
 
 
 def _freg(tok: str) -> tuple[int, str]:
@@ -982,6 +990,15 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
 
     if mn in ("ldp", "stp"):
         load = 1 if mn == "ldp" else 0
+        if len(ops) == 3 and ops[0][:1].lower() == "q":
+            # Full vector registers, as an exception entry must save them.
+            base, imm, mode = _mem(ops[2])
+            if mode or imm % 16 or not -1024 <= imm <= 1008:
+                raise EncodeError(f"{mn} vector offset not in the proven subset: {line!r}")
+            return (
+                0xAD000000 | (load << 22) | (((imm // 16) & 0x7F) << 15)
+                | (_vector_register(ops[1]) << 10) | (base << 5) | _vector_register(ops[0])
+            )
         rt, t64 = _reg(ops[0])
         rt2, _ = _reg(ops[1])
         memop = ops[2]
@@ -1170,14 +1187,33 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
 
     if mn in ("mrs", "msr"):
         if len(ops) != 2:
-            raise EncodeError(mn + " needs a register and NZCV")
+            raise EncodeError(mn + " needs a register and a system register")
+        if mn == "msr" and ops[1].startswith("#"):
+            word = fixed_system_word(mn, ops)
+            if word is None:
+                raise EncodeError(f"msr immediate not in the proven subset: {line!r}")
+            return word
         register = ops[0] if mn == "mrs" else ops[1]
         system = ops[1] if mn == "mrs" else ops[0]
         rn, n64 = _reg(register)
-        if system.lower() not in ("nzcv", "tpidr_el0") or not n64 or register.lower() == "sp":
+        word = None
+        if n64 and register.lower() != "sp":
+            word = system_register_word(system.lower(), rn, mn == "mrs")
+        if word is None:
             raise EncodeError("unsupported 64-bit system-register transfer")
-        base = 0xD53B4200 if system.lower() == "nzcv" else 0xD53BD040
-        return (base if mn == "mrs" else base - 0x200000) | rn
+        return word
+
+    if mn == "tlbi":
+        word = fixed_system_word(mn, ops)
+        if word is not None:
+            return word
+        # The only maintenance operation with an address operand.
+        if len(ops) != 2 or ops[0].lower() != "vaae1is":
+            raise EncodeError(f"tlbi operation not in the proven subset: {line!r}")
+        rt, t64 = _reg(ops[1])
+        if not t64 or ops[1].lower() == "sp":
+            raise EncodeError("tlbi needs a 64-bit register")
+        return 0xD5088360 | rt
 
     if mn == "blr":
         rn, n64 = _reg(ops[0])
@@ -1185,11 +1221,11 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
             raise EncodeError("blr needs a 64-bit register")
         return 0xD63F0000 | (rn << 5)
 
-    if mn == "svc":
+    if mn in ("svc", "hvc", "smc"):
         imm = _imm(ops[0])
         if not 0 <= imm <= 0xFFFF:
-            raise EncodeError("svc immediate out of range")
-        return 0xD4000001 | (imm << 5)
+            raise EncodeError(mn + " immediate out of range")
+        return 0xD4000000 | (imm << 5) | {"svc": 1, "hvc": 2, "smc": 3}[mn]
 
     if mn == "brk":
         imm = _imm(ops[0])
@@ -1363,6 +1399,12 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
             raise EncodeError("fcsel only proven for single/double precision")
         base = 0x1E600C00 if kd == "d" else 0x1E200C00
         return base | (rm << 16) | (_cond(ops[3]) << 12) | (rn << 5) | rd
+
+    if mn in ("eret", "wfi", "isb", "dsb"):
+        word = fixed_system_word(mn, ops)
+        if word is None:
+            raise EncodeError(f"{mn} operands not in the proven subset: {line!r}")
+        return word
 
     raise EncodeError(f"mnemonic {mn!r} not in the proven subset: {line!r}")
 

@@ -1070,6 +1070,97 @@ def linux_set_thread_pointer(pointer: Any) -> int:
     _trap("linux_set_thread_pointer")
 
 
+def volatile_load_i8(ptr: Any, offset: int) -> int:
+    """Read a device register once at exactly this width; sign-extended.
+
+    The volatile family never removes, merges, splits or reorders accesses
+    relative to other volatile accesses. It does not order other memory:
+    use ``aarch64_barrier`` for that. The address must be naturally aligned.
+    """
+    _trap("volatile_load_i8")
+
+
+def volatile_load_i16(ptr: Any, offset: int) -> int:
+    _trap("volatile_load_i16")
+
+
+def volatile_load_i32(ptr: Any, offset: int) -> int:
+    _trap("volatile_load_i32")
+
+
+def volatile_load_i64(ptr: Any, offset: int) -> int:
+    _trap("volatile_load_i64")
+
+
+def volatile_store_i8(ptr: Any, offset: int, value: int) -> None:
+    """Write the low bits of value once at exactly this width."""
+    _trap("volatile_store_i8")
+
+
+def volatile_store_i16(ptr: Any, offset: int, value: int) -> None:
+    _trap("volatile_store_i16")
+
+
+def volatile_store_i32(ptr: Any, offset: int, value: int) -> None:
+    _trap("volatile_store_i32")
+
+
+def volatile_store_i64(ptr: Any, offset: int, value: int) -> None:
+    _trap("volatile_store_i64")
+
+
+def aarch64_sysreg_read(name: str) -> int:
+    """Read one listed system register, named by a string literal.
+
+    The ``aarch64_*`` intrinsics exist only in a kernel image
+    (``pcc kernel-image``). See docs/kernel-images.md for the names.
+    """
+    _trap("aarch64_sysreg_read")
+
+
+def aarch64_sysreg_write(name: str, value: int) -> None:
+    """Write one listed system register, then synchronize the context (ISB)."""
+    _trap("aarch64_sysreg_write")
+
+
+def aarch64_barrier(kind: str) -> None:
+    """Execute ``isb``, ``dsb_sy``, ``dsb_ish``, ``dsb_ishst`` or ``dmb_ish``."""
+    _trap("aarch64_barrier")
+
+
+def aarch64_wait_for_interrupt() -> None:
+    """Complete outstanding accesses, then sleep until an interrupt is pending."""
+    _trap("aarch64_wait_for_interrupt")
+
+
+def aarch64_hypervisor_call(function: int, a1: int, a2: int, a3: int) -> int:
+    """HVC with the SMC Calling Convention; returns x0."""
+    _trap("aarch64_hypervisor_call")
+
+
+def aarch64_secure_monitor_call(function: int, a1: int, a2: int, a3: int) -> int:
+    """SMC with the SMC Calling Convention; returns x0."""
+    _trap("aarch64_secure_monitor_call")
+
+
+def aarch64_tlb_invalidate_all() -> None:
+    """Publish page-table writes and drop every EL1 and EL0 translation."""
+    _trap("aarch64_tlb_invalidate_all")
+
+
+def aarch64_tlb_invalidate_page(address: int) -> None:
+    """Publish page-table writes and drop translations of one virtual address."""
+    _trap("aarch64_tlb_invalidate_page")
+
+
+def aarch64_resume_frame(frame: Any) -> None:
+    """Restore a trap frame and return from the exception; does not come back.
+
+    The kernel stack becomes the address just after the frame.
+    """
+    _trap("aarch64_resume_frame")
+
+
 def page_alloc(size: int) -> Any:
     """Map one read/write page range; return null on platform failure."""
     _trap("page_alloc")
@@ -1679,6 +1770,23 @@ __all__ = [
     "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
     "syscall6",
     "linux_set_thread_pointer",
+    "volatile_load_i8",
+    "volatile_load_i16",
+    "volatile_load_i32",
+    "volatile_load_i64",
+    "volatile_store_i8",
+    "volatile_store_i16",
+    "volatile_store_i32",
+    "volatile_store_i64",
+    "aarch64_sysreg_read",
+    "aarch64_sysreg_write",
+    "aarch64_barrier",
+    "aarch64_wait_for_interrupt",
+    "aarch64_hypervisor_call",
+    "aarch64_secure_monitor_call",
+    "aarch64_tlb_invalidate_all",
+    "aarch64_tlb_invalidate_page",
+    "aarch64_resume_frame",
     "page_alloc",
     "page_free",
     "page_discard",

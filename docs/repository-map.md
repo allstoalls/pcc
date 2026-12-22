@@ -75,7 +75,8 @@ missing from this page, or when an entry here no longer exists.
 - `pcc/diagnostics/`: structured diagnostics and profile reports.
 - `pcc/bootstrap/`: bootstrap-stage helpers (drift classifier).
 - `pcc/extern/`: `pcc.extern` C FFI declarations.
-- `pcc/unsafe/`: compiler-recognized unsafe intrinsics for runtime code.
+- `pcc/unsafe/`: compiler-recognized unsafe intrinsics for runtime code and
+  [kernels](kernel-images.md).
 - `pcc/value_model.py`: value-class markers for the Python frontend.
 - `pcc/virtual_thread.py` and `pcc/vthread/`: virtual-thread helpers and CPU-only
   scheduling oracles.

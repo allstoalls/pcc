@@ -26,6 +26,8 @@ Options:
   env info [--json]         Inspect the selected pcc package environment.
   inspect PATH [--json]     Inspect a native artifact without executing it.
   bindgen HEADER [-o PATH]  Generate extern declarations from expanded C prototypes.
+  kernel-image FILE.py -o PATH
+                            Build a bootable AArch64 kernel from Python.
   -m MODULE [ARGS...]       Run a host Python module through pcc's safe module shim.
   --python-library          For .py inputs, emit a library module without @main.
   --ir-scaffold MODE        on (default), off, or auto. Enables Path A
@@ -1481,6 +1483,10 @@ def _cli_main_impl(argv=None) -> int:
         from pcc.frontends.c.bindgen import main as bindgen_main
 
         return bindgen_main(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "kernel-image":
+        from pcc.driver.cli_kernel_image import main as kernel_image_main
+
+        return kernel_image_main(raw_argv[1:], _write_text)
     if raw_argv and raw_argv[0] == "env":
         return _run_environment_request(raw_argv)
     if raw_argv and raw_argv[0] == "sync":

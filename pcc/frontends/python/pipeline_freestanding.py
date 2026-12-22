@@ -310,6 +310,8 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         if intrinsic == "dynamic_library_open_global":
             symbol = "pcc_win_dynamic_library_open"
         boundary_by_intrinsic[intrinsic] = boundary_by_intrinsic.get(intrinsic, ()) + (symbol,)
+    from pcc.frontends.python.codegen.kernel_intrinsics import boundary_symbols as kernel_boundary_symbols
+    boundary_by_intrinsic.update(kernel_boundary_symbols())
     boundary_by_intrinsic.update({
         "linux_set_thread_pointer": ("pcc_linux_set_thread_pointer",),
         "epoll_wait": ("pcc_linux_aarch64_epoll_wait",),

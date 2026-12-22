@@ -8,6 +8,7 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
+from pcc.frontends.python.codegen.kernel_intrinsics import KERNEL_INTRINSICS
 from pcc.frontends.python.unsafe_intrinsic_policy import (
     UNSAFE_PROVIDER_INDEPENDENT_ZERO_ARG_RETURNS,
 )
@@ -272,7 +273,7 @@ UNSAFE_INTRINSICS = frozenset(
         "va_cursor",
         "va_end",
     }
-) | frozenset(UNSAFE_PROVIDER_INDEPENDENT_ZERO_ARG_RETURNS)
+) | frozenset(UNSAFE_PROVIDER_INDEPENDENT_ZERO_ARG_RETURNS) | frozenset(KERNEL_INTRINSICS)
 
 
 # pcc.unsafe spells orderings the way musl/GCC __atomic_* does; LLVM spells
@@ -1858,6 +1859,9 @@ class UnsafeIntrinsicMixin:
         if intrinsic in ("directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close"):
             from pcc.frontends.python.codegen.platform_directory import emit as emit_directory
             return emit_directory(self, intrinsic, expr)
+        if intrinsic in KERNEL_INTRINSICS:
+            from pcc.frontends.python.codegen.kernel_intrinsics import emit as emit_kernel
+            return emit_kernel(self, intrinsic, expr)
         if self._target_sys_platform_text() == "win32":
             from pcc.frontends.python.codegen.windows_platform import handles, emit
             if handles(intrinsic):
