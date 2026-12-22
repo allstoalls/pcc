@@ -67,7 +67,6 @@ def test_guarded_optional_imported_class_global_method_runs_natively(tmp_path):
         ir_scaffold_mode="on",
         backend="self",
         recursive_stdlib=False,
-        target_triple="arm64-apple-darwin23.6.0",
         runtime_archive=str(archive),
     )
     run = subprocess.run(

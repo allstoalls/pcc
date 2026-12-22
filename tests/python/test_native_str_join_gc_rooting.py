@@ -30,10 +30,24 @@ def test_str_join_pins_sequence_across_allocating_runtime_call(tmp_path):
     assert match is not None, ir_text
     body = match.group("body")
 
-    join_pos = body.index("@py_str_join")
-    arg_pin_pos = body.rindex("@pcc_gc_pin", 0, join_pos)
-    result_pin_pos = body.index("@pcc_gc_pin", join_pos)
-    arg_unpin_pos = body.index("@pcc_gc_unpin", result_pin_pos)
-    result_unpin_pos = body.index("@pcc_gc_unpin", arg_unpin_pos + 1)
-
-    assert arg_pin_pos < join_pos < result_pin_pos < arg_unpin_pos < result_unpin_pos
+    # Both operands are read from their roots for the call; the result is
+    # published in its own root before anything else can run.
+    call = re.search(
+        r"%(\S+) = load ptr, ptr %(\S+)\n\s+%(\S+) = load ptr, ptr %(\S+)\n"
+        r"\s+%(\S+) = call ptr \(ptr, ptr\) @py_str_join\(ptr %\1, ptr %\3\)\n"
+        r"\s+store ptr %\5, ptr %(\S+)\n",
+        body,
+    )
+    assert call is not None, body
+    separator, items, result = call.group(2), call.group(4), call.group(6)
+    assert len({separator, items, result}) == 3
+    for root in (separator, items, result):
+        entered = body.index(f"@pcc_gc_frame_enter_lifo_local_mapped(ptr @.pcc.gc.frame.map.1, ptr %{root})")
+        assert entered < call.start(), root
+    # The block of the call releases neither operand before the result is in
+    # its root; a later block clears both.
+    block_start = max(body.rfind(":\n", 0, call.start()), 0)
+    for root in (separator, items):
+        release = f"@pcc_gc_store_root(ptr %{root}, ptr null)"
+        assert release not in body[block_start:call.end()], root
+        assert body.count(release) == 1, root

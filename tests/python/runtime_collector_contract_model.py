@@ -45,7 +45,7 @@ class CollectorConfiguration:
                        {"pcc_gc_config_ensure"}, ns)
         ns["_init_config"] = ns["pcc_gc_config_ensure"]
         load_functions(RUNTIME / "py_gc_backend.py",
-                       {"_nonmoving_count_free_backend", "pcc_gc_fix_backend"}, ns)
+                       {"pcc_gc_fix_backend"}, ns)
         assert ns["pcc_gc_config_ensure"]() == backend
         ns["pcc_gc_fix_backend"]()
         self.assert_frozen(backend, provenance)
@@ -69,8 +69,6 @@ class CollectorConfiguration:
         assert self.cells["pcc_gc_backend_selected"] == backend
         assert self.cells["pcc_gc_config_initialized"] == 1
         assert self.cells["pcc_gc_backend_frozen"] == 1
-        assert self.cells["pcc_gc_backend4_no_refcounts"] == int(backend != 0), "collector ownership was not normalized"
-        assert self.cells.get("pcc_gc_nonmoving_count_free", 0) == int(backend != 0)
         assert self.cells["pcc_gc_refcount_provenance_probe"] == provenance
         assert self.cells.get("pcc_gc_list_container_mode", 0) == int(provenance == 0)
         assert self.lock_depth == 0

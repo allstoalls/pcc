@@ -42,7 +42,7 @@ def _callbacks(events, *, owned, fail_at=None):
         assert names == ["pkg.a", "pkg.b"]
         assert len(srcs) == 2 and kwargs == {
             "profile": None, "lift_indices": None, "merge_exports": False,
-            "allow_local_int_abi_proofs": False,
+            "allow_local_int_abi_proofs": False, "scalar_global_writes_out": {},
         }
         return parsed, exports, {}
 
@@ -74,9 +74,9 @@ def _callbacks(events, *, owned, fail_at=None):
         call("native_wire")
         assert actual is exports and derived == {} and function_object_uses is uses
 
-    def reexport_wire(path, actual, *, module_dependencies):
+    def reexport_wire(path, actual, *, module_dependencies, scalar_global_writes):
         call("reexport_wire")
-        assert actual is edges and module_dependencies is deps
+        assert actual is edges and module_dependencies is deps and scalar_global_writes == {}
 
     return dict(
         build_closed_world_context=context,

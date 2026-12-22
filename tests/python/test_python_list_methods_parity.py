@@ -191,18 +191,18 @@ def test_typed_void_list_mutators_lower_to_none_singleton():
         "    def _emit_list_sort_with_dunder_lt(", 1
     )[0]
     assert "return ir.Constant(_I1, 0)" not in typed
-    for name, next_name in (
-        ("append", "extend"),
-        ("extend", "insert"),
-        ("insert", "pop"),
-        ("remove", "clear"),
-        ("clear", "index"),
-        ("reverse", "copy"),
+    # append, extend, clear and reverse each return the singleton in their own
+    # branch; insert and remove share one with index and count.
+    for name, next_branch in (
+        ("append", 'if name == "extend":'),
+        ("extend", 'if name in ("insert", "remove", "index", "count"):'),
+        ("clear", 'if name == "reverse":'),
+        ("reverse", 'if name == "copy":'),
     ):
-        body = typed.split(f'if name == "{name}":', 1)[1].split(
-            f'if name == "{next_name}":', 1
-        )[0]
-        assert "return self._emit_none_literal()" in body
+        body = typed.rsplit(f'if name == "{name}":', 1)[1].split(next_branch, 1)[0]
+        assert "return self._emit_none_literal()" in body, name
+    shared = source.split("    def _emit_list_item_method(", 1)[1].split("\n    def ", 1)[0]
+    assert "return result if has_result else self._emit_none_literal()" in shared
 
 
 def test_list_slicing(tmp_path, monkeypatch):

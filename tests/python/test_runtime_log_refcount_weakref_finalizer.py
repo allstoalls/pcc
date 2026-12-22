@@ -70,8 +70,10 @@ def test_refcount_and_weakref_events_reach_native_log_file(
         #include "py_runtime.h"
 
         int main(void) {
-            PyObject *obj = py_list_new(0);
+            /* A list takes no weak reference; a set does. */
+            PyObject *obj = py_set_new();
             PyObject *wr = py_weakref_new(obj, py_None);
+            if (wr == NULL) return 1;
             py_incref(obj);
             py_decref(obj);
             py_weakref_invalidate(obj);

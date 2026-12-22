@@ -57,7 +57,8 @@ PEAK = PRELUDE + textwrap.dedent("""
 
     def main():
         peak = build(200000, 0)
-        keep = peak[::1000]
+        # A slab holds about a thousand nodes: most slabs keep none of these.
+        keep = peak[::10000]
         print("peak", total(peak), len(keep))
         at_peak = resident()
         peak = None
@@ -82,13 +83,13 @@ PEAK = PRELUDE + textwrap.dedent("""
     """)
 
 PEAK_OUTPUT = textwrap.dedent("""
-    peak 19999900000 200
+    peak 19999900000 20
     slabs given back True
     bytes given back True
     resident size fell True
-    kept 19900000
+    kept 1900000
     slabs carved again True
-    again 219999900000 19900000
+    again 219999900000 1900000
     given back again True
     bytes given back True
     """).lstrip()

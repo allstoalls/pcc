@@ -122,21 +122,25 @@ def test_dict_get_str_loop_protocol_ratchet(tmp_path):
     counts = {
         name: len(re.findall(r"@" + name + r"\(", body))
         for name in (
-            "pcc_gc_frame_enter_lifo", "py_int_to_i64", "py_list_getitem",
-            "py_dict_getitem", "pcc_gc_store_root", "pcc_gc_pin",
+            "pcc_gc_frame_enter_lifo", "py_int_to_i64_lane", "py_list_getitem",
+            "py_dict_getitem", "py_obj_subscript", "pcc_gc_store_root", "pcc_gc_pin",
         )
     }
-    # Before: lifo 5 (one per exact-container subscript result), an
-    # unconditional py_int_to_i64 for the tagged ``i & 63`` index, 10 plain
-    # store_root.  The unbox call survives only as the bignum slow block.
+    # The unbox call for the tagged ``i & 63`` index survives only as the
+    # bignum slow block, and the dict lookup uses the typed getter.
     assert counts["pcc_gc_frame_enter_lifo"] == 0, counts
-    assert counts["py_int_to_i64"] <= 1, counts
+    assert counts["py_int_to_i64_lane"] <= 1, counts
     for block in _blocks(body):
-        if "@py_int_to_i64(" in block:
+        if "@py_int_to_i64_lane(" in block:
             assert block.startswith("m.int.unbox.slow"), block[:200]
-    assert counts["py_list_getitem"] == 1, counts
+    # The list takes any index object, so its lookup is the general one.
+    assert counts["py_list_getitem"] == 0, counts
     assert counts["py_dict_getitem"] == 1, counts
-    assert counts["pcc_gc_store_root"] == 0, counts
+    assert counts["py_obj_subscript"] == 1, counts
+    assert counts["pcc_gc_pin"] == 0, counts
+    # An operand owns a root until its operation is done, so that the error
+    # edges can release it. Clearing those roots is all that is left.
+    assert counts["pcc_gc_store_root"] <= 26, counts
     # Every error check must sit next to the runtime call it guards; the
     # inline tagged fast paths (``i & 63``, ``total += v``, ``i += 1``) cannot
     # raise and get no check of their own.

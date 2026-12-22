@@ -140,7 +140,9 @@ def test_threaded_gc0_copy_takes_one_atomic_reference_and_no_graph_lock(flags, c
     assert model.load(destination) == 1000
     assert model.load(1000, 0) == (6 if counted else 5)
     assert model.atomic_adds == ([1000] if counted else [])
-    assert not model.acquisitions and not model.commits and not model.events
+    assert not model.acquisitions and not model.commits
+    # One compare-and-swap publishes the value into the empty destination.
+    assert model.events == [("cas", destination, 0, 1000, 0)]
     assert model.release(destination, 0) == 0
 
 
@@ -151,7 +153,8 @@ def test_threaded_gc0_copy_of_an_immediate_counts_nothing(value):
     model.store(source, 0, value)
     assert model.copy(destination, source) == 0
     assert model.load(destination) == value
-    assert not model.atomic_adds and not model.events
+    assert not model.atomic_adds
+    assert model.events == ([("cas", destination, 0, value, 0)] if value else [])
 
 
 def test_threaded_gc0_copy_into_a_full_destination_changes_nothing():

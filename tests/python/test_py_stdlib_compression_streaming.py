@@ -24,7 +24,7 @@ from tests.python.pcc1_gate import find_current_pcc1
 
 
 REPO = Path(__file__).resolve().parents[2]
-PCC_STDLIB = REPO / "pcc" / "ir" / "support"
+PCC_STDLIB = REPO / "pcc" / "stdlib"
 
 
 def test_compression_streaming_source_has_a_fixed_chunk_policy():

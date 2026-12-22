@@ -106,6 +106,7 @@ from pcc.unsafe import (
     unsigned_div_i64,
     atomic_load_i64,
     atomic_rmw_i32,
+    atomic_rmw_i64,
     atomic_load_i32,
     cstr,
     define_global_i32,
@@ -321,6 +322,7 @@ pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
 pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
+pcc_container_lock_drain = extern("pcc_container_lock_drain", (), c_void)
 pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
 pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
@@ -1480,6 +1482,90 @@ def _attr_res_store(cls, name, kind: int, payload: int, epoch: int) -> None:
     store_i32(entry, 12, kind)
 
 
+def _attr_res_hold(entry):
+    """A new reference to the class attribute a cached record names at +16,
+    or NULL when a class write has retired the record since it was found.
+
+    The record borrows the attribute from the class namespace, and another
+    carrier may replace it there at any moment. The epoch at +8 is checked
+    and the reference taken in one transaction; a writer advances the epoch,
+    waits for the transactions under way (_class_attr_drop_displaced) and
+    only then releases what it displaced. Each carrier has its own records,
+    so carriers rarely meet on a stripe.
+    """
+    payload = load_ptr(entry, 16)
+    if (
+        is_tagged_int(payload) != 0
+        or ptr_eq(payload, global_addr("py_none_storage")) != 0
+        or ptr_eq(payload, global_addr("py_true_storage")) != 0
+        or ptr_eq(payload, global_addr("py_false_storage")) != 0
+    ):
+        return payload
+    held = null()
+    if _fields_lock_themselves() != 0:
+        plan = stack_alloc(56)
+        pcc_container_lock(entry)
+        if load_i32(entry, 8) != _class_attr_cache_epoch():
+            pcc_container_unlock(entry)
+            return null()
+        held = pcc_gc_retain_plan_prepare_locked(plan, payload)
+        pcc_container_unlock(entry)
+        pcc_gc_retain_plan_finish(plan)
+        return held
+    pcc_py_gc_minor_graph_lock()
+    if load_i32(entry, 8) == _class_attr_cache_epoch():
+        py_incref(payload)
+        held = payload
+    pcc_py_gc_minor_graph_unlock()
+    return held
+
+
+def _class_attr_exchange(cls, name, value, displaced_out) -> int:
+    """Bind ``name`` in ``cls``'s own namespace, or delete it for a NULL
+    ``value``, and hand the displaced attribute to the caller.
+
+    Cached outcomes and the method table borrow class attributes, so the
+    displaced one must outlive them: the caller releases it with
+    _class_attr_drop_displaced once the method table follows. Writers of one
+    namespace exclude each other, else both would hold the same old value and
+    neither the one that the second of them displaces.
+    """
+    store_ptr(displaced_out, 0, null())
+    create: int = 1
+    if ptr_is_null(value) != 0:
+        create = 0
+    attrs = py_class_attrs_dict(cls, create)
+    if ptr_is_null(attrs) != 0:
+        return -1
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return -1
+    status: int = 0
+    pcc_py_gc_minor_graph_lock()
+    displaced = py_dict_get(attrs, key)
+    if create != 0:
+        py_dict_set(attrs, key, value)
+    else:
+        status = py_dict_del(attrs, key)
+    _bump_class_attr_cache_epoch()
+    pcc_py_gc_minor_graph_unlock()
+    py_decref(key)
+    store_ptr(displaced_out, 0, displaced)
+    return status
+
+
+def _class_attr_drop_displaced(displaced) -> None:
+    """Release a displaced class attribute after the last cached reader that
+    may still be taking its own reference (_attr_res_hold)."""
+    if ptr_is_null(displaced) != 0 or is_tagged_int(displaced) != 0:
+        return
+    if _fields_lock_themselves() != 0:
+        # With one registered thread there is no other reader.
+        if atomic_rmw_i64("add", global_addr("pcc_live_thread_count_py"), 0, 0, "seq_cst") > 1:
+            pcc_container_lock_drain()
+    py_decref(displaced)
+
+
 def _attr_res_store_dict_only(cls, name, epoch: int) -> None:
     """Record ABSENT for a name that only an instance dict answered.
 
@@ -2252,6 +2338,8 @@ def py_obj_vars(o):
         )
     if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_EXC:
         return py_exc_dict(o, 1)
+    if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
+        return py_obj_getattr(o, cstr("__dict__"))
     if _ptr_is_class(o):
         attrs = py_class_attrs_dict(o, 1)
         if ptr_is_null(attrs) == 0:
@@ -3055,18 +3143,27 @@ def py_class_setattr_raw(cls, name, value) -> int:
     if ptr_is_null(name) != 0 or ptr_is_null(value) != 0:
         return -1
     cls = cls
-    attrs = py_class_attrs_dict(cls, 1)
-    if ptr_is_null(attrs) != 0:
-        return -1
-    key = py_str_new(name, strlen(name))
-    if ptr_is_null(key) != 0:
+    if _strs_eq(name, cstr("__del__")) != 0:
+        _note_class_defines_del()
+    displaced = stack_alloc(C_POINTER_SIZE)
+    stored: int = _class_attr_exchange(cls, name, value, displaced)
+    _class_attr_drop_displaced(load_ptr(displaced, 0))
+    return stored
+
+
+def _class_attr_bind(cls, name, value) -> int:
+    """py_class_setattr_raw, with the method table following the namespace
+    before the displaced attribute is released."""
+    if not _ptr_is_class(cls) or ptr_is_null(name) != 0 or ptr_is_null(value) != 0:
         return -1
     if _strs_eq(name, cstr("__del__")) != 0:
         _note_class_defines_del()
-    py_dict_set(attrs, key, value)
-    py_decref(key)
-    _bump_class_attr_cache_epoch()
-    return 0
+    displaced = stack_alloc(C_POINTER_SIZE)
+    stored: int = _class_attr_exchange(cls, name, value, displaced)
+    if stored == 0:
+        _class_method_alias_sync(cls, name, value)
+    _class_attr_drop_displaced(load_ptr(displaced, 0))
+    return stored
 
 
 def _class_method_alias_index(cls, name) -> int:
@@ -3137,10 +3234,7 @@ def _class_method_alias_sync(cls, name, value) -> None:
 def py_class_bind_body_attr(cls, name, value) -> int:
     """An assignment in a class body: ``name = value`` binds a function as a
     method, like ``def name`` does."""
-    stored: int = py_class_setattr_raw(cls, name, value)
-    if stored == 0:
-        _class_method_alias_sync(cls, name, value)
-    return stored
+    return _class_attr_bind(cls, name, value)
 
 
 @c_abi_export("py_class_setattr")
@@ -3166,11 +3260,9 @@ def py_class_setattr(cls, name, value) -> int:
         abstract = py_obj_truthy(value)
         if py_err_occurred() != 0:
             return -1
-    stored: int = py_class_setattr_raw(cls, name, value)
-    if stored == 0:
-        _class_method_alias_sync(cls, name, value)
-        if abstract >= 0:
-            _abc_set_abstract_flag(cls, abstract)
+    stored: int = _class_attr_bind(cls, name, value)
+    if stored == 0 and abstract >= 0:
+        _abc_set_abstract_flag(cls, abstract)
     return stored
 
 
@@ -3188,19 +3280,14 @@ def py_class_delattr(cls, name) -> int:
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
-    attrs = py_class_attrs_dict(cls, 0)
-    if ptr_is_null(attrs) != 0:
-        return -1
-    key = py_str_new(name, strlen(name))
-    if ptr_is_null(key) != 0:
-        return -1
-    rc: int = py_dict_del(attrs, key)
-    py_decref(key)
+    displaced = stack_alloc(C_POINTER_SIZE)
+    rc: int = _class_attr_exchange(cls, name, null(), displaced)
     if rc == 0:
         _class_method_alias_sync(cls, name, null())
         _bump_class_attr_cache_epoch()
         if _strs_eq(name, cstr("__abstractmethods__")) != 0:
             _abc_set_abstract_flag(cls, 0)
+    _class_attr_drop_displaced(load_ptr(displaced, 0))
     return rc
 
 
@@ -4044,29 +4131,36 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 own_status = pcc_dict_get_name_bytes(own_dict, name, strlen(name), own_slot)
                 if own_status == 1:
                     return load_ptr(own_slot, 0)
+            class_value = null()
             if own_status == 0:
-                class_value = load_ptr(entry, 16)
+                class_value = _attr_res_hold(entry)
+            if ptr_is_null(class_value) == 0:
                 if kind == _ATTR_RES_METHOD:
                     if ptr_is_null(out_self) == 0:
-                        py_incref(class_value)
                         store_ptr(out_self, 0, inst)
                         return class_value
-                    return py_instance_bind_method(class_value, inst, name)
+                    bound_value = py_instance_bind_method(class_value, inst, name)
+                    py_decref(class_value)
+                    return bound_value
                 bound_value = _descriptor_call_get(class_value, inst, cls)
                 if ptr_is_null(bound_value) == 0:
+                    py_decref(class_value)
                     return bound_value
                 if py_err_occurred() != 0:
+                    py_decref(class_value)
                     return null()
-                py_incref(class_value)
                 return class_value
         if kind == _ATTR_RES_ABSENT:
             return _instance_dict_attr(inst, cls, name)
         if kind == _ATTR_RES_DATA_DESCRIPTOR:
-            got_hit = _descriptor_call_get(load_ptr(entry, 16), inst, cls)
-            if ptr_is_null(got_hit) == 0:
-                return got_hit
-            if py_err_occurred() != 0:
-                return null()
+            hit_descriptor = _attr_res_hold(entry)
+            if ptr_is_null(hit_descriptor) == 0:
+                got_hit = _descriptor_call_get(hit_descriptor, inst, cls)
+                py_decref(hit_descriptor)
+                if ptr_is_null(got_hit) == 0:
+                    return got_hit
+                if py_err_occurred() != 0:
+                    return null()
     outcome_epoch: int = _class_attr_cache_epoch()
     if _cstr_is_dunder_class(name) != 0:
         if ptr_is_null(cls) == 0:
@@ -9386,14 +9480,14 @@ def py_obj_load_method(obj, name, out_self):
             entry = _attr_res_find(cls, name, _ATTR_RES_METHOD)
             if ptr_is_null(entry) == 0:
                 # Method entries hold only verified function objects.
-                func = load_ptr(entry, 16)
                 dyn_slot = _dynamic_attr_slot(obj)
                 if ptr_is_null(dyn_slot) != 0 or ptr_is_null(
                     pcc_gc_load_ptr(obj, dyn_slot)
                 ) != 0:
-                    py_incref(func)
-                    store_ptr(out_self, 0, obj)
-                    return func
+                    func = _attr_res_hold(entry)
+                    if ptr_is_null(func) == 0:
+                        store_ptr(out_self, 0, obj)
+                        return func
     return py_obj_getattr_for_call(obj, name, out_self)
 
 
@@ -10551,10 +10645,11 @@ def py_instances_eq_function(a, b) -> int:
         return -3
     if load_i32(entry, 12) != _SELECTS_FUNCTION:
         return -3
-    function = load_ptr(entry, 16)
+    function = _attr_res_hold(entry)
+    if ptr_is_null(function) != 0:
+        return -3
     handled = stack_alloc(8)
     store_i64(handled, 0, 0)
-    py_incref(function)
     result = _eq_vector_call(function, a, b, handled)
     if load_i64(handled, 0) == 0:
         py_decref(function)
@@ -10781,8 +10876,9 @@ def py_instance_text_function(o, which: int, handled):
         return null()
     if selection != _SELECTS_FUNCTION:
         return null()
-    function = load_ptr(entry, 16)
-    py_incref(function)
+    function = _attr_res_hold(entry)
+    if ptr_is_null(function) != 0:
+        return null()
     result = py_func_try_vector_call_method_roots(function, o, null(), 0, handled)
     py_decref(function)
     if load_i64(handled, 0) == 0 or ptr_is_null(result) != 0:

@@ -24,7 +24,7 @@ KERNEL = Path(__file__).resolve().parents[2] / "pcc/runtime/py/freestanding_thre
 NAMES = ("_container_stripe_index", "_container_stripe_word", "_container_stripe",
          "_container_enter", "_container_acquire", "_container_exit",
          "pcc_container_lock", "pcc_container_unlock", "pcc_container_lock_pair",
-         "pcc_container_unlock_pair",
+         "pcc_container_unlock_pair", "pcc_container_lock_drain",
          "pcc_thread_graph_lock_acquire", "pcc_thread_graph_lock_acquire_for")
 REGISTERED = 1 << 49
 SCHEDULER = 1 << 48
@@ -285,6 +285,30 @@ def test_a_pair_waiter_holds_only_the_lower_stripe():
     kernel.on_spin = holder_releases
     kernel.ns["pcc_container_lock_pair"](first, second)
     assert kernel.memory[low] == kernel.memory[high] == 1
+
+
+def test_a_drain_passes_every_stripe_holding_one_at_a_time():
+    kernel = Kernel()
+    words = [("pcc_container_lock_stripes", index * 128) for index in range(64)]
+    kernel.memory[words[5]] = 1
+
+    def holder_releases(key):
+        assert key == words[5] and not any(kernel.memory.get(word, 0) for word in words[:5])
+        kernel.memory[key] = 0
+    kernel.on_spin = holder_releases
+    kernel.ns["pcc_container_lock_drain"]()
+    taken = [event[1] for event in kernel.events
+             if isinstance(event, tuple) and event[0] == "cas" and event[2]]
+    assert taken == words
+    held = 0
+    for event in kernel.events:
+        if isinstance(event, tuple) and (event[0] == "release" or event[2]):
+            held += 1 if event[0] == "cas" else -1
+            assert held in (0, 1)
+    assert held == 0 and kernel.state == REGISTERED
+    kernel.lock(0x50000)
+    with pytest.raises(Abort):
+        kernel.ns["pcc_container_lock_drain"]()
 
 
 def test_a_pair_inside_a_container_lock_and_a_lock_inside_a_pair_abort():

@@ -222,11 +222,11 @@ def test_dynamic_augmented_power_cannot_trust_target_annotation(kind, value, tar
 
 
 @pytest.mark.parametrize("target", ("name", "typed-self"))
-@pytest.mark.parametrize("rhs,helper", (
+@pytest.mark.parametrize("rhs,kernel", (
     ("(2 ** -1) + 0.0", "pow"),
     ("(2 ** -1) + 0j", "py_complex_pow"),
 ))
-def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rhs, helper):
+def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rhs, kernel):
     from tests.python.test_lambda_constructor_roots import emit
     from tests.python.test_slot_call_operand_roots import _calls
 
@@ -239,7 +239,11 @@ def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rh
     text = emit(source)
     verify_ir_text(text)
     assert len(_calls(text, "py_int_pow")) == 1
-    assert len(_calls(text, helper)) == 1
+    # A local that changes type goes through the run-time protocol, which sees
+    # the operand's actual type. A typed field selects the kernel here.
+    selected = "py_obj_inplace_op" if target == "name" else kernel
+    assert [len(_calls(text, name)) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")] == [
+        int(name == selected) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")]
 
 
 @pytest.mark.parametrize("target", ("name", "typed-self"))

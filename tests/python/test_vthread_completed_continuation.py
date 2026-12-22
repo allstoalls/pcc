@@ -84,6 +84,7 @@ def execute_step(mode, kind=1, later_completion=False):
         "global_load_ptr": lambda name: globals_[name],
         "global_store_ptr": lambda name, value: globals_.__setitem__(name, value),
         "py_handled_context_swap": lambda value: None,
+        "py_handled_context_retire": lambda: None,
         "py_current_exception": lambda: state["failure"],
         "py_clear_exception": lambda: state.__setitem__("failure", None),
         "_step_finished": finish,

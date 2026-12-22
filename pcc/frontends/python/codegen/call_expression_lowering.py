@@ -589,7 +589,7 @@ class CallExpressionLoweringMixin:
                 name=self._fresh(f"{sub.obj.ident}.dispatch.dict"),
             )
             fn_val = self.builder.call(
-                self.runtime["py_dict_get"],
+                self.runtime["py_dict_getitem"],
                 [dict_obj, key_obj],
                 name=self._fresh("method.dict.fallback.fn"),
             )
@@ -607,6 +607,7 @@ class CallExpressionLoweringMixin:
             )
             self._gc_release(args_tuple)
             self._gc_release(fn_val)
+            self._emit_post_call_err_check(self._expr_span_or_none(expr))
             if not self.builder.block.is_terminated:
                 incoming.append((fallback_result, self.builder.block))
                 self.builder.branch(merge_bb)

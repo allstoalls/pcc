@@ -473,6 +473,9 @@ def test_consumers_use_owned_dispatch_and_canonical_type_publication():
     methods={n.name:n for n in dunder.body if isinstance(n,ast.FunctionDef)}
     for name in ('str','repr','iter','next'):
         text=ast.unparse(methods[f'py_user_{name}_dispatch'])
+        if name in ('str','repr'):
+            assert '_user_text_dispatch' in text and 'py_class_lookup' not in text
+            text=ast.unparse(methods['_user_text_dispatch'])
         assert 'py_user_special_dispatch' in text and 'py_class_lookup' not in text
     source=(RUNTIME/'py_obj_ops_dispatch.py').read_text()
     assert 'return py_tuple_type_new()' in source

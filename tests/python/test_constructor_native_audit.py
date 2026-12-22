@@ -27,8 +27,8 @@ def emitted_ir(tmp_path_factory):
 
     cache = {}
 
-    def emit(source):
-        if source not in cache:
+    def emit(source, passes=True):
+        if (source, passes) not in cache:
             directory = tmp_path_factory.mktemp("constructor-audit-ir")
             path = directory / "constructor_audit.py"
             output = directory / "constructor_audit.ll"
@@ -36,11 +36,14 @@ def emitted_ir(tmp_path_factory):
             # The explicit self emit-only route selects the same owned
             # default pass pipeline as the native observer's compile. It
             # stops before runtime selection, object emission and linking.
-            compile_python(str(path), str(output), emit_llvm_only=True,
-                           backend="self", ir_scaffold_mode="on",
-                           target_triple=host_target_triple())
-            cache[source] = output.read_text(encoding="utf-8")
-        return cache[source]
+            with pytest.MonkeyPatch.context() as patch:
+                if not passes:
+                    patch.setenv("PCC_PYTHON_IR_PASSES", "off")
+                compile_python(str(path), str(output), emit_llvm_only=True,
+                               backend="self", ir_scaffold_mode="on",
+                               target_triple=host_target_triple())
+            cache[source, passes] = output.read_text(encoding="utf-8")
+        return cache[source, passes]
 
     return emit
 
@@ -189,7 +192,8 @@ def test_native_static_constructor_audit_rejects_corruption(static_ir, mutation)
     ("  store i1 0, ptr {flag}\n", "first constructor successor"),
 ))
 def test_native_static_constructor_audit_rejects_missing_persistent_flag(replacement, diagnostic, emitted_ir):
-    text = emitted_ir(PERSISTENT_STATIC)
+    # The flag is a memory cell until scalar promotion.
+    text = emitted_ir(PERSISTENT_STATIC, passes=False)
     assert any(row["persistent"] for row in _audit(text, True))
     _, end, _, _, _ = _static_site(text, True)
     flag = re.match(r"\s*store i1 1, ptr (%[^,\s]+)\n", text[end:])
@@ -197,6 +201,20 @@ def test_native_static_constructor_audit_rejects_missing_persistent_flag(replace
     text = text[:end] + replacement.format(flag=flag.group(1)) + text[end + flag.end():]
     with pytest.raises(RuntimeError, match=diagnostic):
         _audit(text, True)
+
+
+def test_native_static_constructor_audit_rejects_a_lost_output_after_promotion(emitted_ir):
+    text = emitted_ir(PERSISTENT_STATIC)
+    row, = [row for row in _audit(text, True) if "__gen_resume" in row["function"]]
+    clear = re.compile(r"(?m)^\s*call void[^\n]*@pcc_gc_store_root\(ptr "
+                       + re.escape(row["output_slot"]) + r", ptr null\)\n")
+    failure = text.index("\n" + row["negative_status_failure_label"][1:] + ":")
+    start = text.rindex("\ndefine", 0, failure)
+    end = text.index("\n}", failure)
+    function, count = clear.subn("", text[start:end])
+    assert count > 0
+    with pytest.raises(RuntimeError, match="failure loses its owned output"):
+        _audit(text[:start] + function + text[end:], True)
 
 
 @pytest.mark.parametrize("mutation", ("missing-input-retirement", "wrong-metadata-output"))

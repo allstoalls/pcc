@@ -86,7 +86,14 @@ int main(int argc, char **argv) {
     }
     if (py_gc_collect() != OBJECTS) return 8;
     pcc_allocator_trim_objects();
-    printf("spans %d partial bytes %lld whole slabs returned %lld\n",
-           span_count, (long long)partial, (long long)pcc_allocator_object_slab_counter(0));
-    return pcc_allocator_object_slab_counter(0) < span_count-1;
+    /* Each size class keeps the slab it emptied last. */
+    int classes = 0;
+    for (int j = 0; j < span_count; j++) {
+        int k = 0;
+        while (k < j && ((int64_t *)spans[k])[1] != ((int64_t *)spans[j])[1]) k++;
+        classes += k == j;
+    }
+    printf("spans %d classes %d partial bytes %lld whole slabs returned %lld\n",
+           span_count, classes, (long long)partial, (long long)pcc_allocator_object_slab_counter(0));
+    return pcc_allocator_object_slab_counter(0) < span_count - classes;
 }

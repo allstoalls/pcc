@@ -31,7 +31,8 @@ def _run_pcc_program(tmp_path: Path, source: str, backend: str | None) -> str:
     env.pop("LC_ALL", None)
     build = subprocess.run(
         [
-            "uv", "run", "pcc", "--backend", backend, "--ir-scaffold=on", str(src), "-o", str(exe),
+            "uv", "run", "pcc", *(("--backend", backend) if backend else ()),
+            "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=420, env=env,
     )

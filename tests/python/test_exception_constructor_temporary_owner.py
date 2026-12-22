@@ -62,13 +62,22 @@ def _temporary_owner_contract(module, symbol, has_argument, nested):
                           and roots.args(release[2])[1] == row[2].data[0]
                           and _reaches(roots, (block.name, index + 2), _position(release))
                           for release in releases)]
-        assert len(leases) == 1
-        token = leases[0][2].data[0]
-        _must_precede(roots, _position(leases[0]), (block.name, index))
+        # The argument's own root keeps it alive, so a lease is optional.
+        assert len(leases) <= 1
+        admission = (block.name, index)
+        if leases:
+            token = leases[0][2].data[0]
+            admission = _position(leases[0])
+            _must_precede(roots, admission, (block.name, index))
         if nested:
             inner, inner_output = _published_producer(roots, "py_exc_new", 3)
             assert inner_output == argument, "nested NEW must transfer directly into the argument owner"
-            _must_precede(roots, (inner[0].name, inner[1] + 1), _position(leases[0]))
+            _must_precede(roots, (inner[0].name, inner[1] + 1), admission)
+        elif not leases:
+            copies = [row for row in _calls(roots, "pcc_gc_root_copy_local")
+                      if roots.slot(roots.args(row[2])[0]) == argument]
+            assert len(copies) == 1, "the argument root must own its value"
+            _must_precede(roots, _position(copies[0]), admission)
 
     takes = [row for row in _calls(roots, "pcc_gc_take_slot")
              if roots.slot(roots.args(row[2])[0]) == output]
@@ -100,7 +109,7 @@ def _temporary_owner_contract(module, symbol, has_argument, nested):
     # real producer onward. Every post-call error edge must dispose them;
     # the successful edge must dispose the argument before transferring output.
     by_name = {candidate.name: candidate for candidate in roots.blocks}
-    pending = [(block.name, index + 2, not has_argument, not has_argument, False)]
+    pending = [(block.name, index + 2, token is None, not has_argument, False)]
     seen, transfers, error_returns = set(), 0, 0
     while pending:
         state = pending.pop()

@@ -9,7 +9,6 @@ from pcc.frontends.python.py_ast import (
     Attr,
     Call,
     Expr,
-    ListType,
     Name,
     NoneLit,
     NoneType,
@@ -17,7 +16,6 @@ from pcc.frontends.python.py_ast import (
     StrType,
     StrLit,
     Subscript,
-    TupleType,
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
@@ -929,28 +927,16 @@ class NativeOsLoweringMixin:
         if name == "join":
             if len(expr.args) == 0:
                 return None
-            # Each arg is either positional (must be a known-native
-            # value) or a splat ``*xs`` (xs must be a known-native
-            # expression; py_list_extend owns list/tuple fast paths
-            # and the generic iterable protocol).
+            # Each arg is positional or a splat ``*xs`` of any iterable
+            # (py_list_extend). A value that only CPython can iterate or
+            # convert keeps the call out of the native join.
             for arg in expr.args:
                 if self._is_starred_unpack_expr(arg):
-                    inner = arg.args[0]
-                    if not self._native_os_path_arg_can_stay_native(inner):
-                        return None
-                    # ``py_list_extend`` natively handles ``list`` and
-                    # ``tuple`` only (offsets into PyListObject /
-                    # PyTupleObject); for ``DynType`` parts it falls to
-                    # ``py_obj_iter`` which raises TypeError on CPython
-                    # objects without ``__iter__`` dispatch coverage.
-                    # Require a typed list / tuple here so the splat
-                    # path can't smuggle a CPython container into a
-                    # native iteration that won't handle it.
-                    if not isinstance(inner.ty, (ListType, TupleType)):
-                        return None
-                else:
-                    if not self._native_os_path_arg_can_stay_native(arg):
-                        return None
+                    arg = arg.args[0]
+                if not self._native_os_path_arg_can_stay_native(arg) and (
+                    self._expr_looks_cpython(arg)
+                ):
+                    return None
             return self._emit_owned_os_runtime_call(
                 expr, "py_os_path_join", sequence=True,
             )

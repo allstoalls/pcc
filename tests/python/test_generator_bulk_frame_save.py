@@ -37,20 +37,20 @@ print(next(iterator))
         # are not save operations and cannot satisfy this control.
         saved = re.findall(
             r"call[^\n]*@py_gen_frame_move\(ptr [^,]+, i64 ([0-9]+), "
-            r"ptr %(seed|first|second)\.addr\.[^,]+, i64 (%gen\.save\.owned\.i64\.[^)]+)\)",
+            r"ptr %(seed|first|second|\.handled\.base)\.addr\.[^,]+, i64 (%gen\.save\.owned\.i64\.[^)]+)\)",
             body.group(1),
         )
         assert [(slot, local) for slot, local, _ in saved] == [
-            ("0", "seed"), ("1", "first"), ("2", "second"),
+            ("0", "seed"), ("1", "first"), ("2", "second"), ("3", ".handled.base"),
         ] * 2
         owners = [owner for _, _, owner in saved]
-        assert len(set(owners)) == 6
+        assert len(set(owners)) == 8
         for owner in owners:
             assert re.search(
                 r"^\s*" + re.escape(owner) + r" = zext i1 1 to i64$",
                 body.group(1), re.M,
             ), "private frame must consume exactly the owned local"
-        assert len(re.findall(r"call[^\n]*@py_gen_frame_move\(", body.group(1))) == 6
+        assert len(re.findall(r"call[^\n]*@py_gen_frame_move\(", body.group(1))) == 8
     assert calls == [0, 0], "the rejected experiment must not alter application codegen"
 
 

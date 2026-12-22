@@ -1245,14 +1245,12 @@ class _path:
             if ptr_is_null(result):
                 raise MemoryError('owned os.path.join result allocation failed')
             return result
-        out = parts[0]
-        for p in parts[1:]:
-            if not p:
-                continue
-            if p.startswith("/"):
+        out = fspath(parts[0])
+        for part in parts[1:]:
+            p = fspath(part)
+            if not out or p.startswith("/"):
                 out = p
-                continue
-            if out.endswith("/"):
+            elif out.endswith("/"):
                 out = out + p
             else:
                 out = out + "/" + p

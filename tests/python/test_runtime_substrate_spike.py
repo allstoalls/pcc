@@ -164,13 +164,15 @@ def test_active_python_runtime_modules_do_not_call_substrate_helpers():
     # ``str.zfill`` / ``str.rsplit`` all allocate transient padded /
     # split buffers, and the byte-level work is closer to memory
     # management than to higher-level Python semantics.
+    # ``py_exc_tls`` owns the per-context record of the handled exception:
+    # a raw cell with a registered root, not a Python object.
     #
     # The substrate's py_subs_* entry points are its published C ABI: shared
     # state it owns (the user type-tag counter, the canonical object root)
     # is reached only through them. Other modules may bind an exported entry
     # with extern(); naming anything else py_subs_* reaches into substrate
     # internals.
-    allowed_py_mem_callers = {"py_obj_stubs", "py_str_accessors"}
+    allowed_py_mem_callers = {"py_obj_stubs", "py_str_accessors", "py_exc_tls"}
     substrate = ast.parse((PY_RUNTIME_PY_DIR / "py_substrate.py").read_text(encoding="utf-8"))
     published = {
         decorator.args[0].value
@@ -661,8 +663,10 @@ def _production_runtime_ir() -> list[tuple[str, str]]:
     from pcc.frontends.python.pipeline_targets import host_target_triple
     from tests.native_provisioning import require_native_provisioning_allowed
 
-    require_native_provisioning_allowed()
-    archive = ensure_target_runtime(str(PY_RUNTIME_DIR), host_target_triple())
+    archive = os.environ.get("PCC_RUNTIME_ARCHIVE")
+    if not archive:
+        require_native_provisioning_allowed()
+        archive = ensure_target_runtime(str(PY_RUNTIME_DIR), host_target_triple())
     ir_files = sorted(Path(str(archive) + ".objects").glob("*.ll"))
     assert ir_files, archive
     return [(path.name, path.read_text(encoding="utf-8")) for path in ir_files]

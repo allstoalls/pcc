@@ -68,6 +68,8 @@ def _environment(archive):
         PCC_SELF_OBJ="pcc", PCC_IR_TO_OBJ_EMITTER="pcc",
         PCC_PY_FRONTEND_JOBS="1", PCC_PY_FRONTEND_SUMMARY_JOBS="1",
         PCC_SELF_BACKEND_JOBS="1", PCC_MACHO_LINK_JOBS="1",
+        # The IR passes' pool is a second host interpreter, which is refused below.
+        PCC_PYTHON_IR_PASS_JOBS="1",
         PCC_DISABLE_PY_RUN_CACHE="1", PCC_PY_FRONTEND_IR_CACHE="0",
         PCC_SELF_BACKEND_OBJECT_CACHE="0", PYTHONDONTWRITEBYTECODE="1",
         PCC_HOST_PYTHON="/nonexistent/host-python",

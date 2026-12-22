@@ -141,12 +141,25 @@ def test_actual_resurrection_keeps_weakrefs_until_final_drop(provenance_probe, p
 
 
 @pytest.mark.parametrize('provenance_probe', (0, 2))
-@pytest.mark.parametrize('tag', (5, 65536))
-def test_builtin_and_extension_keep_generic_invalidation(provenance_probe, tag):
-    model = DeallocationModel(provenance_probe=provenance_probe, tag=tag)
+def test_builtin_keeps_generic_invalidation(provenance_probe):
+    model = DeallocationModel(provenance_probe=provenance_probe, tag=5)
     model.finish()
     assert model.calls == 0 and model.freed
     assert model.lifecycle.index('weakref') < model.lifecycle.index('generic-dealloc')
+
+
+@pytest.mark.parametrize('provenance_probe', (0, 2))
+def test_extension_leaves_weakrefs_to_its_own_deallocator(provenance_probe):
+    """Its tp_finalize may resurrect the object, which then keeps them;
+    pcc_capi_dealloc_cext_object clears them once that is ruled out."""
+    model = DeallocationModel(provenance_probe=provenance_probe, tag=65536)
+    model.finish()
+    assert model.calls == 0 and 'generic-dealloc' in model.lifecycle
+    assert 'weakref' not in model.lifecycle and model.weakref_live
+    source = (RUNTIME / 'py_capi_cext_runtime.py').read_text(encoding='utf-8')
+    body = source[source.index('def pcc_capi_dealloc_cext_object('):]
+    body = body[:body.index('@c_abi_typed_export')]
+    assert body.index('if load_i64(o, 0) > 0:') < body.index('py_weakref_invalidate(o)')
 
 
 @pytest.mark.parametrize('provenance_probe', (0, 2))

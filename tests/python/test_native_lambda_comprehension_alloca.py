@@ -22,6 +22,9 @@ import subprocess
 
 from pathlib import Path
 
+from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.pipeline_targets import host_target_triple
+
 
 def _repo_root() -> Path:
     cur = Path(__file__).resolve().parent
@@ -51,11 +54,8 @@ def main() -> int:
 def test_lambda_comprehension_target_allocas_in_lambda(tmp_path) -> None:
     src = tmp_path / "lambda_comp_probe.py"
     src.write_text(_SNIPPET)
-    dump_dir = tmp_path / "irdump"
-    dump_dir.mkdir()
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_DEBUG_SELF_IR_DUMP_DIR"] = str(dump_dir)
     proc = subprocess.run(
         [
             "uv",
@@ -79,19 +79,16 @@ def test_lambda_comprehension_target_allocas_in_lambda(tmp_path) -> None:
     # enclosing function.
     assert proc.returncode == 0, proc.stderr + proc.stdout
 
-    lls = sorted(dump_dir.glob("*.ll"))
-    assert lls, "no IR dumped"
+    # An IR dump now records the indexed module, so read the textual form.
+    ir_path = tmp_path / "lambda_comp_probe.ll"
+    compile_python(str(src), str(ir_path), emit_llvm_only=True, backend="self",
+                   ir_scaffold_mode="on", target_triple=host_target_triple())
+    text = ir_path.read_text(encoding="utf-8")
     # The target slot is ``st.addr`` in the old comprehension path and
     # ``st.for.obj.addr`` since comprehensions bind through the owned loop
     # target helper; either way it must belong to the lambda function.
     slot = re.compile(r"st\.(?:for\.obj\.)?addr")
-    text = None
-    for ll in lls:
-        t = ll.read_text()
-        if slot.search(t):
-            text = t
-            break
-    assert text is not None, "comprehension target alloca not found in dump"
+    assert slot.search(text), "comprehension target alloca not found"
 
     cur_fn = None
     alloca_fn = None

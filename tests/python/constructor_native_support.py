@@ -140,6 +140,52 @@ def _static_constructor_contract(module, function, status, output_slot):
             "output_frame": frame, "success_handoff_paths": paths}
 
 
+def _require_retired_after_failure(body, source, target, slot, selections, resolve):
+    """Every path from the failure edge must empty ``slot`` before returning.
+
+    Scalar promotion turned the owned flag into SSA values. ``selections`` are
+    the conditional retirements it controls; one that is taken must hold the
+    value 1, and one that is skipped needs an earlier retirement.
+    """
+    blocks = {match.group(1): match.group(2) for match in re.finditer(
+        r"(?ms)^([^\s:]+):\n(.*?)(?=^\S+:\n|^})", body)}
+    by_value = {row["active_slot"]: row["flag"] for row in selections}
+    waiting, seen, returns = [(source, target, (), False)], set(), 0
+    while waiting:
+        state = waiting.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        previous, name, known, retired = state
+        values = dict(known)
+        arriving = {}
+        for result, incoming in re.findall(r"(?m)^\s*(%\S+) = phi i1 (.+)$", blocks[name]):
+            for value, block in re.findall(r"\[ ([^,\s]+), %([^\s\]]+) \]", incoming):
+                if block == previous:
+                    arriving[result] = value if value in ("0", "1") else values.get(value)
+        values.update(arriving)
+        for cleared in re.findall(
+                r"call void[^\n]*@(?:pcc_gc_store_root\(ptr (?:%[^ ,]+), ptr null\)"
+                r"|py_cleanup_\w+_preserving_exception\([^\n]*\))", blocks[name]):
+            for value in re.findall(r"ptr (%[^ ,)]+)", cleared):
+                if resolve(value) == slot:
+                    retired = True
+                elif value in by_value:
+                    flag = by_value[value]
+                    owned = flag if flag in ("0", "1") else values.get(flag)
+                    require(owned == "1" or (owned == "0" and retired),
+                            "Generator constructor failure loses its owned output")
+                    retired = True
+        lines = blocks[name].rstrip().rsplit("\n", 1)
+        if re.match(r"\s*ret\b", lines[-1]):
+            require(retired, "Generator constructor failure loses its owned output")
+            returns += 1
+        known = tuple(sorted(values.items()))
+        waiting.extend((name, label, known, retired)
+                       for label in re.findall(r"label %([^,\s\]]+)", lines[-1]))
+    require(returns > 0, "Generator constructor failure never returns")
+
+
 def audit_caller_ir(text, path, require_persistent):
     """Apply test_callable_construction_codegen contracts to real link input.
 
@@ -178,12 +224,25 @@ def audit_caller_ir(text, path, require_persistent):
             for result, flag in re.findall(r"(?m)^\s*(%\S+) = load i1, ptr (%[^,\s]+)", body)
         }
         owned_slot_flags = {}
+        promoted_retirements = []
         for select in re.finditer(
-            r"(?m)^\s*(%\S+) = select i1 (%[^,\s]+), ptr (%[^,\s]+), ptr (%[^,\s]+)\n", body
+            r"(?m)^\s*(%\S+) = select i1 (1|%[^,\s]+), ptr (%[^,\s]+), ptr (%[^,\s]+)\n", body
         ):
             active, condition, slot, empty = select.groups()
             flag = flag_loads.get(condition)
             if flag not in flag_allocas:
+                cleared = re.match(
+                    r"\s*call void[^\n]*@pcc_gc_store_root\(ptr " + re.escape(active) + r", ptr null\)",
+                    body[select.end():])
+                if cleared is not None and re.search(
+                    r"store ptr null, ptr " + re.escape(resolve(empty)) + r"(?:,|\n)", body
+                ):
+                    promoted_retirements.append({
+                        "flag": condition, "active_slot": active, "output_slot": resolve(slot),
+                        "empty_slot": resolve(empty), "selection": select.group(0).strip(),
+                        "retirement": cleared.group(0).strip(),
+                        "source_contract": "ownership_lowering.py:_patch_fn_err_exit_gc_root_leave",
+                    })
                 continue
             after_select = body[select.end():]
             retirement = re.match(
@@ -229,12 +288,21 @@ def audit_caller_ir(text, path, require_persistent):
             matching_flags = {row["flag"] for row in flag_evidence}
             require(len(matching_flags) <= 1, "Ambiguous persistent ownership for constructor output")
             owned_flag = next(iter(matching_flags), None)
+            promoted = False
+            if owned_flag is None:
+                # Scalar promotion turns the flag into an SSA value.
+                producer = re.findall(r"(?m)^([^\s:]+):$", body[:call.start()])[-1]
+                selections = [row for row in promoted_retirements if row["output_slot"] == output_slot]
+                if selections:
+                    _require_retired_after_failure(
+                        body, producer, branch.group(1)[1:], output_slot, selections, resolve)
+                    owned_flag, promoted, flag_evidence = selections[0]["flag"], True, selections
             persistent = owned_flag is not None
             first_flag_store = re.match(r"store i1 1, ptr (%[^,\s]+)(?:,.*)?$", first)
             if first_flag_store is not None:
                 require(persistent and resolve(first_flag_store.group(1)) == owned_flag,
                         "Immediate owned flag does not control retirement of the constructor output")
-            if persistent:
+            if persistent and not promoted:
                 require(first_flag_store is not None and resolve(first_flag_store.group(1)) == owned_flag,
                         "Persistent output's matching owned flag is not set immediately after the helper")
             if "__gen_resume" in symbol:

@@ -21,6 +21,8 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import PY_TYPE_TUPLE
 from pcc.extern import extern, c_ptr, c_int64, c_void
 from pcc.unsafe import (
+    null,
+    ptr_is_null,
     load_i64,
     load_ptr,
     malloc,
@@ -42,7 +44,7 @@ OFFSET_LEN:      int = 16
 OFFSET_ITEMS:    int = 24
 SIZEOF_PTR:      int = 8
 
-def py_tuple_new_py(n: int):
+def py_tuple_new_py(n: int) -> c_ptr:
     if n < 0:
         n = 0
     bytes_total: int = OFFSET_ITEMS + n * SIZEOF_PTR
@@ -56,8 +58,8 @@ def py_tuple_new_py(n: int):
     return t
 
 
-def py_tuple_set_item_py(tuple_ptr, i: int, item) -> None:
-    if tuple_ptr is None:
+def py_tuple_set_item_py(tuple_ptr: c_ptr, i: int, item: c_ptr) -> None:
+    if ptr_is_null(tuple_ptr) != 0:
         return
     tuple_len: int = load_i64(tuple_ptr, OFFSET_LEN)
     if i < 0 or i >= tuple_len:
@@ -67,22 +69,22 @@ def py_tuple_set_item_py(tuple_ptr, i: int, item) -> None:
     store_ptr(tuple_ptr, slot_offset, item)
 
 
-def py_tuple_get_py(tuple_ptr, i: int):
-    if tuple_ptr is None:
-        return None
+def py_tuple_get_py(tuple_ptr: c_ptr, i: int) -> c_ptr:
+    if ptr_is_null(tuple_ptr) != 0:
+        return null()
     tuple_len: int = load_i64(tuple_ptr, OFFSET_LEN)
     if i < 0:
         i = i + tuple_len
     if i < 0 or i >= tuple_len:
-        return None
+        return null()
     slot_offset: int = OFFSET_ITEMS + i * SIZEOF_PTR
     v = load_ptr(tuple_ptr, slot_offset)
     py_incref(v)
     return v
 
 
-def py_tuple_len_py(tuple_ptr) -> int:
-    if tuple_ptr is None:
+def py_tuple_len_py(tuple_ptr: c_ptr) -> int:
+    if ptr_is_null(tuple_ptr) != 0:
         return 0
     return load_i64(tuple_ptr, OFFSET_LEN)
 

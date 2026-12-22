@@ -124,7 +124,7 @@ def test_last_decref_resurrection_delays_metadata_removal_in_both_mirrors():
     py_class = (RUNTIME_DIR / "py" / "py_class.py").read_text(encoding="utf-8")
     py_dealloc = py_class.split("def py_instance_dealloc(o) -> None:", 1)[
         1
-    ].split('@c_abi_export("py_dataclass_replace")', 1)[0]
+    ].split("# C3 keeps the existing 16-byte MergeSeq state", 1)[0]
     metadata = py_dealloc.index("metadata_valid: int = 1")
     clear = py_dealloc.index("flags & ~524288")
     assert metadata < clear

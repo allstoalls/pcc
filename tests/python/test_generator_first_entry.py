@@ -91,4 +91,5 @@ print(next(g))
             entry)))
         if enabled == "1":
             assert "gen.restore.locals:" in resume.group(1)
-    assert counts == [3, 1], "only the argument needs restoration on first entry"
+    # seed, first, second and the caller's exception context.
+    assert counts == [4, 1], "only the argument needs restoration on first entry"

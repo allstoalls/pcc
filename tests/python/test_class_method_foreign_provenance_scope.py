@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import re
+import subprocess
 
 import pytest
 
 from pcc.frontends.python.codegen.class_gen import ClassLowering
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
+from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 from tests.owned_ir_validation import verify_ir_text
@@ -26,6 +28,14 @@ def _body(text, method):
     return match.group(0)
 
 
+def _assert_reads_module_global(body, name):
+    """The import statement is what fails when its module is missing, so a
+    use of the name is an ordinary native read of the module's global."""
+    assert "strict.nolib.stub" not in body
+    assert re.search(r"@py_module_attr_get_site\(ptr @\.pcc\.module\.attr\.site\.method_domains\." + name + r"\b", body)
+    assert "@py_cpy_" not in body
+
+
 @pytest.mark.parametrize("decorator", ("", "    @staticmethod\n", "    @classmethod\n"))
 def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     prefix = "" if "staticmethod" in decorator else ("cls, " if "classmethod" in decorator else "self, ")
@@ -43,10 +53,8 @@ def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     text = str(codegen.generate(module))
     native = _body(text, "write_native")
     foreign = _body(text, "read_foreign")
-    # decimal is not part of this compile: its class is an ordinary object
-    # imported at run time, and both methods keep their native bodies.
-    assert "strict.nolib.stub" not in text
-    assert "%Decimal.obj.call" in foreign
+    _assert_reads_module_global(foreign, "Decimal")
+    assert "strict.nolib.stub" not in native
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     # One collector: a borrowed parameter is copied by the status-only
     # local root copy (24ae31a11).
@@ -54,7 +62,7 @@ def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     verify_ir_text(text)
 
 
-def test_method_foreign_capture_stays_native():
+def test_method_foreign_capture_is_native():
     module, codegen = _codegen(
         "from decimal import Decimal\n"
         "class Probe:\n"
@@ -63,9 +71,7 @@ def test_method_foreign_capture_stays_native():
         "        return lambda value: existing\n"
     )
     text = str(codegen.generate(module))
-    body = _body(text, "capture_foreign")
-    assert "strict.nolib.stub" not in text
-    assert "%Decimal.obj.call" in body
+    _assert_reads_module_global(_body(text, "capture_foreign"), "Decimal")
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     verify_ir_text(text)
 
@@ -129,7 +135,7 @@ def test_generator_method_does_not_inherit_prior_foreign_local():
     verify_ir_text(text)
 
 
-def test_method_using_a_foreign_module_global_stays_native():
+def test_method_reads_a_foreign_module_global():
     module, codegen = _codegen(
         "from decimal import Decimal as foreign_global\n"
         "class Probe:\n"
@@ -137,8 +143,22 @@ def test_method_using_a_foreign_module_global_stays_native():
         "        return foreign_global('1')\n"
     )
     text = str(codegen.generate(module))
-    body = _body(text, "read_foreign_global")
-    assert "strict.nolib.stub" not in text
-    assert "%foreign_global.obj.call" in body
+    _assert_reads_module_global(_body(text, "read_foreign_global"), "foreign_global")
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     verify_ir_text(text)
+
+
+def test_a_missing_module_fails_at_its_import(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "missing.py"
+    source.write_text(
+        "print('before')\n"
+        "from pcc_no_such_module import Thing\n"
+        "class Probe:\n    def use(self):\n        return Thing(1)\n"
+        "Probe().use()\n",
+        encoding="utf-8",
+    )
+    binary = tmp_path / "missing"
+    compile_python(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+    assert (result.returncode, result.stdout) == (1, "before\n")
+    assert result.stderr.rstrip().endswith("ModuleNotFoundError: No module named 'pcc_no_such_module'")

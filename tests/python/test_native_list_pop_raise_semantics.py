@@ -139,11 +139,11 @@ def test_pop_owned_result_and_operand_lifetimes(case):
         assert immediate_store(body, "py_list_pop") >= 1
         assert "@py_obj_type_tag(" in body
         assert "list.pop.generic" in body
-        assert "@py_obj_call_slots(" in body
+        # Any other receiver loads its method without a bound object.
+        assert "@py_obj_call_loaded_method(" in body
         assert "dyn.pop.result" not in body and "dyn.list.result" not in body
         assert re.search(r"@pcc_gc_store_root\(ptr %list.pop.receiver[^\n]*ptr null\)", body)
-        if "@py_obj_call_slots(" in body:
-            assert immediate_store(body, "py_obj_getattr") >= 1
+        assert immediate_store(body, "py_obj_load_method") >= 1
         if case in ("negative", "index", "temporary", "caught_error", "typed"):
             assert "@py_index_i64_checked_slots(" in body
             assert "@py_obj_as_int64(" not in body
@@ -248,6 +248,10 @@ def annotated_pop(values: list, index):
     return values.pop(index)
 
 
+def unannotated_pop(values, index):
+    return values.pop(index)
+
+
 def pop_int(values: list[int]):
     return values.pop()
 
@@ -286,7 +290,7 @@ def main():
     print(copy.deepcopy(receiver().pop(argument())))
     print(events)
     events.clear()
-    print(annotated_pop(Custom(), 23))
+    print(unannotated_pop(Custom(), 23))
     print(events)
     events.clear()
     print(annotated_pop(ListOverride(), 29))

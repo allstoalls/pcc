@@ -91,6 +91,8 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -650,8 +652,61 @@ def py_os_fsync(fd: int):
 
 @c_abi_export("py_os_path_join")
 def py_os_path_join(parts):
-    if _path_windows():
-        return _windows_join(parts)
+    texts = _join_texts(parts)
+    if ptr_is_null(texts) != 0:
+        return null()
+    joined = _windows_join(texts) if _path_windows() else _posix_join(texts)
+    py_decref(texts)
+    return joined
+
+
+def _join_texts(parts):
+    """NEW sequence of the parts as strings: os.fspath decides what a part
+    that is no str stands for, once and in order."""
+    count: int = _path_seq_len(parts)
+    if count < 0:
+        return null()
+    texts = null()
+    index: int = 0
+    while index < count:
+        part = _path_seq_borrow(parts, index)
+        if ptr_is_null(texts) != 0 and _type_of(part) != PY_TYPE_STR:
+            texts = py_list_new(0)
+            if ptr_is_null(texts) != 0:
+                return null()
+            earlier: int = 0
+            while earlier < index:
+                py_list_append(texts, _path_seq_borrow(parts, earlier))
+                earlier = earlier + 1
+        if ptr_is_null(texts) == 0:
+            if _type_of(part) == PY_TYPE_STR:
+                py_list_append(texts, part)
+            else:
+                text = py_file_fspath(part)
+                if ptr_is_null(text) != 0:
+                    py_decref(texts)
+                    return null()
+                if _type_of(text) != PY_TYPE_STR:
+                    py_decref(text)
+                    py_decref(texts)
+                    if index > 0:
+                        py_raise_owned(py_exc_new(3, cstr("Can't mix strings and bytes in path components")))
+                    else:
+                        py_raise_owned(py_exc_new(11, cstr("os.path.join() of bytes is not supported")))
+                    return null()
+                py_list_append(texts, text)
+                py_decref(text)
+            if py_err_occurred() != 0:
+                py_decref(texts)
+                return null()
+        index = index + 1
+    if ptr_is_null(texts) != 0:
+        py_incref(parts)
+        return parts
+    return texts
+
+
+def _posix_join(parts):
     n: int = _path_seq_len(parts)
     if n < 0:
         return null()

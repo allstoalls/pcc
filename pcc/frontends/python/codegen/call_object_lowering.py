@@ -3366,8 +3366,13 @@ class CallObjectLoweringMixin:
                     self.builder.branch(ready)
                     self.builder.position_at_end(ready)
                 else:
+                    # A typed list or tuple takes any index object here, also
+                    # one that no word holds.
+                    getter = "py_obj_subscript"
+                    if isinstance(expr.obj.ty, DictType):
+                        getter = "py_dict_getitem"
                     self._slot_call_runtime_call(
-                        "py_obj_subscript", (receiver, key), result_slot=output, span=expr.span,
+                        getter, (receiver, key), result_slot=output, span=expr.span,
                     )
             self._release_slot_call_roots(tuple(roots[1:]))
         finally:

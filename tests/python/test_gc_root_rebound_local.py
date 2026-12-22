@@ -29,6 +29,9 @@ import subprocess
 
 from pathlib import Path
 
+from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.pipeline_targets import host_target_triple
+
 
 def _repo_root() -> Path:
     cur = Path(__file__).resolve().parent
@@ -75,11 +78,8 @@ def main() -> int:
 def _compile_and_dump(tmp_path: Path) -> str:
     src = tmp_path / "rebound_local_probe.py"
     src.write_text(_SNIPPET)
-    dump_dir = tmp_path / "irdump"
-    dump_dir.mkdir()
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_DEBUG_SELF_IR_DUMP_DIR"] = str(dump_dir)
     proc = subprocess.run(
         [
             "uv",
@@ -99,13 +99,13 @@ def _compile_and_dump(tmp_path: Path) -> str:
         timeout=240,
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
-    lls = sorted(dump_dir.glob("*.ll"))
-    assert lls, "no IR dumped"
-    for ll in lls:
-        text = ll.read_text()
-        if "@user_rebound_local_probe_scan(" in text:
-            return text
-    raise AssertionError("scan() module IR not found in dump")
+    # An IR dump now records the indexed module, so read the textual form.
+    ir_path = tmp_path / "rebound_local_probe.ll"
+    compile_python(str(src), str(ir_path), emit_llvm_only=True, backend="self",
+                   ir_scaffold_mode="on", target_triple=host_target_triple())
+    text = ir_path.read_text(encoding="utf-8")
+    assert "@user_rebound_local_probe_scan(" in text
+    return text
 
 
 def _function_body(text: str, marker: str) -> list[str]:

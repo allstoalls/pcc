@@ -1384,6 +1384,27 @@ def pcc_container_unlock(obj) -> None:
             pcc_thread_safepoint()
 
 
+@c_abi_export("pcc_container_lock_drain")
+def pcc_container_lock_drain() -> None:
+    """Wait for every container transaction that began before this call.
+
+    A reader may confirm a published word and retain the object it stands for
+    inside one container transaction. A writer that first retires the word
+    and then drains knows that no such reader still relies on the old one: a
+    transaction that takes a stripe after the drain passed it sees the
+    retirement. One stripe is held at a time, so no wait closes a cycle. The
+    caller holds no container lock.
+    """
+    _container_enter()
+    index: int = 0
+    while index < 64:
+        word = _container_stripe_word(index)
+        _container_acquire(word)
+        atomic_store_i32(word, 0, 0, "release")
+        index = index + 1
+    _container_exit()
+
+
 @c_abi_export("pcc_container_lock_pair")
 def pcc_container_lock_pair(first, second) -> None:
     """Lock two containers for one transaction over both (GC0).

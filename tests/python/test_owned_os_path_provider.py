@@ -177,6 +177,8 @@ def test_original_dirname_contract_is_preserved():
 
 def test_original_join_and_normpath_limits_remain_explicit():
     provider = load_provider(native=False)
+    for parts in (("", "child"), ("base", ""), ("", ""), ("a/", "b"), ("a", "", "c"), ("only",)):
+        assert provider.path.join(*parts) == posixpath.join(*parts)
     assert provider.path.join("a", "b", "c") == "a/b/c"
     assert provider.path.join("a", "/b", "c") == "/b/c"
     assert provider.path.join("a/", "b") == "a/b"
@@ -187,10 +189,6 @@ def test_original_join_and_normpath_limits_remain_explicit():
     assert provider.path.join() == ""
     with pytest.raises(TypeError):
         posixpath.join()
-    assert provider.path.join("", "child") == "/child"
-    assert posixpath.join("", "child") == "child"
-    assert provider.path.join("base", "") == "base"
-    assert posixpath.join("base", "") == "base/"
     assert provider.path.normpath("//a//b") == "/a/b"
     assert posixpath.normpath("//a//b") == "//a/b"
     assert provider.path.commonpath(["/root", "relative"]) == ""
@@ -265,8 +263,8 @@ def test_original_join_body_unchanged_outside_native_windows(native, platform):
     provider._platform_name = platform
     provider._path_join = lambda values: pytest.fail("original join entered Windows ABI")
     assert provider.path.join("a", "b", "c") == "a/b/c"
-    assert provider.path.join("", "child") == "/child"
-    assert provider.path.join("base", "") == "base"
+    assert provider.path.join("", "child") == "child"
+    assert provider.path.join("base", "") == "base/"
     assert provider.path.join() == ""
 
 

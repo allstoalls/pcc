@@ -1876,16 +1876,67 @@ def py_typing_base(name):
     return value
 
 
+def _func_own_member(name) -> int:
+    """1 for a member that CPython's function type keeps in the function
+    itself. Its slot holds these; any other name is in ``__dict__``."""
+    if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        return 0
+    if (_cstr_is_dunder_name(name) != 0 or _cstr_is_dunder_qualname(name) != 0
+            or _cstr_is_dunder_doc(name) != 0 or _cstr_is_dunder_code(name) != 0
+            or _cstr_is_dunder_defaults(name) != 0):
+        return 1
+    if (strcmp(name, cstr("__module__")) == 0 or strcmp(name, cstr("__kwdefaults__")) == 0
+            or strcmp(name, cstr("__annotations__")) == 0 or strcmp(name, cstr("__annotate__")) == 0
+            or strcmp(name, cstr("__type_params__")) == 0):
+        return 1
+    return 0
+
+
+def _func_member_dict(func, create: int):
+    """BORROWED dict of the function's own members (_func_own_member) and,
+    under ``__dict__``, its attribute dictionary. NULL when absent, unless
+    ``create``; then only with an exception."""
+    members = pcc_gc_load_ptr(func, ptr_add(func, 88))
+    if ptr_is_null(members) != 0 and create != 0:
+        members = py_dict_new()
+        if ptr_is_null(members) != 0:
+            return null()
+        pcc_gc_store_ptr(func, ptr_add(func, 88), members)
+        py_decref(members)
+    return members
+
+
+def _func_attribute_dict(func, create: int):
+    """BORROWED ``func.__dict__``, which the function keeps. NULL when no
+    attribute was ever set, unless ``create``; then only with an exception."""
+    members = _func_member_dict(func, create)
+    if ptr_is_null(members) != 0:
+        return null()
+    key = py_str_new(cstr("__dict__"), 8)
+    if ptr_is_null(key) != 0:
+        return null()
+    attrs = py_dict_get(members, key)
+    if ptr_is_null(attrs) != 0 and create != 0 and py_err_occurred() == 0:
+        attrs = py_dict_new()
+        if ptr_is_null(attrs) == 0:
+            py_dict_set(members, key, attrs)
+    py_decref(key)
+    if ptr_is_null(attrs) == 0:
+        py_decref(attrs)
+    return attrs
+
+
 def _func_annotations(func):
-    """NEW dict: ``func.__annotations__`` when the function's dict lacks it.
+    """NEW dict: ``func.__annotations__`` when the function lacks it.
 
     As in CPython, the first read calls ``func.__annotate__(1)`` (VALUE)
     when the definition set one, else makes an empty dict, and keeps the
-    result in the function's dict for every later read.
+    result with the function's members for every later read.
     """
-    attrs = py_obj_getattr(func, cstr("__dict__"))
+    attrs = _func_member_dict(func, 1)
     if ptr_is_null(attrs) != 0:
         return null()
+    py_incref(attrs)
     key = py_str_new(cstr("__annotate__"), 12)
     if ptr_is_null(key) != 0:
         py_decref(attrs)
@@ -5676,16 +5727,22 @@ def _py_obj_getattr_impl(o, name, fallback):
             return result
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
-        attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
         if _cstr_is_dunder_dict(name) != 0:
-            if ptr_is_null(attrs) != 0:
-                attrs = py_dict_new()
-                if ptr_is_null(attrs) != 0:
-                    return null()
-                pcc_gc_store_ptr(o, ptr_add(o, 88), attrs)
+            owner = null()
+            if py_func_kind(o) == 2:
+                owner = py_bound_method_function(o)
+            if ptr_is_null(owner) == 0:
+                attrs = py_obj_getattr(owner, name)
+                py_decref(owner)
                 return attrs
-            py_incref(attrs)
+            attrs = _func_attribute_dict(o, 1)
+            if ptr_is_null(attrs) == 0:
+                py_incref(attrs)
             return attrs
+        if _func_own_member(name) != 0:
+            attrs = _func_member_dict(o, 0)
+        else:
+            attrs = _func_attribute_dict(o, 0)
         if ptr_is_null(attrs) == 0:
             key = py_str_new(name, strlen(name))
             if ptr_is_null(key) != 0:
@@ -6393,25 +6450,18 @@ def py_obj_setattr(o, name, v) -> int:
             if _type_of(v) != PY_TYPE_DICT:
                 py_raise_owned(py_exc_new(3, cstr("function __dict__ must be set to a dictionary")))
                 return -1
-            pcc_gc_store_ptr(o, ptr_add(o, 88), v)
-            return 0
-        attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
-        attrs_created: int = 0
+        # The attribute dictionary is itself one entry of the member dict.
+        if _cstr_is_dunder_dict(name) != 0 or _func_own_member(name) != 0:
+            attrs = _func_member_dict(o, 1)
+        else:
+            attrs = _func_attribute_dict(o, 1)
         if ptr_is_null(attrs) != 0:
-            attrs = py_dict_new()
-            if ptr_is_null(attrs) != 0:
-                return _raise_attribute_status(o, name)
-            pcc_gc_store_ptr(o, ptr_add(o, 88), attrs)
-            attrs_created = 1
+            return _raise_attribute_status(o, name)
         key = py_str_new(name, strlen(name))
         if ptr_is_null(key) != 0:
-            if attrs_created != 0:
-                py_decref(attrs)
             return _raise_attribute_status(o, name)
         py_dict_set(attrs, key, v)
         py_decref(key)
-        if attrs_created != 0:
-            py_decref(attrs)
         return 0
     if tag == PY_TYPE_CLASS:
         return _raise_attribute_status(o, name)
@@ -6450,13 +6500,16 @@ def py_obj_delattr(o, name) -> int:
 
 
 def _func_delattr(o, name) -> int:
-    """Delete ``name`` from function ``o``'s attribute dict, where
+    """Delete ``name`` from the dict of function ``o`` where
     py_obj_setattr keeps it: CPython's AttributeError when it is not
     there, and its TypeError for ``__dict__`` itself."""
     if _cstr_is_dunder_dict(name) != 0:
         py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
         return -1
-    attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
+    if _func_own_member(name) != 0:
+        attrs = _func_member_dict(o, 0)
+    else:
+        attrs = _func_attribute_dict(o, 0)
     rc: int = -1
     if ptr_is_null(attrs) == 0:
         key = py_str_new(name, strlen(name))
