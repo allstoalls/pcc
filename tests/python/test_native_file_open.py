@@ -113,6 +113,20 @@ def user_path(stream):
     assert "@py_fileinput_filename(" not in _function_body(text, "user_path")
 
 
+def test_fileinput_results_are_new_references():
+    program = """
+import fileinput
+
+def report(path):
+    stream = fileinput.FileInput([path])
+    line = stream.readline()
+    return f"{stream.filename()}#{stream.lineno()}:{stream.filelineno()} {stream.isfirstline()} {line}"
+"""
+    body = _function_body(_compile_to_ll(program, "fileinput_results", mode="on"), "report")
+    for helper in ("filename", "lineno", "filelineno", "isfirstline", "readline"):
+        assert f"@py_fileinput_{helper}(" in body
+
+
 def test_file_parameter_dispatch_matches_cpython(tmp_path):
     import os
     import sys

@@ -377,11 +377,14 @@ class NativeFilesLoweringMixin:
         if helper is None:
             return None
         recv = self._emit_expr(attr.obj)
-        return self.builder.call(
+        result = self.builder.call(
             self.runtime[helper],
             [recv],
             name=self._fresh("fileinput." + attr.name),
         )
+        # Every helper returns a new reference.
+        self._note_owned_object_value(result)
+        return result
 
     def _emit_native_file_with(self, stmt: With) -> bool:
         ctx_expr, as_expr = stmt.items[0]
