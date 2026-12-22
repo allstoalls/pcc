@@ -15,10 +15,11 @@ from pcc.frontends.cpp.types import ConstType, array_type, unqualified
 
 
 class MemberArguments:
-    """Typed original parenthesized arguments, not an aggregate value."""
+    """Typed original arguments, not an aggregate value."""
 
-    def __init__(self, expressions):
+    def __init__(self, expressions, direct_list=False):
         self.expressions = tuple(expressions)
+        self.direct_list = direct_list
 
 
 def requires_destruction(dtype):
@@ -93,5 +94,6 @@ def initialize(parser, member, this, initializer, *, construction_calls=None):
     # this must not be guessed from the mere presence of a declaration.
     return constructor_call(parser, unqualified(member.dtype), arguments, address, member.coord,
                             construction_calls=construction_calls,
+                            direct_list=initializer is not None and initializer.direct_list,
                             initialization_kind="value" if initializer is not None and not arguments else "default",
                             object_type=member.dtype)

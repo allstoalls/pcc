@@ -64,12 +64,16 @@ class CDeclarationLoweringMixin:
             from pcc.backend.definition_linkage import supports_external_odr_data_definitions
             if not supports_external_odr_data_definitions(str(self.module.triple)):
                 raise CodegenError("external_odr data definitions unavailable for target: " + str(self.module.triple))
+            element = node.type
+            while isinstance(element, c_ast.ArrayDecl):
+                element = element.type
             if (not self.in_global or not node.name or node.storage or node.funcspec or
                     node.align or node.attributes or node.init is None or
-                    not isinstance(node.type, c_ast.TypeDecl) or
-                    not isinstance(node.type.type, (c_ast.IdentifierType, c_ast.Struct)) or
-                    node.type.quals != ["const"]):
-                raise CodegenError("external_odr data requires a public initialized const scalar or structure")
+                    not isinstance(element, c_ast.TypeDecl) or
+                    not isinstance(element.type, (c_ast.IdentifierType, c_ast.Struct)) or
+                    element.quals != ["const"]):
+                raise CodegenError("external_odr data requires a public initialized const scalar, "
+                                   "array or structure")
         requested = self._declared_alignment(node)
         is_local = (not self.in_global and node.name is not None
                     and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))
@@ -92,12 +96,12 @@ class CDeclarationLoweringMixin:
         storage = binding[1] if isinstance(binding, tuple) and len(binding) > 1 else None
         ir_type = binding[0] if isinstance(binding, tuple) else None
         if odr_data:
-            record = isinstance(node.type.type, c_ast.Struct)
+            aggregate = isinstance(node.type, c_ast.ArrayDecl) or isinstance(node.type.type, c_ast.Struct)
             if (not isinstance(storage, ir.GlobalVariable) or not isinstance(storage.initializer, ir.Constant) or
-                    not record and (not isinstance(ir_type, ir.IntType) or
+                    not aggregate and (not isinstance(ir_type, ir.IntType) or
                                     ir_type.width not in (1, 8, 16, 32, 64) or
                                     not isinstance(storage.initializer.value, int))):
-                raise CodegenError("external_odr data requires concrete integer storage or a constant structure")
+                raise CodegenError("external_odr data requires concrete integer storage or a constant aggregate")
             storage.linkage = "weak_odr"
             storage.global_constant = True
         if section is not None:

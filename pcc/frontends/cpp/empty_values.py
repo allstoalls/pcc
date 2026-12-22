@@ -128,6 +128,7 @@ def temporary(parser, dtype, coord):
     """`T{}` or `T()`; the opening bracket is ahead. None for another class."""
     from pcc.frontends.cpp.class_values import value
     from pcc.frontends.cpp.classes import empty_list_initialize
+    from pcc.frontends.cpp.initializers import ListInitializer
     from pcc.frontends.cpp.references import ordinary_class_result_context
     owner = unqualified(dtype)
     if not ordinary_class_result_context(parser) or not empty_value(owner):
@@ -139,4 +140,6 @@ def temporary(parser, dtype, coord):
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer = empty_list_initialize(owner, coord, scope=parser.scope)
     body = [parser._decl(name, owner, coord, initializer), c_ast.ID(name, coord)]
-    return value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
+    result = value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
+    result.list_value = ListInitializer((), coord)
+    return result

@@ -114,7 +114,7 @@ def test_inline_method_original_artifacts_are_byte_stable(owned_only,name,units)
     ('struct S{int f() int n;};','cpp.unsupported.syntax'),
     ('struct S{int n};','cpp.unsupported.syntax'),
     ('struct S{int f(){return 42;}}','cpp.unsupported.syntax'),
-    ('struct S{int n{42} int other;};','cpp.unsupported.classes'),
+    ('struct S{int n{42} int other;};','cpp.unsupported.default-member-initializer-path'),
     ('struct S{int f()const{n=1;return 0;}int n;};','cpp.const-assignment'),
     ('struct S{static int f(){return this==nullptr;}};','cpp.this-outside-member'),
     ('struct S{static int f(){return n;}int n;};','cpp.nonstatic-member-without-object'),

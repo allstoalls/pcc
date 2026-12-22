@@ -122,7 +122,6 @@ DEFERRED = (
     ('conversion-temporary', 'void f(){int n=42;const double&r=n;}', 'cpp.unsupported.reference-temporaries'),
     ('parenthesized-initializer', 'void f(){int n=42;int&r(n);}', 'cpp.unsupported.references'),
     ('list-initializer', 'void f(){int n=42;int&r{n};}', 'cpp.unsupported.references'),
-    ('assignment-result-binding', 'void f(){int n=0;int&r=(n=42);}', 'cpp.unsupported.references'),
     ('namespace-reference', 'int n;int&r=n;', 'cpp.unsupported.references'),
     ('reference-member', 'struct S{int&r;};', 'cpp.unsupported.references'),
     ('rvalue-reference', 'void f(){int&&r=42;}', 'cpp.unsupported.references'),

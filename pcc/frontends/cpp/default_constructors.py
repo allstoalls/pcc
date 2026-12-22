@@ -10,6 +10,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_constructors import DeferredConstructor
+from pcc.frontends.cpp.inline_methods import own_definition, static_definitions
 from pcc.frontends.cpp.types import ConstType, PointerType
 
 
@@ -18,13 +19,13 @@ class DefaultedConstructorDefinition(DeferredConstructor):
 
 
 def defer_definition(definition, symbol, parameter_scope, declaration, this):
-    if symbol.internal_linkage:
+    if symbol.internal_linkage and not static_definitions(symbol.class_owner):
         raise CppDiagnostic('cpp.unsupported.class-linkage',
                             'defaulted constructors require distinct internal-linkage definition ownership', symbol.coord)
     symbol.defined = True
     symbol.constructor_deleted = False
     symbol.constructor_trivial = None  # Determined only after class completion.
-    symbol.definition_linkage = 'external_odr'
+    own_definition(symbol)
     pending = DefaultedConstructorDefinition(
         symbol, parameter_scope, declaration, this, (), symbol.coord,
     )

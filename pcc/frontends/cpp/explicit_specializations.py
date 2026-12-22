@@ -79,7 +79,11 @@ def parse(parser):
     if group is not None and group.kind in ("class-template", "type"):
         _unsupported(name.coord, "explicit specializations of members are not implemented")
     if group is not None and group.kind == "variable-template":
-        _unsupported(name.coord, "explicit specializations of variable templates are not implemented")
+        from pcc.frontends.cpp.retained_variable_templates import specialize
+        _check_scope(parser, name, group)
+        if inline and not constexpr:
+            _unsupported(name.coord, "an inline specialization of this variable template is not implemented")
+        return specialize(parser, group, name, result, constexpr)
     if group is None or group.kind != "function" or not any(
             candidate.template_parameters for candidate in group.overloads):
         raise CppDiagnostic("cpp.invalid-explicit-specialization",

@@ -98,7 +98,9 @@ def bind_definitions(parser, definition):
 def project_definition(parser, pending):
     """Attach the shared ODR contract to one requested, already-bound body."""
     owner = pending.symbol.class_owner
-    if getattr(owner, 'closure_outer_scope', None) or getattr(owner, 'closure_policy_local', False):
+    from pcc.frontends.cpp.inline_methods import static_definitions
+    if (getattr(owner, 'closure_outer_scope', None) or getattr(owner, 'closure_policy_local', False)
+            or static_definitions(owner)):
         pending.declaration.storage = ['static']
         pending.declaration.definition_linkage = 'external'
         pending.function.decl = deepcopy(pending.declaration)

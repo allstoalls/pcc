@@ -133,7 +133,6 @@ DEFERRED = (
     ('defaulted-template', 'template<class T>struct S{~S()=default;};', 'cpp.unsupported.member-templates'),
     # The original explicit exception-specification case is now checked
     # positively by test_cpp_destructor_exception_specifications.
-    ('internal-linkage-defaulting', 'namespace{struct S{~S()=default;};}', 'cpp.unsupported.class-linkage'),
     # member-body-unavailable-at-use and member-unknown-effects-at-use moved verbatim to test_cpp_member_destruction's
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
     ('implicit-nontrivial-member-use', 'struct L{~L(){}};struct M{L leaf;};'

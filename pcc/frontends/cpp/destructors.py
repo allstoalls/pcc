@@ -225,12 +225,12 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)
         return function_declaration
     if inline_definition:
-        if owner.internal_linkage:
+        from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
+        if owner.internal_linkage and not static_definitions(owner):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class destructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import collect_body
-        from pcc.frontends.cpp.inline_methods import DeferredMethod
-        symbol.definition_linkage = "external_odr"
+        own_definition(symbol)
         definition.inline_methods.append(DeferredMethod(
             symbol, "void", parameter_scope, [], function_declaration, this,
             collect_body(parser), name.coord,

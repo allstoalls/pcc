@@ -743,8 +743,9 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(
                     parser, definition, explicit=explicit, constexpr=constexpr))
-                if inline and definition.constructors.overloads[-1].coord not in (
-                        item.coord for item in definition.inline_constructors):
+                if inline and parser.cursor.tokens[parser.cursor.position - 2].value not in (
+                        "default", "delete") and definition.constructors.overloads[-1].coord not in (
+                            item.coord for item in definition.inline_constructors):
                     _unsupported(token, "an inline constructor requires its definition in the class")
                 continue
             if token.value == "virtual":
@@ -841,8 +842,6 @@ def _parse_class_definition(parser, keyword, dtype):
                     _append_member(definition, parser._function(member_definition=definition))
                     function_member = True
                     break
-                if parser._peek().value == "{":
-                    _unsupported(parser._peek(), "braced default member initializers are not implemented")
                 bit_field = parser._accept(":")
                 if bit_field is not None:
                     if (dtype.is_union or unqualified(member_type) != "bool"
@@ -850,12 +849,10 @@ def _parse_class_definition(parser, keyword, dtype):
                         _unsupported(bit_field, "only named one-bit bool fields in non-union classes are implemented")
                 symbol = definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
                 symbol.bool_bit_field = bit_field is not None
-                if dtype.is_union and parser._peek().value == "=":
+                if dtype.is_union and parser._peek().value in ("=", "{"):
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
-                if parser._accept("="):
-                    from pcc.frontends.cpp.default_member_initializers import collect, unsupported
-                    if is_class_type(member_type) or array_type(member_type):
-                        unsupported(member.coord)
+                if parser._peek().value in ("=", "{"):
+                    from pcc.frontends.cpp.default_member_initializers import collect
                     symbol.default_initializer_tokens = collect(parser)
                     break
                 prior_data = True
@@ -874,11 +871,12 @@ def _parse_class_definition(parser, keyword, dtype):
         # [class.dtor] A derived guard still owns the cleanup of its
         # non-virtual base. Reuse the checked defaulted member and request
         # its body on the same evaluated uses as an explicit default.
+        from pcc.frontends.cpp.inline_methods import static_definitions
         virtual = definition.polymorphic and base_without_destructor(definition)
         base_dtor = definition.base.dtype.definition.destructor
         if (virtual or (base_dtor is not None
                         and not getattr(base_dtor, "destructor_trivial", False)
-                        and not definition.dtype.internal_linkage)):
+                        and (not definition.dtype.internal_linkage or static_definitions(definition.dtype)))):
             from pcc.frontends.cpp.default_destructors import declare_implicit_destructor
             definition.method_declarations.append(
                 declare_implicit_destructor(parser, definition, virtual=virtual))

@@ -4,8 +4,15 @@ Admitted are scalars with a constant initializer or none, explicit-brace
 arrays, and class objects whose default constructor and destructor are trivial.
 An object without an initializer is zero-initialized ([dcl.init]/10).
 The shared C declaration owner supplies persistent internal
-storage, not a runtime guard. Dynamic initialization, destruction, inline/ODR
-sharing and switch-body declaration hoisting stay gated.
+storage, not a runtime guard. Dynamic initialization, destruction and
+switch-body declaration hoisting stay gated.
+
+The object of an inline function or a template specialization belongs to every
+unit that defines the function ([dcl.inline]/6). A constant one of integral or
+enumeration type, or an array of arithmetic elements, gets its Itanium name and
+a definition that the linker keeps one copy of. Every other one stays gated: a second object
+of the same name in the function, one that code can write, and one that a
+constructor or a destructor defines.
 """
 
 from pcc.frontends.c.ast import c_ast
@@ -28,8 +35,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     if getattr(owner, 'constexpr_function', False):
         raise CppDiagnostic('cpp.invalid-constexpr-function',
                             'a C++17 constexpr function cannot define a static variable', keyword.coord)
-    if (owner is None or getattr(owner, 'definition_linkage', None) == 'external_odr'
-            or parser.parsing_template or parser.template_function is not None
+    if (owner is None or parser.parsing_template or parser.template_function is not None
             or parser.instantiating_template or getattr(parser, 'class_template_method', None) is not None):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                             'local statics require a non-template, non-inline function definition', keyword.coord)
@@ -45,9 +51,13 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     if constant:
         dtype = qualify_const(dtype)
     name, dtype = parser._declarator(dtype, allow_class_element=True)
+    shared = getattr(owner, 'definition_linkage', None) == 'external_odr'
+    if shared:
+        _check_shared(parser, owner, name, qualify_const(dtype) if constexpr else dtype)
     if array_type(dtype):
         from pcc.frontends.cpp.local_static_arrays import declare
-        return declare(parser, name, dtype, for_init=for_init)
+        declaration = declare(parser, name, dtype, for_init=for_init)
+        return _share(parser, owner, name, declaration) if shared else declaration
     if isinstance(dtype, ReferenceType):
         raise CppDiagnostic('cpp.unsupported.references',
                             'static reference initialization is not implemented', name.coord)
@@ -56,6 +66,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         dtype = object_type(parser, dtype, name.coord)
     string_pointer = unqualified(dtype) == PointerType(qualify_const("char"))
     if is_class_type(dtype):
+        assert not shared
         return _class_object(parser, name, dtype)
     if not (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
@@ -120,7 +131,38 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         symbol.constant_fact = proof
     declaration = parser._decl(symbol.c_name, dtype, name.coord, initializer)
     declaration.storage = ['static']
-    return declaration
+    return _share(parser, owner, name, declaration) if shared else declaration
+
+
+def _check_shared(parser, owner, name, dtype):
+    from pcc.frontends.cpp.static_data_members import has_inline_definitions
+    leaf, constant = dtype, isinstance(dtype, ConstType)
+    while array_type(leaf):
+        leaf = leaf.element
+        constant = isinstance(leaf, ConstType)
+    supported = parser.types.arithmetic_operand if array_type(dtype) else parser.types.integral
+    if (not constant or not supported(unqualified(leaf)) and not is_enum_type(leaf)
+            or getattr(owner, 'constructor', False) or getattr(owner, 'destructor', False)
+            or name.value in owner.shared_statics or not has_inline_definitions(parser)):
+        raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
+                            'this static object of an inline function or a template specialization is not implemented',
+                            name.coord)
+    owner.shared_statics.add(name.value)
+
+
+def _share(parser, owner, name, declaration):
+    """The object that every unit defining `owner` shares; its block declares nothing."""
+    symbol = parser.scope.names[name.value]
+    encoding = owner.c_name[2:] if owner.c_name.startswith('_Z') else str(len(owner.c_name)) + owner.c_name
+    symbol.c_name = '_ZZ' + encoding + 'E' + str(len(name.value)) + name.value
+    parser.function_projection_names.add(symbol.c_name)
+    announced = parser._decl(symbol.c_name, symbol.dtype, name.coord)
+    announced.storage = ['extern']
+    parser.class_template_declarations.append(announced)
+    definition = parser._decl(symbol.c_name, symbol.dtype, name.coord, declaration.init)
+    definition.definition_linkage = 'external_odr_data'
+    parser.inline_constant_objects.append(definition)
+    return c_ast.EmptyStatement(name.coord)
 
 
 def _class_object(parser, name, dtype):

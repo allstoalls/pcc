@@ -71,6 +71,21 @@ def _calls_retained_template(parser, tokens, index, names):
     return dependent and tokens[index + 1].value == "("
 
 
+def _names_dependent_alias(parser, tokens, index, names):
+    """Whether the `<` at `index` follows an alias template, with a parameter among its arguments."""
+    if tokens[index - 2].value in (".", "->", ":", "::") or not names_alias(parser, tokens[index - 1]):
+        return False
+    depth = 0
+    while tokens[index].kind != "EOF" and tokens[index].value not in (";", "{", "}"):
+        depth += {"<": 1, ">": -1, ">>": -2}.get(tokens[index].value, 0)
+        if depth <= 0:
+            return False
+        if tokens[index].value in names:
+            return True
+        index += 1
+    return False
+
+
 def _names_static_variable(parser, tokens, index):
     """Whether the `<` at `index` follows a variable template that keeps its tokens."""
     if tokens[index - 1].kind != "ID" or tokens[index - 2].value in (".", "->"):
@@ -93,7 +108,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
             return True
         if value == "<" and (_calls_retained_template(parser, tokens, index, names)
-                             or _names_static_variable(parser, tokens, index)):
+                             or _names_static_variable(parser, tokens, index)
+                             or _names_dependent_alias(parser, tokens, index, names)):
             return True
         if value in names and following in (":", "::") and tokens[index + 2].value in (":", "::"):
             return True
@@ -124,17 +140,22 @@ def _names_class(parser, index):
     token = tokens[index]
     if token.value in _KEYWORDS or token.kind != "ID" and token.value not in (":", "::"):
         return False
+    if token.kind == "ID":
+        first = parser.scope.lookup(token.value)
+        if first is not None and first.kind in ("template-type", "template-value"):
+            return False
     with parser.cursor.tentative():
         parser.cursor.position = index
         symbol = parser._type_symbol()
-    return symbol is not None and symbol.kind == "type" and is_class_type(symbol.dtype)
+    return symbol is not None and (symbol.kind == "class-template"
+                                   or symbol.kind == "type" and is_class_type(symbol.dtype))
 
 
 def _signature_ahead(parser, parameters):
     """Where the declarator of this function template ends, and what it contains."""
     from pcc.frontends.cpp.operators import name_end
     from pcc.frontends.cpp.retained_types import ahead as retained_type_ahead, arguments_end
-    from pcc.frontends.cpp.template_defaults import names_template
+    from pcc.frontends.cpp.template_defaults import named_symbol, names_template
     names = _type_names(parameters)
     tokens, index = parser.cursor.tokens, parser.cursor.position
     specifiers, depth, opening, closed = set(), 0, None, False
@@ -148,6 +169,9 @@ def _signature_ahead(parser, parameters):
             break
         if value == "<" and opening is None and index >= list_end and names_template(parser, index - 1):
             list_end = arguments_end(parser, index, parameters)
+            named = named_symbol(parser, index - 1)
+            if tokens[list_end].kind == "ID" and named is not None and named.kind == "class-template":
+                specifiers.add("class value")
         if index < list_end:
             specifiers.add(value)
         elif value == "(":
@@ -294,20 +318,14 @@ def default_argument(function, parameter, bindings):
     return function.bind_signature_type(default, bindings)
 
 
-def _internal_type(dtype):
-    """A type that no other unit can name, or whose name is not unique here."""
-    dtype = unqualified(dtype)
-    while pointer_type(dtype) or isinstance(dtype, ReferenceType):
-        dtype = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype.pointee)
-    return bool(getattr(dtype, "internal_linkage", False)) or any(
-        _internal_type(argument) for argument in getattr(dtype, "template_arguments", ())
-        if not isinstance(argument, VALUE_ARGUMENTS))
-
-
 def require_specialization(parser, selected, coord):
     """Check the concrete signature before the specialization is requested."""
-    for dtype in selected.template_arguments:
-        if not isinstance(dtype, VALUE_ARGUMENTS) and _internal_type(dtype):
+    from pcc.frontends.cpp.class_template_members import has_tu_local_type
+    types = tuple(dtype for dtype in selected.template_arguments if not isinstance(dtype, VALUE_ARGUMENTS))
+    if has_tu_local_type(types):
+        # No other unit can name this specialization. A local class has no unique name even here.
+        selected.internal_linkage = True
+        if has_tu_local_type(types, unnamed_namespaces=False):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "template arguments with internal or no linkage are not implemented", coord)
     for dtype in (selected.dtype,) + selected.parameters:

@@ -106,8 +106,8 @@ def through_temporary(parser, expression, coord, use):
     """`use` the object that holds a class prvalue; return the prvalue result."""
     from pcc.frontends.cpp.parser import Expression
     if expression.assignment_result:
-        raise CppDiagnostic("cpp.unsupported.class-assignment",
-                            "the lvalue of a class assignment is not implemented", coord)
+        from pcc.frontends.cpp.assignment_results import lvalue
+        return use(lvalue(parser, expression, coord))
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     declaration = parser._decl(name, expression.dtype, coord, expression.node)
     held = Expression(c_ast.ID(name, coord), expression.dtype, True, discarded_known=True)
@@ -320,8 +320,10 @@ def assign(parser, lhs, rhs, coord):
     if explicit is not None:
         return explicit
     value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
-    if value is None or not assigned_trivially(lhs.dtype) or lhs.assignment_result:
+    if value is None or not assigned_trivially(lhs.dtype):
         return None
+    from pcc.frontends.cpp.assignment_results import lvalue, record
+    lhs = lvalue(parser, lhs, coord)
     if not lhs.lvalue:
         raise CppDiagnostic("cpp.unsupported.class-temporaries",
                             "assignment to a class temporary is not implemented", coord)
@@ -336,5 +338,6 @@ def assign(parser, lhs, rhs, coord):
             parser._decl(name, unqualified(lhs.dtype), coord, value),
             c_ast.Assignment("=", lhs.node, c_ast.ID(name, coord), coord),
         ], coord), coord)
-    return Expression(node, lhs.dtype, assignment_result=True,
-                      constant_fact=not_constant(unqualified(lhs.dtype), "modification of a runtime object", coord))
+    result = Expression(node, lhs.dtype, assignment_result=True,
+                        constant_fact=not_constant(unqualified(lhs.dtype), "modification of a runtime object", coord))
+    return record(result, lhs, value)

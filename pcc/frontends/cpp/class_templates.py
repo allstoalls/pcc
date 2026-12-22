@@ -573,6 +573,52 @@ class TemplateIdPattern:
         return self.name + '<...>'
 
 
+class OmittedDefault:
+    """The default argument that a dependent template-id omits.
+
+    [temp.arg]/8: it depends on the arguments before it, so each substitution
+    evaluates it. In deduction it is a non-deduced context.
+    """
+    cpp_dependent_type = True
+    cpp_omitted_default = True
+
+    def __init__(self, parser, pattern, index, coord):
+        self.parser, self.pattern, self.index, self.coord = parser, pattern, index, coord
+
+    def value(self, arguments):
+        """The default after these nondependent arguments."""
+        return omitted_default(self.parser, self.pattern, self.index, arguments)
+
+    def private_name(self):
+        return 'pcc_default'
+
+
+def omitted_default(parser, pattern, index, bindings):
+    parameter = pattern.parameters[index]
+    if parameter.retained_default is not None:
+        from pcc.frontends.cpp.template_defaults import bind
+        return bind(parser, parameter, bindings, pattern.coord)
+    if parameter.default_value is not None:
+        return parameter.default_value
+    default = substitute(parameter.default_type, bindings,
+                         lambda symbol, args, at: specialization(parser, symbol, args, at))
+    if dependent(default):
+        unsupported(pattern.coord, 'class template default remains dependent after substitution')
+    return default
+
+
+def _dependent_default(parser, pattern, index, bindings):
+    """[temp.arg]/8 for a template-id of a signature whose earlier arguments are dependent."""
+    from pcc.frontends.cpp.templates import _innermost
+    parameter = pattern.parameters[index]
+    if parameter.retained_default is None:
+        if parameter.default_value is not None:
+            return parameter.default_value
+        if isinstance(_innermost(parameter.default_type), TypeParameter) or not dependent(parameter.default_type):
+            return substitute(parameter.default_type, bindings)
+    return OmittedDefault(parser, pattern, index, pattern.coord)
+
+
 def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patterns=False,
                    allow_default_patterns=False, *, partial_pattern=False):
     alias_owner = getattr(parser, 'class_template_member_alias', False)
@@ -614,6 +660,10 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
         else:
             if argument.kind != 'value':
                 raise CppDiagnostic('cpp.template-argument-kind', 'class template parameter requires a value argument', argument.coord)
+            if getattr(argument.value, 'cpp_retained_argument', False):
+                argument.value.destination = parameter.dtype
+                bindings.append(argument.value)
+                continue
             if allow_function_patterns and value_dependent(argument.value):
                 node = argument.value.node
                 # Retain the declaration identity rather than source tokens.
@@ -638,22 +688,15 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
                 unsupported(argument.coord, 'value-dependent class template arguments are not implemented')
             dtype = substitute(parameter.dtype, bindings)
             bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
-    for parameter in parameters[len(explicit):]:
-        if any(dependent(binding) for binding in bindings if not isinstance(binding, IntegralArgument)):
+    for index, parameter in enumerate(parameters[len(explicit):], len(explicit)):
+        if any(isinstance(binding, ValueParameter) or dependent(binding)
+               for binding in bindings if not isinstance(binding, IntegralArgument)):
+            if allow_function_patterns and not alias_owner and not pattern.variadic and parameters is pattern.parameters:
+                bindings.append(_dependent_default(parser, pattern, index, bindings))
+                continue
             raise CppDiagnostic('cpp.unsupported.template-default-arguments',
                                 'omitted defaults on a dependent template-id are not implemented', pattern.coord)
-        if parameter.retained_default is not None:
-            from pcc.frontends.cpp.template_defaults import bind
-            bindings.append(bind(parser, parameter, bindings, pattern.coord))
-            continue
-        if parameter.default_value is not None:
-            bindings.append(parameter.default_value)
-            continue
-        default = substitute(parameter.default_type, bindings,
-                             lambda symbol, args, at: specialization(parser, symbol, args, at))
-        if dependent(default):
-            unsupported(pattern.coord, 'class template default remains dependent after substitution')
-        bindings.append(default)
+        bindings.append(omitted_default(parser, pattern, pattern.parameters.index(parameter), bindings))
     return tuple(bindings)
 
 
@@ -694,7 +737,7 @@ def specialization(parser, symbol, arguments, coord):
         raise CppDiagnostic('cpp.unsupported.lambda',
                             'class template instances with these local closure types require linkage ownership', coord)
     dtype = ClassType(pattern.name, pattern.qualified_name, coord,
-                      internal_linkage=pattern.scope.internal_linkage or closure_local,
+                      internal_linkage=pattern.scope.internal_linkage or closure_local or has_tu_local_type(arguments),
                       declaration_scope=pattern.scope)
     dtype.closure_policy_local = closure_local
     dtype.template_origin, dtype.template_arguments = symbol, arguments

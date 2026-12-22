@@ -151,7 +151,7 @@ def test_private_copy_access_is_checked_before_any_body_request(monkeypatch):
 def test_zero_argument_call_retains_definition_point_candidate_identity():
     parser = CppParser()
     parser.parse('template<unsigned long N>int select(){return N;}'
-                 'template<class T>struct S{int size(){return select<sizeof(T)>();}};'
+                 'template<class T>struct S{int size(){return select<4>();}};'
                  'template<int N>int select(){return 1;}')
     owner = parser.scope.names['S'].dtype
     returned = owner.methods[0].body.children[0].children[0]

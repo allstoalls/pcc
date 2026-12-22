@@ -15,6 +15,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.declarators import DeclaratorParser, QualifiedName, parse_qualified_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.inline_methods import own_definition, static_definitions
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
@@ -123,9 +124,10 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
                                    and isinstance(plain, ReferenceType) and not plain.rvalue
                                    and isinstance(plain.referent, ConstType)
                                    and getattr(pointee, 'closure_outer_scope', None))
-        if is_class_type(pointee) and pointee.internal_linkage and not deleted and not local_capture_parameter:
+        if (is_class_type(pointee) and pointee.internal_linkage and not deleted and not local_capture_parameter
+                and not (static_definitions(owner) and static_definitions(pointee))):
             raise CppDiagnostic("cpp.unsupported.class-linkage", "constructor signatures with internal-linkage class types require ABI support", name.coord)
-        if is_enum_type(pointee) and pointee.internal_linkage:
+        if is_enum_type(pointee) and pointee.internal_linkage and not static_definitions(owner):
             raise CppDiagnostic("cpp.unsupported.enum-linkage", "constructor signatures with internal-linkage enum types require ABI support", name.coord)
     defaulted = not deleted and parser._peek().value == "="
     if defaulted:
@@ -211,12 +213,13 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         defer_definition(definition, symbol, parameter_scope, declaration, this)
         return declaration
     if inline_definition:
-        if owner.internal_linkage and not getattr(owner, 'closure_policy_local', False):
+        if (owner.internal_linkage and not getattr(owner, 'closure_policy_local', False)
+                and not static_definitions(owner)):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class constructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition
         tokens = collect_definition(parser, owner)
-        symbol.definition_linkage = "external_odr"
+        own_definition(symbol)
         definition.inline_constructors.append(DeferredConstructor(
             symbol, parameter_scope, declaration, this, tokens, name.coord,
         ))
@@ -331,22 +334,24 @@ def lower_member_initializers(parser, definition, this, initializers, *, constru
             continue
         if array_type(member.dtype):
             from pcc.frontends.cpp.arrays import const_array_elements, zero_array_member
-            if member not in initializers:
+            if member not in initializers and getattr(member, 'default_initializer_tokens', None) is None:
                 if const_array_elements(member.dtype):
                     raise CppDiagnostic('cpp.const-initializer',
                                         'const array elements require initialization', member.coord)
                 # Default-initialization of scalar elements emits no stores.
                 continue
-            if initializers[member] is not None:
+            if initializers.get(member) is not None:
                 raise CppDiagnostic('cpp.invalid-array-initializer',
                                     'C++17 parenthesized array member initialization requires an empty list', member.coord)
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
             stores.append(zero_array_member(parser, member.dtype, field, member.coord))
             continue
         if is_class_type(member.dtype):
+            from pcc.frontends.cpp.default_member_initializers import arguments as default_arguments
             from pcc.frontends.cpp.member_initialization import initialize
-            store = initialize(parser, member, this, initializers.get(member),
-                               construction_calls=construction_calls)
+            given = (initializers[member] if member in initializers
+                     else default_arguments(member, c_ast.ID(this.c_name, member.coord)))
+            store = initialize(parser, member, this, given, construction_calls=construction_calls)
             if store is not None:
                 stores.append(store)
             continue
@@ -799,7 +804,7 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
         not candidate.parameters for candidate in group.overloads)
     if (direct_list or copy_initialization) and not value_initialization:
         from pcc.frontends.cpp.constructor_lists import require_simple_candidates
-        require_simple_candidates(group, coord)
+        require_simple_candidates(group, coord, arguments, dtype)
     selected = resolve_overload(group,
                                 [arg.dtype for arg in arguments], parser.types, coord,
                                 [arg.null_pointer for arg in arguments], [arg.lvalue or arg.assignment_result for arg in arguments])

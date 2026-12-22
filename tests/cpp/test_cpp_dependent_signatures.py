@@ -74,7 +74,7 @@ INVALID = (
     ('template<class T> int f(const T&&x){return x;} int g(){int c=3;return f(c);}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('template<class T> auto f(T x)->decltype(x+1){return x+1;} int g(){return f(2);}', 'cpp.unsupported.decltype-templates'),
+    ('template<class T> auto f(T x)->decltype(x+1){return x+1;} int g(){return f(2);}', 'cpp.unsupported.template-abi'),
     ('template<unsigned long N> struct S{}; template<class T> S<sizeof(T)> f(){return S<sizeof(T)>();} void g(){f<int>();}',
      'cpp.unsupported.template-abi'),
 )

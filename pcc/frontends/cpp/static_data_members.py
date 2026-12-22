@@ -23,13 +23,15 @@ arithmetic, enumeration or function pointer type is used by value only: its
 definition is not emitted, so taking its address or binding a reference to it
 stays an explicit gap. One of aggregate class type is an object that every unit
 which uses it defines, and the linker keeps one copy of. It needs a target with
-such definitions, and static constants as its elements. C++17 still permits
+such definitions, and static constants as its elements. In a class with internal
+linkage this object is `static` and needs no such target. C++17 still permits
 the redundant namespace-scope declaration `constexpr T C::m;` ([depr.static_constexpr]).
 
 Explicit gaps: other in-class initializers (const and inline members), arrays
 of unknown bound in the class and of class type, string initialization of
-arrays, unions, local and unnamed-namespace classes, implicitly instantiated
-members that are not constexpr, and several declarators in one declaration.
+arrays, unions, local classes, members that are not constexpr in unnamed
+namespaces and in implicit instantiations, and several declarators in one
+declaration.
 Original implementation; no upstream compiler source is copied.
 """
 from pcc.frontends.c.ast import c_ast
@@ -167,7 +169,7 @@ def _declare_constant(parser, name, dtype, definition):
     return dtype, proof, None
 
 
-def _declare_object(parser, dtype, coord):
+def _declare_object(parser, dtype, coord, internal):
     """`static constexpr T m = {...};` or `= T{...};` of an aggregate class type.
 
     Returns the constant initializer. require_object() emits the definition.
@@ -179,7 +181,7 @@ def _declare_object(parser, dtype, coord):
     owner = unqualified(dtype)
     if owner.is_union or not owner.definition.aggregate or not trivial_special_members(owner):
         _gap("a constexpr static data member of this class type is not implemented", coord)
-    if not has_inline_definitions(parser):
+    if not internal and not has_inline_definitions(parser):
         _gap("an inline constant of class type requires a target with coalesced data definitions", coord)
     if parser._peek().value not in ("=", "{"):
         raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
@@ -193,10 +195,13 @@ def require_object(parser, symbol, coord):
         return
     init, symbol.inline_object = symbol.inline_object, None
     declaration = parser._decl(symbol.c_name, symbol.dtype, coord)
-    declaration.storage = ["extern"]
+    declaration.storage = ["static" if symbol.internal_linkage else "extern"]
     parser.class_template_declarations.append(declaration)
     definition = parser._decl(symbol.c_name, symbol.dtype, coord, init)
-    definition.definition_linkage = "external_odr_data"
+    if symbol.internal_linkage:
+        definition.storage = ["static"]
+    else:
+        definition.definition_linkage = "external_odr_data"
     parser.inline_constant_objects.append(definition)
     parser.retained_class_records = True
 
@@ -219,7 +224,8 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     owner = definition.dtype
     if owner.is_union:
         _gap("static data members of unions are not implemented", coord)
-    if getattr(owner, "internal_linkage", False):
+    internal = getattr(owner, "internal_linkage", False)
+    if internal and constexpr is None:
         _gap("static data members of internal-linkage classes require ODR-use tracking", coord)
     if getattr(parser, "class_template_instance", None) is not None or parser.parsing_template:
         _gap("static data members of class templates require per-specialization definitions", coord)
@@ -227,7 +233,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     proof = node = inline_object = None
     if constexpr is not None and is_class_type(dtype):
         dtype = qualify_const(dtype)
-        inline_object = _declare_object(parser, dtype, coord)
+        inline_object = _declare_object(parser, dtype, coord, internal)
     elif constexpr is not None:
         dtype, proof, node = _declare_constant(parser, name, dtype, definition)
     elif parser._peek().value in ("=", "{"):
@@ -246,7 +252,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     symbol.access = definition.access
     symbol.static_data_member = True
     symbol.defined = False
-    symbol.internal_linkage = False
+    symbol.internal_linkage = internal
     definition.scope.declare(symbol)
     symbol.inline_object, symbol.constant_node = inline_object, node
     if constexpr is not None:

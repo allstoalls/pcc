@@ -9,6 +9,10 @@ Lookup in namespaces sees only the declarations that precede the template, as
 for the other retained definitions ([temp.nondep]/1). A type-id that no
 template-id uses is not checked. [temp.res]/8 requires no diagnostic for it.
 
+A second declaration of the same alias template has no effect. It must have the
+same kinds of parameters and name the same type. Expressions over template
+parameters are compared by their tokens, and names by what they find.
+
 Only templates of a namespace are implemented. In the signature of a function
 template that keeps its tokens, a template-id can have dependent arguments. Its
 type-id then gives the dependent type that the same type written out gives, also
@@ -59,8 +63,68 @@ def parse_declaration(parser, parameters, parent, member_definition, pack=None):
     if not pattern.type_id:
         raise CppDiagnostic("cpp.invalid-alias", "an alias template requires a type-id", name.coord)
     parser._expect(";")
+    previous = parent.names.get(name.value)
+    if previous is not None and previous.kind == "alias-template":
+        pattern.definition_serial = declaration_serial()
+        _check_redeclaration(parser, previous.dtype, pattern)
+        return
     pattern.definition_serial = declaration_serial()
     parent.declare(Symbol(name.value, "alias-template", name.coord, dtype=pattern))
+
+
+def _check_redeclaration(parser, first, second):
+    """[temp.alias]/1, [temp.over.link]/5: a second declaration must name the same type."""
+    from pcc.frontends.cpp.retained_types import holds_tokens
+    from pcc.frontends.cpp.template_defaults import has_default
+    from pcc.frontends.cpp.templates import type_key
+    for parameter in second.parameters:
+        if has_default(parameter):
+            unsupported(parameter.coord, "a default argument in a redeclaration of an alias template is not implemented")
+    if first.variadic or second.variadic:
+        unsupported(second.coord, "a redeclaration of a variadic alias template is not implemented")
+    if _parameter_kinds(first) == _parameter_kinds(second):
+        if _named_by_position(first) == _named_by_position(second) and _same_lookups(first):
+            return
+        types = [_type_id(parser, pattern, first.parameters, True) for pattern in (first, second)]
+        for dtype in types:
+            if holds_tokens(dtype) is not None:
+                unsupported(second.coord, "a redeclaration of alias template '" + first.name
+                            + "' with another expression is not implemented")
+        if type_key(types[0]) == type_key(types[1]):
+            return
+    raise CppDiagnostic("cpp.redeclaration", "alias template '" + first.name
+                        + "' was declared with another type", second.coord)
+
+
+def _same_lookups(pattern):
+    """Whether each name of the first type-id still finds what it found there."""
+    names = {parameter.name for parameter in pattern.parameters}
+    root = pattern.scope.global_scope()
+    horizon = root.definition_horizon
+    for position, token in enumerate(pattern.type_id):
+        if (token.kind != "ID" or token.value in names
+                or position and pattern.type_id[position - 1].value in (":", "::")):
+            continue
+        root.definition_horizon = pattern.definition_serial
+        try:
+            found = pattern.scope.lookup(token.value)
+        finally:
+            root.definition_horizon = horizon
+        if pattern.scope.lookup(token.value) is not found:
+            return False
+    return True
+
+
+def _parameter_kinds(pattern):
+    from pcc.frontends.cpp.templates import TypeParameter, type_key
+    return [None if isinstance(parameter, TypeParameter) else type_key(parameter.dtype)
+            for parameter in pattern.parameters]
+
+
+def _named_by_position(pattern):
+    positions = {parameter.name: index for index, parameter in enumerate(pattern.parameters) if parameter.name}
+    return [positions.get(token.value, token.value) if token.kind == "ID" else token.value
+            for token in pattern.type_id]
 
 
 def named_type(parser, template, coord):

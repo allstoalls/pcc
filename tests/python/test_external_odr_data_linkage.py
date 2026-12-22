@@ -57,7 +57,8 @@ def test_const_ast_marker_text_direct_indexed_and_elf(tmp_path):
 
 
 @pytest.mark.parametrize("source", ["int value=7;", "static const int value=7;",
-    "extern const int value;", "const int value;", "const int value[1]={7};",
+    "extern const int value;", "const int value;", "int value[1]={7};",
+    "const int value[1];",
     "const volatile int value=7;", "const float value=7;"])
 def test_ast_marker_is_fail_closed(source):
     with pytest.raises(CodegenError, match="external_odr data"):
@@ -73,6 +74,18 @@ const int *addr(void) { return &value.key; }
     symbol = next(s for s in obj.symbols if s.name == "value")
     assert (symbol.binding, symbol.type, symbol.size) == (elf.STB_WEAK, elf.STT_OBJECT, 16)
     module = _module(source, "arm64-apple-darwin", marked=1).module
+    assert module.globals["value"].linkage == "weak_odr"
+    assert ".weak_definition _value" in emit_aarch64_darwin_asm(str(module))
+
+
+def test_const_array_is_a_weak_object_on_elf_and_darwin():
+    source = "const short value[2][2] = {{1, 2}, {3, 4}};\nconst short *addr(void) { return value[1]; }\n"
+    obj = assemble_file(emit_x86_64_linux_asm(str(_module(source, marked=0).module)))
+    symbol = next(s for s in obj.symbols if s.name == "value")
+    assert (symbol.binding, symbol.type, symbol.size) == (elf.STB_WEAK, elf.STT_OBJECT, 8)
+    section = obj.sections[symbol.section_index - 1]
+    assert section.data[symbol.value:symbol.value + 8] == b"\1\0\2\0\3\0\4\0"
+    module = _module(source, "arm64-apple-darwin", marked=0).module
     assert module.globals["value"].linkage == "weak_odr"
     assert ".weak_definition _value" in emit_aarch64_darwin_asm(str(module))
 

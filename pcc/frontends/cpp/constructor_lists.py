@@ -53,11 +53,17 @@ def parse_arguments(parser):
     return arguments
 
 
-def require_simple_candidates(group, coord):
+def require_simple_candidates(group, coord, arguments, owner):
     # A declaration-only class-reference parameter is representable already.
     # Do not silently ignore such a candidate: it could be an initializer-list
     # constructor whose first-phase viability differs from scalar argument ranks.
+    # A copy or move constructor takes a scalar only through a converting
+    # constructor, which is then a better candidate itself.
+    from pcc.frontends.cpp.constructors import is_copy_constructor
+    scalars = not any(is_class_type(argument.dtype) or array_type(argument.dtype) for argument in arguments)
     for candidate in group.overloads:
+        if scalars and is_copy_constructor(candidate, owner):
+            continue
         for dtype in candidate.parameters:
             plain = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
             if is_class_type(plain) or array_type(plain):

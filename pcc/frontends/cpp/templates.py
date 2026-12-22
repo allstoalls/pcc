@@ -228,8 +228,10 @@ def type_key(dtype):
         return ('template-id', dtype.symbol, tuple(type_key(a) for a in dtype.arguments))
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
         return ('member-type', type_key(dtype.owner), dtype.name)
-    if getattr(dtype, 'cpp_retained_type', False):
+    if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
         return ('retained-type', dtype.key)
+    if getattr(dtype, 'cpp_omitted_default', False):
+        return ('omitted-default', dtype.index)
     if isinstance(dtype, ValueParameter):
         return ('value-parameter', dtype.index, type_key(dtype.dtype))
     if isinstance(dtype, VALUE_ARGUMENTS):
@@ -271,10 +273,21 @@ def substitute(dtype, arguments, instantiate_class=None):
                                      ConstType, VolatileType, PointerType, ReferenceType, ArrayType))
                     or getattr(arg, 'cpp_class_type', False)
                     or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)
-                    or getattr(arg, 'cpp_template_member_type_pattern', False)):
+                    or getattr(arg, 'cpp_template_member_type_pattern', False)
+                    or getattr(arg, 'cpp_retained_type', False) or getattr(arg, 'cpp_retained_argument', False)
+                    or getattr(arg, 'cpp_omitted_default', False)):
                 raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                                     'class template value expression substitution is not implemented', dtype.coord)
-        converted = tuple(substitute(arg, arguments, instantiate_class) for arg in dtype.arguments)
+        converted = []
+        for arg in dtype.arguments:
+            if getattr(arg, 'cpp_omitted_default', False):
+                complete = not any(map(dependent, converted))
+                converted.append(arg.value(tuple(converted)) if complete else arg)
+            elif getattr(arg, 'cpp_retained_argument', False):
+                converted.append(arg.value(arguments, substitute(arg.destination, converted, instantiate_class)))
+            else:
+                converted.append(substitute(arg, arguments, instantiate_class))
+        converted = tuple(converted)
         if any(arg is None or dependent(arg) for arg in converted):
             raise CppDiagnostic('cpp.unsupported.class-templates',
                                 'class template arguments remain dependent after substitution', dtype.coord)
@@ -331,8 +344,10 @@ def _fully_explicit_pattern(dtype, explicit_count):
         return all(_fully_explicit_pattern(arg, explicit_count) for arg in dtype.arguments)
     if isinstance(dtype, IntegralArgument):
         return True
-    if getattr(dtype, 'cpp_retained_type', False):
+    if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
         return all(index < explicit_count for index in dtype.named)
+    if getattr(dtype, 'cpp_omitted_default', False):
+        return True  # It depends only on the arguments before it.
     # Unknown dependent value expressions must not masquerade as fixed types.
     if (isinstance(dtype, (str, PointerType, ArrayType))
             or getattr(dtype, 'cpp_class_type', False) or is_enum_type(dtype)):
@@ -422,7 +437,16 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
         actual_arguments = actual.template_arguments
         if len(formal.arguments) != len(actual_arguments):
             return False
-        for parameter, argument in zip(formal.arguments, actual_arguments):
+        for position, (parameter, argument) in enumerate(zip(formal.arguments, actual_arguments)):
+            if getattr(parameter, 'cpp_retained_argument', False):
+                continue  # [temp.deduct.type]/5.4: the call checks the substituted type.
+            if getattr(parameter, 'cpp_retained_type', False):
+                raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
+                                    'deducing from a template argument of this type is not implemented', parameter.coord)
+            if getattr(parameter, 'cpp_omitted_default', False):
+                if not same_type(parameter.value(tuple(actual_arguments[:position])), argument):
+                    return False
+                continue
             if isinstance(parameter, ValueParameter):
                 if parameter.index < explicit_count:
                     if bindings[parameter.index] != argument:

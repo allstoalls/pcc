@@ -178,10 +178,9 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
                                 'binding a bit-field requires a separate temporary', coord)
         raise CppDiagnostic('cpp.invalid-reference-binding',
                             'a non-const lvalue reference cannot bind to a bit-field', coord)
+    from pcc.frontends.cpp.assignment_results import lvalue
     from pcc.frontends.cpp.classes import is_class_type
-    if expression.assignment_result:
-        raise CppDiagnostic('cpp.unsupported.references',
-                            'binding assignment-result lvalues requires address-preserving lowering', coord)
+    expression = lvalue(parser, expression, coord)
     if is_class_type(destination.referent) and not allow_class:
         raise CppDiagnostic('cpp.unsupported.class-reference-values',
                             'class-reference declarations do not implement class value/copy calls', coord)

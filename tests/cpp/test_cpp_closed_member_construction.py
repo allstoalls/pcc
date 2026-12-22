@@ -155,13 +155,9 @@ DEFERRED = (
 )
 
 RETAINED_BOUNDARIES = (
-    ('scalar-dmi-effect-inside-member-keeps-existing-path-gate',
+    ('scalar-dmi-effect-inside-member-needs-its-effects',
      'int effect();struct M{int n=effect();M(){}~M(){}};struct O{M member;O(){}~O(){}};',
-     'cpp.unsupported.default-member-initializer-path'),
-    ('ignored-member-scalar-dmi-keeps-existing-path-gate',
-     'int trace=0;int effect();struct M{int n=effect();M():n(42){}~M(){trace+=n;}};'
-     'struct O{M member;O(){}~O(){}};int cpp_test_entry(){{O o;}return trace;}',
-     'cpp.unsupported.default-member-initializer-path'),
+     'cpp.unsupported.destructor-subobjects'),
     ('braced-member-c1-keeps-list-boundary', CLOSED_MEMBER +
      'struct O{M member;O():member{1}{}~O(){}};', 'cpp.unsupported.constructor-list-initialization'),
     ('member-array-keeps-element-lifetime-boundary', CLOSED_MEMBER +

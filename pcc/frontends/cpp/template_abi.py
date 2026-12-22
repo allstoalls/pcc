@@ -14,15 +14,17 @@ from pcc.frontends.cpp.types import (
 def require_encoded_signature(function, arguments):
     """The expression in a retained type has no encoding yet, so no other unit may need the name."""
     from pcc.frontends.cpp.function_arguments import internal
-    from pcc.frontends.cpp.templates import TypeParameter, _innermost
+    from pcc.frontends.cpp.retained_types import holds_tokens
+    from pcc.frontends.cpp.templates import TypeParameter
     if function.internal_linkage or internal(arguments):
         return
     for dtype in (function.dtype, *function.parameters, *(
             parameter.dtype for parameter in function.template_parameters if not isinstance(parameter, TypeParameter))):
-        if getattr(_innermost(dtype), 'cpp_retained_type', False):
+        kept = holds_tokens(dtype)
+        if kept is not None:
             raise CppDiagnostic('cpp.unsupported.template-abi',
                                 'the symbol name of an external function template with a dependent expression in its '
-                                'signature is not implemented', _innermost(dtype).coord)
+                                'signature is not implemented', kept.coord)
 
 
 def mangle_function_arguments(parameters, arguments, substitutions):
@@ -74,7 +76,8 @@ def mangle_template_type(dtype, substitutions):
     from pcc.frontends.cpp.templates import dependent, Pattern
     if not dependent(dtype) and not isinstance(dtype, Pattern):
         return _mangle_type(dtype, substitutions)
-    if getattr(dtype, 'cpp_retained_type', False):
+    if (getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False)
+            or getattr(dtype, 'cpp_omitted_default', False)):
         name = dtype.private_name()  # mangle_instance has checked the linkage.
         return 'u' + str(len(name)) + name
     key = ('template-pattern', type_key(dtype))

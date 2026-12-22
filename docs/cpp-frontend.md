@@ -223,6 +223,15 @@ replaced by its position. Nothing is deduced from such a type. An internal
 function gets a private name for it. An external one needs the encoding of the
 expression in its symbol, which is not implemented, so it is diagnosed.
 
+The same holds for `V<T, N / 2>`, an expression inside the template-id of a
+parameter, for `V<T>` where the omitted default argument depends on `T`, and
+for a trailing `-> decltype(a == b)`. Deduction uses the other parameters. The
+expression is then bound for the specialization, with the function parameters in
+scope for `decltype`, and must give the argument's type. Operands that are
+invalid there remove the candidate. The
+[signature tests](../tests/cpp/test_cpp_signature_expressions.py) compare these
+forms with a C++17 reference.
+
 `T &&` deduces `T` as an lvalue reference from an lvalue, and references
 collapse. `const T &&` is an ordinary rvalue reference.
 
@@ -260,10 +269,12 @@ specialization. Explicit specializations of members are diagnosed.
 for its arguments (`retained_variable_templates.py`). The template can have
 every kind of parameter that a function template can have. Its type is a scalar
 or an array, also of classes with trivial special members, and its initializer
-must be constant. It needs `static`: a variable template with external linkage
-needs a weak definition, which pcc's Mach-O objects do not have. Members,
-partial and explicit specializations, explicit instantiation and an initializer
-that names its own specialization are diagnosed.
+must be constant. It can be `constexpr`. It needs `static` or an unnamed
+namespace: external variable templates keep the older lane, which has no arrays
+and no `constexpr`. `template <> ... v<A> = ...;` replaces the initializer and
+may have another type. It must precede the first use. Members, partial
+specializations, explicit instantiation and an initializer that names its own
+specialization are diagnosed.
 
 ### Class templates and member templates bound per specialization
 
@@ -282,9 +293,9 @@ ordinary class (`retained_class_templates.py`), when it uses one of these forms:
 operators other than `[]` and `=`, member templates, `typedef`, `explicit` or
 `constexpr` members, deleted members, member functions with reference
 parameters, a member whose type is a class template-id, a parameter of
-enumeration type, or a partial or explicit specialization with members. A
-member body is bound when something uses it, so an error in an unused member is
-not reported.
+enumeration type, a `static_assert`, a template-id with an expression as its
+argument, or a partial or explicit specialization with members. A member body is
+bound when something uses it, so an error in an unused member is not reported.
 
 Member function templates of such a class, and those with a parameter of
 enumeration type in any class, are bound the same way
@@ -295,8 +306,10 @@ types or integral and enumeration
 constants. Expansions work in template argument lists, and `sizeof...` counts a
 pack. Unnamed packs such as the one in C++17 `std::void_t` still check
 each supplied argument. Substitution failure in dependent detection idioms
-remains open. Function templates have no packs of constants yet. Alias
-templates work in namespaces, not in classes (`alias_templates.py`). In
+remains open. Function templates have no packs of constants yet. A function
+template with a pack in its signature can be declared; a call of it is
+diagnosed. Alias templates work in namespaces, not in classes
+(`alias_templates.py`). One may be declared again if it names the same type. In
 `const C name = expression`, where `C` is a class template, the arguments come
 from an expression that already is a specialization of `C`. Deduction from
 constructor arguments is diagnosed. `[const] auto name = expression` works for
@@ -484,8 +497,11 @@ code, are diagnosed.
 A block can declare `constexpr` and `static constexpr` objects of arithmetic,
 enumeration and pointer type with `=` (`block_constexpr.py`), and `static`
 objects of scalar type with a constant initializer or of trivial class type
-without one (`local_statics.py`). Arrays, braces and static objects that need
-code are diagnosed.
+without one (`local_statics.py`). A `static const` integer, or an array of
+arithmetic elements, in an inline function or in a function template with
+external linkage is one weak object for all units, under its Itanium name.
+Other static objects of such functions, a second one with the same name, and
+static objects that need code are diagnosed.
 
 Integral constants use two's complement: `1 << 31`, `~0`, `-8 >> 1` and
 `(int)4294967295u` have the values that every supported target gives them.
@@ -545,6 +561,22 @@ check that separate specializations own distinct objects on ELF and that
 several declarators. Static functions inside `extern "C"`, `typedef enum`,
 elaborated types, local classes of data members, declarations of class objects
 defined elsewhere, and `<sys/types.h>` on macOS arm64 are accepted.
+
+A class in an unnamed namespace can define its member functions, constructors
+and destructors in the class. They are internal functions, and so are
+specializations of templates for such a class. Its `static constexpr` members
+can also have class type, as in `static constexpr auto op = Or{};`. The
+[tests](../tests/cpp/test_cpp_unit_local_classes.py) check two such classes with
+one name. Classes of a function body still cannot have member functions.
+
+A default member initializer can be `= value`, `= {}` or `{...}`, also for
+arrays and for class members with a constructor. It is checked when the class is
+complete, and evaluated only by a constructor that does not initialize the
+member. An object of a class without a user-provided constructor whose members
+need it is still diagnosed.
+
+The result of `a = b` on arithmetic, enumeration and pointer objects is the
+lvalue `a`, so `(a = b) += c`, `&(a = b)` and `int &r = (a = b)` work.
 
 Static members of explicit specializations and of class type can be defined at
 namespace scope. `float` and `double` constants are folded in their own format
@@ -738,6 +770,16 @@ access, custom traits, comparisons and conversion from an owning string.
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
 Repeat with `--only abort.cc`. Keep the original compiler check active.
+
+A probe answers that check with Highway's own overrides,
+`-DHWY_COMPILER_CLANG=1600 -DHWY_NEON_HAVE_F16C=0`, to find what follows it. On
+macOS arm64 the EMU128 target of the three mathematical units
+(`loops_trigonometric`, `loops_hyperbolic` and `loops_logical`) then stops at one
+function: `SupportedAndGeneratedTargets` in `hwy/targets.h` returns a
+`std::vector` by value. With that unused function removed from the preprocessed
+text, host pcc0 emits all three objects. Their loops gave the results of the
+reference compiler's EMU128 build for 1308 combinations of length, stride and
+values. The unmodified units still produce no object.
 
 ## Evidence and reference discipline
 

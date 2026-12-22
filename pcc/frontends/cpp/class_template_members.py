@@ -61,8 +61,6 @@ def parse_destructor_signature(parser, owner, virtual=None):
     if parser._accept(';'):
         tokens = None
     else:
-        if owner.scope.internal_linkage:
-            unsupported(name.coord, 'internal-linkage class template definitions require separate ownership')
         tokens = collect_body(parser)
     record = MethodPattern(owner, symbol, (), (), parameter_scope, tokens)
     symbol.member_pattern = record
@@ -217,8 +215,6 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
     if parser._accept(';'):
         tokens = None
     else:
-        if owner.scope.internal_linkage:
-            unsupported(name.coord, 'internal-linkage class template definitions require separate ownership')
         tokens = collect_definition(parser, owner.injected) if constructor else collect_body(parser)
     record = MethodPattern(owner, symbol, tuple(params), tuple(parameter_symbols), parameter_scope, tokens)
     symbol.member_pattern = record
@@ -372,8 +368,11 @@ def declare_instances(parser, owner, definition, arguments):
 
 
 
-def has_tu_local_type(types, *, closure_only=False):
-    """Inspect type identity only, never instantiate a specialization's layout."""
+def has_tu_local_type(types, *, closure_only=False, unnamed_namespaces=True):
+    """Inspect type identity only, never instantiate a specialization's layout.
+
+    Without `unnamed_namespaces`, only types that have no unique name in the unit count.
+    """
     from pcc.frontends.cpp.templates import IntegralArgument
     from pcc.frontends.cpp.types import ArrayType, FunctionType
     pending, seen = list(types), set()
@@ -390,7 +389,7 @@ def has_tu_local_type(types, *, closure_only=False):
                     or getattr(dtype, 'closure_policy_local', False)):
                 return True
         else:
-            if getattr(dtype, 'internal_linkage', False):
+            if getattr(dtype, 'internal_linkage', False) and unnamed_namespaces:
                 return True
             scope = getattr(dtype, 'declaration_scope', None)
             if scope is not None and scope.kind not in ('namespace', 'class'):
@@ -422,7 +421,8 @@ def request_body(parser, symbol, coord, *, table_use=False):
     if isinstance(context, DeferredMember):
         context.request(parser, coord)
         return
-    if has_tu_local_type(context.arguments + (symbol.dtype,) + symbol.parameters):
+    if has_tu_local_type(context.arguments + (symbol.dtype,) + symbol.parameters,
+                         unnamed_namespaces=not symbol.internal_linkage):
         unsupported(coord, 'TU-local nominal arguments/signatures require local specialization identity and linkage')
     if context.record.body is None:
         raise CppDiagnostic('cpp.template-definition', 'selected class template member has no available definition', coord)
@@ -501,7 +501,8 @@ def instantiate_body(parser, context):
         for field, value in saved.items():
             setattr(parser, field, value)
     declaration = deepcopy(context.declaration)
-    declaration.definition_linkage = 'external_odr'
+    if not symbol.internal_linkage:
+        declaration.definition_linkage = 'external_odr'
     symbol.defined = True
     from pcc.frontends.cpp.construction_state import record_instance_body
     record_instance_body(parser, symbol, body, context.this, context.parameter_symbols, construction_calls)

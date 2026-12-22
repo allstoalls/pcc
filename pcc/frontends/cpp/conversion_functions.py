@@ -24,7 +24,7 @@ def name_for(dtype):
 
 def parse(parser, definition, explicit):
     from pcc.frontends.cpp.inline_constructors import collect_body
-    from pcc.frontends.cpp.inline_methods import DeferredMethod
+    from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
     from pcc.frontends.cpp.members import declare_member_function, object_pointer_type
 
     coord = parser._expect("operator").coord
@@ -40,12 +40,12 @@ def parse(parser, definition, explicit):
     const = parser._accept("const") is not None
     if parser._peek().value != "{":
         _unsupported("only conversion functions defined in their class are implemented", parser._peek().coord)
-    if definition.dtype.internal_linkage:
+    if definition.dtype.internal_linkage and not static_definitions(definition.dtype):
         raise CppDiagnostic("cpp.unsupported.class-linkage",
                             "in-class methods of internal-linkage classes require distinct definition ownership", coord)
     symbol = declare_member_function(definition, Symbol(
         name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=()), const)
-    symbol.definition_linkage = "external_odr"
+    own_definition(symbol)
     parser.function_projection_names.add(symbol.c_name)
     this = Symbol("this", "value", coord, c_name=parser._local_projection_name("this"),
                   dtype=object_pointer_type(symbol))

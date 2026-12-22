@@ -109,7 +109,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S { template <typename T> using P = T *; }; int main() { S::P<int> p = 0; return p != 0; }', 'cpp.unsupported.alias-templates'),
-    ('template <typename T> using P = T *; template <typename T> int f(T p) { P<T> q = &p; return *q; } int main() { return f(0); }', 'cpp.unsupported.class-templates'),
 )
 
 

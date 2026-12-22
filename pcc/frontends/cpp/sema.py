@@ -73,6 +73,8 @@ class Symbol:
         self.owner = None
         self.namespace_scope = None
         self.internal_linkage = False
+        # The names of the block statics that the units defining this function share.
+        self.shared_statics = set()
         # Function type/name and external object-name language linkage belong
         # to semantic identity, not a post-lowering symbol-name patch.
         # Object types themselves do not acquire language linkage.

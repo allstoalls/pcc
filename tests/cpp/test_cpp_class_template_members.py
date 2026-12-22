@@ -158,8 +158,8 @@ def test_member_owner_encoding_and_substitution_order(namespace, expected):
     ('using R=int&;template<class T>struct Box{int f(R x){return x+1;}};', 'cpp.unsupported.references'),
     ('enum class E{A};template<class T>struct Box{E value;int f(){if(value)return 42;return 0;}};', 'cpp.invalid-conversion'),
     ('enum class E{A};E value();template<class T>struct Box{int f(){if(value())return 42;return 0;}};', 'cpp.unsupported.enum-templates'),
-    ('namespace{struct Hidden{int n;};}template<class T>struct Box{int f(){return 42;}};int f(Box<Hidden*>*p){return p->f();}', 'cpp.unsupported.member-templates'),
-    ('namespace{struct Hidden{int n;};}template<class T>struct Wrap{T value;};template<class T>struct Box{int f(){return 42;}};int f(Box<Wrap<const Hidden*>*>*p){return p->f();}', 'cpp.unsupported.member-templates'),
+    ('namespace{struct Hidden{int n;};}template<class T>struct Box{int f(){return 42;}};int f(Box<Hidden*>*p){return p->f();}', 'cpp.unsupported.class-linkage'),
+    ('namespace{struct Hidden{int n;};}template<class T>struct Wrap{T value;};template<class T>struct Box{int f(){return 42;}};int f(Box<Wrap<const Hidden*>*>*p){return p->f();}', 'cpp.unsupported.class-linkage'),
     ('typedef int A[2];template<class T>struct Box{A f();};', 'cpp.unsupported.array-templates'),
     ('typedef int A[2];template<class T>struct Box{A* f();};', 'cpp.unsupported.array-templates'),
     ('template<class T>struct Box{Box(Box);};', 'cpp.invalid-constructor'),
@@ -178,8 +178,10 @@ TU_LOCAL_PROGRAM = (
 )
 
 
-@pytest.mark.parametrize('filename,source', TU_LOCAL_PROGRAM)
-def test_tu_local_specialization_cannot_become_external_odr(filename, source):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source, filename)
-    assert error.value.code == 'cpp.unsupported.member-templates'
+def test_tu_local_specializations_of_two_units_stay_separate(owned_only):
+    """[basic.link]/8: a specialization for an unnamed-namespace class belongs to its unit."""
+    for filename, source in TU_LOCAL_PROGRAM:
+        tree = CppParser().parse(source, filename)
+        advance = [node for node in tree.ext if 'advance' in (getattr(getattr(node, 'decl', None), 'name', None) or '')]
+        assert advance and all('static' in node.decl.storage for node in advance)
+    assert compile_host_cpp(TU_LOCAL_PROGRAM) == compile_host_cpp(TU_LOCAL_PROGRAM)

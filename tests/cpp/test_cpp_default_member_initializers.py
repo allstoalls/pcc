@@ -1,7 +1,7 @@
 """N4659 [class.mem], [class.base.init], [dcl.init], [stmt.dcl].
 
-Original complete-object scalar/pointer '= expression' cases; not braced DMI,
-aggregate/list initialization, inline ODR, subobjects or exception unwinding.
+Complete objects whose members have default initializers. Aggregate and list
+initialization of the whole object, arrays and copies stay unsupported.
 """
 import pytest
 
@@ -44,6 +44,9 @@ DMI_CASES = (
      'int cpp_test_entry(){{S s;}return result;}'),
     ('uninitialized-field-not-zeroed', 'struct S{int a=42;int b;};'
      'int cpp_test_entry(){S s;s.b=0;return s.a+s.b;}'),
+    ('braced', 'struct S{int n{42};};int cpp_test_entry(){S s;return s.n;}'),
+    ('member-class', 'struct S{int n=42;S(){}};struct T{S s;T(){}};int cpp_test_entry(){T t;return t.s.n;}'),
+    ('beside-an-empty-member', 'struct T{};struct S{int n=42;T t;S(){}};int cpp_test_entry(){S s;return s.n;}'),
 )
 
 
@@ -74,16 +77,15 @@ def test_invalid_default_member_initializers(source, code):
 
 
 UNSUPPORTED_DMI = (
-    'struct S{int n{42};};',
     'struct S{int n=42,m=1;};',
     'struct S{int n=42;};int f(){S s{};return s.n;}',
     'struct S{int n=42;};int f(){S s{1};return s.n;}',
     'struct S{int n=42;};int f(){S s;S t=s;return t.n;}',
     'struct S{int n=42;};int f(){S s[2];return 0;}',
     'struct S{int n=42;};S s;',
-    'struct S{int n=42;};struct T{S s;};',
-    'struct T{};struct S{int n=42;T t;};',
     'struct S{int n=42;};int f(){S s();return 0;}',
+    'struct S{int n=42;};struct T{S s;};int f(){T t;return t.s.n;}',
+    'struct T{};struct S{int n=42;T t;};int f(){S s;return s.n;}',
 )
 
 

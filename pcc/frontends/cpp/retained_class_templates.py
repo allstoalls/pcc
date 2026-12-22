@@ -6,7 +6,8 @@ definition. This lane keeps the tokens of the class body. Completing a
 specialization parses them as an ordinary class whose template parameters are
 declared as the argument types and constants. It owns the forms that the
 Pattern lane has no rules for: operators other than `[]` and `=`, member
-templates, `typedef`, `explicit` and `constexpr` members, deleted members,
+templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
+deleted members, template-ids with an expression over the parameters,
 members with reference parameters, subobjects whose type is a class
 template-id, uses of alias templates, non-type parameters of enumeration type, and partial or explicit
 specializations with storage or member functions.
@@ -172,9 +173,13 @@ def belongs(parser, pattern, partial):
         end += 1
     if any(tokens[at + 1].value == "<" and names_alias(parser, tokens[at]) for at in range(index, end - 1)):
         return True
+    from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
+    if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
+           and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
+        return True
     for start in _member_starts(tokens, index):
         value, following = tokens[start].value, tokens[start + 1].value
-        if value in ("typedef", "template", "explicit") or value == "constexpr" and following != "static":
+        if value in ("typedef", "template", "explicit", "static_assert") or value == "constexpr" and following != "static":
             return True
         if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
@@ -310,7 +315,8 @@ class DeferredMember:
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol = self.pending.symbol
         if (not getattr(self.instantiation.dtype, 'closure_policy_local', False)
-                and has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters)):
+                and has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
+                                      unnamed_namespaces=not symbol.internal_linkage)):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 

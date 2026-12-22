@@ -14,9 +14,17 @@ Two such types are equivalent if their tokens are the same, with each template
 parameter compared by its position. Nothing is deduced from the type. Where a
 call leaves a parameter without an argument that another form of the type could
 supply, that call is diagnosed.
+
+The trailing result type `-> decltype(a == b)` also names the parameters of the
+function. They are declared with their types for these template arguments. An
+operand that is not valid for them removes the candidate ([temp.deduct]/8).
+
+A class template-id such as `Vec<T, sizeof(T) * 2>` is a pattern with one
+argument that keeps its tokens. `T` is still deduced from the first argument.
+The second one is a non-deduced context: the call checks the substituted type.
 """
-from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
-from pcc.frontends.cpp.sema import declaration_serial
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure, noted
+from pcc.frontends.cpp.sema import Symbol, declaration_serial
 from pcc.frontends.cpp.template_defaults import named_symbol, names_template
 
 _OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "||", "?", "|", "^", "<<", ".", "->",
@@ -25,22 +33,46 @@ _OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "|
 _VALUES = ("value", "enumerator", "template-value", "template-constant", "function", "variable-template")
 
 
-class RetainedType:
-    """The tokens of one type-specifier and the parameters that it can name."""
+# What an expression reports when it is not valid for the types of its operands.
+_INVALID_OPERANDS = frozenset(("cpp.no-viable-overload", "cpp.invalid-operands", "cpp.no-member", "cpp.not-a-class",
+                               "cpp.deleted-function", "cpp.invalid-member-access"))
+
+
+def _named(dtype):
+    """The positions of the template parameters that a type names."""
+    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, _innermost
+    dtype = _innermost(dtype)
+    if isinstance(dtype, (TypeParameter, ValueParameter)):
+        return {dtype.index}
+    if getattr(dtype, "cpp_template_member_type_pattern", False):
+        return _named(dtype.owner)
+    if getattr(dtype, "cpp_template_id_pattern", False):
+        return set().union(*map(_named, dtype.arguments))
+    return set(getattr(dtype, "named", ()))
+
+
+class _Retained:
+    """Tokens of a signature and the parameters that they can name."""
 
     cpp_dependent_type = True
-    cpp_retained_type = True
 
-    def __init__(self, parser, tokens, parameters, scope):
+    def __init__(self, parser, tokens, parameters, scope, operands=()):
         self.parser, self.tokens, self.scope = parser, tuple(tokens), scope
         self.parameters = tuple(parameters)
+        # The parameters of the function that a trailing result type can name.
+        self.operands = tuple(operands)
         self.serial = declaration_serial()
         self.coord = self.tokens[0].coord
         indices = {parameter.name: parameter.index for parameter in self.parameters if parameter.name}
+        positions = {operand.name: index for index, operand in enumerate(self.operands) if operand is not None}
         key, named = [], set()
         for position, token in enumerate(self.tokens):
             index = indices.get(token.value) if token.kind == "ID" else None
-            if index is None or position and self.tokens[position - 1].value in (":", "::"):
+            before = self.tokens[position - 1].value if position else ""
+            if token.kind == "ID" and token.value in positions and before not in (":", "::", ".", "->"):
+                key.append("%" + str(positions[token.value]))
+                named |= _named(self.operands[positions[token.value]].dtype)
+            elif index is None or before in (":", "::"):
                 key.append(token.value)
             else:
                 key.append(index)
@@ -58,43 +90,114 @@ class RetainedType:
             digest = ((digest ^ byte) * 0x100000001b3) & 0xffffffffffffffff
         return "pcc_type_" + format(digest, "016x")
 
-    def bind(self, arguments):
-        """The type for these template arguments, or this type while one that it names is unknown."""
+    def _parse(self, arguments, parse):
+        """What the tokens give for these template arguments, or None while one that they name is unknown."""
         from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
         from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, dependent
         given = [(parameter, argument) for parameter, argument in zip(self.parameters, arguments)
                  if argument is not None]
         if not self.named <= {parameter.index for parameter, _ in given}:
-            return self
+            return None
         if any(parameter.index in self.named and not isinstance(argument, VALUE_ARGUMENTS) and dependent(argument)
                for parameter, argument in given):
             raise CppDiagnostic("cpp.unsupported.class-templates",
                                 "this type does not yet accept a dependent template argument", self.coord)
         parser = self.parser
         scope = parameter_scope(self.scope, [parameter for parameter, _ in given], [argument for _, argument in given])
+        if self.operands:
+            from pcc.frontends.cpp.retained_templates import bind_type
+            for operand in self.operands:
+                if operand is not None and _named(operand.dtype) <= {parameter.index for parameter, _ in given}:
+                    scope.declare(Symbol(operand.name, "value", operand.coord,
+                                         dtype=bind_type(parser, operand.dtype, arguments), c_name=operand.name))
         saved = enter(parser, self.tokens, scope, scope, self.serial)
         try:
-            dtype = parser._type(check_lowering=False)
+            result = parse(parser)
             if parser._peek().kind != "EOF":
-                raise CppDiagnostic("cpp.unsupported.syntax", "this type-specifier is not implemented",
+                raise CppDiagnostic("cpp.unsupported.syntax", "this form in a signature is not implemented",
                                     parser._peek().coord)
-            return dtype
+            return result
         except CppDiagnostic as error:
+            if self.operands and error.code in _INVALID_OPERANDS and "while instantiating" not in error.message:
+                raise SubstitutionFailure(error.code, error.message, error.coord)
             raise noted(error, "in the signature of a function template")
         finally:
             leave(parser, saved)
 
 
+class RetainedType(_Retained):
+    """One type-specifier."""
+
+    cpp_retained_type = True
+
+    def bind(self, arguments):
+        """The type for these template arguments, or this type while one that it names is unknown."""
+        dtype = self._parse(arguments, lambda parser: parser._type(check_lowering=False))
+        return self if dtype is None else dtype
+
+
+class RetainedArgument(_Retained):
+    """One expression in the argument list of a class template-id."""
+
+    cpp_retained_argument = True
+
+    def value(self, arguments, dtype):
+        """The argument for a parameter of type `dtype`."""
+        from pcc.frontends.cpp.templates import convert_integral_argument
+
+        def parse(parser):
+            parser.constant_manifest = 1
+            expression = parser._expression()
+            parser._require_value(expression)
+            return convert_integral_argument(expression, dtype, parser.types, self.coord)
+        value = self._parse(arguments, parse)
+        return self if value is None else value
+
+
+def holds_tokens(dtype):
+    """The part of this signature type that has no encoding in a symbol name, or None."""
+    from pcc.frontends.cpp.templates import _innermost
+    dtype = _innermost(dtype)
+    if (getattr(dtype, "cpp_retained_type", False) or getattr(dtype, "cpp_retained_argument", False)
+            or getattr(dtype, "cpp_omitted_default", False)):
+        return dtype
+    if getattr(dtype, "cpp_template_member_type_pattern", False):
+        return holds_tokens(dtype.owner)
+    if getattr(dtype, "cpp_template_id_pattern", False):
+        for argument in dtype.arguments:
+            found = holds_tokens(argument)
+            if found is not None:
+                return found
+    return None
+
+
 def here(parser):
     """Whether the type-specifier at the cursor keeps its tokens."""
-    return parser.signature_parameters is not None and ahead(
-        parser, parser.cursor.position, parser.signature_parameters[0])
+    if parser.signature_parameters is None:
+        return False
+    reader = _Reader(parser, parser.signature_parameters[0])
+    position = reader.specifier(parser.cursor.position)
+    return position is not None and reader.needs_arguments and not reader.class_template_id
+
+
+def argument_here(parser):
+    """The expression argument at the cursor that keeps its tokens, or None."""
+    if parser.signature_parameters is None:
+        return None
+    parameters, scope = parser.signature_parameters[:2]
+    reader = _Reader(parser, parameters)
+    start = parser.cursor.position
+    (after, half), _, _ = reader._argument((start, 0))
+    if not reader.needs_arguments:
+        return None
+    parser.cursor.position = after if half else after - 1
+    return RetainedArgument(parser, parser.cursor.tokens[start:parser.cursor.position], parameters, scope)
 
 
 def take(parser, typename):
     """The type-specifier at the cursor. `typename` is the token before it, if any."""
     from pcc.frontends.cpp.parser import CppToken
-    parameters, scope = parser.signature_parameters
+    parameters, scope, *operands = parser.signature_parameters
     index, half = _Reader(parser, parameters).specifier(parser.cursor.position)
     tokens = list(parser.cursor.tokens[parser.cursor.position:index])
     if typename is not None:
@@ -103,7 +206,7 @@ def take(parser, typename):
     if half:
         tokens.append(CppToken(parser._peek().kind, ">", parser._peek().coord))
         parser.cursor.take_half()
-    return RetainedType(parser, tokens, parameters, scope)
+    return RetainedType(parser, tokens, parameters, scope, operands)
 
 
 def ahead(parser, index, parameters):
@@ -129,11 +232,19 @@ class _Reader:
         self.parser, self.tokens = parser, parser.cursor.tokens
         self.names = {parameter.name: parameter for parameter in parameters if parameter.name}
         self.needs_arguments = False
+        # Whether the last specifier is `C<...>` for a class template C.
+        self.class_template_id = False
 
     def specifier(self, index):
         from pcc.frontends.cpp.parser import _KEYWORDS
         tokens = self.tokens
-        index += tokens[index].value == "typename"
+        self.class_template_id = False
+        if tokens[index].value == "decltype" and len(self.parser.signature_parameters or ()) > 2:
+            self.needs_arguments = True
+            from pcc.frontends.cpp.retained_templates import attribute_end
+            return attribute_end(tokens, index), 0
+        typename = tokens[index].value == "typename"
+        index += typename
         parameter, depth, position = None, 0, (self._separator(index), 0)
         while True:
             index = position[0] + (tokens[position[0]].value == "template")
@@ -153,6 +264,10 @@ class _Reader:
             position = following, 0
         if parameter is not None and depth > 2:
             self.needs_arguments = True
+        if parameter is None and not typename and position[0] != index + 1:
+            symbol = named_symbol(self.parser, index)
+            self.class_template_id = (symbol is not None and symbol.kind == "class-template"
+                                      and not symbol.dtype.variadic)
         return position
 
     def _separator(self, index):
