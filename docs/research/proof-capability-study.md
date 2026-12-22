@@ -47,6 +47,24 @@ logic: what a name refers to, what a statement means, and what a cache claims.
 | 11 | Contracts, invariants and obligations on Python source | User programs | no | 3,000-6,000 |
 | 12 | Heap logic with ownership and reachability | Runtime, collector, mutable objects | probably none | 5,000-25,000 |
 
+Capability 2 exists for natural numbers since 2026-12-22. In checked source,
+`return linear(h1, h2)` proves `<=`, `<`, `==`, `Eq`, conjunctions of
+comparisons, their negations, and `Empty` from contradictory facts:
+
+- The search (`linear_search.py`) is not trusted. It finds one multiplier for
+  each fact with an exact simplex method, or values that satisfy the facts and
+  refute the goal, which the error message shows.
+- The certificate checker (`linear.py`) is an ordinary checked program with a
+  proof that a passing check is a contradiction. The kernel gained no rule.
+- On the maintainer's machine loading the library takes about 0.25 s and a
+  small goal about 10 ms. Thirty facts that are all needed take about 3 s.
+
+Its limits: no negative numbers and so no Python `int` yet, no reason that
+needs divisibility, no `a != b` facts, and no product of two variables beyond
+treating it as one unknown. A constant to the right of `+` is unfolded one by
+one: write `9223372036854775807 + n`, not `n + 9223372036854775807`.
+The range certificates keep their handwritten proofs, which load faster.
+
 An impredicative sort of propositions should not simply be added. By reading,
 it would combine with the current descent rule, which counts `f(x)` as smaller
 than the constructor holding `f`, into a proof of `Empty`.

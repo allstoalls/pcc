@@ -469,8 +469,8 @@ members computes, and none may occur in a member's type.
 
 Known limits: no universe polymorphism, no mutually defined families, no
 definitional eta for records, no recursion through a projection (recursion
-on an accessibility proof does check), no higher-order inference of type parameters, no holes and
-no automation. Indices in a constructor's base class are evaluated by CPython
+on an accessibility proof does check), no higher-order inference of type parameters, no holes, and
+no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
 machine integers once the kernel has found each definition identical to its

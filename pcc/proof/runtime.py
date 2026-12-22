@@ -19,6 +19,8 @@ name            in the logic                when the module runs
 ``impossible``  a case with no instances    raises if ever reached
 ``rewrite``     replaces the left side of   its second argument
                 an equation in the goal
+``linear``      a proof found by linear     the proof ``Refl()``
+                arithmetic from its facts
 ==============  ==========================  =================================
 """
 
@@ -84,3 +86,9 @@ def impossible(witness):
 
 def rewrite(equation, value):
     return value
+
+
+def linear(*facts):
+    from pcc.proof.prelude import Refl
+
+    return Refl()

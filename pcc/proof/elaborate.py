@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, Context, KernelError
+from pcc.proof.linear_search import LINEAR, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
 from pcc.proof.surface import (
@@ -127,6 +128,7 @@ BUILTIN_SCOPE = {
     "Implicit": Global("special", special="Implicit"),
     "impossible": Global("special", special="impossible"),
     "rewrite": Global("special", special="rewrite"),
+    "linear": Global("special", special="linear"),
 }
 
 
@@ -394,6 +396,9 @@ class Elaborator:
             if name not in exported:
                 self.fail(declaration.line, f"{declaration.module} does not define {name}")
             self.define(local_name, exported[name], declaration.line)
+            if exported[name].special == "linear":
+                # Its theorems must be declared before any proof uses them.
+                self.session.load(LINEAR.rstrip("."), self.path, declaration.line)
 
     # -- metavariables -------------------------------------------------------
 
@@ -681,6 +686,8 @@ class Elaborator:
             return apps(Const("ite"), [carrier, test, then, orelse])
         if self._is_special(local, e, "rewrite"):
             return self.rewrite(local, e, expected)
+        if self._is_special(local, e, "linear"):
+            return self.linear(local, e, expected)
         if isinstance(e, (SCall, SIndex)):
             term, type_value = self.application(local, e, expected)
             self.constrain(local, type_value, expected, e.line)
@@ -945,8 +952,11 @@ class Elaborator:
             return Pi(parameter, domain, codomain), VSort(max(domain_level, codomain_level))
         if entry.special == "impossible":
             self.fail(e.line, "impossible(...) is written as a whole statement: return impossible(x)")
-        if entry.special == "rewrite":
-            self.fail(e.line, "the type rewrite(...) must have is not known here; return it directly")
+        if entry.special in ("rewrite", "linear"):
+            self.fail(
+                e.line,
+                f"the type {entry.special}(...) must have is not known here; return it directly",
+            )
         self.fail(e.line, f"{entry.special} cannot be used in an expression")
 
     def rewrite(self, local, e, expected):
@@ -986,6 +996,27 @@ class Elaborator:
         return apps(
             Const(f"{prelude}.subst"), [carrier, right, left, motive, backwards, value_term]
         )
+
+    def linear(self, local, e, expected):
+        """``linear(h1, h2)`` proves a goal that follows by linear arithmetic.
+
+        The result is an ordinary use of the theorems in ``pcc.proof.linear``.
+        """
+        machine = self.kernel.machine(local.ctx)
+        proof = LinearProof(machine, local.depth, lambda value: self.show_value(local, value))
+        for argument in e.args:
+            term, type_value = self.infer(local, argument)
+            type_value = self.settle(local, type_value, e.line)
+            if not proof.add_fact(self.zonk(local, term), type_value):
+                proof.ignored.append(self.show_value(local, type_value))
+        goal = self.settle(local, expected, e.line)
+        try:
+            return proof.prove(goal)
+        except NoProof as reason:
+            self.fail(
+                e.line,
+                f"linear arithmetic does not prove {self.show_value(local, goal)}: {reason}",
+            )
 
     # -- operators -----------------------------------------------------------
 

@@ -156,8 +156,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    `pcc-llm` now owns the engine and the external package's Metal checks.
    PCC owns kernel compilation and device execution. The Harness half follows
    M3. Native execution (M2) waits for a current pcc1. The [proof checker](research/agda-class-proof-checker-exploration.md)
-   meets the P2 exit. Before P3 it needs universe levels as parameters and linear
-   integer arithmetic ([study](research/proof-capability-study.md)). Take a named branch when requested. For “推进架构演进”
+   meets the P2 exit and proves linear goals on natural numbers automatically.
+   Before P3 it needs Python integers in that automation and universe levels as
+   parameters ([study](research/proof-capability-study.md)). Take a named branch when requested. For “推进架构演进”
    follow the [IR checks](design/pcc-ir-optimization.md) from `--next` through
    `--check-round` and the selected consumer.
 7. **CPython replacement and standard library.** Advance the obligations in
