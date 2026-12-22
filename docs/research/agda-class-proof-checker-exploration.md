@@ -394,15 +394,12 @@ checker accepts wrong proofs, so the negative corpus has to exist from P1.
    core underneath.
 5. Location: inside pcc with a public command, or a sibling project that pcc
    compiles until P3 shows the native checker working.
-6. Equality: matching uses the deletion rule, so uniqueness of identity proofs
-   holds, which contradicts univalence. The options are a second equality
-   beside the strict one, a mode chosen per module that forbids deletion, or
-   strict equality only. The [study](proof-capability-study.md#choice-1-equality)
-   measures what each would cost the existing proofs.
-7. What "required" means for Python outside the checked fragment: which
-   properties a program must prove, and what happens to code that has no
-   proof. The compiler contract keeps Python semantics either way. The
-   [study](proof-capability-study.md#choice-2-what-required-means) lists options.
+6. Equality. Decided on 2026-12-22: uniqueness of identity proofs holds only at
+   first-order data, so univalence is not refuted
+   ([reasons and rules](proof-capability-study.md#choice-1-equality)).
+7. What "required" means. Decided on 2026-12-22: every contract and every
+   optimization that removes a check needs a proof, and a module may opt in to
+   more ([options](proof-capability-study.md#choice-2-what-required-means)).
 
 ## Evidence boundary
 
@@ -422,10 +419,10 @@ Layers in `pcc/proof/`, trusted first:
 
 - `terms`, `machine`: de Bruijn terms, values with closures, case trees;
   evaluation, readback and conversion with eta for functions.
-- `kernel`: the trusted checker. Inductive families must be strictly positive,
-  live in `Type`, and take small arguments and indices. A function is a case
+- `kernel`: the trusted checker. Inductive families must be strictly positive
+  and live in a universe as large as their arguments and indices. A function is a case
   tree: splits must cover exactly the constructors whose indices unify
-  (deletion, solution, injectivity, conflict, cycle), and recursion must
+  (deletion at first-order data only, solution, injectivity, conflict, cycle), and recursion must
   terminate by the size-change principle, also across a group of functions that
   call each other. A family may occur inside a parameter of another family
   that uses it strictly positively, such as `List[Tree]`. A `With` node abstracts the

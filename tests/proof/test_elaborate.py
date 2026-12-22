@@ -653,8 +653,11 @@ def test_rejects_a_type_stored_in_a_small_data_type(tmp_path):
         @dataclass(frozen=True)
         class MkCode(Code):
             carrier: Type
+
+        def small(c: List[Code]) -> Nat:
+            return 0
         """,
-        "large type",
+        "Type",
     )
 
 

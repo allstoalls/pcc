@@ -443,8 +443,19 @@ def test_rejects_a_large_index():
 
 def test_rejects_a_data_type_outside_type():
     kernel = base_kernel()
-    with pytest.raises(KernelError, match="must end in Type"):
-        kernel.add_data("Big", 0, core(TYPE1), [])
+    with pytest.raises(KernelError, match="must end in a universe"):
+        kernel.add_data("Big", 0, core(NAT), [])
+
+
+def test_data_that_contains_types_lives_in_a_larger_universe():
+    kernel = base_kernel()
+    kernel.add_data("Code", 0, Sort(1), [("code", core(fn(TYPE, C("Code"))))])
+    # The larger family cannot be put back into a small one.
+    with pytest.raises(KernelError, match="large type"):
+        data(kernel, "Box", [], [], [("box", [("c", C("Code"))], [])])
+    # Nor may a family hold the universe it lives in.
+    with pytest.raises(KernelError, match="large type"):
+        kernel.add_data("Loop", 0, Sort(1), [("loop", core(fn(TYPE1, C("Loop"))))])
 
 
 def test_rejects_a_constructor_of_another_type():

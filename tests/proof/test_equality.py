@@ -134,26 +134,135 @@ def inject(n: Nat, m: Nat, p: Eq[Mk[0](n), Mk[0](m)]) -> Eq[n, m]:
 
 
 def test_a_solution_may_not_go_in_a_circle_through_types(tmp_path):
+    """``x`` would be ``g(y)`` where the type of ``y`` mentions ``x``."""
     rejects(
         tmp_path,
         """
-class Fin[n: Nat](Data):
+def circle[P: Fn[Nat, Type], x: Nat](g: Fn[P(x), Nat], y: P(x), e: Eq[x, g(y)]) -> Eq[x, g(y)]:
+    match e:
+        case Refl():
+            return Refl()
+""",
+        "cannot decide whether e can be Refl",
+    )
+
+
+# -- equality between types --------------------------------------------------
+
+SAME = """
+class Same[A: Type, B: Type](Data):
     pass
 
 @dataclass(frozen=True)
-class FZero[n: Nat](Fin[suc(n)]):
+class Identical[A: Type](Same[A, A]):
     pass
 
-def circle(g: Pi[Nat, lambda n: Fn[Fin[n], Nat]], x: Nat, y: Fin[x], p: Eq[x, g(x)(y)]) -> Nat:
+def cast[A: Type, B: Type](p: Same[A, B], x: A) -> B:
     match p:
-        case Refl():
-            return 0
+        case Identical():
+            return x
 
-def circle_through_type(g: Fn[Nat, Nat], F: Fn[Nat, Type], h: Pi[Nat, lambda n: Fn[F(n), Nat]],
-                        x: Nat, y: F(x), p: Eq[x, h(0)(y)]) -> Nat:
-    match p:
-        case Refl():
-            return 0
+"""
+
+
+def test_types_can_be_compared_and_stored(tmp_path):
+    check(
+        tmp_path,
+        SAME
+        + """
+class Monoid(Data):
+    pass
+
+@dataclass(frozen=True)
+class MkMonoid(Monoid):
+    carrier: Type
+    unit: carrier
+    join: Fn[carrier, Fn[carrier, carrier]]
+    left_unit: Pi[carrier, lambda x: Eq[join(unit)(x), x]]
+
+def unit_of(m: Monoid) -> m.carrier:
+    return m.unit
+
+def flip_flip(b: Bool) -> Eq[not (not b), b]:
+    match b:
+        case True:
+            return Refl()
+        case False:
+            return Refl()
+
+# A theorem may take univalence, here for functions that undo each other.
+def from_equivalence(
+    ua: Pi[Type, lambda A: Pi[Type, lambda B: Pi[Fn[A, B], lambda f: Pi[Fn[B, A], lambda g:
+        Fn[Pi[A, lambda x: Eq[g(f(x)), x]],
+           Fn[Pi[B, lambda y: Eq[f(g(y)), y]], Same[A, B]]]]]]],
+) -> Same[Bool, Bool]:
+    return ua(Bool)(Bool)(lambda b: not b)(lambda b: not b)(flip_flip)(flip_flip)
 """,
-        "cannot decide whether p can be Refl",
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        # Each of these would refute univalence, which swaps True and False.
+        (
+            "def only(p: Same[Bool, Bool]) -> Eq[cast(p, True), True]:\n"
+            "    match p:\n        case Identical():\n            return Refl()\n",
+            "cannot decide whether p can be Identical",
+        ),
+        (
+            "def apart(p: Same[Bool, Nat]) -> Empty:\n"
+            "    match p:\n        case _:\n            return impossible(p)\n",
+            "Identical",
+        ),
+        (
+            "def inside[A: Type, B: Type](p: Same[List[A], List[B]]) -> Same[A, B]:\n"
+            "    match p:\n        case Identical():\n            return Identical()\n",
+            "cannot decide whether p can be Identical",
+        ),
+    ],
+)
+def test_nothing_is_concluded_from_an_equality_of_types(tmp_path, body, message):
+    rejects(tmp_path, SAME + body, message)
+
+
+def test_descent_needs_a_declared_data_type(tmp_path):
+    """The loop that univalence turns into a proof of ``Empty``.
+
+    ``Only`` is equivalent to ``Fn[Empty, Only]``.  Matching ``p`` makes ``X``
+    the type ``Only``, and then ``f`` looks like a part of ``x``.
+    """
+    source = SAME + """
+class Only(Data):
+    pass
+
+@dataclass(frozen=True)
+class Wrap(Only):
+    inner: Fn[Empty, Only]
+
+def never(X: Type, p: Same[Only, X], x: X, e: Same[Only, Fn[Empty, Only]]) -> Empty:
+    match p:
+        case Identical():
+            match x:
+                case Wrap(f):
+                    return never(Fn[Empty, Only], e, f, e)
+"""
+    rejects(tmp_path, source, "not structurally decreasing")
+
+
+def test_a_family_that_stores_types_cannot_store_itself_as_one(tmp_path):
+    rejects(
+        tmp_path,
+        """
+class Code(Data):
+    pass
+
+@dataclass(frozen=True)
+class MkCode(Code):
+    carrier: Type
+
+def self_code() -> Code:
+    return MkCode(Code)
+""",
+        "is required",
     )

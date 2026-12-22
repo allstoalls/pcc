@@ -1572,20 +1572,49 @@ class Elaborator:
             self.reserve(constructor.name, constructor.line)
         family_local, family_binders = self.telescope(Local(), declaration.tparams)
         name = self.qualified(declaration.name)
-        family_type = self._pis(family_binders, Sort(0))
         arity = len(family_binders)
         flags = tuple(parameter.implicit for parameter in declaration.tparams)
         provisional = Global("data", name, implicit=flags)
+        level = 0
+        while True:
+            family_type = self._pis(family_binders, Sort(level))
+            needed, nparams, built, entries = self._constructors(
+                declaration, constructors, provisional, family_local, family_type
+            )
+            if needed <= level:
+                break
+            level = needed
+        self.kernel.add_data(name, nparams, family_type, built)
+        self.define(declaration.name, provisional, declaration.line)
+        self.declared(declaration.name, provisional)
+        for constructor, entry in entries:
+            self.define(constructor.name, entry, constructor.line)
+            self.session.fields[entry.name] = entry.explicit
+            self.declared(constructor.name, entry)
+        self.project(name, entries)
+
+    def _constructors(self, declaration, constructors, provisional, family_local, family_type):
+        """Elaborate constructors while the family is visible without them.
+
+        Also returns the universe the family needs: the largest among those of
+        its indices and constructor arguments.  The real declaration comes
+        later and replaces the provisional one.
+        """
+        name = provisional.name
+        arity = len(provisional.implicit)
         self.kernel.open_data(name, family_type)
         self.define(declaration.name, provisional, declaration.line)
         built = []
         entries = []
         try:
-            # The family is visible, without constructors, while their types
-            # are elaborated; the real declaration replaces it below.
             drafts = [self._constructor_draft(name, arity, constructor) for constructor in constructors]
             nparams = self._parameter_count(name, arity, drafts)
+            ctx = family_local.ctx
+            needed = max(
+                [self.kernel.sort_of_value(ctx, kind) for kind in ctx.types[nparams:]], default=0
+            )
             for constructor, draft in zip(constructors, drafts):
+                needed = max(needed, self._argument_level(nparams, draft))
                 ctype, positions = self._constructor_type(name, nparams, constructor, draft)
                 cname = self.qualified(constructor.name)
                 built.append((cname, ctype))
@@ -1604,14 +1633,21 @@ class Elaborator:
         finally:
             del self.scope[declaration.name]
             self.kernel.abort()
-        self.kernel.add_data(name, nparams, family_type, built)
-        self.define(declaration.name, provisional, declaration.line)
-        self.declared(declaration.name, provisional)
-        for constructor, entry in entries:
-            self.define(constructor.name, entry, constructor.line)
-            self.session.fields[entry.name] = entry.explicit
-            self.declared(constructor.name, entry)
-        self.project(name, entries)
+        return needed, nparams, built, entries
+
+    def _argument_level(self, nparams, draft):
+        """The largest universe among a constructor's non-parameter arguments."""
+        local, _, _, result_args = draft
+        machine = self.kernel.machine(local.ctx)
+        parameters = {machine.force(value).head.level for value in result_args[:nparams]}
+        return max(
+            (
+                self.kernel.sort_of_value(local.ctx, kind)
+                for level, kind in enumerate(local.ctx.types)
+                if level not in parameters
+            ),
+            default=0,
+        )
 
     def project(self, family, entries):
         """Declare a projection for each field of a one-constructor family.

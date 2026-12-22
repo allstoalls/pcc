@@ -9,8 +9,9 @@ The kernel accepts three kinds of declaration and nothing else:
 There is no way to add an axiom.  Every declaration is checked from scratch:
 
 * terms are typed by plain inference; conversion is the machine's;
-* a data type must be strictly positive, live in ``Sort 0`` and take only
-  small constructor arguments and indices; it may occur inside a parameter of
+* a data type must be strictly positive and live in a sort at least as large as
+  those of its constructor arguments and indices, so ``Sort 0`` holds no data
+  that contains types; it may occur inside a parameter of
   another family only where that family uses the parameter strictly positively
   and no later parameter or index has a type that mentions it;
 * a case tree must split only on undetermined variables of data type, give
@@ -478,7 +479,7 @@ class Kernel:
     def add_data(self, name, nparams, type_term, constructors):
         """Declare an inductive family.
 
-        ``type_term`` is ``Pi params. Pi indices. Sort 0``.  Each constructor
+        ``type_term`` is ``Pi params. Pi indices. Sort n``.  Each constructor
         is ``(name, type)`` with type ``Pi params. Pi args. D params indices``.
         """
         self._require_idle()
@@ -490,15 +491,14 @@ class Kernel:
         machine = self.machine(Context())
         ctx = Context()
         telescope = machine.force(machine.evaluate(type_term, ()))
+        level = self._family_level(name, type_term)
         count = 0
         while isinstance(telescope, VPi):
-            if count >= nparams and self.sort_of_value(ctx, telescope.domain) != 0:
+            if count >= nparams and self.sort_of_value(ctx, telescope.domain) > level:
                 raise KernelError(f"{name}: index {telescope.name} has a large type")
             ctx = ctx.extend(telescope.name, telescope.domain)
             telescope = machine.force(machine.apply_closure(telescope.closure, var(count)))
             count += 1
-        if not (isinstance(telescope, VSort) and telescope.level == 0):
-            raise KernelError(f"{name}: a data type must end in Type")
         if count < nparams or nparams < 0:
             raise KernelError(f"{name}: fewer binders than declared parameters")
         seen = set()
@@ -532,6 +532,18 @@ class Kernel:
             del self.sig.datas[name]
             raise
 
+    def _family_level(self, name, type_term):
+        """The ``n`` in a family's type ``Pi ... . Sort n``."""
+        machine = self.machine(Context())
+        telescope = machine.force(machine.evaluate(type_term, ()))
+        count = 0
+        while isinstance(telescope, VPi):
+            telescope = machine.force(machine.apply_closure(telescope.closure, var(count)))
+            count += 1
+        if not isinstance(telescope, VSort):
+            raise KernelError(f"{name}: a data type must end in a universe")
+        return telescope.level
+
     def _parameter_is_positive(self, data, cname, position):
         """Whether a constructor uses parameter ``position`` strictly positively."""
         machine = self.machine(Context())
@@ -562,9 +574,10 @@ class Kernel:
             ctx = ctx.extend(mine.name, mine.domain)
             mine = machine.force(machine.apply_closure(mine.closure, var(position)))
             theirs = machine.force(machine.apply_closure(theirs.closure, var(position)))
+        family_level = self._family_level(data.name, data.type)
         nargs = 0
         while isinstance(mine, VPi):
-            if self.sort_of_value(ctx, mine.domain) != 0:
+            if self.sort_of_value(ctx, mine.domain) > family_level:
                 raise KernelError(f"{cname}: argument {mine.name} has a large type")
             self._check_positive(ctx, data, cname, mine.domain)
             ctx = ctx.extend(mine.name, mine.domain)
@@ -789,8 +802,8 @@ class Kernel:
         while isinstance(telescope, VPi):
             telescope = machine.force(machine.apply_closure(telescope.closure, var(count)))
             count += 1
-        if not (isinstance(telescope, VSort) and telescope.level == 0):
-            raise KernelError(f"{name}: a data type must end in Type")
+        if not isinstance(telescope, VSort):
+            raise KernelError(f"{name}: a data type must end in a universe")
         self.sig.datas[name] = DataInfo(name, type_term, 0, count)
         self._pending = ("data", (name,))
 

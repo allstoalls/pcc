@@ -7,7 +7,8 @@ Costs in lines are estimates, not measurements. "Kernel" below means
 `terms`, `machine` and `kernel` in `pcc/proof/`, about 1,800 lines.
 
 The [route](agda-class-proof-checker-exploration.md#recommendation-staged-route)
-owns the milestones. The two choices at the end belong to the maintainer.
+owns the milestones. The maintainer took option B in both choices at the end
+on 2026-12-22.
 
 ## Defects the study found, now fixed
 
@@ -94,8 +95,21 @@ compare a natural number with itself, where uniqueness is provable.
 | B. Allow the deletion step only at first-order data such as `Nat`, `Bool` and syntax trees | Existing proofs keep checking, by the measurement above. A theorem may take univalence as a hypothesis; it would not compute | about 300 kernel lines; index injectivity, descent and solution order must change together; needs capability 5 |
 | C. B, and later a separate kernel whose equality is a path | Univalence that computes, and quotients | 10,000-17,000 further lines and a second theory to keep sound |
 
-Recommendation: B before P3 fixes a native kernel, with C open as a separate
-kernel. B is the only step that keeps every later choice available.
+**Decided: B**, with C left open as a separate kernel. B is implemented:
+
+- The kernel drops `t = t` only at a type it recognizes as first-order data.
+- An indexed constructor is taken apart only if its index types are such data.
+- A solution may not make a variable depend on itself through types.
+- A parameter counts as decreasing only if its declared type is a data type or
+  a function into one. Without this rule univalence would give a proof of
+  `Empty`; a test holds that attack.
+- A family that stores types or is indexed by them lives in the next universe,
+  so equality of types can be stated and a theorem can take univalence as a
+  hypothesis.
+
+All earlier proofs check unchanged. Still missing: universe levels as
+parameters. Until then `Eq` compares elements of small types only, and a file
+that compares types declares its own family.
 
 ## Choice 2: what "required" means
 
@@ -107,9 +121,9 @@ Python semantics hold in every option.
 | B. A, and checked modules | Also, in a module that opts in: no uncaught exception, bounds, declared effects | A module that opts in fails to build; others follow A |
 | C. Every program | The properties of B for all code | Does not build. Most existing packages, NumPy included, would stop working |
 
-Recommendation: B for user code, with pcc's own modules opted in one component
-at a time and the unproved ones listed. C can be reached later by making the
-opt-in the default.
+**Decided: B** for user code, with pcc's own modules opted in one component at
+a time and the unproved ones listed. C can be reached later by making the
+opt-in the default. Not implemented yet.
 
 Today neither holds: the range proof for raw integers asks the kernel only
 when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
@@ -119,6 +133,6 @@ when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
 - No other system was run. Claims about their size and speed were read, not
   reproduced; for two of them only documentation or a partial source tree was
   available.
-- Option B's kernel rules are not implemented; the measurement shows which
-  steps existing proofs use, not that the new rules are sound.
+- The new equality rules have tests and a written argument, not a proof that
+  they are consistent with univalence.
 - Nothing here has run under native pcc1.
