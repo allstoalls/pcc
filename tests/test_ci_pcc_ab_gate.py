@@ -246,7 +246,7 @@ def marker_fixture():
                   for node in selection for phase in ("setup", "call", "teardown"))
     events.append(dict(event="finish", exitstatus=0))
     artifact.rows["pytest/live.jsonl"] = b"\n".join(json.dumps(row).encode() for row in events)
-    artifact.put("pytest/result.json", dict(status="COMPLETE", returncode=0, timeout_s=1800,
+    artifact.put("pytest/result.json", dict(status="COMPLETE", returncode=0, timeout_s=gate.INTEGRATION_SECONDS,
                  max_tree_rss_bytes=3 * 1024**3, peak_tree_rss_bytes=1024, post_exit_cleanup_pids=[],
                  darwin_preflight_reserve_bytes=536870912,
                  memory_budget_selection=dict(selection_kind="automatic", default_ceiling_bytes=4294967296,
@@ -254,7 +254,7 @@ def marker_fixture():
                  max_tree_rss_bytes=3 * 1024**3)))
     source = dict(commit="a" * 40, clean_commit=True, source_sha256="d" * 64)
     artifact.put("receipt.json", dict(status="PASS", platform="macos-arm64", marker="integration", partition="bootstrap",
-                 producer=gate.lease(arm()), source=source, bundle=dict(source=source, producer=gate.lease(arm())), timeout_s=1800,
+                 producer=gate.lease(arm()), source=source, bundle=dict(source=source, producer=gate.lease(arm())), timeout_s=gate.INTEGRATION_SECONDS,
                  guard_result_sha256=hashlib.sha256(artifact.bytes("pytest/result.json")).hexdigest()))
     return artifact
 
@@ -392,7 +392,9 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert "1073741824" in source or "1024**3" in source or "1024 ** 3" in source
     assert "90" in source
     markers = (ROOT / "scripts/ci_pytest_markers.py").read_text()
-    assert 'TIMEOUTS = {"not integration": 2400, "integration": 1800}' in markers
+    assert 'TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}' in markers
+    from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
+    assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
     assert 'len(inventories) == 6' in markers
 
 

@@ -1986,7 +1986,7 @@ def assert_workflow_job_budgets(text):
         "windows-rss-publication": 10,
         "other-platform-native-wheel": 360,
         "pcc1-package-parity": 200,
-        "pytest-markers": 60,
+        "pytest-markers": 80,
         "cpp17": 15,
         "pcc-ab-qualification": 5,
         "pcc-compile-ab": 200,

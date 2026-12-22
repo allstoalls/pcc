@@ -100,7 +100,7 @@ This supplemental coverage is execution-pending until CI runs it; source
 review and harness unit tests are not native semantic acceptance.
 
 Each marker retains its existing watchdog allowance: 2400 seconds for
-non-integration and 1800 seconds for integration. Linux/Windows retain the
+non-integration and 3600 seconds for integration. Linux/Windows retain the
 16 GiB tree ceiling. macOS uses the existing observed-memory admission with a
 4 GiB ceiling, 2 GiB floor and 512 MiB reserve, never rounding a low observation
 up. Windows uses the real Job Object watchdog; POSIX uses the existing sampled

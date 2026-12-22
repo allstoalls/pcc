@@ -30,11 +30,11 @@ from scripts.ci_stage1_bundle import (
 )
 
 from scripts.ci_bootstrap_partition import (
-    BOOTSTRAP_NODES, PARTITIONS, partition_inventory, remaining_seconds, verify_union,
+    BOOTSTRAP_NODES, INTEGRATION_SECONDS, PARTITIONS, partition_inventory, remaining_seconds, verify_union,
     PRESSURE_MODULE, RUNTIME_PHASES, runtime_phase_inventory, combine_runtime_inventory,
 )
 
-TIMEOUTS = {"not integration": 2400, "integration": 1800}
+TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}
 FROZEN_SOURCE = "pcc/ir/optimization/integer_fold_contract.py"
 FROZEN_SHA256 = "8591c99dbd7eb97ae73b6151ecc1bab7def1d995a64c0b983e2200ba52df302a"
 RUNTIME_PROOF_PREFIX = "PCC_RUNTIME_PHASE_PROOF_SHA256="

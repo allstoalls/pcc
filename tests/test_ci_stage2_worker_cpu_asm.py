@@ -86,10 +86,10 @@ def model(tmp_path,monkeypatch):
     launch=emit(tmp_path/'launch.json',dict(schema='pcc.worker-cpu-pc-asm-coordinator.v1',status='launched',owner_sha256=file(prepath)['sha256'],pid=41,argv=argv))
     outer_command=['model pytest',m.NODE]
     outer=emit(tmp_path/'outer.json',dict(schema='pcc.process_tree_sample.v1',status='TIMEOUT',returncode=-15,command=outer_command,
-          cwd=str(ROOT),timeout_s=1800,environment={m.MARKER:'1','PCC_CI_STAGE1_MANIFEST_SHA256':file(files['bundle_manifest_path'])['sha256'],
+          cwd=str(ROOT),timeout_s=3600,environment={m.MARKER:'1','PCC_CI_STAGE1_MANIFEST_SHA256':file(files['bundle_manifest_path'])['sha256'],
           'PCC_CI_STAGE1_MANIFEST':str(ROOT/m.transport.BUNDLE_MANIFEST),'PCC_CURRENT_PCC1':image_path,
           'PCC_RUNTIME_ARCHIVE':stage_runtime,'PCC_MARKER_PARTITION':'bootstrap'}))
-    outer_owner=emit(tmp_path/'outer-owner.json',dict(status='FAIL',partition='bootstrap',marker='integration',platform='linux-x86_64',timeout_s=1800,source=FULL_SOURCE,producer=LEASE,manifest_sha256=file(files['bundle_manifest_path'])['sha256'],guard_result_sha256=file(outer)['sha256']))
+    outer_owner=emit(tmp_path/'outer-owner.json',dict(status='FAIL',partition='bootstrap',marker='integration',platform='linux-x86_64',timeout_s=3600,source=FULL_SOURCE,producer=LEASE,manifest_sha256=file(files['bundle_manifest_path'])['sha256'],guard_result_sha256=file(outer)['sha256']))
     return m,files,prepath,launch,t,stage,resources,outer,outer_owner
 
 @pytest.mark.parametrize('bad',['','parent-pid','worker-pid','wrong-map','bad-source','bad-count','bad-scope','outer-source-count','wrong-artifact','changed-input','outer-running','marker-off','fake-pass','missing-retire','wrong-route','wrong-period','wrong-resources','retry','marker'])

@@ -7,7 +7,8 @@ BOOTSTRAP_NODES = (
     "tests/python/gc/test_pcc_bootstrap_full_gc0.py::test_full_three_stage_bootstrap_self_gc0",
 )
 PARTITIONS = ("all", "bootstrap", "remainder")
-INTEGRATION_SECONDS = 1800
+# One envelope per platform for Stage2, Stage3 and the remaining integration tests.
+INTEGRATION_SECONDS = 3600
 PRESSURE_MODULE = "tests/python/test_gc_pressure_native.py"
 PRESSURE_NODES = tuple(
     PRESSURE_MODULE + "::test_pressure_executes_at_legal_gates_on_every_collector"
@@ -105,7 +106,7 @@ def combine_runtime_inventory(ordinary, pressure):
 
 
 def remaining_seconds(owner, *, source, producer, platform, manifest_sha256, guard):
-    """Account the original 1800 seconds once, including owner guard cleanup.
+    """Account the original integration seconds once, including owner guard cleanup.
 
     The artifact is downloaded by exact same-run/platform name. Unknown or
     malformed receipts cannot grant a fresh budget. A failed owner may still

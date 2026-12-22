@@ -20,6 +20,7 @@ from scripts import ci_stage1_bundle as bundle
 from scripts import ci_stage1_function_map as transport
 from scripts import pcc_worker_cpu_pc_report as report
 from scripts import pcc_worker_cpu_pc_launch as launch
+from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
 
 MODULE='pcc.frontends.python.codegen.class_gen'
 ENTRY='pcc/__main__.py'
@@ -307,7 +308,7 @@ def build_report(*,image_path,map_path,binding_path,stage_receipt_path,shared_re
              and type(outer.get('returncode')) is int and type(outer.get('command')) is list and outer['command'][-1]==NODE
              and outer_owner.get('guard_result_sha256')==outer_record['sha256'] and _full_source(outer_owner.get('source'))==source
              and outer_owner.get('producer')==lease and outer_owner.get('manifest_sha256')==bundle_record['sha256']
-             and outer.get('cwd')==original_root and outer.get('timeout_s')==1800
+             and outer.get('cwd')==original_root and outer.get('timeout_s')==INTEGRATION_SECONDS
              and type(guard_env) is dict and guard_env.get(MARKER)==('backend' if backend else '1')
              and guard_env.get('PCC_CI_STAGE1_MANIFEST_SHA256')==bundle_record['sha256']
              and guard_env.get('PCC_CI_STAGE1_MANIFEST')==str(Path(original_root)/transport.BUNDLE_MANIFEST)
@@ -315,7 +316,7 @@ def build_report(*,image_path,map_path,binding_path,stage_receipt_path,shared_re
              and guard_env.get('PCC_RUNTIME_ARCHIVE')==owner['runtime']['']['path']
              and guard_env.get('PCC_MARKER_PARTITION')=='bootstrap'
              and outer_owner.get('partition')=='bootstrap' and outer_owner.get('marker')=='integration'
-             and outer_owner.get('platform')=='linux-x86_64' and outer_owner.get('timeout_s')==1800
+             and outer_owner.get('platform')=='linux-x86_64' and outer_owner.get('timeout_s')==INTEGRATION_SECONDS
              and outer_owner.get('status') in ('PASS','FAIL')
              and (outer_owner['status']!='PASS' or (outer['status']=='COMPLETE' and outer['returncode']==0)),
              'ordinary outer bootstrap guard/terminal receipt differs')

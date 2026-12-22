@@ -31,7 +31,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
                     "cwd": gate.ROOT,
                     "env": dict(environment, PCC_WORKER_TREE_BUDGET_BYTES="17179869184"),
                     "log_path": directory / "target.stdout",
-                    "timeout": 1800,
+                    "timeout": 3600,
                     "rss_limit": 17179869184,
                 })
                 running = json.loads((directory / "result.json").read_text())
@@ -55,7 +55,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
         self.assertEqual(record["status"], "FAIL")
         self.assertEqual(record["error"], type(error).__name__ + ": " + str(error))
         self.assertEqual(record["seconds"], active_seconds + cleanup_seconds)
-        self.assertEqual(record["requested_timeout"], 1800)
+        self.assertEqual(record["requested_timeout"], 3600)
         self.assertEqual(record["requested_rss_limit"], 17179869184)
         self.assertIs(record["outer_performance_lock"], False)
         self.assertNotIn("returncode", record)
@@ -73,11 +73,11 @@ class WindowsGuardReceiptTests(unittest.TestCase):
             "manifest_sha256": "c" * 64,
         }
         owner = dict(identity, partition="bootstrap", marker="integration", status="FAIL",
-                     timeout_s=1800, guard_elapsed_s=elapsed)
+                     timeout_s=3600, guard_elapsed_s=elapsed)
         return partition.remaining_seconds(owner, guard=guard, **identity)
 
     def test_timeout_records_cleanup_and_still_exhausts_original_budget(self):
-        guard, elapsed = self.failed_guard(TimeoutError("stage deadline exceeded"), 1800, 0.25)
+        guard, elapsed = self.failed_guard(TimeoutError("stage deadline exceeded"), 3600, 0.25)
         self.assertGreater(guard["seconds"], guard["requested_timeout"])
         with self.assertRaisesRegex(ValueError, "BUDGET_EXHAUSTED: integration remainder UNRUN"):
             self.remaining(guard, elapsed)
@@ -87,7 +87,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
                       KeyboardInterrupt("interrupted")):
             with self.subTest(error=type(error).__name__):
                 guard, elapsed = self.failed_guard(error, 2.0, 0.25)
-                self.assertEqual(self.remaining(guard, elapsed), 1797)
+                self.assertEqual(self.remaining(guard, elapsed), 3597)
 
     def test_missing_or_undercounted_guard_time_still_fails_closed(self):
         guard, elapsed = self.failed_guard(RuntimeError("guard failed"), 2.0, 0.25)
@@ -115,7 +115,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
                 self.assertEqual(actual[6:], replaced)
                 self.assertEqual(receipt, directory / "windows-test-temp/receipt.json")
                 self.assertEqual(options["rss_limit"], 17179869184)
-                self.assertEqual(options["timeout"], 1800)
+                self.assertEqual(options["timeout"], 3600)
                 receipt.parent.mkdir()
                 receipt.write_text(json.dumps({"status": "PASS", "policy": "marker", "scopes": ["single"]}))
                 return {"command": actual, "peak_tree_rss": 123, "seconds": 0.2}

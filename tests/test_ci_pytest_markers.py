@@ -415,7 +415,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert '--platform ${{ matrix.platform.id }}' in job
     assert 'stage1-native-${{ matrix.platform.id }}-${{ github.sha }}-${{ github.run_attempt }}' in job
     assert 'cancel-in-progress: false' in workflow and 'queue: max' in workflow
-    assert gate.TIMEOUTS == {'not integration': 2400, 'integration': 1800}
+    assert gate.TIMEOUTS == {'not integration': 2400, 'integration': 3600}
     assert "--phase stage1${{ inputs.full_chain && ' --full-chain' || '' }}" in workflow
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in workflow
     assert 'timeout-minutes: 360' in workflow and 'timeout-minutes: 200' in workflow
@@ -558,7 +558,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
 def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path, monkeypatch):
     for platform_id in ('linux-x86_64', 'linux-aarch64', 'macos-arm64'):
         command = gate.watchdog_command(tmp_path, 'integration', platform_id)
-        assert command[command.index('--timeout') + 1] == '1800'
+        assert command[command.index('--timeout') + 1] == '3600'
         assert '--no-performance-lock' in command
         if platform_id == 'macos-arm64':
             assert command[command.index('--auto-tree-rss-ceiling-bytes') + 1] == '4294967296'
@@ -576,7 +576,7 @@ def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path,
     calls = []
     def windows_guard(command, **options):
         calls.append((command, options))
-        assert options['timeout'] == 1800 and options['rss_limit'] == 17179869184
+        assert options['timeout'] == 3600 and options['rss_limit'] == 17179869184
         assert options['env']['PCC_WORKER_TREE_BUDGET_BYTES'] == '17179869184'
         return {'command': command, 'peak_tree_rss': 123, 'seconds': 0.2}
     monkeypatch.setattr(platform_process_watchdog, 'run', windows_guard)
@@ -586,7 +586,7 @@ def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path,
     original = gate.execution_command(tmp_path, 'integration')
     command = json.loads((tmp_path / 'command.json').read_text())
     assert command == {'argv': original, 'original_argv': original, 'guarded_argv': ['guarded-owner', *original],
-                       'timeout': 1800, 'outer_performance_lock': False}
+                       'timeout': 3600, 'outer_performance_lock': False}
     assert result['status'] == 'COMPLETE' and result['command'] == command['guarded_argv']
     def timeout(*args, **kwargs):
         raise TimeoutError('native Job timeout')

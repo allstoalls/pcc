@@ -29,6 +29,9 @@ import zipfile
 REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
+# This controller runs without the scripts package; a test keeps this equal to
+# ci_bootstrap_partition.INTEGRATION_SECONDS.
+INTEGRATION_SECONDS = 3600
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
 DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH
@@ -434,7 +437,7 @@ def validate_marker(archive, arm, platform, marker, partition, source_hash):
     require(guard.get("status") == "COMPLETE" and guard.get("returncode") == 0,
             "original marker guard did not pass")
     timeout = receipt.get("timeout_s")
-    limit = 2400 if marker == "not integration" else 1800
+    limit = 2400 if marker == "not integration" else INTEGRATION_SECONDS
     require(type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= limit
             and (partition == "remainder" or timeout == limit), "original marker time envelope changed")
     timeout_key = "requested_timeout" if platform == "windows-x86_64" else "timeout_s"
@@ -507,7 +510,7 @@ def verify_arm(api, arm, files, root, *, candidate, context):
                 and remainder.get("owner_guard_elapsed_s") == owner.get("guard_elapsed_s")
                 and type(owner.get("guard_elapsed_s")) in (int, float)
                 and math.isfinite(owner["guard_elapsed_s"]) and owner["guard_elapsed_s"] >= 0
-                and 0 < remainder["timeout_s"] <= math.floor(1800 - owner["guard_elapsed_s"]),
+                and 0 < remainder["timeout_s"] <= math.floor(INTEGRATION_SECONDS - owner["guard_elapsed_s"]),
                 "owner/remainder reset the original integration budget or omitted nodes")
         if platform == "macos-arm64":
             runtime_archive = artifact(f"stage1-native-{platform}-{arm['sha']}-{arm['run_attempt']}")

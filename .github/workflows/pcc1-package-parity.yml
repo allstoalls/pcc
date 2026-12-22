@@ -2200,7 +2200,8 @@ jobs:
     # Missing/failed exports fail download/admission; they are never a test pass.
     if: ${{ !cancelled() && needs.ci-plan.result == 'success' }}
     runs-on: ${{ matrix.platform.runner }}
-    timeout-minutes: 60
+    # The integration remainder may use all 3,600 s; leave time for setup and upload.
+    timeout-minutes: 80
     permissions:
       contents: read
       actions: read

@@ -1214,7 +1214,7 @@ def _load_bootstrap_profile_report(
 
 def _bootstrap_native_stage_timeout(environment):
     # The exact CI bootstrap owner already runs under the original shared
-    # 1800-second integration guard. Avoid a second, unrelated 600-second
+    # integration guard. Avoid a second, unrelated 600-second
     # cutoff for its native stages; preserve local test defaults and leave
     # the outer guard and memory cap unchanged.
     if environment is not None and environment.get("PCC_MARKER_PARTITION") == "bootstrap":

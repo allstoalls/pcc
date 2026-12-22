@@ -55,7 +55,7 @@ sets three levels. Each includes the ones before it.
 | Python programs | The quick-start examples compile and run on macOS arm64 and Linux x86_64. Language and standard-library coverage is incomplete. |
 | Packages | NumPy 2.4.4 imports and runs small array calculations with a prebuilt core. No package has passed its own tests with a pure pcc build yet. |
 | Self-hosting | In a local run on 2026-12-20, pcc1 rebuilt itself byte for byte on macOS arm64 and Linux arm64. CI has not confirmed this yet. |
-| Platforms | The wheels for macOS arm64, Linux x86_64, Linux arm64 and Windows x86_64 include pcc1. The [release workflow](https://github.com/allstoalls/pcc/actions/workflows/workflow.yml) installs each one, compiles a program with it and runs the result. |
+| Platforms | pcc1 builds for macOS arm64, Linux x86_64, Linux arm64 and Windows x86_64 passed their [installation checks](https://github.com/allstoalls/pcc/actions/runs/49009133085). The wheels are not published yet. |
 | Garbage collection | One collector, with reference counting and generational cycle collection, in every compiled program. Work on ownership and finalization bugs continues. |
 | Virtual threads | Compiled programs can wait on timers, channels and sockets. The [example](#virtual-threads) was run on macOS arm64. |
 | Proofs | The checker accepts proofs about models of the collector. It runs on CPython and is not yet compiled by pcc. |
@@ -68,17 +68,7 @@ show the latest validation.
 
 ## Install
 
-From version 0.1.8 on, the [PyPI wheels](https://pypi.org/project/python-cc/)
-for macOS arm64, Linux x86_64, Linux arm64 and Windows x86_64 include the
-runtime and a native `pcc1`. They need Python 3.13 or newer:
-
-```bash
-pip install "python-cc>=0.1.8"
-pcc --help
-```
-
-To work on pcc or run the examples from the source tree, use Git and
-[uv](https://docs.astral.sh/uv/):
+With Git and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/allstoalls/pcc.git
@@ -87,12 +77,14 @@ uv sync --locked
 uv run pcc --help
 ```
 
-uv uses the Python version pinned in `.python-version`. If a command reports a
-locale or encoding error, see
+pcc needs Python 3.13 or newer; uv uses the version pinned in
+`.python-version`. If a command reports a locale or encoding error, see
 [locale troubleshooting](docs/developer-reference.md#locale-troubleshooting).
 
-Version 0.1.7 and earlier are an older design that depends on LLVM and does not
-match this page.
+Use the source checkout for now. The [PyPI package](https://pypi.org/project/python-cc/)
+`python-cc` 0.1.7 is an older design that depends on LLVM and does not match
+this page. Version 0.1.8 is
+[being prepared](https://github.com/allstoalls/pcc/issues/186).
 
 ## Quick start
 

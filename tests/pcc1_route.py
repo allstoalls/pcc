@@ -334,6 +334,7 @@ def install() -> None:
         runtime_archive=None,
         link_args=(),
         object_inputs=(),
+        freestanding_unit=None,
         profile=None,
     ):
         reason = ""
@@ -341,6 +342,8 @@ def install() -> None:
             reason = "backend=" + str(backend)
         elif recursive_stdlib:
             reason = "recursive_stdlib"
+        elif freestanding_unit is not None:
+            reason = "freestanding_unit is an in-memory unit the native CLI cannot receive"
         elif profile is not None:
             reason = "profile"
         elif gpu_backend is not None:
@@ -385,6 +388,7 @@ def install() -> None:
                 runtime_archive=runtime_archive,
                 link_args=link_args,
                 object_inputs=object_inputs,
+                freestanding_unit=freestanding_unit,
                 profile=profile,
             )
         argv = [

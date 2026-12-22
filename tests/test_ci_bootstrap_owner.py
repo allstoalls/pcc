@@ -20,14 +20,14 @@ def _owner():
         "source": {"commit": "a" * 40, "source_sha256": "b" * 64, "clean_commit": True},
         "producer": {"run_id": 123, "run_attempt": 2, "sha": "a" * 40},
         "platform": "macos-arm64", "manifest_sha256": "c" * 64,
-        "timeout_s": 1800, "guard_elapsed_s": 3.25,
+        "timeout_s": 3600, "guard_elapsed_s": 3.25,
     }
 
 
 def _budget(row, guard=None):
     identity = _owner()
     if guard is None:
-        guard = {"status": "COMPLETE", "timeout_s": 1800, "elapsed_s": 3.0, "returncode": 0}
+        guard = {"status": "COMPLETE", "timeout_s": 3600, "elapsed_s": 3.0, "returncode": 0}
     return partition.remaining_seconds(row, guard=guard, **{key: identity[key] for key in
         ("source", "producer", "platform", "manifest_sha256")})
 
@@ -36,14 +36,14 @@ def _budget(row, guard=None):
 def test_owner_failure_does_not_reset_or_hide_consumed_budget(status):
     row = _owner()
     row["status"] = status
-    assert _budget(row) == 1796
+    assert _budget(row) == 3596
     # Positive finite tampering must not reset the budget either. Bind the
     # wrapper's charged interval to the independent guard's own elapsed time.
     undercount = dict(row, guard_elapsed_s=2.0)
     with pytest.raises(ValueError, match="undercounts"):
         _budget(undercount)
-    guard = {"status": "COMPLETE", "timeout_s": 1800, "elapsed_s": 3.0, "returncode": 0}
-    for changed in ({"timeout_s": 1799}, {"status": "RUNNING"}, {"elapsed_s": None}):
+    guard = {"status": "COMPLETE", "timeout_s": 3600, "elapsed_s": 3.0, "returncode": 0}
+    for changed in ({"timeout_s": 3599}, {"status": "RUNNING"}, {"elapsed_s": None}):
         with pytest.raises(ValueError):
             _budget(row, dict(guard, **changed))
 
@@ -64,7 +64,7 @@ def test_invalid_owner_elapsed_cannot_grant_a_remainder(elapsed):
         _budget(row)
 
 
-@pytest.mark.parametrize("elapsed", [1799.1, 1800, 1900])
+@pytest.mark.parametrize("elapsed", [3599.1, 3600, 3700])
 def test_exhausted_budget_is_explicit_failure_not_fresh_timeout(elapsed):
     row = _owner()
     row["guard_elapsed_s"] = elapsed
@@ -117,7 +117,7 @@ def test_union_rejects_gap_duplicate_unknown_or_wrong_transfer(bad):
 def test_owner_and_remainder_preserve_original_watchdog_caps(tmp_path, platform):
     owner = gate.watchdog_command(tmp_path, "integration", platform, partition="bootstrap")
     remainder = gate.watchdog_command(tmp_path, "integration", platform, partition="remainder", timeout=123)
-    assert owner[owner.index("--timeout") + 1] == "1800"
+    assert owner[owner.index("--timeout") + 1] == "3600"
     assert remainder[remainder.index("--timeout") + 1] == "123"
     assert owner[owner.index("--") + 1:] == gate.marker_command(tmp_path, "integration", "bootstrap")
     assert owner[-len(partition.BOOTSTRAP_NODES):] == list(partition.BOOTSTRAP_NODES)

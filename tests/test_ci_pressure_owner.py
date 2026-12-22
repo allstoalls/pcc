@@ -83,7 +83,7 @@ def test_pressure_build_and_both_phases_share_original_residual_guard(tmp_path, 
     else:
         assert argv[argv.index("--max-tree-rss-bytes") + 1] == "17179869184"
     with pytest.raises(ValueError, match="original envelope"):
-        gate.watchdog_command(tmp_path, "integration", platform, partition="remainder", timeout=1801)
+        gate.watchdog_command(tmp_path, "integration", platform, partition="remainder", timeout=3601)
 
 
 def test_pressure_windows_reuses_one_job_object_and_residual_timeout(tmp_path, monkeypatch):
