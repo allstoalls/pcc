@@ -61,7 +61,9 @@ py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
-py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
+py_instance_load_stored_field = extern(
+    "py_instance_load_stored_field", (c_ptr, c_int64, c_ptr), c_int64
+)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -94,24 +96,37 @@ define_global_cstr("pcc_capi_capsule_field_context", "__pcc_capsule_context__")
 define_global_cstr("pcc_capi_capsule_field_destructor", "__pcc_capsule_destructor__")
 
 
+_FIELD_POINTER = 0
+_FIELD_NAME = 1
+_FIELD_CONTEXT = 2
+_FIELD_DESTRUCTOR = 3
+
+
 def _py_none() -> c_ptr:
     return global_load_ptr("py_None")
+
+
+def _capsule_field(capsule, index: int) -> c_ptr:
+    # NEW reference or NULL. A deallocator reads its capsules while an
+    # exception is pending, which an attribute lookup would report as a miss.
+    out = stack_alloc(C_POINTER_SIZE)
+    store_ptr(out, 0, null())
+    py_instance_load_stored_field(capsule, index, out)
+    return load_ptr(out, 0)
 
 
 @c_abi_typed_export("pcc_capi_capsule_del_runtime", "void", ("ptr",))
 def pcc_capi_capsule_del_runtime(capsule) -> None:
     if _is_capsule_object(capsule) == 0:
         return
-    destructor_obj = py_instance_getattr(
-        capsule, cstr("__pcc_capsule_destructor__")
-    )
+    destructor_obj = _capsule_field(capsule, _FIELD_DESTRUCTOR)
     if ptr_is_null(destructor_obj) or destructor_obj == _py_none():
         if not ptr_is_null(destructor_obj):
             py_decref(destructor_obj)
         return
     destructor_ptr = pcc_py_long_as_void_ptr(destructor_obj)
     py_decref(destructor_obj)
-    if ptr_is_null(destructor_ptr) or py_err_occurred() != 0:
+    if ptr_is_null(destructor_ptr):
         return
     call_void_ptr1(destructor_ptr, capsule)
 
@@ -266,7 +281,7 @@ def PyCapsule_CheckExact(capsule) -> int:
 def pcc_py_capsule_is_valid(capsule, name) -> int:
     if _is_capsule_object(capsule) == 0:
         return 0
-    name_obj = py_instance_getattr(capsule, cstr("__pcc_capsule_name__"))
+    name_obj = _capsule_field(capsule, _FIELD_NAME)
     valid = _capsule_name_matches(name_obj, name)
     if not ptr_is_null(name_obj):
         py_decref(name_obj)
@@ -278,7 +293,7 @@ def pcc_py_capsule_get_name(capsule) -> c_ptr:
     if _is_capsule_object(capsule) == 0:
         _type_error(cstr("expected capsule"))
         return null()
-    name_obj = py_instance_getattr(capsule, cstr("__pcc_capsule_name__"))
+    name_obj = _capsule_field(capsule, _FIELD_NAME)
     out = null()
     if (
         not ptr_is_null(name_obj)
@@ -297,7 +312,7 @@ def PyCapsule_GetContext(capsule) -> c_ptr:
     if _is_capsule_object(capsule) == 0:
         _type_error(cstr("expected capsule"))
         return null()
-    context_obj = py_instance_getattr(capsule, cstr("__pcc_capsule_context__"))
+    context_obj = _capsule_field(capsule, _FIELD_CONTEXT)
     if ptr_is_null(context_obj) or context_obj == _py_none():
         if not ptr_is_null(context_obj):
             py_decref(context_obj)
@@ -312,17 +327,13 @@ def PyCapsule_GetDestructor(capsule) -> c_ptr:
     if _is_capsule_object(capsule) == 0:
         _type_error(cstr("expected capsule"))
         return null()
-    destructor_obj = py_instance_getattr(
-        capsule, cstr("__pcc_capsule_destructor__")
-    )
+    destructor_obj = _capsule_field(capsule, _FIELD_DESTRUCTOR)
     if ptr_is_null(destructor_obj) or destructor_obj == _py_none():
         if not ptr_is_null(destructor_obj):
             py_decref(destructor_obj)
         return null()
     destructor_ptr = pcc_py_long_as_void_ptr(destructor_obj)
     py_decref(destructor_obj)
-    if ptr_is_null(destructor_ptr) or py_err_occurred() != 0:
-        return null()
     return destructor_ptr
 
 
@@ -331,7 +342,7 @@ def pcc_py_capsule_get_pointer(capsule, name) -> c_ptr:
     if pcc_py_capsule_is_valid(capsule, name) == 0:
         _value_error(cstr("invalid capsule or capsule name"))
         return null()
-    ptr_obj = py_instance_getattr(capsule, cstr("__pcc_capsule_pointer__"))
+    ptr_obj = _capsule_field(capsule, _FIELD_POINTER)
     pointer = pcc_py_long_as_void_ptr(ptr_obj)
     if not ptr_is_null(ptr_obj):
         py_decref(ptr_obj)

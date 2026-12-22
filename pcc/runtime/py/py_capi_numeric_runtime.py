@@ -280,7 +280,7 @@ def PyLong_AsLong(obj) -> int:
 @c_abi_typed_export("PyLong_AsInt", "i32", ("ptr",))
 def PyLong_AsInt(obj) -> int:
     value: int = _signed_i64(obj)
-    if py_err_occurred() != 0:
+    if value == -1 and py_err_occurred() != 0:
         return -1
     if value < -2147483648 or value > 2147483647:
         _raise_scalar(15, cstr("integer conversion overflow"))
@@ -294,7 +294,7 @@ def PyLong_AsInt32(obj, output) -> int:
         _raise_scalar(3, cstr("NULL int32 output pointer"))
         return -1
     value: int = PyLong_AsInt(obj)
-    if py_err_occurred() != 0:
+    if value == -1 and py_err_occurred() != 0:
         return -1
     store_i32(output, 0, value)
     return 0
@@ -306,7 +306,7 @@ def PyLong_AsInt64(obj, output) -> int:
         _raise_scalar(3, cstr("NULL int64 output pointer"))
         return -1
     value: int = _signed_i64(obj)
-    if py_err_occurred() != 0:
+    if value == -1 and py_err_occurred() != 0:
         return -1
     store_i64(output, 0, value)
     return 0
@@ -472,7 +472,7 @@ def PyLong_AsUInt32(obj, output) -> int:
         _raise_scalar(3, cstr("NULL uint32 output pointer"))
         return -1
     value: int = _unsigned_i64(obj, 0)
-    if py_err_occurred() != 0:
+    if value == -1 and py_err_occurred() != 0:
         return -1
     if unsigned_greater_i64(value, 4294967295):
         _raise_scalar(15, cstr("integer conversion overflow"))
@@ -487,7 +487,7 @@ def PyLong_AsUInt64(obj, output) -> int:
         _raise_scalar(3, cstr("NULL uint64 output pointer"))
         return -1
     value: int = _unsigned_i64(obj, 0)
-    if py_err_occurred() != 0:
+    if value == -1 and py_err_occurred() != 0:
         return -1
     store_i64(output, 0, value)
     return 0
@@ -511,7 +511,7 @@ def PyLong_AsUnsignedLongLongMask(obj) -> int:
 @c_abi_typed_export("pcc_py_long_as_void_ptr", "ptr", ("ptr",))
 def pcc_py_long_as_void_ptr(obj):
     value: int = _unsigned_i64(obj, 0)
-    if py_err_occurred() != 0:
+    if value == -1 and py_err_occurred() != 0:
         return null()
     return int_to_ptr(value)
 
