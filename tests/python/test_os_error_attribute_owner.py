@@ -97,6 +97,7 @@ class ErrorMemory(DecodeMemory):
         source = preimage_root if preimage_root is not None else ROOT
         self.set_calls = []
         self.maps.update(pcc_raise_borrowed_frame_map=-2, pcc_raise_owned_frame_map=1,
+                         pcc_exc_state_owned_frame_map=1,
                          pcc_tempdir_frame_map=24)
         names = {1: 'Exception', 2: 'ValueError', 3: 'TypeError', 6: 'AttributeError',
                  14: 'OSError', 19: 'MemoryError', 34: 'FileNotFoundError',
@@ -150,6 +151,7 @@ class ErrorMemory(DecodeMemory):
         bodies(ROOT / 'pcc/runtime/py/py_exc_tls.py', tls)
         n.update({name: tls[name] for name in ('py_raise_owned', 'py_raise', 'py_clear_exception', 'py_err_occurred')})
         tls.update(n)
+        n['py_exc_builtin_class_if_made'] = lambda tag: self.class_cache.fields.get(tag * 8)
         dispatch = n.copy()
         dispatch.update(pcc_capi_type_object_getattr=lambda *_: None,
                         pcc_capi_builtin_object_getattr=lambda *_: None,
@@ -167,8 +169,7 @@ class ErrorMemory(DecodeMemory):
         bodies(ROOT / 'pcc/runtime/py/py_format_runtime.py', f,
                names={'_os_error_format_body', 'py_os_error_format', 'py_exc_repr'})
         stubs = n.copy()
-        stubs.update(py_os_error_format=f['py_os_error_format'],
-                     py_exc_builtin_class_if_made=lambda tag: self.class_cache.fields.get(tag * 8))
+        stubs.update(py_os_error_format=f['py_os_error_format'])
         bodies(ROOT / 'pcc/runtime/py/py_obj_stubs.py', stubs, names={'py_obj_str'})
         self.stubs = stubs
 
@@ -258,12 +259,20 @@ def test_os_error_invalid_args_preserves_original_metadata():
     memory.decref(args)
 
 
-def test_non_os_exception_still_rejects_errno_attribute():
+def test_non_os_exception_keeps_errno_in_its_instance_dict():
+    """``ValueError('original').errno = 2`` is an ordinary attribute, as in CPython."""
     memory = ErrorMemory()
+    stored = []
+    model = dict(py_dict_new=lambda: memory.make(abi.PY_TYPE_DICT),
+                 py_dict_set=lambda owner, key, value: stored.append((owner, memory.python(key), value)))
+    memory.namespace.update(model)
+    memory.dispatch.update(model)
     error = memory.namespace['py_exc_new'](2, 'original')
     memory.handled.fields[0] = error
-    assert memory.actual_setattr(error, 'errno', 2) == -1
-    assert memory.pending.fields[0].fields[16].fields['exception_tag'] == 6
+    assert memory.actual_setattr(error, 'errno', 2) == 0
+    assert memory.pending.fields[0] is None
+    assert stored == [(error.fields[64], 'errno', 2)]
+    assert error.fields[64].alive and error.fields[64].references == 1
     assert not error.flags & abi.PY_FLAG_EXC_OS_PAYLOAD
     assert memory.python(error.fields[24]) == 'original'
 

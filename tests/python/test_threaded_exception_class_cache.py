@@ -198,7 +198,7 @@ class _ColdMemory:
             "malloc": self.malloc,
             "free": self.free,
             "stack_alloc": lambda size: [None] * (size // 8),
-            "py_class_new": self.class_new,
+            "py_class_new_builtin": self.class_new,
             "pcc_gc_frame_enter": self.frame_enter,
             "pcc_gc_frame_leave": self.frame_leave,
             "pcc_gc_store_root": self.store_root,
@@ -387,9 +387,17 @@ def test_exception_cache_publication_reaches_owned_emitter(tmp_path, monkeypatch
     assert publish is not None
     body = publish.group(1)
     assert "@pcc_gc_frame_enter(" not in body  # Root exists before the implicit entry poll.
-    assert len(re.findall(r"\bcall [^\n]*@pcc_gc_load_ptr\(", body)) >= 2
-    assert "inttoptr" not in body  # A raw old CAS observation cannot survive cleanup.
-    assert body.index("@pcc_gc_frame_leave(") < body.index("@user_py_exc_table__exc_cache_get(")
+    # Each side of the CAS reloads the candidate from its traced slot.
+    assert len(re.findall(r"^  %extern\.pcc_gc_load_ptr\.ret\.[\d.]+ = load ptr, ", body, re.M)) >= 2
+    # A raw old CAS observation cannot survive cleanup: it is only compared.
+    observed = re.search(r"(%\S+) = extractvalue \{ i64, i1 \} %unsafe\.atomic\.cas\S*, 0\n", body)
+    assert observed is not None
+    uses = re.findall(r"^.*" + re.escape(observed.group(1)) + r"(?![\w.]).*$", body, re.M)
+    assert len(uses) == 2 and " = icmp eq i64 " in uses[1], uses
+    # The result is a fresh read of the cache, made after the root is gone.
+    reload = re.search(r"(%\S+) = load atomic i64, ptr \S+ acquire, align 8\n", body)
+    assert reload is not None and body.index("@pcc_gc_frame_leave(") < reload.start()
+    assert re.findall(r"inttoptr i64 (\S+) to ptr", body) == [reload.group(1)]
     payload = emit_owned_object(ir_text, triple)
     assert len(payload) > 64
     (tmp_path / "py_exc_table.o").write_bytes(payload)

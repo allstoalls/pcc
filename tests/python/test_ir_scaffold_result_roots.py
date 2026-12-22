@@ -94,18 +94,24 @@ def _assert_scaffold_object_result_is_published_at_return(
     # Publication's checks run before the callee-error check. Their error
     # target must include argument cleanup, not only output roots.
     publication = body[calls[0].end():]
-    cleanup_target = re.search(r"label %(scaffold\.arguments\.cleanup[^,\s]+)", publication)
-    assert cleanup_target is not None
-    cleanup = re.search(r"^" + re.escape(cleanup_target.group(1)) + r":\n(.*?)(?=^\S|\Z)", body, re.M | re.S)
+    continuation = re.search(
+        r"br i1 %err\.cmp[^,\n]*, label %([^\s,]+), label %([^\s,]+)\n", publication,
+    )
+    assert continuation is not None
+    cleanup_target = continuation.group(1)
+    if cleanup_target.startswith("err.frame."):
+        # The failing edge records its traceback frame before the cleanup.
+        frame = re.search(
+            r"^" + re.escape(cleanup_target) + r":\n(?:  .*\n)*?  br label %(\S+)\n", body, re.M,
+        )
+        assert frame is not None and "@py_exc_append_frame_carets(" in frame.group(0)
+        cleanup_target = frame.group(1)
+    assert cleanup_target.startswith("scaffold.arguments.cleanup")
+    cleanup = re.search(r"^" + re.escape(cleanup_target) + r":\n(.*?)(?=^\S|\Z)", body, re.M | re.S)
     assert cleanup is not None
     # The error edge undoes exactly the argument owners the success edge
     # undoes. One collector (item 2 (d)): no argument is pinned.
-    continuation = re.search(
-        r"br i1 %err\.cmp[^,\n]*, label %" + re.escape(cleanup_target.group(1)) + r", label %([^\s,]+)\n",
-        publication,
-    )
-    assert continuation is not None
-    success = re.search(r"^" + re.escape(continuation.group(1)) + r":\n(.*?)(?=^\S|\Z)", body, re.M | re.S)
+    success = re.search(r"^" + re.escape(continuation.group(2)) + r":\n(.*?)(?=^\S|\Z)", body, re.M | re.S)
     assert success is not None
     assert not re.search(r"\bcall\b[^\n]*@pcc_gc_(?:un)?pin\(", body)
     release = r"@pcc_gc_release(?:_known)?\(ptr ([^)]+)\)"

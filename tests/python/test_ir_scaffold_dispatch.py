@@ -165,12 +165,13 @@ def test_llvm_capi_compat_import_without_a_closure_raises_in_off_mode():
     ir_text = _generate_ir(source, mode="off")
 
     # A closure compile includes pcc.ir.compat in OFF mode; a lone module
-    # does not, so its import raises and its user is the stub.
+    # does not, so its import raises. Its user looks ``ir`` up at run time.
     assert not re.search(r"\bcall [^\n]*@py_cpy_", ir_text)
     message = "No module named 'pcc.ir.compat'"
     assert "".join("\\" + format(byte, "02X") for byte in message.encode()) in ir_text
     make = re.search(r"^define [^\n]*_make\([^\n]*\) \{\n(.*?)^\}", ir_text, re.M | re.S)
-    assert make is not None and make.group(1).startswith("strict.nolib.stub:")
+    assert make is not None and "@py_module_attr_get_site(" in make.group(1)
+    assert "@user_pcc_ir_ir_" not in ir_text
 
 
 def test_llvm_capi_compat_import_is_scaffold_in_on_mode():

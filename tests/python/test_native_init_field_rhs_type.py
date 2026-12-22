@@ -119,7 +119,11 @@ def _method_arg_source() -> str:
     ).lstrip()
 
 
-def test_class_self_call_argument_types_reach_literal_dispatch_target(tmp_path):
+def test_class_self_call_argument_types_do_not_narrow_a_literal_dispatch_target(tmp_path):
+    """``alu`` leaves ``core`` unannotated, so other callers may pass any object.
+
+    The type seen at the call through ``dispatch`` must not select list reads.
+    """
     src = tmp_path / "class_method_arg_flow.py"
     ll = tmp_path / "class_method_arg_flow.ll"
     src.write_text(_method_arg_source(), encoding="utf-8")
@@ -133,8 +137,9 @@ def test_class_self_call_argument_types_reach_literal_dispatch_target(tmp_path):
     )
     body = _function_body(ll.read_text(encoding="utf-8"), "Machine_alu")
 
-    assert "@py_list_get" in body
-    assert "@py_obj_getattr" not in body
+    assert "@py_obj_getattr(" in body and "@py_obj_subscript(" in body
+    assert "@py_list_get" not in body and "@py_instance_get_field" not in body
+    assert "@py_cpy_" not in body
 
 
 def test_class_self_call_argument_types_run_no_libpython(tmp_path):
@@ -247,7 +252,7 @@ def test_full_context_class_method_never_exposes_boxed_int_tag(
     assert run.stdout == "12\n0\n506381209866536711\n117901063\n0\n0\n12\n"
 
 
-def test_method_argument_provenance_pins_managed_but_not_raw_pointer(tmp_path):
+def test_method_argument_provenance_releases_managed_but_not_raw_pointer(tmp_path):
     src = tmp_path / "method_argument_provenance.py"
     ll = tmp_path / "method_argument_provenance.ll"
     src.write_text(_method_argument_provenance_source(), encoding="utf-8")
@@ -280,21 +285,11 @@ def test_method_argument_provenance_pins_managed_but_not_raw_pointer(tmp_path):
     )
     assert box_match is not None, body
     address = box_match.group("address")
-    for operation in ("pin", "unpin", "release"):
-        assert f"@pcc_gc_{operation}(ptr {address})" not in body
-    # Receiver, address-int object, ordinary boxed int, and allocating list
-    # retain their managed-value leases across argument evaluation and call.
-    for group in ("receiver", "raw", "boxed", "allocating"):
-        managed = call_match.group(group)
-        assert re.search(
-            r"call void(?: \(ptr\))? @pcc_gc_pin\(ptr " + re.escape(managed) + r"\)",
-            body,
-        ), body
-        # One unpin is the success edge and another is the call-error edge.
-        assert len(re.findall(
-            r"call void(?: \(ptr\))? @pcc_gc_unpin\(ptr " + re.escape(managed) + r"\)",
-            body,
-        )) >= 2
+    assert f"@pcc_gc_release(ptr {address})" not in body
+    # The caller owns the address-int object, the ordinary boxed int and the
+    # allocating list across the call. It pins no argument, and it releases
+    # each owner on the success edge and on the call-error edge.
+    assert not re.search(r"\bcall\b[^\n]*@pcc_gc_(?:un)?pin\(", body)
     for group in ("raw", "boxed", "allocating"):
         owned = call_match.group(group)
         assert len(re.findall(
