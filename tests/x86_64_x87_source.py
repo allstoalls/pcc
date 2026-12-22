@@ -131,7 +131,8 @@ def main():
     # The production module bindings must own both dicts and their bytes.
     gc.collect()
     gc.collect()
-    assert len(_X87_FIXED) == 10 and len(_X87_STACK) == 6
+    assert len(_X87_FIXED) == ''' + str(X87_FIXED_COUNT) + '''
+    assert len(_X87_STACK) == ''' + str(len(X87_CASES) - X87_FIXED_COUNT) + '''
     fixed = _encode_instruction_uncached("faddp", pc=0, labels={}, section_name=".text")
     stack = _encode_instruction_uncached("fxch st(1)", pc=31, labels={}, section_name=".data")
 ''' + checks + '''    gc.collect()
