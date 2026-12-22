@@ -2126,6 +2126,12 @@ class ForLoopLoweringMixin:
             self._gc_release(iter_val, self._release_context_label("for.source"))
         self._emit_post_call_err_check(stmt.span)
 
+        # An error in the loop leaves it before an enclosing handler runs, so
+        # the hidden iterator is released on the way to that handler.
+        outer_err = getattr(self, "_try_err_block", None)
+        iterator_err = fn.append_basic_block(name=self._fresh("for.obj.iter.error"))
+        self._try_err_block = iterator_err
+
         target_ident = stmt.target.ident
         slot = _for_prepare_owned_object_target(
             self,
@@ -2224,6 +2230,10 @@ class ForLoopLoweringMixin:
             self.builder.call(self.runtime["py_current_exception"], [], name=self._fresh("for.frame.exc")),
             getattr(stmt.iter, "span", None) or getattr(stmt, "span", None),
         )
+        self.builder.branch(iterator_err)
+
+        self._try_err_block = outer_err
+        self.builder.position_at_end(iterator_err)
         if owned_iter_name is not None:
             self._emit_release_owned_local_if_flagged(
                 owned_iter_name,
@@ -2231,10 +2241,7 @@ class ForLoopLoweringMixin:
             )
         if generator_iter_slot is not None:
             self._clear_generator_for_iterator(generator_iter_slot)
-        err_target = getattr(self, "_try_err_block", None)
-        if err_target is None:
-            err_target = self._ensure_fn_err_exit()
-        self.builder.branch(err_target)
+        self.builder.branch(outer_err if outer_err is not None else self._ensure_fn_err_exit())
 
         self.builder.position_at_end(end_bb)
         if owned_iter_name is not None:

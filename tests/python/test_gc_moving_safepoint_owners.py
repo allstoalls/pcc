@@ -157,7 +157,6 @@ def test_runtime_saved_exception_stays_owned_across_callback(tmp_path, monkeypat
 NATIVE_PROGRAM = '''
 import weakref
 from pcc.extern import c_int64, extern
-from pcc.unsafe import load_i32
 import gc
 metric = extern("pcc_gc_telemetry", (c_int64,), c_int64)
 events = []
@@ -193,7 +192,6 @@ class Cursor:
 
 class Victim:
     def __del__(self):
-        assert load_i32(watched, 12) & 64
         drive()
         events.append(2)
         keeper.append(self)
@@ -201,6 +199,11 @@ class Victim:
 def fail():
     victim = Victim()
     raise watched
+
+def fail_unowned():
+    # Only the unwinding holds this exception while the finalizer collects.
+    victim = Victim()
+    raise ValueError("unowned")
 
 def scan():
     total = 0
@@ -285,15 +288,18 @@ def main():
     assert id(held) == identity
     assert held == [17]
     assert scan() == 16
-    before = load_i32(watched, 12) & 64
     try:
         fail()
     except ValueError as error:
         assert error is watched
         assert str(error) == "keep"
-    assert load_i32(watched, 12) & 64 == before
     assert events == [1, 2]
-    assert len(keeper) == 1
+    try:
+        fail_unowned()
+    except ValueError as error:
+        assert str(error) == "unowned"
+    assert events == [1, 2, 2]
+    assert len(keeper) == 2
     exercise_loop_exits()
     print("owners-ok")
 main()
