@@ -167,7 +167,9 @@ def test_owned_urljoin_provider_and_result_handoff_ir(tmp_path, monkeypatch):
     invoke = re.search(r"^define [^\n]*@user_[^\n(]*_invoke\([^\n]*\).*?^}",
                        text, re.M | re.S)
     assert invoke is not None
-    assert "@pcc_gc_root_copy(" in invoke.group(0)
+    # The argument slot copies the owned local's root, not a loaded pointer.
+    assert re.search(r"@pcc_gc_root_copy_local\(ptr %callback\.[^,]+, ptr %page_url\.addr[^,]*, i64 0\)",
+                     invoke.group(0))
     assert "@py_obj_call_slots" in invoke.group(0)
 
 
@@ -223,7 +225,9 @@ def test_default_off_mode_auto_routes_available_native_stdlib():
     )
     assert "call ptr @py_cpy_import" not in ir_text
     assert "@.cpy.mod.string" not in ir_text
-    assert "abcdefghijklmnopqrstuvwxyz" in ir_text
+    # The provider's value is a literal of this module, printed as byte escapes.
+    escaped = "".join(f"\\{byte:02X}" for byte in b"abcdefghijklmnopqrstuvwxyz")
+    assert escaped in ir_text
 
 
 def test_recursive_off_mode_routes_warnings_filter_calls_native():
@@ -263,8 +267,9 @@ def test_contextvar_constructor_and_sys_maxsize_stay_native():
     ir_text = _compile_to_ll(program, "native_contextvar_sys_maxsize", recursive=False)
     assert "call ptr @py_cpy_import" not in ir_text
     assert "call ptr @py_cpy_call" not in ir_text
-    assert "call ptr @PyContextVar_New" in ir_text
-    assert "9223372036854775807" in ir_text
+    assert "call ptr (ptr, ptr) @PyContextVar_New(" in ir_text
+    # sys.maxsize is a pooled int object with two 32-bit digits.
+    assert "[2 x i32] [i32 -1, i32 2147483647]" in ir_text
 
 
 def test_sys_byteorder_stays_native():

@@ -160,7 +160,9 @@ def test_aarch64_indexed_fixed_stack_helpers_match_type_descriptors(linux):
     types = ["i8", "i16", "i32", "float", "double", "ptr", "{i8, i8, i8}",
              "{float, float, float}", "{i64, i64, i64}", "[1 x i128]"]
     named = ", ".join(ty + " %a" + str(index) for index, ty in enumerate(types))
-    module = parse_self_backend_module("define void @probe(" + named + ") {\nentry:\n  ret void\n}\n")
+    triple = "aarch64-unknown-linux-gnu" if linux else "arm64-apple-darwin"
+    module = parse_self_backend_module('target triple = "' + triple + '"\n'
+                                       "define void @probe(" + named + ") {\nentry:\n  ret void\n}\n")
     function = module.functions[0]
     prepare_parsed_function(function)
     kernel = get_indexed_function_kernel(function)
@@ -188,8 +190,9 @@ def test_darwin_va_start_follows_complete_fixed_stack_tail(named_types, stack):
 
     named = ", ".join(ty + " %a" + str(index) for index, ty in enumerate(named_types))
     text = ('target triple = "arm64-apple-darwin"\n'
-            + 'define void @probe(' + named + ', ...) {\nentry:\n'
-            + '  %ap = alloca ptr\n  ret void\n}\n')
+            + 'declare void @llvm.va_start(ptr)\n'
+            + 'define void @probe(' + named + ', ...) {\nentry:\n  %ap = alloca ptr\n'
+            + '  call void @llvm.va_start(ptr %ap)\n  ret void\n}\n')
     module = parse_self_backend_module(text)
     function = module.functions[0]
     prepare_parsed_function(function)

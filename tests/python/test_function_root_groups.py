@@ -148,12 +148,12 @@ def test_function_root_groups_native_all_gc(tmp_path, pcc_runtime_archive, monke
     assert (reference.returncode, reference.stdout, reference.stderr) == (0, "FUNCTION_ROOT_GROUPS_OK\n", "")
     monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", tables)
     output = tmp_path / "function_groups"
-    dump = tmp_path / "ir"
-    dump.mkdir()
-    monkeypatch.setenv("PCC_DEBUG_SELF_IR_DUMP_DIR", str(dump))
+    text = tmp_path / "function_groups.ll"
+    compile_python(str(source), str(text), backend="self",
+                   ir_scaffold_mode="on", emit_llvm_only=True)
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    emitted = "\n".join(path.read_text() for path in dump.glob("*.ll"))
+    emitted = text.read_text()
     grouped_roles = {role: "fn.roots." + role + "." in emitted
                      for role in ("borrowed", "owned")}
     assert all(grouped_roles.values()), grouped_roles

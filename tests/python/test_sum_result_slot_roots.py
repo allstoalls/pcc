@@ -66,6 +66,13 @@ def test_sum_publication_and_caller_result_sink(expression, site):
         assert function[call.end():].lstrip().startswith('store ptr ' + call.group(1) + ',')
     if site in ('argument', 'default', 'later-error'):
         assert 'sum.result.operand' not in function
+    elif site == 'discard':
+        # Nobody takes the result, so its root is cleared and unregistered.
+        result = re.search(r'store ptr ' + re.escape(calls[0].group(1)) + r', ptr (%[^ \n]+)', function)
+        assert result is not None and '@pcc_gc_take_slot(' not in function
+        assert re.search(
+            r'@pcc_gc_store_root\(ptr ' + re.escape(result.group(1)) + r', ptr null\)\n'
+            r'  call [^\n]*@pcc_gc_frame_leave_\w+\(ptr ' + re.escape(result.group(1)) + r'\)', function)
     else:
         assert '@pcc_gc_take_slot(' in function
     assert '@py_cpy_' not in function

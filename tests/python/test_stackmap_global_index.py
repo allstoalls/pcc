@@ -302,8 +302,11 @@ def test_complete_output_matches_original_planner(monkeypatch, shape, triple, op
                 sections, undefined = transport.assemble_sections()
                 result = encode_native_object_from_sections(sections, undefined=undefined)
             outputs.append(result)
-        assert replanned == (["tail0", "tail1", "tail2"]
-                             if shape == "tail-call" and optimize else [])
+        # Compacting the frame moves every function's slots, so each is planned
+        # again. An eliminated tail call adds one plan before that.
+        name = {"derived": "refresh", "tail-call": "tail"}.get(shape, "probe")
+        times = 2 if shape == "tail-call" and optimize else 1
+        assert replanned == [name + str(index) for index in range(3) for _ in range(times)]
     assert outputs[0] == outputs[1]
 
 
@@ -322,7 +325,9 @@ def test_emitter_releases_batch_index_before_tailcall_replanning(monkeypatch):
     monkeypatch.setattr(planner, "_build_function_stack_map_plan_native", observe)
     emitter.emit_aarch64_darwin_asm(source_text("tail-call"), optimize=True)
     assert len(holders) == 3 and all(holder is holders[0] for holder in holders)
-    assert not holders[0] and replanned == ["tail0", "tail1", "tail2"]
+    # Each function is planned again for its tail call and its compacted frame.
+    assert not holders[0]
+    assert replanned == ["tail0", "tail0", "tail1", "tail1", "tail2", "tail2"]
 
 
 @pytest.mark.parametrize("shape", ("derived", "all-record-kinds", "tail-call"))

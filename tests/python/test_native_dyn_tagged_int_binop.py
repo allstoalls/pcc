@@ -132,7 +132,12 @@ def test_dyn_tagged_int_binop_has_one_wrapper_owner():
         "py_obj_pow",
     }
     assert runtime_owners <= _string_constants(helper)
-    assert not (runtime_owners & _string_constants(caller))
+    # The object calls without a tagged fast path name their own helpers. Only
+    # bytearray repetition shares one with the wrapper.
+    untagged = re.findall(r'self\._emit_object_binop_call\(\s*"(\w+)"', caller_source)
+    assert runtime_owners & set(untagged) == {"py_obj_mul"}
+    assert runtime_owners & _string_constants(caller) == {"py_obj_mul"}
+    assert caller_source.count('"py_obj_mul"') == untagged.count("py_obj_mul") == 1
     # +, -, *, the bitwise/shift group and ** (ae6ecaae4 gave ** its own).
     assert caller_source.count("self._emit_dyn_tagged_int_object_binop(") == 5
     assert helper_source.count("marshal.marshal_to_object(") == 2

@@ -1026,10 +1026,11 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
 )
         r = subprocess.run(
             [
-                os.environ.get("PYTHON", "python3"),
+                sys.executable,
                 os.path.join(repo_root, "scripts", "pcc_multi.py"),
                 "--help",
             ],
+            env={**os.environ, "PYTHONPATH": repo_root},
             capture_output=True,
             text=True,
             timeout=20,
@@ -1622,7 +1623,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
                 return_value="/tmp/fake_runtime.a",
             ):
                 with mock.patch(
-                    "pcc.frontends.python.pipeline._link_with_self_backend_ir_texts"
+                    "pcc.frontends.python.pipeline._link_with_self_backend_direct_artifacts"
                 ) as self_link:
                     compile_python(main_py, exe)
 

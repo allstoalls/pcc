@@ -163,9 +163,15 @@ def test_native_stackmap_fragments_bypass_packed_line_adapters(
 def test_native_terminator_fragment_keeps_nop_between_distinct_safepoints(monkeypatch, tmp_path):
     source = '''
 target triple = "arm64-apple-darwin23.6.0"
+@frame_map = internal constant i32 1
+declare void @pcc_gc_frame_enter(ptr, ptr)
+declare void @pcc_gc_frame_leave(ptr)
 declare void @opaque_call()
-define void @probe(i1 %take_call, i64 %limit) {
+define void @probe(ptr %obj, i1 %take_call, i64 %limit) {
 entry:
+  %root = alloca ptr, align 8
+  store ptr %obj, ptr %root, align 8
+  call void @pcc_gc_frame_enter(ptr @frame_map, ptr %root)
   br label %loop
 loop:
   %index = phi i64 [ 0, %entry ], [ 0, %latch ]
@@ -179,6 +185,7 @@ call:
 latch:
   br label %loop
 done:
+  call void @pcc_gc_frame_leave(ptr %root)
   ret void
 }
 '''.strip()
@@ -190,9 +197,9 @@ done:
     function = decode_stack_map(stackmaps.data, expected_arch=ARCH_AARCH64).functions[0]
     call = next(record for record in function.records if record.kind == SAFEPOINT_CALL)
     loop = next(record for record in function.records if record.kind == SAFEPOINT_LOOP)
-    # Unoptimized emission retains the branch to the latch as well as the
-    # separator. The NOP must be immediately before the loop's stackmap PC.
-    assert loop.instruction_offset - call.instruction_offset == 8
+    # The call block falls through to the latch, so the two records would share
+    # a PC. Only the separator is between them.
+    assert loop.instruction_offset - call.instruction_offset == 4
     text = next(section for section in expected[0] if section.sectname == "__text")
     assert text.data[loop.instruction_offset - 4:loop.instruction_offset] == bytes.fromhex("1f2003d5")
     _forbid_packed_line_adapters(monkeypatch)
