@@ -186,7 +186,7 @@ def single_overload(group, selected, coord):
 
 def call_member(parser, group, object_expression, arguments, coord, address_available=True,
                 virtual_dispatch=True, object_class=None, naming_class=None):
-    reject_pending('member receiver/argument', coord, object_expression, *arguments)
+    reject_pending('member receiver', coord, object_expression)
     require_nontemplate_mixed_call(parser, group, coord)
     if is_mixed_group(group):
         # x.f(args) / p->f(args): rank with the real object; a selected static
@@ -306,15 +306,22 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None):
     request_body(parser, selected, coord)
     from pcc.frontends.cpp.default_arguments import expand
     arguments = expand(parser, selected, arguments, coord)
-    from pcc.frontends.cpp.references import convert_call_arguments
+    from pcc.frontends.cpp.references import (
+        check_bound_temporaries, convert_call_arguments, materialize_arguments,
+    )
+    bound, arguments = materialize_arguments(
+        parser, arguments, selected.parameters, coord, result_type=selected.dtype)
     converted = convert_call_arguments(parser, arguments, selected.parameters, coord)
     if selected.variadic:
         from pcc.frontends.cpp.varargs import convert_ellipsis_arguments
         converted += convert_ellipsis_arguments(parser, arguments[len(selected.parameters):], coord)
     if getattr(selected, 'class_result_abi', None) is not None:
         from pcc.frontends.cpp.class_result_calls import selected_call
-        return selected_call(parser, selected, converted, coord, discarded_object=discarded_base)
+        return selected_call(parser, selected, converted, coord, discarded_object=discarded_base, temporaries=bound)
+    check_bound_temporaries(bound, selected.dtype, coord)
     node = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
+    if bound:
+        node = c_ast.StmtExpr(c_ast.Compound([*bound, node], coord), coord)
     if discarded_base is not None:
         node = c_ast.ExprList([discarded_base, node], coord)
     from pcc.frontends.cpp.references import call_result, ordinary_class_result_context

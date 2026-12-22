@@ -49,7 +49,8 @@ def parse_switch(parser):
         dtype = parser.types.promote(dtype)
     else:
         raise CppDiagnostic("cpp.switch-condition-type", "switch requires an integral or enumeration condition", token.coord)
-    condition_node = parser._convert(condition, dtype, token.coord)
+    from pcc.frontends.cpp.class_temporaries import end_value
+    condition_node = end_value(parser, parser._convert(condition, dtype, token.coord), dtype, token.coord)
     parent = parser.scope
     body_scope = Scope(parent)
     context = SwitchContext(dtype, body_scope)

@@ -23,7 +23,7 @@ def static_definitions(owner):
 
 def own_definition(symbol):
     """Give a member function that its class defines the linkage of that definition."""
-    if not static_definitions(symbol.class_owner):
+    if not symbol.static_definition and not static_definitions(symbol.class_owner):
         symbol.definition_linkage = 'external_odr'
 
 

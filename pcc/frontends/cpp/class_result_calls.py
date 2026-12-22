@@ -30,9 +30,8 @@ class CallResultPlan(PendingClassResult):
         parser.has_class_result_plans = True
         self.coord = coord
         self.owner = parser
-        if (parser.template_function is not None or parser.instantiating_template
-                or parser.unevaluated_depth):
-            _reject(coord, 'class result calls in template/unevaluated contexts are not owned')
+        if parser.template_function is not None or parser.instantiating_template:
+            _reject(coord, 'class result calls in template contexts are not owned')
         if len(self.arguments) != len(selected.parameters):
             raise ValueError('selected result call requires expanded converted explicit arguments')
         nonstatic = (getattr(selected, 'class_owner', None) is not None

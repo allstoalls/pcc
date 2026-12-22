@@ -100,10 +100,14 @@ class AutomaticLifetimes:
         raise AssertionError("validated jump has no structured control owner")
 
     def return_statement(self, parser, expression, coord):
+        from pcc.frontends.cpp.class_temporaries import end_discarded, end_value
         calls = self.cleanup(0, coord)
+        result_type = unqualified(parser.return_type)
+        if expression is not None:
+            expression = (end_discarded(parser, expression, coord) if result_type == "void"
+                          else end_value(parser, expression, result_type, coord))
         if not calls:
             return c_ast.Return(expression, coord)
-        result_type = unqualified(parser.return_type)
         if result_type == "void":
             before = [] if expression is None else [expression]
             return c_ast.Compound(before + calls + [c_ast.Return(None, coord)], coord)

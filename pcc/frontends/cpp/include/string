@@ -47,6 +47,7 @@ public:
     using const_reference = const CharT &;
     using iterator = CharT *;
     using const_iterator = const CharT *;
+    static constexpr size_t npos = size_t(-1);
 
     basic_string() { __init(nullptr, 0); }
     basic_string(const CharT *__s) { __init(__s, __length(__s)); }
@@ -138,6 +139,30 @@ public:
     basic_string &operator+=(CharT __c) { push_back(__c); return *this; }
     basic_string &operator+=(const CharT *__s) { return append(__s); }
     basic_string &operator+=(const basic_string &__other) { return append(__other); }
+
+    // Each unit has its own copy, because no other unit can call a function
+    // that returns a string on every target yet.
+    __attribute__((internal_linkage)) basic_string substr(size_t __pos = 0, size_t __n = npos) const {
+        if (__pos > __size) ::abort();
+        size_t __rest = __size - __pos;
+        return basic_string(__data + __pos, __n < __rest ? __n : __rest);
+    }
+    size_t find_last_of(const CharT *__s, size_t __pos, size_t __n) const {
+        size_t __i = __pos < __size ? __pos + 1 : __size;
+        while (__i > 0) {
+            --__i;
+            for (size_t __k = 0; __k < __n; ++__k)
+                if (__data[__i] == __s[__k]) return __i;
+        }
+        return npos;
+    }
+    size_t find_last_of(const CharT *__s, size_t __pos = npos) const {
+        return find_last_of(__s, __pos, __length(__s));
+    }
+    size_t find_last_of(const basic_string &__s, size_t __pos = npos) const {
+        return find_last_of(__s.__data, __pos, __s.__size);
+    }
+    size_t find_last_of(CharT __c, size_t __pos = npos) const { return find_last_of(&__c, __pos, 1); }
 };
 using string = basic_string<char>;
 using wstring = basic_string<wchar_t>;

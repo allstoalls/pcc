@@ -150,7 +150,7 @@ INVALID = (
     ('#include <mutex>\nint f(){std::mutex m;std::mutex n(m);return 0;}', 'cpp.use-of-deleted-function'),
     ('#include <mutex>\nint f(){std::mutex m,n;m=n;return 0;}', 'cpp.unsupported.class-assignment'),
     ('#include <mutex>\nint f(){std::mutex m;std::lock_guard<std::mutex> g(m);std::lock_guard<std::mutex> h(g);return 0;}', 'cpp.use-of-deleted-function'),
-    ('#include <mutex>\nint f(){std::mutex m;std::lock_guard<std::mutex> g=m;return 0;}', 'cpp.unsupported.class-initialization'),
+    ('#include <mutex>\nint f(){std::mutex m;std::lock_guard<std::mutex> g=m;return 0;}', 'cpp.no-viable-overload'),
     ('#include <mutex>\nint f(const std::mutex &m){m.lock();return 0;}', 'cpp.no-viable-overload'),
     ('#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_mutex n(m);return 0;}', 'cpp.use-of-deleted-function'),
     ('#include <vector>\nint f(const std::vector<int> &v){v.push_back(1);return 0;}', 'cpp.no-viable-overload'),

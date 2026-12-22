@@ -25,7 +25,7 @@ members; Itanium C++ ABI sections 2.2 and 2.4. Tests are original
 PCC cases, not copied compiler-suite inputs.
 """
 
-from pcc.frontends.cpp.class_result_guards import reject_pending
+from pcc.frontends.cpp.class_result_guards import pending_node, reject_pending
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -769,7 +769,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.static_data_members import declare_placeholder
                 if declare_placeholder(parser, definition):
                     continue
-            if token.value == "constexpr":
+            if token.value == "constexpr" or token.value == "__attribute__" and _internal_linkage_ahead(parser):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             if token.value == "enum":
@@ -974,6 +974,19 @@ def _plain_data_members(definition):
                 or any(getattr(member, "default_initializer_tokens", None) for member in definition.members))
 
 
+def _internal_linkage_ahead(parser):
+    """Whether the GNU attribute here names `internal_linkage`, which only a member function takes."""
+    index, depth = parser.cursor.position + 1, 0
+    while True:
+        token = parser.cursor.tokens[index]
+        if token.value in ("internal_linkage", "__internal_linkage__"):
+            return True
+        depth += (token.value == "(") - (token.value == ")")
+        if depth <= 0:
+            return False
+        index += 1
+
+
 def _append_member(definition, declaration):
     # A constant static data member has no declaration to project.
     if declaration is not None:
@@ -1080,6 +1093,10 @@ def project_class_declarations(declaration, definition):
 
 def member_access(parser, expression, operator, member):
     """Resolve a data member, check access, then emit the shared C StructRef."""
+    if operator == '.' and pending_node(expression.node):
+        from pcc.frontends.cpp.class_temporaries import through_object
+        return through_object(parser, expression, member.coord,
+                              lambda held: member_access(parser, held, operator, member))
     reject_pending('member receiver', member.coord, expression)
     if getattr(parser, 'class_template_method', None) is not None:
         from pcc.frontends.cpp.class_template_members import pattern_member_access
@@ -1205,6 +1222,9 @@ def member_access(parser, expression, operator, member):
         return object_member_access(parser, expression, operator, symbol, member)
     if symbol.kind != "member":
         raise CppDiagnostic("cpp.member-not-value", "member '" + member.value + "' is not a data member", member.coord)
+    if operator == "." and expression.assignment_result:
+        from pcc.frontends.cpp.assignment_results import lvalue
+        expression = lvalue(parser, expression, member.coord)
     if not expression.lvalue and operator == ".":
         _unsupported(member, "class temporary materialization and xvalue members are not implemented")
     result_type = symbol.dtype

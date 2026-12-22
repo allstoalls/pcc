@@ -73,6 +73,8 @@ class Symbol:
         self.owner = None
         self.namespace_scope = None
         self.internal_linkage = False
+        # A member function that is static in this unit whatever its class is.
+        self.static_definition = False
         # The names of the block statics that the units defining this function share.
         self.shared_statics = set()
         # Function type/name and external object-name language linkage belong
@@ -779,13 +781,14 @@ def function_specialization(origin, bindings, explicit_arguments=None):
 
 
 def resolve_overload(group, arguments, types, coord, null_constants=None, lvalues=None,
-                     explicit_arguments=None):
+                     explicit_arguments=None, *, user_conversions=True):
     """Select a unique best viable candidate, using a per-argument partial order.
 
     Summing conversion costs is wrong: better on one argument and worse on
     another makes candidates incomparable, not a numerical tie-break. The
-    richer reference/template/user-defined rules must be added before those
-    forms are admitted by the parser.
+    richer reference/template rules must be added before those forms are
+    admitted by the parser. Without `user_conversions` the arguments are those
+    of a converting constructor ([over.best.ics]/4).
     """
     source_arguments = list(arguments)
     arguments = [unqualified(argument) for argument in arguments]
@@ -867,10 +870,12 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 continue
             if isinstance(destination, ReferenceType):
                 from pcc.frontends.cpp.references import conversion_rank
-                rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null)
+                rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null,
+                                       user_conversions=user_conversions)
             else:
                 from pcc.frontends.cpp.references import value_conversion_rank
-                rank = value_conversion_rank(source, destination, types, null)
+                rank = value_conversion_rank(source, destination, types, null, lvalue=lvalues[index],
+                                             user_conversions=user_conversions)
             if rank is None:
                 break
             ranks.append(rank)
@@ -905,7 +910,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 else:
                     first, second = candidate.parameters[index], other.parameters[index]
                     if (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
-                            or getattr(source, "cpp_class_type", False)):
+                            or any(getattr(dtype, "cpp_class_type", False)
+                                   for dtype in (source, unqualified(first), unqualified(second)))):
                         from pcc.frontends.cpp.references import compare
                         comparisons.append(compare(source_arguments[index], first, second, types, null))
                     else:

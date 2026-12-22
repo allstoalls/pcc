@@ -138,7 +138,10 @@ def through_temporary(parser, expression, coord, use):
 
 
 def temporary(parser, dtype, coord):
-    """`T(arguments)` or `T{arguments}` as one initialized C object's value."""
+    """`T(arguments)` or `T{arguments}` as one initialized C object's value.
+
+    A class that is not copied trivially gives a pending prvalue instead.
+    """
     from pcc.frontends.cpp.constructors import constructor_call, parse_constructor_argument
     from pcc.frontends.cpp.parser import Expression
     owner = unqualified(dtype)
@@ -146,8 +149,9 @@ def temporary(parser, dtype, coord):
     if complete_layout is not None and not owner.complete:
         complete_layout(coord)
     if not available(parser, owner):
+        from pcc.frontends.cpp.class_result_prvalues import parse_prvalue
         from pcc.frontends.cpp.empty_values import temporary as empty_temporary
-        return empty_temporary(parser, owner, coord)
+        return empty_temporary(parser, owner, coord) or parse_prvalue(parser, owner, coord)
     definition = owner.definition
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     braced = parser._peek().value == "{"
@@ -157,7 +161,7 @@ def temporary(parser, dtype, coord):
             from pcc.frontends.cpp.constructor_lists import parse_arguments
             arguments = parse_arguments(parser)
         else:
-            arguments = _arguments(parser, parse_constructor_argument)
+            arguments = parse_call_arguments(parser, parse_constructor_argument)
         copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None
         if copied is not None:
             return value(arguments[0].node, owner, coord)
@@ -171,7 +175,7 @@ def temporary(parser, dtype, coord):
         initializer = lower_aggregate_initializer(owner, clauses, parser.types,
                                                   parser._convert, scope=parser.scope)
     else:
-        arguments = _arguments(parser, parse_constructor_argument)
+        arguments = parse_call_arguments(parser, parse_constructor_argument)
         if arguments:
             copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None
             if copied is None:
@@ -189,12 +193,27 @@ def temporary(parser, dtype, coord):
     return result
 
 
+def converted_value(parser, expression, dtype, coord):
+    """[over.match.copy]: the value that a converting constructor makes, or None."""
+    from pcc.frontends.cpp.class_temporaries import converts
+    from pcc.frontends.cpp.constructors import constructor_call
+    owner = unqualified(dtype)
+    if (not available(parser, owner)
+            or not converts(expression.dtype, owner, expression.lvalue, parser.types, expression.null_pointer)):
+        return None
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    call = constructor_call(parser, owner, [parser._decay_array(expression)],
+                            c_ast.UnaryOp("&", c_ast.ID(name, coord), coord), coord,
+                            copy_initialization=True, object_type=owner)
+    return c_ast.StmtExpr(c_ast.Compound([parser._decl(name, owner, coord), call, c_ast.ID(name, coord)], coord), coord)
+
+
 def value(node, dtype, coord):
     from pcc.frontends.cpp.parser import Expression
     return Expression(node, dtype, constant_fact=unmodeled(dtype, "class value", coord))
 
 
-def _arguments(parser, parse_argument):
+def parse_call_arguments(parser, parse_argument):
     parser._expect("(")
     arguments = []
     if not parser._accept(")"):
@@ -220,8 +239,8 @@ def copy_initialize_local(parser, symbol, equals):
     expression = parser._expression()
     if start.value == "(":
         parser._expect(")")
-    from pcc.frontends.cpp.class_result_calls import CallResultPlan
-    if isinstance(expression.node, CallResultPlan):
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    if pending_node(expression.node):
         from pcc.frontends.cpp.class_result_lifetimes import initialize_local
         parser._end_init_declarator()
         return initialize_local(parser, symbol, expression, symbol.coord)
@@ -232,11 +251,12 @@ def copy_initialize_local(parser, symbol, equals):
     if value is None:
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "class copy/direct initialization is not implemented", start.coord)
-    return value
+    from pcc.frontends.cpp.class_temporaries import end_value
+    return end_value(parser, value, symbol.dtype, start.coord)
 
 
 def assigned_trivially(dtype):
-    """[class.copy.assign]/9, plus /7.2: a const member deletes assignment."""
+    """[class.copy.assign]/9, plus /7.2: a const or reference member deletes assignment."""
     definition = unqualified(dtype).definition
     from pcc.frontends.cpp.defaulted_copies import copy_assignment_deleted
     if "operator=" in definition.scope.names or copy_assignment_deleted(definition):
@@ -245,9 +265,29 @@ def assigned_trivially(dtype):
         element = member.dtype
         while array_type(element):
             element = element.element
-        if isinstance(element, ConstType) or is_class_type(element) and not assigned_trivially(element):
+        if (isinstance(element, (ConstType, ReferenceType))
+                or is_class_type(element) and not assigned_trivially(element)):
             return False
     return True
+
+
+def _assigned_as_memory(owner):
+    """Whether C assigns this class as its implicit copy assignment does.
+
+    Its constructors and its destructor have no part in that.
+    """
+    definition = owner.definition
+    if (definition is None or not owner.complete or not definition.members or definition.base is not None
+            or definition.polymorphic or getattr(owner, "template_origin", None) is not None
+            and getattr(owner, "instantiation", None) is None):
+        return False
+    for member in definition.members:
+        dtype = unqualified(member.dtype)
+        while array_type(dtype):
+            dtype = unqualified(dtype.element)
+        if is_class_type(dtype) and not trivially_copied(dtype) and not _assigned_as_memory(dtype):
+            return False
+    return assigned_trivially(owner)
 
 
 def assign_list(parser, lhs, coord):
@@ -321,13 +361,54 @@ def _user_assignment(parser, lhs, rhs, coord):
     return call_result(address, method.dtype, coord, allow_class=True)
 
 
+def _assign_prvalue(parser, lhs, rhs, coord):
+    """`lhs = f()` where the class of `f()` is not copied trivially, or `lhs = 5`.
+
+    Another type converts to the class of `lhs` by one of its constructors.
+    """
+    from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.class_temporaries import through_object
+    from pcc.frontends.cpp.members import call_member
+    from pcc.frontends.cpp.operators import require_explicit_assignment_candidates, require_unobservable_receiver
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+
+    def assigned(held):
+        return assign(parser, lhs, held, coord)
+
+    owner = unqualified(lhs.dtype)
+    if not is_class_type(owner) or not lhs.lvalue or not ordinary_class_result_context(parser):
+        return None
+    require_unobservable_receiver(lhs, coord)
+    group = owner.definition.scope.names.get("operator=")
+    if unqualified(rhs.dtype) is not owner:
+        if group is None:
+            rhs = converted(parser, owner, [parser._decay_array(rhs)], coord, copy_initialization=True)
+        elif not any(isinstance(dtype, ReferenceType) and unqualified(dtype.referent) is owner
+                     for method in group.overloads for dtype in method.parameters):
+            return None  # The implicit copy assignment is a candidate, too.
+    if group is None:
+        return through_object(parser, rhs, coord, assigned) if _assigned_as_memory(owner) else None
+    require_explicit_assignment_candidates(owner, group, [rhs], coord)
+    return call_member(parser, group, parser._unary_expression("&", lhs, coord), [rhs], coord)
+
+
 def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
+    from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.parser import Expression
+    if pending_node(rhs.node):
+        return _assign_prvalue(parser, lhs, rhs, coord)
     explicit = _user_assignment(parser, lhs, rhs, coord)
     if explicit is not None:
         return explicit
     value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
+    if value is None and rhs.lvalue and unqualified(rhs.dtype) is unqualified(lhs.dtype) and (
+            _assigned_as_memory(unqualified(lhs.dtype))):
+        value = rhs.node
+    if value is None and is_class_type(lhs.dtype) and not is_class_type(rhs.dtype):
+        from pcc.frontends.cpp.class_temporaries import converts
+        if converts(rhs.dtype, lhs.dtype, rhs.lvalue, parser.types, rhs.null_pointer):
+            return _assign_prvalue(parser, lhs, rhs, coord)
     if value is None or not assigned_trivially(lhs.dtype):
         return None
     from pcc.frontends.cpp.assignment_results import lvalue, record

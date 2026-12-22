@@ -4,43 +4,37 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import unqualified
 
 
-def parse_return_expression(parser):
-    old = getattr(parser, 'reading_class_return_expression', False)
-    parser.reading_class_return_expression = True
-    try:
-        return None if parser._peek().value == ';' else parser._expression()
-    finally:
-        parser.reading_class_return_expression = old
-
-
 def finish_return(parser, expression, coord):
+    """Construct the result, end the full-expression, destroy the locals, return."""
+    from pcc.frontends.cpp.class_result_copy import copy_into, eligible
+    from pcc.frontends.cpp.class_result_lifetimes import construct, require_usable_destructor
+    from pcc.frontends.cpp.class_result_objects import require_copy
+    from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.class_temporaries import converts, end_statement
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.class_result_prvalues import ClassResultPrvalue, return_into
     abi, hidden = parser.class_result_projection
     if expression is None:
         raise CppDiagnostic('cpp.return-value-required', 'class return needs a result object', coord)
-    from pcc.frontends.cpp.class_result_copy import eligible, require_usable_destructor, return_copy
-    if unqualified(expression.dtype) is not abi.result_type:
-        raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
-                            'a converted class result needs separate ownership', coord)
+    dtype = abi.result_type
+    if unqualified(expression.dtype) is not dtype:
+        if not converts(expression.dtype, dtype, expression.lvalue, parser.types, expression.null_pointer):
+            raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
+                                'a converted class result needs separate ownership', coord)
+        expression = converted(parser, dtype, [parser._decay_array(expression)], coord, copy_initialization=True)
     storage = Expression(c_ast.ID(hidden, coord), abi.pointer_type)
-    final = abi.return_after_construction(hidden, coord)
     result_object = parser.class_result_object
+    statements = []
     if result_object.named_by(expression):
-        from pcc.frontends.cpp.class_result_objects import require_copy
-        require_usable_destructor(parser, abi.result_type, coord)
+        require_usable_destructor(parser, dtype, coord)
         require_copy(parser, expression, coord, emitted=False)
-        statement = c_ast.Compound(parser.lifetimes.cleanup(0, coord) + [final], coord)
     elif result_object.symbol is not None:
         raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                             "another object named '" + result_object.name + "' hides the result object", coord)
-    elif eligible(expression):
-        statement = return_copy(parser, expression, storage, final, coord)
-    elif isinstance(expression.node, ClassResultPrvalue):
-        statement = return_into(parser, expression, storage, final)
     else:
-        from pcc.frontends.cpp.class_result_lifetimes import forward_return
-        statement = forward_return(parser, expression, storage, final, coord)
+        construction = (copy_into(parser, expression, storage, coord) if eligible(expression)
+                        else construct(parser, expression, dtype, storage, coord))
+        statements.append(end_statement(parser, construction, coord))
+    final = abi.return_after_construction(hidden, coord)
     from pcc.frontends.cpp.class_result_body import record_constructed_return
     record_constructed_return(parser, final)
-    return statement
+    return c_ast.Compound(statements + parser.lifetimes.cleanup(0, coord) + [final], coord)

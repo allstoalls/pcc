@@ -128,8 +128,6 @@ DEFERRED = (
     ("class-copy-expression", "struct S{S(int);};int f(){S a=42;S b=a;return 0;}", "cpp.unsupported.class-initialization"),
     ("class-copy-list-element", "struct S{S(int);};int f(){S a=42;S b={a};return 0;}", "cpp.unsupported.class-initialization"),
     ("copy-list-reference-temporary", "struct S{S(const int&);};int f(){S s={42};return 0;}", "cpp.unsupported.reference-temporaries"),
-    ("class-reference-copy-candidates", "struct Values{};struct S{S(int);S(const Values&);};"
-     "int f(){S s=42;return 0;}", "cpp.unsupported.constructor-list-initialization"),
     ("constexpr-member-operations", "struct S{constexpr S(int n):value(n+1){}int value;};",
      "cpp.unsupported.classes"),
     ("constexpr-control-flow", "struct S{constexpr S(int n):value(n){if(n)++value;}int value;};",

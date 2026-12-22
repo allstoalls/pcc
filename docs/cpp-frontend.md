@@ -451,8 +451,28 @@ type is diagnosed. Unqualified calls with class arguments use argument-dependent
 lookup. A prvalue that needs an object gets a temporary. If the result could
 still refer to it, as in `make().begin()`, the temporary lives in the enclosing
 block. A conditional expression may select between such values, and `x = {...}`
-assigns an aggregate. Classes with a destructor or copy constructor, and
-user-provided assignment through `=`, stay diagnosed.
+assigns an aggregate.
+
+A class with a destructor or copy constructor is returned in storage that the
+caller provides (`class_result_objects.py`). A local object that every `return`
+names is built there, so nothing is copied. On AArch64 the address belongs in
+`x8`, which the C backend does not set. Only functions with internal linkage and
+unused inline functions can return such a class there, and others are diagnosed.
+
+A temporary of such a class lives until its full-expression ends
+(`class_temporaries.py`). It is destroyed in reverse order, and only if the
+expression constructed it, which matters for `&&`, `||` and `?:`. A local `const T &`
+keeps the temporary that it binds for its block. A constructor that is not
+`explicit` also converts an argument, an initializer, a returned value or an
+assigned value to its class ([over.match.copy]).
+
+These uses are diagnosed: temporaries in member initializers, in default
+arguments and at namespace scope, `c ? S(1) : S(2)`, conversion functions, and
+passing such a class by value. An implicit copy assignment that must call the
+operator of a member is diagnosed as well. The
+[temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
+[result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
+construction and destruction with a C++17 reference.
 
 An arithmetic argument bound to a const reference can supply a reference
 result in the same full-expression. The compiler reserves distinct local
@@ -636,7 +656,8 @@ The tests are `test_cpp_class_values.py`,
 `test_cpp_atomic_header.py`, `test_cpp_enum_casts_and_inline_functions.py`,
 `test_cpp_alias_templates.py`, `test_cpp_member_pointers.py`,
 `test_cpp_constant_packs.py`, `test_cpp_member_and_explicit_templates.py`,
-`test_cpp_class_prvalues.py`, `test_cpp_deleted_functions.py`,
+`test_cpp_class_prvalues.py`, `test_cpp_class_temporaries.py`,
+`test_cpp_deleted_functions.py`,
 `test_cpp_block_function_declarations.py`,
 `test_cpp_call_and_initialization_gaps.py`,
 `test_cpp_mutex_and_vector_headers.py`, `test_cpp_static_class_arrays.py`,
@@ -773,7 +794,8 @@ The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
 and wide strings in independent, contiguous, null-terminated buffers.
 [String tests](../tests/cpp/test_cpp_string_storage.py) cover counted input,
 embedded zeros, copying, element and iterator access, swap, reserve and
-appending a range that aliases the old allocation. The assignment operator
+appending a range that aliases the old allocation, `find_last_of` and `substr`.
+The assignment operator
 captures its right operand before evaluating the destination. A reference
 keeps the source object live through the call. A pointer parameter receives
 the pointer value. Custom traits and allocators, static class lifetimes,
@@ -796,7 +818,8 @@ macOS arm64 host pcc0 then compiles the unmodified sources of the three
 mathematical units (`loops_trigonometric`, `loops_hyperbolic` and `loops_logical`)
 for Highway's EMU128 target. Their loops gave the results of the reference
 compiler's EMU128 build for 1308 combinations of length, stride and values.
-`abort.cc` stops at a temporary `std::string`. The two `highway_qsort` units stop
+The unmodified `abort.cc` compiles as well. Its warnings, callbacks and abort
+status match those of the reference build. The two `highway_qsort` units stop
 at member alias templates, template base classes and static member templates.
 
 ## Evidence and reference discipline

@@ -639,8 +639,8 @@ def construct_local(parser, symbol):
             direct_list = True
         else:
             expression = parser._expression()
-            from pcc.frontends.cpp.class_result_calls import CallResultPlan
-            if isinstance(expression.node, CallResultPlan):
+            from pcc.frontends.cpp.class_result_guards import pending_node
+            if pending_node(expression.node) and unqualified(expression.dtype) is dtype:
                 from pcc.frontends.cpp.class_result_lifetimes import initialize_local
                 parser._end_init_declarator()
                 return initialize_local(parser, symbol, expression, symbol.coord)
@@ -652,16 +652,19 @@ def construct_local(parser, symbol):
     if len(arguments) == 1 and is_class_type(arguments[0].dtype):
         from pcc.frontends.cpp.class_values import same_class_value
         copied = same_class_value(parser, arguments[0], dtype)
+        from pcc.frontends.cpp.class_result_guards import pending_node
+        if pending_node(arguments[0].node) and unqualified(arguments[0].dtype) is dtype and not direct_list:
+            from pcc.frontends.cpp.class_result_lifetimes import initialize_local
+            parser._end_init_declarator()
+            return initialize_local(parser, symbol, arguments[0], symbol.coord)
         if copied is not None:
             # The implicit copy constructor of a trivially copied class.
             parser._end_init_declarator()
             symbol.initialization_complete = True
             symbol.jump_entry = "initialized"
+            from pcc.frontends.cpp.class_temporaries import end_value
+            copied = end_value(parser, copied, symbol.dtype, symbol.coord)
             return [parser._decl(symbol.c_name, symbol.dtype, symbol.coord, copied)]
-        if copy_initialization and not direct_list:
-            raise CppDiagnostic("cpp.unsupported.class-initialization",
-                                "class copy/materialization requires separate lifetime semantics",
-                                arguments[0].node.coord)
     address = c_ast.UnaryOp("&", c_ast.ID(symbol.c_name, symbol.coord), symbol.coord)
     call = constructor_call(parser, dtype, arguments, address, symbol.coord,
                             direct_list=direct_list, copy_initialization=copy_initialization,
@@ -670,15 +673,14 @@ def construct_local(parser, symbol):
     parser._end_init_declarator()
     symbol.initialization_complete = True
     symbol.jump_entry = "initialized"
+    from pcc.frontends.cpp.class_temporaries import end_statement
     return [parser._decl(symbol.c_name, symbol.dtype, symbol.coord),
-            call]
+            end_statement(parser, call, symbol.coord)]
 
 
 def parse_constructor_argument(parser):
     """A C1 reference slot may borrow a class glvalue without fetching it."""
     expression = parser._expression()
-    from pcc.frontends.cpp.class_result_guards import reject_pending
-    reject_pending('constructor argument temporary', expression.node.coord, expression)
     # Ordinary function calls retain their separate class-value/ADL boundary.
     parser._require_value(expression, allow_class=True,
                           object_address=is_class_type(expression.dtype))
@@ -775,11 +777,13 @@ def closed_construction_body(body, construction_calls, nonthrowing_calls=()):
 def constructor_call(parser, dtype, arguments, address, coord, require_closed=False, *,
                      direct_list=False, copy_initialization=False, construction_calls=None,
                      initialization_kind="default", object_type=None, access_object=None,
-                     temporaries=False):
+                     temporaries=False, prvalue=False):
     """Select the existing C1 at an already-evaluated complete-object address.
 
     With `temporaries` the call is a whole full-expression, so that a
-    temporary bound to a `const T &` parameter can end with it.
+    temporary bound to a `const T &` parameter can end with it. With
+    `prvalue` it is the part of a full-expression that constructs a temporary,
+    which can hold the address of its arguments.
 
     `access_object` is the class of the object expression when the
     constructed object is a base subobject of it (a mem-initializer of a
@@ -803,12 +807,13 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
     # constructor, so no other constructor takes part.
     value_initialization = direct_list and not arguments and any(
         not candidate.parameters for candidate in group.overloads)
-    if (direct_list or copy_initialization) and not value_initialization:
+    if direct_list and not value_initialization:
         from pcc.frontends.cpp.constructor_lists import require_simple_candidates
         require_simple_candidates(group, coord, arguments, dtype)
     selected = resolve_overload(group,
                                 [arg.dtype for arg in arguments], parser.types, coord,
-                                [arg.null_pointer for arg in arguments], [arg.lvalue or arg.assignment_result for arg in arguments])
+                                [arg.null_pointer for arg in arguments], [arg.lvalue or arg.assignment_result for arg in arguments],
+                                user_conversions=direct_list or not copy_initialization)
     if access_object is None:
         parser.scope.check_member_access(selected, coord)
     else:
@@ -853,7 +858,8 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
     else:
         if temporaries:
             from pcc.frontends.cpp.references import materialize_arguments
-            preparation, arguments = materialize_arguments(parser, arguments, selected.parameters, coord)
+            preparation, arguments = materialize_arguments(parser, arguments, selected.parameters, coord,
+                                                           result_type=dtype if prvalue else None)
         else:
             from pcc.frontends.cpp.empty_values import leave_out
             preparation, arguments = leave_out(parser, arguments, selected.parameters, coord)

@@ -3,7 +3,8 @@
 An operator expression with a class operand calls an operator function. Its
 candidates are the members of the left operand's class, and the functions that
 unqualified lookup and argument-dependent lookup find outside classes
-([over.match.oper]/3). No class here converts implicitly to another type, so
+([over.match.oper]/3). Another operand can convert to a class by one of its
+constructors. Classes with conversion functions are not implemented, so
 built-in operators give no candidate. `&&`, `||`, `,`, unary `&`
 and operators with only enumeration parameters remain gated, and so are
 template Patterns of every form but member comparisons.
@@ -217,6 +218,8 @@ def _shift_member_wins(parser, group, functions, operands, coord):
 
 def call(parser, operator, operands, coord):
     """The operator function that this expression calls, or None for a built-in one."""
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_temporaries import through_object
     from pcc.frontends.cpp.class_values import available, through_temporary
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.empty_values import empty_value
@@ -242,15 +245,16 @@ def call(parser, operator, operands, coord):
     functions = None if operator == '->' else _functions(parser, name, operands, coord)
     if group is None and functions is None:
         return None
+    if group is not None and pending_node(receiver.node):
+        return through_object(parser, receiver, coord,
+                              lambda held: call(parser, operator, (held, *arguments), coord))
     if group is not None and not receiver.lvalue:
         if not available(parser, owner) and not empty_value(owner):
             return None
         return through_temporary(parser, receiver, coord,
                                  lambda held: call(parser, operator, (held, *arguments), coord))
-    if operator in COMPOUND_ASSIGNMENTS and _observable(receiver.node):
-        # [expr.ass]/1: the right operand is sequenced before the left one.
-        raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'the right operand of this assignment must be evaluated before the left one', coord)
+    if operator in COMPOUND_ASSIGNMENTS:
+        require_unobservable_receiver(receiver, coord)
     if group is not None:
         address = parser._unary_expression('&', receiver, coord)
         decayed = [parser._decay_array(argument) for argument in arguments]
@@ -267,6 +271,13 @@ def call(parser, operator, operands, coord):
                                     'ranking member and non-member operator functions is not implemented', coord)
             return call_member(parser, group, address, list(arguments), coord)
     return parser._call_expression(functions, list(operands), coord)
+
+
+def require_unobservable_receiver(receiver, coord):
+    """[expr.ass]/1: the right operand is sequenced before the left one."""
+    if _observable(receiver.node):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'the right operand of this assignment must be evaluated before the left one', coord)
 
 
 def arrow_receiver(parser, expression, coord):

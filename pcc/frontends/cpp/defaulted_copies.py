@@ -71,13 +71,21 @@ def _record(definition, name, coord):
 def copy_constructor_deleted(definition):
     """[class.copy.ctor]/6: a declared move deletes the implicit copy constructor."""
     declared = definition.defaulted_copies
-    return COPY_CONSTRUCTOR not in declared and (MOVE_CONSTRUCTOR in declared or MOVE_ASSIGNMENT in declared)
+    return COPY_CONSTRUCTOR not in declared and (MOVE_ASSIGNMENT in declared or _declares_move_constructor(definition))
 
 
 def copy_assignment_deleted(definition):
     """[class.copy.assign]/4: a declared move deletes the implicit copy assignment."""
     declared = definition.defaulted_copies
-    return COPY_ASSIGNMENT not in declared and (MOVE_CONSTRUCTOR in declared or MOVE_ASSIGNMENT in declared)
+    return COPY_ASSIGNMENT not in declared and (MOVE_ASSIGNMENT in declared or _declares_move_constructor(definition))
+
+
+def _declares_move_constructor(definition):
+    """[class.copy.ctor]/2, including one that is defined as deleted."""
+    from pcc.frontends.cpp.constructors import is_copy_constructor
+    return MOVE_CONSTRUCTOR in definition.defaulted_copies or any(
+        is_copy_constructor(candidate, definition.dtype) and candidate.parameters[0].rvalue
+        for candidate in definition.constructors.overloads)
 
 
 def check_completed(definition):

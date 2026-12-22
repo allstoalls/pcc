@@ -9,6 +9,8 @@ Ordinary reference results borrow existing scalar/pointer/class lvalues.
 A `const T &` parameter of a free function, or of the constructor of a declared
 local object, can bind to a temporary object. Arithmetic arguments of a
 reference-returning call have storage for the enclosing full-expression.
+class_temporaries.py owns the temporaries of classes that are not copied
+trivially, and the implicit conversions by constructor that make them.
 Other temporary materialization remains a gap and
 class-reference results in template patterns/replay remain separate.
 """
@@ -113,7 +115,7 @@ def base_compatible(source, destination, lvalue):
             and retains_qualifiers(source, referent))
 
 
-def conversion_rank(source, destination, lvalue, types, null_pointer=False):
+def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, user_conversions=True):
     if destination.rvalue:
         # [over.ics.ref]/3: an rvalue reference does not bind to an lvalue of
         # its type. It binds to the temporary that any other conversion gives.
@@ -121,7 +123,8 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False):
         referent = destination.referent
         if lvalue and (unqualified(source) == unqualified(referent) or derived_to_base(source, referent)):
             return None
-        return value_conversion_rank(source, referent, types, null_pointer)
+        return value_conversion_rank(source, referent, types, null_pointer,
+                                     lvalue=lvalue, user_conversions=user_conversions)
     if directly_compatible(source, destination, lvalue):
         return 0
     if base_compatible(source, destination, lvalue):
@@ -130,14 +133,26 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False):
         # Keep otherwise-valid temporary bindings in overload resolution. If
         # selected, bind() rejects their missing lifetime implementation; do
         # not silently select a worse by-value overload by dropping them here.
-        return value_conversion_rank(source, destination.referent, types, null_pointer)
+        return value_conversion_rank(source, destination.referent, types, null_pointer,
+                                     lvalue=lvalue, user_conversions=user_conversions)
     return None
 
 
-def value_conversion_rank(source, destination, types, null_pointer=False):
+# Viable, and worse than each standard conversion sequence ([over.ics.rank]/2).
+USER_CONVERSION = 4
+
+
+def value_conversion_rank(source, destination, types, null_pointer=False, *, lvalue=False, user_conversions=True):
     """[over.best.ics]/6: the rank of initializing a parameter or a temporary."""
     from pcc.frontends.cpp.inheritance import derived_to_base
-    return 2 if derived_to_base(source, destination) else types.conversion_rank(source, destination, null_pointer)
+    if derived_to_base(source, destination):
+        return 2
+    rank = types.conversion_rank(source, destination, null_pointer)
+    if rank is None and user_conversions:
+        from pcc.frontends.cpp.class_temporaries import converts
+        if converts(source, destination, lvalue, types, null_pointer):
+            return USER_CONVERSION
+    return rank
 
 
 def compare(source, first, second, types, null_pointer=False):
@@ -159,6 +174,11 @@ def compare(source, first, second, types, null_pointer=False):
             return -1
         if unqualified(b) is unqualified(source) or is_proper_base(unqualified(a), unqualified(b)):
             return 1
+    first_user, second_user = (
+        value_conversion_rank(source, dtype, types, null_pointer, user_conversions=False) is None for dtype in (a, b))
+    if first_user or second_user:
+        # Conversions by the constructors of two classes have no order.
+        return int(first_user) - int(second_user)
     # A reference and a by-value exact match do not gain a fictitious ordering.
     return types.compare_conversions(source, a, b, null_pointer)
 
@@ -267,6 +287,13 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             if is_class_type(referent) or is_class_type(argument.dtype):
                 if derived_to_base(argument.dtype, referent):
                     referent = unqualified(argument.dtype)  # bind() then names its base subobject.
+                from pcc.frontends.cpp.class_temporaries import bound_argument
+                bound = bound_argument(parser, argument, referent, coord)
+                if bound is not None:
+                    held, construction = bound
+                    declarations.append(construction)
+                    result.append(held)
+                    continue
                 if not argument.lvalue and empty_value(referent) and unqualified(argument.dtype) is referent:
                     value = argument.node
                 elif not argument.lvalue:
@@ -333,8 +360,15 @@ def declare_local(parser, name, dtype):
                             'local references currently require an equals initializer', name.coord)
     expression = parser._expression()
     parser._require_value(expression, allow_class=True, object_address=True)
-    initializer = bind(parser, expression, dtype, name.coord, allow_class=True)
+    from pcc.frontends.cpp.class_temporaries import end_value, extended
+    statements = []
+    if binds_temporary(dtype.referent) or dtype.rvalue:
+        # [class.temporary]/6: the object lives as long as the reference.
+        expression, statements = extended(parser, expression, dtype.referent, name.coord)
+    initializer = end_value(parser, bind(parser, expression, dtype, name.coord, allow_class=True),
+                            dtype, name.coord)
     parser._end_init_declarator()
     symbol.initialization_complete = True
     symbol.jump_entry = 'initialized'
-    return parser._decl(symbol.c_name, dtype, name.coord, initializer)
+    declaration = parser._decl(symbol.c_name, dtype, name.coord, initializer)
+    return [*statements, declaration] if statements else declaration

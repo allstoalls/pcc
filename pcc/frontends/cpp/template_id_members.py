@@ -25,11 +25,9 @@ def member_expression(parser, symbol, coord):
         if parser._peek().value in ("(", "{"):
             require_complete(owner, coord)
             from pcc.frontends.cpp.class_values import temporary
-            value = temporary(parser, owner, coord)
-            if value is not None:
-                return value
+            return temporary(parser, owner, coord)
         raise CppDiagnostic("cpp.unsupported.class-initialization",
-                            "class temporary materialization is not implemented", coord)
+                            "this use of a class name is not a value", coord)
     member = parser._identifier()
     require_complete(owner, member.coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access

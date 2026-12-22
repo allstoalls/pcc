@@ -100,7 +100,7 @@ def project_definition(parser, pending):
     owner = pending.symbol.class_owner
     from pcc.frontends.cpp.inline_methods import static_definitions
     if (getattr(owner, 'closure_outer_scope', None) or getattr(owner, 'closure_policy_local', False)
-            or static_definitions(owner)):
+            or pending.symbol.static_definition or static_definitions(owner)):
         pending.declaration.storage = ['static']
         pending.declaration.definition_linkage = 'external'
         pending.function.decl = deepcopy(pending.declaration)
