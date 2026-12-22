@@ -10,6 +10,7 @@ from pcc.frontends.python.py_ast import (
     Call,
     DynType,
     Lambda,
+    ListExpr,
     ListType,
     Name,
     NoneLit,
@@ -301,6 +302,17 @@ class ListBuiltinLoweringMixin:
             roots.append(source)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            walks_list = isinstance(call.args[1].ty, ListType)
+            if walks_list and not isinstance(call.args[1], ListExpr):
+                # A subclass instance: the list it holds, or its iterator.
+                walked = self._new_slot_call_root(mode + ".walked")
+                roots.append(walked)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._slot_call_runtime_call(
+                    "py_list_loop_source", (source,), result_slot=walked, span=call.span,
+                )
+                source = walked
             self._slot_call_runtime_call(
                 "py_list_new", (), result_slot=out_list,
                 suffix_args=(ir.Constant(_I64, 0),), span=call.span,
@@ -322,18 +334,28 @@ class ListBuiltinLoweringMixin:
             self.builder.position_at_end(cond)
             # The length is read on every step, as the list iterator reads
             # it: a function that grows or shrinks the list changes the walk.
-            n_val = self._slot_call_runtime_call("py_obj_len", (source,), span=call.span)
             current = self.builder.load(idx_slot, name=self._fresh(mode + ".index"))
-            keep_going = self.builder.icmp_signed("<", current, n_val)
-            self.builder.cbranch(keep_going, body, end)
-            self.builder.position_at_end(body)
-            self._slot_call_runtime_call(
-                "py_int_from_i64", (), result_slot=index,
-                suffix_args=(current,), span=call.span,
-            )
-            self._slot_call_runtime_call(
-                "py_obj_getitem", (source, index), result_slot=item, span=call.span,
-            )
+            if walks_list:
+                self._slot_call_runtime_call(
+                    "py_list_loop_item", (source,), result_slot=item,
+                    suffix_args=(current,), span=call.span,
+                )
+                keep_going = self.builder.icmp_unsigned(
+                    "!=", self.builder.load(item), ir.Constant(_CSTR, None))
+                self.builder.cbranch(keep_going, body, end)
+                self.builder.position_at_end(body)
+            else:
+                n_val = self._slot_call_runtime_call("py_obj_len", (source,), span=call.span)
+                keep_going = self.builder.icmp_signed("<", current, n_val)
+                self.builder.cbranch(keep_going, body, end)
+                self.builder.position_at_end(body)
+                self._slot_call_runtime_call(
+                    "py_int_from_i64", (), result_slot=index,
+                    suffix_args=(current,), span=call.span,
+                )
+                self._slot_call_runtime_call(
+                    "py_obj_getitem", (source, index), result_slot=item, span=call.span,
+                )
             result = item
             if lam is not None:
                 self.env[lam_param] = (item, _CSTR, DynType(name="dyn"))

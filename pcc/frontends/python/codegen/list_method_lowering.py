@@ -1045,9 +1045,6 @@ class ListMethodLoweringMixin:
                     sort_reverse_const = bool(v.value)
                 elif k == "key":
                     sort_key_expr = v
-                    sort_key_spec = self._key_spec_from_callable(v, list_ty.elem)
-                    if sort_key_spec is None:
-                        sort_key_spec = ("callable", self._emit_as_object(v))
                 else:
                     return None
         # Starred argument (``lst.method(*args)``) — bail to generic
@@ -1084,9 +1081,32 @@ class ListMethodLoweringMixin:
                     (), (), target, "list.sort.receiver", ((recv, True),),
                 )
             try:
-                result = self._emit_typed_list_sort(
+                # A subclass instance sorts through its own method.
+                function = self.current_function
+                native_bb = function.append_basic_block(self._fresh("list.sort.native"))
+                generic_bb = function.append_basic_block(self._fresh("list.sort.generic"))
+                done_bb = function.append_basic_block(self._fresh("list.sort.done"))
+                tag = self.builder.call(
+                    self.runtime["py_obj_type_tag"], [recv], name=self._fresh("list.sort.tag"),
+                )
+                self.builder.cbranch(
+                    self.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_LIST)),
+                    native_bb, generic_bb,
+                )
+                self.builder.position_at_end(native_bb)
+                if sort_key_expr is not None:
+                    sort_key_spec = self._key_spec_from_callable(sort_key_expr, list_ty.elem)
+                    if sort_key_spec is None:
+                        sort_key_spec = ("callable", self._emit_as_object(sort_key_expr))
+                self._emit_typed_list_sort(
                     recv, expr, list_ty, sort_key_spec, sort_key_expr, sort_reverse_const,
                 )
+                self.builder.branch(done_bb)
+                self.builder.position_at_end(generic_bb)
+                self._gc_release(self._emit_generic_dyn_method_call_on_value(recv, name, expr))
+                self.builder.branch(done_bb)
+                self.builder.position_at_end(done_bb)
+                result = self._emit_none_literal()
             finally:
                 self._try_err_block = outer_error
             self._release_operands(owned)

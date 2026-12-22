@@ -156,7 +156,15 @@ def test_dict_items_for_loop_direct_lowering(tmp_path, monkeypatch):
     assert "py_dict_entries_used" in ir_text
     assert "py_dict_entry_key_at" in ir_text
     assert "py_dict_entry_value_at" in ir_text
-    assert re.search(r"\bcall\b.*@py_dict_items\b", ir_text) is None
+    # Only a subclass with its own items() reaches a call: each loop asks for
+    # the entries to walk first and has one such branch.
+    loops = len(re.findall(r"\bcall\b.*@py_dict_items_loop_source\(", ir_text))
+    assert loops == 2
+    assert len(re.findall(r"\bcall\b.*@py_dict_items\(", ir_text)) <= loops
+    assert re.search(
+        r"%(\S+) = icmp ne ptr %\S+, null\n  br i1 %\1, "
+        r"label %for\.dict\.items\.walk\S*, label %for\.dict\.items\.call", ir_text,
+    )
 
     compile_python(
         str(src), str(exe),

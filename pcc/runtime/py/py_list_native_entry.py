@@ -288,6 +288,35 @@ def py_list_get(lst: c_ptr, i: int) -> c_ptr:
     pcc_gc_native_frame_leave(frame)
     return result
 
+pcc_list_body_py_list_loop_item = extern(
+    "pcc_list_body_py_list_loop_item", (c_ptr, c_int64), c_ptr
+)
+
+@c_abi_export("py_list_loop_item")
+def py_list_loop_item(lst: c_ptr, i: int) -> c_ptr:
+    # GC0 disabled frame tracking needs no native activation protocol here.
+    # Its original input owners/counts still protect the body's raw inputs.
+    if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
+        inputs = stack_alloc(1 * 8)
+        store_ptr(inputs, 0 * 8, lst)
+        return pcc_list_body_py_list_loop_item(inputs, i)
+    native_frame_bytes: int = 40
+    native_range_capacity: int = 8
+    native_ranges_bytes: int = 128
+    pcc_thread_no_park_enter()
+    frame = stack_alloc(40)  # native_frame_bytes: fixed descriptor layout
+    memset(frame, 0, native_frame_bytes)
+    ranges = stack_alloc(128)  # native_ranges_bytes: eight local ranges
+    inputs = stack_alloc(1 * 8)
+    store_ptr(inputs, 0 * 8, lst)
+    pcc_gc_native_frame_enter(frame, ranges, native_range_capacity)
+    if (load_i32(global_addr('pcc_gc_config_initialized'), 0) == 0):
+        pcc_gc_native_root_bind_range(inputs, -1)
+    pcc_thread_no_park_exit()
+    result = pcc_list_body_py_list_loop_item(inputs, i)
+    pcc_gc_native_frame_leave(frame)
+    return result
+
 
 
 @c_abi_export("py_gen_frame_take_group")

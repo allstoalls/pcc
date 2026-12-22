@@ -9,7 +9,7 @@ from tests.owned_c_execution import compile_owned_c_with_runtime
 
 
 def test_scalar_getters_keep_runtime_effects_visible():
-    for name in ("py_list_get_i64", "py_list_get_i64_nonnegative"):
+    for name in ("py_list_get_i64", "py_list_get_i64_nonnegative", "py_list_loop_i64"):
         assert not RUNTIME_FUNCTION_ATTRS.get(name, frozenset()) & {
             "readnone", "readonly", "willreturn", "nounwind",
         }
@@ -51,8 +51,8 @@ print(sum_ints([1, 2, 3, 4]))
                    ir_scaffold_mode="on")
     text = ir.read_text()
     body = re.search(r"(?ms)^define[^\n]*@user_[^\n]*sum_ints\(.*?^}", text).group(0)
-    assert "@py_list_get_i64_nonnegative" in body
-    for name in ("py_list_get_i64", "py_list_get_i64_nonnegative"):
+    assert "@py_list_loop_i64(" in body
+    for name in ("py_list_get_i64", "py_list_get_i64_nonnegative", "py_list_loop_i64"):
         declaration = next(line for line in text.splitlines()
                            if line.startswith("declare ") and "@" + name + "(" in line)
         assert not any(attr in declaration for attr in

@@ -721,11 +721,14 @@ class ComprehensionLoweringMixin:
         elif isinstance(inner_iter.ty, DictType):
             original_root = self._enter_container_temp_root(inner_val, self._fresh("enum.dict.source"))
             source_lifetimes.append((original_root, self._owned_release_needed(inner_val, inner_iter)))
+            watched = self._emit_loop_source(
+                "py_dict_loop_source", inner_val, False, getattr(inner_iter, "span", None))
             iter_obj = self.builder.call(
-                self.runtime["py_dict_keys"],
-                [inner_val],
+                self.runtime["py_dict_loop_keys"],
+                [watched],
                 name=self._fresh("enum.dict.keys"),
             )
+            self._gc_release(watched)
             source_owned = True
         else:
             iter_obj = marshal.marshal_to_object(
@@ -736,6 +739,12 @@ class ComprehensionLoweringMixin:
                 inner_iter.ty,
             )
             source_owned = self._owned_release_needed(inner_val, inner_iter)
+            if isinstance(inner_iter.ty, ListType):
+                iter_obj = self._emit_loop_source(
+                    "py_list_loop_source", iter_obj, source_owned, getattr(inner_iter, "span", None))
+                source_owned = True
+        # A list or dict source is read one step at a time, up to NULL.
+        stepped = inner_val not in self._cpy_values and isinstance(inner_iter.ty, (DictType, ListType))
         source_root = self._enter_container_temp_root(iter_obj, self._fresh("enum.source"))
         source_lifetimes.append((source_root, source_owned))
         outer_error = self._current_try_err_block()
@@ -746,7 +755,7 @@ class ComprehensionLoweringMixin:
         target_slot = _for_prepare_owned_object_target(self, target.ident, DynType(name="dyn"))
         target_alloca = target_slot[0]
         self._emit_post_call_err_check(getattr(inner_iter, "span", None))
-        n_val = self.builder.call(
+        n_val = None if stepped else self.builder.call(
             self.runtime["py_obj_len"],
             [iter_obj],
             name=self._fresh("enum.len"),
@@ -764,13 +773,16 @@ class ComprehensionLoweringMixin:
 
         self.builder.position_at_end(cond_bb)
         cur = self.builder.load(idx_slot, name=self._fresh("enum.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh("enum.cond.i1"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
+        if stepped:
+            self.builder.branch(body_bb)
+        else:
+            cond = self.builder.icmp_signed(
+                "<",
+                cur,
+                n_val,
+                name=self._fresh("enum.cond.i1"),
+            )
+            self.builder.cbranch(cond, body_bb, end_bb)
 
         self.builder.position_at_end(body_bb)
         pair = self.builder.call(
@@ -790,11 +802,18 @@ class ComprehensionLoweringMixin:
         )
         self._gc_release(idx_box)
         elem_obj = self.builder.call(
-            self.runtime["py_obj_getitem_i64"],
+            self.runtime["py_list_loop_item" if stepped else "py_obj_getitem_i64"],
             [iter_obj, cur],
             name=self._fresh("enum.elem"),
         )
         self._emit_post_call_err_check(getattr(inner_iter, "span", None))
+        if stepped:
+            item_bb = fn.append_basic_block(name=self._fresh("enum.item"))
+            self.builder.cbranch(
+                self.builder.icmp_unsigned("!=", elem_obj, ir.Constant(_CSTR, None)),
+                item_bb, end_bb,
+            )
+            self.builder.position_at_end(item_bb)
         self.builder.call(
             self.runtime["py_tuple_set_item"],
             [pair, ir.Constant(_I64, 1), elem_obj],
@@ -866,7 +885,12 @@ class ComprehensionLoweringMixin:
         )
         source_owned = self._owned_release_needed(iter_val, generators[idx][1])
         if isinstance(iter_ty, TupleType) and not isinstance(generators[idx][1], TupleExpr):
-            iter_obj = self._emit_tuple_loop_source(iter_obj, source_owned, generators[idx][1].span)
+            iter_obj = self._emit_loop_source(
+                "py_tuple_loop_source", iter_obj, source_owned, generators[idx][1].span)
+            source_owned = True
+        elif isinstance(iter_ty, ListType) and watch is None and not isinstance(generators[idx][1], ListExpr):
+            iter_obj = self._emit_loop_source(
+                "py_list_loop_source", iter_obj, source_owned, generators[idx][1].span)
             source_owned = True
         source_root = self._enter_container_temp_root(iter_obj, self._fresh("comp.source"))
         outer_error = self._current_try_err_block()
@@ -878,19 +902,16 @@ class ComprehensionLoweringMixin:
         if watch is not None:
             # py_dict_keys may have failed: the dict's owner is set up first.
             self._emit_post_call_err_check(iter_span)
+        n_val = None
         if isinstance(iter_ty, ListType):
-            len_helper = "py_list_len"
-            get_helper = "py_list_get"
             elem_ty = iter_ty.elem
         else:
-            len_helper = "py_tuple_len"
-            get_helper = "py_tuple_get"
             elem_ty = DynType(name="dyn")
-        n_val = self.builder.call(
-            self.runtime[len_helper],
-            [iter_obj],
-            name=self._fresh("comp.len"),
-        )
+            n_val = self.builder.call(
+                self.runtime["py_tuple_len"],
+                [iter_obj],
+                name=self._fresh("comp.len"),
+            )
         idx_slot = self._alloca_in_entry(_I64, name="comp.idx.addr")
         self.builder.store(ir.Constant(_I64, 0), idx_slot)
 
@@ -913,20 +934,35 @@ class ComprehensionLoweringMixin:
         if watch is not None:
             _for_check_dict_watch(self, watch, iter_span)
         cur = self.builder.load(idx_slot, name=self._fresh("comp.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh("comp.cond"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
-        self.builder.position_at_end(body_bb)
-        elem_obj = self.builder.call(
-            self.runtime[get_helper],
-            [iter_obj, cur],
-            name=self._fresh("comp.elem"),
-        )
-        self._emit_post_call_err_check(None)
+        if n_val is None:
+            # As in the for statement: one live bounds check and read, NULL
+            # at the end.
+            elem_obj = self.builder.call(
+                self.runtime["py_list_loop_item"],
+                [iter_obj, cur],
+                name=self._fresh("comp.elem"),
+            )
+            self._emit_post_call_err_check(iter_span)
+            cond = self.builder.icmp_unsigned(
+                "!=", elem_obj, ir.Constant(_CSTR, None), name=self._fresh("comp.cond"),
+            )
+            self.builder.cbranch(cond, body_bb, end_bb)
+            self.builder.position_at_end(body_bb)
+        else:
+            cond = self.builder.icmp_signed(
+                "<",
+                cur,
+                n_val,
+                name=self._fresh("comp.cond"),
+            )
+            self.builder.cbranch(cond, body_bb, end_bb)
+            self.builder.position_at_end(body_bb)
+            elem_obj = self.builder.call(
+                self.runtime["py_tuple_get"],
+                [iter_obj, cur],
+                name=self._fresh("comp.elem"),
+            )
+            self._emit_post_call_err_check(None)
         if target_slot is not None:
             _for_store_owned_target(self, target_ident, target_slot, elem_obj)
         else:
@@ -1346,12 +1382,13 @@ class ComprehensionLoweringMixin:
         if isinstance(iter_ty, DictType):
             # The loop keeps the dict too: as CPython's iterator does,
             # each step checks that its size has not changed.
-            watched = iter_val
-            if not self._owned_release_needed(iter_val, iter_e):
-                watched = self._gc_retain(iter_val, name=self._fresh("comp.dict.retain"))
+            watched = self._emit_loop_source(
+                "py_dict_loop_source", iter_val,
+                self._owned_release_needed(iter_val, iter_e), getattr(iter_e, "span", None),
+            )
             watch = _for_begin_dict_watch(self, watched)
             keys_val = self.builder.call(
-                self.runtime["py_dict_keys"],
+                self.runtime["py_dict_loop_keys"],
                 [watched],
                 name=self._fresh("comp.dict.keys"),
             )

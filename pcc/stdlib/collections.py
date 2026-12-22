@@ -9,10 +9,35 @@ from __future__ import annotations
 from keyword import iskeyword
 
 
+def _count_of(item):
+    return item[1]
+
+
 class OrderedDict(dict):
     """pcc's native dict is already insertion-ordered (phase 2
     contract), so ``OrderedDict`` is a subtype with the same storage
     plus the few extra methods real OrderedDict has."""
+
+    def __repr__(self) -> str:
+        shown = dict.__repr__(self) if len(self) else ""
+        return type(self).__name__ + "(" + shown + ")"
+
+    def copy(self):
+        return self.__class__(self)
+
+    def __or__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        merged = self.__class__(self)
+        merged.update(other)
+        return merged
+
+    def __ror__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        merged = self.__class__(other)
+        merged.update(self)
+        return merged
 
     def move_to_end(self, key, last: bool = True) -> None:
         v = self[key]
@@ -49,6 +74,29 @@ class defaultdict(dict):
         super().__init__(*args, **kwargs)
         self.default_factory = default_factory
 
+    def __repr__(self) -> str:
+        return (
+            type(self).__name__ + "(" + repr(self.default_factory) + ", "
+            + dict.__repr__(self) + ")"
+        )
+
+    def copy(self):
+        return type(self)(self.default_factory, self)
+
+    def __or__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        merged = type(self)(self.default_factory, self)
+        merged.update(other)
+        return merged
+
+    def __ror__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        merged = type(self)(self.default_factory, other)
+        merged.update(self)
+        return merged
+
     def __missing__(self, key):
         if self.default_factory is None:
             raise KeyError(key)
@@ -58,10 +106,25 @@ class defaultdict(dict):
 
 
 class Counter(dict):
-    def __init__(self, iterable=None) -> None:
+    def __init__(self, iterable=None, /, **kwargs) -> None:
         super().__init__()
-        if iterable is not None:
-            self.update(iterable)
+        self.update(iterable, **kwargs)
+
+    def __repr__(self) -> str:
+        if not len(self):
+            return type(self).__name__ + "()"
+        try:
+            shown = dict(self.most_common())
+        except TypeError:
+            shown = dict(self)  # counts that do not compare
+        return type(self).__name__ + "(" + repr(shown) + ")"
+
+    def copy(self):
+        return self.__class__(self)
+
+    def __delitem__(self, key) -> None:
+        if key in self:
+            super().__delitem__(key)
 
     def __missing__(self, key):
         return 0
@@ -69,7 +132,7 @@ class Counter(dict):
     def __getitem__(self, key):
         return self.get(key, 0)
 
-    def update(self, iterable=None, **kwargs) -> None:
+    def update(self, iterable=None, /, **kwargs) -> None:
         if iterable is not None:
             if isinstance(iterable, dict):
                 for key in iterable:
@@ -104,25 +167,9 @@ class Counter(dict):
                 i += 1
 
     def most_common(self, n=None):
-        items = []
-        for key in self:
-            items.append((key, self[key]))
-        i = 0
-        while i < len(items):
-            best = i
-            j = i + 1
-            while j < len(items):
-                if items[j][1] > items[best][1]:
-                    best = j
-                j += 1
-            if best != i:
-                tmp = items[i]
-                items[i] = items[best]
-                items[best] = tmp
-            i += 1
-        if n is None:
-            return items
-        return items[:n]
+        # Equal counts keep the order in which their keys were first met.
+        items = sorted(self.items(), key=_count_of, reverse=True)
+        return items if n is None else items[:n]
 
 
 class deque:

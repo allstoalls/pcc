@@ -666,6 +666,9 @@ class NumericBuiltinLoweringMixin:
             self._emit_expr(arg),
             arg.ty,
         )
+        # A list subclass instance is read through its iterator.
+        src_obj = self._emit_loop_source(
+            "py_list_items_source", src_obj, self._owned_release_needed(src_obj, arg), expr.span)
         _CSTR = ir.IntType(8).as_pointer()
         fn = self.current_function
         n_val = self.builder.call(
@@ -763,6 +766,7 @@ class NumericBuiltinLoweringMixin:
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)
+        self._gc_release(src_obj)
         return self.builder.load(acc_slot, name=self._fresh(f"{name}.lt.result"))
 
     def _maybe_emit_min_max_iter(

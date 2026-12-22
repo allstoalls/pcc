@@ -51,6 +51,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_LIST,
+    PY_TYPE_INSTANCE,
+    PY_TYPE_USER_CLASS_START,
 )
 from pcc.unsafe import (
     cstr,
@@ -148,6 +150,16 @@ py_raise_conversion_result_error = extern(
     "py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
+# What a receiver that is not an exact dict gets.
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
+py_obj_assign_subscript = extern("py_obj_assign_subscript", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
+py_typed_method_call = extern(
+    "py_typed_method_call", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
+)
+py_typed_method_run = extern(
+    "py_typed_method_run", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_void
+)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
@@ -183,6 +195,15 @@ def _ptr_is_dict(o) -> bool:
     if not _ptr_can_have_header(o):
         return False
     return load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT
+
+
+def _is_typed_receiver(o) -> int:
+    """Whether ``o`` is an instance: a value a program types ``dict`` may be
+    one of a subclass, and py_typed_containers.py serves it."""
+    if not _ptr_can_have_header(o):
+        return 0
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    return 1 if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START else 0
 
 
 def _alloc_tables(d, capacity: int) -> int:
@@ -1099,6 +1120,8 @@ def py_dict_new_presized(expected_items: int):
 @c_abi_export("py_dict_set")
 def py_dict_set(d, key, value) -> None:
     if not _ptr_is_dict(d):
+        if _is_typed_receiver(d) != 0 and ptr_is_null(key) == 0:
+            py_obj_assign_subscript(d, key, value)
         return
     if ptr_is_null(key) != 0:
         return
@@ -1509,6 +1532,8 @@ def py_dict_getitem(d, key):
         return v
     if py_err_occurred() != 0:
         return null()
+    if ptr_is_null(d) == 0 and not _ptr_is_dict(d):
+        return py_obj_subscript(d, key)
     exc = py_exc_new_with_value(4, key)  # PY_EXC_KEYERROR
     py_raise_owned(exc)
     return null()
@@ -1574,6 +1599,8 @@ def py_dict_pop(d, key):
         return v
     if py_err_occurred() != 0:
         return null()
+    if _is_typed_receiver(d) != 0:
+        return py_typed_method_call(d, cstr("pop"), 1, key, null())
     exc = py_exc_new_with_value(4, key)  # PY_EXC_KEYERROR
     py_raise_owned(exc)
     return null()
@@ -1585,6 +1612,10 @@ def py_dict_popitem(d):
     # insertion-ordered); KeyError if empty. py_tuple_set_item increfs, so
     # py_dict_del's decref leaves key/value owned by the tuple. No `break`
     # (pcc-Python lacks it): a `found` flag in the loop condition exits.
+    if not _ptr_is_dict(d):
+        if _is_typed_receiver(d) != 0:
+            return py_typed_method_call(d, cstr("popitem"), 0, null(), null())
+        return null()
     entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
     ei: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)  # entries_used
     i: int = ei - 1
@@ -1611,7 +1642,7 @@ def py_dict_popitem(d):
 @c_abi_export("py_dict_contains")
 def py_dict_contains(d, key) -> int:
     if not _ptr_is_dict(d):
-        return 0
+        return py_obj_contains(d, key) if _is_typed_receiver(d) != 0 else 0
     if ptr_is_null(key) != 0:
         return 0
     value = py_dict_get(d, key)
@@ -1638,6 +1669,8 @@ def py_dict_del(d, key) -> int:
 @c_abi_export("py_dict_clear")
 def py_dict_clear(d) -> None:
     if not _ptr_is_dict(d):
+        if _is_typed_receiver(d) != 0:
+            py_typed_method_run(d, cstr("clear"), 0, null(), null())
         return
     entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
     entries_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
@@ -1733,6 +1766,9 @@ def py_dict_update(dst, src) -> None:
     # Legacy raw entry, retaining its existing borrowed-root admission. Slot
     # callers never use this adapter; raw callers must keep their operands
     # stable through admission. Both routes share the update implementation.
+    if _is_typed_receiver(dst) != 0:
+        py_typed_method_run(dst, cstr("update"), 1, src, null())
+        return
     dst_slot = stack_alloc(C_POINTER_SIZE)
     src_slot = stack_alloc(C_POINTER_SIZE)
     store_ptr(dst_slot, 0, dst)

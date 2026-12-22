@@ -433,6 +433,16 @@ class DictLoweringMixin:
                 and self._split_starstar_kwargs_unpack(expr.args) is None
                 and not self._expr_looks_cpython(attr.obj)):
             return _emit_rooted_dict_method(self, expr)
+        if (recv is None and name == "update" and expr.kwargs
+                and not self._expr_looks_cpython(attr.obj)):
+            # A subclass's update() receives the keywords in one call.
+            return self._emit_dyn_container_method_with_tag_guard(
+                expr, (PY_TYPE_DICT,),
+                lambda receiver: self._maybe_emit_dict_method(
+                    expr, dict_ty, recv=receiver, recv_borrowed=True
+                ),
+                "dict.update",
+            )
         if recv is None:
             recv = self._emit_expr(attr.obj)
         if recv in self._cpy_values:
@@ -690,8 +700,9 @@ class DictLoweringMixin:
                 self._slot_call_runtime_call("py_dict_keys", (source,), result_slot=keys, span=expr.span)
                 fn = self.current_function
                 end_bb = fn.append_basic_block(name=self._fresh("dict.copy.end"))
-                if isinstance(expr.args[0].ty, DynType):
-                    # A non-mapping returns NULL without setting exception TLS.
+                if isinstance(expr.args[0].ty, (DictType, DynType)):
+                    # Only an exact dict has the native key list. Any other
+                    # source returns NULL without setting exception TLS.
                     current_keys = self.builder.load(keys, name=self._fresh("dict.copy.keys.current"))
                     missing = self.builder.icmp_unsigned("==", current_keys, ir.Constant(_CSTR, None))
                     bad_bb = fn.append_basic_block(self._fresh("dict.copy.notmapping"))

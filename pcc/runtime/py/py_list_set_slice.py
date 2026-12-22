@@ -39,6 +39,8 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+# What a receiver that is not an exact list gets.
+py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -348,7 +350,7 @@ def _set_slice_transaction(lst, lo, hi, step, replacement) -> int:
     # here they may come from different concurrent updates.
     if not _ptr_is_list(lst):
         _debug_bad_container(lst, -111)
-        return -1
+        return py_obj_set_slice(lst, lo, hi, step, replacement)
     if ptr_is_null(replacement) != 0:
         return -1
     list_slot = stack_alloc(8)

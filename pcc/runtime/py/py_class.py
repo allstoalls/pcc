@@ -6171,7 +6171,7 @@ def _dict_update_from(storage, source, name) -> int:
     """dict_update_arg: a mapping's items or an iterable of key/value pairs."""
     other = _dict_like_storage(source)
     if ptr_is_null(other) == 0:
-        py_dict_update(storage, other)
+        py_dict_update(storage, _dict_merge_source(source, other))
         return 0 if py_err_occurred() == 0 else -1
     if py_err_occurred() != 0:
         return -1
@@ -6442,6 +6442,16 @@ def _dict_ge_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _dict_order(args, cstr("__ge__"))
 
 
+def _dict_merge_source(value, storage):
+    """What merging ``value`` reads (borrowed): its item storage, or the
+    instance itself, by keys() and [], if its class has its own __iter__."""
+    if _ptr_is_instance(value):
+        cls = _object_receiver_class(value)
+        if ptr_is_null(cls) == 0 and ptr_is_null(py_class_lookup(cls, cstr("__iter__"))) == 0:
+            return value
+    return storage
+
+
 def _dict_copy_of(storage):
     """A NEW exact dict with ``storage``'s items."""
     fresh = py_dict_new()
@@ -6466,11 +6476,12 @@ def _dict_union(args, name, reflected: int):
             if py_err_occurred() == 0:
                 result = _object_new_ref(global_load_ptr("py_NotImplemented"))
         else:
-            first = storage
-            second = other
+            first = _dict_merge_source(load_ptr(slots, 0), storage)
+            second = _dict_merge_source(other_value, other)
             if reflected != 0:
-                first = other
-                second = storage
+                swapped = first
+                first = second
+                second = swapped
             result = _dict_copy_of(first)
             if ptr_is_null(result) == 0:
                 py_dict_update(result, second)
@@ -6638,7 +6649,7 @@ def _dict_copy_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     result = null()
     storage = _dict_member_storage(load_ptr(slots, 0), 1, cstr("copy"))
     if ptr_is_null(storage) == 0 and _member_call_check(slots, cstr("dict"), cstr("copy"), 1, 0) == 0:
-        result = _dict_copy_of(storage)
+        result = _dict_copy_of(_dict_merge_source(load_ptr(slots, 0), storage))
     _object_call_release(slots)
     return result
 

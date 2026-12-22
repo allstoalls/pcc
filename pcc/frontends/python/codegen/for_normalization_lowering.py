@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import (
-    Assign, AugAssign, Call, DictType, DynType, Expr, For, IntLit, IntType,
-    ListType, Name, Subscript, TupleExpr, TupleType, Type,
+    Assign, AugAssign, Call, DynType, Expr, For, IntLit, IntType,
+    ListType, Name, TupleExpr, TupleType, Type,
 )
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -74,157 +74,24 @@ class ForNormalizationLoweringMixin:
         return False
 
     def _for_iter_is_zip(self, stmt: For) -> bool:
-        """``for <...> in zip(xs, ys, ...):`` — plain positional zips only.
+        """Whether _emit_for_zip walks ``for <...> in zip(xs, ys, ...):``.
 
-        Any kwarg (in practice ``strict=``) declines the rewrite: this
-        indexed-loop form has nowhere to put the equal-length enforcement,
-        so the generic ``zip`` builtin — the single owner of the strict
-        semantics — materialises the pairs and raises ValueError on
-        mismatch."""
-        it = stmt.iter
-        if not (
-            _for_is_call_name(it, "zip")
-            and len(it.args) >= 2
-        ) or builtin_call_is_rebound(self, it):
-            return False
-        if it.kwargs:
-            return False
-        for source in it.args:
-            source_ty = source.ty
-            if isinstance(source_ty, DictType) or getattr(
-                source_ty, "name", ""
-            ) == "dict":
-                # This rewrite indexes every source positionally as
-                # ``source[i]``, and for a mapping that is a KEY lookup for
-                # 0, 1, 2 …  Iterating a mapping yields its keys, so
-                # ``zip(d, ...)`` raised KeyError here.  Wrapping the source
-                # in ``list(...)`` would rebuild the key list on every
-                # iteration, so decline the rewrite instead and let the
-                # generic ``zip`` builtin — which normalises mappings once —
-                # materialise the pairs.
-                return False
-        return True
-
-    def _normalise_for_zip(self, stmt: For) -> For:
-        """Rewrite ``for (a, b, ...) in zip(xs, ys, ...):`` into::
-
-            for __zip_i__<k> in range(min(len(xs), len(ys), ...)):
-                (a, b, ...) = (xs[__zip_i__<k>], ys[__zip_i__<k>], ...)
-                <orig body>
-
-        Accepts any tuple-arity on the target (pcc normalises tuple
-        targets further down the pipeline) and any iterable count.
+        It indexes its sources, so each must be a list or a tuple by type.
+        Any other one, a ``strict=`` and a generator, whose loop state must
+        outlive a yield, use the zip object, which has CPython's semantics
+        for every iterable.
         """
         it = stmt.iter
-        assert isinstance(it, Call)
-        xs_list = it.args
-        span = stmt.span
-        int_ty = IntType(name="int")
-        idx_name = self._fresh("zip_i")
-        idx_ref = Name(span=span, ty=int_ty, ident=idx_name)
-
-        # Build ``min(len(xs0), len(xs1), ...)``.
-        def _len_call(e):
-            return Call(
-                span=span,
-                ty=int_ty,
-                func=Name(span=span, ty=DynType(name="dyn"), ident="len"),
-                args=(e,),
-                kwargs=(),
-                builtin_callee=True,
-            )
-
-        if len(xs_list) == 1:
-            stop_expr = _len_call(xs_list[0])
-        else:
-            # ``min(a, b, c, ...)`` — only the 2-arg form is wired as a
-            # builtin fast path, so chain it left-associatively.
-            stop_expr = _len_call(xs_list[0])
-            for rest in xs_list[1:]:
-                stop_expr = Call(
-                    span=span,
-                    ty=int_ty,
-                    func=Name(span=span, ty=DynType(name="dyn"), ident="min"),
-                    args=(stop_expr, _len_call(rest)),
-                    kwargs=(),
-                    builtin_callee=True,
-                )
-        # ``range(stop_expr)`` drives the indexed walk.
-        new_iter = Call(
-            span=span,
-            ty=DynType(name="dyn"),
-            func=Name(span=span, ty=DynType(name="dyn"), ident="range"),
-            args=(stop_expr,),
-            kwargs=(),
-            builtin_callee=True,
-        )
-        # Build ``(a, b, ...) = (xs0[i], xs1[i], ...)`` prelude.
-        # Derive each subscript's type from its list/tuple elem type so
-        # downstream store code picks the correct i64/ptr slot rather
-        # than defaulting to DynType (which would mix ptr and i64 in
-        # the same alloca).
-        def _subscript_ty(xs: Expr) -> Type:
-            xt = xs.ty
-            if isinstance(xt, ListType):
-                return xt.elem
-            if isinstance(xt, TupleType) and xt.elems:
-                # Assume homogenous for zip purposes — falls back to
-                # the first element type which is usually correct.
-                return xt.elems[0]
-            return DynType(name="dyn")
-
-        pair_elems = tuple(
-            Subscript(
-                span=span,
-                ty=_subscript_ty(xs),
-                obj=xs,
-                idx=idx_ref,
-            )
-            for xs in xs_list
-        )
-        if _for_is_tuple_expr(stmt.target):
-            # Re-use the existing tuple target.
-            assign_unpack = Assign(
-                span=span,
-                targets=(stmt.target,),
-                value=TupleExpr(
-                    span=span,
-                    ty=TupleType(
-                        name="tuple",
-                        elems=tuple(e.ty for e in pair_elems),
-                    ),
-                    elems=pair_elems,
-                ),
-                annotation=None,
-            )
-        elif _for_is_name(stmt.target):
-            # ``for pair in zip(...):`` — bind whole tuple.
-            assign_unpack = Assign(
-                span=span,
-                targets=(stmt.target,),
-                value=TupleExpr(
-                    span=span,
-                    ty=TupleType(
-                        name="tuple",
-                        elems=tuple(e.ty for e in pair_elems),
-                    ),
-                    elems=pair_elems,
-                ),
-                annotation=None,
-            )
-        else:
-            raise NotImplementedError(
-                "zip() target must be a Name or TupleExpr of Names"
-            )
-        new_body = (assign_unpack,) + tuple(stmt.body)
-        return For(
-            span=stmt.span,
-            target=idx_ref,
-            iter=new_iter,
-            body=new_body,
-            else_body=stmt.else_body,
-            is_async=stmt.is_async,
-        )
+        if not _for_is_call_name(it, "zip") or it.kwargs or len(it.args) < 2:
+            return False
+        if builtin_call_is_rebound(self, it) or self._generator_ctx_stack:
+            return False
+        for source in it.args:
+            if not isinstance(source.ty, (ListType, TupleType)) or self._expr_looks_cpython(source):
+                return False
+            if self._is_valueclass_payload_type(self._loop_element_type(source.ty)):
+                return False
+        return _for_is_tuple_expr(stmt.target) or _for_is_name(stmt.target)
 
     def _normalise_for_enumerate(self, stmt: For) -> For:
         """Rewrite ``for <target> in enumerate(xs):`` into the

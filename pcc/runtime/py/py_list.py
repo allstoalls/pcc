@@ -164,6 +164,26 @@ py_obj_load_method = extern("py_obj_load_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_method = extern("py_obj_call_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 _pcc_debug_bad_incref = extern("pcc_debug_bad_incref", (c_ptr, c_int32), c_void)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
+# What a receiver that is not an exact list gets (py_typed_containers.py).
+py_obj_subscript_i64 = extern("py_obj_subscript_i64", (c_ptr, c_int64), c_ptr)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
+py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
+py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_del_slice = extern("py_obj_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_typed_index_store = extern("py_typed_index_store", (c_ptr, c_int64, c_ptr), c_int64)
+py_typed_index_insert = extern("py_typed_index_insert", (c_ptr, c_int64, c_ptr), c_void)
+py_typed_loop_next = extern("py_typed_loop_next", (c_ptr,), c_ptr)
+py_typed_method_call = extern(
+    "py_typed_method_call", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
+)
+py_typed_method_i64 = extern(
+    "py_typed_method_i64", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_int64
+)
+py_typed_index_range = extern("py_typed_index_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_typed_method_run = extern(
+    "py_typed_method_run", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_void
+)
 
 
 def _debug_bad_container(o, code: int) -> None:
@@ -860,7 +880,14 @@ def _native_body_py_list_append_from_slots(list_slot, item_slot, borrowed_mask: 
     The item is loaded under the graph lock immediately before the existing
     retaining commit; the one collector moves neither across growth.
     """
-    if _append_existing_capacity_gc0(list_slot, item_slot) != 0:
+    appended: int = _append_existing_capacity_gc0(list_slot, item_slot)
+    if appended > 0:
+        return
+    if appended != 0:
+        if not _ptr_is_list(load_ptr(list_slot, 0)):
+            py_typed_method_run(
+                load_ptr(list_slot, 0), cstr("append"), 1, load_ptr(item_slot, 0), null()
+            )
         return
     item_kind: int = 1
     if (borrowed_mask & 2) != 0:
@@ -887,7 +914,12 @@ def _native_body_py_list_append(_native_inputs) -> None:
         cells = stack_alloc(16)
         store_ptr(cells, 0, lst)
         store_ptr(cells, 8, item)
-        if _append_existing_capacity_gc0(cells, ptr_add(cells, 8)) != 0:
+        appended: int = _append_existing_capacity_gc0(cells, ptr_add(cells, 8))
+        if appended > 0:
+            return
+        if appended != 0:
+            if not _ptr_is_list(lst):
+                py_typed_method_run(lst, cstr("append"), 1, item, null())
             return
     if _append_rooted(lst, item) == -1:
         py_raise_owned(py_exc_new(19, cstr("list append: out of memory")))
@@ -912,11 +944,25 @@ def _native_body_py_list_get(_native_inputs, i: int):
     return _list_get_owned_rooted(lst, i, 0)
 
 
+@c_abi_export("pcc_list_body_py_list_loop_item")
+def _native_body_py_list_loop_item(_native_inputs, i: int):
+    """One step of a loop over what py_list_loop_source gave: an item of an
+    exact list, or the next item of an iterator; NULL ends the loop."""
+    lst = load_ptr(_native_inputs, 0 * 8)
+    if not _ptr_is_list(lst):
+        return py_typed_loop_next(lst)
+    taken = stack_alloc(8)
+    fast = _list_get_gc0(lst, i, 0, taken)
+    if load_i64(taken, 0) != 0:
+        return fast
+    return _list_get_owned_rooted(lst, i, 0)
+
+
 @c_abi_export("pcc_list_body_py_list_getitem")
 def _native_body_py_list_getitem(_native_inputs, i: int):
     lst = load_ptr(_native_inputs, 0 * 8)
     if not _list_type_ok(lst, -103):
-        return null()
+        return py_obj_subscript_i64(lst, i)
     taken = stack_alloc(8)
     fast = _list_get_gc0(lst, i, 1, taken)
     if load_i64(taken, 0) != 0:
@@ -1126,6 +1172,8 @@ def _native_body_py_list_set_from_owned_root(_native_inputs, i: int, source_slot
 def _native_body_py_list_setitem(_native_inputs, i: int) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
+    if not _ptr_is_list(lst):
+        return py_typed_index_store(lst, i, item)
     if _list_set_item_transaction(lst, i, item) != 0:
         py_raise_owned(py_exc_new(5, cstr("list assignment index out of range")))  # PY_EXC_INDEXERROR
         return -1
@@ -1269,7 +1317,9 @@ def _list_snapshot_gc0(src, repeat_count: int, code: int):
 def _native_body_py_list_copy(_native_inputs):
     src = load_ptr(_native_inputs, 0 * 8)
     if not _list_type_ok(src, -106):
-        return null()
+        if ptr_is_null(src) != 0:
+            return null()
+        return py_typed_method_call(src, cstr("copy"), 0, null(), null())
     return _list_snapshot_gc0(src, 1, -106)
 
 
@@ -1277,7 +1327,12 @@ def _native_body_py_list_copy(_native_inputs):
 def _native_body_py_list_repeat(_native_inputs, count: int):
     src = load_ptr(_native_inputs, 0 * 8)
     if not _list_type_ok(src, -107):
-        return null()
+        if ptr_is_null(src) != 0:
+            return null()
+        times = py_int_from_i64(count)
+        repeated = py_obj_mul(src, times)
+        py_decref(times)
+        return repeated
     real_count: int = count
     if real_count < 0:
         real_count = 0
@@ -1427,7 +1482,7 @@ def _native_body_py_list_contains(_native_inputs) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(lst, -108):
-        return 0
+        return py_obj_contains(lst, item)
     return _list_equality_scan(lst, item, 0, -1, 0)
 
 
@@ -1616,7 +1671,7 @@ def _native_body_py_list_slice(_native_inputs):
     hi = load_ptr(_native_inputs, 2 * 8)
     step = load_ptr(_native_inputs, 3 * 8)
     if not _list_type_ok(lst, -110):
-        return null()
+        return py_obj_slice(lst, lo, hi, step)
     return _list_slice_gc0(lst, lo, hi, step)
 
 
@@ -1627,7 +1682,7 @@ def _native_body_py_list_del_slice(_native_inputs) -> int:
     hi = load_ptr(_native_inputs, 2 * 8)
     step = load_ptr(_native_inputs, 3 * 8)
     if not _list_type_ok(lst, -112):
-        return -1
+        return py_obj_del_slice(lst, lo, hi, step)
     list_slot = stack_alloc(8)
     lo_slot = stack_alloc(8)
     hi_slot = stack_alloc(8)
@@ -2029,6 +2084,7 @@ def _native_body_py_list_extend(_native_inputs) -> None:
     a = load_ptr(_native_inputs, 0 * 8)
     b = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(a, -113):
+        py_typed_method_run(a, cstr("extend"), 1, b, null())
         return
     if ptr_is_null(b):
         return
@@ -2064,6 +2120,7 @@ def _native_body_py_list_insert(_native_inputs, i: int) -> None:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(lst, -119):
+        py_typed_index_insert(lst, i, item)
         return
     list_slot = stack_alloc(8)
     item_slot = stack_alloc(8)
@@ -2125,7 +2182,12 @@ def _native_body_py_list_insert(_native_inputs, i: int) -> None:
 def _native_body_py_list_pop(_native_inputs, i: int):
     lst = load_ptr(_native_inputs, 0 * 8)
     if not _list_type_ok(lst, -120):
-        return null()
+        if ptr_is_null(lst) != 0:
+            return null()
+        index = py_int_from_i64(i)
+        popped = py_typed_method_call(lst, cstr("pop"), 1, index, null())
+        py_decref(index)
+        return popped
     list_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)
     result_slot = stack_alloc(8)
@@ -2243,6 +2305,7 @@ def _native_body_py_list_remove(_native_inputs) -> None:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(lst, -121):
+        py_typed_method_run(lst, cstr("remove"), 1, item, null())
         return
     list_slot = stack_alloc(8)
     query_slot = stack_alloc(8)
@@ -2330,6 +2393,7 @@ def _native_body_py_list_remove(_native_inputs) -> None:
 def _native_body_py_list_clear(_native_inputs) -> None:
     lst = load_ptr(_native_inputs, 0 * 8)
     if not _list_type_ok(lst, -122):
+        py_typed_method_run(lst, cstr("clear"), 0, null(), null())
         return
 
     list_slot = stack_alloc(8)
@@ -2433,7 +2497,7 @@ def _native_body_py_list_index(_native_inputs) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(lst, -123):
-        return -1
+        return py_typed_method_i64(lst, cstr("index"), 1, item, null())
     return _list_equality_scan(lst, item, 0, -1, 1)
 
 
@@ -2441,9 +2505,9 @@ def _native_body_py_list_index(_native_inputs) -> int:
 def _native_body_py_list_index_range(_native_inputs, start: int, end: int) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
-    length: int = 0
-    if _list_type_ok(lst, -126):
-        length = py_list_len(lst)
+    if not _list_type_ok(lst, -126):
+        return py_typed_index_range(lst, item, start, end)
+    length: int = py_list_len(lst)
     if start < 0:
         start = start + length
         if start < 0:
@@ -2471,7 +2535,7 @@ def _native_body_py_list_count(_native_inputs) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(lst, -124):
-        return 0
+        return py_typed_method_i64(lst, cstr("count"), 1, item, null())
     return _list_equality_scan(lst, item, 0, -1, 2)
 
 
@@ -2479,6 +2543,7 @@ def _native_body_py_list_count(_native_inputs) -> int:
 def _native_body_py_list_reverse(_native_inputs) -> None:
     lst = load_ptr(_native_inputs, 0 * 8)
     if not _list_type_ok(lst, -125):
+        py_typed_method_run(lst, cstr("reverse"), 0, null(), null())
         return
     list_slot = stack_alloc(8)
     store_ptr(list_slot, 0, lst)

@@ -629,4 +629,4 @@ def test_repeated_dict_iteration_reuses_one_native_object_target(tmp_path):
     # One object slot carries ``key`` through both loops: the entry-planned
     # local slot, or a loop object slot when the name had none.
     assert re.findall(r"%key\.(?:for\.obj\.)?addr(?:\.\d+)? = alloca (\w+)", body) == ["ptr"], body
-    assert body.count("@py_dict_keys") == 2, body
+    assert body.count("@py_dict_loop_keys") == 2, body

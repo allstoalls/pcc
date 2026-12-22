@@ -106,6 +106,8 @@ py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_loop_source = extern("py_list_loop_source", (c_ptr,), c_ptr)
+py_list_items_source = extern("py_list_items_source", (c_ptr,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -4125,6 +4127,23 @@ def _join_item_type_error(index: int, item) -> None:
     py_raise_owned(py_exc_new(3, message))  # 3 == PY_EXC_TYPEERROR
 
 
+def _str_join_iterable(sep, iterable):
+    """sep.join(iterable) for anything but an exact list or tuple."""
+    source = py_list_loop_source(iterable)
+    if ptr_is_null(source) != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0:
+            py_clear_exception()
+            py_raise_owned(py_exc_new(3, cstr("can only join an iterable")))
+        return null()
+    items = py_list_items_source(source)
+    py_decref(source)
+    if ptr_is_null(items) != 0:
+        return null()
+    result = py_str_join(sep, items)
+    py_decref(items)
+    return result
+
+
 def _str_join_payloads(sep, sequence):
     """sep.join(sequence) when an item is a str subclass instance: CPython
     joins the value each item holds. The values are collected into a new
@@ -4269,7 +4288,7 @@ def py_str_join(sep, lst):
         return null()
     sequence_tag: int = _type_of(lst)
     if sequence_tag != PY_TYPE_LIST and sequence_tag != PY_TYPE_TUPLE:
-        return null()
+        return _str_join_iterable(sep, lst)
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     if sequence_tag == PY_TYPE_TUPLE:
         length = load_i64(lst, PYTUPLEOBJECT_LEN_OFFSET)

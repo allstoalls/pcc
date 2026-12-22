@@ -8,8 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
-from pcc.frontends.python.py_ast import ListExpr
+from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListExpr, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks
@@ -1115,8 +1114,20 @@ class ForLoopLoweringMixin:
             input_roots.append(keys)
             self._try_err_block = self._slot_call_cleanup_block(tuple(input_roots), target_error)
             self._cpy_operand_cleanup_block = self._try_err_block
-            self._slot_call_runtime_call("py_dict_keys", (incoming,), result_slot=keys)
+            watched = self._new_slot_call_root("value.loop.dict")
+            input_roots.append(watched)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(input_roots), target_error)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call("py_dict_loop_source", (incoming,), result_slot=watched)
+            self._slot_call_runtime_call("py_dict_loop_keys", (watched,), result_slot=keys)
             incoming = keys
+        elif isinstance(iterable_type, ListType) and not isinstance(iterable, ListExpr):
+            items = self._new_slot_call_root("value.loop.items")
+            input_roots.append(items)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(input_roots), target_error)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call("py_list_loop_source", (incoming,), result_slot=items)
+            incoming = items
         status = self._emit_root_slot_move(
             source,
             incoming,
@@ -1155,16 +1166,23 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(condition)
         index = self.builder.load(index_slot, name=self._fresh("value.loop.current.index"))
         tuple_source = isinstance(iterable_type, TupleType)
-        length = self._slot_call_runtime_call("py_tuple_len" if tuple_source else "py_list_len", (source,), span=iterable.span)
-        more = self.builder.icmp_signed("<", index, length)
+        element = self._new_slot_call_root("value.loop.element")
+        if tuple_source:
+            length = self._slot_call_runtime_call("py_tuple_len", (source,), span=iterable.span)
+            more = self.builder.icmp_signed("<", index, length)
+        else:
+            self._slot_call_runtime_call("py_list_loop_item", (source,), result_slot=element,
+                                         suffix_args=(index,), span=iterable.span)
+            more = self.builder.icmp_unsigned(
+                "!=", self.builder.load(element), ir.Constant(_CSTR, None))
         self.builder.cbranch(more, body, done)
         self.builder.position_at_end(body)
-        element = self._new_slot_call_root("value.loop.element")
         element_cleanup = self._slot_call_cleanup_block((element,), cleanup)
         self._try_err_block = element_cleanup
         self._cpy_operand_cleanup_block = element_cleanup
-        self._slot_call_runtime_call("py_tuple_get" if tuple_source else "py_list_get", (source,), result_slot=element,
-                                     suffix_args=(index,), span=iterable.span)
+        if tuple_source:
+            self._slot_call_runtime_call("py_tuple_get", (source,), result_slot=element,
+                                         suffix_args=(index,), span=iterable.span)
         if object_target:
             self._emit_release_owned_local_if_flagged(target.ident, target_slot)
             status = self._emit_root_slot_move(
@@ -1204,15 +1222,128 @@ class ForLoopLoweringMixin:
         self._try_err_block = previous_error
         self._cpy_operand_cleanup_block = previous_cleanup
 
-    def _emit_tuple_loop_source(self, value, owned: bool, span):
-        """The owned exact tuple that the indexed loop over ``value`` reads."""
+    def _emit_loop_source(self, runtime_name: str, value, owned: bool, span):
+        """The owned source that the indexed loop over ``value`` reads.
+
+        ``value`` may be an instance of a subclass of its static type: the
+        runtime answers the exact container the instance holds, or for a list
+        or dict whose class has its own __iter__ an iterator.
+        """
         source = self.builder.call(
-            self.runtime["py_tuple_loop_source"], [value], name=self._fresh("loop.tuple"),
+            self.runtime[runtime_name], [value], name=self._fresh("loop.source"),
         )
         if owned:
             self._gc_release(value)
         self._emit_post_call_err_check(span)
         return source
+
+    def _loop_element_type(self, iter_ty: Type) -> Type:
+        """The static type of the items an indexed list or tuple loop reads."""
+        if isinstance(iter_ty, ListType):
+            return iter_ty.elem
+        if isinstance(iter_ty, TupleType) and iter_ty.elems:
+            first = iter_ty.elems[0]
+            if iter_ty.name == "tuple_variadic" or self._tuple_elems_are_uniform(
+                iter_ty.elems, first
+            ):
+                return first
+        return DynType(name="dyn")
+
+    def _emit_drop_loop_owner(self, owner) -> None:
+        """Release what a compiler-made (name, slot) of a loop owns."""
+        name, slot = owner
+        self.builder.call(
+            self.runtime["pcc_gc_store_root"],
+            [self._as_gc_ptr(slot[0]), ir.Constant(_CSTR, None)],
+        )
+        self.builder.store(ir.Constant(_I1, 0), self._ensure_owned_local_flag(name, slot[0]))
+
+    def _emit_for_zip(self, stmt: For) -> None:
+        """``for <target> in zip(xs, ys, ...)`` over lists and tuples.
+
+        Each source is evaluated once. A step takes an item of every source
+        into a compiler-made name and binds the target only when all have one.
+        """
+        sources = stmt.iter.args
+        names = []
+        for source in sources:
+            elem_ty = self._loop_element_type(source.ty)
+            names.append(Name(span=stmt.span, ty=elem_ty, ident=self._fresh("zip_item")))
+        pair = TupleExpr(
+            span=stmt.span,
+            ty=TupleType(name="tuple", elems=tuple([name.ty for name in names])),
+            elems=tuple(names),
+        )
+        unpack = Assign(span=stmt.span, targets=(stmt.target,), value=pair, annotation=None)
+        walk = For(
+            span=stmt.span, target=names[0], iter=sources[0], body=stmt.body,
+            else_body=(), is_async=False,
+        )
+        self._emit_for_list_index(
+            walk, self._emit_expr(sources[0]), sources[0].ty,
+            zipped=tuple([(names[i], sources[i]) for i in range(1, len(names))]),
+            zip_unpack=unpack,
+        )
+
+    def _emit_zip_source(self, source: Expr):
+        """Evaluate one further zip() source: its owner's (name, slot)."""
+        value = self._emit_expr(source)
+        owned = self._owned_release_needed(value, source)
+        if isinstance(source, (ListExpr, TupleExpr)):
+            if not owned:
+                value = self._gc_retain(value, name=self._fresh("zip.source.retain"))
+        else:
+            helper = "py_list_loop_source" if isinstance(source.ty, ListType) else "py_tuple_loop_source"
+            value = self._emit_loop_source(helper, value, owned, source.span)
+        name = self._fresh("zip.source")
+        slot = _for_prepare_owned_object_target(self, name, source.ty)
+        _for_store_owned_target(self, name, slot, value)
+        return name, slot
+
+    def _emit_zip_item(self, name: Name, source_ty: Type, source_slot, index, end_bb, span) -> None:
+        """Bind ``name`` to the source's item at ``index``, or leave for ``end_bb``."""
+        elem_ty = name.ty
+        elem_ir_ty = self._storage_ir_type(elem_ty)
+        source = self.builder.call(
+            self.runtime["pcc_gc_load_ptr"],
+            [ir.Constant(_CSTR, None), self._as_gc_ptr(source_slot[0])],
+            name=self._fresh("zip.current"),
+        )
+        found_bb = self.current_function.append_basic_block(name=self._fresh("zip.found"))
+        if isinstance(elem_ir_ty, ir.PointerType):
+            slot = _for_prepare_owned_object_target(self, name.ident, elem_ty)
+        else:
+            slot = (self._alloca_in_entry(elem_ir_ty, name=name.ident + ".addr"), elem_ir_ty, elem_ty)
+            self.env[name.ident] = slot
+        if (isinstance(source_ty, ListType) and isinstance(elem_ty, IntType)
+                and not isinstance(elem_ir_ty, ir.PointerType)):
+            present = self.builder.call(
+                self.runtime["py_list_loop_i64"], [source, index, slot[0]],
+                name=self._fresh("zip.present"),
+            )
+            self._emit_post_call_err_check(span)
+            self.builder.cbranch(
+                self.builder.icmp_signed("!=", present, ir.Constant(_I64, 0)), found_bb, end_bb,
+            )
+            self.builder.position_at_end(found_bb)
+            return
+        item = self.builder.call(
+            self.runtime["py_list_loop_item" if isinstance(source_ty, ListType) else "py_tuple_get"],
+            [source, index], name=self._fresh("zip.item"),
+        )
+        self._emit_post_call_err_check(span)
+        self.builder.cbranch(
+            self.builder.icmp_unsigned("!=", item, ir.Constant(_CSTR, None)), found_bb, end_bb,
+        )
+        self.builder.position_at_end(found_bb)
+        if isinstance(elem_ir_ty, ir.PointerType):
+            _for_store_owned_target(self, name.ident, slot, item)
+            return
+        native = marshal.marshal_from_object(
+            self.builder, self.module, self.runtime, item, elem_ty,
+        )
+        self.builder.store(native, slot[0])
+        self._gc_release(item, self._release_context_label("for-list-element"))
 
     def _emit_for_list_index(
         self,
@@ -1221,6 +1352,8 @@ class ForLoopLoweringMixin:
         iter_ty: Type,
         source_owned: Optional[bool] = None,
         watched_dict: Optional[ir.Value] = None,
+        zipped: tuple = (),
+        zip_unpack: Optional[Assign] = None,
     ) -> None:
         """Lower ``for <name> in <list|tuple>:`` via index + length.
 
@@ -1231,6 +1364,10 @@ class ForLoopLoweringMixin:
 
         ``watched_dict`` is an owned dict whose key snapshot the list is:
         the loop owns it and fails each step once its size has changed.
+
+        ``zipped`` has a (Name, source expression) for each further source of
+        a zip(): every step takes an item of each, in order, ends the loop at
+        the first exhausted one and runs ``zip_unpack`` before the body.
         """
         fn = self.current_function
         iter_obj = marshal.marshal_to_object(
@@ -1243,7 +1380,9 @@ class ForLoopLoweringMixin:
         if source_owned is None:
             source_owned = self._owned_release_needed(iter_val, stmt.iter)
         if isinstance(iter_ty, TupleType) and not isinstance(stmt.iter, TupleExpr):
-            iter_obj = self._emit_tuple_loop_source(iter_obj, source_owned, stmt.iter.span)
+            iter_obj = self._emit_loop_source("py_tuple_loop_source", iter_obj, source_owned, stmt.iter.span)
+        elif isinstance(iter_ty, ListType) and watched_dict is None and not isinstance(stmt.iter, ListExpr):
+            iter_obj = self._emit_loop_source("py_list_loop_source", iter_obj, source_owned, stmt.iter.span)
         elif not source_owned:
             iter_obj = self._gc_retain(iter_obj, name=self._fresh("for.lst.retain"))
         # The indexed loop needs the same independent, updateable owner as
@@ -1261,25 +1400,17 @@ class ForLoopLoweringMixin:
         if watch is not None:
             # py_dict_keys may have failed: the dict's owner is set up first.
             self._emit_post_call_err_check(stmt.iter.span)
-        if isinstance(iter_ty, ListType):
-            len_helper = "py_list_len"
-            get_helper = "py_list_get"
-            elem_ty: Type = iter_ty.elem
-        else:
-            len_helper = "py_tuple_len"
-            get_helper = "py_tuple_get"
-            elem_ty = DynType(name="dyn")
-            if isinstance(iter_ty, TupleType) and iter_ty.elems:
-                first = iter_ty.elems[0]
-                if iter_ty.name == "tuple_variadic" or self._tuple_elems_are_uniform(
-                    iter_ty.elems, first
-                ):
-                    elem_ty = first
+        zip_sources = [
+            (name, source_expr.ty, self._emit_zip_source(source_expr))
+            for name, source_expr in zipped
+        ]
+        get_helper = "py_list_loop_item" if isinstance(iter_ty, ListType) else "py_tuple_get"
+        elem_ty = self._loop_element_type(iter_ty)
         n_val = None
         if isinstance(iter_ty, TupleType):
             # Tuple length is immutable; lists must observe each live step.
             n_val = self.builder.call(
-                self.runtime[len_helper],
+                self.runtime["py_tuple_len"],
                 [iter_obj],
                 name=self._fresh("for.len"),
             )
@@ -1351,6 +1482,7 @@ class ForLoopLoweringMixin:
             and not isinstance(target_ir_ty, ir.PointerType)
         )
         elem_obj = None
+        native_slot = None
         if isinstance(iter_ty, ListType) and not native_integer_step:
             # The non-raising getter performs one live bounds/read operation.
             # NULL means exhaustion; Python None remains a non-NULL object.
@@ -1367,20 +1499,25 @@ class ForLoopLoweringMixin:
             )
         else:
             if native_integer_step:
-                n_val = self.builder.call(
-                    self.runtime[len_helper],
-                    [iter_obj],
-                    name=self._fresh("for.len"),
+                # One call checks the live bound and reads the integer.
+                native_slot = self._alloca_in_entry(_I64, name="for.elem.i64.addr")
+                present = self.builder.call(
+                    self.runtime["py_list_loop_i64"],
+                    [iter_obj, cur, native_slot],
+                    name=self._fresh("for.elem.present"),
                 )
                 self._emit_post_call_err_check(stmt.span)
-            cond = self.builder.icmp_signed(
-                "<", cur, n_val, name=self._fresh("for.cond"),
-            )
+                cond = self.builder.icmp_signed(
+                    "!=", present, ir.Constant(_I64, 0), name=self._fresh("for.cond"),
+                )
+            else:
+                cond = self.builder.icmp_signed(
+                    "<", cur, n_val, name=self._fresh("for.cond"),
+                )
         self.builder.cbranch(cond, body_bb, end_bb)
 
         self.builder.position_at_end(body_bb)
-        if elem_obj is None:
-            # Length queries may park on moving collectors.
+        if elem_obj is None and not native_integer_step:
             iter_obj = self.builder.call(
                 self.runtime["pcc_gc_load_ptr"],
                 [ir.Constant(_CSTR, None), self._as_gc_ptr(source_slot[0])],
@@ -1390,16 +1527,11 @@ class ForLoopLoweringMixin:
             # Native-i64 fast path: valid only when the loop-variable slot is
             # itself native i64. Under int-boxing (_int_exprs_are_boxed),
             # _storage_ir_type(IntType) is a PyObject* (boxed PyInt), so the
-            # slot is a pointer; storing a raw i64 from
-            # py_list_get_i64_nonnegative into it is an "i64 but expected ptr"
-            # type error (silently a zero-iteration loop under the self
-            # backend). When the slot is boxed, fall through to the boxed
-            # py_list_get path below, which stores the PyObject* element.
-            native_val = self.builder.call(
-                self.runtime["py_list_get_i64_nonnegative"],
-                [iter_obj, cur],
-                name=self._fresh("for.elem.i64"),
-            )
+            # slot is a pointer; storing a raw i64 into it is an "i64 but
+            # expected ptr" type error (silently a zero-iteration loop under
+            # the self backend). When the slot is boxed, fall through to the
+            # boxed path below, which stores the PyObject* element.
+            native_val = self.builder.load(native_slot, name=self._fresh("for.elem.i64"))
             self.builder.store(native_val, target_alloca)
         else:
             if elem_obj is None:
@@ -1454,6 +1586,18 @@ class ForLoopLoweringMixin:
                 slot[2],
             )
 
+        zip_owners = []
+        if zip_unpack is not None:
+            for name, source_ty, source_entry in zip_sources:
+                self._emit_zip_item(name, source_ty, source_entry[1], cur, end_bb, stmt.span)
+                zip_owners.append(source_entry)
+            for name in [stmt.target] + [entry[0] for entry in zip_sources]:
+                if isinstance(self.env[name.ident][1], ir.PointerType):
+                    zip_owners.append((name.ident, self.env[name.ident]))
+            self._emit_stmts((zip_unpack,))
+            for owner in zip_owners[len(zip_sources):]:
+                self._emit_drop_loop_owner(owner)
+
         self.loop_stack.append((step_bb, end_bb, self._loop_finally_base()))
         mark_bound_target(self, stmt.target)
         self._emit_stmts(stmt.body)
@@ -1482,6 +1626,8 @@ class ForLoopLoweringMixin:
         self.builder.store(ir.Constant(_I1, 0), source_flag)
         if watch is not None:
             self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
+        for owner in zip_owners:
+            self._emit_drop_loop_owner(owner)
         self.builder.branch(outer_err if outer_err is not None else self._ensure_fn_err_exit())
 
         self.builder.position_at_end(end_bb)
@@ -1492,6 +1638,8 @@ class ForLoopLoweringMixin:
         self.builder.store(ir.Constant(_I1, 0), source_flag)
         if watch is not None:
             self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
+        for owner in zip_owners:
+            self._emit_drop_loop_owner(owner)
 
     def _ensure_object_for_target(self, target_ident: str):
         return _for_prepare_owned_object_target(
@@ -2721,12 +2869,9 @@ class ForLoopLoweringMixin:
         if self._for_iter_is_enumerate(stmt):
             stmt = self._normalise_for_enumerate(stmt)
         # ``for (a, b, ...) in zip(xs, ys, ...):`` — desugar to indexed
-        # iteration over the shortest-length iterable. The strict=True
-        # kwarg is accepted and dropped (pcc doesn't yet raise on
-        # length mismatch, but CPython-matching min-length is close
-        # enough for stdlib-style usage).
+        # iteration that stops with the first exhausted source.
         if self._for_iter_is_zip(stmt):
-            stmt = self._normalise_for_zip(stmt)
+            return self._emit_for_zip(stmt)
         # ``for k, v in d.items():`` can walk pcc-native dict entries
         # directly. The normal pcc-native ``.items()`` path materialises a
         # list of 2-tuples via py_dict_items(); this avoids that allocation
@@ -2796,11 +2941,12 @@ class ForLoopLoweringMixin:
             if isinstance(iter_ty, DictType):
                 # The loop keeps the dict too: as CPython's iterator does,
                 # each step checks that its size has not changed.
-                watched = iter_val
-                if not self._owned_release_needed(iter_val, stmt.iter):
-                    watched = self._gc_retain(iter_val, name=self._fresh("for.dict.retain"))
+                watched = self._emit_loop_source(
+                    "py_dict_loop_source", iter_val,
+                    self._owned_release_needed(iter_val, stmt.iter), stmt.iter.span,
+                )
                 keys_val = self.builder.call(
-                    self.runtime["py_dict_keys"],
+                    self.runtime["py_dict_loop_keys"],
                     [watched],
                     name=self._fresh("for.dict.keys"),
                 )

@@ -1189,6 +1189,16 @@ void py_list_append_from_slots(void *list_slot, void *item_slot, int64_t borrowe
 void      py_list_append_fresh_native_instance(PyObject *lst, PyObject *item);
 PyObject *py_list_get(PyObject *lst, int64_t i);     /* new ref */
 PyObject *py_list_getitem(PyObject *lst, int64_t i); /* a[i]; IndexError if OOB */
+/* A value typed list or dict may be an instance of a subclass
+ * (py_typed_containers.py). A loop reads the NEW source one of these gives
+ * through py_list_loop_item or py_list_loop_i64, up to NULL or 0. */
+PyObject *py_list_loop_source(PyObject *value);
+PyObject *py_dict_loop_source(PyObject *value);
+PyObject *py_dict_loop_keys(PyObject *source);
+PyObject *py_list_loop_item(PyObject *source, int64_t i);
+int64_t   py_list_loop_i64(PyObject *source, int64_t i, int64_t *output);
+PyObject *py_list_items_source(PyObject *value);     /* NEW exact list of its items */
+PyObject *py_dict_typed_keys(PyObject *value);       /* NEW exact list of value.keys() */
 int64_t   py_list_get_i64(PyObject *lst, int64_t i); /* borrowed typed-int fast path */
 int64_t   py_list_get_i64_nonnegative(PyObject *lst, int64_t i); /* non-negative typed-int fast path */
 void      py_list_set(PyObject *lst, int64_t i, PyObject *item);

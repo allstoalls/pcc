@@ -378,10 +378,11 @@ class SetLoweringMixin:
             receiver.ty,
         )
         keys = self.builder.call(
-            self.runtime["py_dict_keys"],
+            self.runtime["py_dict_typed_keys"],
             [mapping_obj],
             name=self._fresh("dict.keys.set.keys"),
         )
+        self._emit_post_call_err_check(getattr(receiver, "span", None))
         out = self.builder.call(
             self.runtime["py_set_new"],
             [],
