@@ -45,6 +45,7 @@ __all__ = [
     "bnot",
     "bor",
     "cong",
+    "cong2",
     "le",
     "lt",
     "monus",
@@ -200,6 +201,14 @@ def trans[A: Type, x: A, y: A, z: A](p: Eq[x, y], q: Eq[y, z]) -> Eq[x, z]:
 def cong[A: Type, B: Type, x: A, y: A](f: Fn[A, B], e: Eq[x, y]) -> Eq[f(x), f(y)]:
     match e:
         case Refl():
+            return Refl()
+
+
+def cong2[A: Type, B: Type, C: Type, x: A, y: A, u: B, v: B](
+    f: Fn[A, B, C], p: Eq[x, y], q: Eq[u, v]
+) -> Eq[f(x)(u), f(y)(v)]:
+    match p, q:
+        case (Refl(), Refl()):
             return Refl()
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import subprocess
 import sys
 
@@ -15,7 +16,16 @@ from tests.proof.support import erased_normal_form, render_runtime_value
 
 EDITIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "editions")
 PACKAGE = os.path.join(EDITIONS, "church_turing")
-MODULES = ("lambda_de_bruijn", "lambda_untyped", "lambda_weak_head", "lambda_size", "demo")
+MODULES = (
+    "lambda_de_bruijn",
+    "lambda_substitution",
+    "lambda_untyped",
+    "lambda_parallel",
+    "lambda_weak_head",
+    "lambda_standardization",
+    "lambda_size",
+    "demo",
+)
 
 
 @pytest.fixture(scope="module")
@@ -51,10 +61,13 @@ def test_every_module_is_checked(session):
     }
     assert counts == {
         "lambda_de_bruijn": 19,
+        "lambda_substitution": 23,
         "lambda_untyped": 14,
-        "lambda_weak_head": 19,
+        "lambda_parallel": 31,
+        "lambda_weak_head": 47,
+        "lambda_standardization": 25,
         "lambda_size": 14,
-        "demo": 18,
+        "demo": 25,
     }
     assert session.kernel.idle
 
@@ -78,7 +91,7 @@ def test_logic_and_python_compute_the_same_values(session, running):
         for name in session.reports["church_turing.demo"][1]
         if scope[name].kind == "function" and not scope[name].callable
     ]
-    assert len(constants) == 14
+    assert len(constants) == 21
     for name in constants:
         logical = erased_normal_form(session, "church_turing.demo", name)
         executed = render_runtime_value(getattr(running["demo"], name))
@@ -219,3 +232,96 @@ def test_a_wrong_numeral_size_is_rejected(tmp_path):
         "def size_church(n: Nat) -> Eq[size(church(n)), 3 * n + 2]:",
     )
     _check_rejects(path, "is required")
+
+
+def test_the_proof_map_covers_the_meta_theory(session):
+    """Every mapped name is checked, and no declaration is left out."""
+    with open(os.path.join(PACKAGE, "PROOF_MAP.md"), encoding="utf-8") as file:
+        sections = re.split(r"^## ", file.read(), flags=re.MULTILINE)[1:]
+    listed = {}
+    for section in sections:
+        module = re.match(r"\w+: `(\w+)`", section).group(1)
+        names = re.findall(r"^\| `[^`]+` \| `(\w+)` \|$", section, re.MULTILINE)
+        extra = re.search(r"^Python only: (.*)$", section, re.MULTILINE)
+        listed[module] = set(names)
+        if extra:
+            listed[module].update(re.findall(r"`(\w+)`", extra.group(1)))
+    assert set(listed) == set(MODULES) - {"lambda_size", "demo"}
+    for module, names in listed.items():
+        assert names == set(session.reports[f"church_turing.{module}"][1]), module
+
+
+def test_confluence_and_standardization_state_the_theorems(session):
+    from pcc.proof.pretty import show
+
+    def statement(name):
+        return show(session.kernel.sig.type_of(f"church_turing.{name}"))
+
+    assert statement("lambda_parallel.CONFLUENCE") == "Confluence"
+    assert statement("lambda_standardization.standardize") == (
+        "Pi[n: Term, Pi[m: Term, Pi[rs: Steps(m, n), SRed(true, m, n)]]]"
+    )
+
+
+def test_confluence_computes_the_common_reduct(running):
+    demo = running["demo"]
+    terms = running["lambda_de_bruijn"]
+    assert demo.COMMON_REDUCT.witness == terms.App(terms.Var(5), terms.Var(5))
+    assert demo.DEVELOPED == demo.COMMON_REDUCT.witness
+
+
+@pytest.mark.parametrize(
+    ("module", "old", "new", "message"),
+    [
+        (
+            "lambda_parallel",
+            "rename_subst_commute(rho, bp, ap),",
+            "rename_subst_commute(rho, ap, bp),",
+            "rewrite finds no",
+        ),
+        (
+            "lambda_parallel",
+            "return Pair(n, Both(left, ParsStep(across, right)))",
+            "return Pair(n, Both(left, ParsStep(across, left)))",
+            "is required",
+        ),
+        (
+            "lambda_parallel",
+            "match par_confluence(mid, tail, down):",
+            "match par_confluence(l, s1, s2):",
+            "is required|not structurally decreasing",
+        ),
+        (
+            "lambda_parallel",
+            "return subst1(develop(b), develop(a))",
+            "return App(Lam(develop(b)), develop(a))",
+            "is required",
+        ),
+        (
+            "lambda_substitution",
+            "return cong(suc, eq(x - 1))",
+            "return Refl()",
+            "is required",
+        ),
+        (
+            "lambda_weak_head",
+            "whn_in_weaken(n - 1, q, tail),",
+            "tail,",
+            "is required",
+        ),
+        (
+            "lambda_standardization",
+            "return SrHead(WhBeta(), standard_single_subst(b, a, ap, rb, ra))",
+            "return SrInt(standard_single_subst(b, a, ap, rb, ra))",
+            "is required",
+        ),
+        (
+            "lambda_standardization",
+            "standard_step(m, n, i, step)",
+            "standard_step(m, n, r, step)",
+            "not structurally decreasing",
+        ),
+    ],
+)
+def test_a_damaged_proof_is_rejected(tmp_path, module, old, new, message):
+    _check_rejects(_tampered(tmp_path, module, old, new), message)

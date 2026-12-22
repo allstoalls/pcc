@@ -17,8 +17,11 @@ from church_turing.lambda_de_bruijn import (
     subst,
     subst1,
 )
+from church_turing.lambda_parallel import confluence, develop
+from church_turing.lambda_standardization import SRed, standardize
 from church_turing.lambda_untyped import (
     App1,
+    App2,
     Beta,
     BetaRefl,
     BetaStep,
@@ -27,7 +30,7 @@ from church_turing.lambda_untyped import (
     cong_app_l,
     trans_steps,
 )
-from pcc.proof.prelude import Eq, Refl
+from pcc.proof.prelude import And, Eq, Exists, Refl
 from pcc.proof.runtime import Nat, suc
 
 IDENTITY: Term = Lam(Var(0))
@@ -78,6 +81,21 @@ JOINED: Steps[App(App(IDENTITY, K), Var(2)), App(K, Var(2))] = trans_steps(
     LIFTED_CONTEXT, BetaRefl()
 )
 
+# One term reduced in two orders, the common reduct that confluence computes,
+# and the inner-first reduction put into standard order.
+REDEX: Term = App(IDENTITY, Var(5))
+SOURCE: Term = App(OMEGA_HALF, REDEX)
+DEVELOPED: Term = develop(SOURCE)
+OUTER_FIRST: Steps[SOURCE, App(REDEX, REDEX)] = BetaStep(Beta(), BetaRefl())
+INNER_FIRST: Steps[SOURCE, App(OMEGA_HALF, Var(5))] = BetaStep(App2(Beta()), BetaRefl())
+COMMON_REDUCT: Exists[
+    Term,
+    lambda n: And[Steps[App(REDEX, REDEX), n], Steps[App(OMEGA_HALF, Var(5)), n]],
+] = confluence(SOURCE, OUTER_FIRST, INNER_FIRST)
+STANDARD: SRed[True, SOURCE, App(Var(5), Var(5))] = standardize(
+    SOURCE, trans_steps(INNER_FIRST, BetaStep(Beta(), BetaRefl()))
+)
+
 
 def three_has_size_nine() -> Eq[size(church(3)), 9]:
     return Refl()
@@ -93,5 +111,7 @@ if __name__ == "__main__":
         "SIZE_OF_THREE",
         "TWO_STEPS",
         "JOINED",
+        "COMMON_REDUCT",
+        "STANDARD",
     ):
         print(name, "=", globals()[name])

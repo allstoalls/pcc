@@ -231,7 +231,7 @@ compiled Python edition can emit witnesses that the checker re-checks.
 | implicit arguments | type parameters on `def` and `class` | sketched |
 | function clauses, absurd patterns | `match`; impossible cases omitted and discharged by coverage | sketched |
 | `with e` | `match e:` on a non-variable scrutinee, with goal abstraction | needs design |
-| `rewrite eq` | no natural Python form | open |
+| `rewrite eq` | `return rewrite(eq, value)` | checked, elaborated to `subst` |
 | pattern synonyms | `match` has no user-defined pattern abbreviations | open (211 uses) |
 | `where`, pattern lambdas | nested `def` | straightforward |
 | records | frozen dataclasses | straightforward |
@@ -401,25 +401,34 @@ Layers in `pcc/proof/`, trusted first:
 - `elaborate`, `session`: untrusted elaboration of implicit arguments, match
   statements, operators and module imports; every result is re-checked by the
   kernel.
-- `runtime`, `prelude`: the run-time meaning of the primitives, and 36 checked
+- `runtime`, `prelude`: the run-time meaning of the primitives, and 37 checked
   declarations that are also plain importable Python.
 
 Entry point: `python -m pcc.proof check PATH...`.
 
-The edition in `tests/proof/editions/church_turing` has five modules so far,
-following `LambdaDeBruijn`, `LambdaUntyped`, `LambdaSize` (added in
-`7da36432b`), part of `LambdaWeakHead`, and part of `Demo`. The Agda edition
-has 75. The tests compare its two readings: for
-every closed constant, the kernel's normal form with implicit arguments erased
+The edition in `tests/proof/editions/church_turing` has eight modules so far:
+`LambdaDeBruijn`, `LambdaSubstitution`, `LambdaUntyped`, `LambdaParallel`,
+`LambdaWeakHead`, `LambdaStandardization`, `LambdaSize` and part of `Demo`.
+The Agda edition has 75. It reaches the P2 exit: confluence, uniqueness of
+normal forms and standardization are checked, and the
+[proof map](../../tests/proof/editions/church_turing/PROOF_MAP.md) names the
+Agda symbol behind each declaration. Records with projections, also listed
+for P2, are still missing; these modules do not use them. On 2026-12-22 host
+CPython on macOS arm64 checked all 235 declarations, prelude included, in
+0.36 s. The tests compare the two readings of the edition: for every closed
+constant, the kernel's normal form with implicit arguments erased
 equals the value CPython computes when it imports the module.
 
 The surface keeps both readings in agreement by rejecting what would diverge:
-calls must pass every parameter, function values are unary, `n - k` is
+calls must pass every parameter, function values are unary, a type parameter
+may appear only in types because Python never receives it, `n - k` is
 accepted only where `n` is known to be at least `k`, and every `match` is
-exhaustive. Known limits: no universe polymorphism, no records with
-projections, no `rewrite`, and indices in a constructor's base class are
-evaluated by CPython at class creation, which is harmless only because the
-result is discarded. Numerals are native: a literal of any size is one term,
+exhaustive. `rewrite(eq, value)` replaces the left side of `eq` in the goal,
+not in the context, and returns `value` when it runs; the elaborator turns it
+into `subst`, so the kernel has no rule for it. Known limits: no universe
+polymorphism, no records with projections, no mutual recursion, and indices
+in a constructor's base class are evaluated by CPython at class creation,
+which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
 machine integers once the kernel has found each definition identical to its
 reference, so a bound such as `2**63 - 1` is decided by computation.

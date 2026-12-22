@@ -17,6 +17,8 @@ name            in the logic                when the module runs
 ``Bool``        false and true              ``bool``
 ``suc``         the successor constructor   ``n + 1``
 ``impossible``  a case with no instances    raises if ever reached
+``rewrite``     replaces the left side of   its second argument
+                an equation in the goal
 ==============  ==========================  =================================
 """
 
@@ -78,3 +80,7 @@ def suc(n):
 
 def impossible(witness):
     raise AssertionError("a case the checker proved impossible was reached")
+
+
+def rewrite(equation, value):
+    return value

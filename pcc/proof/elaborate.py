@@ -124,6 +124,7 @@ BUILTIN_SCOPE = {
     "Fn": Global("special", special="Fn"),
     "Implicit": Global("special", special="Implicit"),
     "impossible": Global("special", special="impossible"),
+    "rewrite": Global("special", special="rewrite"),
 }
 
 
@@ -144,13 +145,18 @@ class MetaStore:
 
 
 class Local:
-    """A context together with the Python names that are in scope."""
+    """A context together with the Python names that are in scope.
 
-    __slots__ = ("ctx", "scope")
+    ``erased`` holds the names of type parameters: Python never passes them,
+    so only types may mention them.
+    """
 
-    def __init__(self, ctx=None, scope=None):
+    __slots__ = ("ctx", "scope", "erased")
+
+    def __init__(self, ctx=None, scope=None, erased=frozenset()):
         self.ctx = ctx if ctx is not None else Context()
         self.scope = scope if scope is not None else {}
+        self.erased = erased
 
     @property
     def env(self):
@@ -163,13 +169,18 @@ class Local:
     def push(self, name, type_value, visible=True):
         level = self.ctx.size
         scope = self.scope
+        erased = self.erased
         if visible:
             scope = dict(scope)
             scope[name] = (var(level), type_value)
-        return Local(self.ctx.extend(name, type_value), scope)
+            erased = erased - {name}
+        return Local(self.ctx.extend(name, type_value), scope, erased)
 
     def with_ctx(self, ctx):
-        return Local(ctx, self.scope)
+        return Local(ctx, self.scope, self.erased)
+
+    def erase(self, names):
+        return Local(self.ctx, self.scope, self.erased.union(names))
 
     def bind(self, bindings):
         if not bindings:
@@ -177,7 +188,7 @@ class Local:
         scope = dict(self.scope)
         for name, value in bindings.items():
             scope[name] = (value, None)
-        return Local(self.ctx, scope)
+        return Local(self.ctx, scope, self.erased.difference(bindings))
 
 
 @dataclass
@@ -198,6 +209,7 @@ class Elaborator:
         self.scope = {}
         self.metas = MetaStore()
         self.pending = []
+        self.type_depth = 0
         self.checked = []
 
     # -- helpers -------------------------------------------------------------
@@ -576,6 +588,8 @@ class Elaborator:
             orelse = self.check(local, e.orelse, expected)
             carrier = machine.quote(expected, local.depth)
             return apps(Const("ite"), [carrier, test, then, orelse])
+        if self._is_special(local, e, "rewrite"):
+            return self.rewrite(local, e, expected)
         if isinstance(e, (SCall, SIndex)):
             term, type_value = self.application(local, e, expected)
             self.constrain(local, type_value, expected, e.line)
@@ -584,8 +598,41 @@ class Elaborator:
         self.constrain(local, type_value, expected, e.line)
         return term
 
+    def in_type(self, action, *args):
+        """Run ``action`` on source that only the checker reads."""
+        self.type_depth += 1
+        try:
+            return action(*args)
+        finally:
+            self.type_depth -= 1
+
+    def require_present(self, local, name, line):
+        """Reject a type parameter used where Python needs its value.
+
+        Python calls ``f(e)`` without the type parameters of ``f``, so inside
+        ``f`` such a name is a ``TypeVar``, not the value the logic gives it.
+        A parameter that stands for a type or a family has no value to lose.
+        """
+        if self.type_depth or name not in local.erased:
+            return
+        value, type_value = local.scope[name]
+        if type_value is None:
+            type_value = self.kernel.type_of_value(local.ctx, value)
+        machine = self.machine(local)
+        type_value = machine.force(type_value)
+        depth = local.depth
+        while isinstance(type_value, VPi):
+            type_value = machine.force(machine.apply_closure(type_value.closure, var(depth)))
+            depth += 1
+        if not isinstance(type_value, VSort):
+            self.fail(
+                line,
+                f"{name} is a type parameter and has no value when Python runs; "
+                f"make it an ordinary parameter",
+            )
+
     def type_expression(self, local, e):
-        term, type_value = self.infer(local, e)
+        term, type_value = self.in_type(self.infer, local, e)
         sort = self.machine(local).force(type_value)
         if not isinstance(sort, VSort):
             self.fail(e.line, f"a type is required but this has type {self.show_value(local, sort)}")
@@ -597,6 +644,7 @@ class Elaborator:
     def name(self, local, e):
         entry = local.scope.get(e.name)
         if entry is not None:
+            self.require_present(local, e.name, e.line)
             value, type_value = entry
             if type_value is None:
                 type_value = self.kernel.type_of_value(local.ctx, value)
@@ -670,7 +718,7 @@ class Elaborator:
             slots = []
             remaining = list(args)
             for flag in flags:
-                slots.append(("meta", None) if flag else ("arg", remaining.pop(0)))
+                slots.append(("meta", None) if flag else ("type", remaining.pop(0)))
         elif entry.kind == "constructor":
             if style != "call":
                 self.fail(e.line, f"{name}[...] must be called: {name}[...](...)")
@@ -681,7 +729,7 @@ class Elaborator:
                 if len(given) != len(entry.positions):
                     self.fail(e.line, f"{name} has {len(entry.positions)} type parameters")
                 for index, argument in enumerate(given):
-                    slots[entry.positions[index]] = ("arg", argument)
+                    slots[entry.positions[index]] = ("type", argument)
             slots = slots + [("arg", argument) for argument in args]
         elif entry.kind == "function":
             if style != "call":
@@ -709,7 +757,11 @@ class Elaborator:
         return App(term, argument_term), result
 
     def apply_slots(self, local, term, type_value, slots, expected, line):
-        """Apply a global to implicit (``meta``) and explicit (``arg``) slots."""
+        """Apply a global to its slots.
+
+        A slot is implicit (``meta``), a value Python computes (``arg``) or
+        an argument written inside ``[...]``, which Python erases (``type``).
+        """
         machine = self.machine(local)
         idents = []
         preview = type_value
@@ -732,10 +784,15 @@ class Elaborator:
                 argument_term = Meta(ident)
                 argument_value = VNeutral(HMeta(ident), ())
             else:
-                argument_term = self.check(local, argument, type_value.domain)
+                if kind == "type":
+                    argument_term = self.in_type(self.check, local, argument, type_value.domain)
+                else:
+                    argument_term = self.check(local, argument, type_value.domain)
                 argument_value = machine.evaluate(argument_term, local.env)
-                if self.metas.solution(ident) is None:
-                    self._assign(machine, ident, argument_value, local.depth)
+                # The expected type may already have tied this slot to another
+                # metavariable, which the argument then determines.  A clash
+                # is reported by the caller against the result type.
+                self.unify(machine, VNeutral(HMeta(ident), ()), argument_value, local.depth)
             term = App(term, argument_term)
             type_value = machine.apply_closure(type_value.closure, argument_value)
         return term, type_value
@@ -774,7 +831,47 @@ class Elaborator:
             return Pi(parameter, domain, codomain), VSort(max(domain_level, codomain_level))
         if entry.special == "impossible":
             self.fail(e.line, "impossible(...) is written as a whole statement: return impossible(x)")
+        if entry.special == "rewrite":
+            self.fail(e.line, "the type rewrite(...) must have is not known here; return it directly")
         self.fail(e.line, f"{entry.special} cannot be used in an expression")
+
+    def rewrite(self, local, e, expected):
+        """``rewrite(e, v)`` for ``e: Eq[x, y]`` proves a goal about ``x``.
+
+        ``v`` proves the goal with every occurrence of ``x`` replaced by
+        ``y``.  The result is an ordinary use of the prelude's ``subst``, so
+        the kernel has no rule for rewriting and rechecks the motive.
+        """
+        if len(e.args) != 2:
+            self.fail(e.line, "rewrite takes an equation and a value: rewrite(e, v)")
+        equation, value = e.args
+        prelude = self.session.prelude_module
+        equation_term, equation_type = self.infer(local, equation)
+        equation_type = self.machine(local).force(self.settle(local, equation_type, e.line))
+        if not (isinstance(equation_type, VData) and equation_type.name == f"{prelude}.Eq"):
+            self.fail(
+                e.line,
+                f"rewrite needs an equation but this has type "
+                f"{self.show_value(local, equation_type)}",
+            )
+        carrier, left, right = equation_type.args
+        goal = self.settle(local, expected, e.line)
+        level = local.depth
+        body, changed = self.abstract(local, goal, left, level, {}, level + 1)
+        if not changed:
+            self.fail(
+                e.line,
+                f"rewrite finds no {self.show_value(local, left)} in "
+                f"{self.show_value(local, goal)}",
+            )
+        machine = self.machine(local)
+        value_term = self.check(local, value, machine.evaluate(body, local.env + (right,)))
+        carrier, left, right = (machine.quote(item, level) for item in (carrier, left, right))
+        backwards = apps(Const(f"{prelude}.sym"), [carrier, left, right, equation_term])
+        motive = Lam("_", carrier, body)
+        return apps(
+            Const(f"{prelude}.subst"), [carrier, right, left, motive, backwards, value_term]
+        )
 
     # -- operators -----------------------------------------------------------
 
@@ -841,7 +938,7 @@ class Elaborator:
         if isinstance(first, SReturn):
             if rest:
                 self.fail(rest[0].line, "this statement can never run")
-            if self._is_impossible(local, first.value):
+            if self._is_special(local, first.value, "impossible"):
                 return self.impossible(local, first.value)
             return Leaf(self.leaf(local, first.value, goal))
         if isinstance(first, SMatch):
@@ -865,13 +962,13 @@ class Elaborator:
             return self.match(local, as_match, goal)
         self.fail(getattr(first, "line", line), "this statement is outside the checked fragment")
 
-    def _is_impossible(self, local, expression):
+    def _is_special(self, local, expression, special):
         if not (isinstance(expression, SCall) and isinstance(expression.fn, SName)):
             return False
         if expression.fn.name in local.scope:
             return False
         entry = self.scope.get(expression.fn.name)
-        return entry is not None and entry.kind == "special" and entry.special == "impossible"
+        return entry is not None and entry.kind == "special" and entry.special == special
 
     def impossible(self, local, expression):
         line = expression.line
@@ -931,6 +1028,7 @@ class Elaborator:
                 candidate = local.scope[subject.name][0]
                 forced = self.kernel.machine(local.ctx).force(candidate)
                 if self._context_variable(local, forced) is not None or self._saturated(forced):
+                    self.require_present(local, subject.name, subject.line)
                     value = candidate
             if value is None:
                 local, goal, columns, wrapper = self.generalize(local, subject, goal, columns)
@@ -981,7 +1079,7 @@ class Elaborator:
         }
         new_columns = [self.kernel.rename(inner, column, renaming) for column in columns]
         wrapper = (term, motive, tuple(rebinds), with_level)
-        return Local(inner, scope), new_goal, new_columns, wrapper
+        return Local(inner, scope, local.erased), new_goal, new_columns, wrapper
 
     def _saturated(self, value):
         return isinstance(value, VCon) and len(value.args) == self.sig.constructors[value.name].arity
@@ -1229,7 +1327,11 @@ class Elaborator:
 
     def function(self, declaration):
         self.reserve(declaration.name, declaration.line)
-        local, binders = self.telescope(Local(), declaration.tparams + declaration.params)
+        local, implicit_binders = self.telescope(Local(), declaration.tparams)
+        local, binders = self.telescope(
+            local.erase(parameter.name for parameter in declaration.tparams), declaration.params
+        )
+        binders = implicit_binders + binders
         result, _ = self.type_leaf(local, declaration.returns)
         name = self.qualified(declaration.name)
         self.kernel.begin_function(name, self._pis(binders, result), len(binders))
