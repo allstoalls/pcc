@@ -1,9 +1,9 @@
 """Explicit destinations for ordinary same-class C++17 returned prvalues.
 
 No ABI selection, token replay, NRVO, copy suppression or reference fallback.
-The producing result plan must provide require_closed(parser, coord) and
-emit_into(parser, typed_destination, coord). It owns proof and physical calls;
-this module owns destination storage and normal-exit lifetime exactly once.
+The producing result plan must provide emit_into(parser, typed_destination,
+coord). It owns the physical calls; this module owns destination storage and
+normal-exit lifetime exactly once.
 """
 from dataclasses import dataclass
 from pcc.frontends.c.ast import c_ast
@@ -37,8 +37,6 @@ def _check(parser, expression, destination, coord):
             or expression.lvalue or expression.assignment_result):
         unsupported(coord, 'only exact same-class prvalues construct directly in result storage')
     require_complete(dtype, coord)
-    if destination.dtype is not dtype:
-        unsupported(coord, 'cv-qualified result destination initialization is not qualified')
     address = destination.address
     if address.dtype != PointerType(dtype):
         raise CppDiagnostic('cpp.class-result-destination', 'result storage pointer type mismatch', coord)
@@ -49,28 +47,25 @@ def _check(parser, expression, destination, coord):
         unsupported(coord, 'result destination must be a stable owned address')
     plan = expression.node
     if (getattr(plan, 'dtype', None) is not dtype
-            or not callable(getattr(plan, 'require_closed', None))
             or not callable(getattr(plan, 'emit_into', None))):
         unsupported(coord, 'returned prvalue has no qualified construction-to-destination plan')
-    # Not a noexcept guess or a caller-supplied boolean: producer checks its
-    # bound construction/call proof and every argument before emission.
-    plan.require_closed(parser, coord)
     from pcc.frontends.cpp.default_destructors import require_implicit_usable
-    from pcc.frontends.cpp.destructors import check_usable
+    from pcc.frontends.cpp.destructors import check_usable, request_body, require_direct_cleanup_effects
     destructor = dtype.definition.destructor
     if destructor is None:
         require_implicit_usable(dtype.definition, coord)
     else:
         check_usable(parser.scope, destructor, coord)
-        if not getattr(destructor, 'closed_destruction_body', False):
-            unsupported(coord, 'result destructor has no bound closed-destruction proof')
+        request_body(parser, destructor, coord)
+        require_direct_cleanup_effects(destructor, coord)
     return plan
 
 
 def _address(symbol, coord):
     from pcc.frontends.cpp.parser import Expression
+    # An object under construction is not const yet ([class.ctor]/5).
     return Expression(c_ast.UnaryOp('&', c_ast.ID(symbol.c_name, coord), coord),
-                      PointerType(symbol.dtype))
+                      PointerType(unqualified(symbol.dtype)))
 
 
 def initialize_local(parser, symbol, expression, coord):

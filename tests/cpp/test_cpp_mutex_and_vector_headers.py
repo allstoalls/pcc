@@ -93,6 +93,36 @@ int cpp_test_entry() {
   return r;
 }
 '''),
+    ('vector-results-and-copies', 42, r'''
+#include <vector>
+typedef long Word;
+inline std::vector<Word> unused(Word m) { std::vector<Word> r; r.push_back(m); return r; }
+static std::vector<Word> bits(Word mask) {
+    std::vector<Word> found;
+    for (; mask != 0; mask = mask & (mask - 1)) {
+        Word lowest = mask & ~(mask - 1);
+        found.push_back(lowest);
+    }
+    return found;
+}
+static std::vector<Word> either(int first) {
+    std::vector<Word> a(2, 7);
+    std::vector<Word> b(3, 9);
+    if (first) return a;
+    return b;
+}
+int cpp_test_entry() {
+    std::vector<Word> v = bits(0x15);
+    std::vector<Word> w(v);
+    w.push_back(1);
+    v = w;
+    const std::vector<Word> &r = v;
+    if (v.size() != 4 || v[0] != 1 || v[1] != 4 || v[2] != 16 || r[3] != 1 || w.data() == v.data()) return 1;
+    v = v;
+    std::vector<Word> x = either(1), y = either(0);
+    return (int)(x.size() * 10 + y.size() + v.size() + x[1] + y[2] - 1);
+}
+'''),
 )
 # Trapping stand-ins for what the programs call outside the unit: the static Linux link has no C or C++ library.
 LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
@@ -102,6 +132,10 @@ LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' 
     'pthread_rwlock_tryrdlock', 'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
 ))
 ADMITTED = (
+    '#include <vector>\nint f(){std::vector<int> v{};return v.size();}',
+    '#include <initializer_list>\n#include <vector>\nint f(std::initializer_list<int> x){std::vector<int> v(x);return v.size()+x.size();}',
+    '#include <vector>\nint f(){std::vector<int> v;std::vector<int> w(v);return 0;}',
+    '#include <vector>\nint f(){std::vector<int> v,w;w=v;return 0;}',
     '#include <mutex>\nint f(){std::mutex m;m.lock();bool b=m.try_lock();m.unlock();return b;}',
     '#include <mutex>\nint f(std::mutex *p){std::lock_guard<std::mutex> g(*p);return 0;}',
     '#include <mutex>\n#include <shared_mutex>\nint f(){std::shared_mutex m;std::lock_guard<std::shared_mutex> g(m);return 0;}',
@@ -133,10 +167,10 @@ GAPS = (
     ('#include <mutex>\nint f(){std::recursive_mutex m;m.lock();return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::once_flag o;return 0;}', 'cpp.undeclared'),
     ('#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_lock<std::shared_mutex> g(m);return 0;}', 'cpp.undeclared'),
-    ('#include <vector>\nint f(){std::vector<int> v;std::vector<int> w(v);return 0;}', 'cpp.use-of-deleted-function'),
-    ('#include <vector>\nint f(){std::vector<int> v,w;w=v;return 0;}', 'cpp.unsupported.class-assignment'),
     ('#include <vector>\nint f(){std::vector<bool> v;return 0;}', 'cpp.static-assertion-failed'),
     ('#include <vector>\nstruct D{~D(){}};int f(){std::vector<D> v;return 0;}', 'cpp.static-assertion-failed'),
+    ('#include <vector>\nint f(){std::vector<int> v{3};return v[0];}', 'cpp.unsupported.constructor-list-initialization'),
+    ('#include <string>\nint f(){std::string s{"ab",1};return s[0];}', 'cpp.unsupported.constructor-list-initialization'),
     ('#include <vector>\nint f(){std::vector<int> v={1,2};return v[0];}', 'cpp.unsupported.constructor-list-initialization'),
     ('#include <vector>\nint f(){std::vector<int> v;v.emplace_back(1);return v[0];}', 'cpp.no-member'),
     ('#include <vector>\nint f(){std::vector<int> v(3);v.insert(v.begin(),1);return v[0];}', 'cpp.no-member'),

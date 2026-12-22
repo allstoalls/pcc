@@ -51,7 +51,7 @@ def parse_prvalue(parser, dtype, coord):
                       unqualified(dtype), False)
 
 
-def construct_into(parser, expression, destination, coord, *, require_closed=False, construction_calls=None):
+def construct_into(parser, expression, destination, coord):
     """Produce the real constructor call at a typed, already-evaluated address.
 
     destination is an Expression of exactly pointer-to-result-class type,
@@ -78,21 +78,10 @@ def construct_into(parser, expression, destination, coord, *, require_closed=Fal
     if not definition.constructors.overloads:
         raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                             'implicit/aggregate result initialization requires its own initialization owner', coord)
-    from pcc.frontends.cpp.constructors import constructor_call, closed_construction_body
-    owned_calls = {}
-    invocation = constructor_call(parser, value.dtype, list(value.arguments), destination.node, coord,
-                            require_closed=require_closed, construction_calls=owned_calls,
+    from pcc.frontends.cpp.constructors import constructor_call
+    return constructor_call(parser, value.dtype, list(value.arguments), destination.node, coord,
                             initialization_kind='value' if not value.arguments else 'default',
                             object_type=value.dtype)
-    # Constructor body proof alone does not prove evaluation of its arguments
-    # or expanded defaults. Traverse the exact emitted tree with only the
-    # constructor calls this invocation's semantic owner actually selected.
-    if require_closed and not closed_construction_body(invocation, owned_calls):
-        raise CppDiagnostic('cpp.unsupported.class-result-effects',
-                            'result construction with active cleanup requires closed constructor, argument and default effects', coord)
-    if construction_calls is not None:
-        construction_calls.update(owned_calls)
-    return invocation
 
 
 def return_into(parser, expression, destination, final_return):
@@ -106,6 +95,5 @@ def return_into(parser, expression, destination, final_return):
         raise TypeError('class result requires an ABI-owned Return node')
     coord = expression.node.coord
     cleanups = parser.lifetimes.cleanup(0, coord)
-    construction = construct_into(parser, expression, destination, coord,
-                                  require_closed=bool(cleanups))
+    construction = construct_into(parser, expression, destination, coord)
     return c_ast.Compound([construction] + cleanups + [final_return], coord)

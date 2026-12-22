@@ -17,6 +17,9 @@ def admitted_signature(parser, dtype, member_definition, template_parameters, co
         return False
     # The only incomplete result we defer is the actual enclosing class. Other
     # forward declarations keep the old unsupported result diagnostic.
+    if (not plain.complete and getattr(plain, 'complete_layout', None) is not None
+            and (member_definition is None or plain is not member_definition.dtype)):
+        plain.complete_layout(coord)
     if not plain.complete:
         return member_definition is not None and plain is member_definition.dtype
     from pcc.frontends.cpp.class_result_abi import classify_result

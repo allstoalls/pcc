@@ -207,7 +207,10 @@ def _arguments(parser, parse_argument):
 
 
 def copy_initialize_local(parser, symbol, equals):
-    """`= value` or `(value)` of a class without constructors, or raise."""
+    """`= value` or `(value)` of a class without constructors, or raise.
+
+    Returns the C initializer, or the statements that construct the object.
+    """
     start = equals if equals is not None else parser._expect("(")
     if start.value == "(":
         from pcc.frontends.cpp.constructors import _function_declaration_ahead
@@ -217,6 +220,11 @@ def copy_initialize_local(parser, symbol, equals):
     expression = parser._expression()
     if start.value == "(":
         parser._expect(")")
+    from pcc.frontends.cpp.class_result_calls import CallResultPlan
+    if isinstance(expression.node, CallResultPlan):
+        from pcc.frontends.cpp.class_result_lifetimes import initialize_local
+        parser._end_init_declarator()
+        return initialize_local(parser, symbol, expression, symbol.coord)
     from pcc.frontends.cpp.empty_values import initializer
     value = same_class_value(parser, expression, symbol.dtype)
     if value is None:

@@ -515,6 +515,23 @@ least as strong as the order the caller names. The operators of `std::atomic`,
 duration are diagnosed. `<array>` and `<functional>` provide the parts that the
 comments at the top of each header list.
 
+### Class results in the caller's storage
+
+A class with a destructor, a virtual function or a copy constructor of its own is
+returned through storage that the caller provides (`class_result_abi.py`). The C
+function takes the address of that object as its first parameter and returns it.
+This is the Itanium convention on Linux x86-64. AArch64 passes the address in
+`x8`, which pcc cannot do yet. There, only functions with internal linkage and
+unused inline functions can return such a class, and every other definition or
+call is diagnosed. Windows is diagnosed too.
+
+A local object that every `return` of the function names is built in the
+caller's storage (`class_result_objects.py`), so a class like `std::vector` can be
+returned without a copy. Any other object is copied before the local objects are
+destroyed. A constructor that takes `T &&` is not implemented. A result
+initializes a local object, is returned again, or is discarded. Uses inside a
+larger expression are diagnosed.
+
 ### `<mutex>`, `<shared_mutex>` and `<vector>`
 
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
@@ -527,8 +544,10 @@ own Linux C library has no reader-writer locks, so a program that uses
 `std::vector<T>` holds trivially copyable elements other than `bool`. It grows
 through `operator new` and ends the program when that fails. It has the default,
 size and size-and-value constructors, iterators as pointers, element access,
-`reserve`, `resize`, `push_back`, `pop_back` and `clear`. Copies, insertion,
-erasure, initializer lists and allocators are diagnosed.
+`reserve`, `resize`, `push_back`, `pop_back`, `clear` and copies. There is no
+move constructor, so a vector is copied where C++ would move it. Insertion,
+erasure and allocators are diagnosed. `<initializer_list>` provides the class,
+but braces do not create a list yet: `std::vector<int> v{3}` is diagnosed.
 
 Members of these classes that a unit does not use add nothing to its object
 file.
@@ -773,13 +792,12 @@ Repeat with `--only abort.cc`. Keep the original compiler check active.
 
 A probe answers that check with Highway's own overrides,
 `-DHWY_COMPILER_CLANG=1600 -DHWY_NEON_HAVE_F16C=0`, to find what follows it. On
-macOS arm64 the EMU128 target of the three mathematical units
-(`loops_trigonometric`, `loops_hyperbolic` and `loops_logical`) then stops at one
-function: `SupportedAndGeneratedTargets` in `hwy/targets.h` returns a
-`std::vector` by value. With that unused function removed from the preprocessed
-text, host pcc0 emits all three objects. Their loops gave the results of the
-reference compiler's EMU128 build for 1308 combinations of length, stride and
-values. The unmodified units still produce no object.
+macOS arm64 host pcc0 then compiles the unmodified sources of the three
+mathematical units (`loops_trigonometric`, `loops_hyperbolic` and `loops_logical`)
+for Highway's EMU128 target. Their loops gave the results of the reference
+compiler's EMU128 build for 1308 combinations of length, stride and values.
+`abort.cc` stops at a temporary `std::string`. The two `highway_qsort` units stop
+at member alias templates, template base classes and static member templates.
 
 ## Evidence and reference discipline
 

@@ -4,6 +4,7 @@
 #define _PCC_CXX_STRING
 #include <cstddef>
 #include <cstdlib>
+#include <initializer_list>
 #include <new>
 #include <type_traits>
 namespace std {
@@ -50,6 +51,7 @@ public:
     basic_string() { __init(nullptr, 0); }
     basic_string(const CharT *__s) { __init(__s, __length(__s)); }
     basic_string(const CharT *__s, size_t __n) { __init(__s, __n); }
+    basic_string(initializer_list<CharT> __list) { __init(__list.begin(), __list.size()); }
     basic_string(const basic_string &__other) { __init(__other.__data, __other.__size); }
     ~basic_string() { ::operator delete(__data); }
 

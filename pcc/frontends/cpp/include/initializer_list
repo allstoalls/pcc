@@ -1,0 +1,28 @@
+/* C++17 [support.initlist]. Creating a list from braces is a language rule that
+ * pcc does not implement yet, so a braced initializer that would call a
+ * constructor with such a parameter is diagnosed.
+ */
+#ifndef _PCC_CXX_INITIALIZER_LIST
+#define _PCC_CXX_INITIALIZER_LIST
+#include <cstddef>
+namespace std {
+template <class E>
+class initializer_list {
+public:
+  using value_type = E;
+  using reference = const E &;
+  using const_reference = const E &;
+  using size_type = size_t;
+  using iterator = const E *;
+  using const_iterator = const E *;
+  initializer_list() : __first(nullptr), __count(0) {}
+  constexpr size_t size() const { return __count; }
+  constexpr const E *begin() const { return __first; }
+  constexpr const E *end() const { return __first + __count; }
+
+private:
+  const E *__first;
+  size_t __count;
+};
+} // namespace std
+#endif

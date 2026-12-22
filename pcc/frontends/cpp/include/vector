@@ -1,10 +1,11 @@
 /* PCC-owned C++17 vector ([vector]) of trivially copyable elements.
  *
  * The elements must be trivially copyable and not bool. There is no
- * allocator parameter. An allocation that fails ends the program. Copying and
- * moving a vector, the constructors from a range or a list, insert, erase,
- * emplace, swap, at, reverse iterators and the comparisons are not provided,
- * so a use of them is diagnosed.
+ * allocator parameter. An allocation that fails ends the program. There is no
+ * move constructor or move assignment, so a vector is copied where C++ would
+ * move it. The constructors from a range or a list, insert, erase, emplace,
+ * swap, at, reverse iterators and the comparisons are not provided, so a use
+ * of them is diagnosed.
  */
 #ifndef PCC_OWNED_CPP_VECTOR
 #define PCC_OWNED_CPP_VECTOR
@@ -12,6 +13,7 @@
 #pragma GCC system_header
 
 #include <cstddef>
+#include <initializer_list>
 #include <new>
 #include <type_traits>
 
@@ -37,8 +39,17 @@ class vector {
   explicit vector(size_type __n) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n); }
   vector(size_type __n, const _Tp &__value) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n, __value); }
   ~vector() { ::operator delete(__begin); }
-  vector(const vector &) = delete;
-  vector &operator=(const vector &) = delete;
+  vector(initializer_list<_Tp> __list) : __begin(nullptr), __end(nullptr), __limit(nullptr) {
+    reserve(__list.size());
+    for (const _Tp *__p = __list.begin(); __p != __list.end(); ++__p)
+      push_back(*__p);
+  }
+  vector(const vector &__other) : __begin(nullptr), __end(nullptr), __limit(nullptr) { __assign(__other); }
+  vector &operator=(const vector &__other) {
+    if (this != &__other)
+      __assign(__other);
+    return *this;
+  }
 
   iterator begin() { return __begin; }
   const_iterator begin() const { return __begin; }
@@ -86,6 +97,15 @@ class vector {
  private:
   /* The capacity for __n elements: at least twice the current one. */
   size_type __grown(size_type __n) const { return __n > 2 * capacity() ? __n : 2 * capacity(); }
+  void __assign(const vector &__other) {
+    size_type __n = __other.size();
+    __end = __begin;
+    if (__n > capacity())
+      __reallocate(__n);
+    for (size_type __i = 0; __i < __n; ++__i)
+      __begin[__i] = __other.__begin[__i];
+    __end = __begin + __n;
+  }
   void __reallocate(size_type __n) {
     size_type __count = size();
     /* operator new ends the program for this size, as for any it cannot serve. */

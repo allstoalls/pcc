@@ -19,13 +19,22 @@ def finish_return(parser, expression, coord):
     abi, hidden = parser.class_result_projection
     if expression is None:
         raise CppDiagnostic('cpp.return-value-required', 'class return needs a result object', coord)
-    from pcc.frontends.cpp.class_result_copy import eligible, return_copy
-    if (expression.lvalue and not eligible(expression)) or unqualified(expression.dtype) is not abi.result_type:
+    from pcc.frontends.cpp.class_result_copy import eligible, require_usable_destructor, return_copy
+    if unqualified(expression.dtype) is not abi.result_type:
         raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
-                            'named or converted class results need separate copy/move ownership', coord)
+                            'a converted class result needs separate ownership', coord)
     storage = Expression(c_ast.ID(hidden, coord), abi.pointer_type)
     final = abi.return_after_construction(hidden, coord)
-    if eligible(expression):
+    result_object = parser.class_result_object
+    if result_object.named_by(expression):
+        from pcc.frontends.cpp.class_result_objects import require_copy
+        require_usable_destructor(parser, abi.result_type, coord)
+        require_copy(parser, expression, coord, emitted=False)
+        statement = c_ast.Compound(parser.lifetimes.cleanup(0, coord) + [final], coord)
+    elif result_object.symbol is not None:
+        raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
+                            "another object named '" + result_object.name + "' hides the result object", coord)
+    elif eligible(expression):
         statement = return_copy(parser, expression, storage, final, coord)
     elif isinstance(expression.node, ClassResultPrvalue):
         statement = return_into(parser, expression, storage, final)

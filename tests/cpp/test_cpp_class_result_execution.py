@@ -24,6 +24,8 @@ H = 'struct H{int n;H(int x):n(x){}H(const H& h):n(h.n){}};'
 
 @pytest.mark.parametrize('sources', [
     units('local-forward.cpp'),
+    units('destruction-boundary.cpp'),
+    units('named-copy-boundary.cpp'),
     units('caller.cpp','callee.cpp'),
     (('one.cpp', 'int trace=0; struct Guard{Guard(){trace=trace*10+1;}~Guard(){trace=trace*10+3;}};'
       'struct H{int n;H(int x):n(x){trace=trace*10+2;}H(const H& h):n(h.n){trace=trace*10+4;}};'
@@ -45,7 +47,7 @@ H = 'struct H{int n;H(int x):n(x){}H(const H& h):n(h.n){}};'
       'static H produce(int x){return H(x);}}; H* get(H*p){order=1;return p;}'
       'int rhs(){int x=order;order=2;return x+41;}'
       'int cpp_test_entry(){H h(0);H x=get(&h)->produce(rhs());return order==2?x.n:3;}'),),
-], ids=('no-copy-forward','register-stack-cross-tu','closed-C1-D1-order','source-cv','private-copy-elision',
+], ids=('no-copy-forward','destroyed-results','named-result','register-stack-cross-tu','closed-C1-D1-order','source-cv','private-copy-elision',
         'discard-side-effects','receiver-before-arguments','static-discarded-receiver'))
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_elf_matches_identical_gcc_sources(sources, tmp_path, monkeypatch):
@@ -90,9 +92,7 @@ def test_public_object_compilers_interoperate_in_both_directions(family,tmp_path
             assert result.stdout == (b'' if family else b'*\0\0\0') and result.stderr == b''
 
 @pytest.mark.parametrize('filename,code', [
-    ('destruction-boundary.cpp','class-value-abi'),
-    ('receiver-boundary.cpp','class-value-abi'),
-    ('named-copy-boundary.cpp','class-result-prvalue'),
+    ('receiver-boundary.cpp','class-result-context'),
 ])
 def test_valid_cxx17_outside_this_lifetime_slice_has_a_truthful_boundary(filename, code, tmp_path):
     from pcc.frontends.cpp import CppDiagnostic, CppParser

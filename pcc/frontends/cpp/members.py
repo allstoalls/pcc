@@ -227,9 +227,12 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     arguments = expand(parser, selected, arguments, coord)
     if getattr(selected, 'class_result_abi', None) is not None:
         from pcc.frontends.cpp.class_result_calls import selected_call
-        from pcc.frontends.cpp.references import convert_call_arguments
+        from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
+        bound, arguments = materialize_arguments(parser, arguments, selected.parameters, coord,
+                                                 result_type=selected.dtype)
         converted = convert_call_arguments(parser, arguments, selected.parameters, coord)
-        return selected_call(parser, selected, converted, coord, object_expression=object_expression)
+        return selected_call(parser, selected, converted, coord, object_expression=object_expression,
+                             temporaries=bound)
     this_type = object_pointer_type(selected)
     # This is compiler-created storage, not a source local declaration.
     # Its initializer and explicit arguments may themselves name this_argument;

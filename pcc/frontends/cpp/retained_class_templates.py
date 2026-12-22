@@ -363,6 +363,7 @@ _CONTEXT = (
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
     ("temporary_storage", None), ("unevaluated_depth", 0), ("function_jumps", None), ("constexpr_if_depth", 0),
     ("class_result_projection", None), ("class_result_constructed_returns", None),
+    ("class_result_object", None),
     ("reading_class_return_expression", False), ("class_template_method", None),
     ("class_template_instance", None), ("template_specialization", None), ("member_template_instance", None),
     ("class_template_member_declaration", False), ("dependent_member_types", False),

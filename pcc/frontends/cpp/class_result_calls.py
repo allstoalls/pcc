@@ -20,7 +20,7 @@ from pcc.frontends.cpp.class_result_guards import PendingClassResult
 class CallResultPlan(PendingClassResult):
 
     def __init__(self, parser, selected, converted_arguments, coord,
-                 object_expression=None, discarded_object=None):
+                 object_expression=None, discarded_object=None, temporaries=()):
         self.abi = IndirectResult(parser, selected, coord)
         self.dtype = self.abi.result_type
         self.source_type = selected.dtype
@@ -51,23 +51,13 @@ class CallResultPlan(PendingClassResult):
         if discarded_object is not None:
             # x.static_f(args): object is still sequenced before arguments.
             self.preparation.append(discarded_object)
-
-    def require_closed(self, parser, coord):
-        if parser is not self.owner:
-            _reject(coord, 'a result plan cannot escape its semantic parser context')
-        # This does NOT claim an external function has a closed constructor
-        # body. Result destruction is trivial by the ABI classifier. With no
-        # outstanding automatic cleanup, an ordinary possibly-throwing call
-        # has the same obligations as existing scalar external calls.
-        if not any(parser.lifetimes.frames):
-            return
-        # Ordinary result-call expansion has no full-body EH proof. A source
-        # noexcept/noreturn declaration is not an invocation capability, as
-        # in the existing free-function contract. Never invent a proof here.
-        _reject(coord, 'class result call with live cleanup requires a proven callee and argument effects')
+        # Storage of the arguments that `const T &` parameters are bound to.
+        self.preparation.extend(temporaries)
 
     def emit_into(self, parser, destination, coord):
-        self.require_closed(parser, coord)
+        """The call; like any other call it can have live automatic objects around it."""
+        if parser is not self.owner:
+            _reject(coord, 'a result plan cannot escape its semantic parser context')
         if unqualified(destination.dtype) != PointerType(self.dtype):
             raise CppDiagnostic('cpp.class-result-destination', 'result destination has wrong pointer type', coord)
         call = self.abi.call(destination.node, self.arguments, coord)
@@ -75,7 +65,7 @@ class CallResultPlan(PendingClassResult):
 
 
 def selected_call(parser, selected, converted_arguments, coord,
-                  object_expression=None, discarded_object=None):
+                  object_expression=None, discarded_object=None, temporaries=()):
     """After selection/access/default expansion/conversion, before call_result.
 
     Receiver must be the original typed pointer expression, NOT separately
@@ -84,5 +74,5 @@ def selected_call(parser, selected, converted_arguments, coord,
     """
     from pcc.frontends.cpp.parser import Expression
     plan = CallResultPlan(parser, selected, converted_arguments, coord,
-                          object_expression, discarded_object)
+                          object_expression, discarded_object, temporaries)
     return Expression(plan, plan.source_type)

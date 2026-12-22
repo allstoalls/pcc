@@ -57,6 +57,9 @@ class AutomaticLifetimes:
         check_usable(parser.scope, destructor, symbol.coord)
         request_body(parser, destructor, symbol.coord)
         require_direct_cleanup_effects(destructor, symbol.coord)
+        if getattr(symbol, "result_object", False):
+            symbol.jump_entry = "initialized"
+            return  # The caller owns and destroys this object.
         # All supported declaration output completes initialization before the
         # next statement. No jump may enter after it, and no throwing path is
         # admitted. Register here only after that output has been constructed.
@@ -83,8 +86,6 @@ class AutomaticLifetimes:
                                      c_ast.ExprList([address], coord), coord)
                 if self.cleanup_destructors is not None:
                     self.cleanup_destructors[call] = destructor
-                from pcc.frontends.cpp.class_result_effects import record_destructor
-                record_destructor(self, call, destructor)
                 calls.append(call)
         return calls
 

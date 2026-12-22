@@ -115,7 +115,8 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
             require_class_operands(parser, (signature.result, *signature.parameters), name.coord)
         from pcc.frontends.cpp.empty_values import left_out
         if is_class_type(dtype) and not left_out(parser, dtype, name.coord):
-            raise CppDiagnostic("cpp.unsupported.class-value-abi", "constructor class-by-value arguments require copy semantics", name.coord)
+            _require_value_parameter(parser, owner, dtype, name.coord, used=not outside and parser._peek().value in (":", "{")
+                                     and getattr(owner, "template_origin", None) is None or outside)
         plain = unqualified(dtype)
         pointee = plain
         while isinstance(pointee, (PointerType, ReferenceType)):
@@ -869,15 +870,39 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
                             "member-owning construction requires closed argument and default effects", coord)
     if construction_calls is not None:
         construction_calls[call] = selected
-    from pcc.frontends.cpp.class_result_effects import record_constructor
-    record_constructor(parser, call, selected)
     from pcc.frontends.cpp.default_constructors import request_definition
     request_definition(parser, selected)
     return invocation
 
 
+def _require_value_parameter(parser, owner, dtype, coord, *, used):
+    """A class parameter passed by value is a C aggregate.
+
+    [dcl.fct]/9: the class can be incomplete until the constructor is defined
+    or called. Before that only the name of a specialization is known.
+    """
+    from pcc.frontends.cpp.class_values import available
+    plain = unqualified(dtype)
+    complete_layout = getattr(plain, "complete_layout", None)
+    if complete_layout is not None and not plain.complete and plain is not owner:
+        if not used:
+            return
+        complete_layout(coord)
+    if not available(parser, plain):
+        raise CppDiagnostic("cpp.unsupported.class-value-abi",
+                            "constructor class-by-value arguments require copy semantics", coord)
+
+
 def convert_constructor_argument(parser, expression, dtype, coord):
-    """Borrow compatible class lvalues only at a selected C1 reference slot."""
+    """The C argument of a selected constructor's parameter."""
+    if is_class_type(dtype):
+        from pcc.frontends.cpp.class_values import same_class_value
+        _require_value_parameter(parser, None, dtype, coord, used=True)
+        value = same_class_value(parser, expression, dtype)
+        if value is None:
+            raise CppDiagnostic("cpp.unsupported.class-initialization",
+                                "a constructor argument of another class needs a conversion", coord)
+        return value
     if isinstance(dtype, ReferenceType) and is_class_type(dtype.referent):
         from pcc.frontends.cpp.references import bind
         return bind(parser, expression, dtype, coord, allow_class=True)

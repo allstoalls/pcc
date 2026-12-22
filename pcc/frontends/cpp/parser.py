@@ -205,6 +205,7 @@ class CppParser:
         self.scope = Scope()
         self.variadic_virtual_obligations = None
         self.has_class_result_plans = False
+        self.result_register_functions = {}
         self.return_type = None
         self.template_function = None
         self.member_function = None
@@ -336,6 +337,8 @@ class CppParser:
         declarations = drop_unused(declarations, self.inline_constant_objects + instances, self.inline_functions)
         from pcc.frontends.cpp.nonthrowing import finish as prove_nonthrowing
         prove_nonthrowing(self, declarations + instances)
+        from pcc.frontends.cpp.class_result_abi import require_transport
+        require_transport(self, declarations + instances)
         if self.function_name_objects:
             from pcc.frontends.cpp.function_names import used_objects
             declarations = used_objects(self, declarations + instances) + declarations
@@ -2235,6 +2238,7 @@ class CppParser:
         self.current_function = symbol
         previous_class_result = getattr(self, 'class_result_projection', None)
         previous_constructed_returns = getattr(self, 'class_result_constructed_returns', None)
+        previous_result_object = getattr(self, 'class_result_object', None)
         self.class_result_constructed_returns = []
         result_plan = getattr(symbol, 'class_result_abi', None)
         previous_member_graph = self.direct_destruction_member_graph
@@ -2248,9 +2252,9 @@ class CppParser:
         self.direct_destruction_member_graph = member_graph
         self.class_result_projection = ((result_plan, symbol.class_result_hidden_name)
                                         if result_plan is not None else None)
+        from pcc.frontends.cpp.class_result_objects import ResultObject, place
+        result_object = self.class_result_object = ResultObject(self, result_type) if result_plan is not None else None
         symbol.parameter_symbols = parameter_symbols
-        from pcc.frontends.cpp.class_result_effects import ResultBodyEffects
-        effect_proof = ResultBodyEffects(self, symbol) if result_plan is not None else None
         from pcc.frontends.cpp.jumps import FunctionJumps
         previous_jumps, self.function_jumps = self.function_jumps, FunctionJumps()
         previous_constexpr_if, self.constexpr_if_depth = self.constexpr_if_depth, 0
@@ -2276,11 +2280,11 @@ class CppParser:
                 if not call_free_body(body):
                     raise CppDiagnostic('cpp.unsupported.exceptions',
                                         'noexcept deallocation definition requires a closed call-free body', coord)
-            if effect_proof is not None:
-                effect_proof.check(body, coord)
             if result_plan is not None:
                 from pcc.frontends.cpp.class_result_body import require_constructed_returns
                 require_constructed_returns(body, self.class_result_constructed_returns, coord)
+                if result_object.symbol is not None:
+                    place(body, result_object.symbol, symbol.class_result_hidden_name)
         finally:
             self.scope = parent
             self.return_type = previous_return_type
@@ -2288,9 +2292,8 @@ class CppParser:
             self.direct_destruction_member_graph = previous_member_graph
             self.class_result_projection = previous_class_result
             self.class_result_constructed_returns = previous_constructed_returns
+            self.class_result_object = previous_result_object
             self.function_jumps, self.constexpr_if_depth = previous_jumps, previous_constexpr_if
-            if effect_proof is not None:
-                effect_proof.restore(self)
             self.member_function, self.this_symbol = previous_member, previous_this
         if (member_owner is None and symbol.name == "main"
                 and symbol.owner is self.scope.global_scope()):
@@ -2419,7 +2422,10 @@ class CppParser:
             return self.lifetimes.jump(token.value, jump, token.coord)
         if self._accept("return"):
             projection = getattr(self, 'class_result_projection', None)
-            if self._peek().value == "{" and projection is None:
+            if self._peek().value == "{" and projection is not None:
+                raise CppDiagnostic("cpp.unsupported.returned-lists",
+                                    "a list that initializes this class result is not implemented", token.coord)
+            if self._peek().value == "{":
                 from pcc.frontends.cpp.returned_lists import parse as parse_returned_list
                 expression = parse_returned_list(self, token.coord)
             elif projection is None:
@@ -2541,6 +2547,8 @@ class CppParser:
             name.value, "value", name.coord, dtype=dtype,
             c_name=self._local_projection_name(name.value),
         ))
+        from pcc.frontends.cpp.class_result_objects import declared as declare_result_object
+        declare_result_object(self, symbol)
         init = None
         initializer = None
         direct_initializer = False
@@ -2617,6 +2625,9 @@ class CppParser:
             elif equals is not None or self._peek().value == "(":
                 from pcc.frontends.cpp.class_values import copy_initialize_local
                 init = copy_initialize_local(self, symbol, equals)
+                if isinstance(init, list):
+                    self.lifetimes.register(self, symbol)
+                    return init
             else:
                 from pcc.frontends.cpp import implicit_construction
                 if implicit_construction.needed(dtype):
@@ -3742,11 +3753,6 @@ class CppParser:
                                               and (getattr(expression.symbol, "namespace_object", False)
                                                    or getattr(expression.symbol, "static_data_member", False))
                                               else None))
-            # Record the source operation, not an internal dereference emitted
-            # for reference-return calls or implicit member lowering.
-            if operator == '*' and is_class_type(dtype):
-                from pcc.frontends.cpp.class_result_copy import mark_explicit_dereference
-                mark_explicit_dereference(result)
             return result
         if is_class_type(expression.dtype):
             raise CppDiagnostic("cpp.unsupported.class-operators", "class unary operator lookup/conversion is not implemented", coord)
@@ -3938,10 +3944,8 @@ class CppParser:
         from pcc.frontends.cpp.default_arguments import expand
         arguments = expand(self, selected, arguments, coord)
         from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
-        bound = []
-        if getattr(selected, 'class_result_abi', None) is None:
-            bound, arguments = materialize_arguments(
-                self, arguments, selected.parameters, coord, result_type=selected.dtype)
+        bound, arguments = materialize_arguments(
+            self, arguments, selected.parameters, coord, result_type=selected.dtype)
         converted = convert_call_arguments(self, arguments, selected.parameters, coord)
         if selected.variadic:
             from pcc.frontends.cpp.varargs import convert_ellipsis_arguments
@@ -3957,7 +3961,7 @@ class CppParser:
         from pcc.frontends.cpp.references import call_result, ordinary_class_result_context
         if getattr(selected, 'class_result_abi', None) is not None:
             from pcc.frontends.cpp.class_result_calls import selected_call
-            return selected_call(self, selected, converted, coord)
+            return selected_call(self, selected, converted, coord, temporaries=bound)
         call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
         if callee is None and selected.nonthrowing:
             self.nonthrowing_calls.add(call)

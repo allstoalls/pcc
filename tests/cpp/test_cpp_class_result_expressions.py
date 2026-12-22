@@ -19,6 +19,7 @@ def parse(source):
     'const H g(){return f();}', 'const H a(){return H(42);} H b(){return a();}',
     'H g(int n){if(n)return H(41);else return H(42);}',
     'H g(int n){if(n)return H(41);return H(42);}',
+    'H g(){H x(4);return x;}', 'H g(int n){H x(4);if(n)return x;H y(5);return y;}',
 ])
 def test_result_has_a_complete_destination(source):
     parse(source)
@@ -44,7 +45,6 @@ def test_result_has_a_complete_destination(source):
     ('void g(){for(int i=0;i<1;f()){i+=1;}}', 'class-result-context'),
     ('void g(){&f();}', 'class-result-context'),
     ('H g(int n){if(n)return H(n);}', 'class-result-fallthrough'),
-    ('H g(){H x(4);return x;}', 'class-result-prvalue'),
     ('H g(){goto e;e:return H(42);}', 'class-result-control-flow'),
     ('H g(){while(true){return H(42);}}', 'class-result-fallthrough'),
 ])
