@@ -28,7 +28,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_USER_CLASS_START,
 )
 
-from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     call_void_ptr1,
     cstr,
@@ -77,10 +77,7 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 memcmp_c = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int64)
 memcpy_c = extern("memcpy", (c_ptr, c_ptr, c_int64), c_ptr)
 free_c = extern("free", (c_ptr,), c_void)
-py_native_extension_import_by_name = extern(
-    "py_native_extension_import_by_name", (c_ptr,), c_ptr
-)
-py_err_occurred = extern("py_err_occurred", (), c_int64)
+PyImport_ImportModule = extern("PyImport_ImportModule", (c_ptr,), c_ptr)
 pcc_py_long_from_void_ptr = extern("pcc_py_long_from_void_ptr", (c_ptr,), c_ptr)
 pcc_py_long_as_void_ptr = extern("pcc_py_long_as_void_ptr", (c_ptr,), c_ptr)
 
@@ -443,6 +440,8 @@ pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+pcc_capi_datetime_publish = extern("pcc_capi_datetime_publish", (c_ptr,), c_int64)
 
 
 def _capsule_import_drop(slots, index: int) -> None:
@@ -465,12 +464,13 @@ def _capsule_import_body(name, slots) -> c_ptr:
     memcpy_c(module_name, name, module_len)
     store_i8(module_name, module_len, 0)
     store_ptr(slots, _CAPSULE_IMPORT_MODULE * C_POINTER_SIZE,
-              py_native_extension_import_by_name(module_name))
+              PyImport_ImportModule(module_name))
     # Each result is published in its registered slot, which owns it.
     free_c(module_name)
     if ptr_is_null(load_ptr(slots, _CAPSULE_IMPORT_MODULE * C_POINTER_SIZE)):
-        if py_err_occurred() == 0:
-            _runtime_error(cstr("capsule import module not found"))
+        return null()
+    if (strcmp(name, cstr("datetime.datetime_CAPI")) == 0
+            and pcc_capi_datetime_publish(load_ptr(slots, _CAPSULE_IMPORT_MODULE * C_POINTER_SIZE)) != 0):
         return null()
     store_ptr(slots, _CAPSULE_IMPORT_VALUE * C_POINTER_SIZE, py_obj_getattr(
         load_ptr(slots, _CAPSULE_IMPORT_MODULE * C_POINTER_SIZE), ptr_add(name, dot + 1),

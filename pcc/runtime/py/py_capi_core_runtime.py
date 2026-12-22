@@ -42,9 +42,7 @@ pcc_thread_blocking_leave = extern(
 
 
 define_global_ptr_null("pcc_capi_builtins")
-# The no-libpython datetime capsule is still an explicit link-readiness
-# boundary: PyDateTime_IMPORT is a no-op and the table remains NULL.  The data
-# symbol itself is compiler-generated so production does not need a C owner.
+# PyDateTime_IMPORT fills it for every extension of the program.
 define_global_ptr_null("PyDateTimeAPI")
 
 
