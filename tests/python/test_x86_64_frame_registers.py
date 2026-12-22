@@ -20,6 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 from pcc.backend.self_backend_ir import SlotInfo, TypeDesc
+from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.self_backend_precise_stackmaps import (
     PackedPlannedSafepoints,
     PlannedManagedReload,
@@ -40,11 +42,21 @@ PROLOGUE = ["", ".text", ".p2align 4, 0x90", ".globl f", ".type f, @function", "
 EPILOGUE = ["  mov rbx, QWORD PTR [rsp + 0]", "  add rsp, 80", "  pop rbp", "  ret"]
 
 
+# The pass asks a function's kernel whether the unwinder can enter the function.
+KERNEL = get_indexed_function_kernel(parse_self_backend_module("""
+target triple = "x86_64-unknown-linux-gnu"
+define void @f() {
+entry:
+  ret void
+}
+""").functions[0])
+
+
 def _func(*slots, windows=False):
     value_slots = {f"%v{index}": SlotInfo(offset, ty) for index, (offset, ty) in enumerate(slots)}
     return SimpleNamespace(value_slots=value_slots, is_vararg=False,
                            platform_frame_extra=(32 + PLATFORM_AREA_SIZE if windows else 48),
-                           alloca_slots={}, hidden_sret_slot=None,
+                           alloca_slots={}, hidden_sret_slot=None, indexed_kernel=KERNEL,
                            frame_size=max([32] + [offset for offset, _ in slots]))
 
 

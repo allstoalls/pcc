@@ -54,7 +54,7 @@ def isolated_operands(monkeypatch):
     monkeypatch.setattr(calls, "materialize_value", lambda *a, **kw: [])
     monkeypatch.setattr(calls, "store_value_regs_to_value_slot", lambda *a, **kw: [])
     monkeypatch.setattr(calls, "parsed_function_has_value_slot", lambda *a: True)
-    return SimpleNamespace(name="typed_calls", aarch64_dynamic_stack=True)
+    return SimpleNamespace(name="typed_calls", aarch64_dynamic_stack=True, unwind_mark="")
 
 
 @pytest.mark.parametrize("size", [32, 64, 128])
