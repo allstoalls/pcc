@@ -57,7 +57,7 @@ def test_stddef_global_aliases_share_cstddef_identity(header, target, signed, un
     assert names['ptrdiff_t'].dtype == signed
     for name in ('size_t', 'ptrdiff_t', 'max_align_t'):
         assert names[name].dtype == std[name].dtype
-    assert not names['max_align_t'].dtype.complete
+    assert names['max_align_t'].dtype.complete is (target == 'x86_64-unknown-linux-gnu')
 
 
 def test_stddef_nested_header_preserves_owned_lookup(tmp_path, owned_only):
@@ -76,9 +76,14 @@ def test_stddef_later_nostdinc_still_disables_owned_default():
         preprocess_cpp('#include <stddef.h>\n', cpp_args=['-nostdinc'])
 
 
-@pytest.mark.parametrize('target', (
-    'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc',
-))
+@pytest.mark.parametrize('header', HEADERS)
+def test_x86_64_linux_max_alignment_has_the_sysv_layout(header):
+    target = 'x86_64-unknown-linux-gnu'
+    source = header + 'static_assert(sizeof(max_align_t)==32&&alignof(max_align_t)==16,"SysV");'
+    CppParser(target_triple=target).parse(preprocess_cpp(source, target_triple=target))
+
+
+@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
 def test_stddef_requires_target_specific_max_alignment(target):
     source = '#include <stddef.h>\nint f(){return sizeof(max_align_t);}'
     with pytest.raises(CppDiagnostic, match="incomplete class"):

@@ -76,7 +76,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'extern "C" long double f(long double x){return x;}',
     'extern "Fortran" int f();',
     'int f(){int x=0;return static_cast<int>(&x);}',
 )
@@ -115,6 +114,18 @@ def test_missing_linkage_dependencies_remain_explicit(source):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source, "unsupported-linkage.cpp")
     assert error.value.code.startswith("cpp.unsupported."), str(error.value)
+
+
+def test_c_linkage_long_double_follows_the_target_abi():
+    source = 'extern "C" long double f(long double x){return x;}'
+    for target in ("x86_64-unknown-linux-gnu", "arm64-apple-darwin", "x86_64-pc-windows-msvc"):
+        parser = CppParser(target_triple=target)
+        parser.parse(source)
+        function = parser.scope.names["f"].overloads[0]
+        assert (function.c_name, function.dtype) == ("f", "long double")
+    with pytest.raises(CppDiagnostic) as error:
+        CppParser(target_triple="aarch64-unknown-linux-gnu").parse(source)
+    assert error.value.code == "cpp.unsupported.extended-float"
 
 
 def test_c_function_identity_is_shared_without_flattening_cpp_lookup():

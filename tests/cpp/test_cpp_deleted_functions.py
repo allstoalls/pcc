@@ -50,6 +50,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'struct R{int x;R&operator=(R&&)=delete;R&operator=(const R&o){x=o.x;return *this;}};int main(){R a;a.x=0;R b;b=a;return b.x;}',
     'int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;R(R&&)=delete;R&operator=(const R&)=delete;R&operator=(R&&)=delete;};int main(){{R r;if(g_!=1)return 1;}return g_;}',
     'int g_;class R{int v;public:R(int x):v(x){g_+=v;}~R(){g_-=v;}R(const R&)=delete;R(R&&o)=delete;R&operator=(const R&)=delete;R&operator=(R&&)=delete;int get(){return v;}};int f(int k){R r(3);if(k)return r.get()-3;return g_-3;}int main(){return f(0)+f(1)+g_;}',
     'struct R{int x;R()=delete;};int main(){R*p=nullptr;return p!=nullptr;}',
@@ -185,7 +186,6 @@ GAPS = (
     ('struct R{int x;R(){}R(R&&)=delete;R(const R&o):x(o.x){}};int main(){R b(static_cast<R&>(*new R));return 0;}', 'cpp.unsupported.class-conversions'),
     ('int f(int&&x){return x;}int main(){return f(0);}', 'cpp.unsupported.references'),
     ('int f(int&&);int main(){return 0;}', 'cpp.unsupported.references'),
-    ('struct R{int x;R&operator=(R&&)=delete;R&operator=(const R&o){x=o.x;return *this;}};int main(){R a;a.x=0;R b;b=a;return b.x;}', 'cpp.unsupported.class-assignment'),
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
     ('int f(int&)=delete;int f(int&&);int main(){return 0;}', 'cpp.unsupported.references'),
     ('template<class T>struct Box{T v;Box(T x):v(x){}Box(Box&&o):v(o.v){}};int main(){Box<int>b(1);return b.v-1;}', 'cpp.unsupported.references'),

@@ -2,15 +2,16 @@
 // The compiler still diagnoses throw, catch and rethrow before emission.
 #ifndef _PCC_CXX_EXCEPTION
 #define _PCC_CXX_EXCEPTION
+#include "__pcc_library_body.h"
 
 namespace std {
 class exception {
  public:
-    exception() noexcept {}
-    exception(const exception &) noexcept {}
-    exception &operator=(const exception &) { return *this; }
-    virtual ~exception() {}
-    virtual const char *what() const { return "std::exception"; }
+    exception() noexcept _PCC_LIBRARY_BODY({})
+    exception(const exception &) noexcept _PCC_LIBRARY_BODY({})
+    exception &operator=(const exception &) _PCC_LIBRARY_BODY({ return *this; })
+    virtual ~exception() _PCC_LIBRARY_BODY({})
+    virtual const char *what() const _PCC_LIBRARY_BODY({ return "std::exception"; })
 };
 }
 #endif

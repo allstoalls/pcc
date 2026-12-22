@@ -181,6 +181,7 @@ int cpp_test_entry() {
 ADMITTED = (
     'using F=void(); F* value;',
     'using F=void(); int f(F* p){return 42;}',
+    'using F=void(); struct S{S(F*);};',
     'using F=void(); int f(F*); int main(){return f(nullptr);}',
     'void f(void (*p)(void*)){p(nullptr);}',
     'int (*fp)();',
@@ -217,7 +218,6 @@ GAPS = (
     ('int (*f(int))(int);', 'cpp.unsupported.function-pointers'),
     ('int g(int);int (&f)(int)=g;', 'cpp.unsupported.references'),
     ('template<class T>T id(T x){return x;}int (*p)(int)=id;', 'cpp.unsupported.function-pointers'),
-    ('using F=void(); struct S{S(F*);};', 'cpp.unsupported.function-pointers'),
 )
 
 

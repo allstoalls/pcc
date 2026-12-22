@@ -40,9 +40,11 @@ def by_kind(kind: int) -> RefcountStrategy:
 def make_env(kind: int, *, with_threads: bool = True) -> dict[str, str]:
     strategy = by_kind(kind)
     if strategy.requires_threads and not with_threads:
-        raise ValueError(f"{strategy.name} requires PCC_WITH_THREADS=1")
+        raise ValueError(f"{strategy.name} requires a program that uses threads")
+    # Every runtime is threaded, and a build rejects any other value. The
+    # argument only states whether the program itself starts threads.
     return {
-        "PCC_WITH_THREADS": "1" if with_threads else "0",
+        "PCC_WITH_THREADS": "1",
         "PCC_REFCOUNT_KIND": str(kind),
     }
 

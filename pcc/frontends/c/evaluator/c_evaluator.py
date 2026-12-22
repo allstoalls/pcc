@@ -2336,6 +2336,11 @@ class CEvaluator(object):
                         "-Dstdout=__stdoutp",
                         "-Dstderr=__stderrp",
                         "-U__BLOCKS__",
+                        # Apple clang predefines this header-owned macro as a
+                        # nullability keyword, which hides a source's own
+                        # function-like definition. sys/cdefs.h restores the
+                        # empty form for the SDK headers that use it.
+                        "-U__nonnull",
                     ]
                 )
                 # pcc does not support ARM vector intrinsics; prefer scalar

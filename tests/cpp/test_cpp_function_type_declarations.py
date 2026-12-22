@@ -86,7 +86,6 @@ def test_parameter_cv_removal_function_adjustment_and_scope():
     ('using F=void(); using G=F();', 'cpp.invalid-function-return'),
     ('using F=void(); F f();', 'cpp.invalid-function-return'),
     ('using F=void(); F value;', 'cpp.unsupported.function-pointers'),
-    ('using F=void(); struct S{S(F*);};', 'cpp.unsupported.function-pointers'),
     ('void f(void (*p)(int,...));', 'cpp.unsupported.variadic-functions'),
     ('using F=void() const;', 'cpp.unsupported.function-declarators'),
     ('using F=void() noexcept;', 'cpp.unsupported.exceptions'),

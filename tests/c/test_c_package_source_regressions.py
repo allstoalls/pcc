@@ -227,13 +227,17 @@ def test_macos_package_headers_execute():
     assert (result.returncode, result.stdout) == (0, "descriptor\n")
 
 
-@pytest.mark.parametrize("target", ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"))
-def test_linux_headers_declare_no_unowned_floating_environment(target):
-    source = """
+@pytest.mark.parametrize("target,unowned", (
+    # The x86-64 runtime owns the exception functions, not rounding control.
+    ("x86_64-unknown-linux-gnu", "FE_TONEAREST"),
+    ("aarch64-unknown-linux-gnu", "FE_DIVBYZERO"),
+))
+def test_linux_headers_declare_no_unowned_floating_environment(target, unowned):
+    source = f"""
     #include <fenv.h>
-    #ifdef FE_DIVBYZERO
+    #ifdef {unowned}
     #error no owned provider
     #endif
-    int f(void) { return 0; }
+    int f(void) {{ return 0; }}
     """
     assert _object(source, target)

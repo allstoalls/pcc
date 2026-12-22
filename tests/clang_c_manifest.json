@@ -15,21 +15,28 @@
     "char-literal-encoding-error.c",
     "check_cast.c",
     "crash-invalid-array.c",
+    "csmith-seed-11.c",
+    "csmith-seed-18.c",
+    "csmith-seed-5.c",
     "cxx-as-c.c",
     "declare_variant_messages.c",
     "dr4xx.c",
     "gh87867.c",
     "mips-clobber-reg.c",
+    "modules-minimize-extension.c",
+    "multi_file.c",
     "nonnull.c",
     "nullability.c",
     "pch-config-macros.c",
     "pr9812.c",
     "pragma-fenv_access.c",
+    "single_file.c",
     "warn-deprecated-non-prototype.c",
     "warn-thread-safety-analysis.c"
   ],
   "compile_only_native_fail_pcc_pass": [
     "2009-05-22-callingconv.c",
+    "body1.c",
     "builtin-cpu-supports.c",
     "builtin-cpu-unsupports-AIX-Os.c",
     "code_align.c",
@@ -40,8 +47,8 @@
     "invalid-ptr-checker.c",
     "invalid.c",
     "putenv-stack-array.c",
-    "sarif-multi-diagnostic-test.c",
     "sarif-diagnostics-taint-test.c",
+    "sarif-multi-diagnostic-test.c",
     "ucn-cstring.c",
     "variadic-incomplete-arg-type.c",
     "warn-extern-main.c"
@@ -54,7 +61,6 @@
     "block-pointer-decl.c",
     "block-sentinel-attribute.c",
     "blocks-1.c",
-    "compound_literal.c",
     "kr-style-block.c",
     "mandel.c",
     "ms_struct-bitfield-init.c",
@@ -78,6 +84,7 @@
     "cc1-response-files.c",
     "cfref_rdar6080742.c",
     "check-increment.c",
+    "compound_literal.c",
     "conversion-target-dep.c",
     "embed.c",
     "envp.c",
@@ -96,11 +103,11 @@
     "main_void.c",
     "misexpect-switch-default.c",
     "misexpect-switch-nonconst.c",
-    "n3262.c",
-    "n3623.c",
     "misexpect-switch-only-default-case.c",
     "misexpect-switch.c",
     "n1282.c",
+    "n3262.c",
+    "n3623.c",
     "no-warn-missing-prototype.c",
     "non-null-warning.c",
     "outof-range-constant-compare.c",
@@ -168,15 +175,6 @@
     "file1.c",
     "funccall.c"
   ],
-  "runtime_returncode_match_only": [
-    "body1.c",
-    "modules-minimize-extension.c",
-    "multi_file.c",
-    "single_file.c"
-  ],
-  "runtime_timeout": [
-    "csmith-seed-11.c",
-    "csmith-seed-18.c",
-    "csmith-seed-5.c"
-  ]
+  "runtime_returncode_match_only": [],
+  "runtime_timeout": []
 }

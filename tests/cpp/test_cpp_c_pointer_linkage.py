@@ -71,7 +71,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'extern "C" long double f(long double x){return x;}',
     'struct R{int value;~R();};extern "C" R f(R);',
     'extern "C" int f(...);',
 )

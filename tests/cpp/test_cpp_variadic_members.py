@@ -14,7 +14,7 @@ import pytest
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import TARGET, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 HEADER = '#include <cstdarg>\n'
@@ -115,7 +115,7 @@ PUBLIC_SOURCE = HEADER+'struct S{int sum(int count,...){'+SUM_BODY+'}};int main(
 
 
 def owned_units(units):
-    return tuple((name, preprocess_cpp(source)) for name, source in units)
+    return tuple((name, preprocess_cpp(source, target_triple=TARGET)) for name, source in units)
 
 
 def test_tinyxml_member_ellipsis_preserves_exact_upstream_lines():

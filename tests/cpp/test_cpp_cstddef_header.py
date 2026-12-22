@@ -28,7 +28,8 @@ def test_cstddef_uses_owned_target_integer_and_distinct_nullptr_types(target,sig
     assert std.names['nullptr_t'].dtype=='nullptr'
     assert std.names['nullptr_t'].dtype!=PointerType('void')
     assert std.names['byte'].dtype.scoped
-    assert not std.names['max_align_t'].dtype.complete
+    # Only the x86-64 SysV layout is known here; other records stay incomplete.
+    assert std.names['max_align_t'].dtype.complete is (target=='x86_64-unknown-linux-gnu')
 
 
 def test_nullptr_function_projection_is_pointer_storage_with_distinct_abi_name():
@@ -118,9 +119,7 @@ def test_missing_or_invalid_semantics_are_not_erased(source,code):
     assert error.value.code==code
 
 
-@pytest.mark.parametrize('target', (
-    'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc',
-))
+@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
 def test_cstddef_requires_target_specific_max_alignment(target):
     source = '#include <cstddef>\nint f(){return sizeof(std::max_align_t);}'
     with pytest.raises(CppDiagnostic, match="incomplete class"):
