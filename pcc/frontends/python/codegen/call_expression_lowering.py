@@ -68,6 +68,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
     module_locals_are_globals,
     snapshot_local_bindings,
 )
+from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
     boxed_int_formal_conversion_has_owner,
@@ -1971,11 +1972,13 @@ class CallExpressionLoweringMixin:
             result = self._maybe_emit_dict_builtin(expr)
             if result is not None:
                 return result
-        if name in ("staticmethod", "classmethod") and len(expr.args) == 1 and not expr.kwargs:
+        if (name in ("staticmethod", "classmethod") and len(expr.args) == 1 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)):
             return self._emit_owned_descriptor_constructor(
                 expr, "py_" + name + "_new", 1,
             )
-        if name == "property" and len(expr.args) <= 3 and not expr.kwargs:
+        if (name == "property" and len(expr.args) <= 3 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)):
             return self._emit_owned_descriptor_constructor(expr, "py_property_new", 3)
         if name == "sorted" and len(expr.args) == 1:
             # Root all keyword values in source order. The runtime converts
@@ -2728,9 +2731,12 @@ class CallExpressionLoweringMixin:
             # fallback. Pulls libpython into the link step but lets
             # the solo-compile survey keep advancing on files that
             # use those callables.
-            if name in _CPY_BUILTIN_FALLBACK and self._builtin_function_wrapper(name) is not None:
+            if name in _CPY_BUILTIN_FALLBACK and (
+                    self._builtin_function_wrapper(name) is not None
+                    or builtin_type_value_tag(name) is not None):
                 # A shape no direct lowering took: CPython's own argument
-                # parsing, written in Python, instead of libpython.
+                # parsing, written in Python, instead of libpython. A type
+                # such as property parses its arguments in the runtime.
                 return self._emit_slot_call_object(expr, name + ".builtin.call")
             if name in _CPY_BUILTIN_FALLBACK:
                 fn_val = self._load_cpython_builtin(name)

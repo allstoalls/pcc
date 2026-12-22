@@ -5690,6 +5690,14 @@ def _py_obj_getattr_impl(o, name, fallback):
             field_offset = PYPROPERTYOBJECT_FDEL_OFFSET
         if field_offset >= 0:
             return _property_accessor_get(o, field_offset)
+        if strcmp(name, cstr("__doc__")) == 0:
+            # As CPython's, the getter's own documentation.
+            getter = _property_accessor_get(o, PYPROPERTYOBJECT_FGET_OFFSET)
+            if ptr_is_null(getter) != 0 or ptr_eq(getter, global_load_ptr("py_None")) != 0:
+                return getter
+            doc = py_obj_getattr(getter, name)
+            py_decref(getter)
+            return doc
 
     if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         if strcmp(name, cstr("__func__")) == 0 or strcmp(name, cstr("__wrapped__")) == 0:

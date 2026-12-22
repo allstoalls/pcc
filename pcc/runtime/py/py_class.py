@@ -188,6 +188,8 @@ define_global_i32("pcc_class_construct_borrowed_frame_map", -2)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -2480,7 +2482,7 @@ def _descriptor_call_get(descriptor, obj, owner):
                     py_incref(descriptor)
                     return descriptor
                 if ptr_is_null(fget) != 0:
-                    py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
+                    _property_raise_missing(descriptor, obj, cstr(" object has no getter"))
                     return null()
                 # A property calls its getter with exactly the receiver.
                 # Reuse the existing proven positional vector entry for an
@@ -2537,25 +2539,6 @@ def _descriptor_call_get(descriptor, obj, owner):
     return out
 
 
-def _property_refuses(obj, name, ending) -> None:
-    """The AttributeError of a property that lacks the accessor asked for."""
-    offset: int = PYINSTANCEOBJECT_CLS_OFFSET
-    if load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
-        offset = PYCLASSOBJECT_METACLASS_OFFSET
-    cls = pcc_gc_load_ptr(obj, ptr_add(obj, offset))
-    parts = stack_alloc(5 * C_POINTER_SIZE)
-    store_ptr(parts, 0, cstr("property '"))
-    store_ptr(parts, C_POINTER_SIZE, name)
-    store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' of '"))
-    if ptr_is_null(name) != 0:
-        store_ptr(parts, 0, cstr("property"))
-        store_ptr(parts, C_POINTER_SIZE, cstr(""))
-        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" of '"))
-    store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
-    store_ptr(parts, 4 * C_POINTER_SIZE, ending)
-    _super_raise_message(6, parts, 5)
-
-
 def _descriptor_call_set(descriptor, obj, name, value) -> int:
     if ptr_is_null(descriptor) == 0:
         if is_tagged_int(descriptor) == 0:
@@ -2565,7 +2548,7 @@ def _descriptor_call_set(descriptor, obj, name, value) -> int:
                     ptr_add(descriptor, PYPROPERTYOBJECT_FSET_OFFSET),
                 )
                 if ptr_is_null(fset) != 0:
-                    _property_refuses(obj, name, cstr("' object has no setter"))
+                    _property_raise_missing(descriptor, obj, cstr(" object has no setter"))
                     return -1
                 args = py_tuple_new(2)
                 if ptr_is_null(args) != 0:
@@ -2625,7 +2608,7 @@ def _descriptor_call_delete(descriptor, obj, name) -> int:
                     ptr_add(descriptor, PYPROPERTYOBJECT_FDEL_OFFSET),
                 )
                 if ptr_is_null(fdel) != 0:
-                    _property_refuses(obj, name, cstr("' object has no deleter"))
+                    _property_raise_missing(descriptor, obj, cstr(" object has no deleter"))
                     return -1
                 args = py_tuple_new(1)
                 if ptr_is_null(args) != 0:
@@ -4223,7 +4206,7 @@ def _instance_lookup_descriptor(descriptor, inst, cls, slots, owned):
             py_incref(descriptor)
             return descriptor
         if ptr_is_null(method) != 0:
-            py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
+            _property_raise_missing(descriptor, inst, cstr(" object has no getter"))
             return null()
         count = 1
     else:
@@ -5453,6 +5436,91 @@ def _super_raise_not_subtype(receiver, receiver_cls, from_cls):
     if ptr_is_null(shown) == 0:
         py_decref(shown)
     return null()
+
+
+_PROPERTY_ERROR_CLASS = 0
+_PROPERTY_ERROR_ITEMS = 1
+_PROPERTY_ERROR_ENTRY = 2
+_PROPERTY_ERROR_VALUE = 3
+_PROPERTY_ERROR_COUNT = 4
+
+define_global_i32("pcc_property_error_borrowed_map", -2)
+define_global_i32("pcc_property_error_owned_map", _PROPERTY_ERROR_COUNT)
+
+
+def _property_error_set(slots, index: int, value) -> None:
+    # The slot owns ``value``, a NEW reference or NULL.
+    pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
+    store_ptr(slots, index * C_POINTER_SIZE, value)
+
+
+def _property_error_find_name(slots, borrowed) -> int:
+    """Leave the name that binds the property of ``borrowed`` in slot ENTRY."""
+    cls = load_ptr(slots, _PROPERTY_ERROR_CLASS * C_POINTER_SIZE)
+    if ptr_is_null(cls) != 0 or not _ptr_is_class(cls):
+        return 0
+    index: int = 0
+    while index < load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET):
+        base = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), index * C_POINTER_SIZE))
+        attrs = pcc_gc_load_ptr(base, ptr_add(base, PYCLASSOBJECT_ATTRS_OFFSET))
+        index = index + 1
+        if ptr_is_null(attrs) != 0:
+            continue
+        _property_error_set(slots, _PROPERTY_ERROR_ITEMS, py_dict_items(attrs))
+        if ptr_is_null(load_ptr(slots, _PROPERTY_ERROR_ITEMS * C_POINTER_SIZE)) != 0:
+            return 0
+        item: int = 0
+        while item < py_list_len(load_ptr(slots, _PROPERTY_ERROR_ITEMS * C_POINTER_SIZE)):
+            _property_error_set(slots, _PROPERTY_ERROR_ENTRY,
+                                py_list_get(load_ptr(slots, _PROPERTY_ERROR_ITEMS * C_POINTER_SIZE), item))
+            _property_error_set(slots, _PROPERTY_ERROR_VALUE,
+                                py_tuple_get(load_ptr(slots, _PROPERTY_ERROR_ENTRY * C_POINTER_SIZE), 1))
+            if ptr_eq(load_ptr(slots, _PROPERTY_ERROR_VALUE * C_POINTER_SIZE), load_ptr(borrowed, 0)) != 0:
+                _property_error_set(slots, _PROPERTY_ERROR_VALUE,
+                                    py_tuple_get(load_ptr(slots, _PROPERTY_ERROR_ENTRY * C_POINTER_SIZE), 0))
+                return py_str_check(load_ptr(slots, _PROPERTY_ERROR_VALUE * C_POINTER_SIZE))
+            item = item + 1
+        cls = load_ptr(slots, _PROPERTY_ERROR_CLASS * C_POINTER_SIZE)
+    return 0
+
+
+def _property_raise_missing(descriptor, obj, tail) -> None:
+    """CPython: ``property 'x' of 'C' object has no getter``. A property that
+    no class of the object binds has no name in the message."""
+    borrowed = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(borrowed, 0, descriptor)
+    store_ptr(borrowed, C_POINTER_SIZE, obj)
+    pcc_gc_frame_enter(global_addr("pcc_property_error_borrowed_map"), borrowed)
+    slots = stack_alloc(_PROPERTY_ERROR_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _PROPERTY_ERROR_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_property_error_owned_map"), slots)
+    store_ptr(slots, _PROPERTY_ERROR_CLASS * C_POINTER_SIZE, py_type_builtin(obj))
+    named: int = _property_error_find_name(slots, borrowed)
+    parts = stack_alloc(7 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("property "))
+    store_ptr(parts, C_POINTER_SIZE, cstr("'") if named != 0 else cstr(""))
+    store_ptr(parts, 2 * C_POINTER_SIZE,
+              py_str_utf8(load_ptr(slots, _PROPERTY_ERROR_VALUE * C_POINTER_SIZE)) if named != 0 else cstr(""))
+    store_ptr(parts, 3 * C_POINTER_SIZE, cstr("' of '") if named != 0 else cstr("of '"))
+    _property_error_set(slots, _PROPERTY_ERROR_ITEMS, null())
+    cls = load_ptr(slots, _PROPERTY_ERROR_CLASS * C_POINTER_SIZE)
+    if ptr_is_null(cls) == 0:
+        _property_error_set(slots, _PROPERTY_ERROR_ITEMS, py_obj_getattr(cls, cstr("__qualname__")))
+    qualname = load_ptr(slots, _PROPERTY_ERROR_ITEMS * C_POINTER_SIZE)
+    if ptr_is_null(qualname) == 0 and py_str_check(qualname) != 0:
+        store_ptr(parts, 4 * C_POINTER_SIZE, py_str_utf8(qualname))
+    else:
+        py_clear_exception()
+        store_ptr(parts, 4 * C_POINTER_SIZE, cstr("?"))
+    store_ptr(parts, 5 * C_POINTER_SIZE, cstr("'"))
+    store_ptr(parts, 6 * C_POINTER_SIZE, tail)
+    _super_raise_message(6, parts, 7)
+    index: int = 0
+    while index < _PROPERTY_ERROR_COUNT:
+        _property_error_set(slots, index, null())
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+    pcc_gc_frame_leave(borrowed)
 
 
 def _super_raise_missing(name):
@@ -11182,7 +11250,8 @@ def _special_bind_and_call(slots, tokens, record) -> int:
         if result != 0:
             return -1
         if ptr_is_null(load_ptr(slots, 11 * C_POINTER_SIZE)) != 0:
-            py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
+            _property_raise_missing(
+                load_ptr(slots, 5 * C_POINTER_SIZE), load_ptr(slots, C_POINTER_SIZE), cstr(" object has no getter"))
             return -1
         if _special_tuple_new(slots, tokens, 10, 1) != 0:
             return -1
