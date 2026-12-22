@@ -113,7 +113,7 @@ INVALID = (
     ('template<typename T> static T f(T a[-1]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }', 'cpp.invalid-array-bound'),
     ('int n=3; template<typename T> static T f(T a[n]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }', 'cpp.nonconstant-array-bound'),
     ('struct G{ int s; explicit G():s(3){} G(const G&)=delete; }; int f(){ G g={}; return g.s; }', 'cpp.explicit-copy-list'),
-    ('struct G{ int s; G(int x):s(x){} G(const G&)=delete; }; int f(){ G g{}; return g.s; }', 'cpp.unsupported.constructor-list-initialization'),
+    ('struct G{ int s; G(int x):s(x){} G(const G&)=delete; }; int f(){ G g{}; return g.s; }', 'cpp.no-viable-overload'),
 )
 GAPS = (
     ('template<typename T> static T f(T a[sizeof(T)]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }', 'cpp.unsupported.sizeof-types'),

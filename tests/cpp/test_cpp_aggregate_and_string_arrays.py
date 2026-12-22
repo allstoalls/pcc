@@ -127,7 +127,6 @@ GAPS = (
     ('int f(){char a[][3]={"xy","z"};return sizeof a;}', 'cpp.unsupported.array-brace-elision'),
     ('const char a[]="xy";int f(){return sizeof(a);}', 'cpp.unsupported.static-initialization-analysis'),
     ('static char a[]="xy";int f(){return a[1];}', 'cpp.unsupported.static-initialization-analysis'),
-    ('template<class T>int f(T t){char a[]="xy";return a[0]+t;}int g(){return f(1);}', 'cpp.unsupported.array-templates'),
     ('int f(){static char a[]="xy";return a[1];}', 'cpp.unsupported.static-initialization-analysis'),
     ('struct P{int a;P(int n):a(n){}};int f(){P p[]={1,2};return p[1].a;}', 'cpp.unsupported.class-array-initialization'),
     ('struct P{int a;~P(){}};int f(){P p[1]={{1}};return p[0].a;}', 'cpp.unsupported.class-array-lifetime'),
@@ -136,7 +135,7 @@ GAPS = (
     ('struct P{int a;P(){}};struct Q{P p;};int f(){Q q[2];return 0;}', 'cpp.unsupported.class-array-lifetime'),
     ('struct P{virtual int f();};int f(){P q[2];return 0;}', 'cpp.unsupported.class-array-lifetime'),
     ('struct P{virtual int f();};int f(){P q[2]={};return 0;}', 'cpp.unsupported.class-array-lifetime'),
-    ('struct P{int a=1;};struct Q{P p;};int f(){Q q[2];return q[0].p.a;}', 'cpp.unsupported.default-member-initializer-path'),
+    ('struct P{int a=1;};struct Q{P p;};int f(){Q q[2];return q[0].p.a;}', 'cpp.unsupported.class-array-lifetime'),
 )
 
 

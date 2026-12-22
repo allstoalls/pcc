@@ -72,8 +72,6 @@ INVALID = (
     ('void-pointee-instantiation', 'template<class T>struct S{T*p;int f(){T*local=p;return*local;}};int g(S<void>*p){return p->f();}', 'cpp.invalid-dereference'),
 )
 GAPS = (
-    ('function-template-pointer-local', 'template<class T>T f(T value){T*local=&value;return*local;}', 'cpp.unsupported.pointer-templates'),
-    ('function-template-cv-local', 'template<class T>T f(T value){const T local=value;return local;}', 'cpp.unsupported.pointer-templates'),
     ('member-reference-local', 'template<class T>struct S{T*p;T f(){T&local=*p;return local;}};', 'cpp.unsupported.references'),
     ('member-array-local', 'template<class T>struct S{int f(){int local[2]{};return local[0];}};', 'cpp.unsupported.array-templates'),
     ('dependent-class-local', 'struct Tag{Tag(){}};template<class T>struct S{int f(){const T local;return 42;}};int g(S<Tag>*p){return p->f();}', 'cpp.unsupported.member-templates'),

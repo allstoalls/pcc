@@ -229,13 +229,10 @@ GAPS = (
     ('template<class T> struct S{static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S<int>::f;int x=3;return g(&x);}', 'cpp.unsupported.class-templates'),
     ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
     ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::template f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
-    ('template<class T> int f(T *p=nullptr); int run(){return 3;}', 'cpp.unsupported.default-argument-context'),
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),
     ('template<class T> extern int f(T *p); int run(){return 3;}', 'cpp.unsupported.function-storage'),
     ('template<class T>struct H{T v;}; int run(){::template H<int> h;h.v=3;return h.v;}', 'cpp.unsupported.templates'),
     ('template<class T> int f(T*p){return 1;} int run(){int(&g)(int*)=f<int>;return 1;}', 'cpp.unsupported.references'),
-    ('template<class T> int f(T*p){return 1;} int run(){return static_cast<int(*)(int*)>(f<int>)!=nullptr;}', 'cpp.unsupported.function-pointers'),
-    ('template<class T> int f(T*p){return 1;} int run(){return reinterpret_cast<long>(f<int>)!=0;}', 'cpp.unsupported.function-pointers'),
     ('template<class T> int g(T*,int(*)(T)); int run(){return 1;}', 'cpp.unsupported.function-pointers'),
 )
 

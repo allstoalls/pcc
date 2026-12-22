@@ -417,6 +417,8 @@ def request_body(parser, symbol, coord, *, table_use=False):
     context = getattr(symbol, 'class_template_instance', None)
     if context is None or (parser.unevaluated_depth and not table_use):
         return
+    if parser.constant_manifest and symbol.constant_body is not None:
+        return  # The call is evaluated, and nothing emits it.
     from pcc.frontends.cpp.retained_class_templates import DeferredMember
     if isinstance(context, DeferredMember):
         context.request(parser, coord)

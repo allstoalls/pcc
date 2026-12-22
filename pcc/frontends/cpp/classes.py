@@ -583,31 +583,12 @@ def _unnamed_typedef(parser, keyword, declarations):
 
 def _class_alignment(parser):
     """[dcl.align] The strictest nonzero alignment applies to the record."""
-    from pcc.frontends.cpp.constants import KNOWN
-    from pcc.frontends.cpp.size_queries import alignment
-
-    requested = 0
-    while parser._peek().value == "alignas":
-        token = parser.cursor.take()
-        if parser._sizeof_type_id_ahead():
-            expression = alignment(parser, token)
-        else:
-            parser._expect("(")
-            expression = parser._expression()
-            parser._expect(")")
-        fact = expression.constant_fact
-        if (not parser.types.integral_operand(expression.dtype)
-                or fact is None or fact.status != KNOWN):
-            raise CppDiagnostic("cpp.invalid-alignment",
-                                "alignas requires a type or integral constant expression", token.coord)
-        value = fact.value
-        if value < 0 or value & (value - 1):
-            raise CppDiagnostic("cpp.invalid-alignment",
-                                "alignment must be zero or a power of two", token.coord)
-        if value > 16:
-            raise CppDiagnostic("cpp.unsupported.extended-alignment",
-                                "class alignment above 16 bytes requires extended storage support", token.coord)
-        requested = max(requested, value)
+    from pcc.frontends.cpp.block_alignment import take_specifiers
+    token = parser._peek()
+    requested = take_specifiers(parser)
+    if requested > 16:
+        raise CppDiagnostic("cpp.unsupported.extended-alignment",
+                            "class alignment above 16 bytes requires extended storage support", token.coord)
     return requested
 
 
@@ -902,6 +883,8 @@ def _parse_class_definition(parser, keyword, dtype):
     if not defaulted_overrider:
         bind_definition(definition)
     if enclosing is None:
+        from pcc.frontends.cpp.constant_calls import publish_members
+        publish_members(definition)
         _prepare_completed_class_tree(parser, definition)
         _bind_completed_class_tree(parser, definition)
     parser.last_class_definition = definition
@@ -1118,7 +1101,9 @@ def member_access(parser, expression, operator, member):
     require_complete(owner, member.coord)
     if operator == "." and not expression.lvalue:
         from pcc.frontends.cpp.class_values import available, through_temporary
-        if available(parser, owner):
+        from pcc.frontends.cpp.empty_values import empty_value
+        from pcc.frontends.cpp.references import ordinary_class_result_context
+        if available(parser, owner) or empty_value(owner) and ordinary_class_result_context(parser):
             return through_temporary(parser, expression, member.coord,
                                      lambda held: member_access(parser, held, operator, member))
     if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:

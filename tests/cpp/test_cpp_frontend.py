@@ -112,9 +112,8 @@ class CppParserTests(unittest.TestCase):
         ast = self.parse("using T=int; int f(int T); int g(T x){return x;}")
         self.assertEqual(ast.ext[1].decl.type.args.params[0].type.type.names, ["int"])
 
-    def test_cpp_main_use_and_assignment_result_lvalue_are_not_silently_c(self):
+    def test_cpp_main_use_is_not_silently_c(self):
         self.diagnostic("int main(){return main();}", "cpp.main-use")
-        self.diagnostic("int main(){int x=1;(x=2)=3;return x;}", "cpp.unsupported.syntax")
 
     def test_semantic_errors_are_not_forwarded_to_c(self):
         self.diagnostic("int f(int x){int x=3;return x;}", "cpp.redeclaration")

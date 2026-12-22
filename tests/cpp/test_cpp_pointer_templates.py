@@ -92,7 +92,7 @@ INVALID = (
     ('struct A { static int type; }; template <class T> int f(T *x) { typename T::type y = 1; return y; } int g(A *p) { return f(p); }', 'cpp.unsupported.templates'),
     ('struct A { typedef long type; }; template <class T> int f(T *x) { T::type y = 1; return y; } int g(A *p) { return f(p); }', 'cpp.typename-required'),
     ('struct A { typedef long type; }; template <class T> int f(T *x) { T::type *y = 0; return 1; } int g(A *p) { return f(p); }', 'cpp.typename-required'),
-    ('template <class T> int f(const T *x) { return *static_cast<T *>(x); } int g(int *p) { return f(p); }', 'cpp.unsupported.static-cast'),
+    ('template <class T> int f(const T *x) { return *static_cast<T *>(x); } int g(int *p) { return f(p); }', 'cpp.invalid-conversion'),
 )
 GAPS = (
     ('template <class T> int f(T *x) { return 1; } template <class T> int f(T x) { return 2; } int g(int *p) { return f(p); }', 'cpp.unsupported.pointer-templates'),

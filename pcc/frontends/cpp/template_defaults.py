@@ -38,14 +38,16 @@ def named_symbol(parser, index):
         return None
     start = index
     while True:
-        before = start
-        while tokens[before - 1].value in (":", "::"):
-            before -= 1
-        if before == start:
+        if tokens[start - 1].value == "::":
+            before = start - 1
+        elif tokens[start - 1].value == tokens[start - 2].value == ":":
+            before = start - 2
+        else:
             break
-        start = before - 1 if tokens[before - 1].kind == "ID" else before
-        if start == before:
+        if tokens[before - 1].kind != "ID" or tokens[before - 1].value in _KEYWORDS:
+            start = before
             break
+        start = before - 1
     with parser.cursor.tentative():
         parser.cursor.position = start
         return parser.scope.resolve_name(parser._name())

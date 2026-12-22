@@ -3,9 +3,12 @@
 N4659 [temp.mem], [temp.inst]/2, [temp.param]. member_templates.py binds a
 member template's body once, to typed Patterns. This lane keeps the tokens of
 an in-class definition, as retained_templates.py does for a free function. It
-owns the member templates with a parameter of enumeration type and those of a
-class template specialization, whose own parameters are already declared as
-its arguments. Declarations, overloads and calls stay with the other modules.
+owns the member templates of a class template specialization, whose own
+parameters are already declared as its arguments, and those of another class
+with a form that the other lane has no rules for: `constexpr`, default
+arguments, a parameter of enumeration, pointer or dependent type, a signature
+with `typename` or an alias template, and the bodies that retained_templates.py
+lists. Declarations, overloads and calls stay with the other modules.
 
 The body is bound in the scope of the complete class, with the template
 parameters declared between the class and the function parameters. One that no
@@ -17,11 +20,18 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 
 
-def owns(definition, parameters):
-    """Whether an in-class definition of this member template is of this lane."""
+def ahead(parser, definition, parameters):
+    """Whether the in-class definition of a member template ahead is of this lane."""
     from pcc.frontends.cpp.function_arguments import lane_parameter
+    from pcc.frontends.cpp.retained_templates import _signature_ahead, body_ahead
+    from pcc.frontends.cpp.template_defaults import has_default
+    index, specifiers = _signature_ahead(parser, parameters)
+    if specifiers is None or parser.cursor.tokens[index].value != "{":
+        return False
     return (getattr(definition.dtype, "instantiation", None) is not None
-            or any(map(lane_parameter, parameters)))
+            or bool(specifiers & {"constexpr", "typename", "default argument"})
+            or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
+            or body_ahead(parser, index, parameters))
 
 
 def retain(parser, definition, symbol, parameter_symbols):
@@ -29,11 +39,18 @@ def retain(parser, definition, symbol, parameter_symbols):
     if symbol.defined:
         raise CppDiagnostic("cpp.redefinition", "member template already defined", symbol.coord)
     symbol.defined = True
+    retain_tokens(parser, definition, symbol, parameter_symbols, collect_body(parser))
+
+
+def retain_tokens(parser, definition, symbol, parameter_symbols, tokens):
+    from pcc.frontends.cpp.retained_templates import declare
     instantiation = getattr(definition.dtype, "instantiation", None)
     symbol.definition_serial = (declaration_serial() if instantiation is None
                                 else instantiation.pattern.definition_serial)
     symbol.parameter_symbols, symbol.class_definition = parameter_symbols, definition
-    symbol.retained_body = collect_body(parser)
+    symbol.definition_scope = definition.scope
+    declare(parser, symbol)
+    symbol.retained_body = tuple(tokens)
 
 
 def instantiate_body(parser, instance, request_coord):
@@ -71,6 +88,11 @@ def instantiate_body(parser, instance, request_coord):
                                                c_name=parser._local_projection_name(source.name)))
             parameters.append(symbol)
             declarations.append(parser._decl(symbol.c_name, dtype, coord))
+        from pcc.frontends.cpp.empty_values import split_parameters
+        hidden = declarations[:1] if this is not None else []
+        declarations, instance.parameter_objects = split_parameters(
+            parser, declarations[len(hidden):], parameters, instance.parameters)
+        declarations = hidden + declarations
         declaration = parser._decl(instance.c_name, instance.dtype, origin.coord)
         declaration.type = c_ast.FuncDecl(c_ast.ParamList(declarations, origin.coord), declaration.type, origin.coord)
         instance.explicit_inline = True

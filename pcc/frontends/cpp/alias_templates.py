@@ -13,7 +13,9 @@ A second declaration of the same alias template has no effect. It must have the
 same kinds of parameters and name the same type. Expressions over template
 parameters are compared by their tokens, and names by what they find.
 
-Only templates of a namespace are implemented. In the signature of a function
+A template can be a member of a class or of a class template specialization,
+which binds its members for each argument list. `typename C<T>::template A<U>`
+names it. In the signature of a function
 template that keeps its tokens, a template-id can have dependent arguments. Its
 type-id then gives the dependent type that the same type written out gives, also
 in the mangled name. Other dependent template-ids keep their diagnostic.
@@ -40,10 +42,11 @@ def unsupported(coord, message):
 
 def parse_declaration(parser, parameters, parent, member_definition, pack=None):
     """`using name = type-id;` after its template-head."""
-    keyword = parser._expect("using")
-    if member_definition is not None or parent.kind != "namespace":
-        unsupported(keyword.coord, "alias templates of a class are not implemented")
+    parser._expect("using")
     name = parser._identifier()
+    if member_definition is not None and name.value == member_definition.dtype.name:
+        raise CppDiagnostic("cpp.class-name-member",
+                            "a member alias template cannot have its enclosing class name", name.coord)
     if parser._peek().value in ("[", "__attribute__"):
         unsupported(name.coord, "attributes of an alias template are not implemented")
     parser._expect("=")
@@ -63,6 +66,14 @@ def parse_declaration(parser, parameters, parent, member_definition, pack=None):
     if not pattern.type_id:
         raise CppDiagnostic("cpp.invalid-alias", "an alias template requires a type-id", name.coord)
     parser._expect(";")
+    if member_definition is not None:
+        # A specialization is bound at a use, and sees what its template saw.
+        instantiation = getattr(member_definition.dtype, "instantiation", None)
+        pattern.definition_serial = (declaration_serial() if instantiation is None
+                                     else instantiation.pattern.definition_serial)
+        symbol = parent.declare(Symbol(name.value, "alias-template", name.coord, dtype=pattern))
+        symbol.class_owner, symbol.access = member_definition.dtype, member_definition.access
+        return
     previous = parent.names.get(name.value)
     if previous is not None and previous.kind == "alias-template":
         pattern.definition_serial = declaration_serial()
@@ -155,10 +166,14 @@ def _type_id(parser, pattern, arguments, dependent):
     from pcc.frontends.cpp.variadic_templates import declare_pack
     scope = parameter_scope(pattern.scope, pattern.parameters, arguments)
     declare_pack(scope, pattern, arguments)
+    encoding = parser.encoding_signature
     saved = enter(parser, pattern.type_id, scope, scope, pattern.definition_serial)
     try:
         parser.class_array_alias = True
         parser.dependent_member_types = parser.function_template_type_patterns = dependent
+        if encoding and dependent:
+            from pcc.frontends.cpp.expression_abi import enter_alias
+            enter_alias(parser, pattern, arguments, scope)
         dtype = parser._type(check_lowering=False)
         declaration = parser._type_declarator().parse_abstract()
         dtype = parser._alias_declarator_type(declaration, dtype)

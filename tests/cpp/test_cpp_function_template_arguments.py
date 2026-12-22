@@ -212,7 +212,6 @@ INVALID = (
 GAPS = (
     ('int g(int x){return x+1;} template<typename T, T (*f)(T)=g> static int h(T x){return f(x);} int main(){ return h(1)-2; }', 'cpp.unsupported.template-default-arguments'),
     ('template<int (*f)(int)> struct S{ int r(int x){return f(x);} }; int g(int x){return x;} int main(){ S<g> s; return s.r(0); }', 'cpp.unsupported.non-type-template-parameters'),
-    ('struct S{ template<int (*f)(int)> int r(int x){return f(x);} }; int g(int x){return x;} int main(){ S s; return s.r<g>(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int *p> int h(){return *p;} int x; int main(){return h<&x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int &p> int h(){return p;} int x; int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int (&p)(int)> int h(){return p(1);} int x(int a){return a-1;} int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
@@ -226,7 +225,6 @@ GAPS = (
     ('template<class T,class U=long> static U f(T x){return x;} int main(){ long (*p)(int)=f<int>; return p(0); }', 'cpp.unsupported.template-id-values'),
     ('template<class T,class U=long> static U f(T x){return x;} int main(){ int (*p)(int)=f<int>; return p(0); }', 'cpp.unsupported.template-id-values'),
     ('template<class T> static T f(T x){return x;} int main(){ int (*p)(int)=f; return p(0); }', 'cpp.unsupported.function-pointers'),
-    ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<static_cast<int(*)(int)>(w)>(0); }', 'cpp.unsupported.function-pointers'),
     ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<(0,w)>(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<true?w:nullptr>(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('int w(int x){return x;} static int (*p)(int)=(0,w); int main(){ return p(0); }', 'cpp.unsupported.static-initialization-analysis'),

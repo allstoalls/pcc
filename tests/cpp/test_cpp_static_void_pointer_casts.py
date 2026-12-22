@@ -16,7 +16,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.parse.plyparser import Coord
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.parser import Expression
-from pcc.frontends.cpp.static_casts import convert_void_pointer
+from pcc.frontends.cpp.static_casts import convert_pointer
 from pcc.frontends.cpp.types import ArrayType, ConstType, FunctionType, PointerType
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -100,23 +100,15 @@ INVALID = (
      'void f(void*p,int*q){static_cast<int*>(p)=q;}', 'cpp.not-lvalue'),
     ('private-target-alias', 'class Owner{using Hidden=int;};'
      'int*f(void*p){return static_cast<Owner::Hidden*>(p);}', 'cpp.member-access'),
-    ('unrelated-object-pointers', 'int*f(double*p){return static_cast<int*>(p);}', 'cpp.unsupported.static-cast'),
-    ('arithmetic-to-pointer', 'int*f(){return static_cast<int*>(42);}', 'cpp.unsupported.static-cast'),
+    ('unrelated-object-pointers', 'int*f(double*p){return static_cast<int*>(p);}', 'cpp.invalid-conversion'),
+    ('arithmetic-to-pointer', 'int*f(){return static_cast<int*>(42);}', 'cpp.invalid-conversion'),
     ('pointer-to-arithmetic', 'int f(void*p){return static_cast<int>(p);}', 'cpp.unsupported.static-cast'),
     ('void-to-function-pointer', 'using F=int();void f(void*p){static_cast<F*>(p);}', 'cpp.unsupported.function-pointers'),
 )
 
 DEFERRED = (
-    ('identity-pointer-static-cast', 'int*f(int*p){return static_cast<int*>(p);}', 'cpp.unsupported.static-cast'),
-    ('object-pointer-to-void-static-cast', 'void*f(int*p){return static_cast<void*>(p);}', 'cpp.unsupported.static-cast'),
-    ('nullptr-static-cast', 'int*f(){return static_cast<int*>(nullptr);}', 'cpp.unsupported.static-cast'),
-    ('zero-null-pointer-conversion', 'int*f(){return static_cast<int*>(0);}', 'cpp.unsupported.static-cast'),
-    ('reference-static-cast', 'void f(int&n){static_cast<int&>(n);}', 'cpp.unsupported.static-cast'),
     ('volatile-object-pointer', 'void f(void*p){static_cast<volatile int*>(p);}', 'cpp.unsupported.volatile'),
     ('volatile-void-pointer', 'void f(volatile void*p){static_cast<volatile int*>(p);}', 'cpp.unsupported.volatile'),
-    # Bases parse now; class-pointer static_cast keeps its own boundary.
-    ('base-upcast', 'struct B{};struct D:B{};B*f(D*p){return static_cast<B*>(p);}', 'cpp.unsupported.static-cast'),
-    ('base-downcast', 'struct B{};struct D:B{};D*f(B*p){return static_cast<D*>(p);}', 'cpp.unsupported.static-cast'),
 )
 
 
@@ -145,7 +137,7 @@ def test_pointer_recovery_preserves_one_operand_and_prvalue_type_without_address
     coord = Coord('cast.cpp', 1, 1)
     operand = Expression(c_ast.FuncCall(c_ast.ID('choose', coord), None, coord), PointerType('void'))
     target = ConstType(PointerType(ConstType('int')))
-    result = convert_void_pointer(parser, target, operand, coord)
+    result = convert_pointer(parser, target, operand, coord)
     assert result.dtype == PointerType(ConstType('int')) and not result.lvalue
     assert isinstance(result.node, c_ast.Cast) and result.node.expr is operand.node
     assert result.static_address is None and not result.null_pointer
@@ -166,7 +158,7 @@ def test_function_pointer_shape_is_not_admitted_through_semantic_helper():
     coord = Coord('cast.cpp', 1, 1)
     source = Expression(c_ast.ID('storage', coord), PointerType('void'))
     with pytest.raises(CppDiagnostic) as caught:
-        convert_void_pointer(parser, PointerType(FunctionType('int', ())), source, coord)
+        convert_pointer(parser, PointerType(FunctionType('int', ())), source, coord)
     assert caught.value.code == 'cpp.unsupported.function-pointers'
 
 
@@ -176,7 +168,7 @@ def test_array_containing_target_restores_shape_before_any_consumer_once():
     coord = Coord('array-cast.cpp', 1, 1)
     operand = Expression(c_ast.FuncCall(c_ast.ID('choose', coord), None, coord), PointerType('void'))
     target = PointerType(PointerType(ArrayType(ConstType('int'), 3)))
-    result = convert_void_pointer(parser, target, operand, coord)
+    result = convert_pointer(parser, target, operand, coord)
     assert result.dtype == target and not result.lvalue
     assert isinstance(result.node, c_ast.StmtExpr)
     temporary, value = result.node.stmt.block_items

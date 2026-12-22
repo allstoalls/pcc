@@ -340,6 +340,8 @@ def _fully_explicit_pattern(dtype, explicit_count):
         return _fully_explicit_pattern(dtype.base, explicit_count)
     if isinstance(dtype, PointerType):
         return _fully_explicit_pattern(dtype.pointee, explicit_count)
+    if isinstance(dtype, ArrayType) and dependent(dtype.element):
+        return _fully_explicit_pattern(dtype.element, explicit_count)
     if getattr(dtype, 'cpp_template_id_pattern', False):
         return all(_fully_explicit_pattern(arg, explicit_count) for arg in dtype.arguments)
     if isinstance(dtype, IntegralArgument):
@@ -415,6 +417,9 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
             return False
         inner = 'referent' if isinstance(formal, ReferenceType) else 'pointee'
         return _deduce_type_pattern(getattr(formal, inner), getattr(actual, inner), bindings, explicit_count, True)
+    if exact and isinstance(formal, ArrayType) and dependent(formal.element):  # `T[]` or `T[4]`
+        return (isinstance(actual, ArrayType) and formal.bound == actual.bound
+                and _deduce_type_pattern(formal.element, actual.element, bindings, explicit_count, True))
     if isinstance(formal, ReferenceType):
         actual = actual.referent if isinstance(actual, ReferenceType) else actual
         return _deduce_type_pattern(formal.referent, actual, bindings, explicit_count)
@@ -515,16 +520,19 @@ def _forwarded(parameter, explicit_count):
             and parameter.referent.index >= explicit_count)
 
 
-def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_is_nonviable=False, lvalues=()):
+def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_is_nonviable=False, lvalues=(),
+           omitted_arguments=False):
     """Bind an explicit prefix, then deduce supported remaining type patterns.
 
     Values are inferred only from direct class-template argument positions,
     never runtime argument values or arithmetic expressions. Reference patterns
     preserve referent cv; the caller must supply the original argument type and
     separately enforce reference binding. Parameter ordinals survive renaming.
-    `lvalues` tells which arguments of a call are lvalues.
+    `lvalues` tells which arguments of a call are lvalues. With
+    `omitted_arguments` the parameters after the arguments have defaults,
+    which take no part ([temp.deduct.call]/4, [temp.deduct.type]/5.6).
     """
-    if len(function.parameters) != len(arguments):
+    if len(function.parameters) != len(arguments) and not omitted_arguments:
         return None
     explicit = () if explicit_arguments is None else explicit_arguments
     if len(explicit) > len(function.template_parameters):
@@ -588,10 +596,8 @@ def mangle_argument(argument, substitutions):
 
 def mangle_instance(function, arguments, substitutions=None):
     """Namespace-owned function template ABI, sharing all substitution entries."""
-    from pcc.frontends.cpp.template_abi import (
-        mangle_function_arguments, mangle_template_type, require_encoded_signature,
-    )
-    require_encoded_signature(function, arguments)
+    from pcc.frontends.cpp.template_abi import has_private_name, mangle_function_arguments, mangle_template_type
+    private = has_private_name(function, arguments)
     path = function.owner.namespace_path() if function.owner is not None else ()
     substitutions = [] if substitutions is None else substitutions
     key = ('function-template-prefix', function)
@@ -601,9 +607,10 @@ def mangle_instance(function, arguments, substitutions=None):
         template = encode_namespaces(path, substitutions) + (
             encoded_operator(function.name, len(function.parameters)) or str(len(function.name)) + function.name)
         substitutions.append(key)
-    name = template + 'I' + mangle_function_arguments(function.template_parameters, arguments, substitutions) + 'E'
+    name = (template + 'I'
+            + mangle_function_arguments(function.template_parameters, arguments, substitutions, private) + 'E')
     if path not in ((), ('std',)):
         name = 'N' + name + 'E'
-    signature = mangle_template_type(function.dtype, substitutions)
-    signature += ''.join(mangle_template_type(p, substitutions) for p in function.parameters) or 'v'
+    signature = mangle_template_type(function.dtype, substitutions, private)
+    signature += ''.join(mangle_template_type(p, substitutions, private) for p in function.parameters) or 'v'
     return '_Z' + name + signature

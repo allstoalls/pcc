@@ -63,6 +63,8 @@ class _Retained:
         self.operands = tuple(operands)
         self.serial = declaration_serial()
         self.coord = self.tokens[0].coord
+        # What expression_abi.py reads from the tokens, and where it looks up their names.
+        self.encoding = self.encoding_scope = None
         indices = {parameter.name: parameter.index for parameter in self.parameters if parameter.name}
         positions = {operand.name: index for index, operand in enumerate(self.operands) if operand is not None}
         key, named = [], set()
@@ -175,13 +177,31 @@ def here(parser):
     """Whether the type-specifier at the cursor keeps its tokens."""
     if parser.signature_parameters is None:
         return False
+    if parser.encoding_signature:
+        # expression_abi.py expands every other type.
+        return parser._peek().value == "decltype" and _decltype_names(parser, parser.signature_parameters[0])
     reader = _Reader(parser, parser.signature_parameters[0])
     position = reader.specifier(parser.cursor.position)
     return position is not None and reader.needs_arguments and not reader.class_template_id
 
 
+def _decltype_names(parser, parameters):
+    """Whether the `decltype` at the cursor names one of these parameters."""
+    from pcc.frontends.cpp.retained_templates import attribute_end
+    names = {parameter.name for parameter in parameters}
+    start = parser.cursor.position
+    return any(token.kind == "ID" and token.value in names
+               for token in parser.cursor.tokens[start:attribute_end(parser.cursor.tokens, start)])
+
+
 def argument_here(parser):
     """The expression argument at the cursor that keeps its tokens, or None."""
+    if parser._peek().kind == "ID":
+        bound = parser.scope.lookup(parser._peek().value)
+        following = parser.cursor.tokens[parser.cursor.position + 1].value
+        if bound is not None and bound.kind == "retained-argument" and following in (",", ">", ">>"):
+            parser.cursor.take()
+            return bound.retained_argument
     if parser.signature_parameters is None:
         return None
     parameters, scope = parser.signature_parameters[:2]
@@ -191,7 +211,15 @@ def argument_here(parser):
     if not reader.needs_arguments:
         return None
     parser.cursor.position = after if half else after - 1
-    return RetainedArgument(parser, parser.cursor.tokens[start:parser.cursor.position], parameters, scope)
+    kept = RetainedArgument(parser, parser.cursor.tokens[start:parser.cursor.position], parameters, scope)
+    return _in_encoding(parser, kept, scope)
+
+
+def _in_encoding(parser, kept, scope):
+    if parser.encoding_signature:
+        # Each parameter already stands for its argument in this scope.
+        kept.encoding_scope, kept.serial = scope, scope.global_scope().definition_horizon
+    return kept
 
 
 def take(parser, typename):
@@ -206,7 +234,7 @@ def take(parser, typename):
     if half:
         tokens.append(CppToken(parser._peek().kind, ">", parser._peek().coord))
         parser.cursor.take_half()
-    return RetainedType(parser, tokens, parameters, scope, operands)
+    return _in_encoding(parser, RetainedType(parser, tokens, parameters, scope, operands), scope)
 
 
 def ahead(parser, index, parameters):
@@ -239,7 +267,8 @@ class _Reader:
         from pcc.frontends.cpp.parser import _KEYWORDS
         tokens = self.tokens
         self.class_template_id = False
-        if tokens[index].value == "decltype" and len(self.parser.signature_parameters or ()) > 2:
+        if tokens[index].value == "decltype" and (len(self.parser.signature_parameters or ()) > 2
+                                                  or self.parser.encoding_signature):
             self.needs_arguments = True
             from pcc.frontends.cpp.retained_templates import attribute_end
             return attribute_end(tokens, index), 0
@@ -304,6 +333,10 @@ class _Reader:
                 after = (index, 1) if value == ">>" else (index + (token.kind != "EOF"), 0)
                 return after, value != ",", named
             position = index + 1, 0
+            if value in ("static_cast", "const_cast", "reinterpret_cast"):
+                position, inner = self._list(index + 1)
+                named, expression = named or inner, True
+                continue
             if value == "<" and names_template(self.parser, index - 1):
                 position, inner = self._list(index)
                 named = named or inner

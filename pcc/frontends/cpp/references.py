@@ -102,6 +102,24 @@ def directly_compatible(source, destination, lvalue):
             and retains_qualifiers(source, referent))
 
 
+def direct_binding(expression, destination):
+    """Whether the reference refers to the object of this lvalue or to its base subobject."""
+    return (directly_compatible(expression.dtype, destination, expression.lvalue)
+            or base_compatible(expression.dtype, destination, expression.lvalue))
+
+
+def referred_object(expression, destination):
+    """[dcl.init.ref]/5.2.1: an xvalue gives its own object to a `const T &` or a `T &&`."""
+    denoted = expression.xvalue_object
+    if denoted is None or not (destination.rvalue or binds_temporary(destination.referent)) or not direct_binding(
+            denoted, ReferenceType(destination.referent)):
+        return expression
+    held = type(expression)(denoted.node, denoted.dtype, True, constant_fact=denoted.constant_fact,
+                            discarded_known=denoted.discarded_known, discarded_node=denoted.discarded_node)
+    held.materialized = True
+    return held
+
+
 def binds_temporary(referent):
     """[dcl.init.ref]/5: only a reference to a non-volatile const type."""
     return const_qualified(referent) and not volatile_qualified(referent)
@@ -185,6 +203,7 @@ def compare(source, first, second, types, null_pointer=False):
 
 def bind(parser, expression, destination, coord, *, allow_class=False):
     reject_pending('reference binding', coord, expression)
+    expression = referred_object(expression, destination)
     if destination.rvalue:
         if not expression.lvalue:
             raise CppDiagnostic('cpp.unsupported.references',
@@ -279,7 +298,9 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             result.append(None)
             continue
         value = None
-        if (isinstance(target, ReferenceType) and (target.rvalue or binds_temporary(target.referent))
+        if isinstance(target, ReferenceType):
+            argument = referred_object(argument, target)
+        if (isinstance(target, ReferenceType) and not argument.materialized and (target.rvalue or binds_temporary(target.referent))
                 and ordinary_class_result_context(parser) and not argument.assignment_result
                 and not directly_compatible(argument.dtype, target, argument.lvalue)
                 and not base_compatible(argument.dtype, target, argument.lvalue)):

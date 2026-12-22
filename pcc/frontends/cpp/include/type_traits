@@ -110,6 +110,10 @@ _PCC_SIGN_PAIR(long long, long long, unsigned long long)
 _PCC_SIGN_PAIR(unsigned long long, long long, unsigned long long)
 #undef _PCC_SIGN_PAIR
 
+template<bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+template<class T> using make_signed_t = typename make_signed<T>::type;
+template<class T> using make_unsigned_t = typename make_unsigned<T>::type;
+
 template<class T, class U> inline constexpr bool is_same_v = is_same<T, U>::value;
 template<class Base, class Derived> inline constexpr bool is_base_of_v = is_base_of<Base, Derived>::value;
 template<class T> inline constexpr bool is_integral_v = is_integral<T>::value;

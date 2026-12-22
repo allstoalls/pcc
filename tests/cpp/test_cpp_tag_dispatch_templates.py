@@ -111,7 +111,6 @@ INVALID = (
 )
 GAPS = (
     ('struct E{};template<class T>int f(T,int a){return a;}int run(){return f(E{},3);}', 'cpp.unsupported.syntax'),
-    ('struct E{};template<class T>int f(T t,int a){T*p=&t;return p==&t?a:0;}int run(){return f(E{},3);}', 'cpp.unsupported.pointer-templates'),
     ('template<class T>int g(T const a){return a;}int run(){return g(4);}', 'cpp.unsupported.pointer-templates'),
     ('template<class T>constexpr int g(T a,const int&c){return a+c;}int run(){int b[g(3,4)];return sizeof b;}', 'cpp.unsupported.array-bound-analysis'),
     ('template<class T>int g(int (&a)[3],T b){return a[1]+b;}int run(){int x[3]={1,2,3};return g(x,4);}', 'cpp.unsupported.references'),

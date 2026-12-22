@@ -153,6 +153,13 @@ def _deleted_ahead(tokens, index):
     return tokens[index].value == "=" and tokens[index + 1].value == "delete"
 
 
+def _function_ahead(tokens, index):
+    """Whether the member declaration at `index` declares a function."""
+    while tokens[index].value not in ("(", "=", "{", ";"):
+        index += 1
+    return tokens[index].value == "("
+
+
 def belongs(parser, pattern, partial):
     """Whether the definition ahead, at its base clause or body, is of this lane."""
     from pcc.frontends.cpp.templates import TypeParameter
@@ -160,19 +167,26 @@ def belongs(parser, pattern, partial):
            for parameter in pattern.parameters):
         return True
     tokens, index = parser.cursor.tokens, parser.cursor.position
+    names = {parameter.name for parameter in pattern.parameters if parameter.name}
+    dependent_base = False
     while tokens[index].value != "{":
         if tokens[index].kind == "EOF" or tokens[index].value == ";":
             return False
+        dependent_base = dependent_base or tokens[index].value in names
         index += 1
-    from pcc.frontends.cpp.alias_templates import names_alias
+    if dependent_base:
+        return True
+    from pcc.frontends.cpp.template_defaults import named_symbol
     end = index
     while end < len(tokens) and tokens[end].value != ";":
         if tokens[end].value == "{":
             end = _balanced_end(tokens, end)
             continue
         end += 1
-    if any(tokens[at + 1].value == "<" and names_alias(parser, tokens[at]) for at in range(index, end - 1)):
-        return True
+    for at in range(index, end - 1):
+        named = named_symbol(parser, at) if tokens[at + 1].value == "<" else None
+        if named is not None and named.kind == "alias-template":
+            return True
     from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
            and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
@@ -180,6 +194,8 @@ def belongs(parser, pattern, partial):
     for start in _member_starts(tokens, index):
         value, following = tokens[start].value, tokens[start + 1].value
         if value in ("typedef", "template", "explicit", "static_assert") or value == "constexpr" and following != "static":
+            return True
+        if "constexpr" in (value, following) and _function_ahead(tokens, start):
             return True
         if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
@@ -369,7 +385,7 @@ _CONTEXT = (
     ("class_template_member_declaration", False), ("dependent_member_types", False),
     ("class_template_member_alias", False), ("class_template_default_pattern", False),
     ("function_template_type_patterns", False), ("class_template_signature", False), ("signature_parameters", None),
-    ("retained_signature", False),
+    ("retained_signature", False), ("encoding_signature", False),
     ("free_scalar_reference_parameters", False), ("class_array_alias", False),
     ("direct_destruction_member_graph", None), ("default_initializer_receivers", None),
     ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
@@ -415,17 +431,52 @@ def parameter_scope(parent, parameters, arguments):
 
 def declare_argument(scope, name, argument, coord):
     from pcc.frontends.cpp.constants import known
-    from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, TypeParameter
+    from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, TypeParameter, ValueParameter
     if isinstance(argument, IntegralArgument):
         symbol = Symbol(name, "template-constant", coord, dtype=argument.dtype)
         symbol.constant_fact = known(argument.dtype, argument.value, coord)
     elif isinstance(argument, FunctionArgument):
         symbol = Symbol(name, "template-function", coord, dtype=argument.dtype)
         symbol.function_argument = argument
+    elif isinstance(argument, ValueParameter):
+        symbol = Symbol(name, "template-value", coord, dtype=argument.dtype)
+        symbol.template_parameter = argument
+    elif getattr(argument, "cpp_retained_argument", False):
+        symbol = Symbol(name, "retained-argument", coord, dtype=argument)
+        symbol.retained_argument = argument
     else:
         # An alias template in a function template's signature can have dependent arguments.
         symbol = Symbol(name, "template-type" if isinstance(argument, TypeParameter) else "type", coord, dtype=argument)
+    symbol.names_argument = True
     scope.declare(symbol)
+
+
+def names_argument(parser, index, ends):
+    """Whether a type in the tokens from `index` to one of `ends` is dependent ([temp.dep.type]/9).
+
+    It names a template parameter, a member type declared with one, or a
+    member class of the template.
+    """
+    if parser.retained_parameters is None:
+        return False
+    tokens, start = parser.cursor.tokens, index
+    while tokens[index].kind != "EOF" and tokens[index].value not in ends:
+        token = tokens[index]
+        if token.kind == "ID" and (index == start or tokens[index - 1].value not in (":", "::", ".", "->")):
+            symbol = parser.scope.lookup(token.value)
+            if getattr(symbol, "names_argument", False) or _member_class(parser, symbol):
+                return True
+        index += 1
+    return False
+
+
+def _member_class(parser, symbol):
+    scope = symbol.owner if getattr(symbol, "class_declaration", False) else None
+    while scope is not None:
+        if scope is parser.retained_parameters:
+            return True
+        scope = scope.parent
+    return False
 
 
 def instantiate(parser, dtype, pattern, arguments, coord):

@@ -7,15 +7,18 @@ rules as any other constant expression. No C declaration comes out of this:
 a call that also runs keeps its ordinary definition.
 
 The body may contain blocks, `if`, `static_assert`, type aliases, const scalar
-objects and `return`. An operand or a branch that the evaluation does not
+objects and `return`. A member function can call other members of its object,
+whose own value is not modeled. A parameter can have an empty class type. An operand or a branch that the evaluation does not
 reach is not evaluated. Other statements, parameters and results leave the
 call without a modeled value, which a context that requires a constant
 reports. So does a call beyond the limits below.
 """
+from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import (
-    KNOWN, converted_fact, not_constant, operands_fact, unmodeled,
+    KNOWN, converted_fact, known, not_constant, operands_fact, unmodeled,
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.empty_values import empty_value
 from pcc.frontends.cpp.floating_constants import FLOATING
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 from pcc.frontends.cpp.types import is_enum_type, unqualified
@@ -52,11 +55,12 @@ def resume(parser, saved):
 class ConstantBody:
     """The definition of a constexpr function that is not a retained template."""
 
-    def __init__(self, tokens, scope, serial, parameters):
+    def __init__(self, tokens, scope, serial, parameters, names=None):
         self.tokens = tuple(tokens)
         self.scope = scope
         self.serial = serial
         self.parameters = tuple(parameters)
+        self.names = names  # The template parameters of the class specialization it belongs to.
 
 
 def bind_body(parser, symbol, scope, parameters, bind):
@@ -70,6 +74,47 @@ def bind_body(parser, symbol, scope, parameters, bind):
         tokens = parser.cursor.tokens[start:parser.cursor.position]
         symbol.constant_body = ConstantBody(tokens, scope, serial, parameters)
     return function
+
+
+def publish_members(definition):
+    """[class.mem]/6: a completed class makes the functions that it defines available."""
+    for nested in definition.nested_definitions:
+        publish_members(nested)
+    instantiation = getattr(definition.dtype, "instantiation", None)
+    serial, names = ((declaration_serial(), None) if instantiation is None
+                     else (instantiation.pattern.definition_serial, instantiation.scope))
+    for pending in definition.inline_methods:
+        symbol = pending.symbol
+        if symbol.constexpr_function:
+            symbol.constant_body = ConstantBody(pending.tokens, pending.parameter_scope.parent, serial,
+                                                pending.parameter_symbols, names)
+
+
+def names_object(parser, pointer):
+    """Whether this `this` argument names its object without reading a value ([expr.const]/2).
+
+    A pointer variable or a reference has to be read. The implicit `this` is
+    constant only in the evaluation of a member function.
+    """
+    while True:
+        if isinstance(pointer, c_ast.Cast):
+            pointer = pointer.expr
+        elif isinstance(pointer, c_ast.UnaryOp) and pointer.op == "&":
+            named = pointer.expr
+            while isinstance(named, c_ast.StructRef) and named.type == ".":
+                named = named.name
+            if isinstance(named, c_ast.ID):
+                return True
+            if isinstance(named, c_ast.StructRef):
+                pointer = named.name
+            elif isinstance(named, c_ast.UnaryOp) and named.op == "*":
+                pointer = named.expr
+            else:
+                return False
+        else:
+            this = parser.this_symbol
+            return (isinstance(pointer, c_ast.ID) and this is not None and this.evaluated_object
+                    and pointer.name == this.c_name)
 
 
 def _selected_function(parser, selected):
@@ -88,6 +133,22 @@ def _scalar(parser, dtype):
     return parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
 
 
+def _argument_fact(parser, argument, parameter, coord):
+    """The value that an argument gives its parameter.
+
+    A copy of an empty object reads nothing. The object has to be named without
+    reading a value, or be `T()` itself.
+    """
+    dtype = unqualified(parameter)
+    if _scalar(parser, dtype):
+        return converted_fact(parser._constant_fact(argument), dtype, parser.types, coord)
+    if unqualified(argument.dtype) is dtype and (
+            argument.list_value is not None
+            or argument.lvalue and names_object(parser, c_ast.UnaryOp("&", argument.node, coord))):
+        return known(dtype, 0, coord)
+    return unmodeled(dtype, "an argument of class type has no modeled constant value", coord)
+
+
 def call_fact(parser, selected, arguments, coord):
     """The fact of a call of `selected` with these converted-to-be arguments."""
     dtype = unqualified(selected.dtype)
@@ -98,9 +159,9 @@ def call_fact(parser, selected, arguments, coord):
     if parser.constant_skipped or parser.template_function is not None:
         return unmodeled(dtype, "this call is not evaluated here", coord)
     if (selected.variadic or len(arguments) != len(selected.parameters) or not _scalar(parser, dtype)
-            or not all(_scalar(parser, parameter) for parameter in selected.parameters)):
+            or not all(_scalar(parser, parameter) or empty_value(parameter) for parameter in selected.parameters)):
         return unmodeled(dtype, "constexpr function evaluation is not implemented for this signature", coord)
-    facts = [converted_fact(parser._constant_fact(argument), unqualified(parameter), parser.types, coord)
+    facts = [_argument_fact(parser, argument, parameter, coord)
              for argument, parameter in zip(arguments, selected.parameters)]
     if any(fact.status not in (KNOWN, FLOATING) for fact in facts):
         return operands_fact(dtype, facts, "an argument has no modeled constant value", coord)
@@ -131,7 +192,8 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
     from pcc.frontends.cpp.retained_templates import bind_type
     if function.template_parameters and function.constant_body is None:
-        if function.retained_body is None:
+        owner = getattr(function, "class_definition", None)
+        if function.retained_body is None or owner is not None and not owner.complete:
             return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
         arguments = selected.template_arguments
         scope = names = parameter_scope(function.definition_scope, function.template_parameters, arguments)
@@ -143,7 +205,7 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
         body = function.constant_body
         if body is None:
             return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
-        scope, names, tokens, serial = body.scope, None, body.tokens, body.serial
+        scope, names, tokens, serial = body.scope, body.names, body.tokens, body.serial
         parameters = [None if source is None else (source.name, source.dtype, source.coord)
                       for source in body.parameters]
     saved = enter(parser, tokens, Scope(scope), names, serial)
@@ -151,11 +213,17 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
         parser.constant_manifest = 1
         parser.temporary_storage = []
         parser.current_function = selected
+        if getattr(selected, "class_owner", None) is not None and not selected.method_static:
+            from pcc.frontends.cpp.members import object_pointer_type
+            parser.member_function = selected
+            parser.this_symbol = Symbol("this", "value", coord, dtype=object_pointer_type(selected))
+            parser.this_symbol.evaluated_object = True
         for parameter, fact in zip(parameters, facts):
             if parameter is not None:
                 name, declared, at = parameter
                 symbol = parser.scope.declare(Symbol(name, "value", at, dtype=declared))
-                symbol.evaluated_value = fact
+                if _scalar(parser, unqualified(declared)):
+                    symbol.evaluated_value = fact
         result = _statement(parser, dtype)
         if result is None:
             return not_constant(dtype, "control reaches the end of '" + selected.name + "'", coord)

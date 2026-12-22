@@ -121,11 +121,16 @@ below the natural alignment is invalid (`cpp.invalid-alignment`). Larger
 requests still need extended storage support
 (`cpp.unsupported.extended-alignment`).
 
+Objects of block scope accept `alignas` with any power of two
+(`block_alignment.py`). The [tests](../tests/cpp/test_cpp_block_alignment.py)
+check addresses above the stack's own alignment, also for class objects and
+in templates. Aligned static objects of a block are diagnosed.
+
 C++17 assignment sequences the RHS before the LHS. Computed lvalues lower to an
 owned statement-expression containing one converted RHS temporary and one LHS
 evaluation; C's existing assignment policy is unchanged. Assignment result
-values are supported, while uses requiring the result's C++ lvalue category,
-compound assignment, pointer arithmetic/order, multilevel/function/member
+values are supported, and an assignment to a scalar is an lvalue of its left
+operand. Compound assignment, pointer arithmetic/order, multilevel/function/member
 pointers, volatile access, references, arrays, pointer type-pattern/deduction
 overload sets were outside that pointer increment. Bounded complete-object
 construction and normal-exit destruction are now described below; allocation
@@ -194,6 +199,7 @@ A free function template keeps its body tokens and is bound separately for each
 specialization (`retained_templates.py`) when one of these holds:
 
 - it is `inline`, `static` or `constexpr`, or has default template arguments
+- it has a default argument for a parameter
 - it takes or returns a pointer, such as `T *` or `buffer<T> *`, or takes a
   reference other than `T&`, or takes a class by value
 - its signature names `typename T::type`, or has a trailing result type
@@ -219,9 +225,11 @@ parameters, as in `EnableIf<sizeof(T) == 4> * = nullptr` or
 `If<IsSame<T, float>(), int, T>` (`retained_types.py`). It keeps its tokens and
 is parsed for each specialization. A failure there removes the candidate.
 Two declarations are the same if their tokens agree after each parameter is
-replaced by its position. Nothing is deduced from such a type. An internal
-function gets a private name for it. An external one needs the encoding of the
-expression in its symbol, which is not implemented, so it is diagnosed.
+replaced by its position. Nothing is deduced from such a type. The symbol of
+an external function encodes the expression as the Itanium C++ ABI does
+(`expression_abi.py`). The [symbol tests](../tests/cpp/test_cpp_template_expression_symbols.py)
+compare 37 forms with the names of a C++17 reference. An expression without an
+encoding is diagnosed. An internal function gets a private name.
 
 The same holds for `V<T, N / 2>`, an expression inside the template-id of a
 parameter, for `V<T>` where the omitted default argument depends on `T`, and
@@ -240,9 +248,13 @@ on the parameters before it, as in `template <class T, class V = Plain<T>, bool 
 Small<V>()>` (`template_defaults.py`). It is bound for each template-id that omits
 the argument. The template-id itself must have no dependent arguments.
 
+The default argument of a function parameter is bound when a call of the
+specialization uses it, in the scope of its declaration. The parameters that
+it covers take no part in deduction ([definition tests](../tests/cpp/test_cpp_function_template_definitions.py)).
+
 A one-dimensional array parameter of such a template may have a bound, as in
 `int a[2]` or `T a[2]`. A bound that depends on a template parameter is
-diagnosed.
+diagnosed. Local arrays may have a dependent or a deduced bound.
 
 A template with such a signature may be declared and not defined. The
 specializations that the unit names then refer to another unit, which must
@@ -255,8 +267,8 @@ A function can be a template argument, as in `template<typename T, int (*f)(T) =
 nullptr>` (`function_arguments.py`). The argument is the name or the address of
 one function, `f<int>`, or `nullptr`. Its name in the body is a value, and a call
 through it is a direct call. A template specialized for a function without
-external linkage has none either. Classes, aliases and member templates with
-such parameters, and references and object pointers as arguments, are
+external linkage has none either. Member function templates may have such
+parameters too. Classes and aliases with such parameters, and references and object pointers as arguments, are
 diagnosed.
 
 `template <> R f<A>(P)` specializes a free function template explicitly
@@ -297,9 +309,20 @@ enumeration type, a `static_assert`, a template-id with an expression as its
 argument, or a partial or explicit specialization with members. A member body is
 bound when something uses it, so an error in an unused member is not reported.
 
-Member function templates of such a class, and those with a parameter of
-enumeration type in any class, are bound the same way
-(`retained_member_templates.py`). They must be defined inside the class.
+The base of such a class may be a template parameter, `typename T::type` or a
+template-id of the parameters (`inheritance.py`). It is bound with the
+specialization, and unqualified names in the class do not look into it
+([temp.dep]/3). Specializations may derive from other specializations of the
+same template. The compiler uses the host stack for them, and reports
+`cpp.unsupported.instantiation-depth` when they are nested too deeply. The
+[base tests](../tests/cpp/test_cpp_template_parameter_bases.py) list the forms.
+
+Member function templates are bound the same way if the class is, or if they
+are `constexpr`, have default arguments or use one of the forms listed for
+function templates (`retained_member_templates.py`). They must be defined inside the class.
+Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
+Partial ordering between member templates, and overload sets with an ellipsis,
+are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
 
 A trailing parameter pack of a class or namespace alias template may hold
 types or integral and enumeration
@@ -308,8 +331,9 @@ pack. Unnamed packs such as the one in C++17 `std::void_t` still check
 each supplied argument. Substitution failure in dependent detection idioms
 remains open. Function templates have no packs of constants yet. A function
 template with a pack in its signature can be declared; a call of it is
-diagnosed. Alias templates work in namespaces, not in classes
-(`alias_templates.py`). One may be declared again if it names the same type. In
+diagnosed. Alias templates work in namespaces and in classes
+(`alias_templates.py`). One in a namespace may be declared again if it names
+the same type. In
 `const C name = expression`, where `C` is a class template, the arguments come
 from an expression that already is a specialization of `C`. Deduction from
 constructor arguments is diagnosed. `[const] auto name = expression` works for
@@ -374,6 +398,9 @@ A call of a `constexpr` function in a constant expression takes its value from
 the function body, bound with the values of the arguments (`constant_calls.py`).
 Parameters and results are arithmetic or enumeration types. The body may contain
 blocks, `if`, `static_assert`, type aliases, const scalar objects and `return`.
+A static or non-static member function works the same way. The values of an
+object's members are not modeled, so a function that reads them has no constant
+value ([member tests](../tests/cpp/test_cpp_constexpr_member_functions.py)).
 Recursion is evaluated up to 40 nested calls. An operand or branch that the
 evaluation does not reach is not evaluated. Loops, `switch`, assignment to
 objects, omitted default arguments and class or pointer operands have no modeled
@@ -404,7 +431,11 @@ use C++20 [dcl.constinit] as the reference for this extension. Both orders
 of the two leading specifiers work in an unnamed namespace. The initializer
 binds the selected constructor by overload and uses its parameter positions
 and default member values in declaration order. A thread-local address is
-never a static address constant. External TLS, thread-exit actions and
+never a static address constant. A block may declare a scalar or an array of
+scalars `thread_local` with a constant initializer
+([block tests](../tests/cpp/test_cpp_block_thread_local.py)). The object of an
+inline function or a template specialization is one weak definition for all
+units. External TLS, thread-exit actions and
 unproved class initializers remain `explicitly_unimplemented` under
 `cpp.unsupported.static-class-lifetime` or
 `cpp.unsupported.static-initialization-analysis`.
@@ -423,7 +454,7 @@ results, also in tables at namespace scope (`function_pointers.py`). The target
 type selects one function of an overload set. No analysis assumes that a call
 through a pointer cannot throw. References to functions and functions with an
 ellipsis are diagnosed. Classes by value work when they are passed as C
-aggregates. In the templates that are bound per specialization, a pointer to
+aggregates, and empty classes in parameters, where they occupy nothing. In the templates that are bound per specialization, a pointer to
 function may also be a parameter or result if its type is not dependent.
 
 A pointer to a non-static member function has the layout that the Itanium C++
@@ -499,12 +530,19 @@ macOS arm64 and x86-64 Linux such an argument occupies no register and no stack,
 so the C function has no parameter for it. AArch64 Linux and Windows pass a
 byte, which stays diagnosed, as do assignment and by-value parameters of member
 functions. Functions return an empty class by value and a local object can be
-copied from one. A pointer to such a function is diagnosed. A derived class converts to its base
+copied from one. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
 
 A class template may derive from a template-id of its own parameters when its
 body is empty and each base is empty (`inheritance.py`). `std::is_base_of` is
 written that way over `__is_base_of(Base, Derived)`.
+
+`static_cast` converts pointers and lvalues along a chain of base classes in
+both directions, `void *` to an object pointer, and a class value to `void`
+(`static_casts.py`). `static_cast<T &&>` of an lvalue is an xvalue. References
+and parameters bind to its object, and `decltype` gives `T &&`. An rvalue
+reference to a class that is not trivially copied, or to a temporary, is
+diagnosed ([cast tests](../tests/cpp/test_cpp_static_cast_objects.py)).
 
 A class may have anonymous unions of trivial members (`anonymous_unions.py`).
 Their members belong to the scope of the class. Copy and move members that are
@@ -522,6 +560,9 @@ arithmetic elements, in an inline function or in a function template with
 external linkage is one weak object for all units, under its Itanium name.
 Other static objects of such functions, a second one with the same name, and
 static objects that need code are diagnosed.
+
+An integer converts to a pointer with its value: a narrower signed operand is
+sign-extended first, so `(void *)-1` has every bit set.
 
 Integral constants use two's complement: `1 << 31`, `~0`, `-8 >> 1` and
 `(int)4294967295u` have the values that every supported target gives them.
@@ -697,13 +738,14 @@ tokens or borrowing Python garbage collection semantics.
 
 ### NumPy sources that do not compile
 
-At `192a63367`, eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
-([census](../scripts/numpy_compile_census.py)). Each one needs more than the
-header that its error names:
+Eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
+([census](../scripts/numpy_compile_census.py)). For the first six the one
+remaining cause is the compiler check. The other two need more than the
+header that their error names:
 
 | Source | Reported | What it needs |
 | --- | --- | --- |
-| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. Its headers also use `<inttypes.h>`, `<time.h>`, declarations in `hwy/base.h` and SIMD templates. |
+| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. |
 | `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
 | `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, vectors made from initializer lists, array classes with destructors, `try` and `catch` |
 
@@ -740,7 +782,7 @@ The AArch64 Linux ELF writer preserves weak definitions for functions and
 read-only objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
 check calls, stored addresses and strong overrides in both link orders,
 with and without an intermediate relocatable link. Writable weak objects
-and thread-local weak definitions remain unsupported on this path.
+outside thread-local storage remain unsupported on this path.
 
 The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
 ordinary construction, copying, assignment and virtual messages for
@@ -819,8 +861,17 @@ mathematical units (`loops_trigonometric`, `loops_hyperbolic` and `loops_logical
 for Highway's EMU128 target. Their loops gave the results of the reference
 compiler's EMU128 build for 1308 combinations of length, stride and values.
 The unmodified `abort.cc` compiles as well. Its warnings, callbacks and abort
-status match those of the reference build. The two `highway_qsort` units stop
-at member alias templates, template base classes and static member templates.
+status match those of the reference build.
+
+With the same overrides the two `highway_qsort` units compile. A driver sorted
+245 inputs for each of the nine element types, with NaNs and infinities, and
+the results are those of the reference compiler's EMU128 build. One change was
+needed for `half`: `npysort/quicksort.hpp` uses `np::BitScanReverse`, whose
+32-bit overload in `common/utils.hpp` has a template parameter that no call can
+deduce. The generic 64-bit version then calls itself without end. Compilers
+that define `__GNUC__`, `__clang__` or `_MSC_VER` never reach that version. pcc
+defines none of them, so the unmodified unit crashes when it sorts `half`. The
+driver used a copy that calls `BitScanReverse<int>`.
 
 ## Evidence and reference discipline
 

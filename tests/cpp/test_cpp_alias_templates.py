@@ -108,7 +108,6 @@ INVALID = (
     ('enum class E { A }; template <E e> using P = int *; int main() { P<0> p = 0; return p != 0; }', 'cpp.invalid-template-argument'),
 )
 GAPS = (
-    ('struct S { template <typename T> using P = T *; }; int main() { S::P<int> p = 0; return p != 0; }', 'cpp.unsupported.alias-templates'),
 )
 
 

@@ -112,6 +112,12 @@ def through_temporary(parser, expression, coord, use):
     declaration = parser._decl(name, expression.dtype, coord, expression.node)
     held = Expression(c_ast.ID(name, coord), expression.dtype, True, discarded_known=True)
     result = use(held)
+    from pcc.frontends.cpp.empty_values import empty_value
+    if getattr(expression, "list_value", None) is not None and empty_value(expression.dtype):
+        # `T()` and `T{}` of an empty class evaluate nothing.
+        fact = result.constant_fact
+    else:
+        fact = _temporary_fact(expression, unqualified(result.dtype), coord)
     # A data member's own value was stored before the temporary existed. Any
     # other result may be an address inside the temporary.
     member_value = isinstance(result.node, c_ast.StructRef) and not array_type(result.dtype)
@@ -132,9 +138,9 @@ def through_temporary(parser, expression, coord, use):
         body = c_ast.StmtExpr(c_ast.Compound([store, address], coord), coord)
         return Expression(c_ast.UnaryOp("*", body, coord), result.dtype, True,
                           discarded_known=is_class_type(dtype), discarded_node=body if is_class_type(dtype) else None,
-                          constant_fact=_temporary_fact(expression, dtype, coord))
+                          constant_fact=fact)
     node = c_ast.StmtExpr(c_ast.Compound([declaration, result.node], coord), coord)
-    return Expression(node, dtype, constant_fact=_temporary_fact(expression, dtype, coord))
+    return Expression(node, dtype, constant_fact=fact)
 
 
 def temporary(parser, dtype, coord):

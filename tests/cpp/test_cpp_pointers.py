@@ -60,8 +60,6 @@ NEGATIVE_CASES = (
     ("int f(){return *1;}", "cpp.invalid-dereference"),
     ("int f(){void *p=nullptr;*p;return 0;}", "cpp.invalid-dereference"),
     ("int f(){int *p=&1;return 0;}", "cpp.not-lvalue"),
-    ("int f(){int x=1;int *p=&x;(*p=2)=3;return x;}", "cpp.unsupported.syntax"),
-    ("int f(){int x=1;int *p=&x;int *q=&(*p=2);return x;}", "cpp.unsupported.syntax"),
     ("int f(){int x=1;int *p=&x;return p;}", "cpp.invalid-conversion"),
     ("int f(){int x=1;int *p=&x;return p==1;}", "cpp.invalid-operands"),
     ("int f(){int x=1;long y=2;return &x==&y;}", "cpp.invalid-operands"),

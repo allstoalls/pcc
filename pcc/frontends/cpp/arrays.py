@@ -68,7 +68,7 @@ def array_type_argument(parser, dtype, partial_pattern):
         parser._expect("]")
         bounds.append((bound, coord))
     for bound, coord in reversed(bounds):
-        if dependent(dtype) and not partial_pattern:
+        if dependent(dtype) and not partial_pattern and not parser.function_template_type_patterns:
             raise CppDiagnostic("cpp.unsupported.template-type-arguments",
                                 "dependent array template type arguments are not implemented", coord)
         if bound is None or not value_dependent(bound):

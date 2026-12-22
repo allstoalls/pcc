@@ -224,6 +224,7 @@ def call(parser, operator, operands, coord):
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.empty_values import empty_value
     from pcc.frontends.cpp.inheritance import find_member
+    from pcc.frontends.cpp.member_template_calls import has_templates
     from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.references import ordinary_class_result_context
     from pcc.frontends.cpp.sema import resolve_overload
@@ -255,6 +256,9 @@ def call(parser, operator, operands, coord):
                                  lambda held: call(parser, operator, (held, *arguments), coord))
     if operator in COMPOUND_ASSIGNMENTS:
         require_unobservable_receiver(receiver, coord)
+    if group is not None and functions is not None and has_templates(group):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'ranking member and non-member operator functions is not implemented', coord)
     if group is not None:
         address = parser._unary_expression('&', receiver, coord)
         decayed = [parser._decay_array(argument) for argument in arguments]

@@ -157,7 +157,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         raise CppDiagnostic("cpp.unsupported.exceptions",
                             "constructor function-try-blocks require unwinding", parser._peek().coord)
     inline_definition = not outside and not defaulted and not deleted and parser._peek().value != ";"
-    if constexpr and not inline_definition:
+    if constexpr and not inline_definition and not defaulted:
         raise CppDiagnostic("cpp.unsupported.classes",
                             "constexpr construction requires an in-class definition", name.coord)
     if outside and not deleted and parser._peek().value not in (":", "{"):

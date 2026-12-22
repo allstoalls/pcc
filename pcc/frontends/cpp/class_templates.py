@@ -823,6 +823,7 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
     if pattern.members is None:
         raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
     dtype.layout_state = 'in-progress'
+    outermost, parser.completing_class = not parser.completing_class, True
     previous_specialization = getattr(parser, 'template_specialization', None)
     from pcc.frontends.cpp.constant_calls import resume, suspend
     evaluation = suspend(parser)
@@ -895,8 +896,14 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
         if dtype.definition is not None:
             dtype.definition.complete = False
         dtype.layout_failure, dtype.layout_state = error, 'failed'
+        if outermost and isinstance(error, RecursionError):
+            # [implimits]: a class can name ever new specializations. The parser uses the host stack.
+            raise CppDiagnostic('cpp.unsupported.instantiation-depth',
+                                'class template specializations are nested too deeply', coord) from error
         raise
     finally:
+        if outermost:
+            parser.completing_class = False
         parser.template_specialization = previous_specialization
         resume(parser, evaluation)
 

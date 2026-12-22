@@ -34,7 +34,8 @@ from pcc.frontends.cpp.templates import (
     VALUE_ARGUMENTS, FunctionArgument, TypeParameter, dependent, parameter_members, substitute,
 )
 from pcc.frontends.cpp.types import (
-    ReferenceType, contains_array, contains_function, function_type, pointer_type, unqualified,
+    TYPE_WORDS, ReferenceType, array_type, contains_array, contains_function, function_type, pointer_type,
+    unqualified,
 )
 
 def attribute_end(tokens, index):
@@ -102,7 +103,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         depth += {"{": 1, "}": -1}.get(value, 0)
         if not depth:
             return False
-        if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast")
+        if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
@@ -111,8 +112,11 @@ def _body_needs_instantiation(parser, tokens, index, names):
                              or _names_static_variable(parser, tokens, index)
                              or _names_dependent_alias(parser, tokens, index, names)):
             return True
-        if value in names and following in (":", "::") and tokens[index + 2].value in (":", "::"):
+        if value in names and (following in (":", "::") and tokens[index + 2].value in (":", "::")
+                               or following == "*" or tokens[index - 1].value == "const" and following != ")"):
             return True
+        if value == "[" and tokens[index - 1].kind == "ID" and _names_type(parser, tokens[index - 2], names):
+            return True  # An array of block scope.
         if value in names and tokens[index - 1].value in ("(", "const") and following in (")", "*"):
             # `(T)x` and `(T *)x`, not the operand of `sizeof(T)`.
             opening = index - 1 - (tokens[index - 1].value == "const")
@@ -127,7 +131,16 @@ def _body_needs_instantiation(parser, tokens, index, names):
     return False
 
 
-_SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator"))
+def _names_type(parser, token, names):
+    """Whether this token ends the type of a declaration: `int`, `T` or the name of a type."""
+    if token.value in names or token.value in TYPE_WORDS:
+        return True
+    symbol = parser.scope.lookup(token.value) if token.kind == "ID" else None
+    return symbol is not None and symbol.kind == "type"
+
+
+_SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",
+                         "default argument", "redeclaration", "array argument"))
 
 
 def _names_class(parser, index):
@@ -172,7 +185,9 @@ def _signature_ahead(parser, parameters):
             named = named_symbol(parser, index - 1)
             if tokens[list_end].kind == "ID" and named is not None and named.kind == "class-template":
                 specifiers.add("class value")
-        if index < list_end:
+        if value == "[" and (index < list_end or depth and tokens[index - 1].value in names):
+            specifiers.add("array argument")
+        elif index < list_end:
             specifiers.add(value)
         elif value == "(":
             if not depth and opening is None:
@@ -194,6 +209,10 @@ def _signature_ahead(parser, parameters):
             specifiers.add("reference")
         elif value == "*":
             specifiers.add("pointer")
+        elif value == "const" and depth == 1 and tokens[index + 1].value in names:
+            specifiers.add("const value")
+        elif value == "=" and depth == 1:
+            specifiers.add("default argument")
         if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
                 names_alias(parser, tokens[index]) or retained_type_ahead(parser, index, parameters)):
             specifiers.add("typename")
@@ -203,7 +222,21 @@ def _signature_ahead(parser, parameters):
     if (opening is None or "[" in specifiers or "operator" not in specifiers and (
             tokens[opening - 1].kind != "ID" or tokens[opening - 2].value in (":", "::"))):
         return index, None
+    if _declared_here(parser, tokens[opening - 1].value, parameters):
+        specifiers.add("redeclaration")
     return index, specifiers
+
+
+def _declared_here(parser, name, parameters):
+    """Whether a template of this lane with this name has no definition yet.
+
+    Its definition can lack what put the declaration into this lane, because
+    it does not repeat the default arguments.
+    """
+    symbol = parser.scope.names.get(name) or parser.scope.parent and parser.scope.parent.names.get(name)
+    return bool(symbol) and symbol.kind == "function" and any(
+        candidate.bind_signature_type is not None and candidate.retained_body is None
+        and len(candidate.template_parameters) == len(parameters) for candidate in symbol.overloads)
 
 
 def _type_names(parameters):
@@ -217,7 +250,12 @@ def definition_ahead(parser, parameters):
         return False
     return (bool(specifiers & (_SIGNATURES | {"inline", "static", "constexpr"}))
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
-            or _body_needs_instantiation(parser, parser.cursor.tokens, index, _type_names(parameters)))
+            or body_ahead(parser, index, parameters))
+
+
+def body_ahead(parser, index, parameters):
+    """Whether the function body at `index` uses a form that only this lane binds."""
+    return _body_needs_instantiation(parser, parser.cursor.tokens, index, _type_names(parameters))
 
 
 def declaration_ahead(parser, parameters):
@@ -329,9 +367,9 @@ def require_specialization(parser, selected, coord):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "template arguments with internal or no linkage are not implemented", coord)
     for dtype in (selected.dtype,) + selected.parameters:
-        if contains_array(dtype):
+        if array_type(dtype):
             raise CppDiagnostic("cpp.unsupported.array-templates",
-                                "array types in template specializations are not implemented", coord)
+                                "array parameters in template specializations are not implemented", coord)
         from pcc.frontends.cpp.function_pointers import require_object
         require_object(parser, dtype, coord)
         parser._check_extended_value_type(dtype, parser._peek())

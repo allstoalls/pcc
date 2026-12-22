@@ -50,6 +50,8 @@ class Symbol:
         # (constant_calls.py), and the value of a parameter meanwhile.
         self.constant_body = None
         self.evaluated_value = None
+        # Whether this is `this` in the evaluation of a call.
+        self.evaluated_object = False
         self.nonthrowing = False
         self.noreturn = False
         self.overloads = []
@@ -269,8 +271,9 @@ class Scope:
                 class_type = getattr(scope, "class_type", None)
                 definition = getattr(class_type, "definition", None)
                 if getattr(definition, "base", None) is not None:
-                    from pcc.frontends.cpp.inheritance import find_member
-                    direct = find_member(definition.base.dtype, name)[0]
+                    from pcc.frontends.cpp.inheritance import find_member, visible_base
+                    base = visible_base(definition, name)
+                    direct = None if base is None else find_member(base, name)[0]
                 pattern_base = getattr(class_type, "base", None) if getattr(class_type, "cpp_class_pattern", False) else None
                 if pattern_base is not None:
                     from pcc.frontends.cpp.inheritance import find_member
@@ -842,7 +845,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 scalar_reference = getattr(candidate, "scalar_reference_template", False)
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
                 bindings = deduce(candidate, source_arguments if cv_sources else arguments,
-                                  explicit_arguments, types, lvalues=lvalues)
+                                  explicit_arguments, types, lvalues=lvalues,
+                                  omitted_arguments=len(arguments) < count)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
                         if isinstance(formal, ReferenceType):

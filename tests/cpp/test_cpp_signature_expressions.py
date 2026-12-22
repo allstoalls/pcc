@@ -138,10 +138,7 @@ INVALID = (
     ('constexpr int c=3;namespace A{template<class T,int N>struct S{T a[N];};template<class T>using F=S<T,c>;constexpr int c=5;template<class T>using F=S<T,c>;}', 'cpp.redeclaration'),
 )
 GAPS = (
-    ('template<class T,class U>auto mul(T a,U b)->decltype(a*b){return a*b;}int main(){return mul(1,2);}', 'cpp.unsupported.template-abi'),
-    ('template<class T,int N=16/sizeof(T)>struct V{typedef T E;T r[N];};template<class T>int f(V<T>v){return 1;}int main(){V<int>a;return f(a);}', 'cpp.unsupported.template-abi'),
     ('template<class T>constexpr int k=3;int main(){return k<int>;}', 'cpp.unsupported.constexpr-templates'),
-    ('template<class T,int N>struct V{typedef T E;T r[N];};struct Q{static constexpr int n=4;};template<class D>constexpr int lanes(D){return D::n;}template<class D,class T>static int f(D,V<T,lanes(D())>v){return 1;}int main(){V<int,4>a;return f(Q(),a);}', 'cpp.unsupported.template-constant-expression'),
     ('template<class R,class...A>R mk(R(*f)(A...),A...a){return f(a...);}static int two(int x){return 2*x;}int main(){return mk(two,4);}', 'cpp.unsupported.variadic-templates'),
 )
 

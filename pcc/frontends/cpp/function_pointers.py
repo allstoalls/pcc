@@ -11,7 +11,7 @@ no analysis may treat the call as one that cannot throw.
 Definition-time template Patterns have no replay rules for these values and
 keep their diagnostic. So do functions with an ellipsis and functions that
 take or return a class by value, unless the class is passed as a C aggregate
-(class_values.py).
+(class_values.py) or is empty (empty_values.py).
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -60,16 +60,21 @@ def require_value(parser, dtype, coord):
 
 
 def require_class_operands(parser, types, coord):
-    """The by-value classes of a function type are those passed as C aggregates."""
+    """The by-value classes of a function type: C aggregates, and empty classes that no register holds.
+
+    `types` are the result and the parameters.
+    """
     from pcc.frontends.cpp.class_values import available
-    for dtype in types:
+    from pcc.frontends.cpp.empty_values import left_out, returned
+    for position, dtype in enumerate(types):
         owner = unqualified(dtype)
         if not is_class_type(owner):
             continue
         complete_layout = getattr(owner, "complete_layout", None)
         if complete_layout is not None and not owner.complete:
             complete_layout(coord)
-        if not available(parser, owner):
+        if not available(parser, owner) and not (
+                left_out(parser, owner, coord) if position else returned(parser, owner)):
             unsupported(coord, "function types with by-value classes require their call ABI")
 
 

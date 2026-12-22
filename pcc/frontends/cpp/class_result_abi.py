@@ -37,11 +37,12 @@ def classify_result(parser, dtype, coord):
     if not plain.complete:
         _unsupported(coord, 'class result ABI needs a complete class definition')
     from pcc.frontends.cpp.class_values import trivially_copied
+    from pcc.frontends.cpp.empty_values import empty_value
     if trivial_special_members(plain):
         # Classification only. Preserve the old declaration-only record path
         # without imposing this new physical transport's target requirement.
         return 'c-aggregate'
-    if trivially_copied(plain):
+    if trivially_copied(plain) or empty_value(plain):
         # Itanium ABI 3.1.1 looks at copies and destructors alone. Microsoft's
         # returns a class with a user-provided constructor through memory.
         if is_x86_64_windows_triple(parser.types.target_triple):

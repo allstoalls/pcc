@@ -102,6 +102,8 @@ def bind_defaulted_definitions(parser, definition):
             # An unused deleted defaulted declaration is valid. Aggregate
             # initialization can bypass it; do not manufacture a failing body.
             continue
+        if symbol.constexpr:
+            _check_constexpr(definition, symbol)
         construction_calls = {}
         if primary_plan is None:
             stores = lower_member_initializers(parser, definition, pending.this, {})
@@ -142,6 +144,27 @@ def bind_defaulted_definitions(parser, definition):
     # [class.ctor]/7 does not, however, implicitly define an unused defaulted
     # C1. An eager projected body could introduce an otherwise absent extern
     # data relocation merely because its class was declared.
+
+
+def _check_constexpr(definition, symbol):
+    """[dcl.fct.def.default]/2, [dcl.constexpr]/4,6: `constexpr T() = default;`.
+
+    The implicit constructor is constexpr if it initializes every member and
+    base. One that does not is an error, but in a class template specialization
+    it is an ordinary constructor.
+    """
+    from pcc.frontends.cpp.inheritance import base_chain
+    classes = [definition, *(base.definition for base in base_chain(definition.dtype))]
+    if not any(item.members or item.polymorphic for item in classes):
+        return
+    if any(getattr(member, 'default_initializer_tokens', None) is None for member in definition.members):
+        if getattr(definition.dtype, 'instantiation', None) is None:
+            raise CppDiagnostic('cpp.invalid-defaulted-constructor',
+                                'a constexpr constructor must initialize every member', symbol.coord)
+        symbol.constexpr = False
+        return
+    raise CppDiagnostic('cpp.unsupported.classes',
+                        'a defaulted constexpr constructor is implemented for classes without members', symbol.coord)
 
 
 def request_definition(parser, symbol):

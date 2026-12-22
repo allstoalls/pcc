@@ -207,7 +207,6 @@ NEGATIVE_CASES = (
     ("value-parameter-is-not-object", "template<int N> int f(){N=1;return N;}", "cpp.not-lvalue"),
     ("nondependent-bad-expression", "template<int N> int f(){return N;} template<class T> int unused(){return f<(1/0)>();}", "cpp.nonconstant-template-argument"),
     ("dependent-static-assert", "template<int N> int f(){static_assert(N>0);return N;}", "cpp.unsupported.template-static-assert"),
-    ("dependent-array-bound", "template<int N> int f(){int values[N];return 1;}", "cpp.unsupported.array-templates"),
     ("dependent-case-label", "template<int N> int f(int x){switch(x){case N:return 1;default:return 0;}}", "cpp.unsupported.switch-templates"),
     ("type-id-wins-empty-functional-cast", "template<int N> int f(){return N;} int run(){return f<int()>();}", "cpp.unsupported.template-type-arguments"),
     ("type-id-wins-function-parameter", "template<int N> int f(){return N;} int run(){return f<int(int)>();}", "cpp.unsupported.template-type-arguments"),

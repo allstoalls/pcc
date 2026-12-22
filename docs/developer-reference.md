@@ -584,8 +584,9 @@ still required `<unordered_map>`. Both compilers now reach
 
 The remaining work follows these checks in order.
 
-1. Start with `--only abort.cc` to isolate Highway's header dependencies.
-   Compile [the Highway dispatch units, `unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
+1. Compile [`unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
+   The six Highway units compile once its compiler check passes. Decide how
+   pcc answers that check.
    Count all C and C++ steps in the same build. Report Cython generation
    separately and count each generated object's compilation once.
 2. Link the updated extension, check its imports and exercise warnings and mutexes.

@@ -127,7 +127,6 @@ GAPS = (
     ('struct S{int k;}; struct H{ static S t[2]; }; S H::t[2]={{1},{2}}; int main(){ return H::t[1].k-2; }', 'cpp.unsupported.class-array-lifetime'),
     ('struct P { int f() { return 5; } }; struct H { int (P::*m)(); int k; }; static H hs[] = {{&P::f, 1}, {nullptr, 2}}; int main() { P p; return (p.*hs[0].m)()-5 + (hs[1].m != nullptr) + hs[1].k-2; }', 'cpp.unsupported.member-pointers'),
     ('struct P { virtual int f() { return 5; } int g(){return 1;} }; struct H { int (P::*m)(); int k; }; static H hs[] = {{&P::f, 1}, {&P::g, 2}}; int main() { P p; return (p.*hs[0].m)()-5 + (p.*hs[1].m)()-1; }', 'cpp.unsupported.member-pointers'),
-    ('int n=1;char*p=reinterpret_cast<char*>(n); int main(){return 0;}', 'cpp.unsupported.syntax'),
 )
 
 

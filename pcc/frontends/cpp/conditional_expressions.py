@@ -111,6 +111,8 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
     reject_pending('conditional expression', coord, condition, consequent, alternative)
     from pcc.frontends.cpp.parser import Expression
 
+    if consequent.xvalue_object is not None and alternative.xvalue_object is not None:
+        raise CppDiagnostic('cpp.unsupported.references', 'a conditional xvalue is not implemented', coord)
     condition_node = parser._convert(condition, 'bool', coord, contextual=True)
     parser._require_value(consequent, allow_void=True, allow_class=True)
     parser._require_value(alternative, allow_void=True, allow_class=True)
@@ -203,6 +205,9 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
 
 def comma_expression(parser, first, second, coord):
     reject_pending('comma expression', coord, first, second)
+    if second.xvalue_object is not None:
+        raise CppDiagnostic('cpp.unsupported.references', 'a comma expression with an xvalue result is not implemented',
+                            coord)
     from pcc.frontends.cpp.parser import Expression
 
     parser._require_value(first, allow_void=True, allow_class=True)

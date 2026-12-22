@@ -329,7 +329,6 @@ GAPS = (
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
     ('struct S{int x;int operator,(S b){return 3;}};int f(S s){return s,s;}', 'cpp.unsupported.syntax'),
     ('struct S{int x;};template<class T>T operator+(T a,int b){a.x+=b;return a;}int f(S s){return (s+3).x;}', 'cpp.unsupported.class-operators'),
-    ('template<class T>struct B{B(T v):v(v){}template<class U>U as()const{return (U)v;}T v;};double f(){B<int> b(3);return b.template as<double>();}', 'cpp.unsupported.templates'),
     ('template<class T>struct B{int f();explicit B(T){}};template<class T>int B<T>::f(){return 3;}int g(){B<int> b(1);return b.f();}', 'cpp.unsupported.template-id-declarators'),
     ('template<class T>struct B{static int n;explicit B(T){}};template<class T>int B<T>::n=3;int f(){return B<int>::n;}', 'cpp.unsupported.template-id-declarators'),
     ('const auto x=3;int f(){return x;}', 'cpp.unsupported.placeholder-types'),

@@ -12,6 +12,11 @@ leading C field; an empty base is allocated no storage. A dynamic base is
 the primary base and shares its table pointer (virtual_functions.py).
 Layouts that need tail-padding reuse, or a nonempty non-dynamic base after
 a new table pointer, remain explicit capability boundaries.
+
+[temp.dep]/3: the base of a class template may be a template parameter, a member
+type of one or a template-id of the parameters. retained_class_templates.py
+parses it for each specialization, where it is a class like any other, but
+unqualified lookup in the class does not examine it (visible_base).
 """
 from dataclasses import dataclass
 
@@ -33,6 +38,21 @@ class BaseSpecifier:
     dtype: object
     access: str
     coord: object
+    # Whether the base-specifier names a template parameter ([temp.dep]/3).
+    dependent: bool = False
+
+
+def visible_base(definition, name):
+    """The base in which unqualified lookup of `name` in this class continues, or None.
+
+    [temp.dep]/3: it does not examine a dependent base. A using-declaration
+    makes one member of it visible.
+    """
+    specifier = base_specifier(definition)
+    if specifier is None or specifier.dependent and all(
+            name != member for member, _ in definition.using_declarations):
+        return None
+    return specifier.dtype
 
 
 def base_specifier(definition):
@@ -102,26 +122,27 @@ def parse_base_clause(parser, definition_keyword, dtype):
         access = parser.cursor.take().value
         if parser._peek().value == "virtual":
             unsupported("virtual base classes are not implemented", parser._peek().coord)
+    from pcc.frontends.cpp.retained_class_templates import names_argument
+    dependent = names_argument(parser, parser.cursor.position, ("{", ","))
     name = parser._name()
-    symbol = parser.scope.resolve_name(name)
+    symbol = parser._template_named(parser.scope.resolve_name(name))
     from pcc.frontends.cpp.templates import TypeParameter
     from pcc.frontends.cpp.class_templates import InjectedClassPattern
     from pcc.frontends.cpp.classes import ClassType, require_complete
     if (name.template_arguments if hasattr(name, "template_arguments") else False) or parser._peek().value == "<":
         # [temp.dep]/3: a concrete simple-template-id base has the same
         # definition-point binding as an ordinary nondependent named base.
-        # This bounded owner admits only class-template declarations; the
-        # existing ordinary-class and dependent base boundaries stay closed.
-        instantiated = getattr(dtype, "instantiation", None) is not None
-        if (not instantiated and not isinstance(dtype, InjectedClassPattern) or symbol is None
-                or symbol.kind != "class-template" or parser._peek().value != "<"):
-            unsupported("class template-id bases are not implemented", name.coord)
+        if symbol is None or symbol.kind != "class-template" or parser._peek().value != "<":
+            unsupported("this template-id base is not implemented", name.coord)
         from pcc.frontends.cpp.class_templates import specialize
-        if instantiated:
+        if not isinstance(dtype, InjectedClassPattern):
             base = specialize(parser, symbol, name.coord)
-            _require_trivial_empty_base(base, name.coord)
+            require_complete(base, name.coord)
+            if base.is_final:
+                raise CppDiagnostic("cpp.derive-final-class",
+                                    "cannot derive from final class '" + base.name + "'", name.coord)
             _require_single_base(parser)
-            return BaseSpecifier(base, access, name.coord)
+            return BaseSpecifier(base, access, name.coord, dependent)
         previous = getattr(parser, 'class_template_member_declaration', False)
         previous_alias = getattr(parser, 'class_template_member_alias', False)
         parser.class_template_member_declaration = True
@@ -160,7 +181,7 @@ def parse_base_clause(parser, definition_keyword, dtype):
                             "cannot derive from final class '" + base.name + "'", name.coord)
     _require_single_base(parser)
     del colon
-    return BaseSpecifier(base, access, name.coord)
+    return BaseSpecifier(base, access, name.coord, dependent)
 
 
 def using_declaration(parser, definition):

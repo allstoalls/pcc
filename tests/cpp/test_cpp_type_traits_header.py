@@ -110,8 +110,6 @@ int main(){return std::is_same_v<Result,int> && std::is_trivially_copyable_v<int
      "using X=typename W<int>::type;", "cpp.member-access"),
     ("template<class T>struct S{};template<class T>struct W{using type=typename S<T>::missing;};"
      "using X=typename W<int>::type;", "cpp.no-member"),
-    ("template<int N>struct S{using type=int;};template<int N>struct W{using type=typename S<N+1>::type;};",
-     "cpp.unsupported.class-templates"),
 ))
 def test_dependent_alias_keeps_unowned_or_invalid_shapes_closed(source, code):
     with pytest.raises(CppDiagnostic) as error:

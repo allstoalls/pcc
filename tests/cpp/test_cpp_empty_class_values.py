@@ -158,7 +158,6 @@ GAPS = (
     ('union E{};int f(E){return 1;}int run(){E e;return f(e);}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);struct E{};int f(E){return 5;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);int run(){return 1;}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};int f(int a,E){return a;}int run(){int(*p)(int,E)=f;return p(3,E{});}', 'cpp.unsupported.function-pointers'),
     ('struct E{};int f(E,...){return 3;}int run(){return f(E{},1);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};struct H{int f(E,int a){return a;}};int run(){H h;return h.f(E{},3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};struct H{static int f(E,int a){return a;}};int run(){return H::f(E{},3);}', 'cpp.unsupported.class-value-abi'),

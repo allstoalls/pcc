@@ -19,7 +19,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import same_type
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, _mangle_type, encoded_operator, scalar_mangling_code, unqualified,
+    ConstType, PointerType, ReferenceType, _mangle_type, encoded_operator, scalar_mangling_code, unqualified,
 )
 
 
@@ -204,6 +204,9 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
                                                 and getattr(parser, 'member_template_instance', None) is None):
         raise CppDiagnostic("cpp.unsupported.member-templates", "member calls in templates require dependent lookup", coord)
     arguments = [parser._decay_array(arg) for arg in arguments]
+    from pcc.frontends.cpp.member_template_calls import call as call_template, has_templates
+    if has_templates(group):  # An operator expression names its member without a template-id.
+        return call_template(parser, group, object_expression, arguments, coord, virtual_dispatch=virtual_dispatch)
     # Use the same partial-order conversion owner as ordinary overloads. The
     # implicit-object candidate is local; canonical explicit signatures remain
     # unchanged for redeclaration identity and ABI encoding.
@@ -228,6 +231,7 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     if getattr(selected, 'class_result_abi', None) is not None:
         from pcc.frontends.cpp.class_result_calls import selected_call
         from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
+        operands = arguments
         bound, arguments = materialize_arguments(parser, arguments, selected.parameters, coord,
                                                  result_type=selected.dtype)
         converted = convert_call_arguments(parser, arguments, selected.parameters, coord)
@@ -243,6 +247,7 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     from pcc.frontends.cpp.references import (
         check_bound_temporaries, convert_call_arguments, materialize_arguments,
     )
+    operands = arguments
     bound, arguments = materialize_arguments(
         parser, arguments, selected.parameters, coord, result_type=selected.dtype)
     check_bound_temporaries(bound, selected.dtype, coord)
@@ -270,9 +275,14 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     # argument. Capture once before evaluating arguments; do not rely on C's
     # argument evaluation order, or repeat an effectful object expression.
     node = c_ast.StmtExpr(c_ast.Compound([temporary, *bound, call], coord), coord)
+    fact = None
+    from pcc.frontends.cpp.constant_calls import call_fact, names_object
+    if (not isinstance(selected.dtype, ReferenceType) and not getattr(selected, "method_virtual", False)
+            and names_object(parser, object_expression.node)):
+        fact = call_fact(parser, selected, operands, coord)
     from pcc.frontends.cpp.references import call_result, ordinary_class_result_context
     return call_result(node, selected.dtype, coord, selected=selected,
-                       allow_class=ordinary_class_result_context(parser))
+                       allow_class=ordinary_class_result_context(parser), constant_fact=fact)
 
 
 def is_static_group(group):
@@ -309,6 +319,7 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None):
     from pcc.frontends.cpp.references import (
         check_bound_temporaries, convert_call_arguments, materialize_arguments,
     )
+    operands = arguments
     bound, arguments = materialize_arguments(
         parser, arguments, selected.parameters, coord, result_type=selected.dtype)
     converted = convert_call_arguments(parser, arguments, selected.parameters, coord)
@@ -322,8 +333,14 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None):
     node = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
     if bound:
         node = c_ast.StmtExpr(c_ast.Compound([*bound, node], coord), coord)
+    fact = None
+    if not isinstance(selected.dtype, ReferenceType) and (
+            discarded_base is None or isinstance(discarded_base, c_ast.UnaryOp) and discarded_base.op == "&"
+            and isinstance(discarded_base.expr, c_ast.ID)):  # Naming an object is no obstacle, reading one is.
+        from pcc.frontends.cpp.constant_calls import call_fact
+        fact = call_fact(parser, selected, operands, coord)
     if discarded_base is not None:
         node = c_ast.ExprList([discarded_base, node], coord)
     from pcc.frontends.cpp.references import call_result, ordinary_class_result_context
     return call_result(node, selected.dtype, coord, selected=selected,
-                       allow_class=ordinary_class_result_context(parser))
+                       allow_class=ordinary_class_result_context(parser), constant_fact=fact)

@@ -28,6 +28,9 @@ def parse_decltype(parser):
                             "function entity decltype requires overload/type formation", token.coord)
     if expression.decltype_entity is not None:
         return expression.decltype_entity
+    if expression.xvalue_object is not None:
+        from pcc.frontends.cpp.references import rvalue_reference
+        return rvalue_reference(expression.xvalue_object.dtype, token.coord)
     if expression.lvalue or expression.assignment_result:
         from pcc.frontends.cpp.types import ReferenceType, array_type, function_type
         if array_type(expression.dtype) or function_type(expression.dtype) or getattr(expression, "bit_field", False):

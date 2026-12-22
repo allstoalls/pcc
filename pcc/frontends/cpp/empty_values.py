@@ -19,8 +19,15 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ReferenceType, unqualified
 
 
+def _only_trivial_default(definition):
+    """Whether the declared constructors of an empty class are at most a public `T() = default;`."""
+    return all(getattr(constructor, "constructor_defaulted", False) and not constructor.parameters
+               and constructor.access == "public" and not constructor.constructor_explicit
+               for constructor in definition.constructors.overloads)
+
+
 def empty_value(dtype):
-    """A complete empty class that has only implicit, trivial special members."""
+    """A complete empty class whose special members are implicit or defaulted, and trivial."""
     from pcc.frontends.cpp.classes import ClassType
     from pcc.frontends.cpp.inheritance import base_chain
     owner = unqualified(dtype)
@@ -28,7 +35,7 @@ def empty_value(dtype):
         return False
     for step in [owner, *base_chain(owner)]:
         definition = step.definition
-        if (definition.members or definition.polymorphic or definition.constructors.overloads
+        if (definition.members or definition.polymorphic or not _only_trivial_default(definition)
                 or definition.destructor is not None):
             return False
     return True

@@ -28,7 +28,11 @@ def parse(parser):
         if literal.kind != "STRING_LITERAL":
             raise CppDiagnostic("cpp.invalid-static-assert", "static_assert requires a string literal message",
                                 literal.coord)
-        message = ": " + decode(literal.value, literal.coord).decode("utf-8", "replace")
+        data = decode(literal.value, literal.coord)
+        while parser._peek().kind == "STRING_LITERAL":  # [lex.phases]/6
+            literal = parser.cursor.take()
+            data += decode(literal.value, literal.coord)
+        message = ": " + data.decode("utf-8", "replace")
     parser._expect(")")
     parser._expect(";")
     if fact is not None and fact.status == NOT_CONSTANT:
