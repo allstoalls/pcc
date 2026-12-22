@@ -34,7 +34,8 @@ print(next(iterator))
         calls.append(len(re.findall(r"call[^\n]*@py_gen_frame_save\(", body.group(1))))
         # The current private-frame path moves the local owner into its
         # matching frame slot at each yield. Terminal frame_set(None) calls
-        # are not save operations and cannot satisfy this control.
+        # are not save operations and cannot satisfy this control. The frame
+        # also keeps the exception context that was current before the generator.
         saved = re.findall(
             r"call[^\n]*@py_gen_frame_move\(ptr [^,]+, i64 ([0-9]+), "
             r"ptr %(seed|first|second|\.handled\.base)\.addr\.[^,]+, i64 (%gen\.save\.owned\.i64\.[^)]+)\)",

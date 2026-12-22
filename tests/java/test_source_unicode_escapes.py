@@ -120,6 +120,14 @@ INVALID += [
     ("sub-does-not-close-string", "UnicodeEscapes", original("return 42;") + '"\x1a'),
     ("sub-does-not-hide-malformed-escape", "UnicodeEscapes", original("return 42;") + r"\u00G0" + "\x1a"),
 ]
+# The JLS rejects these sources and so does the owned frontend, but javac 21
+# accepts them: it takes any Unicode digit in an escape (JLS 3.3 lists ASCII
+# ones), a SUB that is not the last input character (JLS 3.5) and an escaped
+# surrogate pair in one character literal (JLS 3.10.4).
+JAVAC_ACCEPTS = {
+    "non-ascii-hex-digit", "surrogate-pair-is-two-code-units", "sub-before-space",
+    "sub-before-lf", "two-terminal-subs", "escaped-sub-before-space",
+}
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -332,5 +340,6 @@ def test_identical_escaped_originals_match_raw_jdk(shard, tmp_path, monkeypatch,
 @pytest.mark.xdist_group(name="java-raw-reference")
 def test_identical_invalid_escaped_originals_are_rejected_by_jdk(tmp_path, request):
     compile_reference_batch(tmp_path, request, INVALID, runtime=False)
-    for name, *_ in INVALID:
-        assert int((tmp_path / name / "compiler-status.txt").read_text()) != 0, name
+    accepted = {name for name, *_ in INVALID
+                if int((tmp_path / name / "compiler-status.txt").read_text()) == 0}
+    assert accepted <= JAVAC_ACCEPTS, accepted - JAVAC_ACCEPTS
