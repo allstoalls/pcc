@@ -46,7 +46,7 @@ int cpp_test_entry() { return (int)run(); }
     ('builtins', 33045180, r'''
 static int g1 = 1, g2 = 2;
 int cpp_test_entry() {
-  unsigned char b = 7; bool t = false; short sh = -3; long l = 10; int *p = &g1; unsigned u = 5;
+  unsigned char b = 7; bool t = false; short sh = -3; long long l = 10; int *p = &g1; unsigned u = 5;
   long s = __atomic_load_n(&b, __ATOMIC_SEQ_CST);
   __atomic_store_n(&b, 255, __ATOMIC_SEQ_CST); s = s * 10 + (__atomic_load_n(&b, __ATOMIC_ACQUIRE) == 255);
   __atomic_store_n(&t, true, __ATOMIC_RELEASE); s = s * 10 + t + __atomic_exchange_n(&t, false, 5) + t;
@@ -56,10 +56,10 @@ int cpp_test_entry() {
   ok = __atomic_compare_exchange_n(&p, &e, &g2, false, 5, 5); s = s * 10 + ok + (p == &g2) * 2 + *__atomic_load_n(&p, 2);
   unsigned char x = 254; ok = __atomic_compare_exchange_n(&b, &x, 3, true, 5, 0); s = s * 10 + ok + (x == 255) * 2 + (b == 255) * 4;
   __atomic_thread_fence(5); __atomic_signal_fence(5);
-  long r; int ri; unsigned long long ur; 
-  s = s * 2 + __builtin_mul_overflow(l, 1L << 62, &r); s = s * 2 + __builtin_mul_overflow(l, 3L, &r) + r;
+  long long r; int ri; unsigned long long ur;
+  s = s * 2 + __builtin_mul_overflow(l, 1LL << 62, &r); s = s * 2 + __builtin_mul_overflow(l, 3LL, &r) + r;
   s = s * 2 + __builtin_add_overflow(2147483647, 1, &ri) + (ri < 0); s = s * 2 + __builtin_sub_overflow(1ull, 2ull, &ur) + (ur == ~0ull);
-  s = s * 2 + __builtin_mul_overflow(-4L, 2L, &r) + r;
+  s = s * 2 + __builtin_mul_overflow(-4LL, 2LL, &r) + r;
   return (int)s;
 }
 '''),
