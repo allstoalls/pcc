@@ -15,7 +15,8 @@ not rebuilding all of CPython.
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
 | `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
-| `os` | skeleton | env, getcwd, exists, path submodule |
+| `os` | finite port | Environment, paths, files, directories, file descriptors and `pipe`. No `fork`, `exec` or `dup2`. On Windows `dup`, `fstat`, `pipe`, `chdir` and `rename` raise `NotImplementedError`. |
+| `errno` | finite port | The names that Linux and macOS share, with each system's values |
 | `os.path` | skeleton | join, basename, dirname, exists |
 | `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
 | `asyncio` | port | Native TCP streams use kqueue on macOS arm64, epoll on Linux x86_64 and arm64, and WSAPoll on Windows x86_64. [Stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |

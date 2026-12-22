@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from pcc.frontends.python.codegen.kernel_intrinsics import KERNEL_INTRINSICS
 from pcc.frontends.python.codegen.unsafe_lowering import (
     UNSAFE_INTRINSICS,
     _UNSAFE_INTRINSIC_FAMILIES,
@@ -44,12 +45,13 @@ DIRECT_DISPATCH_INTRINSICS = frozenset({
     "directory_error",
     "directory_next",
     "directory_open",
+    "windows_socket_poll_many",
     "windows_full_path",
     "windows_real_path",
     "windows_tempdir_create",
     "windows_tempdir_remove_owned",
     "windows_tempdir_close_owned",
-})
+}) | frozenset(KERNEL_INTRINSICS)
 
 
 def _unsafe_mixin_methods() -> dict[str, ast.FunctionDef]:
@@ -83,6 +85,10 @@ def _direct_dispatch_intrinsics() -> tuple[str, ...]:
                 and test.left.id == "intrinsic" and len(test.ops) == 1):
             continue
         operand = test.comparators[0]
+        if isinstance(operand, ast.Name) and operand.id == "KERNEL_INTRINSICS":
+            assert isinstance(statement.body[-1], ast.Return)
+            names.extend(KERNEL_INTRINSICS)
+            continue
         if isinstance(test.ops[0], ast.Eq):
             literals = [operand]
         elif isinstance(test.ops[0], ast.In) and isinstance(operand, ast.Tuple):

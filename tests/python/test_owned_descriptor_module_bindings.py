@@ -63,7 +63,7 @@ def probe(path):
         assert re.search(r'(%[\w.]+) = call ptr \(\) @'+producer+r'\(\)\n  store ptr \1, ptr %owned.module.member\.'+member,initializer)
         assert re.search(r'call i64 \(ptr, ptr, ptr\) @py_module_attr_set[^\n]*@.pyattr\.'+member+r'[, ]',initializer)
     for member in NATIVE_OS_DESCRIPTOR_CONSTANTS:
-        assert native_os_descriptor_constant(member,platform) is not None
+        assert native_os_descriptor_constant(member,platform,'x86_64') is not None
         assert re.search(r'call i64 \(ptr, ptr, ptr\) @py_module_attr_set[^\n]*@.pyattr\.'+member+r'[, ]',initializer)
     # One collector: no address lease is taken (item 2 (d)).
     assert 'pcc_gc_foreign_lease_acquire' not in initializer and 'pcc_gc_foreign_lease_release' not in initializer

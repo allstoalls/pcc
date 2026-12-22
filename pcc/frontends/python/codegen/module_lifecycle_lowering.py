@@ -105,7 +105,7 @@ class ModuleLifecycleLoweringMixin:
         module_name = self._pooled_cstr_ptr("os", ".owned.module.os")
         members = [(name, producer, None) for name, producer in NATIVE_OS_OWNED_CALLABLES]
         for name in NATIVE_OS_DESCRIPTOR_CONSTANTS:
-            value = native_os_descriptor_constant(name, self._target_sys_platform_text())
+            value = native_os_descriptor_constant(name, self._target_sys_platform_text(), self._target_machine_text())
             if value is not None:
                 members.append((name, "py_int_from_i64", value))
         for name, producer, constant in members:

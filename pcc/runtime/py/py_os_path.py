@@ -489,6 +489,11 @@ def _os_raise_errno(number: int, first, second) -> None:
     pcc_gc_frame_leave(borrowed)
 
 
+@c_abi_export("py_os_raise_path_errno")
+def py_os_raise_path_errno(number: int, path) -> None:
+    _os_raise_errno(number, path, null())
+
+
 @c_abi_export("py_os_unlink")
 def py_os_unlink(path):
     item, owned = _coerce_path_str(path)

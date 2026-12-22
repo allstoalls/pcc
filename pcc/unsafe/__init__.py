@@ -636,6 +636,23 @@ def sync_file(fd: int) -> int:
     _trap("sync_file")
 
 
+def open_pipe(descriptors: Any) -> int:
+    """Store the read and write ends of a new pipe as two i32 at DESCRIPTORS.
+
+    On Linux both are close-on-exec from the start; on Darwin the caller sets
+    that. Returns zero or a negative errno.
+    """
+    _trap("open_pipe")
+
+
+def change_directory(path: Any) -> int:
+    """Make the NUL-terminated PATH the current directory.
+
+    Returns zero or a negative errno.
+    """
+    _trap("change_directory")
+
+
 def fstat_fields(fd: int, fields: Any) -> int:
     """Fill signed i64 slots at FIELDS (room for 20) from fstat(fd).
 
@@ -1700,6 +1717,8 @@ __all__ = [
     "symlink_file",
     "utimens_file",
     "sync_file",
+    "open_pipe",
+    "change_directory",
     "fstat_fields",
     "stat_fields",
     "lstat_fields",

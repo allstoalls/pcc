@@ -1052,7 +1052,7 @@ class NameLoweringMixin:
                             "os.pwrite": "py_os_pwrite_function", "os.ftruncate": "py_os_ftruncate_function"}[builtin_value]
                 return self._emit_owned_namespace_runtime_value(provider, (), expr)
             if builtin_value is not None and builtin_value.startswith("os.O_"):
-                flag = native_os_descriptor_constant(builtin_value[3:], self._target_sys_platform_text())
+                flag = native_os_descriptor_constant(builtin_value[3:], self._target_sys_platform_text(), self._target_machine_text())
                 if flag is not None:
                     return self._emit_native_module_constant({"value_kind": "int", "value": flag})
             if builtin_value == "tempfile.mkdtemp":

@@ -191,6 +191,8 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "symlink_file": ("symlink", "__error"),
         "utimens_file": ("utimensat", "__error"),
         "sync_file": ("fsync", "__error"),
+        "open_pipe": ("pipe", "__error"),
+        "change_directory": ("chdir", "__error"),
         "fstat_fields": ("fstat", "__error"),
         "stat_fields": ("stat", "__error"),
         "lstat_fields": ("lstat", "__error"),

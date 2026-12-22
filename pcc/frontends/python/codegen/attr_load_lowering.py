@@ -154,7 +154,7 @@ class AttrLoadLoweringMixin:
                 if "os" in getattr(self, "_sibling_module_inits", ()):
                     return ("module", "os", expr.name)
                 return ("runtime", provider, ())
-            flag = native_os_descriptor_constant(expr.name, self._target_sys_platform_text())
+            flag = native_os_descriptor_constant(expr.name, self._target_sys_platform_text(), self._target_machine_text())
             if flag is not None:
                 if "os" in getattr(self, "_sibling_module_inits", ()):
                     return ("module", "os", expr.name)

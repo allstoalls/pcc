@@ -143,6 +143,8 @@ UNSAFE_INTRINSICS = frozenset(
         "symlink_file",
         "utimens_file",
         "sync_file",
+        "open_pipe",
+        "change_directory",
         "fstat_fields",
         "stat_fields",
         "lstat_fields",
@@ -421,6 +423,8 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'symlink_file',
         'utimens_file',
         'sync_file',
+        'open_pipe',
+        'change_directory',
         'fstat_fields',
         'stat_fields',
         'lstat_fields',
@@ -1812,23 +1816,8 @@ class UnsafeIntrinsicMixin:
             name=self._fresh("unsafe.mtime"),
         )
 
-    def _emit_unsafe_intrinsic_call(
-        self,
-        intrinsic: str,
-        expr: Call,
-    ) -> ir.Value:
-        if intrinsic in ("c_abi_sizeof", "c_abi_alignof"):
-            from pcc.frontends.python.codegen.typed_indirect_abi import emit_layout
-            return emit_layout(self, intrinsic, expr)
-        if intrinsic == "call_c_abi":
-            from pcc.frontends.python.codegen.typed_indirect_abi import emit_call
-            return emit_call(self, expr)
-        if intrinsic == "call_void_i32":
-            self._unsafe_expect_arity(intrinsic, expr, 2)
-            signature = ir.FunctionType(_VOID, [_I32])
-            function = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), signature.as_pointer())
-            self.builder.call(function, [self._unsafe_i32_arg(expr.args[1])])
-            return self._unsafe_void_result()
+    def _emit_unsafe_windows_only(self, intrinsic: str, expr: Call) -> ir.Value:
+        """Operations of the Windows runtime; elsewhere NULL or ENOSYS."""
         if intrinsic == "windows_socket_poll_many":
             self._unsafe_expect_arity(intrinsic, expr, 3)
             if self._target_sys_platform_text() != "win32":
@@ -1848,14 +1837,36 @@ class UnsafeIntrinsicMixin:
             function = self._declare_external_function(symbol, _CSTR, [_CSTR, _CSTR, _I64])
             return self.builder.call(function, [self._unsafe_ptr_arg(expr.args[0]),
                 self._unsafe_ptr_arg(expr.args[1]), self._unsafe_i64_arg(expr.args[2])])
-        if intrinsic in ("windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned"):
-            count = 2 if intrinsic == "windows_tempdir_create" else 1
-            self._unsafe_expect_arity(intrinsic, expr, count)
-            if self._target_sys_platform_text() != "win32":
-                return ir.Constant(_I64, -38)
-            symbol = "pcc_win_" + intrinsic[len("windows_"):]
-            function = self._declare_external_function(symbol, _I64, [_CSTR] * count)
-            return self.builder.call(function, [self._unsafe_ptr_arg(arg) for arg in expr.args])
+        count = 2 if intrinsic == "windows_tempdir_create" else 1
+        self._unsafe_expect_arity(intrinsic, expr, count)
+        if self._target_sys_platform_text() != "win32":
+            return ir.Constant(_I64, -38)
+        symbol = "pcc_win_" + intrinsic[len("windows_"):]
+        function = self._declare_external_function(symbol, _I64, [_CSTR] * count)
+        return self.builder.call(function, [self._unsafe_ptr_arg(arg) for arg in expr.args])
+
+    def _emit_unsafe_intrinsic_call(
+        self,
+        intrinsic: str,
+        expr: Call,
+    ) -> ir.Value:
+        if intrinsic in ("c_abi_sizeof", "c_abi_alignof"):
+            from pcc.frontends.python.codegen.typed_indirect_abi import emit_layout
+            return emit_layout(self, intrinsic, expr)
+        if intrinsic == "call_c_abi":
+            from pcc.frontends.python.codegen.typed_indirect_abi import emit_call
+            return emit_call(self, expr)
+        if intrinsic == "call_void_i32":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            signature = ir.FunctionType(_VOID, [_I32])
+            function = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), signature.as_pointer())
+            self.builder.call(function, [self._unsafe_i32_arg(expr.args[1])])
+            return self._unsafe_void_result()
+        if intrinsic in (
+            "windows_socket_poll_many", "windows_full_path", "windows_real_path",
+            "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
+        ):
+            return self._emit_unsafe_windows_only(intrinsic, expr)
         if intrinsic in ("directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close"):
             from pcc.frontends.python.codegen.platform_directory import emit as emit_directory
             return emit_directory(self, intrinsic, expr)
@@ -3700,6 +3711,29 @@ class UnsafeIntrinsicMixin:
                 )
             raise NotImplementedError(
                 "pcc.unsafe.sync_file supports Darwin libSystem and Linux x86_64 raw syscalls"
+            )
+        if intrinsic in ("open_pipe", "change_directory"):
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            pointer = self._unsafe_ptr_arg(expr.args[0])
+            platform_name = self._target_sys_platform_text()
+            if platform_name == "darwin":
+                function = self._declare_external_function(
+                    "pipe" if intrinsic == "open_pipe" else "chdir", _I32, [_CSTR])
+                raw = self.builder.call(
+                    function, [pointer], name=self._fresh("unsafe." + intrinsic + ".i32"))
+                return self._unsafe_darwin_errno_result(raw, intrinsic)
+            if platform_name != "linux":
+                # No owned provider: ENOSYS.
+                return ir.Constant(_I64, -38)
+            zero = ir.Constant(_I64, 0)
+            # pipe2(descriptors, O_CLOEXEC) or chdir(path).
+            opens = intrinsic == "open_pipe"
+            return self._unsafe_linux_syscall6(
+                ir.Constant(_I64, 293 if opens else 80),
+                self.builder.ptrtoint(pointer, _I64),
+                ir.Constant(_I64, 0x80000 if opens else 0),
+                zero, zero, zero, zero,
+                name=self._fresh("unsafe." + intrinsic + ".syscall"),
             )
         if intrinsic == "fstat_fields":
             return self._emit_unsafe_fstat_fields(expr)

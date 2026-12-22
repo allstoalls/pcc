@@ -11,8 +11,8 @@ import os as _native_os
 import sys as _native_sys
 
 from pcc.unsafe import (
-    fd_control, free, fstat_fields, load_i32, load_i64, malloc, ptr_is_null, stack_alloc,
-    store_i32, strlen, sync_file, terminal_window_size,
+    change_directory, fd_control, free, fstat_fields, load_i32, load_i64, malloc, open_pipe,
+    ptr_is_null, seek_file, stack_alloc, store_i32, strlen, sync_file, terminal_window_size,
 )
 from pcc.stdlib import _structseq
 
@@ -59,6 +59,7 @@ _os_symlink = extern("py_os_symlink", (c_obj, c_obj, c_int64), c_obj)
 _os_utime_ns = extern("py_os_utime_ns", (c_obj, c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_obj)
 _os_read = extern("pcc_platform_read", (c_int64, c_rawptr, c_int64), c_int64)
 _read_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
+_bytes_data = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 _os_write = extern("py_os_write", (c_int, c_obj), c_int)
 _os_unlink = extern("py_os_unlink", (c_obj,), c_obj)
 _os_rmdir = extern("py_os_rmdir", (c_obj,), c_obj)
@@ -115,6 +116,10 @@ F_OK: int = 0
 R_OK: int = 4
 W_OK: int = 2
 X_OK: int = 1
+
+SEEK_SET: int = 0
+SEEK_CUR: int = 1
+SEEK_END: int = 2
 
 name: str = "nt" if _platform_name == "win32" else "posix"
 sep: str = "\\" if _platform_name == "win32" else "/"
@@ -198,6 +203,42 @@ def dup(fd, /):
     if result < 0:
         _os_error(-result)
     return result
+
+
+def lseek(fd, position, whence, /):
+    """Set the position of a file descriptor and return the new position."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.lseek(fd, position, whence)
+    number = _native_c_int(fd)
+    offset = _native_integer(position)
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    distance = _fd_integer(offset, overflow)
+    if load_i32(overflow, 0):
+        raise OverflowError("Python int too large to convert to C long")
+    result = seek_file(number, distance, _native_c_int(whence))
+    if result < 0:
+        # libSystem reports through errno; the other targets return it.
+        _os_error(_errno_get() if _platform_name == "darwin" else -result)
+    return result
+
+
+def pipe():
+    """Create a pipe; its (read, write) descriptors are not inheritable."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.pipe()
+    if _platform_name == "win32":
+        raise NotImplementedError("native os.pipe requires an owned Windows provider")
+    pair = stack_alloc(8)
+    status = open_pipe(pair)
+    if status < 0:
+        _os_error(-status)
+    reader = load_i32(pair, 0)
+    writer = load_i32(pair, 4)
+    if _platform_name == "darwin":
+        fd_control(reader, 2, 1)  # F_SETFD, FD_CLOEXEC
+        fd_control(writer, 2, 1)
+    return reader, writer
 
 
 def isatty(fd, /):
@@ -755,6 +796,23 @@ def getcwd():
     return result
 
 
+def chdir(path):
+    """Change the current working directory to the specified path."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.chdir(path)
+    if isinstance(path, int):
+        raise NotImplementedError("owned os.chdir to a file descriptor is not implemented")
+    if _platform_name == "win32":
+        raise NotImplementedError("native os.chdir requires an owned Windows provider")
+    encoded = fsencode(path)
+    if b"\0" in encoded:
+        raise ValueError("embedded null byte")
+    # The local keeps the bytes, and their final NUL, alive during the call.
+    status = change_directory(_bytes_data(encoded))
+    if status < 0:
+        _os_error(-status, path)
+
+
 def cpu_count():
     if _native_sys.implementation.name != "pcc":
         return _native_os.cpu_count()
@@ -1079,6 +1137,20 @@ def rmdir(path, *, dir_fd=None):
     if _error_pending():
         raise
     return result
+
+
+def removedirs(name):
+    """Remove a leaf directory and every parent that becomes empty."""
+    rmdir(name)
+    head, tail = path.split(name)
+    if not tail:
+        head, tail = path.split(head)
+    while head and tail:
+        try:
+            rmdir(head)
+        except OSError:
+            break
+        head, tail = path.split(head)
 
 
 def replace(src, dst, *, src_dir_fd=None, dst_dir_fd=None):

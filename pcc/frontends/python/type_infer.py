@@ -783,6 +783,8 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "symlink_file": TYPE_INT,
     "utimens_file": TYPE_INT,
     "sync_file": TYPE_INT,
+    "open_pipe": TYPE_INT,
+    "change_directory": TYPE_INT,
     "fstat_fields": TYPE_INT,
     "stat_fields": TYPE_INT,
     "lstat_fields": TYPE_INT,

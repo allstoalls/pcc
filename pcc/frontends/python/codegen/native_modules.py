@@ -765,7 +765,7 @@ class NativeModuleAliasMixin:
                         "pwrite": "py_os_pwrite_function", "ftruncate": "py_os_ftruncate_function"}.get(attr_name)
             if provider is not None:
                 return self._emit_owned_namespace_runtime_value(provider, ())
-            flag = native_os_descriptor_constant(attr_name, self._target_sys_platform_text())
+            flag = native_os_descriptor_constant(attr_name, self._target_sys_platform_text(), self._target_machine_text())
             if flag is not None:
                 if "os" in getattr(self, "_sibling_module_inits", ()):
                     value_slot = self._emit_slot_call_module_value("os", attr_name, None, "owned.module.constant")
@@ -1295,7 +1295,7 @@ class NativeModuleAliasMixin:
         if import_module == "os":
             return all(
                 attr_name in ("path", "name", "sep", "linesep", "altsep", "pathsep", "urandom", "fdopen", "open", "close", "mkdir", "pwrite", "ftruncate")
-                or native_os_descriptor_constant(attr_name, self._target_sys_platform_text()) is not None
+                or native_os_descriptor_constant(attr_name, self._target_sys_platform_text(), self._target_machine_text()) is not None
                 for attr_name, _as_name in stmt.names
             )
         if import_module == "time":
@@ -1493,7 +1493,7 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(local_name, "os.path")
                 continue
             if import_module == "os" and (attr_name in ("fdopen", "open", "close", "mkdir", "pwrite", "ftruncate")
-                    or native_os_descriptor_constant(attr_name, self._target_sys_platform_text()) is not None):
+                    or native_os_descriptor_constant(attr_name, self._target_sys_platform_text(), self._target_machine_text()) is not None):
                 self._register_native_builtin_value_alias(local_name, "os." + attr_name)
                 continue
             if attr_name == "urandom" and import_module == "os":

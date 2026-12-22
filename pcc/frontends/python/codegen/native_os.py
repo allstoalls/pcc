@@ -43,11 +43,17 @@ NATIVE_OS_DESCRIPTOR_CONSTANTS = (
 )
 
 
-def native_os_descriptor_constant(name: str, platform: str):
+def native_os_descriptor_constant(name: str, platform: str, machine: str):
     common = {"O_RDONLY": 0, "O_WRONLY": 1, "O_RDWR": 2, "O_ACCMODE": 3}
     if name in common:
         return common[name]
     if platform == "linux":
+        if machine in ("aarch64", "arm64"):
+            # Its own values; the x86-64 bits mean O_DIRECT and O_LARGEFILE.
+            if name == "O_DIRECTORY":
+                return 16384
+            if name == "O_NOFOLLOW":
+                return 32768
         return {"O_CREAT": 64, "O_EXCL": 128, "O_TRUNC": 512, "O_APPEND": 1024,
                 "O_NONBLOCK": 2048, "O_DIRECTORY": 65536, "O_NOFOLLOW": 131072,
                 "O_CLOEXEC": 524288}.get(name)

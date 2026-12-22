@@ -1,11 +1,11 @@
 """pcc.stdlib.errno - POSIX error numbers.
 
-Scope: the values pcc and the build tools actually test against.
+Scope: the POSIX names that both Linux and Darwin define.
 
 Codes 1..34 agree between Linux and Darwin **except** EAGAIN/EDEADLK, which
 are swapped (Linux EAGAIN=11 EDEADLK=35, Darwin EAGAIN=35 EDEADLK=11). Those
-two are selected by platform; assuming a single table silently produced the
-wrong EAGAIN on Darwin.
+two and all later codes are selected by platform; assuming a single table
+silently produced the wrong EAGAIN on Darwin.
 """
 from __future__ import annotations
 
@@ -50,6 +50,62 @@ EPIPE = 32
 EDOM = 33
 ERANGE = 34
 
+# Darwin value, then the generic Linux one of x86-64 and arm64.
+ENOTBLK = 15
+EINPROGRESS = 36 if _DARWIN else 115
+EALREADY = 37 if _DARWIN else 114
+ENOTSOCK = 38 if _DARWIN else 88
+EDESTADDRREQ = 39 if _DARWIN else 89
+EMSGSIZE = 40 if _DARWIN else 90
+EPROTOTYPE = 41 if _DARWIN else 91
+ENOPROTOOPT = 42 if _DARWIN else 92
+EPROTONOSUPPORT = 43 if _DARWIN else 93
+ESOCKTNOSUPPORT = 44 if _DARWIN else 94
+EOPNOTSUPP = 102 if _DARWIN else 95
+ENOTSUP = 45 if _DARWIN else 95
+EPFNOSUPPORT = 46 if _DARWIN else 96
+EAFNOSUPPORT = 47 if _DARWIN else 97
+EADDRINUSE = 48 if _DARWIN else 98
+EADDRNOTAVAIL = 49 if _DARWIN else 99
+ENETDOWN = 50 if _DARWIN else 100
+ENETUNREACH = 51 if _DARWIN else 101
+ENETRESET = 52 if _DARWIN else 102
+ECONNABORTED = 53 if _DARWIN else 103
+ECONNRESET = 54 if _DARWIN else 104
+ENOBUFS = 55 if _DARWIN else 105
+EISCONN = 56 if _DARWIN else 106
+ENOTCONN = 57 if _DARWIN else 107
+ESHUTDOWN = 58 if _DARWIN else 108
+ETOOMANYREFS = 59 if _DARWIN else 109
+ETIMEDOUT = 60 if _DARWIN else 110
+ECONNREFUSED = 61 if _DARWIN else 111
+ELOOP = 62 if _DARWIN else 40
+ENAMETOOLONG = 63 if _DARWIN else 36
+EHOSTDOWN = 64 if _DARWIN else 112
+EHOSTUNREACH = 65 if _DARWIN else 113
+ENOTEMPTY = 66 if _DARWIN else 39
+EUSERS = 68 if _DARWIN else 87
+EDQUOT = 69 if _DARWIN else 122
+ESTALE = 70 if _DARWIN else 116
+EREMOTE = 71 if _DARWIN else 66
+ENOLCK = 77 if _DARWIN else 37
+ENOSYS = 78 if _DARWIN else 38
+EOVERFLOW = 84 if _DARWIN else 75
+ECANCELED = 89 if _DARWIN else 125
+EIDRM = 90 if _DARWIN else 43
+ENOMSG = 91 if _DARWIN else 42
+EILSEQ = 92 if _DARWIN else 84
+EBADMSG = 94 if _DARWIN else 74
+EMULTIHOP = 95 if _DARWIN else 72
+ENODATA = 96 if _DARWIN else 61
+ENOLINK = 97 if _DARWIN else 67
+ENOSR = 98 if _DARWIN else 63
+ENOSTR = 99 if _DARWIN else 60
+EPROTO = 100 if _DARWIN else 71
+ETIME = 101 if _DARWIN else 62
+ENOTRECOVERABLE = 104 if _DARWIN else 131
+EOWNERDEAD = 105 if _DARWIN else 130
+
 errorcode = {
     EPERM: "EPERM",
     ENOENT: "ENOENT",
@@ -85,4 +141,63 @@ errorcode = {
     EPIPE: "EPIPE",
     EDOM: "EDOM",
     ERANGE: "ERANGE",
+    ENOTBLK: "ENOTBLK",
+    EINPROGRESS: "EINPROGRESS",
+    EALREADY: "EALREADY",
+    ENOTSOCK: "ENOTSOCK",
+    EDESTADDRREQ: "EDESTADDRREQ",
+    EMSGSIZE: "EMSGSIZE",
+    EPROTOTYPE: "EPROTOTYPE",
+    ENOPROTOOPT: "ENOPROTOOPT",
+    EPROTONOSUPPORT: "EPROTONOSUPPORT",
+    ESOCKTNOSUPPORT: "ESOCKTNOSUPPORT",
+    EOPNOTSUPP: "EOPNOTSUPP",
+    ENOTSUP: "ENOTSUP",
+    EPFNOSUPPORT: "EPFNOSUPPORT",
+    EAFNOSUPPORT: "EAFNOSUPPORT",
+    EADDRINUSE: "EADDRINUSE",
+    EADDRNOTAVAIL: "EADDRNOTAVAIL",
+    ENETDOWN: "ENETDOWN",
+    ENETUNREACH: "ENETUNREACH",
+    ENETRESET: "ENETRESET",
+    ECONNABORTED: "ECONNABORTED",
+    ECONNRESET: "ECONNRESET",
+    ENOBUFS: "ENOBUFS",
+    EISCONN: "EISCONN",
+    ENOTCONN: "ENOTCONN",
+    ESHUTDOWN: "ESHUTDOWN",
+    ETOOMANYREFS: "ETOOMANYREFS",
+    ETIMEDOUT: "ETIMEDOUT",
+    ECONNREFUSED: "ECONNREFUSED",
+    ELOOP: "ELOOP",
+    ENAMETOOLONG: "ENAMETOOLONG",
+    EHOSTDOWN: "EHOSTDOWN",
+    EHOSTUNREACH: "EHOSTUNREACH",
+    ENOTEMPTY: "ENOTEMPTY",
+    EUSERS: "EUSERS",
+    EDQUOT: "EDQUOT",
+    ESTALE: "ESTALE",
+    EREMOTE: "EREMOTE",
+    ENOLCK: "ENOLCK",
+    ENOSYS: "ENOSYS",
+    EOVERFLOW: "EOVERFLOW",
+    ECANCELED: "ECANCELED",
+    EIDRM: "EIDRM",
+    ENOMSG: "ENOMSG",
+    EILSEQ: "EILSEQ",
+    EBADMSG: "EBADMSG",
+    EMULTIHOP: "EMULTIHOP",
+    ENODATA: "ENODATA",
+    ENOLINK: "ENOLINK",
+    ENOSR: "ENOSR",
+    ENOSTR: "ENOSTR",
+    EPROTO: "EPROTO",
+    ETIME: "ETIME",
+    ENOTRECOVERABLE: "ENOTRECOVERABLE",
+    EOWNERDEAD: "EOWNERDEAD",
 }
+
+if not _DARWIN:
+    # Linux has a second name for this code, and errorcode gives that one.
+    EDEADLOCK = EDEADLK
+    errorcode[EDEADLK] = "EDEADLOCK"

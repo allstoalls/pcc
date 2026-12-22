@@ -1045,6 +1045,11 @@ py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 
 
+pcc_errno_get = extern("pcc_errno_get", (), c_int32)
+pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
+py_os_raise_path_errno = extern("py_os_raise_path_errno", (c_int64, c_ptr), c_void)
+
+
 def _listdir_error(kind: int, message) -> int:
     if py_err_occurred() == 0:
         py_raise_owned(py_exc_new(kind, message))
@@ -1076,9 +1081,15 @@ def _listdir_read(slots) -> int:
     raw = py_str_utf8(load_ptr(text, 0))
     if py_err_occurred() != 0:
         return -1
+    pcc_errno_set(0)
     stream = directory_open(raw)
     if ptr_is_null(stream) != 0:
-        return _listdir_error(14, cstr("could not open directory"))
+        number: int = pcc_errno_get()
+        if number <= 0:
+            # The Windows provider reports no error number.
+            return _listdir_error(14, cstr("could not open directory"))
+        py_os_raise_path_errno(number, load_ptr(path, 0))
+        return -1
     store_ptr(result, 0, py_list_new(0))
     status: int = _listdir_adopt(slots, _LISTDIR_RESULT)
     while status == 0:
@@ -1098,8 +1109,11 @@ def _listdir_read(slots) -> int:
                 status = -1
         if status == 0:
             _listdir_drop(slots, _LISTDIR_ITEM)
-    if status == 0 and directory_error(stream) < 0:
-        status = _listdir_error(14, cstr("could not read directory"))
+    if status == 0:
+        failure: int = directory_error(stream)
+        if failure < 0:
+            py_os_raise_path_errno(0 - failure, load_ptr(path, 0))
+            status = -1
     # Preserve any primary error and keep the partial list authoritative
     # while the platform close or cleanup runs callbacks or diagnostics.
     py_tls_exc_swap_slot(error)
