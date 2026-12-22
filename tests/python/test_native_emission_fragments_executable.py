@@ -95,6 +95,7 @@ def test_host_built_native_fragments_execute_reload_helpers(tmp_path):
     )
     from pcc.backend.self_backend_ir import TypeDesc
     from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     archive_name = os.environ.get("PCC_RUNTIME_ARCHIVE")
     archive = Path(archive_name).resolve()
@@ -128,7 +129,7 @@ def test_host_built_native_fragments_execute_reload_helpers(tmp_path):
         entry_module="pcc.backend.fragment_canary",
         module_names=["pcc.backend.fragment_canary", *_MODULES],
         ir_scaffold_mode="on", backend="self",
-        recursive_stdlib=False, target_triple="arm64-apple-darwin23.6.0",
+        recursive_stdlib=False, target_triple=host_target_triple(),
         runtime_archive=str(archive),
     )
     result = subprocess.run([str(output)], capture_output=True, text=True, timeout=10)

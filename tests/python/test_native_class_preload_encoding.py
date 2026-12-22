@@ -75,17 +75,18 @@ run(int(sys.argv[1]))
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE")
 def test_native_preload_encoding_preserves_alias_ids_and_nested_types(tmp_path):
     from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     archive_name = os.environ.get("PCC_RUNTIME_ARCHIVE")
     repo = Path(__file__).resolve().parents[2]
     source_root = Path(os.environ.get("PCC_PRELOAD_FUNCTION_SOURCE_ROOT", str(repo))).resolve()
     source_path = source_root / "pcc/frontends/python/type_infer.py"
     source = source_path.read_text(encoding="utf-8")
+    names = ("build_unique_external_class_preload", "_encode_preload_context")
     functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
-                 and node.name == "build_unique_external_class_preload"]
-    assert len(functions) == 1
-    body = ast.get_source_segment(source, functions[0])
-    assert body
+                 and node.name in names]
+    assert tuple(node.name for node in functions) == names
+    body = "\n\n\n".join(ast.get_source_segment(source, node) for node in functions)
     consumer = tmp_path / "preload_encoding.py"
     consumer.write_text(_PREFIX + body + "\n" + _SUFFIX, encoding="utf-8")
     modules = ("pcc.frontends.python.py_ast", "pcc.frontends.python.export_meta")
@@ -98,7 +99,7 @@ def test_native_preload_encoding_preserves_alias_ids_and_nested_types(tmp_path):
         entry_module="pcc.frontends.python.preload_encoding",
         module_names=["pcc.frontends.python.preload_encoding", *modules],
         ir_scaffold_mode="on", backend="self",
-        recursive_stdlib=False, target_triple="arm64-apple-darwin23.6.0",
+        recursive_stdlib=False, target_triple=host_target_triple(),
         runtime_archive=str(archive),
     )
     result = subprocess.run([str(output), "32"], capture_output=True, text=True, timeout=10)

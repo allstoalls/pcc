@@ -76,6 +76,7 @@ run(int(sys.argv[1]))
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE")
 def test_native_label_publication_preserves_offsets_and_errors(tmp_path):
     from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     archive_name = os.environ.get("PCC_RUNTIME_ARCHIVE")
     archive = Path(archive_name).resolve()
@@ -94,7 +95,7 @@ def test_native_label_publication_preserves_offsets_and_errors(tmp_path):
         entry_module="pcc.backend.label_canary",
         module_names=["pcc.backend.label_canary", *_MODULES],
         ir_scaffold_mode="on", backend="self",
-        recursive_stdlib=False, target_triple="arm64-apple-darwin23.6.0",
+        recursive_stdlib=False, target_triple=host_target_triple(),
         runtime_archive=str(archive),
     )
     expected = "256\ninvalid-label-rejected\nnative-labels-ok\n"

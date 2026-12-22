@@ -33,6 +33,7 @@ run(int(sys.argv[1]))
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE")
 def test_native_tuple_from_list_preserves_contents(tmp_path):
     from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     archive_name = os.environ.get("PCC_RUNTIME_ARCHIVE")
     if not archive_name:
@@ -46,7 +47,7 @@ def test_native_tuple_from_list_preserves_contents(tmp_path):
         [str(source)], str(binary), entry_module="tuple_growth",
         module_names=["tuple_growth"],
         ir_scaffold_mode="on", backend="self", recursive_stdlib=False,
-        target_triple="arm64-apple-darwin23.6.0", runtime_archive=str(archive),
+        target_triple=host_target_triple(), runtime_archive=str(archive),
     )
     native = subprocess.run([str(binary), "64"], capture_output=True, text=True, timeout=10)
     oracle = subprocess.run([sys.executable, str(source), "64"], capture_output=True, text=True, timeout=10)
