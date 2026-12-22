@@ -1290,12 +1290,13 @@ class ExceptionLoweringMixin:
         self.builder.cbranch(has_pending, propagate_bb, raise_bb)
 
         self.builder.position_at_end(propagate_bb)
-        frame_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("attr.status.frame.exc" if setting else "attr.frame.exc"),
-        )
-        self._emit_exception_frame(frame_exc, span)
+        if span is not None:
+            frame_exc = self.builder.call(
+                self.runtime["py_current_exception"],
+                [],
+                name=self._fresh("attr.status.frame.exc" if setting else "attr.frame.exc"),
+            )
+            self._emit_exception_frame(frame_exc, span)
         err_target = self._current_try_err_block()
         if err_target is None:
             err_target = self._ensure_fn_err_exit()

@@ -200,3 +200,30 @@ def test_field_type_propagates_into_for_loop(tmp_path):
         f"typed-tuple iteration should not use py_cpy_iter; "
         f"got body:\n{body}"
     )
+
+
+def test_unset_declared_field_records_the_frame_that_read_it(tmp_path):
+    """A pending error from the slot getter gains the reader's frame, for self and a typed receiver."""
+    source = tmp_path / "unset.py"
+    source.write_text(textwrap.dedent(
+        """
+        class Node:
+            label: str
+
+            def __init__(self, ready):
+                if ready:
+                    self.label = "set"
+
+            def own(self):
+                return self.label
+
+        def typed(node: Node):
+            return node.label
+        """
+    ), encoding="utf-8")
+    text = _multi_compile([(str(source), "unset")], str(tmp_path / "unset.ll"))
+    propagated = re.findall(
+        r"^attr\.label\.propagate[^\n]*:\n(.+?)^  br ", text, re.DOTALL | re.MULTILINE,
+    )
+    assert [re.findall(r"@py_exc_append_frame_carets\([^\n]*i32 (\d+), i64 \d+\)", block)
+            for block in propagated] == [["10"], ["13"]]

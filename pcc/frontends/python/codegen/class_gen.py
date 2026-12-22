@@ -8362,12 +8362,6 @@ class ClassLowering:
         builder.cbranch(has_err, propagate_bb, call_bb)
 
         builder.position_at_end(propagate_bb)
-        cur_exc = builder.call(
-            self.parent.runtime["py_current_exception"],
-            [],
-            name=self._fresh(f"namespace.setitem.{key}.exc"),
-        )
-        self.parent._emit_exception_frame(cur_exc, None)
         err_target = self.parent._current_try_err_block()
         if err_target is None:
             err_target = self.parent._ensure_fn_err_exit()
@@ -9635,7 +9629,7 @@ class ClassLowering:
     # ------------------------------------------------------ self.attr emit
 
     def emit_self_attr_load(
-        self, info: ClassInfo, attr_name: str, self_val: ir.Value
+        self, info: ClassInfo, attr_name: str, self_val: ir.Value, span: Optional[SourceSpan],
     ) -> ir.Value:
         """Emit a ``self.<attr>`` load inside a method body.
 
@@ -9652,7 +9646,7 @@ class ClassLowering:
                 [self_val, ir.Constant(_I32, idx)],
                 name=self._fresh(f"self.{attr_name}"),
             )
-            self.parent._emit_attribute_error_if_null(result, attr_name, None)
+            self.parent._emit_attribute_error_if_null(result, attr_name, span)
             # The runtime getter returns a new reference even when the field
             # has a dynamic type. Record the emitted owner's provenance.
             self.parent._note_owned_object_value(result)

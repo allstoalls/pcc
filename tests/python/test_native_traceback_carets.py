@@ -158,6 +158,19 @@ PROGRAM = textwrap.dedent(
             return self
 
 
+    class Node:
+        label: str
+        child: "Node"
+
+        def __init__(self, ready):
+            if ready:
+                self.label = "set"
+                self.child = Node(False)
+
+        def own_label(self):
+            return self.label
+
+
     def gen():
         yield 1
         raise ValueError("in gen")
@@ -249,12 +262,26 @@ PROGRAM = textwrap.dedent(
         from os import nonexistent_name_xyz
 
 
+    def f_unset_own_field(node):
+        return node.own_label()
+
+
+    def f_unset_field(node: Node):
+        return node.label
+
+
+    def f_unset_nested_field(node: Node):
+        return node.child.label
+
+
     CASES = [
         (f_binop, ("a",)), (f_sub, ({},)), (f_method, (Obj(),)), (f_chain, (Obj(),)),
         (f_multiline_call, (Obj(),)), (f_dict_get, ({},)), (f_long_binop, (1, 2, "c")),
         (f_augassign, ("s",)), (f_assert, (1,)), (f_for_next, ()), (f_for_nested, ()),
         (f_unpack_star, ()), (f_list_unpack, ()), (f_with, ()), (f_aug_sub, ({},)),
         (f_aug_attr, (object(),)), (f_del, ({},)), (f_from_import, ()),
+        (f_unset_own_field, (Node(False),)), (f_unset_field, (Node(False),)),
+        (f_unset_nested_field, (Node(True),)),
         (lambda: list(f_for_next()), ()),
     ]
 
@@ -285,6 +312,7 @@ def test_native_tracebacks_print_cpython_carets(tmp_path):
     assert expected.returncode == 1, expected.stderr
     assert '    return d.get("x").upper()\n           ^^^^^^^^^^^^^^^^\n' in expected.stdout
     assert "for +=: 'int' and 'str'" in expected.stdout
+    assert "    return self.label\n           ^^^^^^^^^^\n" in expected.stdout
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on")
     environment = dict(os.environ)
     environment.pop("LC_ALL", None)

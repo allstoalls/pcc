@@ -1259,6 +1259,7 @@ class AttrLoadLoweringMixin:
                 module_name,
                 expr.name,
                 info,
+                expr.span,
             )
         valueclass_attr = self._maybe_emit_valueclass_payload_attr(expr)
         if valueclass_attr is not None:
@@ -1291,6 +1292,7 @@ class AttrLoadLoweringMixin:
                     module_name,
                     expr.name,
                     info,
+                    expr.span,
                 )
             elif kind == "constant":
                 return self._emit_native_module_constant_or_override(
@@ -1340,6 +1342,7 @@ class AttrLoadLoweringMixin:
                         module_name,
                         expr.name,
                         info,
+                        expr.span,
                     )
                 elif kind == "constant":
                     return self._emit_native_module_constant_or_override(
@@ -1541,6 +1544,7 @@ class AttrLoadLoweringMixin:
                         compiled_module,
                         expr.name,
                         info,
+                        expr.span,
                     )
                 if builtin_module == "sys" and builtin_module in getattr(self, "_sibling_module_inits", ()):
                     slot = self._emit_slot_call_module_value("sys", expr.name, expr.span, "sys.attribute")
@@ -1801,6 +1805,7 @@ class AttrLoadLoweringMixin:
                             class_info,
                             expr.name,
                             obj_val,
+                            expr.span,
                         ),
                         expr.ty,
                     )
@@ -1895,7 +1900,7 @@ class AttrLoadLoweringMixin:
                 )
             return self._unbox_scalar_attr_result(
                 self.class_lowering.emit_self_attr_load(
-                    receiver_info, expr.name, self_val
+                    receiver_info, expr.name, self_val, expr.span,
                 ),
                 expr.ty,
             )
@@ -1948,6 +1953,7 @@ class AttrLoadLoweringMixin:
                             class_info,
                             expr.name,
                             obj_val,
+                            expr.span,
                         ),
                         expr.ty,
                     )

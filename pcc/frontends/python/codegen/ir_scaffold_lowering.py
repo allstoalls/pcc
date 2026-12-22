@@ -1160,7 +1160,7 @@ class IrScaffoldLoweringMixin:
         if symbol is None:
             provider = "pcc.ir.ir"
             info = self._native_module_exports[provider][attr.name]
-            return self._emit_native_module_export_value(provider, attr.name, info)
+            return self._emit_native_module_export_value(provider, attr.name, info, attr.span)
         g_name = ".class.pcc_ir_ir." + symbol
         existing = self.module.globals.get(g_name)
         if existing is None:

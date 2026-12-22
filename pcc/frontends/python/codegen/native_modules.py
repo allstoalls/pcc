@@ -2834,6 +2834,7 @@ class NativeModuleAliasMixin:
         module_name: str,
         attr_name: str,
         info: dict,
+        span: Optional[SourceSpan],
     ) -> ir.Value:
         kind = info.get("kind")
         if kind == "constant":
@@ -2885,7 +2886,7 @@ class NativeModuleAliasMixin:
                 self._attr_name_ptr(attr_name),
                 self._fresh(f"compiled.module.value.{attr_name}"),
             )
-            self._emit_attribute_error_if_null(value, attr_name, None)
+            self._emit_attribute_error_if_null(value, attr_name, span)
             return value
         if kind == "class" and hasattr(self, "class_lowering"):
             owning_module = info.get("owning_module", module_name)
@@ -3039,6 +3040,7 @@ class NativeModuleAliasMixin:
             module_name,
             expr.args[1].value,
             info,
+            expr.span,
         )
 
     def _maybe_emit_native_module_type_name(self, expr: Attr) -> Optional[ir.Value]:
