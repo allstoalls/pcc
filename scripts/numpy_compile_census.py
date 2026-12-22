@@ -50,8 +50,9 @@ if str(ROOT) not in sys.path:
 CPU_HEADER = "npy_cpu_dispatch_config.h"
 # Drop SIMD selections and compiler-specific flags. Preserve the configured
 # BLAS interface and symbol suffix so the objects match their link provider.
-DROPPED_DEFINE = re.compile(
-    r"-D(NPY_HAVE_|NPY_MTARGETS_CURRENT|_LIBCPP|TOOLCHAIN)")
+# NPY_MTARGETS_CURRENT only names the functions of a dispatched unit, and the
+# generated dispatch headers refer to those names.
+DROPPED_DEFINE = re.compile(r"-D(NPY_HAVE_|_LIBCPP|TOOLCHAIN)")
 IMPLICIT = "warning: implicit declaration of function "
 UNIT_TIMEOUT = 240
 
