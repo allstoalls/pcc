@@ -84,7 +84,7 @@ class Machine:
         if isinstance(term, App):
             return self.apply(self.evaluate(term.fn, env), self.evaluate(term.arg, env))
         if isinstance(term, Const):
-            return self.constant(term.name)
+            return self.constant(term.name, term.levels)
         if isinstance(term, Lam):
             return VLam(term.name, self.evaluate(term.domain, env), Closure(env, term.body))
         if isinstance(term, Pi):
@@ -97,14 +97,14 @@ class Machine:
             return VNat(term.value)
         raise MachineError(f"cannot evaluate {term!r}")
 
-    def constant(self, name):
+    def constant(self, name, levels=()):
         kind = self.sig.kind(name)
         if kind == "data":
-            return VData(name, ())
+            return VData(name, (), levels)
         if kind == "constructor":
-            return VCon(name, ())
+            return VCon(name, (), levels)
         if kind == "function":
-            value = VNeutral(HFun(name), ())
+            value = VNeutral(HFun(name, levels), ())
             if self.sig.functions[name].arity == 0:
                 return self.force(value)
             return value
@@ -124,11 +124,11 @@ class Machine:
         if isinstance(fn, VData):
             if len(fn.args) >= self.sig.datas[fn.name].arity:
                 raise MachineError(f"data type {fn.name} applied to too many arguments")
-            return VData(fn.name, fn.args + (arg,))
+            return VData(fn.name, fn.args + (arg,), fn.levels)
         if isinstance(fn, VCon):
             if len(fn.args) >= self.sig.constructors[fn.name].arity:
                 raise MachineError(f"constructor {fn.name} applied to too many arguments")
-            return VCon(fn.name, fn.args + (arg,))
+            return VCon(fn.name, fn.args + (arg,), fn.levels)
         raise MachineError("application of a value that is not a function")
 
     def apply_spine(self, value, spine):
@@ -159,7 +159,7 @@ class Machine:
                     return value
                 value = self.apply_spine(solution, value.spine)
             else:
-                unfolded = self.unfold(head.name, value.spine)
+                unfolded = self.unfold(head.name, head.levels, value.spine)
                 if unfolded is None:
                     return value
                 value = unfolded
@@ -195,10 +195,12 @@ class Machine:
             return self.literal(value)
         return None
 
-    def unfold(self, name, spine):
+    def unfold(self, name, levels, spine):
         """Run a function's case tree.  ``None`` when it is stuck."""
         info = self.sig.functions[name]
         tree = info.tree
+        if tree is not None and levels:
+            tree = info.at(levels).tree
         if tree is None or len(spine) < info.arity:
             return None
         operation = self.sig.accelerated.get(name)
@@ -255,12 +257,12 @@ class Machine:
             elif isinstance(head, HMeta):
                 term = Meta(head.ident)
             else:
-                term = Const(head.name)
+                term = Const(head.name, head.levels)
             return apps(term, [self.quote(arg, depth) for arg in value.spine])
         if isinstance(value, VCon):
-            return apps(Const(value.name), [self.quote(arg, depth) for arg in value.args])
+            return apps(Const(value.name, value.levels), [self.quote(arg, depth) for arg in value.args])
         if isinstance(value, VData):
-            return apps(Const(value.name), [self.quote(arg, depth) for arg in value.args])
+            return apps(Const(value.name, value.levels), [self.quote(arg, depth) for arg in value.args])
         if isinstance(value, VSort):
             return Sort(value.level)
         if isinstance(value, VPi):
@@ -286,11 +288,11 @@ class Machine:
             elif isinstance(head, HMeta):
                 term = Meta(head.ident)
             else:
-                term = Const(head.name)
+                term = Const(head.name, head.levels)
             return apps(term, [self.quote_renamed(arg, depth, renaming) for arg in value.spine])
         if isinstance(value, (VCon, VData)):
             return apps(
-                Const(value.name),
+                Const(value.name, value.levels),
                 [self.quote_renamed(arg, depth, renaming) for arg in value.args],
             )
         if isinstance(value, VSort):
@@ -346,12 +348,14 @@ class Machine:
             return (
                 isinstance(right, VData)
                 and left.name == right.name
+                and left.levels == right.levels
                 and self._conv_all(left.args, right.args, depth)
             )
         if isinstance(left, VCon):
             return (
                 isinstance(right, VCon)
                 and left.name == right.name
+                and left.levels == right.levels
                 and self._conv_all(left.args, right.args, depth)
             )
         if isinstance(left, VNeutral):

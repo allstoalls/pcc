@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.runtime import Bool, Data, Fn, Implicit, Nat, Type, impossible, suc
+from pcc.proof.runtime import Bool, Data, Fn, Implicit, Level, Nat, Type, impossible, suc
 
 __all__ = [
     "And",
@@ -170,128 +170,130 @@ class Tt(Unit):
     pass
 
 
-type Not[P: Type] = Fn[P, Empty]
+type Not[u: Level, P: Type[u]] = Fn[P, Empty]
 
 
-def absurd[A: Type](e: Empty) -> A:
+def absurd[u: Level, A: Type[u]](e: Empty) -> A:
     return impossible(e)
 
 
-class Eq[A: Implicit[Type], x: A, y: A](Data):
+class Eq[u: Level, A: Implicit[Type[u]], x: A, y: A](Data):
     """Propositional equality."""
 
 
 @dataclass(frozen=True)
-class Refl[A: Type, x: A](Eq[x, x]):
+class Refl[u: Level, A: Type[u], x: A](Eq[x, x]):
     pass
 
 
-def sym[A: Type, x: A, y: A](e: Eq[x, y]) -> Eq[y, x]:
+def sym[u: Level, A: Type[u], x: A, y: A](e: Eq[x, y]) -> Eq[y, x]:
     match e:
         case Refl():
             return Refl()
 
 
-def trans[A: Type, x: A, y: A, z: A](p: Eq[x, y], q: Eq[y, z]) -> Eq[x, z]:
+def trans[u: Level, A: Type[u], x: A, y: A, z: A](p: Eq[x, y], q: Eq[y, z]) -> Eq[x, z]:
     match p:
         case Refl():
             return q
 
 
-def cong[A: Type, B: Type, x: A, y: A](f: Fn[A, B], e: Eq[x, y]) -> Eq[f(x), f(y)]:
+def cong[u: Level, v: Level, A: Type[u], B: Type[v], x: A, y: A](f: Fn[A, B], e: Eq[x, y]) -> Eq[f(x), f(y)]:
     match e:
         case Refl():
             return Refl()
 
 
-def cong2[A: Type, B: Type, C: Type, x: A, y: A, u: B, v: B](
-    f: Fn[A, B, C], p: Eq[x, y], q: Eq[u, v]
-) -> Eq[f(x)(u), f(y)(v)]:
+def cong2[
+    u: Level, v: Level, w: Level, A: Type[u], B: Type[v], C: Type[w], x: A, y: A, s: B, t: B
+](f: Fn[A, B, C], p: Eq[x, y], q: Eq[s, t]) -> Eq[f(x)(s), f(y)(t)]:
     match p, q:
         case (Refl(), Refl()):
             return Refl()
 
 
-def subst[A: Type, x: A, y: A](P: Fn[A, Type], e: Eq[x, y], px: P(x)) -> P(y):
+def subst[u: Level, v: Level, A: Type[u], x: A, y: A](
+    P: Fn[A, Type[v]], e: Eq[x, y], px: P(x)
+) -> P(y):
     match e:
         case Refl():
             return px
 
 
-class And[A: Type, B: Type](Data):
+class And[u: Level, v: Level, A: Type[u], B: Type[v]](Data):
     """Conjunction, and the non-dependent pair."""
 
 
 @dataclass(frozen=True)
-class Both[A: Type, B: Type](And[A, B]):
+class Both[u: Level, v: Level, A: Type[u], B: Type[v]](And[A, B]):
     left: A
     right: B
 
 
-class Or[A: Type, B: Type](Data):
+class Or[u: Level, v: Level, A: Type[u], B: Type[v]](Data):
     """Disjunction, and the tagged union."""
 
 
 @dataclass(frozen=True)
-class Inl[A: Type, B: Type](Or[A, B]):
+class Inl[u: Level, v: Level, A: Type[u], B: Type[v]](Or[A, B]):
     left: A
 
 
 @dataclass(frozen=True)
-class Inr[A: Type, B: Type](Or[A, B]):
+class Inr[u: Level, v: Level, A: Type[u], B: Type[v]](Or[A, B]):
     right: B
 
 
-class Exists[A: Type, B: Fn[A, Type]](Data):
+class Exists[u: Level, v: Level, A: Type[u], B: Fn[A, Type[v]]](Data):
     """The dependent pair: a witness and a proof about it."""
 
 
 @dataclass(frozen=True)
-class Pair[A: Type, B: Fn[A, Type]](Exists[A, B]):
+class Pair[u: Level, v: Level, A: Type[u], B: Fn[A, Type[v]]](Exists[A, B]):
     witness: A
     proof: B(witness)
 
 
-class Dec[P: Type](Data):
+class Dec[u: Level, P: Type[u]](Data):
     """A decision: a proof of ``P`` or a refutation of it."""
 
 
 @dataclass(frozen=True)
-class Yes[P: Type](Dec[P]):
+class Yes[u: Level, P: Type[u]](Dec[P]):
     proof: P
 
 
 @dataclass(frozen=True)
-class No[P: Type](Dec[P]):
+class No[u: Level, P: Type[u]](Dec[P]):
     refutation: Not[P]
 
 
 # -- data --------------------------------------------------------------------
 
-class Maybe[A: Type](Data):
+class Maybe[u: Level, A: Type[u]](Data):
     pass
 
 
 @dataclass(frozen=True)
-class Nothing[A: Type](Maybe[A]):
+class Nothing[u: Level, A: Type[u]](Maybe[A]):
     pass
 
 
 @dataclass(frozen=True)
-class Just[A: Type](Maybe[A]):
+class Just[u: Level, A: Type[u]](Maybe[A]):
     value: A
 
 
-class List[A: Type](Data):
+class List[u: Level, A: Type[u]](Data):
     pass
 
 
 @dataclass(frozen=True)
-class Nil[A: Type](List[A]):
+class Nil[u: Level, A: Type[u]](List[A]):
     pass
 
 
 @dataclass(frozen=True)
-class Cons[A: Type](List[A]):
+class Cons[u: Level, A: Type[u]](List[A]):
     head: A
     tail: List[A]

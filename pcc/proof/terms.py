@@ -10,6 +10,92 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+# -- universe levels ---------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class Level:
+    """``max(constant, u + n, v + m, ...)`` for level parameters ``u``, ``v``.
+
+    A level without parameters is a plain ``int``.  ``parts`` holds pairs of a
+    parameter's position and what is added to it.  :func:`make_level` builds
+    the only spelling of each level, so equal levels are equal objects.  The
+    elaborator writes a level it still has to find as a negative position; the
+    kernel rejects those.
+    """
+
+    constant: int
+    parts: tuple
+
+
+def make_level(constant, parts):
+    """The level ``max(constant, u + n for each (u, n) in parts)``.
+
+    A parameter is at least 0, so ``u + n`` is at least ``n`` and a constant
+    that small says nothing.
+    """
+    largest = {}
+    for position, offset in parts:
+        largest[position] = max(offset, largest.get(position, offset))
+    if not largest:
+        return constant
+    if constant <= max(largest.values()):
+        constant = 0
+    return Level(constant, tuple(sorted(largest.items())))
+
+
+def level_parameter(position):
+    return Level(0, ((position, 0),))
+
+
+def own_levels(count):
+    """The level arguments with which a declaration refers to itself."""
+    return tuple(level_parameter(position) for position in range(count))
+
+
+def level_parts(level):
+    return (level, ()) if isinstance(level, int) else (level.constant, level.parts)
+
+
+def level_add(level, amount):
+    constant, parts = level_parts(level)
+    if not parts:
+        return constant + amount
+    raised = constant + amount if constant else 0
+    return make_level(raised, [(position, offset + amount) for position, offset in parts])
+
+
+def level_max(left, right):
+    if isinstance(left, int) and isinstance(right, int):
+        return max(left, right)
+    left, left_parts = level_parts(left)
+    right, right_parts = level_parts(right)
+    return make_level(max(left, right), left_parts + right_parts)
+
+
+def level_at_most(left, right):
+    """Whether ``left <= right`` for every choice of the parameters.
+
+    Setting all parameters to 0 decides the constant; making one of them
+    large shows that ``right`` must hold it with at least the same offset.
+    """
+    constant, parts = level_parts(left)
+    bound, bound_parts = level_parts(right)
+    offsets = dict(bound_parts)
+    return constant <= max([bound, *offsets.values()]) and all(
+        position in offsets and offset <= offsets[position] for position, offset in parts
+    )
+
+
+def level_instance(level, levels):
+    """``level`` with parameter ``i`` replaced by ``levels[i]``."""
+    if isinstance(level, int):
+        return level
+    result = level.constant
+    for position, offset in level.parts:
+        result = level_max(result, level_add(levels[position], offset))
+    return result
+
+
 # -- terms -------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
@@ -19,14 +105,18 @@ class Var:
 
 @dataclass(frozen=True, slots=True)
 class Sort:
-    level: int
+    level: object  # int or Level
 
 
 @dataclass(frozen=True, slots=True)
 class Const:
-    """A global: a data type, a constructor or a defined function."""
+    """A global: a data type, a constructor or a defined function.
+
+    ``levels`` gives a level for each level parameter of its declaration.
+    """
 
     name: str
+    levels: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +232,7 @@ class Closure:
 
 @dataclass(frozen=True, slots=True)
 class VSort:
-    level: int
+    level: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +255,7 @@ class VData:
 
     name: str
     args: tuple
+    levels: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +264,7 @@ class VCon:
 
     name: str
     args: tuple
+    levels: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +287,7 @@ class HMeta:
 @dataclass(frozen=True, slots=True)
 class HFun:
     name: str
+    levels: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +300,40 @@ class VNeutral:
 
 def var(level):
     return VNeutral(HVar(level), ())
+
+
+def map_levels(term, change):
+    """``term`` with ``change`` applied to every universe level in it."""
+    if isinstance(term, Sort):
+        return Sort(change(term.level))
+    if isinstance(term, Const):
+        if not term.levels:
+            return term
+        return Const(term.name, tuple(change(level) for level in term.levels))
+    if isinstance(term, App):
+        return App(map_levels(term.fn, change), map_levels(term.arg, change))
+    if isinstance(term, Lam):
+        return Lam(term.name, map_levels(term.domain, change), map_levels(term.body, change))
+    if isinstance(term, Pi):
+        return Pi(term.name, map_levels(term.domain, change), map_levels(term.codomain, change))
+    return term
+
+
+def map_tree_levels(tree, change):
+    """:func:`map_levels` on every term of a case tree."""
+    if isinstance(tree, Leaf):
+        return Leaf(map_levels(tree.body, change))
+    if isinstance(tree, Split):
+        return Split(
+            tree.level,
+            tuple((name, map_tree_levels(subtree, change)) for name, subtree in tree.branches),
+        )
+    return With(
+        map_levels(tree.scrutinee, change),
+        map_levels(tree.motive, change),
+        map_tree_levels(tree.body, change),
+        tuple((level, map_levels(term, change)) for level, term in tree.rebinds),
+    )
 
 
 def contains_meta(term):

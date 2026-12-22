@@ -13,7 +13,7 @@ import os
 from pcc.proof.elaborate import BUILTIN_SCOPE, ElabError, Elaborator
 from pcc.proof.kernel import Kernel
 from pcc.proof.surface import SurfaceError, read_module
-from pcc.proof.terms import Const, Leaf, Pi, Sort, Split, Var
+from pcc.proof.terms import Const, Leaf, Pi, Sort, Split, Var, level_parameter
 
 
 class CheckError(Exception):
@@ -62,9 +62,9 @@ class Session:
             [("nonneg", Pi("n", nat, integer)), ("negsuc", Pi("n", nat, integer))],
         )
         # ite : Pi (A: Type) (b: Bool) (x: A) (y: A). A, with ite A true x y = x.
-        ite_type = Pi("A", Sort(0), Pi("b", boolean, Pi("x", Var(1), Pi("y", Var(2), Var(3)))))
+        ite_type = Pi("A", Sort(level_parameter(0)), Pi("b", boolean, Pi("x", Var(1), Pi("y", Var(2), Var(3)))))
         ite_tree = Split(1, (("false", Leaf(Var(0))), ("true", Leaf(Var(1)))))
-        kernel.add_function("ite", ite_type, 4, ite_tree)
+        kernel.add_function("ite", ite_type, 4, ite_tree, 1)
         self.modules[self.builtin_module] = dict(BUILTIN_SCOPE)
 
     def _accelerate_prelude(self):

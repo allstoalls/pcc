@@ -39,12 +39,17 @@ none of them needs uniqueness of identity proofs at an arbitrary type:
 * a parameter counts for termination only if its declared type is a data type
   or a function into one, not if matching reveals that later.
 
+A declaration may take universe levels as parameters.  It is checked once, with
+the parameters unknown, and each use names a level for every one of them.  All
+rules above compare levels for every choice of the parameters.  Inside its own
+declaration a family or function stands for itself at its own levels only.
+
 Univalence is therefore neither provable nor refutable by matching.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pcc.proof.machine import Machine
 from pcc.proof.pretty import show
@@ -55,6 +60,7 @@ from pcc.proof.terms import (
     HVar,
     Lam,
     Leaf,
+    Level,
     Meta,
     NatLit,
     Pi,
@@ -69,7 +75,15 @@ from pcc.proof.terms import (
     With,
     contains_meta,
     free_levels,
+    level_add,
+    level_at_most,
+    level_instance,
+    level_max,
+    make_level,
+    map_levels,
+    map_tree_levels,
     mentions_const,
+    own_levels,
     tree_terms,
     unapply,
     var,
@@ -90,14 +104,35 @@ class KernelError(Exception):
 
 # -- signature ---------------------------------------------------------------
 
+class Instances:
+    """A declaration's copies at given levels, made on first use."""
+
+    def at(self, levels):
+        """This declaration with ``levels`` for its level parameters."""
+        if not levels:
+            return self
+        copies = self.__dict__.setdefault("copies", {})
+        copy = copies.get(levels)
+        if copy is None:
+            copy = self._copy(lambda level: level_instance(level, levels))
+            if self.complete:
+                copies[levels] = copy
+        return copy
+
+
 @dataclass
-class DataInfo:
+class DataInfo(Instances):
     name: str
     type: object
     nparams: int
     nindices: int
     constructors: tuple = ()
     positive: tuple = ()  # for each parameter, whether all its uses are strictly positive
+    nlevels: int = 0
+    complete: bool = False
+
+    def _copy(self, change):
+        return replace(self, type=map_levels(self.type, change))
 
     @property
     def arity(self):
@@ -105,12 +140,17 @@ class DataInfo:
 
 
 @dataclass
-class ConInfo:
+class ConInfo(Instances):
     name: str
     data: str
     type: object
     nparams: int
     nargs: int
+    nlevels: int = 0
+    complete = True  # it is recorded only once it is checked
+
+    def _copy(self, change):
+        return replace(self, type=map_levels(self.type, change))
 
     @property
     def arity(self):
@@ -118,11 +158,21 @@ class ConInfo:
 
 
 @dataclass
-class FunInfo:
+class FunInfo(Instances):
     name: str
     type: object
     arity: int
     tree: object  # None while the function is being checked
+    nlevels: int = 0
+
+    @property
+    def complete(self):
+        return self.tree is not None
+
+    def _copy(self, change):
+        return replace(
+            self, type=map_levels(self.type, change), tree=map_tree_levels(self.tree, change)
+        )
 
 
 class Signature:
@@ -141,14 +191,23 @@ class Signature:
             return "function"
         return None
 
-    def type_of(self, name):
-        if name in self.datas:
-            return self.datas[name].type
-        if name in self.constructors:
-            return self.constructors[name].type
-        if name in self.functions:
-            return self.functions[name].type
+    def info(self, name):
+        for declared in (self.datas, self.constructors, self.functions):
+            if name in declared:
+                return declared[name]
         raise KernelError(f"unknown constant {name}")
+
+    def type_of(self, name, levels=()):
+        """The type of ``name`` at ``levels``, one for each level parameter."""
+        info = self.info(name)
+        if len(levels) != info.nlevels:
+            raise KernelError(f"{name} takes {info.nlevels} levels but {len(levels)} are given")
+        if not info.complete:
+            # Its own type is written with its own parameters.
+            if levels != own_levels(info.nlevels):
+                raise KernelError(f"{name} must keep its own levels in its declaration")
+            return info.type
+        return info.at(levels).type
 
 
 # -- reference arithmetic ----------------------------------------------------
@@ -242,7 +301,27 @@ def _exact(value, kind, what):
     return value
 
 
-def read_term(term):
+def read_level(level, nlevels):
+    """A copy of ``level`` in its only spelling, with ``nlevels`` parameters."""
+    if type(level) is not Level:
+        return _exact(level, int, "universe level")
+    if type(level.parts) is not tuple:
+        raise KernelError(f"malformed universe level: {level!r}")
+    parts = []
+    for part in level.parts:
+        if type(part) is not tuple or len(part) != 2:
+            raise KernelError(f"malformed universe level: {level!r}")
+        position, offset = (_exact(item, int, "universe level") for item in part)
+        if not 0 <= position < nlevels or offset < 0:
+            raise KernelError(f"malformed universe level: {level!r}")
+        parts.append((position, offset))
+    constant = _exact(level.constant, int, "universe level")
+    if constant < 0:
+        raise KernelError("negative universe level")
+    return make_level(constant, parts)
+
+
+def read_term(term, nlevels=0):
     """A copy of ``term`` made only of this module's own node classes.
 
     A caller's object may change after it was checked, answer differently the
@@ -253,19 +332,27 @@ def read_term(term):
     if kind is Var:
         return Var(_exact(term.index, int, "variable"))
     if kind is Const:
-        return Const(_exact(term.name, str, "name"))
+        levels = _exact(term.levels, tuple, "level arguments")
+        levels = tuple(read_level(level, nlevels) for level in levels)
+        if any(isinstance(level, int) and level < 0 for level in levels):
+            raise KernelError("negative universe level")
+        return Const(_exact(term.name, str, "name"), levels)
     if kind is App:
-        return App(read_term(term.fn), read_term(term.arg))
+        return App(read_term(term.fn, nlevels), read_term(term.arg, nlevels))
     if kind is Lam:
         return Lam(
-            _exact(term.name, str, "name"), read_term(term.domain), read_term(term.body)
+            _exact(term.name, str, "name"),
+            read_term(term.domain, nlevels),
+            read_term(term.body, nlevels),
         )
     if kind is Pi:
         return Pi(
-            _exact(term.name, str, "name"), read_term(term.domain), read_term(term.codomain)
+            _exact(term.name, str, "name"),
+            read_term(term.domain, nlevels),
+            read_term(term.codomain, nlevels),
         )
     if kind is Sort:
-        return Sort(_exact(term.level, int, "universe level"))
+        return Sort(read_level(term.level, nlevels))
     if kind is NatLit:
         return NatLit(_exact(term.value, int, "natural literal"))
     if kind is Meta:
@@ -273,22 +360,25 @@ def read_term(term):
     raise KernelError(f"not a core term: {term!r}")
 
 
-def read_tree(tree):
+def read_tree(tree, nlevels=0):
     """A copy of a case tree, for the reason :func:`read_term` gives."""
     kind = type(tree)
     if kind is Leaf:
-        return Leaf(read_term(tree.body))
+        return Leaf(read_term(tree.body, nlevels))
     if kind is Split:
         branches = tuple(
-            (_exact(name, str, "name"), read_tree(subtree)) for name, subtree in tree.branches
+            (_exact(name, str, "name"), read_tree(subtree, nlevels)) for name, subtree in tree.branches
         )
         return Split(_exact(tree.level, int, "variable"), branches)
     if kind is With:
         rebinds = tuple(
-            (_exact(level, int, "variable"), read_term(term)) for level, term in tree.rebinds
+            (_exact(level, int, "variable"), read_term(term, nlevels)) for level, term in tree.rebinds
         )
         return With(
-            read_term(tree.scrutinee), read_term(tree.motive), read_tree(tree.body), rebinds
+            read_term(tree.scrutinee, nlevels),
+            read_term(tree.motive, nlevels),
+            read_tree(tree.body, nlevels),
+            rebinds,
         )
     raise KernelError(f"not a case tree: {tree!r}")
 
@@ -366,11 +456,11 @@ class Kernel:
                 raise KernelError("variable out of scope")
             return ctx.types[ctx.size - 1 - term.index]
         if isinstance(term, Sort):
-            if term.level < 0:
+            if isinstance(term.level, int) and term.level < 0:
                 raise KernelError("negative universe level")
-            return VSort(term.level + 1)
+            return VSort(level_add(term.level, 1))
         if isinstance(term, Const):
-            return machine.evaluate(self.sig.type_of(term.name), ())
+            return machine.evaluate(self.sig.type_of(term.name, term.levels), ())
         if isinstance(term, NatLit):
             if not isinstance(term.value, int) or isinstance(term.value, bool) or term.value < 0:
                 raise KernelError(f"malformed natural literal {term.value!r}")
@@ -396,7 +486,7 @@ class Kernel:
             domain_level = self.sort_of(ctx, term.domain)
             domain = machine.evaluate(term.domain, ctx.env())
             codomain_level = self.sort_of(ctx.extend(term.name, domain), term.codomain)
-            return VSort(max(domain_level, codomain_level))
+            return VSort(level_max(domain_level, codomain_level))
         raise KernelError(f"not a core term: {term!r}")
 
     def _require_naturals(self):
@@ -476,16 +566,18 @@ class Kernel:
 
     # -- declarations: data --------------------------------------------------
 
-    def add_data(self, name, nparams, type_term, constructors):
+    def add_data(self, name, nparams, type_term, constructors, nlevels=0):
         """Declare an inductive family.
 
         ``type_term`` is ``Pi params. Pi indices. Sort n``.  Each constructor
         is ``(name, type)`` with type ``Pi params. Pi args. D params indices``.
+        All of them share ``nlevels`` level parameters.
         """
         self._require_idle()
         _exact(nparams, int, "parameter count")
-        type_term = read_term(type_term)
-        constructors = tuple((cname, read_term(ctype)) for cname, ctype in constructors)
+        _exact(nlevels, int, "level count")
+        type_term = read_term(type_term, nlevels)
+        constructors = tuple((cname, read_term(ctype, nlevels)) for cname, ctype in constructors)
         self._fresh_name(name)
         self._closed_type(name, type_term)
         machine = self.machine(Context())
@@ -494,7 +586,9 @@ class Kernel:
         level = self._family_level(name, type_term)
         count = 0
         while isinstance(telescope, VPi):
-            if count >= nparams and self.sort_of_value(ctx, telescope.domain) > level:
+            if count >= nparams and not level_at_most(
+                self.sort_of_value(ctx, telescope.domain), level
+            ):
                 raise KernelError(f"{name}: index {telescope.name} has a large type")
             ctx = ctx.extend(telescope.name, telescope.domain)
             telescope = machine.force(machine.apply_closure(telescope.closure, var(count)))
@@ -507,7 +601,7 @@ class Kernel:
                 raise KernelError(f"{name}: duplicate constructor {cname}")
             self._fresh_name(cname)
             seen.add(cname)
-        info = DataInfo(name, type_term, nparams, count - nparams)
+        info = DataInfo(name, type_term, nparams, count - nparams, nlevels=nlevels)
         self.sig.datas[name] = info
         added = []
         try:
@@ -524,6 +618,7 @@ class Kernel:
                 )
                 for position in range(nparams)
             )
+            info.complete = True
         except BaseException:
             # Also on an interrupt: a family without its constructors would
             # look empty.
@@ -577,7 +672,7 @@ class Kernel:
         family_level = self._family_level(data.name, data.type)
         nargs = 0
         while isinstance(mine, VPi):
-            if self.sort_of_value(ctx, mine.domain) > family_level:
+            if not level_at_most(self.sort_of_value(ctx, mine.domain), family_level):
                 raise KernelError(f"{cname}: argument {mine.name} has a large type")
             self._check_positive(ctx, data, cname, mine.domain)
             ctx = ctx.extend(mine.name, mine.domain)
@@ -595,7 +690,7 @@ class Kernel:
         for index in mine.args[data.nparams :]:
             if mentions_const(machine.quote(index, ctx.size), data.name):
                 raise KernelError(f"{cname}: {data.name} occurs in its own index")
-        return ConInfo(cname, data.name, ctype, data.nparams, nargs)
+        return ConInfo(cname, data.name, ctype, data.nparams, nargs, data.nlevels)
 
     def _check_positive(self, ctx, data, cname, argument_type):
         """Strict positivity of ``data`` in one constructor argument type."""
@@ -661,7 +756,7 @@ class Kernel:
                 machine.conv(value.args[position], var(position), ctx.size)
                 for position in range(data.nparams)
             )
-        telescope = machine.force(machine.evaluate(family.type, ()))
+        telescope = machine.force(machine.evaluate(family.at(value.levels).type, ()))
         for position in range(family.nparams):
             argument = value.args[position]
             if self._mentions(ctx, argument, target) and not (
@@ -687,28 +782,30 @@ class Kernel:
 
     # -- declarations: functions ---------------------------------------------
 
-    def add_function(self, name, type_term, arity, tree):
+    def add_function(self, name, type_term, arity, tree, nlevels=0):
         """Declare a function by a case tree over its first ``arity`` arguments."""
-        self.begin_function(name, type_term, arity)
+        self.begin_function(name, type_term, arity, nlevels)
         self.finish_function(name, tree)
 
-    def begin_function(self, name, type_term, arity):
+    def begin_function(self, name, type_term, arity, nlevels=0):
         """Announce one function; see :meth:`begin_functions`."""
-        self.begin_functions([(name, type_term, arity)])
+        self.begin_functions([(name, type_term, arity)], nlevels)
 
     def finish_function(self, name, tree):
         self.finish_functions([(name, tree)])
 
-    def begin_functions(self, headers):
+    def begin_functions(self, headers, nlevels=0):
         """Announce functions so that their bodies can refer to all of them.
 
-        Each header is ``(name, type, arity)``.  No type may mention a
+        Each header is ``(name, type, arity)``; the whole group shares
+        ``nlevels`` level parameters.  No type may mention a
         function of the group.  Until :meth:`finish_functions` accepts every
         body none of them computes, and nothing else can be declared.
         """
         self._require_idle()
+        _exact(nlevels, int, "level count")
         headers = tuple(
-            (name, read_term(type_term), _exact(arity, int, "arity"))
+            (name, read_term(type_term, nlevels), _exact(arity, int, "arity"))
             for name, type_term, arity in headers
         )
         names = tuple(name for name, _, _ in headers)
@@ -720,16 +817,19 @@ class Kernel:
             if arity < 0:
                 raise KernelError(f"{name}: negative arity")
         for name, type_term, arity in headers:
-            self.sig.functions[name] = FunInfo(name, type_term, arity, None)
+            self.sig.functions[name] = FunInfo(name, type_term, arity, None, nlevels)
         self._pending = ("function", names)
 
     def finish_functions(self, bodies):
         """Check a case tree for each announced function, in the same order."""
-        bodies = tuple((name, read_tree(tree)) for name, tree in bodies)
+        bodies = tuple(bodies)
         names = tuple(name for name, _ in bodies)
         if self._pending != ("function", names):
             raise KernelError(f"{', '.join(names)} was not announced")
         try:
+            bodies = tuple(
+                (name, read_tree(tree, self.sig.functions[name].nlevels)) for name, tree in bodies
+            )
             calls = []
             for name, tree in bodies:
                 sites = self._check_body(self.sig.functions[name], tree)
@@ -786,14 +886,14 @@ class Kernel:
         self.sig.accelerated[name] = operation
         return True
 
-    def open_data(self, name, type_term):
+    def open_data(self, name, type_term, nlevels=0):
         """Make a family's name and type visible while its constructors are read.
 
         The family has no constructors yet and nothing else can be declared.
         Call :meth:`abort` and then :meth:`add_data` with the real declaration.
         """
         self._require_idle()
-        type_term = read_term(type_term)
+        type_term = read_term(type_term, nlevels)
         self._fresh_name(name)
         self._closed_type(name, type_term)
         machine = self.machine(Context())
@@ -804,7 +904,7 @@ class Kernel:
             count += 1
         if not isinstance(telescope, VSort):
             raise KernelError(f"{name}: a data type must end in a universe")
-        self.sig.datas[name] = DataInfo(name, type_term, 0, count)
+        self.sig.datas[name] = DataInfo(name, type_term, 0, count, nlevels=nlevels)
         self._pending = ("data", (name,))
 
     def _check_tree(self, name, ctx, tree, goal, sites, params):
@@ -951,7 +1051,7 @@ class Kernel:
             raise KernelError(f"{cname} is not a constructor of {data.name}")
         params = scrutinee_type.args[: data.nparams]
         indices = scrutinee_type.args[data.nparams :]
-        telescope = machine.evaluate(con.type, ())
+        telescope = machine.evaluate(con.at(scrutinee_type.levels).type, ())
         for param in params:
             telescope = machine.apply_closure(machine.force(telescope).closure, param)
         current = ctx
@@ -963,12 +1063,12 @@ class Kernel:
             new_levels.append(level_here)
             telescope = machine.apply_closure(telescope.closure, var(level_here))
         result = machine.force(telescope)
-        index_types = self._index_types(self.machine(current), data, params, indices)
+        index_types = self._index_types(self.machine(current), data.at(scrutinee_type.levels), params, indices)
         status, current = self._unify_all(
             current, result.args[data.nparams :], indices, index_types
         )
         if status == OK:
-            built = VCon(cname, params + tuple(var(new) for new in new_levels))
+            built = VCon(cname, params + tuple(var(new) for new in new_levels), scrutinee_type.levels)
             current = current.define(level, built)
         return status, current, new_levels
 
@@ -987,7 +1087,7 @@ class Kernel:
 
     def _argument_types(self, machine, value):
         """The types of a saturated constructor's arguments after its parameters."""
-        con = self.sig.constructors[value.name]
+        con = self.sig.constructors[value.name].at(value.levels)
         telescope = machine.evaluate(con.type, ())
         types = []
         for position, argument in enumerate(value.args):
@@ -1013,17 +1113,18 @@ class Kernel:
         data = self.sig.datas[type_value.name]
         if len(type_value.args) != data.arity:
             return False
+        data = data.at(type_value.levels)
         params = type_value.args[: data.nparams]
-        for name, known in assumed:
-            if name == data.name and all(
+        for name, levels, known in assumed:
+            if (name, levels) == (data.name, type_value.levels) and all(
                 machine.conv(mine, theirs, ctx.size) for mine, theirs in zip(params, known)
             ):
                 return True
-        assumed = assumed + ((data.name, params),)
+        assumed = assumed + ((data.name, type_value.levels, params),)
         if not self._indices_are_sets(ctx, data, params, assumed):
             return False
         for cname in data.constructors:
-            con = self.sig.constructors[cname]
+            con = self.sig.constructors[cname].at(type_value.levels)
             inner = ctx
             telescope = machine.evaluate(con.type, ())
             for param in params:
@@ -1088,11 +1189,11 @@ class Kernel:
             con = self.sig.constructors[left.name]
             data = self.sig.datas[con.data]
             params = left.args[: con.nparams]
-            if not all(
+            if left.levels != right.levels or not all(
                 machine.conv(one, other, ctx.size) for one, other in zip(params, right.args)
             ):
                 return STUCK, ctx
-            if not self._indices_are_sets(ctx, data, params):
+            if not self._indices_are_sets(ctx, data.at(left.levels), params):
                 return STUCK, ctx
             return self._unify_all(
                 ctx,

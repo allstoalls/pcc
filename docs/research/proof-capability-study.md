@@ -140,9 +140,23 @@ compare a natural number with itself, where uniqueness is provable.
   so equality of types can be stated and a theorem can take univalence as a
   hypothesis.
 
-All earlier proofs check unchanged. Still missing: universe levels as
-parameters. Until then `Eq` compares elements of small types only, and a file
-that compares types declares its own family.
+All earlier proofs check unchanged.
+
+Capability 5, universe levels as parameters, exists since 2026-12-22:
+
+    def sym[u: Level, A: Type[u], x: A, y: A](e: Eq[x, y]) -> Eq[y, x]: ...
+
+- A level is a number, a parameter, `u + 1` or `max(u, v)`. Each level has one
+  spelling, so the kernel decides equality and order for every choice of the
+  parameters.
+- A use never writes its levels; the elaborator finds them. A declaration is
+  checked once and refers to itself at its own levels only.
+- The prelude's `Eq`, `List`, `And`, `Exists` and the rest take levels, so
+  `Eq[Nat, Bool]`, `List[Type]` and transport along an equation between types
+  need no family of their own.
+
+The trusted files grew from 2,003 to 2,235 lines. A type does not move to a
+larger universe by itself, and a level that the source leaves open is 0.
 
 ## Choice 2: what "required" means
 

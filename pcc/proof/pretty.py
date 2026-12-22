@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pcc.proof.terms import App, Const, Lam, Meta, NatLit, Pi, Sort, Var, unapply
+from pcc.proof.terms import App, Const, Lam, Meta, NatLit, Pi, Sort, Var, level_parts, map_levels, unapply
 
 
 def _short(name):
@@ -43,9 +43,29 @@ def _fresh(name, names):
     return candidate
 
 
-def show(term, names=()):
-    """Render ``term``; ``names`` lists the context, innermost last."""
-    return _show(term, list(names), False)
+def show(term, names=(), levels=()):
+    """Render ``term``; ``names`` lists the context, innermost last.
+
+    ``levels`` names the level parameters.
+    """
+    return _show(map_levels(term, lambda level: _level(level, levels)), list(names), False)
+
+
+def _level(level, names):
+    """A level as its source spells it."""
+    constant, parts = level_parts(level)
+    if not parts:
+        return constant
+    shown = [str(constant)] if constant else []
+    for position, offset in parts:
+        name = names[position] if 0 <= position < len(names) else f"?{-1 - position}"
+        if position >= len(names):
+            name = f"u{position}"
+        shown.append(f"{name} + {offset}" if offset else name)
+    text = shown[0]
+    for item in shown[1:]:
+        text = f"max({text}, {item})"
+    return text
 
 
 def _show(term, names, atom):
@@ -62,7 +82,9 @@ def _show(term, names, atom):
     if isinstance(term, Const):
         return _short(term.name)
     if isinstance(term, Sort):
-        return "Type" if term.level == 0 else f"Type{term.level}"
+        if isinstance(term.level, str) or term.level > 1:
+            return f"Type[{term.level}]"
+        return "Type1" if term.level else "Type"
     if isinstance(term, Meta):
         return f"?{term.ident}"
     if isinstance(term, App):

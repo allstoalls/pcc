@@ -467,7 +467,7 @@ none when its type mentions an argument the family does not give. Adjacent
 functions may call each other; while a group is being checked none of its
 members computes, and none may occur in a member's type.
 
-Known limits: no universe polymorphism, no mutually defined families, no
+Known limits: no cumulative universes, no mutually defined families, no
 definitional eta for records, no recursion through a projection (recursion
 on an accessibility proof does check), no higher-order inference of type parameters, no holes, and
 no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython

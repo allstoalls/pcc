@@ -26,6 +26,8 @@ INT = Const("Int")
 TRUE = Const("true")
 FALSE = Const("false")
 ONE = NatLit(1)
+#: Every type and statement in these proofs lives in the lowest universe.
+SMALL = (0,)
 
 
 #: Integer operation -> the theorem relating its ``pos`` and ``neg`` to those of
@@ -226,8 +228,8 @@ class LinearProof:
         if isinstance(type_value, VData) and type_value.name == PRELUDE + "And":
             left, right = type_value.args
             arguments = [self.quote(left), self.quote(right), term]
-            first = self.add_fact(apps(Const(PRELUDE + "And.left"), arguments), left)
-            second = self.add_fact(apps(Const(PRELUDE + "And.right"), arguments), right)
+            first = self.add_fact(apps(Const(PRELUDE + "And.left", type_value.levels), arguments), left)
+            second = self.add_fact(apps(Const(PRELUDE + "And.right", type_value.levels), arguments), right)
             return first or second
         if not (isinstance(type_value, VData) and type_value.name == PRELUDE + "Eq"):
             return False
@@ -240,13 +242,13 @@ class LinearProof:
             proof, statement = self.instance(INTEGER + "int_balance", (left, right))
             return self.add_fact(App(proof, term), self.conclusion(statement))
         if carrier.name == "Nat":
-            back = apps(Const(PRELUDE + "sym"), [NAT, a, b, term])
+            back = apps(Const(PRELUDE + "sym", SMALL), [NAT, a, b, term])
             self.add_le(left, right, apps(Const(ARITHMETIC + "le_of_eq"), [a, b, term]))
             self.add_le(right, left, apps(Const(ARITHMETIC + "le_of_eq"), [b, a, back]))
             return True
         left, right = self.machine.force(left), self.machine.force(right)
         if isinstance(left, VCon):
-            term = apps(Const(PRELUDE + "sym"), [BOOL, a, b, term])
+            term = apps(Const(PRELUDE + "sym", SMALL), [BOOL, a, b, term])
             left, right = right, left
         if not isinstance(right, VCon):
             return False
@@ -254,7 +256,7 @@ class LinearProof:
             if left.name != right.name:
                 # The equation is ``1 <= 0`` up to computation and direction.
                 if left.name == "true":
-                    term = apps(Const(PRELUDE + "sym"), [BOOL, TRUE, FALSE, term])
+                    term = apps(Const(PRELUDE + "sym", SMALL), [BOOL, TRUE, FALSE, term])
                 self.facts.append((self.number(1), self.number(0), ONE, NatLit(0), term))
             return True
         return self.add_truth(left, right.name == "true", term)
@@ -275,7 +277,7 @@ class LinearProof:
             left = Const(value.name)
             right = TRUE if truth else FALSE
             return self.add_fact(
-                term, self.machine.evaluate(apps(Const(PRELUDE + "Eq"), [BOOL, left, right]), ())
+                term, self.machine.evaluate(apps(Const(PRELUDE + "Eq", SMALL), [BOOL, left, right]), ())
             )
         if not (isinstance(value, VNeutral) and isinstance(value.head, HFun)):
             return False
@@ -288,12 +290,12 @@ class LinearProof:
         if name in COMPARE:
             plain, equation = self.restated(value)
             before, after = self.quote(value), self.quote(plain)
-            back = apps(Const(PRELUDE + "sym"), [BOOL, before, after, equation])
+            back = apps(Const(PRELUDE + "sym", SMALL), [BOOL, before, after, equation])
             outcome = TRUE if truth else FALSE
-            proof = apps(Const(PRELUDE + "trans"), [BOOL, after, before, outcome, back, term])
+            proof = apps(Const(PRELUDE + "trans", SMALL), [BOOL, after, before, outcome, back, term])
             return self.add_truth(plain, truth, proof)
         if name == INTEGER + "int_eq" and truth:
-            equation = apps(Const(PRELUDE + "Eq"), [INT] + operands)
+            equation = apps(Const(PRELUDE + "Eq", SMALL), [INT] + operands)
             return self.add_fact(
                 apps(Const(INTEGER + "int_eq_true"), operands + [term]),
                 self.machine.evaluate(equation, self.environment()),
@@ -313,7 +315,7 @@ class LinearProof:
                 self.add_le(right, left, use("lt_false_le"))
             return True
         if name == PRELUDE + "nat_eq" and truth:
-            equation = apps(Const(PRELUDE + "Eq"), [NAT] + operands)
+            equation = apps(Const(PRELUDE + "Eq", SMALL), [NAT] + operands)
             return self.add_fact(
                 use("nat_eq_true"), self.machine.evaluate(equation, self.environment())
             )
@@ -381,9 +383,9 @@ class LinearProof:
     # -- writing proofs ------------------------------------------------------
 
     def _list(self, item_type, items):
-        result = App(Const(PRELUDE + "Nil"), item_type)
+        result = App(Const(PRELUDE + "Nil", SMALL), item_type)
         for item in reversed(items):
-            result = apps(Const(PRELUDE + "Cons"), [item_type, item, result])
+            result = apps(Const(PRELUDE + "Cons", SMALL), [item_type, item, result])
         return result
 
     def _evidence(self, times):
@@ -402,11 +404,11 @@ class LinearProof:
         for index in reversed(range(len(items))):
             _, (_, _, left, right, term) = needed[index]
             claim = apps(
-                Const(PRELUDE + "Eq"), [BOOL, apps(Const(PRELUDE + "le"), [left, right]), TRUE]
+                Const(PRELUDE + "Eq", SMALL), [BOOL, apps(Const(PRELUDE + "le"), [left, right]), TRUE]
             )
             rest = apps(Const(LINEAR + "hold"), [self._list(fact_type, items[index + 1 :]), env])
-            proofs = apps(Const(PRELUDE + "Both"), [claim, rest, term, proofs])
-        check = apps(Const(PRELUDE + "Refl"), [BOOL, TRUE])
+            proofs = apps(Const(PRELUDE + "Both", SMALL * 2), [claim, rest, term, proofs])
+        check = apps(Const(PRELUDE + "Refl", SMALL), [BOOL, TRUE])
         return self._list(fact_type, items), env, check, proofs
 
     def contradiction(self):
@@ -442,7 +444,7 @@ class LinearProof:
                 if isinstance(left, VCon) and not isinstance(right, VCon):
                     back = self.prove_truth(right, left.name == "true")
                     return apps(
-                        Const(PRELUDE + "sym"),
+                        Const(PRELUDE + "sym", SMALL),
                         [BOOL, self.quote(right), self.quote(left), back],
                     )
                 if isinstance(right, VCon):
@@ -470,9 +472,9 @@ class LinearProof:
         wanted = TRUE if truth else FALSE
         if isinstance(value, VCon):
             if (value.name == "true") == truth:
-                return apps(Const(PRELUDE + "Refl"), [BOOL, wanted])
-            claim = apps(Const(PRELUDE + "Eq"), [BOOL, Const(value.name), wanted])
-            return apps(Const(PRELUDE + "absurd"), [claim, self.contradiction()])
+                return apps(Const(PRELUDE + "Refl", SMALL), [BOOL, wanted])
+            claim = apps(Const(PRELUDE + "Eq", SMALL), [BOOL, Const(value.name), wanted])
+            return apps(Const(PRELUDE + "absurd", SMALL), [claim, self.contradiction()])
         if isinstance(value, VNeutral) and isinstance(value.head, HFun):
             name = value.head.name
             operands = [self.quote(operand) for operand in value.spine]
@@ -483,7 +485,7 @@ class LinearProof:
             if name in COMPARE:
                 plain, equation = self.restated(value)
                 return apps(
-                    Const(PRELUDE + "trans"),
+                    Const(PRELUDE + "trans", SMALL),
                     [
                         BOOL, self.quote(value), self.quote(plain), wanted,
                         equation, self.prove_truth(plain, truth),

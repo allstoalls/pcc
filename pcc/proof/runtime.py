@@ -9,6 +9,8 @@ name            in the logic                when the module runs
 ==============  ==========================  =================================
 ``Type``        the universe of types       a subscriptable placeholder
 ``Type1``       the universe above it       a subscriptable placeholder
+``Type[u]``     the universe at level u     a subscriptable placeholder
+``Level``       marks a level parameter     a placeholder
 ``Pi``, ``Fn``  function types              subscriptable placeholders
 ``Implicit``    marks an implicit family    a subscriptable placeholder
                 parameter
@@ -51,6 +53,7 @@ class _TypeForm:
 
 Type = _TypeForm("Type")
 Type1 = _TypeForm("Type1")
+Level = _TypeForm("Level")
 Pi = _TypeForm("Pi")
 Fn = _TypeForm("Fn")
 Implicit = _TypeForm("Implicit")

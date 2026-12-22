@@ -59,6 +59,7 @@ from pcc.proof.surface import (
 from pcc.proof.terms import (
     App,
     Const,
+    HFun,
     HMeta,
     HVar,
     Lam,
@@ -79,6 +80,14 @@ from pcc.proof.terms import (
     apps,
     contains_meta,
     free_levels,
+    level_add,
+    level_at_most,
+    level_max,
+    level_parameter,
+    level_parts,
+    make_level,
+    map_levels,
+    own_levels,
     var,
 )
 
@@ -93,6 +102,11 @@ OPERATOR_FUNCTIONS = {
     "bor": "or",
     "bnot": "not",
 }
+
+
+def level_unknowns(level):
+    """The positions of unknown levels in ``level``."""
+    return () if isinstance(level, int) else tuple(p for p, _ in level.parts if p < 0)
 
 
 #: What the operators mean once one operand is an integer.
@@ -143,6 +157,7 @@ class Global:
 BUILTIN_SCOPE = {
     "Type": Global("sort", level=0),
     "Type1": Global("sort", level=1),
+    "Level": Global("special", special="Level"),
     "Nat": Global("data", "Nat"),
     "Bool": Global("data", "Bool"),
     "suc": Global("constructor", "suc", explicit=1),
@@ -160,10 +175,98 @@ BUILTIN_SCOPE = {
 
 
 class MetaStore:
+    """The unknowns of one expression: implicit arguments and universe levels.
+
+    An unknown level ``i`` is written in a level as the parameter ``-1 - i``.
+    """
+
     def __init__(self):
         self.solutions = []
         self.scopes = []
         self.lines = []
+        self.levels = []  # solution of each unknown level
+        self.level_equations = []  # (left, right) not decided yet
+        self.typings = []  # (context, value, type) that must agree on levels
+
+    def fresh_level(self):
+        self.levels.append(None)
+        return level_parameter(-len(self.levels))
+
+    def level(self, level):
+        """``level`` with every solved unknown replaced."""
+        if isinstance(level, int):
+            return level
+        result = level.constant
+        for position, offset in level.parts:
+            part = level_parameter(position)
+            if position < 0 and self.levels[-1 - position] is not None:
+                part = self.level(self.levels[-1 - position])
+            result = level_max(result, level_add(part, offset))
+        return result
+
+    def unify_levels(self, left, right):
+        left, right = self.level(left), self.level(right)
+        if left == right:
+            return True
+        for one, other in ((left, right), (right, left)):
+            if self._solve_level(one, other):
+                return True
+        if not (level_unknowns(left) or level_unknowns(right)):
+            return False
+        self.level_equations.append((left, right))
+        return True
+
+    def _solve_level(self, one, other):
+        """Solve ``one = other`` when only one choice of unknowns can do it."""
+        unknowns = level_unknowns(one)
+        if other == 0 and unknowns and one.constant == 0 and len(unknowns) == len(one.parts):
+            if any(offset for _, offset in one.parts):
+                return False
+            for position in unknowns:
+                self.levels[-1 - position] = 0
+            return True
+        if len(unknowns) != 1 or len(one.parts) != 1 or one.constant != 0:
+            return False
+        position, offset = one.parts[0]
+        constant, parts = level_parts(other)
+        if position in level_unknowns(other) or any(added < offset for _, added in parts):
+            return False
+        if constant < offset and (constant or not parts):
+            return False
+        lowered = make_level(
+            constant - offset if constant else 0, [(name, added - offset) for name, added in parts]
+        )
+        self.levels[-1 - position] = lowered
+        return True
+
+    def settle_levels(self):
+        """Decide every level; returns an equation that fails, or ``None``.
+
+        What no equation determines is 0, unless an unknown is all that can
+        reach the other side of an undecided equation.
+        """
+        while self.level_equations:
+            equations, self.level_equations = self.level_equations, []
+            for left, right in equations:
+                if not self.unify_levels(left, right):
+                    return self.level(left), self.level(right)
+            if len(self.level_equations) == len(equations):
+                left, right = (self.level(side) for side in self.level_equations[0])
+                if level_unknowns(right):
+                    left, right = right, left
+                position = min(level_unknowns(left))
+                offset = dict(left.parts)[position]
+                constant, parts = level_parts(right)
+                self.levels[-1 - position] = (
+                    0
+                    if level_unknowns(right)
+                    else make_level(
+                        max(constant - offset, 0),
+                        [(name, max(added - offset, 0)) for name, added in parts],
+                    )
+                )
+        self.levels = [0 if level is None else level for level in self.levels]
+        return None
 
     def fresh(self, scope_size, line):
         self.solutions.append(None)
@@ -282,6 +385,7 @@ class Elaborator:
         self.metas = MetaStore()
         self.pending = []
         self.type_depth = 0
+        self.level_names = {}  # the current declaration's level parameters
         self.assigned = frozenset()  # names the current body binds anywhere
         self.checked = []
 
@@ -294,10 +398,63 @@ class Elaborator:
         return Machine(self.sig, local.ctx.defs, self.metas)
 
     def show_value(self, local, value):
-        return show(self.machine(local).quote(value, local.depth), local.ctx.names)
+        term = map_levels(self.machine(local).quote(value, local.depth), self.metas.level)
+        return show(term, local.ctx.names, tuple(self.level_names))
 
-    def const_type(self, name):
-        return Machine(self.sig).evaluate(self.sig.type_of(name), ())
+    def const_type(self, name, levels=()):
+        return Machine(self.sig).evaluate(self.sig.type_of(name, levels), ())
+
+    def constant_at(self, name, line):
+        """A global with fresh unknown levels, and its type.
+
+        In its own declaration a name keeps the levels of that declaration.
+        """
+        info = self.sig.info(name)
+        if info.complete:
+            levels = tuple(self.metas.fresh_level() for _ in range(info.nlevels))
+        else:
+            levels = own_levels(info.nlevels)
+        return Const(name, levels), self.const_type(name, levels)
+
+    def conditional(self, local, type_value, line, arguments):
+        """``ite`` at the universe of ``type_value``."""
+        level = self.metas.fresh_level()
+        self.metas.typings.append((local, type_value, VSort(level)))
+        return apps(Const("ite", (level,)), arguments)
+
+    def level_parameters(self, parameters):
+        """Read the level parameters among ``parameters``; returns the others."""
+        self.level_names = {}
+        others = []
+        for parameter in parameters:
+            kind = parameter.type
+            entry = self.scope.get(kind.name) if isinstance(kind, SName) else None
+            if entry is not None and entry.special == "Level":
+                if others:
+                    self.fail(parameter.line, f"level parameter {parameter.name} must come first")
+                self.level_names[parameter.name] = len(self.level_names)
+            else:
+                others.append(parameter)
+        return tuple(others)
+
+    def level_expression(self, local, e):
+        """A universe level: a number, a level parameter, ``u + 1`` or ``max(u, v)``."""
+        if isinstance(e, SNum):
+            return e.value
+        if isinstance(e, SName) and e.name in self.level_names and e.name not in local.scope:
+            return level_parameter(self.level_names[e.name])
+        if isinstance(e, SBin) and e.op == "+" and isinstance(e.right, SNum):
+            return level_add(self.level_expression(local, e.left), e.right.value)
+        if isinstance(e, SCall) and isinstance(e.fn, SName):
+            if e.fn.name == "suc" and len(e.args) == 1:
+                return level_add(self.level_expression(local, e.args[0]), 1)
+            if e.fn.name == "max" and len(e.args) == 2:
+                left, right = (self.level_expression(local, argument) for argument in e.args)
+                return level_max(left, right)
+        self.fail(
+            e.line,
+            "a universe level is a number, a parameter declared [u: Level], u + 1 or max(u, v)",
+        )
 
     def qualified(self, name):
         return f"{self.module}.{name}"
@@ -311,6 +468,8 @@ class Elaborator:
             )
         entry = self.scope.get(node.name)
         if entry is None:
+            if node.name in self.level_names:
+                self.fail(node.line, f"{node.name} is a universe level; it is used as Type[{node.name}]")
             self.fail(node.line, f"{node.name} is not defined")
         return entry
 
@@ -467,7 +626,9 @@ class Elaborator:
                 machine, machine.apply(left, fresh), machine.apply(right, fresh), depth + 1, solve
             )
         if isinstance(left, VSort):
-            return isinstance(right, VSort) and left.level == right.level
+            return isinstance(right, VSort) and self._unify_levels(
+                (left.level,), (right.level,), solve
+            )
         if isinstance(left, VPi):
             if not isinstance(right, VPi):
                 return False
@@ -484,13 +645,17 @@ class Elaborator:
         if isinstance(left, VData):
             if not (isinstance(right, VData) and left.name == right.name):
                 return False
+            if not self._unify_levels(left.levels, right.levels, solve):
+                return False
             return self._unify_all(machine, left.args, right.args, depth, solve)
         if isinstance(left, VCon):
             if not (isinstance(right, VCon) and left.name == right.name):
                 return False
+            if not self._unify_levels(left.levels, right.levels, solve):
+                return False
             return self._unify_all(machine, left.args, right.args, depth, solve)
         if isinstance(left, VNeutral):
-            if not (isinstance(right, VNeutral) and left.head == right.head):
+            if not (isinstance(right, VNeutral) and self._same_head(left.head, right.head)):
                 return False
             if isinstance(left.head, HVar):
                 return self._unify_all(machine, left.spine, right.spine, depth, solve)
@@ -506,6 +671,18 @@ class Elaborator:
             if not self.unify(machine, lefts[index], rights[index], depth, solve):
                 return False
         return True
+
+    def _unify_levels(self, lefts, rights, solve):
+        if solve:
+            return all(map(self.metas.unify_levels, lefts, rights))
+        return all(
+            self.metas.level(left) == self.metas.level(right) for left, right in zip(lefts, rights)
+        )
+
+    def _same_head(self, left, right):
+        if isinstance(left, HFun) and isinstance(right, HFun):
+            return left.name == right.name and self._unify_levels(left.levels, right.levels, False)
+        return left == right
 
     @staticmethod
     def _flexible(value):
@@ -535,7 +712,13 @@ class Elaborator:
         return True
 
     def has_metas(self, machine, value, depth):
-        return contains_meta(machine.quote(value, depth))
+        return self.has_unknowns(machine.quote(value, depth))
+
+    def has_unknowns(self, term):
+        """Whether ``term`` still has an implicit argument or level to find."""
+        unknown = []
+        map_levels(term, lambda level: unknown.extend(level_unknowns(self.metas.level(level))) or level)
+        return bool(unknown) or contains_meta(term)
 
     def constrain(self, local, actual, expected, line, what="this expression"):
         machine = self.machine(local)
@@ -549,8 +732,7 @@ class Elaborator:
             return
         self.mismatch(local, actual, expected, line, what)
 
-    @staticmethod
-    def _rigid_clash(machine, left, right):
+    def _rigid_clash(self, machine, left, right):
         """Whether two types differ at their heads, whatever metas stand for."""
         left = machine.force(left)
         right = machine.force(right)
@@ -562,7 +744,8 @@ class Elaborator:
         if isinstance(left, VData):
             return left.name != right.name
         if isinstance(left, VSort):
-            return left.level != right.level
+            left, right = self.metas.level(left.level), self.metas.level(right.level)
+            return left != right and not (level_unknowns(left) or level_unknowns(right))
         return False
 
     def mismatch(self, local, actual, expected, line, what):
@@ -571,6 +754,35 @@ class Elaborator:
             f"{what} has type {self.show_value(local, actual)} "
             f"but {self.show_value(local, expected)} is required",
         )
+
+    def solve_levels(self, line):
+        """Find every unknown level of the current expression."""
+        waiting = self.metas.typings
+        progress = True
+        while waiting and progress:
+            progress = False
+            remaining = []
+            for item in waiting:
+                local, value, type_value = item
+                machine = self.machine(local)
+                term = map_levels(machine.quote(value, local.depth), self.metas.level)
+                if self.has_unknowns(term):
+                    # Unknown levels inside it are found from their own typings.
+                    remaining.append(item)
+                    continue
+                progress = True
+                kind = machine.force(type_value)
+                if self.has_metas(machine, kind, local.depth):
+                    # What the value is decides the universe it lives in.
+                    found = self.kernel.infer(local.ctx, term)
+                    if not self.unify(machine, found, kind, local.depth):
+                        self.mismatch(local, found, kind, line, "this argument")
+            waiting = remaining
+        self.metas.typings = waiting
+        failed = self.metas.settle_levels()
+        if failed is not None:
+            left, right = (show(Sort(level), (), tuple(self.level_names)) for level in failed)
+            self.fail(line, f"this needs {left} and {right} to be the same universe")
 
     def finish_expression(self, line):
         progress = True
@@ -597,6 +809,7 @@ class Elaborator:
                 f"cannot decide whether {self.show_value(local, actual)} is "
                 f"{self.show_value(local, expected)}; an implicit argument is not determined",
             )
+        self.solve_levels(line)
 
     def zonk(self, local, term, depth=None):
         if depth is None:
@@ -609,7 +822,7 @@ class Elaborator:
                     self.metas.lines[term.ident],
                     "cannot infer an implicit argument here; make it explicit",
                 )
-            result = machine.quote(solution, depth)
+            result = map_levels(machine.quote(solution, depth), self.metas.level)
             if contains_meta(result):
                 self.fail(
                     self.metas.lines[term.ident],
@@ -618,6 +831,8 @@ class Elaborator:
             return result
         if isinstance(term, App):
             return App(self.zonk(local, term.fn, depth), self.zonk(local, term.arg, depth))
+        if isinstance(term, (Const, Sort)):
+            return map_levels(term, self.metas.level)
         if isinstance(term, Lam):
             return Lam(
                 term.name,
@@ -654,13 +869,15 @@ class Elaborator:
         self.begin_expression()
         term, level = self.type_expression(local, expression)
         self.finish_expression(expression.line)
-        return self.zonk(local, term), level
+        return self.zonk(local, term), self.metas.level(level)
 
     def settle(self, local, value, line):
         """A value with every metavariable replaced by its solution."""
         term = self.machine(local).quote(value, local.depth)
         if contains_meta(term):
             self.fail(line, "cannot infer the type of this expression; annotate it")
+        self.solve_levels(line)
+        term = map_levels(term, self.metas.level)
         return self.kernel.machine(local.ctx).evaluate(term, local.env)
 
     # -- expressions ---------------------------------------------------------
@@ -690,7 +907,7 @@ class Elaborator:
             then, type_value = self.infer(local, e.then)
             orelse = self.check(local, e.orelse, type_value)
             carrier = self.machine(local).quote(type_value, local.depth)
-            return apps(Const("ite"), [carrier, test, then, orelse]), type_value
+            return self.conditional(local, type_value, e.line, [carrier, test, then, orelse]), type_value
         if isinstance(e, SAttr):
             return self.projection(local, e)
         if isinstance(e, SLambda):
@@ -719,7 +936,7 @@ class Elaborator:
             then = self.check(local, e.then, expected)
             orelse = self.check(local, e.orelse, expected)
             carrier = machine.quote(expected, local.depth)
-            return apps(Const("ite"), [carrier, test, then, orelse])
+            return self.conditional(local, expected, e.line, [carrier, test, then, orelse])
         if self._is_special(local, e, "rewrite"):
             return self.rewrite(local, e, expected)
         if self._is_special(local, e, "linear"):
@@ -788,16 +1005,18 @@ class Elaborator:
         entry = self.lookup(e)
         if entry.kind == "sort":
             return Sort(entry.level), VSort(entry.level + 1)
+        if entry.special == "Level":
+            self.fail(e.line, "Level only declares a level parameter: [u: Level]")
         if entry.kind in ("data", "alias"):
             if any(entry.implicit):
                 self.fail(e.line, f"{e.name} has implicit parameters; apply it with [...]")
-            return Const(entry.name), self.const_type(entry.name)
+            return self.constant_at(entry.name, e.line)
         if entry.kind == "constructor":
             if entry.explicit != 1:
                 hint = f"write {e.name}()" if entry.explicit == 0 else "wrap it in a lambda"
                 self.fail(e.line, f"constructor {e.name} is not a value by itself; {hint}")
             return self.apply_slots(
-                local, Const(entry.name), self.const_type(entry.name),
+                local, *self.constant_at(entry.name, e.line),
                 [("meta", None)] * entry.leading, None, e.line,
             )
         if entry.kind == "function":
@@ -805,7 +1024,7 @@ class Elaborator:
                 hint = f"write {e.name}()" if entry.explicit == 0 else "wrap it in a lambda"
                 self.fail(e.line, f"function {e.name} is not a value by itself; {hint}")
             return self.apply_slots(
-                local, Const(entry.name), self.const_type(entry.name),
+                local, *self.constant_at(entry.name, e.line),
                 [("meta", None)] * entry.leading, None, e.line,
             )
         self.fail(e.line, f"{e.name} cannot be used as a value")
@@ -827,11 +1046,11 @@ class Elaborator:
             entry = Missing(f"{self._short(family)} has no field {e.name}")
         if isinstance(entry, Missing):
             self.fail(e.line, entry.reason)
-        result = self.const_type(entry)
+        result = self.const_type(entry, type_value.levels)
         for argument in type_value.args + (machine.evaluate(term, local.env),):
             result = machine.apply_closure(machine.force(result).closure, argument)
         arguments = [machine.quote(argument, local.depth) for argument in type_value.args]
-        return apps(Const(entry), arguments + [term]), result
+        return apps(Const(entry, type_value.levels), arguments + [term]), result
 
     # -- application ---------------------------------------------------------
 
@@ -863,7 +1082,10 @@ class Elaborator:
         if entry.kind == "special":
             return self.special(local, entry, e, args, style)
         if entry.kind == "sort":
-            self.fail(e.line, f"{name} takes no arguments")
+            if name != "Type" or style != "index" or len(args) != 1:
+                self.fail(e.line, f"{name} takes no arguments; a universe is written Type[u]")
+            level = self.level_expression(local, args[0])
+            return Sort(level), VSort(level_add(level, 1))
         if entry.kind in ("data", "alias"):
             if style != "index":
                 self.fail(e.line, f"{name} is a type; apply it as {name}[...]")
@@ -901,7 +1123,7 @@ class Elaborator:
         else:
             self.fail(e.line, f"{name} cannot be applied")
         return self.apply_slots(
-            local, Const(entry.name), self.const_type(entry.name), slots, expected, e.line
+            local, *self.constant_at(entry.name, e.line), slots, expected, e.line
         )
 
     def apply_explicit(self, local, term, type_value, argument, line):
@@ -930,6 +1152,7 @@ class Elaborator:
                 self.fail(line, "too many arguments")
             ident = self.fresh_meta(local, line)
             idents.append(ident)
+            self.metas.typings.append((local, VNeutral(HMeta(ident), ()), preview.domain))
             preview = machine.apply_closure(preview.closure, VNeutral(HMeta(ident), ()))
         if expected is not None and slots:
             # Read implicit arguments off the expected type before the explicit
@@ -967,14 +1190,14 @@ class Elaborator:
             for argument in args[:-1]:
                 domain, domain_level = self.type_expression(current, argument)
                 domains.append(domain)
-                level = max(level, domain_level)
+                level = level_max(level, domain_level)
                 current = current.push(
                     "_", self.machine(current).evaluate(domain, current.env), visible=False
                 )
             result, result_level = self.type_expression(current, args[-1])
             for domain in reversed(domains):
                 result = Pi("_", domain, result)
-            return result, VSort(max(level, result_level))
+            return result, VSort(level_max(level, result_level))
         if entry.special == "Pi":
             if (
                 style != "index"
@@ -987,7 +1210,7 @@ class Elaborator:
             parameter = args[1].params[0]
             inner = local.push(parameter, machine.evaluate(domain, local.env))
             codomain, codomain_level = self.type_expression(inner, args[1].body)
-            return Pi(parameter, domain, codomain), VSort(max(domain_level, codomain_level))
+            return Pi(parameter, domain, codomain), VSort(level_max(domain_level, codomain_level))
         if entry.special == "impossible":
             self.fail(e.line, "impossible(...) is written as a whole statement: return impossible(x)")
         if entry.special in ("rewrite", "linear"):
@@ -1028,11 +1251,12 @@ class Elaborator:
             )
         machine = self.machine(local)
         value_term = self.check(local, value, machine.evaluate(body, local.env + (right,)))
+        universes = equation_type.levels + (self.kernel.sort_of_value(local.ctx, goal),)
         carrier, left, right = (machine.quote(item, level) for item in (carrier, left, right))
-        backwards = apps(Const(f"{prelude}.sym"), [carrier, left, right, equation_term])
+        backwards = apps(Const(f"{prelude}.sym", equation_type.levels), [carrier, left, right, equation_term])
         motive = Lam("_", carrier, body)
         return apps(
-            Const(f"{prelude}.subst"), [carrier, right, left, motive, backwards, value_term]
+            Const(f"{prelude}.subst", universes), [carrier, right, left, motive, backwards, value_term]
         )
 
     def linear(self, local, e, expected):
@@ -1411,10 +1635,12 @@ class Elaborator:
                         changed[0] = True
                     term = Var(depth - 1 - image)
                 else:
-                    term = Const(head.name)
+                    term = Const(head.name, head.levels)
                 return apps(term, [go(arg, depth) for arg in value.spine])
             if isinstance(value, (VCon, VData)):
-                return apps(Const(value.name), [go(arg, depth) for arg in value.args])
+                return apps(
+                    Const(value.name, value.levels), [go(arg, depth) for arg in value.args]
+                )
             if isinstance(value, VSort):
                 return Sort(value.level)
             if isinstance(value, VPi):
@@ -1633,11 +1859,20 @@ class Elaborator:
     def functions(self, group):
         """Declare functions that may call each other."""
         headers = []
+        level_names = []
         for declaration in group:
             self.reserve(declaration.name, declaration.line)
-            local, implicit_binders = self.telescope(Local(), declaration.tparams)
+            tparams = self.level_parameters(declaration.tparams)
+            level_names.append(self.level_names)
+            if len(self.level_names) != len(level_names[0]):
+                self.fail(
+                    declaration.line,
+                    f"{group[0].name} and {declaration.name} are declared together and need "
+                    f"the same number of level parameters",
+                )
+            local, implicit_binders = self.telescope(Local(), tparams)
             local, binders = self.telescope(
-                local.erase(parameter.name for parameter in declaration.tparams),
+                local.erase(parameter.name for parameter in tparams),
                 declaration.params,
             )
             binders = implicit_binders + binders
@@ -1648,7 +1883,8 @@ class Elaborator:
             [
                 (name, self._pis(binders, result), len(binders))
                 for name, (_, binders, result) in zip(names, headers)
-            ]
+            ],
+            len(level_names[0]),
         )
         entries = []
         try:
@@ -1656,14 +1892,16 @@ class Elaborator:
                 entry = Global(
                     "function",
                     name,
-                    leading=len(declaration.tparams),
+                    leading=len(declaration.tparams) - len(level_names[0]),
                     explicit=len(declaration.params),
                     callable=True,
                 )
                 self.define(declaration.name, entry, declaration.line)
                 entries.append((declaration.name, entry))
             bodies = []
-            for name, declaration, (local, _, result) in zip(names, group, headers):
+            for name, declaration, (local, _, result), self.level_names in zip(
+                names, group, headers, level_names
+            ):
                 self.assigned = frozenset(self._bound_names(declaration.body)).difference(
                     local.scope
                 )
@@ -1686,6 +1924,7 @@ class Elaborator:
 
     def constant(self, declaration):
         self.reserve(declaration.name, declaration.line)
+        self.level_names = {}
         local = Local()
         type_term, _ = self.type_leaf(local, declaration.type)
         goal = self.kernel.machine(local.ctx).evaluate(type_term, ())
@@ -1698,13 +1937,19 @@ class Elaborator:
 
     def alias(self, declaration):
         self.reserve(declaration.name, declaration.line)
-        local, binders = self.telescope(Local(), declaration.tparams)
+        local, binders = self.telescope(Local(), self.level_parameters(declaration.tparams))
         self.begin_expression()
         body, level = self.type_expression(local, declaration.value)
         self.finish_expression(declaration.line)
         body = self.zonk(local, body)
         name = self.qualified(declaration.name)
-        self.kernel.add_function(name, self._pis(binders, Sort(level)), len(binders), Leaf(body))
+        self.kernel.add_function(
+            name,
+            self._pis(binders, Sort(self.metas.level(level))),
+            len(binders),
+            Leaf(body),
+            len(self.level_names),
+        )
         entry = Global("alias", name, implicit=(False,) * len(binders))
         self.define(declaration.name, entry, declaration.line)
         self.declared(declaration.name, entry)
@@ -1718,21 +1963,22 @@ class Elaborator:
         self.reserve(declaration.name, declaration.line)
         for constructor in constructors:
             self.reserve(constructor.name, constructor.line)
-        family_local, family_binders = self.telescope(Local(), declaration.tparams)
+        tparams = self.level_parameters(declaration.tparams)
+        nlevels = len(self.level_names)
+        family_local, family_binders = self.telescope(Local(), tparams)
         name = self.qualified(declaration.name)
-        arity = len(family_binders)
-        flags = tuple(parameter.implicit for parameter in declaration.tparams)
+        flags = tuple(parameter.implicit for parameter in tparams)
         provisional = Global("data", name, implicit=flags)
         level = 0
         while True:
             family_type = self._pis(family_binders, Sort(level))
             needed, nparams, built, entries = self._constructors(
-                declaration, constructors, provisional, family_local, family_type
+                declaration, constructors, provisional, family_local, family_type, nlevels
             )
-            if needed <= level:
+            if level_at_most(needed, level):
                 break
-            level = needed
-        self.kernel.add_data(name, nparams, family_type, built)
+            level = level_max(level, needed)
+        self.kernel.add_data(name, nparams, family_type, built, nlevels)
         self.define(declaration.name, provisional, declaration.line)
         self.declared(declaration.name, provisional)
         for constructor, entry in entries:
@@ -1741,7 +1987,9 @@ class Elaborator:
             self.declared(constructor.name, entry)
         self.project(name, entries)
 
-    def _constructors(self, declaration, constructors, provisional, family_local, family_type):
+    def _constructors(
+        self, declaration, constructors, provisional, family_local, family_type, nlevels
+    ):
         """Elaborate constructors while the family is visible without them.
 
         Also returns the universe the family needs: the largest among those of
@@ -1750,20 +1998,23 @@ class Elaborator:
         """
         name = provisional.name
         arity = len(provisional.implicit)
-        self.kernel.open_data(name, family_type)
+        self.kernel.open_data(name, family_type, nlevels)
         self.define(declaration.name, provisional, declaration.line)
         built = []
         entries = []
         try:
-            drafts = [self._constructor_draft(name, arity, constructor) for constructor in constructors]
+            drafts = [
+                self._constructor_draft(name, arity, constructor, nlevels)
+                for constructor in constructors
+            ]
             nparams = self._parameter_count(name, arity, drafts)
             ctx = family_local.ctx
-            needed = max(
-                [self.kernel.sort_of_value(ctx, kind) for kind in ctx.types[nparams:]], default=0
-            )
+            needed = 0
+            for kind in ctx.types[nparams:]:
+                needed = level_max(needed, self.kernel.sort_of_value(ctx, kind))
             for constructor, draft in zip(constructors, drafts):
-                needed = max(needed, self._argument_level(nparams, draft))
-                ctype, positions = self._constructor_type(name, nparams, constructor, draft)
+                needed = level_max(needed, self._argument_level(nparams, draft))
+                ctype, positions = self._constructor_type(name, nparams, constructor, draft, nlevels)
                 cname = self.qualified(constructor.name)
                 built.append((cname, ctype))
                 entries.append(
@@ -1773,7 +2024,7 @@ class Elaborator:
                             "constructor",
                             cname,
                             positions=positions,
-                            leading=len(constructor.tparams),
+                            leading=len(constructor.tparams) - nlevels,
                             explicit=len(constructor.fields),
                         ),
                     )
@@ -1788,14 +2039,11 @@ class Elaborator:
         local, _, _, result_args = draft
         machine = self.kernel.machine(local.ctx)
         parameters = {machine.force(value).head.level for value in result_args[:nparams]}
-        return max(
-            (
-                self.kernel.sort_of_value(local.ctx, kind)
-                for level, kind in enumerate(local.ctx.types)
-                if level not in parameters
-            ),
-            default=0,
-        )
+        needed = 0
+        for level, kind in enumerate(local.ctx.types):
+            if level not in parameters:
+                needed = level_max(needed, self.kernel.sort_of_value(local.ctx, kind))
+        return needed
 
     def project(self, family, entries):
         """Declare a projection for each field of a one-constructor family.
@@ -1817,6 +2065,7 @@ class Elaborator:
         data = self.sig.datas[family]
         con = self.sig.constructors[entry.name]
         machine = Machine(self.sig)
+        levels = own_levels(data.nlevels)
         subject = data.arity
         # The constructor's arguments over fresh variables, to see which
         # implicit ones its result indices name.
@@ -1836,7 +2085,7 @@ class Elaborator:
             family_type = machine.apply_closure(family_type.closure, var(level))
         arguments = [var(level) for level in range(data.arity)]
         binders.append(
-            ("value", machine.quote(VData(family, tuple(arguments)), data.arity))
+            ("value", machine.quote(VData(family, tuple(arguments), levels), data.arity))
         )
         telescope = machine.evaluate(con.type, ())
         first_field = con.arity - len(constructor.fields)
@@ -1869,17 +2118,25 @@ class Elaborator:
                         self._pis(binders, machine.quote(telescope.domain, subject + 1)),
                         subject + 1,
                         Split(subject, ((entry.name, Leaf(Var(size - 1 - level))),)),
+                        data.nlevels,
                     )
                     projections[family, field] = name
                     value = machine.apply_spine(
-                        machine.constant(name), tuple(arguments) + (var(subject),)
+                        machine.constant(name, levels), tuple(arguments) + (var(subject),)
                     )
             telescope = machine.apply_closure(telescope.closure, value)
 
-    def _constructor_draft(self, family, arity, constructor):
+    def _constructor_draft(self, family, arity, constructor, nlevels):
         """Elaborate a constructor in the order its source gives."""
         try:
-            local, implicit_binders = self.telescope(Local(), constructor.tparams)
+            tparams = self.level_parameters(constructor.tparams)
+            if len(self.level_names) != nlevels:
+                self.fail(
+                    constructor.line,
+                    f"{constructor.name} must declare the {nlevels} level parameters of its "
+                    f"family, in the same order",
+                )
+            local, implicit_binders = self.telescope(Local(), tparams)
             local, field_binders = self.telescope(local, constructor.fields)
             term, _ = self.standalone(local, constructor.base)
             result = self.kernel.machine(local.ctx).force(
@@ -1952,7 +2209,7 @@ class Elaborator:
                 stack.append((arg, here))
         return found
 
-    def _constructor_type(self, family, nparams, constructor, draft):
+    def _constructor_type(self, family, nparams, constructor, draft, nlevels):
         """Reorder a constructor's binders: parameters, other implicits, fields."""
         local, implicit_binders, field_binders, result_args = draft
         machine = self.kernel.machine(local.ctx)
@@ -1990,5 +2247,5 @@ class Elaborator:
                 self.kernel.machine(local.ctx).quote(result_args[position], total), renaming
             )
             arguments.append(Machine(self.sig).quote(value, total))
-        result = apps(Const(family), arguments)
+        result = apps(Const(family, own_levels(nlevels)), arguments)
         return self._pis(binders, result), tuple(position_of[level] for level in range(nimplicit))
