@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, Context, KernelError
-from pcc.proof.linear_search import LINEAR, LinearProof, NoProof
+from pcc.proof.linear_search import INTEGER, LINEAR, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
 from pcc.proof.surface import (
@@ -50,6 +50,8 @@ from pcc.proof.surface import (
     SLet,
     SMatch,
     SName,
+    SInvert,
+    SMinus,
     SNot,
     SNum,
     SReturn,
@@ -57,7 +59,6 @@ from pcc.proof.surface import (
 from pcc.proof.terms import (
     App,
     Const,
-    HFun,
     HMeta,
     HVar,
     Lam,
@@ -94,6 +95,29 @@ OPERATOR_FUNCTIONS = {
 }
 
 
+#: What the operators mean once one operand is an integer.
+INTEGER_FUNCTIONS = {
+    "+": "int_add",
+    "-": "int_sub",
+    "*": "int_mul",
+    "<": "int_lt",
+    ">": "int_lt",
+    "<=": "int_le",
+    ">=": "int_le",
+    "==": "int_eq",
+    "!=": "int_eq",
+}
+
+
+@dataclass(frozen=True)
+class SDone:
+    """An operand that is already elaborated."""
+
+    term: object
+    type_value: object
+    line: int = 0
+
+
 class ElabError(Exception):
     def __init__(self, message, line=0):
         super().__init__(message)
@@ -122,6 +146,9 @@ BUILTIN_SCOPE = {
     "Nat": Global("data", "Nat"),
     "Bool": Global("data", "Bool"),
     "suc": Global("constructor", "suc", explicit=1),
+    "Int": Global("data", "Int"),
+    "nonneg": Global("constructor", "nonneg", explicit=1),
+    "negsuc": Global("constructor", "negsuc", explicit=1),
     "Data": Global("special", special="Data"),
     "Pi": Global("special", special="Pi"),
     "Fn": Global("special", special="Fn"),
@@ -399,6 +426,9 @@ class Elaborator:
             if exported[name].special == "linear":
                 # Its theorems must be declared before any proof uses them.
                 self.session.load(LINEAR.rstrip("."), self.path, declaration.line)
+            if exported[name].name == "Int" and self.module != INTEGER.rstrip("."):
+                # The operators on integers are declared there.
+                self.session.load(INTEGER.rstrip("."), self.path, declaration.line)
 
     # -- metavariables -------------------------------------------------------
 
@@ -640,6 +670,8 @@ class Elaborator:
             return self.name(local, e)
         if isinstance(e, SNum):
             return self.numeral(e), VData("Nat", ())
+        if isinstance(e, SDone):
+            return e.term, e.type_value
         if isinstance(e, SBool):
             return Const("true" if e.value else "false"), VData("Bool", ())
         if isinstance(e, (SCall, SIndex)):
@@ -649,6 +681,10 @@ class Elaborator:
         if isinstance(e, SNot):
             operand = self.check(local, e.operand, VData("Bool", ()))
             return App(Const(self.operator("not", e.line)), operand), VData("Bool", ())
+        if isinstance(e, SMinus):
+            return self.minus(local, e)
+        if isinstance(e, SInvert):
+            return self.invert(local, e)
         if isinstance(e, SIf):
             test = self.check(local, e.test, VData("Bool", ()))
             then, type_value = self.infer(local, e.then)
@@ -693,6 +729,8 @@ class Elaborator:
             self.constrain(local, type_value, expected, e.line)
             return term
         term, type_value = self.infer(local, e)
+        if isinstance(e, SNum) and self._is_integer(local, expected):
+            return App(Const("nonneg"), term)
         self.constrain(local, type_value, expected, e.line)
         return term
 
@@ -1026,10 +1064,86 @@ class Elaborator:
             self.fail(line, f"the operator '{symbol}' is not available before the prelude defines it")
         return name
 
+    def _is_integer(self, local, type_value):
+        type_value = self.machine(local).force(type_value)
+        return isinstance(type_value, VData) and type_value.name == "Int"
+
+    def _integers(self, local, e):
+        """Both operands of ``e`` as integers, or ``None`` when neither is one.
+
+        A natural number next to an integer is read as that integer: Python
+        has one type for both.
+        """
+        if (INTEGER + "int_eq") not in self.sig.functions or e.op in ("and", "or"):
+            return None
+        operands = []
+        found = False
+        for operand in (e.left, e.right):
+            if isinstance(operand, SNum):
+                operands.append((self.numeral(operand), VData("Nat", ()), operand))
+                continue
+            if isinstance(operand, SCall) and isinstance(operand.fn, SName):
+                entry = self.scope.get(operand.fn.name)
+                if operand.fn.name not in local.scope and entry and entry.kind == "special":
+                    return None
+            term, type_value = self.infer(local, operand)
+            found = found or self._is_integer(local, type_value)
+            operands.append((term, type_value, operand))
+        if not found:
+            return operands, False
+        terms = []
+        for term, type_value, operand in operands:
+            if self._is_integer(local, type_value):
+                terms.append(term)
+            else:
+                self.constrain(local, type_value, VData("Nat", ()), operand.line)
+                terms.append(App(Const("nonneg"), term))
+        return terms, True
+
+    def minus(self, local, e):
+        """``-e``, always an integer."""
+        integer = VData("Int", ())
+        if isinstance(e.operand, SNum):
+            value = e.operand.value
+            if value == 0:
+                return App(Const("nonneg"), NatLit(0)), integer
+            return App(Const("negsuc"), NatLit(value - 1)), integer
+        if (INTEGER + "int_neg") not in self.sig.functions:
+            self.fail(e.line, "-n is an integer; import Int from pcc.proof.runtime to use it")
+        term, type_value = self.infer(local, e.operand)
+        if not self._is_integer(local, type_value):
+            self.constrain(local, type_value, VData("Nat", ()), e.line)
+            term = App(Const("nonneg"), term)
+        return App(Const(INTEGER + "int_neg"), term), integer
+
+    def invert(self, local, e):
+        """``~i``, the natural number ``-i - 1``, where ``i`` is known to be negative."""
+        machine = self.machine(local)
+        value = machine.force(machine.evaluate(self.check(local, e.operand, VData("Int", ())), local.env))
+        if not (isinstance(value, VCon) and value.name == "negsuc"):
+            self.fail(
+                e.line, "~i is checked only where i is known to be negative; match on it first"
+            )
+        return machine.quote(value.args[0], local.depth), VData("Nat", ())
+
     def binary(self, local, e):
         nat = VData("Nat", ())
         boolean = VData("Bool", ())
         op = e.op
+        read = self._integers(local, e)
+        if read is not None and read[1]:
+            left, right = read[0]
+            if op in (">", ">="):
+                left, right = right, left
+            term = apps(Const(INTEGER + INTEGER_FUNCTIONS[op]), [left, right])
+            if op == "!=":
+                term = App(Const(self.operator("not", e.line)), term)
+            return term, VData("Int", ()) if op in ("+", "-", "*") else boolean
+        if read is not None:
+            # Both operands are elaborated; do not repeat that at every level.
+            (left, left_type, _), (right, right_type, _) = read[0]
+            e = SBin(op, SDone(left, left_type, e.left.line), e.right if op == "-" else
+                     SDone(right, right_type, e.right.line), e.line)
         if op in ("+", "*"):
             left = self.check(local, e.left, nat)
             right = self.check(local, e.right, nat)
@@ -1343,6 +1457,9 @@ class Elaborator:
                     f"{pattern.name} has {entry.explicit} fields but the pattern gives "
                     f"{len(pattern.patterns)}",
                 )
+            if entry.name == "negsuc" and not isinstance(pattern.patterns[0], PWild):
+                # Python would bind the negative number itself, not ``n``.
+                self.fail(pattern.line, "write case negsuc(_) and use ~i for -i - 1")
             return ("con", entry.name, [self.pattern(sub) for sub in pattern.patterns], pattern.line)
         self.fail(getattr(pattern, "line", 0), "this pattern is outside the checked fragment")
 

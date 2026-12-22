@@ -62,6 +62,12 @@ NATIVE = {
 }
 
 
+# ``n + k`` and ``n * k`` with an unknown ``n`` stay as they are beyond this
+# literal ``k``.  Leaving a call alone can only make two terms fail to compare
+# equal; it never makes different terms equal.
+UNFOLD_LIMIT = 64
+
+
 class Machine:
     __slots__ = ("sig", "defs", "metas")
 
@@ -202,6 +208,12 @@ class Machine:
                 right = self.literal(spine[1])
                 if right is not None:
                     return self.apply_spine(NATIVE[operation](left, right), spine[2:])
+            elif operation in ("add", "mul"):
+                # These recurse on the second argument, one unit at a time.
+                if isinstance(spine[1], (VNat, VCon)):
+                    right = self.literal(spine[1])
+                    if right is not None and right > UNFOLD_LIMIT:
+                        return None
         env = spine[: info.arity]
         while True:
             if isinstance(tree, Leaf):

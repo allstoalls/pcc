@@ -47,7 +47,7 @@ logic: what a name refers to, what a statement means, and what a cache claims.
 | 11 | Contracts, invariants and obligations on Python source | User programs | no | 3,000-6,000 |
 | 12 | Heap logic with ownership and reachability | Runtime, collector, mutable objects | probably none | 5,000-25,000 |
 
-Capability 2 exists for natural numbers since 2026-12-22. In checked source,
+Capability 2 exists since 2026-12-22, first for natural numbers. In checked source,
 `return linear(h1, h2)` proves `<=`, `<`, `==`, `Eq`, conjunctions of
 comparisons, their negations, and `Empty` from contradictory facts:
 
@@ -59,11 +59,26 @@ comparisons, their negations, and `Empty` from contradictory facts:
 - On the maintainer's machine loading the library takes about 0.25 s and a
   small goal about 10 ms. Thirty facts that are all needed take about 3 s.
 
-Its limits: no negative numbers and so no Python `int` yet, no reason that
-needs divisibility, no `a != b` facts, and no product of two variables beyond
-treating it as one unknown. A constant to the right of `+` is unfolded one by
-one: write `9223372036854775807 + n`, not `n + 9223372036854775807`.
-The range certificates keep their handwritten proofs, which load faster.
+Integers followed the same day (`integer.py`). `Int` is Python's `int`: at run
+time a plain number, in the logic `nonneg(n)` or `negsuc(n)`. Source matches
+`case nonneg(n)` and otherwise uses `~i`, the natural number `-i - 1`. The
+operators `+ - *`, comparisons, unary minus and literals work on it, a natural
+number next to an integer is read as one, and `linear(...)` proves goals about
+it. It does so with checked theorems that split an integer into
+`pos(i) - neg(i)`, so the search and the certificate stay the same. A test
+compares every operation with CPython, including values around the 64-bit limits.
+
+The trusted machine changed in one place: `n + k` and `n * k` with unknown `n`
+and a literal `k` above 64 are left as they are. They used to unfold one unit at
+a time and ran out of stack. Leaving them alone can only make the kernel accept
+less.
+
+Limits: no `//`, `%`, shifts or bit operations on integers, no reason that needs
+divisibility, no `a != b` facts, and no product of two variables beyond treating
+it as one unknown. Loading the integer library takes about 0.7 s. A bound such
+as `i + 1 <= 9223372036854775807` takes about 5 ms, and reordering a sum of
+eight integers about 1 s. The range certificates keep their handwritten proofs,
+which load faster.
 
 An impredicative sort of propositions should not simply be added. By reading,
 it would combine with the current descent rule, which counts `f(x)` as smaller

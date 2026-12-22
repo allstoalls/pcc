@@ -38,7 +38,7 @@ class Session:
     def __init__(self, roots=()):
         self.kernel = Kernel()
         self.operators = {}
-        self.fields = {"zero": 0, "suc": 1, "false": 0, "true": 0}
+        self.fields = {"zero": 0, "suc": 1, "false": 0, "true": 0, "nonneg": 1, "negsuc": 1}
         #: (family, field) -> its projection, or a ``Missing`` reason
         self.projections = {}
         self.modules = {}
@@ -50,12 +50,17 @@ class Session:
         self._bootstrap()
 
     def _bootstrap(self):
-        """Naturals, booleans and the conditional, declared through the kernel."""
+        """Naturals, integers, booleans and the conditional, declared through the kernel."""
         kernel = self.kernel
         nat = Const("Nat")
         boolean = Const("Bool")
         kernel.add_data("Nat", 0, Sort(0), [("zero", nat), ("suc", Pi("n", nat, nat))])
         kernel.add_data("Bool", 0, Sort(0), [("false", boolean), ("true", boolean)])
+        integer = Const("Int")
+        kernel.add_data(
+            "Int", 0, Sort(0),
+            [("nonneg", Pi("n", nat, integer)), ("negsuc", Pi("n", nat, integer))],
+        )
         # ite : Pi (A: Type) (b: Bool) (x: A) (y: A). A, with ite A true x y = x.
         ite_type = Pi("A", Sort(0), Pi("b", boolean, Pi("x", Var(1), Pi("y", Var(2), Var(3)))))
         ite_tree = Split(1, (("false", Leaf(Var(0))), ("true", Leaf(Var(1)))))

@@ -14,6 +14,11 @@ name            in the logic                when the module runs
                 parameter
 ``Data``        base of inductive families  a base class
 ``Nat``         zero and successor          ``int`` (non-negative)
+``Int``         ``nonneg`` or ``negsuc``    ``int``
+``nonneg``      a natural number as an      its argument; ``case nonneg(n)``
+                integer                     matches ``n >= 0``
+``negsuc``      ``-n - 1`` for a natural    ``-n - 1``; ``case negsuc(_)``
+                number ``n``                matches a negative number
 ``Bool``        false and true              ``bool``
 ``suc``         the successor constructor   ``n + 1``
 ``impossible``  a case with no instances    raises if ever reached
@@ -66,6 +71,7 @@ class Data:
 
 
 Nat = int
+Int = int
 Bool = bool
 
 
@@ -78,6 +84,40 @@ def suc(n):
     if isinstance(n, (TypeVar, _TypeForm)):
         return _TypeForm("suc")
     return n + 1
+
+
+class _Part(type):
+    """A constructor of ``Int``: calling it gives a plain ``int``.
+
+    A class pattern asks ``isinstance``, and one that inherits from ``int``
+    binds its only argument to the number itself.
+    """
+
+    def __instancecheck__(cls, value):
+        return type(value) is int and cls.holds(value)
+
+    def __call__(cls, n):
+        return cls.build(n)
+
+
+class nonneg(int, metaclass=_Part):
+    @staticmethod
+    def holds(value):
+        return value >= 0
+
+    @staticmethod
+    def build(n):
+        return n
+
+
+class negsuc(int, metaclass=_Part):
+    @staticmethod
+    def holds(value):
+        return value < 0
+
+    @staticmethod
+    def build(n):
+        return -n - 1
 
 
 def impossible(witness):

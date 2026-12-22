@@ -12,17 +12,36 @@ from __future__ import annotations
 from fractions import Fraction
 from math import lcm
 
+from pcc.proof.machine import UNFOLD_LIMIT
 from pcc.proof.terms import App, Const, HFun, NatLit, VCon, VData, VNeutral, apps, var
 
 PRELUDE = "pcc.proof.prelude."
 ARITHMETIC = "pcc.proof.arithmetic."
 LINEAR = "pcc.proof.linear."
+INTEGER = "pcc.proof.integer."
 
 NAT = Const("Nat")
 BOOL = Const("Bool")
+INT = Const("Int")
 TRUE = Const("true")
 FALSE = Const("false")
 ONE = NatLit(1)
+
+
+#: Integer operation -> the theorem relating its ``pos`` and ``neg`` to those of
+#: its arguments.
+BALANCE = {
+    INTEGER + "int_add": INTEGER + "add_balance",
+    INTEGER + "int_neg": INTEGER + "neg_balance",
+    INTEGER + "int_mul": INTEGER + "mul_balance",
+    INTEGER + "opposite": INTEGER + "opposite_balance",
+    INTEGER + "pick": INTEGER + "difference_balance",
+}
+#: Integer comparison -> the theorem that restates it on natural numbers.
+COMPARE = {
+    INTEGER + "int_le": INTEGER + "le_balance",
+    INTEGER + "int_lt": INTEGER + "lt_balance",
+}
 
 
 class NoProof(Exception):
@@ -96,6 +115,7 @@ class LinearProof:
         self.atoms = []
         self.facts = []  # (left, right, left value, right value, proof term)
         self.ignored = []
+        self.integers = []  # integer values whose theorem is among the facts
 
     def quote(self, value):
         return self.machine.quote(value, self.depth)
@@ -117,8 +137,11 @@ class LinearProof:
         if number is not None:
             return self.number(number)
         result = self._linear_head(value)
-        if successors:
-            result = self.plus(result, self.number(successors))
+        while successors:
+            # The kernel compares ``n + k`` with successors only for small ``k``.
+            part = min(successors, UNFOLD_LIMIT)
+            result = self.plus(result, self.number(part))
+            successors -= part
         return result
 
     def _linear_head(self, value):
@@ -141,7 +164,48 @@ class LinearProof:
         else:
             index = len(self.atoms)
             self.atoms.append(value)
+            self.explain(value)
         return App(Const(LINEAR + "Atom"), NatLit(index)), 0, {index: 1}
+
+    def explain(self, value):
+        """Record what is known about an atom from the way it is built."""
+        if not (isinstance(value, VNeutral) and isinstance(value.head, HFun)):
+            return
+        name = value.head.name
+        if name == PRELUDE + "mul" and self.machine.literal(value.spine[1]) is not None:
+            # With the literal first the theorem's recursion has nothing to run on.
+            self.use(ARITHMETIC + "mul_comm", value.spine[::-1])
+        if name not in (INTEGER + "pos", INTEGER + "neg"):
+            return
+        integer = self.machine.force(value.spine[0])
+        if not (isinstance(integer, VNeutral) and isinstance(integer.head, HFun)):
+            return
+        theorem = BALANCE.get(integer.head.name)
+        if theorem is None or any(
+            self.machine.conv(known, integer, self.depth) for known in self.integers
+        ):
+            return
+        arguments = integer.spine
+        if integer.head.name == INTEGER + "pick":
+            test, more, less = integer.spine
+            order = self.machine.apply_spine(
+                VNeutral(HFun(PRELUDE + "le"), ()), (less, more)
+            )
+            if not self.machine.conv(test, order, self.depth):
+                return
+            arguments = (more, less)
+        self.integers.append(integer)
+        self.use(theorem, arguments)
+
+    def use(self, theorem, arguments):
+        self.add_fact(*self.instance(theorem, arguments))
+
+    def instance(self, theorem, arguments):
+        """``theorem`` applied to ``arguments``: its proof term and statement."""
+        statement = self.machine.evaluate(self.machine.sig.functions[theorem].type, ())
+        for argument in arguments:
+            statement = self.machine.apply_closure(statement.closure, argument)
+        return apps(Const(theorem), [self.quote(argument) for argument in arguments]), statement
 
     @staticmethod
     def number(value):
@@ -169,9 +233,12 @@ class LinearProof:
             return False
         carrier, left, right = type_value.args
         carrier = self.machine.force(carrier)
-        if not (isinstance(carrier, VData) and carrier.name in ("Nat", "Bool")):
+        if not (isinstance(carrier, VData) and carrier.name in ("Nat", "Int", "Bool")):
             return False
         a, b = self.quote(left), self.quote(right)
+        if carrier.name == "Int":
+            proof, statement = self.instance(INTEGER + "int_balance", (left, right))
+            return self.add_fact(App(proof, term), self.conclusion(statement))
         if carrier.name == "Nat":
             back = apps(Const(PRELUDE + "sym"), [NAT, a, b, term])
             self.add_le(left, right, apps(Const(ARITHMETIC + "le_of_eq"), [a, b, term]))
@@ -192,6 +259,15 @@ class LinearProof:
             return True
         return self.add_truth(left, right.name == "true", term)
 
+    def conclusion(self, statement):
+        """What an instance says once its last hypothesis, a proof, is given."""
+        return self.machine.apply_closure(statement.closure, var(self.depth))
+
+    def restated(self, value):
+        """An integer comparison on natural numbers: ``(value, equation)``."""
+        proof, statement = self.instance(COMPARE[value.head.name], value.spine)
+        return self.machine.force(statement).args[2], proof
+
     def add_truth(self, value, truth, term):
         """Record ``term : Eq[value, truth]`` for a Boolean that is stuck."""
         value = self.machine.force(value)
@@ -209,6 +285,19 @@ class LinearProof:
         def use(lemma):
             return apps(Const(ARITHMETIC + lemma), operands + [term])
 
+        if name in COMPARE:
+            plain, equation = self.restated(value)
+            before, after = self.quote(value), self.quote(plain)
+            back = apps(Const(PRELUDE + "sym"), [BOOL, before, after, equation])
+            outcome = TRUE if truth else FALSE
+            proof = apps(Const(PRELUDE + "trans"), [BOOL, after, before, outcome, back, term])
+            return self.add_truth(plain, truth, proof)
+        if name == INTEGER + "int_eq" and truth:
+            equation = apps(Const(PRELUDE + "Eq"), [INT] + operands)
+            return self.add_fact(
+                apps(Const(INTEGER + "int_eq_true"), operands + [term]),
+                self.machine.evaluate(equation, self.environment()),
+            )
         if name == PRELUDE + "le":
             left, right = value.spine
             if truth:
@@ -266,10 +355,21 @@ class LinearProof:
 
     def counterexample(self, solution):
         if solution:
-            values = ", ".join(
-                f"{self.show(atom)} = {value}" for atom, value in zip(self.atoms, solution)
-            )
-            message = f"the facts allow {values}"
+            # An integer is shown as one number, and only if it was not built
+            # from others: those follow from the rest.
+            values = {}
+            for atom, value in zip(self.atoms, solution):
+                sign = 1
+                if isinstance(atom, VNeutral) and isinstance(atom.head, HFun):
+                    if atom.head.name in (INTEGER + "pos", INTEGER + "neg"):
+                        sign = 1 if atom.head.name == INTEGER + "pos" else -1
+                        atom = self.machine.force(atom.spine[0])
+                        if any(self.machine.conv(atom, known, self.depth) for known in self.integers):
+                            continue
+                name = self.show(atom)
+                values[name] = values.get(name, 0) + sign * value
+            shown = ", ".join(f"{name} = {value}" for name, value in values.items())
+            message = f"the facts allow {shown}"
             if any(value.denominator != 1 for value in solution):
                 message += " (fractions: a reason that needs whole numbers is not found)"
         else:
@@ -335,6 +435,8 @@ class LinearProof:
             carrier = self.machine.force(carrier)
             if isinstance(carrier, VData) and carrier.name == "Nat":
                 return self.prove_equal(left, right)
+            if isinstance(carrier, VData) and carrier.name == "Int":
+                return self.prove_integers_equal(left, right)
             if isinstance(carrier, VData) and carrier.name == "Bool":
                 left, right = self.machine.force(left), self.machine.force(right)
                 if isinstance(left, VCon) and not isinstance(right, VCon):
@@ -358,6 +460,10 @@ class LinearProof:
             ],
         )
 
+    def prove_integers_equal(self, left, right):
+        proof, statement = self.instance(INTEGER + "int_ext", (left, right))
+        return App(proof, self.prove(self.machine.force(statement).domain))
+
     def prove_truth(self, value, truth):
         """A proof of ``Eq[value, truth]``."""
         value = self.machine.force(value)
@@ -374,6 +480,18 @@ class LinearProof:
             def by(lemma, proof):
                 return apps(Const(ARITHMETIC + lemma), operands + [proof])
 
+            if name in COMPARE:
+                plain, equation = self.restated(value)
+                return apps(
+                    Const(PRELUDE + "trans"),
+                    [
+                        BOOL, self.quote(value), self.quote(plain), wanted,
+                        equation, self.prove_truth(plain, truth),
+                    ],
+                )
+            if name == INTEGER + "int_eq" and truth:
+                proof = self.prove_integers_equal(*value.spine)
+                return apps(Const(INTEGER + "int_eq_of_eq"), operands + [proof])
             if name == PRELUDE + "le":
                 left, right = value.spine
                 if truth:

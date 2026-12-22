@@ -24,6 +24,15 @@ def _numeral(term):
         return None
 
 
+def _integer(term):
+    """The integer a constructor of ``Int`` on a literal denotes, if any."""
+    if isinstance(term, App) and isinstance(term.fn, Const) and term.fn.name in ("nonneg", "negsuc"):
+        number = _numeral(term.arg)
+        if number is not None:
+            return number if term.fn.name == "nonneg" else -number - 1
+    return None
+
+
 def _fresh(name, names):
     base = name if name and name != "_" else "x"
     candidate = base
@@ -41,6 +50,8 @@ def show(term, names=()):
 
 def _show(term, names, atom):
     numeral = _numeral(term)
+    if numeral is None:
+        numeral = _integer(term)
     if numeral is not None:
         return str(numeral)
     if isinstance(term, Var):

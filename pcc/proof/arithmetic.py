@@ -395,6 +395,21 @@ def mul_assoc(k: Nat, c: Nat, x: Nat) -> Eq[(k * c) * x, k * (c * x)]:
             )
 
 
+def suc_mul(a: Nat, b: Nat) -> Eq[suc(a) * b, a * b + b]:
+    return trans(add_mul(a, 1, b), add_cong_right(a * b, 1 * b, b, one_mul(b)))
+
+
+def mul_comm(a: Nat, b: Nat) -> Eq[a * b, b * a]:
+    match b:
+        case 0:
+            return sym(zero_mul(a))
+        case _:
+            return trans(
+                add_cong(a * (b - 1), (b - 1) * a, a, a, mul_comm(a, b - 1), Refl()),
+                sym(suc_mul(b - 1, a)),
+            )
+
+
 def suc_le_self(n: Nat, p: Eq[suc(n) <= n, True]) -> Eq[True, False]:
     match n:
         case 0:

@@ -95,6 +95,22 @@ class SNot:
 
 
 @dataclass(frozen=True)
+class SMinus:
+    """``-operand``"""
+
+    operand: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SInvert:
+    """``~operand``"""
+
+    operand: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
 class SAttr:
     base: object
     name: str
@@ -645,4 +661,8 @@ class _Reader:
             return result
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             return SNot(self.expression(node.operand), line)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return SMinus(self.expression(node.operand), line)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
+            return SInvert(self.expression(node.operand), line)
         self.fail(node, f"{type(node).__name__} is outside the checked fragment")

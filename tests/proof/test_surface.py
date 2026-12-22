@@ -218,7 +218,7 @@ def test_reports_the_source_position():
         ("def f(n: Nat) -> Nat:\n    n, m = 1\n    return n\n", "a local name is written"),
         ("def f(n: Nat) -> Nat:\n    return g(n=n)\n", "keyword arguments"),
         ("def f(n: Nat) -> Nat:\n    return g(*n)\n", "starred arguments"),
-        ("def f(n: Nat) -> Nat:\n    return -1\n", "UnaryOp is outside"),
+        ("def f(n: Nat) -> Nat:\n    return +n\n", "UnaryOp is outside"),
         ("def f(n: Nat) -> Nat:\n    return n / 2\n", "operator Div"),
         ("def f(n: Nat) -> Bool:\n    return 0 < n < 2\n", "chained comparisons"),
         ("def f(n: Nat) -> Nat:\n    return 'text'\n", "literal 'text'"),
