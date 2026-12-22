@@ -11,7 +11,8 @@ The fragment:
 * ``class D[...](Data)`` declares an inductive family; the frozen dataclasses
   that follow it and derive from ``D[...]`` are its constructors
 * ``def f[implicit...](explicit...) -> T`` whose body is built from
-  ``return``, ``match`` and ``if``
+  ``return``, ``match``, ``if`` and local names ``x = value`` or ``x: T = value``
+* ``value.field`` for a family with one constructor
 * ``NAME: T = value`` for a constant and ``type N[...] = T`` for a type alias
 * ``if __name__ == "__main__":`` blocks, which are executed but not checked
 """
@@ -93,6 +94,13 @@ class SNot:
     line: int = 0
 
 
+@dataclass(frozen=True)
+class SAttr:
+    base: object
+    name: str
+    line: int = 0
+
+
 # -- patterns ----------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -136,6 +144,14 @@ class PAs:
 
 @dataclass(frozen=True)
 class SReturn:
+    value: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SLet:
+    name: str
+    type: object  # None when the value determines it
     value: object
     line: int = 0
 
@@ -473,6 +489,19 @@ class _Reader:
             if node.value is None:
                 self.fail(node, "return needs a value")
             return SReturn(self.expression(node.value), node.lineno)
+        if isinstance(node, ast.AnnAssign):
+            if not (isinstance(node.target, ast.Name) and node.simple and node.value is not None):
+                self.fail(node, "a local name is written x: Type = value")
+            return SLet(
+                node.target.id,
+                self.expression(node.annotation),
+                self.expression(node.value),
+                node.lineno,
+            )
+        if isinstance(node, ast.Assign):
+            if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+                self.fail(node, "a local name is written x = value")
+            return SLet(node.targets[0].id, None, self.expression(node.value), node.lineno)
         if isinstance(node, ast.Match):
             if isinstance(node.subject, ast.Tuple):
                 subjects = tuple(self.expression(item) for item in node.subject.elts)
@@ -558,6 +587,10 @@ class _Reader:
                 tuple(self.expression(argument) for argument in node.args),
                 line,
             )
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith("__"):
+                self.fail(node, "double underscore attributes are outside the checked fragment")
+            return SAttr(self.expression(node.value), node.attr, line)
         if isinstance(node, ast.Subscript):
             if isinstance(node.slice, ast.Tuple):
                 args = tuple(self.expression(item) for item in node.slice.elts)

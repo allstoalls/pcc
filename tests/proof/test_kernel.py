@@ -6,6 +6,9 @@ not depend on the Python surface or on the elaborator.
 
 from __future__ import annotations
 
+import itertools
+import random
+
 import pytest
 
 from pcc.proof.kernel import Context, Kernel, KernelError
@@ -392,11 +395,38 @@ def test_rejects_a_negative_occurrence():
     assert kernel.sig.kind("mk") is None
 
 
-def test_rejects_an_occurrence_under_another_type_constructor():
+def test_a_family_may_occur_inside_a_positive_parameter():
     kernel = base_kernel()
     data(kernel, "Box", [("A", TYPE)], [], [("box", [("a", V("A"))], [])])
+    data(kernel, "Rose", [], [], [("rose", [("kids", A(C("Box"), C("Rose")))], [])])
+    assert kernel.sig.datas["Box"].positive == (True,)
+
+
+def test_rejects_an_occurrence_inside_a_negative_parameter():
+    kernel = base_kernel()
+    data(kernel, "Not", [("A", TYPE)], [], [("no", [("f", fn(V("A"), NAT))], [])])
+    assert kernel.sig.datas["Not"].positive == (False,)
     with pytest.raises(KernelError, match="strictly positively"):
-        data(kernel, "Rose", [], [], [("rose", [("kids", A(C("Box"), C("Rose")))], [])])
+        data(kernel, "Bad", [], [], [("bad", [("f", A(C("Not"), C("Bad")))], [])])
+    # The same through a second family that only passes its parameter on.
+    data(kernel, "Wrap", [("A", TYPE)], [], [("wrap", [("n", A(C("Not"), V("A")))], [])])
+    assert kernel.sig.datas["Wrap"].positive == (False,)
+    with pytest.raises(KernelError, match="strictly positively"):
+        data(kernel, "Bad", [], [], [("bad", [("f", A(C("Wrap"), C("Bad")))], [])])
+
+
+def test_rejects_a_negative_occurrence_inside_a_family_argument():
+    kernel = base_kernel()
+    data(kernel, "Fam", [("A", fn(NAT, TYPE))], [], [("fam", [("a", A(V("A"), ZERO))], [])])
+    assert kernel.sig.datas["Fam"].positive == (True,)
+    with pytest.raises(KernelError, match="strictly positively"):
+        data(
+            kernel,
+            "Bad",
+            [],
+            [],
+            [("bad", [("f", A(C("Fam"), L("n", NAT, fn(C("Bad"), NAT))))], [])],
+        )
 
 
 def test_rejects_a_large_constructor_argument():
@@ -696,3 +726,56 @@ def test_rejects_a_loop_through_a_generalized_copy():
                 rebinds=[("n", "n1", NAT)],
             ),
         )
+
+
+def _has_an_endless_run(calls, bound):
+    """Brute force: whether calls on pairs of numbers below ``bound`` can go on forever."""
+    pairs = list(itertools.product(range(bound), repeat=2))
+
+    def allowed(rows, before, after):
+        return all(
+            relation == 0
+            or (relation == 1 and after[j] == before[i])
+            or (relation == 2 and after[j] < before[i])
+            for i, row in enumerate(rows)
+            for j, relation in enumerate(row)
+        )
+
+    live = {(function_name, pair) for function_name in "fg" for pair in pairs}
+    following = {
+        (caller, pair): [
+            (callee, after)
+            for source, callee, rows in calls
+            if source == caller
+            for after in pairs
+            if allowed(rows, pair, after)
+        ]
+        for caller, pair in live
+    }
+    while True:
+        dead = {state for state in live if not any(step in live for step in following[state])}
+        if not dead:
+            return bool(live)
+        live -= dead
+
+
+def test_accepted_call_graphs_have_no_endless_run():
+    random_calls = random.Random(7)
+    kernel = Kernel()
+    accepted = 0
+    for _ in range(250):
+        calls = [
+            (
+                random_calls.choice("fg"),
+                random_calls.choice("fg"),
+                tuple(tuple(random_calls.choice((0, 0, 1, 2)) for _ in "ab") for _ in "ab"),
+            )
+            for _ in range(random_calls.randint(1, 3))
+        ]
+        try:
+            kernel._check_termination(calls)
+        except KernelError:
+            continue
+        accepted += 1
+        assert not _has_an_endless_run(calls, 4), calls
+    assert accepted > 50

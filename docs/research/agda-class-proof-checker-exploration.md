@@ -340,7 +340,30 @@ local-model milestones (M0-M6).
 | P2 | `with`, `rewrite`, records, `Fin`, `Vec`, `Dec`, prelude lemmas | Lambda meta-theory through confluence and standardization checked, with a proof map to Agda symbols |
 | P3 | The checker compiled by pcc1 | Same accept and reject corpus natively; time and RSS recorded; five GC backends |
 | P4 | Machine side: finite tape machines and the TM-to-lambda equivalence | Decide whether proofs by computation need compiled evaluation; if so, label the compiler as trusted for those proofs |
-| P5 | Optional: Lean replay kernel; automation; compiler use of proofs (range proofs for the "proven-in-range" raw-integer lane of the value model) | separate proposals |
+| P5 | Automation outside the kernel that emits checked proof terms; compiler use of proofs (range proofs for the "proven-in-range" raw-integer lane of the value model). Optional: Lean replay kernel | Linear arithmetic goals from the bounded-loop certificates closed without handwritten proofs |
+| P6 | Proofs about pcc itself: a checked semantics for the IR, then passes, code generation and the runtime | To be set per component; each states what remains trusted |
+| P7 | Proofs about programs that pcc users write: contracts and invariants on Python source, checked at compile time | To be set with the decisions below |
+
+### Direction set by the maintainer
+
+On 2026-12-22 the maintainer set the goal of this work. It replaces the
+earlier view that whole-compiler verification, obligations on user programs,
+automation, a large library and univalence are outside it.
+
+- The checker should be able to prove what the established proof assistants
+  and verified systems languages can.
+- It should prove properties of pcc itself and of the programs pcc users write.
+- Proofs are to become required, not an optional mode.
+
+The order of work that follows from it:
+
+1. Finish the expressiveness that every later step needs. Local names,
+   projections, mutual functions and nested families are done.
+2. Study the kernels, trusted bases, automation and program-verification
+   methods of those systems from their sources. For each capability record
+   which part of pcc it serves, what property of pcc or of a Python program it
+   proves, and whether the kernel must change.
+3. Decide the foundation (decisions 6 and 7) before P3 fixes a native kernel.
 
 Stop signals:
 
@@ -370,6 +393,14 @@ checker accepts wrong proofs, so the negative corpus has to exist from P1.
    core underneath.
 5. Location: inside pcc with a public command, or a sibling project that pcc
    compiles until P3 shows the native checker working.
+6. Equality: matching uses the deletion rule, so uniqueness of identity proofs
+   holds, which contradicts univalence. The options are a second equality
+   beside the strict one, a mode chosen per module that forbids deletion, or
+   strict equality only. The first two need new kernel rules and keep the
+   existing proofs valid only on the strict side.
+7. What "required" means for Python outside the checked fragment: which
+   properties a program must prove, and what happens to code that has no
+   proof. The compiler contract keeps Python semantics either way.
 
 ## Evidence boundary
 
@@ -382,7 +413,7 @@ checker accepts wrong proofs, so the negative corpus has to exist from P1.
 
 ## Implementation state
 
-P1 of the route above exists, under host CPython. Nothing here has been
+P1 and P2 of the route above exist, under host CPython. Nothing here has been
 compiled by pcc1.
 
 Layers in `pcc/proof/`, trusted first:
@@ -393,7 +424,9 @@ Layers in `pcc/proof/`, trusted first:
   live in `Type`, and take small arguments and indices. A function is a case
   tree: splits must cover exactly the constructors whose indices unify
   (deletion, solution, injectivity, conflict, cycle), and recursion must
-  decrease in a lexicographic order of arguments. A `With` node abstracts the
+  terminate by the size-change principle, also across a group of functions that
+  call each other. A family may occur inside a parameter of another family
+  that uses it strictly positively, such as `List[Tree]`. A `With` node abstracts the
   goal and chosen hypotheses over an expression and is re-checked against the
   original types. No axiom can be declared.
 - `surface`: the only module that reads Python syntax; anything outside the
@@ -412,8 +445,7 @@ The edition in `tests/proof/editions/church_turing` has eight modules so far:
 The Agda edition has 75. It reaches the P2 exit: confluence, uniqueness of
 normal forms and standardization are checked, and the
 [proof map](../../tests/proof/editions/church_turing/PROOF_MAP.md) names the
-Agda symbol behind each declaration. Records with projections, also listed
-for P2, are still missing; these modules do not use them. On 2026-12-22 host
+Agda symbol behind each declaration. On 2026-12-22 host
 CPython on macOS arm64 checked all 235 declarations, prelude included, in
 0.36 s. The tests compare the two readings of the edition: for every closed
 constant, the kernel's normal form with implicit arguments erased
@@ -425,10 +457,22 @@ may appear only in types because Python never receives it, `n - k` is
 accepted only where `n` is known to be at least `k`, and every `match` is
 exhaustive. `rewrite(eq, value)` replaces the left side of `eq` in the goal,
 not in the context, and returns `value` when it runs; the elaborator turns it
-into `subst`, so the kernel has no rule for it. Known limits: no universe
-polymorphism, no records with projections, no mutual recursion, and indices
-in a constructor's base class are evaluated by CPython at class creation,
-which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
+into `subst`, so the kernel has no rule for it.
+
+`x = value` and `x: T = value` name a value inside a function. The checker
+rejects what Python would read differently: binding a name again, binding a
+name that an earlier lambda refers to, and using a module's name in a function
+that also binds it. `value.field` works on a family with one constructor. The
+elaborator declares each projection as an ordinary function, and a field has
+none when its type mentions an argument the family does not give. Adjacent
+functions may call each other; while a group is being checked none of its
+members computes, and none may occur in a member's type.
+
+Known limits: no universe polymorphism, no mutually defined families, no
+definitional eta for records, no recursion through a projection or a
+well-founded order, no higher-order inference of type parameters, no holes and
+no automation. Indices in a constructor's base class are evaluated by CPython
+at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
 machine integers once the kernel has found each definition identical to its
 reference, so a bound such as `2**63 - 1` is decided by computation.

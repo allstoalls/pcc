@@ -32,6 +32,8 @@ class Session:
         self.kernel = Kernel()
         self.operators = {}
         self.fields = {"zero": 0, "suc": 1, "false": 0, "true": 0}
+        #: (family, field) -> its projection, or a ``Missing`` reason
+        self.projections = {}
         self.modules = {}
         self.reports = {}
         self.roots = [os.path.abspath(root) for root in roots]

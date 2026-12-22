@@ -3,18 +3,21 @@
 The kernel accepts three kinds of declaration and nothing else:
 
 * an inductive family with its constructors,
-* a function given by a case tree,
+* a function given by a case tree, or a group of them that call each other,
 * (through the function form with arity zero) a constant.
 
 There is no way to add an axiom.  Every declaration is checked from scratch:
 
 * terms are typed by plain inference; conversion is the machine's;
 * a data type must be strictly positive, live in ``Sort 0`` and take only
-  small constructor arguments and indices;
+  small constructor arguments and indices; it may occur inside a parameter of
+  another family only where that family uses the parameter strictly positively
+  and no later parameter or index has a type that mentions it;
 * a case tree must split only on undetermined variables of data type, give
   exactly the branches whose indices can match (coverage), and end in leaves
   of the goal type;
-* recursive calls must decrease in a lexicographic order of arguments.
+* recursive calls must terminate by the size-change principle: along every
+  endless sequence of calls some argument would have to shrink forever.
 
 A natural number literal stands for its ``suc`` chain and is typed only while
 ``Nat`` has exactly the constructors ``zero`` and ``suc``.  A function may be
@@ -65,6 +68,9 @@ OK = "ok"
 CLASH = "clash"
 STUCK = "stuck"
 
+#: Distinct call paths a termination check may visit before it gives up.
+SIZE_CHANGE_LIMIT = 5000
+
 
 class KernelError(Exception):
     """A declaration was rejected."""
@@ -79,6 +85,7 @@ class DataInfo:
     nparams: int
     nindices: int
     constructors: tuple = ()
+    positive: tuple = ()  # for each parameter, whether all its uses are strictly positive
 
     @property
     def arity(self):
@@ -251,7 +258,7 @@ class Context:
 class Kernel:
     def __init__(self):
         self.sig = Signature()
-        self._pending = None  # (kind, name) of the declaration being built
+        self._pending = None  # (kind, names) of the declaration being built
 
     @property
     def idle(self):
@@ -259,17 +266,18 @@ class Kernel:
 
     def _require_idle(self):
         if self._pending is not None:
-            raise KernelError(f"{self._pending[1]} is still being declared")
+            raise KernelError(f"{self._pending[1][0]} is still being declared")
 
     def abort(self):
         """Drop the declaration that is being built, if any."""
         if self._pending is None:
             return
-        kind, name = self._pending
-        if kind == "function":
-            del self.sig.functions[name]
-        else:
-            del self.sig.datas[name]
+        kind, names = self._pending
+        for name in names:
+            if kind == "function":
+                del self.sig.functions[name]
+            else:
+                del self.sig.datas[name]
         self._pending = None
 
     def machine(self, ctx):
@@ -440,6 +448,27 @@ class Kernel:
             del self.sig.datas[name]
             raise
         info.constructors = tuple(cname for cname, _ in constructors)
+        info.positive = tuple(
+            not any(self._mentions(ctx, kind, position) for kind in ctx.types[position + 1 :])
+            and all(self._parameter_is_positive(info, cname, position) for cname in info.constructors)
+            for position in range(nparams)
+        )
+
+    def _parameter_is_positive(self, data, cname, position):
+        """Whether a constructor uses parameter ``position`` strictly positively."""
+        machine = self.machine(Context())
+        ctx = Context()
+        telescope = machine.force(machine.evaluate(self.sig.constructors[cname].type, ()))
+        while isinstance(telescope, VPi):
+            if ctx.size >= data.nparams and not self._strictly_positive(
+                ctx, telescope.domain, position, data
+            ):
+                return False
+            ctx = ctx.extend(telescope.name, telescope.domain)
+            telescope = machine.force(machine.apply_closure(telescope.closure, var(ctx.size - 1)))
+        return not any(
+            self._mentions(ctx, index, position) for index in telescope.args[data.nparams :]
+        )
 
     def _check_constructor(self, data, cname, ctype):
         self._closed_type(cname, ctype)
@@ -482,7 +511,7 @@ class Kernel:
         machine = self.machine(ctx)
         current = machine.force(argument_type)
         while isinstance(current, VPi):
-            if mentions_const(machine.quote(current.domain, ctx.size), data.name):
+            if self._mentions(ctx, current.domain, data.name):
                 raise KernelError(f"{cname}: {data.name} occurs negatively")
             ctx = ctx.extend(current.name, current.domain)
             current = machine.force(machine.apply_closure(current.closure, var(ctx.size - 1)))
@@ -493,10 +522,77 @@ class Kernel:
                 if not machine.conv(current.args[position], var(position), ctx.size):
                     raise KernelError(f"{cname}: recursive occurrence changes a parameter")
             for index in current.args[data.nparams :]:
-                if mentions_const(machine.quote(index, ctx.size), data.name):
+                if self._mentions(ctx, index, data.name):
                     raise KernelError(f"{cname}: {data.name} occurs in its own index")
-        elif mentions_const(machine.quote(current, ctx.size), data.name):
+        elif not self._strictly_positive(ctx, current, data.name, data):
             raise KernelError(f"{cname}: {data.name} does not occur strictly positively")
+
+    def _mentions(self, ctx, value, target):
+        """Whether ``target``, a data type's name or a level, occurs in ``value``."""
+        term = self.machine(ctx).quote(value, ctx.size)
+        if isinstance(target, str):
+            return mentions_const(term, target)
+        return target in free_levels(term, ctx.size)
+
+    def _strictly_positive(self, ctx, value, target, data):
+        """Whether ``target`` occurs only strictly positively in the type ``value``.
+
+        ``target`` is the name of the family ``data`` being declared or the
+        level of one of its parameters.  ``data`` itself must keep its own
+        parameters, so an occurrence of it uses every parameter the way the
+        whole declaration does, which is what is being established.
+        """
+        if not self._mentions(ctx, value, target):
+            return True
+        machine = self.machine(ctx)
+        value = machine.force(value)
+        if isinstance(value, VPi):
+            if self._mentions(ctx, value.domain, target):
+                return False
+            inner = ctx.extend(value.name, value.domain)
+            codomain = machine.apply_closure(value.closure, var(ctx.size))
+            return self._strictly_positive(inner, codomain, target, data)
+        if isinstance(value, VNeutral):
+            return (
+                isinstance(value.head, HVar)
+                and value.head.level == target
+                and not any(self._mentions(ctx, arg, target) for arg in value.spine)
+            )
+        if not isinstance(value, VData):
+            return False
+        family = self.sig.datas[value.name]
+        if len(value.args) != family.arity:
+            return False
+        if any(self._mentions(ctx, index, target) for index in value.args[family.nparams :]):
+            return False
+        if value.name == data.name:
+            return all(
+                machine.conv(value.args[position], var(position), ctx.size)
+                for position in range(data.nparams)
+            )
+        telescope = machine.force(machine.evaluate(family.type, ()))
+        for position in range(family.nparams):
+            argument = value.args[position]
+            if self._mentions(ctx, argument, target) and not (
+                family.positive[position]
+                and self._positive_argument(ctx, argument, telescope.domain, target, data)
+            ):
+                return False
+            telescope = machine.force(machine.apply_closure(telescope.closure, argument))
+        return True
+
+    def _positive_argument(self, ctx, argument, kind, target, data):
+        """Strict positivity of a type, or of a function that returns types."""
+        machine = self.machine(ctx)
+        kind = machine.force(kind)
+        while isinstance(kind, VPi):
+            if self._mentions(ctx, kind.domain, target):
+                return False
+            fresh = var(ctx.size)
+            ctx = ctx.extend(kind.name, kind.domain)
+            argument = machine.apply(machine.force(argument), fresh)
+            kind = machine.force(machine.apply_closure(kind.closure, fresh))
+        return isinstance(kind, VSort) and self._strictly_positive(ctx, argument, target, data)
 
     # -- declarations: functions ---------------------------------------------
 
@@ -506,43 +602,68 @@ class Kernel:
         self.finish_function(name, tree)
 
     def begin_function(self, name, type_term, arity):
-        """Announce a function so that its own body can refer to it.
-
-        Until :meth:`finish_function` accepts a body the function does not
-        compute, and nothing else can be declared.
-        """
-        self._require_idle()
-        self._fresh_name(name)
-        self._closed_type(name, type_term)
-        if arity < 0:
-            raise KernelError(f"{name}: negative arity")
-        self.sig.functions[name] = FunInfo(name, type_term, arity, None)
-        self._pending = ("function", name)
+        """Announce one function; see :meth:`begin_functions`."""
+        self.begin_functions([(name, type_term, arity)])
 
     def finish_function(self, name, tree):
-        if self._pending != ("function", name):
-            raise KernelError(f"{name} was not announced")
-        info = self.sig.functions[name]
+        self.finish_functions([(name, tree)])
+
+    def begin_functions(self, headers):
+        """Announce functions so that their bodies can refer to all of them.
+
+        Each header is ``(name, type, arity)``.  No type may mention a
+        function of the group.  Until :meth:`finish_functions` accepts every
+        body none of them computes, and nothing else can be declared.
+        """
+        self._require_idle()
+        names = tuple(name for name, _, _ in headers)
+        if not names or len(set(names)) != len(names):
+            raise KernelError("a group needs distinct functions")
+        for name, type_term, arity in headers:
+            self._fresh_name(name)
+            self._closed_type(name, type_term)
+            if arity < 0:
+                raise KernelError(f"{name}: negative arity")
+        for name, type_term, arity in headers:
+            self.sig.functions[name] = FunInfo(name, type_term, arity, None)
+        self._pending = ("function", names)
+
+    def finish_functions(self, bodies):
+        """Check a case tree for each announced function, in the same order."""
+        names = tuple(name for name, _ in bodies)
+        if self._pending != ("function", names):
+            raise KernelError(f"{', '.join(names)} was not announced")
         try:
-            for term in tree_terms(tree):
-                if contains_meta(term):
-                    raise KernelError(f"{name}: unsolved metavariable in the body")
-            machine = self.machine(Context())
-            ctx = Context()
-            goal = machine.force(machine.evaluate(info.type, ()))
-            for _ in range(info.arity):
-                if not isinstance(goal, VPi):
-                    raise KernelError(f"{name}: more arguments than its type has")
-                ctx = ctx.extend(goal.name, goal.domain)
-                goal = machine.force(machine.apply_closure(goal.closure, var(ctx.size - 1)))
-            sites = []
-            self._check_tree(name, ctx, tree, goal, sites, ctx.env())
-            self._check_termination(name, info.arity, sites)
+            calls = []
+            for name, tree in bodies:
+                sites = self._check_body(self.sig.functions[name], tree)
+                for ctx, term, params in sites:
+                    self._collect_calls(name, names, ctx, term, ctx.env(), ctx.size, params, calls)
+            self._check_termination(calls)
         except Exception:
             self.abort()
             raise
-        info.tree = tree
+        for name, tree in bodies:
+            self.sig.functions[name].tree = tree
         self._pending = None
+
+    def _check_body(self, info, tree):
+        """Check one body; returns the places where it may contain calls."""
+        name = info.name
+        for term in tree_terms(tree):
+            if contains_meta(term):
+                raise KernelError(f"{name}: unsolved metavariable in the body")
+        machine = self.machine(Context())
+        ctx = Context()
+        goal = machine.force(machine.evaluate(info.type, ()))
+        for _ in range(info.arity):
+            if not isinstance(goal, VPi):
+                raise KernelError(f"{name}: more arguments than its type has")
+            ctx = ctx.extend(goal.name, goal.domain)
+            goal = machine.force(machine.apply_closure(goal.closure, var(ctx.size - 1)))
+        sites = []
+        self._check_tree(name, ctx, tree, goal, sites, ctx.env())
+        return sites
 
     # -- accelerated arithmetic ----------------------------------------------
 
@@ -587,7 +708,7 @@ class Kernel:
         if not (isinstance(telescope, VSort) and telescope.level == 0):
             raise KernelError(f"{name}: a data type must end in Type")
         self.sig.datas[name] = DataInfo(name, type_term, 0, count)
-        self._pending = ("data", name)
+        self._pending = ("data", (name,))
 
     def _check_tree(self, name, ctx, tree, goal, sites, params):
         """Check a case tree against ``goal``.
@@ -863,68 +984,92 @@ class Kernel:
 
     # -- termination ---------------------------------------------------------
 
-    def _check_termination(self, name, arity, sites):
-        calls = []
-        for ctx, term, params in sites:
-            self._collect_calls(name, arity, ctx, term, ctx.env(), ctx.size, params, calls)
-        if not calls:
-            return
-        if arity == 0:
-            raise KernelError(f"{name}: a constant cannot refer to itself")
-        relations = [self._call_relation(arity, call) for call in calls]
-        remaining = list(range(len(relations)))
-        unused = set(range(arity))
-        while remaining:
-            chosen = None
-            for position in sorted(unused):
-                column = [relations[index][position] for index in remaining]
-                if "?" not in column and "<" in column:
-                    chosen = position
-                    break
-            if chosen is None:
-                raise KernelError(
-                    f"{name}: recursion is not structurally decreasing "
-                    f"in any lexicographic order of its arguments"
-                )
-            unused.discard(chosen)
-            remaining = [index for index in remaining if relations[index][chosen] != "<"]
+    def _check_termination(self, calls):
+        """The size-change principle over a group's calls.
 
-    def _collect_calls(self, name, arity, ctx, term, env, depth, params, calls):
+        A call is ``(caller, callee, rows)`` where ``rows[i][j]`` relates the
+        caller's parameter ``i`` to argument ``j``: ``2`` when the argument is
+        a strict part of the parameter, ``1`` when it is equal, else ``0``.
+        The set is closed under composition.  An endless run of calls repeats
+        some call that composes with itself to itself; the run is impossible
+        when that call makes an argument smaller than itself.
+        """
+        paths = set()
+        waiting = []
+        for call in calls:
+            if call not in paths:
+                paths.add(call)
+                waiting.append(call)
+        while waiting:
+            path = waiting.pop()
+            for other in list(paths):
+                for first, second in ((path, other), (other, path)):
+                    if first[1] != second[0]:
+                        continue
+                    composed = (first[0], second[1], self._compose(first[2], second[2]))
+                    if composed not in paths:
+                        if len(paths) >= SIZE_CHANGE_LIMIT:
+                            raise KernelError(
+                                f"{first[0]}: the recursion has too many call paths to check"
+                            )
+                        paths.add(composed)
+                        waiting.append(composed)
+        for caller, callee, rows in paths:
+            if (
+                caller == callee
+                and self._compose(rows, rows) == rows
+                and not any(rows[position][position] == 2 for position in range(len(rows)))
+            ):
+                raise KernelError(
+                    f"{caller}: recursion is not structurally decreasing in its arguments"
+                )
+
+    @staticmethod
+    def _compose(first, second):
+        """Relations of two calls made one after the other."""
+        width = len(second[0]) if second else 0
+        result = []
+        for row in first:
+            combined = [0] * width
+            for middle, relation in enumerate(row):
+                if relation == 0:
+                    continue
+                for position, step in enumerate(second[middle]):
+                    if step != 0:
+                        combined[position] = max(combined[position], relation, step)
+            result.append(tuple(combined))
+        return tuple(result)
+
+    def _collect_calls(self, caller, group, ctx, term, env, depth, params, calls):
         head, args = unapply(term)
-        if isinstance(head, Const) and head.name == name:
+        if isinstance(head, Const) and head.name in group:
+            arity = self.sig.functions[head.name].arity
+            if arity == 0:
+                raise KernelError(f"{caller}: a constant cannot refer to itself")
             if len(args) < arity:
                 raise KernelError(
-                    f"{name}: must be applied to all {arity} arguments in its own definition"
+                    f"{head.name}: must be applied to all {arity} arguments in its own definition"
                 )
             machine = self.machine(ctx)
-            values = tuple(machine.evaluate(arg, env) for arg in args[:arity])
-            calls.append((ctx, depth, values, params))
-        elif isinstance(head, Lam):
-            self._collect_calls(name, arity, ctx, head.domain, env, depth, params, calls)
-            self._collect_calls(
-                name, arity, ctx, head.body, env + (var(depth),), depth + 1, params, calls
+            values = [machine.evaluate(arg, env) for arg in args[:arity]]
+            rows = tuple(
+                tuple(self._relation(machine, value, param, depth) for value in values)
+                for param in params
             )
-        elif isinstance(head, Pi):
-            self._collect_calls(name, arity, ctx, head.domain, env, depth, params, calls)
+            calls.append((caller, head.name, rows))
+        elif isinstance(head, (Lam, Pi)):
+            body = head.body if isinstance(head, Lam) else head.codomain
+            self._collect_calls(caller, group, ctx, head.domain, env, depth, params, calls)
             self._collect_calls(
-                name, arity, ctx, head.codomain, env + (var(depth),), depth + 1, params, calls
+                caller, group, ctx, body, env + (var(depth),), depth + 1, params, calls
             )
         for arg in args:
-            self._collect_calls(name, arity, ctx, arg, env, depth, params, calls)
+            self._collect_calls(caller, group, ctx, arg, env, depth, params, calls)
 
-    def _call_relation(self, arity, call):
-        ctx, depth, values, params = call
-        machine = self.machine(ctx)
-        relation = []
-        for position in range(arity):
-            parameter = params[position]
-            if machine.conv(values[position], parameter, depth):
-                relation.append("=")
-            elif self._smaller(machine, values[position], parameter, depth):
-                relation.append("<")
-            else:
-                relation.append("?")
-        return relation
+    def _relation(self, machine, candidate, parameter, depth):
+        if self._smaller(machine, candidate, parameter, depth):
+            return 2
+        return 1 if machine.conv(candidate, parameter, depth) else 0
 
     def _smaller(self, machine, candidate, pattern, depth):
         """Whether ``candidate`` is a strict structural part of ``pattern``."""

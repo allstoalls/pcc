@@ -19,7 +19,7 @@ Agreement with Python's own reading of the same source is enforced here:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, Context, KernelError
 from pcc.proof.machine import Machine, MachineError
@@ -32,6 +32,7 @@ from pcc.proof.surface import (
     PVar,
     PWild,
     SAlias,
+    SAttr,
     SBin,
     SBool,
     SCall,
@@ -45,6 +46,7 @@ from pcc.proof.surface import (
     SImport,
     SIndex,
     SLambda,
+    SLet,
     SMatch,
     SName,
     SNot,
@@ -148,15 +150,18 @@ class Local:
     """A context together with the Python names that are in scope.
 
     ``erased`` holds the names of type parameters: Python never passes them,
-    so only types may mention them.
+    so only types may mention them.  ``captured`` holds the names that a
+    lambda built earlier in the body refers to: Python looks them up when the
+    lambda runs, so they must not be bound again.
     """
 
-    __slots__ = ("ctx", "scope", "erased")
+    __slots__ = ("ctx", "scope", "erased", "captured")
 
-    def __init__(self, ctx=None, scope=None, erased=frozenset()):
+    def __init__(self, ctx=None, scope=None, erased=frozenset(), captured=frozenset()):
         self.ctx = ctx if ctx is not None else Context()
         self.scope = scope if scope is not None else {}
         self.erased = erased
+        self.captured = captured
 
     @property
     def env(self):
@@ -174,13 +179,23 @@ class Local:
             scope = dict(scope)
             scope[name] = (var(level), type_value)
             erased = erased - {name}
-        return Local(self.ctx.extend(name, type_value), scope, erased)
+        return Local(self.ctx.extend(name, type_value), scope, erased, self.captured)
 
     def with_ctx(self, ctx):
-        return Local(ctx, self.scope, self.erased)
+        return Local(ctx, self.scope, self.erased, self.captured)
+
+    def with_scope(self, ctx, scope):
+        return Local(ctx, scope, self.erased, self.captured)
 
     def erase(self, names):
-        return Local(self.ctx, self.scope, self.erased.union(names))
+        return Local(self.ctx, self.scope, self.erased.union(names), self.captured)
+
+    def capture(self, expression):
+        """Record the names that lambdas in ``expression`` refer to."""
+        names = _lambda_names(expression)
+        if not names:
+            return self
+        return Local(self.ctx, self.scope, self.erased, self.captured.union(names))
 
     def bind(self, bindings):
         if not bindings:
@@ -188,7 +203,35 @@ class Local:
         scope = dict(self.scope)
         for name, value in bindings.items():
             scope[name] = (value, None)
-        return Local(self.ctx, scope, self.erased.difference(bindings))
+        return Local(self.ctx, scope, self.erased.difference(bindings), self.captured)
+
+
+def _nodes(tree):
+    """Every surface node in ``tree``."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (tuple, list)):
+            stack.extend(node)
+        elif is_dataclass(node):
+            yield node
+            stack.extend(getattr(node, item.name) for item in fields(node))
+
+
+def _lambda_names(expression):
+    names = set()
+    for node in _nodes(expression):
+        if isinstance(node, SLambda):
+            used = {inner.name for inner in _nodes(node.body) if isinstance(inner, SName)}
+            names |= used.difference(node.params)
+    return names
+
+
+@dataclass(frozen=True)
+class Missing:
+    """Why a field has no projection."""
+
+    reason: str
 
 
 @dataclass
@@ -210,6 +253,7 @@ class Elaborator:
         self.metas = MetaStore()
         self.pending = []
         self.type_depth = 0
+        self.assigned = frozenset()  # names the current body binds anywhere
         self.checked = []
 
     # -- helpers -------------------------------------------------------------
@@ -230,6 +274,12 @@ class Elaborator:
         return f"{self.module}.{name}"
 
     def lookup(self, node):
+        if node.name in self.assigned:
+            self.fail(
+                node.line,
+                f"{node.name} is bound elsewhere in this function, so Python "
+                f"does not see the module's {node.name} here; rename one of them",
+            )
         entry = self.scope.get(node.name)
         if entry is None:
             self.fail(node.line, f"{node.name} is not defined")
@@ -269,7 +319,9 @@ class Elaborator:
                     f"constructor {declaration.name} must directly follow its family",
                 )
             elif isinstance(declaration, SFun):
-                self.guarded(declaration.line, self.function, declaration)
+                group = self._group(declarations, position - 1)
+                position += len(group) - 1
+                self.guarded(declaration.line, self.functions, group)
             elif isinstance(declaration, SConst):
                 self.guarded(declaration.line, self.constant, declaration)
             elif isinstance(declaration, SAlias):
@@ -291,6 +343,43 @@ class Elaborator:
         except RecursionError:
             self.kernel.abort()
             raise ElabError("the checker ran out of stack on this declaration", line)
+
+    @staticmethod
+    def _group(declarations, start):
+        """The functions from ``start`` on that must be declared together.
+
+        They are the functions that ``start`` calls and that call it back,
+        and any function written between them.
+        """
+        stop = start
+        while stop < len(declarations) and isinstance(declarations[stop], SFun):
+            stop += 1
+        run = declarations[start:stop]
+        names = {declaration.name for declaration in run}
+        calls = {
+            declaration.name: names.intersection(
+                node.name for node in _nodes(declaration.body) if isinstance(node, SName)
+            )
+            for declaration in run
+        }
+
+        def reached(name):
+            found = set()
+            waiting = [name]
+            while waiting:
+                for callee in calls[waiting.pop()]:
+                    if callee not in found:
+                        found.add(callee)
+                        waiting.append(callee)
+            return found
+
+        first = run[0].name
+        forward = reached(first)
+        last = 0
+        for index, declaration in enumerate(run):
+            if declaration.name in forward and first in reached(declaration.name):
+                last = index
+        return run[: last + 1]
 
     @staticmethod
     def _family_of(constructor):
@@ -561,6 +650,8 @@ class Elaborator:
             orelse = self.check(local, e.orelse, type_value)
             carrier = self.machine(local).quote(type_value, local.depth)
             return apps(Const("ite"), [carrier, test, then, orelse]), type_value
+        if isinstance(e, SAttr):
+            return self.projection(local, e)
         if isinstance(e, SLambda):
             self.fail(e.line, "the type of a lambda is not known here; pass it where a function is expected")
         self.fail(getattr(e, "line", 0), "this expression is outside the checked fragment")
@@ -673,6 +764,29 @@ class Elaborator:
                 [("meta", None)] * entry.leading, None, e.line,
             )
         self.fail(e.line, f"{e.name} cannot be used as a value")
+
+    def projection(self, local, e):
+        """``value.field``: a call of the function ``project`` declared."""
+        term, type_value = self.infer(local, e.base)
+        machine = self.machine(local)
+        type_value = machine.force(type_value)
+        if not isinstance(type_value, VData):
+            self.fail(
+                e.line,
+                f"{self.show_value(local, type_value)} has no field {e.name}; "
+                f"only a declared family has fields",
+            )
+        family = type_value.name
+        entry = self.session.projections.get((family, e.name))
+        if entry is None:
+            entry = Missing(f"{self._short(family)} has no field {e.name}")
+        if isinstance(entry, Missing):
+            self.fail(e.line, entry.reason)
+        result = self.const_type(entry)
+        for argument in type_value.args + (machine.evaluate(term, local.env),):
+            result = machine.apply_closure(machine.force(result).closure, argument)
+        arguments = [machine.quote(argument, local.depth) for argument in type_value.args]
+        return apps(Const(entry), arguments + [term]), result
 
     # -- application ---------------------------------------------------------
 
@@ -941,6 +1055,8 @@ class Elaborator:
             if self._is_special(local, first.value, "impossible"):
                 return self.impossible(local, first.value)
             return Leaf(self.leaf(local, first.value, goal))
+        if isinstance(first, SLet):
+            return self.let(local, first, rest, goal)
         if isinstance(first, SMatch):
             if rest:
                 self.fail(rest[0].line, "every case must return; nothing may follow a match")
@@ -962,10 +1078,47 @@ class Elaborator:
             return self.match(local, as_match, goal)
         self.fail(getattr(first, "line", line), "this statement is outside the checked fragment")
 
+    def let(self, local, node, rest, goal):
+        """``name = value``: the name stands for the value from here on.
+
+        The value also becomes the scrutinee of a ``With`` that abstracts
+        nothing.  The kernel thereby checks its type and its recursive calls
+        even when the name is never used, because Python computes it anyway.
+        """
+        if not rest:
+            self.fail(node.line, "this path does not return a value")
+        if node.name in local.scope:
+            self.fail(node.line, f"{node.name} already has a value here; choose another name")
+        self._require_unbound(local, node.name, node.line)
+        if node.type is None:
+            if isinstance(node.value, SLambda):
+                self.fail(node.line, f"a local function needs its type: {node.name}: Fn[A, B] = ...")
+            term, type_value = self.standalone(local, node.value)
+        else:
+            type_term, _ = self.type_leaf(local, node.type)
+            type_value = self.kernel.machine(local.ctx).evaluate(type_term, local.env)
+            term = self.leaf(local, node.value, type_value)
+        machine = self.kernel.machine(local.ctx)
+        value = machine.evaluate(term, local.env)
+        motive = machine.quote(goal, local.depth + 1)
+        inner = local.capture(node.value).push("_let", type_value, visible=False)
+        scope = dict(inner.scope)
+        scope[node.name] = (value, type_value)
+        tree = self.body(inner.with_scope(inner.ctx, scope), rest, goal, node.line)
+        return With(term, motive, tree, ())
+
+    def _require_unbound(self, local, name, line):
+        if name in local.captured:
+            self.fail(
+                line,
+                f"a lambda above refers to {name}, and Python would show it the new "
+                f"value; choose another name",
+            )
+
     def _is_special(self, local, expression, special):
         if not (isinstance(expression, SCall) and isinstance(expression.fn, SName)):
             return False
-        if expression.fn.name in local.scope:
+        if expression.fn.name in local.scope or expression.fn.name in self.assigned:
             return False
         entry = self.scope.get(expression.fn.name)
         return entry is not None and entry.kind == "special" and entry.special == special
@@ -1035,6 +1188,7 @@ class Elaborator:
                 wrappers.append(wrapper)
                 value = var(wrapper[3])
             columns.append(value)
+        local = local.capture(node.subjects)
         rows = [
             _Row([self.pattern(pattern) for pattern in case.patterns], case.body, {}, case.line)
             for case in node.cases
@@ -1079,7 +1233,7 @@ class Elaborator:
         }
         new_columns = [self.kernel.rename(inner, column, renaming) for column in columns]
         wrapper = (term, motive, tuple(rebinds), with_level)
-        return Local(inner, scope, local.erased), new_goal, new_columns, wrapper
+        return local.with_scope(inner, scope), new_goal, new_columns, wrapper
 
     def _saturated(self, value):
         return isinstance(value, VCon) and len(value.args) == self.sig.constructors[value.name].arity
@@ -1146,7 +1300,7 @@ class Elaborator:
                 resolved = ("con", "suc", [resolved], pattern.line)
             return resolved
         if isinstance(pattern, PCon):
-            entry = self.scope.get(pattern.name)
+            entry = None if pattern.name in self.assigned else self.scope.get(pattern.name)
             if entry is None:
                 self.fail(pattern.line, f"{pattern.name} is not defined")
             if entry.kind != "constructor" or entry.name == "suc":
@@ -1190,6 +1344,8 @@ class Elaborator:
                 pattern, bindings = self._strip(pattern, columns[index], bindings)
                 if pattern[0] == "var":
                     bindings[pattern[1]] = columns[index]
+            for name in bindings:
+                self._require_unbound(local, name, row.line)
             return self.body(local.bind(bindings), row.body, goal, row.line)
         column = columns[pick]
         machine = self.kernel.machine(local.ctx)
@@ -1325,32 +1481,59 @@ class Elaborator:
             result = Pi(name, domain, result)
         return result
 
-    def function(self, declaration):
-        self.reserve(declaration.name, declaration.line)
-        local, implicit_binders = self.telescope(Local(), declaration.tparams)
-        local, binders = self.telescope(
-            local.erase(parameter.name for parameter in declaration.tparams), declaration.params
+    def functions(self, group):
+        """Declare functions that may call each other."""
+        headers = []
+        for declaration in group:
+            self.reserve(declaration.name, declaration.line)
+            local, implicit_binders = self.telescope(Local(), declaration.tparams)
+            local, binders = self.telescope(
+                local.erase(parameter.name for parameter in declaration.tparams),
+                declaration.params,
+            )
+            binders = implicit_binders + binders
+            result, _ = self.type_leaf(local, declaration.returns)
+            headers.append((local, binders, result))
+        names = [self.qualified(declaration.name) for declaration in group]
+        self.kernel.begin_functions(
+            [
+                (name, self._pis(binders, result), len(binders))
+                for name, (_, binders, result) in zip(names, headers)
+            ]
         )
-        binders = implicit_binders + binders
-        result, _ = self.type_leaf(local, declaration.returns)
-        name = self.qualified(declaration.name)
-        self.kernel.begin_function(name, self._pis(binders, result), len(binders))
-        entry = Global(
-            "function",
-            name,
-            leading=len(declaration.tparams),
-            explicit=len(declaration.params),
-            callable=True,
-        )
-        self.define(declaration.name, entry, declaration.line)
+        entries = []
         try:
-            goal = self.kernel.machine(local.ctx).evaluate(result, local.env)
-            tree = self.body(local, declaration.body, goal, declaration.line)
-            self.kernel.finish_function(name, tree)
+            for name, declaration in zip(names, group):
+                entry = Global(
+                    "function",
+                    name,
+                    leading=len(declaration.tparams),
+                    explicit=len(declaration.params),
+                    callable=True,
+                )
+                self.define(declaration.name, entry, declaration.line)
+                entries.append((declaration.name, entry))
+            bodies = []
+            for name, declaration, (local, _, result) in zip(names, group, headers):
+                self.assigned = frozenset(self._bound_names(declaration.body)).difference(
+                    local.scope
+                )
+                goal = self.kernel.machine(local.ctx).evaluate(result, local.env)
+                bodies.append((name, self.body(local, declaration.body, goal, declaration.line)))
+            self.kernel.finish_functions(bodies)
         except Exception:
-            del self.scope[declaration.name]
+            for name, _ in entries:
+                del self.scope[name]
             raise
-        self.declared(declaration.name, entry)
+        finally:
+            self.assigned = frozenset()
+        for name, entry in entries:
+            self.declared(name, entry)
+
+    @staticmethod
+    def _bound_names(body):
+        """Names that patterns and assignments in ``body`` bind."""
+        return [node.name for node in _nodes(body) if isinstance(node, (PVar, PAs, SLet))]
 
     def constant(self, declaration):
         self.reserve(declaration.name, declaration.line)
@@ -1427,6 +1610,86 @@ class Elaborator:
             self.define(constructor.name, entry, constructor.line)
             self.session.fields[entry.name] = entry.explicit
             self.declared(constructor.name, entry)
+        self.project(name, entries)
+
+    def project(self, family, entries):
+        """Declare a projection for each field of a one-constructor family.
+
+        Each is an ordinary function with a one-branch case tree, so the
+        kernel checks it like any other.  A field whose type mentions a type
+        parameter that the family's own arguments do not give has none.
+        """
+        projections = self.session.projections
+        if len(entries) != 1:
+            for constructor, _ in entries:
+                for parameter in constructor.fields:
+                    projections[family, parameter.name] = Missing(
+                        f"{self._short(family)} has several constructors; "
+                        f"match on it to reach {parameter.name}"
+                    )
+            return
+        constructor, entry = entries[0]
+        data = self.sig.datas[family]
+        con = self.sig.constructors[entry.name]
+        machine = Machine(self.sig)
+        subject = data.arity
+        # The constructor's arguments over fresh variables, to see which
+        # implicit ones its result indices name.
+        telescope = machine.evaluate(con.type, ())
+        for level in range(con.arity):
+            telescope = machine.apply_closure(machine.force(telescope).closure, var(level))
+        named = {}
+        for position, index in enumerate(machine.force(telescope).args):
+            index = machine.force(index)
+            if isinstance(index, VNeutral) and isinstance(index.head, HVar) and not index.spine:
+                named.setdefault(index.head.level, var(position))
+        binders = []
+        family_type = machine.evaluate(data.type, ())
+        for level in range(data.arity):
+            family_type = machine.force(family_type)
+            binders.append((family_type.name, machine.quote(family_type.domain, level)))
+            family_type = machine.apply_closure(family_type.closure, var(level))
+        arguments = [var(level) for level in range(data.arity)]
+        binders.append(
+            ("value", machine.quote(VData(family, tuple(arguments)), data.arity))
+        )
+        telescope = machine.evaluate(con.type, ())
+        first_field = con.arity - len(constructor.fields)
+        unknown = {}
+        for position in range(con.arity):
+            telescope = machine.force(telescope)
+            if position < first_field:
+                value = named.get(position)
+                if value is None:
+                    value = var(subject + 1 + len(unknown))
+                    unknown[subject + 1 + len(unknown)] = telescope.name
+            else:
+                field = constructor.fields[position - first_field].name
+                depth = subject + 1 + len(unknown)
+                used = free_levels(machine.quote(telescope.domain, depth), depth)
+                lost = sorted(used.intersection(unknown))
+                if lost:
+                    projections[family, field] = Missing(
+                        f"{field} has no projection: its type mentions {unknown[lost[0]]}, "
+                        f"which {self._short(family)}[...] does not give; match instead"
+                    )
+                    value = var(depth)
+                    unknown[depth] = field
+                else:
+                    name = f"{family}.{field}"
+                    size = subject + 1 + con.nargs
+                    level = subject + 1 + position - con.nparams
+                    self.kernel.add_function(
+                        name,
+                        self._pis(binders, machine.quote(telescope.domain, subject + 1)),
+                        subject + 1,
+                        Split(subject, ((entry.name, Leaf(Var(size - 1 - level))),)),
+                    )
+                    projections[family, field] = name
+                    value = machine.apply_spine(
+                        machine.constant(name), tuple(arguments) + (var(subject),)
+                    )
+            telescope = machine.apply_closure(telescope.closure, value)
 
     def _constructor_draft(self, family, arity, constructor):
         """Elaborate a constructor in the order its source gives."""
