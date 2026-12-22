@@ -100,3 +100,26 @@ def test_only_the_entry_directory_shadows_stdlib(tmp_path, entry_first):
     assert closure._native_stdlib_root_for_path(types_source("application")) is not None
     # A member run as the program does search its own directory first.
     assert types_source("library.member") == str(package / "types.py")
+
+
+@pytest.mark.parametrize("library_first", [False, True])
+def test_a_listed_package_finds_its_own_modules_beside_another_root(tmp_path, library_first):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    package = tmp_path / "library" / "parts"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "shared.py").write_text("VALUE = 1\n")
+    member = package / "member.py"
+    member.write_text("from parts.shared import VALUE\n")
+    (tmp_path / "program").mkdir()
+    entry = tmp_path / "program" / "application.py"
+    entry.write_text("from parts.member import VALUE\n")
+    listed = [(str(entry), "application"), (str(member), "parts.member")]
+    if library_first:
+        listed.reverse()
+
+    sources, modules = closure._prepare_multi_source_compile_closure(
+        [path for path, _name in listed], [name for _path, name in listed],
+        recursive_stdlib=False, ir_scaffold_mode="on", entry_module="application")
+    assert sources[modules.index("parts.shared")] == str(package / "shared.py")

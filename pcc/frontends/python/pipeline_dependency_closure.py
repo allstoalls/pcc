@@ -755,7 +755,7 @@ def _collect_multi_source_relative_closure(
             _package_import_targets(
                 src_path,
                 mod_name,
-                root_dir=absolute_root,
+                root_dir=root_dir,
                 top_level_only=True,
                 include_relative=False,
                 include_same_package_absolute=True,
