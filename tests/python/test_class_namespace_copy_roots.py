@@ -42,7 +42,7 @@ class NamespaceMemory(DictMemory):
             'py_tuple_get': self.tuple_get,
             'py_class_write_namespace_key_slots': self.publish_key,
             'py_class_abort_definition_slots': self.abort_class,
-            'py_class_new_abi': self.class_new,
+            'py_class_new_runtime_layout': self.class_new,
             'py_frame_top': lambda: None,
             'py_class_init_abc': self.init_abc,
             'py_class_init_subclass': self.init_subclass,
@@ -245,7 +245,7 @@ class NamespaceMemory(DictMemory):
         cls = self.read(slot, 0)
         self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields.clear()
 
-    def class_new(self, name, bases, count, fields, n_fields):
+    def class_new(self, name, bases, count):
         self.collect('callback')
         assert name.alive and name.leases > 0
         for index in range(count):

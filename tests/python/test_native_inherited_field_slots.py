@@ -255,8 +255,8 @@ def test_only_moved_fields_leave_their_fixed_slot():
     assert "@py_instance_get_field" in function_body(text, "user_multiple_bases_Left_get_left")
     right = function_body(text, "user_multiple_bases_Right_get_right")
     assert "@py_instance_get_field" not in right and "@py_obj_getattr" in right
-    assert "@py_instance_set_field" not in function_body(
-        text, "user_multiple_bases_Right_set_right")
+    store = function_body(text, "user_multiple_bases_Right_set_right")
+    assert "@py_instance_set_field" not in store and "@py_instance_assign_field" not in store
 
 
 @pytest.mark.parametrize("entry", sorted(ENTRIES))

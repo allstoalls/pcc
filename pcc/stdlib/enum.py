@@ -54,6 +54,16 @@ class _EnumMeta(type):
     def __members__(cls):
         return cls._member_map_
 
+    def __setattr__(cls, name, value):
+        if name in cls.__dict__.get("_member_map_", {}):
+            raise AttributeError(f"cannot reassign member {name!r}")
+        super().__setattr__(name, value)
+
+    def __delattr__(cls, name):
+        if name in cls.__dict__.get("_member_map_", {}):
+            raise AttributeError(f"{cls.__name__!r} cannot delete member {name!r}.")
+        super().__delattr__(name)
+
     def __call__(cls, value):
         if value in cls._value2member_map_:
             return cls._value2member_map_[value]

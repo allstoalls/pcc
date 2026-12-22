@@ -118,6 +118,7 @@ def probe():
 ''')
     assert "@py_obj_setattr(" in _function(text)
     assert "@py_instance_set_field(" not in _function(text)
+    assert "@py_instance_assign_field(" not in _function(text)
 
 
 def test_reassignment_fields_follow_both_directions_across_control_flow():

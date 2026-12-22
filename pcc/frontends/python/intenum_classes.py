@@ -62,6 +62,26 @@ def _member_text(cls, name, payload):
     return pa.FuncDef(span, name, args, None, (pa.Return(span, text),))
 
 
+def _repr(span, value):
+    return pa.Call(span, _DYN, pa.Name(span, _DYN, "repr"), (value,))
+
+
+def _member_guard(span, method, args, values, names, prefix, suffix=""):
+    """The class's ``method``, which refuses a member's name."""
+    text = prefix[0]
+    for part in prefix[1:] + (_repr(span, values[1]),):
+        text = pa.BinOp(span, _DYN, "+", text, part)
+    if suffix:
+        text = pa.BinOp(span, _DYN, "+", text, pa.StrLit(span, _STR, suffix))
+    error = pa.Call(span, _DYN, pa.Name(span, _DYN, "AttributeError"), (text,))
+    member = pa.Compare(span, _DYN, "in", values[1], names)
+    default = pa.Attr(span, _DYN, pa.Name(span, _DYN, "type"), method)
+    return pa.FuncDef(span, method, args, None, (
+        pa.If(span, member, (pa.Raise(span, error, None),)),
+        pa.ExprStmt(span, pa.Call(span, _DYN, default, values)),
+    ))
+
+
 def _enum_type(span, meta_name):
     """The iteration order excludes aliases. Lookup by name includes them."""
     owner = pa.Name(span, _DYN, "cls")
@@ -76,11 +96,20 @@ def _enum_type(span, meta_name):
     lookup = pa.Subscript(span, _DYN, names, key)
     contains = pa.BoolExpr(span, _DYN, "or", pa.Compare(span, _DYN, "in", key, ordered),
                            pa.Compare(span, _DYN, "in", key, values))
+    stored = pa.Name(span, _DYN, "stored")
+    ternary = binary + (pa.Arg("stored", None, None, "pos"),)
     methods = (
         pa.FuncDef(span, "__iter__", unary, None, (pa.Return(span, iteration),)),
         pa.FuncDef(span, "__len__", unary, None, (pa.Return(span, length),)),
         pa.FuncDef(span, "__getitem__", binary, None, (pa.Return(span, lookup),)),
         pa.FuncDef(span, "__contains__", binary, None, (pa.Return(span, contains),)),
+        pa.FuncDef(span, "__members__", unary, None, (pa.Return(span, names),),
+                   (pa.Name(span, _DYN, "property"),)),
+        _member_guard(span, "__setattr__", ternary, (owner, key, stored), names,
+                      (pa.StrLit(span, _STR, "cannot reassign member "),)),
+        _member_guard(span, "__delattr__", binary, (owner, key), names,
+                      (_repr(span, pa.Attr(span, _DYN, owner, "__name__")),
+                       pa.StrLit(span, _STR, " cannot delete member ")), "."),
     )
     return pa.ClassDef(span, meta_name, (pa.Name(span, _DYN, "type"),), (), methods)
 
@@ -109,6 +138,9 @@ def _expand(cls, payload, meta_name, auto_names, modules, counts):
     names = []
     next_auto = 1
     owner = pa.Name(cls.span, _DYN, cls.name)
+    # The metaclass looks here before every store, the first ones included.
+    body.append(pa.Assign(cls.span, (pa.Name(cls.span, _DYN, "_member_map_"),),
+                          pa.DictExpr(cls.span, _DYN, ())))
     for stmt in cls.body:
         if isinstance(stmt, pa.FuncDef):
             if (stmt.name in ("__new__", "__init__", "_missing_", "_generate_next_value_", "name", "value")
@@ -233,7 +265,7 @@ def lower_intenum_classes(module):
                     from pcc.frontends.python.pipeline_exports import scope_binding_counts
                     counts = scope_binding_counts(module.body)
                 if counts.get(binding) == 1 and not any(
-                    key in counts for key in ("int", "property", "repr", "str", "ValueError",
+                    key in counts for key in ("int", "property", "repr", "str", "ValueError", "AttributeError",
                                               "object", "type", "iter", "len", "hash")
                 ):
                     candidate = meta_name or "_pcc_literal_enum_type"

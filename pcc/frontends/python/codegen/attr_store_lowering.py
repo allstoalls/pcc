@@ -177,7 +177,10 @@ class AttrStoreLoweringMixin:
         target: Attr,
         value: ir.Value,
         value_ty: Type,
+        release_on_error: tuple[ir.Value, ...] = (),
     ) -> None:
+        """Store ``value`` in ``target``. The caller still owns the values in
+        ``release_on_error``, which a store that raises releases."""
         runtime_attr_name = target.name
         lexical_class = self.current_class
         if lexical_class is not None and hasattr(self, "class_lowering"):
@@ -214,6 +217,7 @@ class AttrStoreLoweringMixin:
                     target.name,
                     value,
                     value_ty,
+                    target.span,
                 ):
                     if not hasattr(self, "_class_attr_runtime_state"):
                         self._class_attr_runtime_state = {}
@@ -245,6 +249,7 @@ class AttrStoreLoweringMixin:
                     status,
                     target.name,
                     target.span,
+                    release_on_error,
                 )
                 return
             builtin_module = self._native_builtin_module_for_name(target.obj.ident)
@@ -383,7 +388,7 @@ class AttrStoreLoweringMixin:
                 )
                 if (
                     hint_info is not None
-                    and getattr(hint_info, "dataclass_frozen", False)
+                    and hint_info.valueclass
                     and target.name in hint_info.field_names
                     and not in_init
                 ):
@@ -429,6 +434,7 @@ class AttrStoreLoweringMixin:
                         status,
                         target.name,
                         target.span,
+                        release_on_error,
                     )
                     return
                 if info is not None:
@@ -490,7 +496,7 @@ class AttrStoreLoweringMixin:
                 and self.current_func_def.name == "__init__"
             )
             if (
-                getattr(receiver_info, "dataclass_frozen", False)
+                receiver_info.valueclass
                 and target.name in receiver_info.field_names
                 and not in_init
             ):
@@ -523,16 +529,22 @@ class AttrStoreLoweringMixin:
                     status,
                     target.name,
                     target.span,
+                    release_on_error,
                 )
                 return
-            status = self.class_lowering.emit_self_attr_store(
+            status, by_name = self.class_lowering.emit_self_attr_store(
                 receiver_info, target.name, self_val, value
             )
-            if status is not None:
+            if by_name:
                 self._emit_attribute_error_if_status_failed(
                     status,
                     target.name,
                     target.span,
+                    release_on_error,
+                )
+            elif status is not None:
+                self._emit_post_call_err_check(
+                    target.span, release_on_error=release_on_error, error_status=status,
                 )
             return
         obj = self._emit_expr(target.obj)
@@ -581,6 +593,7 @@ class AttrStoreLoweringMixin:
             status,
             target.name,
             target.span,
+            release_on_error,
         )
         if (
             class_object_hint is not None
@@ -651,6 +664,7 @@ class AttrStoreLoweringMixin:
                         target,
                         boxed_valueclass,
                         DynType(name="dyn"),
+                        (boxed_valueclass,),
                     )
                     self._gc_release(
                         boxed_valueclass,
@@ -718,5 +732,8 @@ class AttrStoreLoweringMixin:
             value = self._note_scalar_box(value, marshal.marshal_to_object(
                 self.builder, self.module, self.runtime, value, value_expr.ty,
             ))
-        self._emit_attr_store_value(target, value, value_expr.ty)
+        self._emit_attr_store_value(
+            target, value, value_expr.ty,
+            (value,) if self._owned_release_needed(value, value_expr) else (),
+        )
         self._gc_release_if_owned(value, value_expr)

@@ -13,6 +13,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCLASSOBJECT_METACLASS_OFFSET,
     PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
@@ -307,6 +308,10 @@ py_instance_getattr_default = extern(
 )
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_instance_delattr = extern("py_instance_delattr", (c_ptr, c_ptr), c_int64)
+py_type_refuse_object_store = extern("py_type_refuse_object_store", (c_ptr, c_ptr), c_int64)
+py_obj_run_store_hook = extern(
+    "py_obj_run_store_hook", (c_ptr, c_ptr, c_ptr, c_int64), c_int64
+)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
 py_iter_adapter_call = extern("py_iter_adapter_call", (c_int64, c_ptr, c_ptr), c_ptr)
@@ -2224,6 +2229,12 @@ def _obj_type_name_cstr(o):
     if ptr_is_null(o) != 0:
         return cstr("NoneType")
     tag: int = _type_of(o)
+    if tag == PY_TYPE_CLASS:
+        # type(cls) is its metaclass.
+        metaclass = pcc_gc_load_ptr(o, ptr_add(o, PYCLASSOBJECT_METACLASS_OFFSET))
+        if ptr_is_null(metaclass) == 0:
+            return load_ptr(metaclass, PYCLASSOBJECT_NAME_OFFSET)
+        return cstr("type")
     if tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(tag) != 0:
         # A C extension instance: its ob_type is a PyTypeObject, not a pcc
         # class, so the name comes from tp_name.
@@ -3085,7 +3096,11 @@ def _instance_store_status(o, name) -> int:
     if py_err_occurred() != 0:
         return -1
     cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
-    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+    # CPython mentions the missing __dict__ only for a class that stores as
+    # object does.
+    if ((load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0
+            and ptr_is_null(py_class_lookup(cls, cstr("__setattr__"))) != 0
+            and ptr_is_null(py_class_lookup(cls, cstr("__delattr__"))) != 0):
         return _no_dict_setattr_error(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
     return _raise_attribute_status(o, name)
 
@@ -6420,6 +6435,57 @@ def _exc_member_store(o, name, v, family: int) -> int:
     return -1 if py_err_occurred() != 0 else 0
 
 
+def _instance_store(o, name, v) -> int:
+    """object.__setattr__ on instance ``o``."""
+    refused: int = _builtin_instance_setattr_error(
+        o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
+    )
+    if refused <= 0:
+        return refused
+    rc: int = py_instance_setattr(o, name, v)
+    if rc == 0:
+        return rc
+    return _instance_store_status(o, name)
+
+
+def _instance_remove(o, name) -> int:
+    """object.__delattr__ on instance ``o``."""
+    refused: int = _builtin_instance_setattr_error(
+        o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
+    )
+    if refused <= 0:
+        return refused
+    if py_instance_delattr(o, name) == 0:
+        return 0
+    return _instance_store_status(o, name)
+
+
+@c_abi_export("py_obj_generic_setattr")
+def py_obj_generic_setattr(o, name, v) -> int:
+    """``object.__setattr__(o, name, v)``: no ``__setattr__`` of ``o``'s
+    class is asked. Only instances can have one; every other object stores
+    as ``setattr`` does, except a class, which object refuses."""
+    if ptr_is_null(o) == 0 and ptr_is_null(name) == 0 and is_tagged_int(o) == 0:
+        tag: int = load_i32(o, 8)
+        if _is_instance_tag(tag) != 0:
+            return _instance_store(o, name, v)
+        if tag == PY_TYPE_CLASS:
+            return py_type_refuse_object_store(o, cstr("__setattr__"))
+    return py_obj_setattr(o, name, v)
+
+
+@c_abi_export("py_obj_generic_delattr")
+def py_obj_generic_delattr(o, name) -> int:
+    """``object.__delattr__(o, name)`` under py_obj_generic_setattr's rules."""
+    if ptr_is_null(o) == 0 and ptr_is_null(name) == 0 and is_tagged_int(o) == 0:
+        tag: int = load_i32(o, 8)
+        if _is_instance_tag(tag) != 0:
+            return _instance_remove(o, name)
+        if tag == PY_TYPE_CLASS:
+            return py_type_refuse_object_store(o, cstr("__delattr__"))
+    return py_obj_delattr(o, name)
+
+
 @c_abi_export("py_obj_setattr")
 def py_obj_setattr(o, name, v) -> int:
     if ptr_is_null(o) != 0:
@@ -6464,16 +6530,14 @@ def py_obj_setattr(o, name, v) -> int:
             return rc
         return _raise_attribute_status(o, name)
     if _is_instance_tag(tag) != 0:
-        refused: int = _builtin_instance_setattr_error(
-            o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
-        )
-        if refused <= 0:
-            return refused
-        rc: int = py_instance_setattr(o, name, v)
-        if rc == 0:
-            return rc
-        return _instance_store_status(o, name)
+        hooked: int = py_obj_run_store_hook(o, name, v, 0)
+        if hooked <= 0:
+            return hooked
+        return _instance_store(o, name, v)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
+        hooked: int = py_obj_run_store_hook(o, name, v, 0)
+        if hooked <= 0:
+            return hooked
         rc: int = py_class_setattr(o, name, v)
         if rc == 0:
             return rc
@@ -6520,15 +6584,14 @@ def py_obj_delattr(o, name) -> int:
         return _exc_dict_delattr(o, name)
 
     if _is_instance_tag(tag) != 0:
-        refused: int = _builtin_instance_setattr_error(
-            o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
-        )
-        if refused <= 0:
-            return refused
-        if py_instance_delattr(o, name) == 0:
-            return 0
-        return _instance_store_status(o, name)
+        hooked: int = py_obj_run_store_hook(o, name, null(), 1)
+        if hooked <= 0:
+            return hooked
+        return _instance_remove(o, name)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
+        hooked: int = py_obj_run_store_hook(o, name, null(), 1)
+        if hooked <= 0:
+            return hooked
         return _delattr_status(o, name, py_class_delattr(o, name))
     if tag == PY_TYPE_FUNC:
         return _func_delattr(o, name)

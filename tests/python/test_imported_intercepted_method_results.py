@@ -130,9 +130,10 @@ def test_graph_keeps_reexports_multiple_inheritance_and_unrelated_siblings_separ
                "other": {"Hook": record("Hook", hook=True, owner="other"),
                          "Child": record("Child", ("facade.Alias", "Hook"), owner="other")}}
     # Qualified re-export spelling is itself an alias, not a canonical key.
-    result = class_override_index.build_export_attribute_interceptors(exports)
-    assert result == {"provider.Base", "other.Hook", "other.Child"}
-    assert "provider.Sibling" not in result
+    reads, stores = class_override_index.build_export_attribute_interceptors(exports)
+    assert reads == {"provider.Base", "other.Hook", "other.Child"}
+    assert "provider.Sibling" not in reads
+    assert stores == set()
 
 
 def test_refactored_method_override_graph_keeps_owner_and_alias_identity():
@@ -180,7 +181,7 @@ def test_interceptor_bootstrap_exports_include_new_scope_and_helper_metadata():
     assert signature[3]["has_default"]
     assert signature[3]["default"].value is False
     for name, arity in (("_export_class_graph", 1),
-                        ("_attribute_interceptors_for_graph", 2),
+                        ("_attribute_interceptors_for_graph", 3),
                         ("build_export_attribute_interceptors", 1),
                         ("build_export_method_overrides", 1)):
         info = exports[names[1]][name]

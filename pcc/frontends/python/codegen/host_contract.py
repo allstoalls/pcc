@@ -839,6 +839,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_failure_report_helper",
     "_emit_failure_report",
     "_emit_attribute_failure",
+    "_emit_error_releases",
 )
 
 

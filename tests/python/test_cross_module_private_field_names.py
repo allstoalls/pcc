@@ -75,7 +75,7 @@ def test_imported_base_writer_and_reader_use_same_private_field(tmp_path):
         r'^define [^\n]*@user_inherited_private_fields_provider_Base_write\([^\n]*\).*?^}',
         text, re.M | re.S,
     ).group(0)
-    assert re.search(r'@py_instance_set_field\(ptr %[^,]+, i32 1, ptr ', body)
+    assert re.search(r'@py_instance_assign_field\(ptr %[^,]+, i32 1, ptr ', body)
     assert '@py_obj_setattr(' not in body
     assert '@.class_name.__value.' not in text
     assert '@.class_name._Base__value.' in text

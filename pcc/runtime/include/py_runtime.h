@@ -1370,6 +1370,15 @@ PyObject *py_obj_vars(PyObject *o);
 int64_t py_obj_dir_slots(PyObject **source_slot, PyObject **result_slot);
 int64_t   py_obj_setattr(PyObject *o, const char *name, PyObject *v);
 int64_t   py_obj_delattr(PyObject *o, const char *name);
+/* object.__setattr__ and object.__delattr__, then type's: no __setattr__ or
+ * __delattr__ of the object's own class is asked. */
+int64_t   py_obj_generic_setattr(PyObject *o, const char *name, PyObject *value);
+int64_t   py_obj_generic_delattr(PyObject *o, const char *name);
+int64_t   py_type_generic_setattr(PyObject *cls, const char *name, PyObject *value);
+int64_t   py_type_generic_delattr(PyObject *cls, const char *name);
+/* Make a class a frozen dataclass. `names` lists its fields, each between
+ * spaces. */
+int64_t   py_class_freeze_fields(PyObject *cls, const char *names);
 PyObject *py_obj_type_name(PyObject *o);
 PyObject *py_type_builtin(PyObject *o);
 PyObject *py_builtin_type_for_tag(int64_t tag);

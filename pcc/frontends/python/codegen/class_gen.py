@@ -7387,6 +7387,17 @@ class ClassLowering:
             cls_ptr = self._emit_class_finish_native_bases(cd, cls_ptr, class_body_root)
         self.parent._leave_container_temp_root(class_body_root)
         self.parent._try_err_block = class_error_target
+        if info.dataclass_frozen and not info.valueclass:
+            fields = " "
+            for field_name, flags in dataclass_spec_fields(info.dataclass_spec):
+                if "v" not in flags and "x" not in flags:
+                    fields += _mangle_private_name(cd.name, field_name) + " "
+            status = builder.call(
+                runtime["py_class_freeze_fields"],
+                [cls_ptr, self.parent._pooled_cstr_ptr(fields, ".class.frozen.fields")],
+                name=self._fresh("class.freeze"),
+            )
+            self.parent._emit_post_call_err_check(cd.span, error_status=status)
 
         # 7. Apply the decorators in reverse source order, matching Python's
         # ``C = dec_1(...dec_n(C))`` rebinding rule.
@@ -7744,6 +7755,16 @@ class ClassLowering:
         parent._gc_release(result)
         return unboxed
 
+    def _metaclass_hooks_stores(self, info) -> bool:
+        """Whether the metaclass can change or refuse ``cls.name = value``,
+        so that only the class itself knows the value of its attribute. The
+        metaclass of a literal enum only refuses, before the store."""
+        name = info.metaclass_name
+        return name is not None and not name.startswith("_pcc_literal_enum_type") and (
+            self._find_method_def(name, "__setattr__") is not None
+            or self._find_method_def(name, "__delattr__") is not None
+        )
+
     def uses_live_class_attribute(self, info, attr_name, value_ty=None) -> bool:
         """Ordinary object attributes live in the actual class namespace.
 
@@ -7761,7 +7782,8 @@ class ClassLowering:
             return True
         if _classgen_has_dynamic_field_layout(self, info):
             return False
-        if info.expanded_cd is not None and self._class_metaclass_expr(info.expanded_cd) is not None:
+        if (info.expanded_cd is not None and self._class_metaclass_expr(info.expanded_cd) is not None
+                and not self._metaclass_hooks_stores(info)):
             return False
         if attr_name in info.enum_members or attr_name in info.enum_string_members:
             return False
@@ -9786,6 +9808,7 @@ class ClassLowering:
         attr_name: str,
         value: ir.Value,
         value_ty: Type,
+        span: Optional[SourceSpan] = None,
     ) -> bool:
         attr_name = self.mangle_private_attr_name(info, attr_name)
         found = info.class_attrs.get(attr_name)
@@ -9809,17 +9832,18 @@ class ClassLowering:
             value_ty,
         )
         live_namespace = self.uses_live_class_attribute(info, attr_name, value_ty)
-        if not live_namespace:
-            self.parent.builder.store(obj, gv)
         cls_ptr = self._load_class_object(
             info,
             f".cls.{info.name}.setattr",
         )
-        self.parent.builder.call(
-            self.parent.runtime["py_class_setattr"],
+        status = self.parent.builder.call(
+            self.parent.runtime["py_obj_setattr"],
             [cls_ptr, self._cname_ptr(attr_name), obj],
             name=self._fresh(f"classattr.{info.name}.{attr_name}.setattr.rc"),
         )
+        self.parent._emit_attribute_error_if_status_failed(status, attr_name, span)
+        if not live_namespace:
+            self.parent.builder.store(obj, gv)
         if live_namespace and not _classgen_ir_type_is_pointer(value.type):
             self.parent._gc_release(obj, "class.attribute.box")
         return True
@@ -9904,24 +9928,60 @@ class ClassLowering:
         attr_name: str,
         self_val: ir.Value,
         value: ir.Value,
-    ) -> Optional[ir.Value]:
-        """Emit ``self.<attr> = value``."""
+    ) -> tuple[Optional[ir.Value], bool]:
+        """Emit ``self.<attr> = value``.
+
+        Return the store's status, None when it cannot raise, and whether it
+        was made by name.
+        """
         builder = self.parent.builder
         runtime = self.parent.runtime
         idx = self.lookup_field_index(info, attr_name)
-        if idx is not None:
+        if idx is None:
+            runtime_attr_name = self.private_field_key(attr_name)
+            name_ptr = self._cname_ptr(runtime_attr_name)
+            return builder.call(
+                runtime["py_obj_setattr"],
+                [self_val, name_ptr, value],
+                name=self._fresh(f"self.setattr.{attr_name}"),
+            ), True
+        if self._self_store_skips_setattr(info, attr_name):
             builder.call(
                 runtime["py_instance_set_field"],
                 [self_val, ir.Constant(_I32, idx), value],
             )
-            return None
-        runtime_attr_name = self.private_field_key(attr_name)
-        name_ptr = self._cname_ptr(runtime_attr_name)
+            return None, False
         return builder.call(
-            runtime["py_obj_setattr"],
-            [self_val, name_ptr, value],
-            name=self._fresh(f"self.setattr.{attr_name}"),
-        )
+            runtime["py_instance_assign_field"],
+            [self_val, ir.Constant(_I32, idx), value],
+            name=self._fresh(f"self.assign.{attr_name}"),
+        ), False
+
+    def _self_store_skips_setattr(self, info: ClassInfo, attr_name: str) -> bool:
+        """Whether ``self.<attr_name> = value`` here never asks a ``__setattr__``.
+
+        The generated ``__init__`` of a frozen dataclass stores its fields
+        through object, past the ``__setattr__`` that refuses them. The
+        default of an init=False field stays on the class in CPython; the
+        copy the generated ``__init__`` makes is not a store of the program.
+        A value class and the runtime's own modules have no such hook.
+        """
+        parent = self.parent
+        if info.valueclass or parent._freestanding_module or parent._runtime_port_module:
+            return True
+        if not (
+            info.dataclass_generated_init
+            and parent.current_class is info
+            and parent.current_func_def is not None
+            and parent.current_func_def.name == "__init__"
+        ):
+            return False
+        if info.dataclass_frozen:
+            return True
+        for field_name, flags in dataclass_spec_fields(info.dataclass_spec):
+            if field_name == attr_name:
+                return "i" in flags and "d" in flags
+        return False
 
     # ------------------------------------------------------ isinstance
 

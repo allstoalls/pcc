@@ -49,17 +49,21 @@ def _export_class_graph(native_exports):
 
 
 def build_export_attribute_interceptors(native_exports):
-    """Class identities whose instances may inherit an attribute hook.
+    """Class identities whose instances may inherit a ``__getattribute__``,
+    and those whose instances may inherit a ``__setattr__``.
 
     First propagate hooks to their descendants, then to those descendants'
     possible static base types. Each pass visits a class/edge once; unrelated
     siblings of a hooked subclass remain eligible for declared result types.
     """
     records, parents = _export_class_graph(native_exports)
-    return _attribute_interceptors_for_graph(records, parents)
+    return (
+        _attribute_interceptors_for_graph(records, parents, "__getattribute__"),
+        _attribute_interceptors_for_graph(records, parents, "__setattr__"),
+    )
 
 
-def _attribute_interceptors_for_graph(records, parents):
+def _attribute_interceptors_for_graph(records, parents, hook):
     children = {}
     intercepted = set()
     pending = []
@@ -67,7 +71,7 @@ def _attribute_interceptors_for_graph(records, parents):
         for base in parents[key]:
             children.setdefault(base, set()).add(key)
         for method in info.get("methods", ()):
-            if method.get("name") == "__getattribute__":
+            if method.get("name") == hook:
                 pending.append(key)
                 break
     while pending:
@@ -234,6 +238,6 @@ def _method_overrides_for_graph(records, parents):
             pending.extend(parents.get(base, ()))
     # A subclass may inherit its hook from a different branch of a multiple
     # inheritance graph, without declaring the hook in its own method table.
-    for key in _attribute_interceptors_for_graph(records, parents):
+    for key in _attribute_interceptors_for_graph(records, parents, "__getattribute__"):
         overrides.setdefault(key, set()).add("__getattribute__")
     return overrides

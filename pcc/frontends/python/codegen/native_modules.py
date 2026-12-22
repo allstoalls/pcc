@@ -3631,9 +3631,13 @@ class NativeModuleAliasMixin:
             self._slot_call_runtime_call(
                 "py_instance_new", (cls,), result_slot=output, span=span,
             )
+            # In place of an AST record's __init__ (force): that of a frozen
+            # dataclass stores through object, past the __setattr__ that
+            # refuses its fields.
+            setter = "py_obj_generic_setattr" if force else "py_obj_setattr"
             for field_name, item in fields:
                 self._slot_call_runtime_call(
-                    "py_obj_setattr", (output, item),
+                    setter, (output, item),
                     suffix_args=(self._attr_name_ptr(field_name),),
                     argument_order=(0, 2, 1), span=span,
                 )

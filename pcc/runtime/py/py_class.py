@@ -63,6 +63,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_N_METHODS_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
     PYCLASSOBJECT_SIZE,
+    PYCLASSOBJECT_STORE_HOOKS_OFFSET,
     PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET,
     PYDICTOBJECT_ENTRIES_OFFSET,
     PYDICTOBJECT_ENTRIES_USED_OFFSET,
@@ -226,9 +227,6 @@ py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr)
 py_dict_view_new = extern("py_dict_view_new", (c_ptr, c_int64), c_ptr)
 py_func_new_bound = extern(
     "py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
-)
-py_class_new_abi = extern(
-    "py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
 )
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
@@ -405,6 +403,64 @@ def _ptr_is_class(o) -> bool:
 def _note_class_defines_del() -> None:
     n: int = load_i32(global_addr("pcc_class_del_defined_count"), 0)
     store_i32(global_addr("pcc_class_del_defined_count"), 0, n + 1)
+
+
+# PYCLASSOBJECT_STORE_HOOKS_OFFSET says what may come between ``self.x`` and
+# the slot of field ``x``. _STORES_MAY_HOOK: a class in the MRO defines
+# ``__setattr__`` or ``__delattr__``. _FIELD_MAY_BE_DESCRIPTOR: one of them
+# holds a data descriptor, such as a property, under the name of a field.
+# _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
+# the names of its new fields. _HAS_SUBCLASS: the class is a base.
+#
+# A subclass takes the other bits from its bases when it is made. Both writers
+# update one word, so one of them sees the other. A bit only says that the
+# class has to be asked: a removed hook or descriptor leaves it set, and the
+# lookup finds nothing.
+#
+# pcc_class_store_hooks holds the two MAY bits that any class has, so most
+# field accesses check one word. Its next byte holds those that a base got
+# after a subclass was made. They cannot reach the subclass, so they speak for
+# every class. The field accesses spell the masks as numbers: a module constant
+# is a load here.
+_STORES_MAY_HOOK = 1
+_HAS_SUBCLASS = 2
+_FIELD_MAY_BE_DESCRIPTOR = 4
+_HAS_DATA_DESCRIPTOR = 8
+_LATE_STORE_HOOKS_SHIFT = 8
+define_global_i32("pcc_class_store_hooks", 0)
+
+
+def _note_class_store_hook(cls, name, describes: int) -> None:
+    """``cls.name`` is about to be written; ``describes`` is 1 for a data
+    descriptor."""
+    flags: int = 0
+    if _strs_eq(name, cstr("__setattr__")) != 0 or _strs_eq(name, cstr("__delattr__")) != 0:
+        flags = _STORES_MAY_HOOK
+    elif describes != 0:
+        flags = _HAS_DATA_DESCRIPTOR
+        if _lookup_field_index(cls, name) >= 0:
+            flags = _HAS_DATA_DESCRIPTOR | _FIELD_MAY_BE_DESCRIPTOR
+    if flags == 0:
+        return
+    previous: int = atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, flags, "acq_rel")
+    seen: int = flags & (_STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR)
+    # A subclass can have the field that this class does not have.
+    late: int = _STORES_MAY_HOOK if flags == _STORES_MAY_HOOK else _FIELD_MAY_BE_DESCRIPTOR
+    if (previous & (late | _HAS_SUBCLASS)) == _HAS_SUBCLASS:
+        seen = seen | (late << _LATE_STORE_HOOKS_SHIFT)
+    if seen != 0:
+        atomic_rmw_i32("or", global_addr("pcc_class_store_hooks"), 0, seen, "release")
+
+
+def _class_store_flags(cls) -> int:
+    seen: int = load_i32(global_addr("pcc_class_store_hooks"), 0)
+    if seen == 0:
+        return 0
+    return load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) | (seen >> _LATE_STORE_HOOKS_SHIFT)
+
+
+def _class_may_hook_stores(cls) -> int:
+    return _class_store_flags(cls) & _STORES_MAY_HOOK
 
 
 def _gc_backend_selected_fast() -> int:
@@ -1542,6 +1598,8 @@ def _class_attr_exchange(cls, name, value, displaced_out) -> int:
     key = py_str_new(name, strlen(name))
     if ptr_is_null(key) != 0:
         return -1
+    if create != 0:
+        _note_class_store_hook(cls, name, 1 if _descriptor_is_data(value) else 0)
     status: int = 0
     pcc_py_gc_minor_graph_lock()
     displaced = py_dict_get(attrs, key)
@@ -2292,6 +2350,8 @@ def py_obj_vars(o):
 
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_generic_delattr = extern("py_obj_generic_delattr", (c_ptr, c_ptr), c_int64)
 py_obj_default_repr = extern("py_obj_default_repr", (c_ptr,), c_ptr)
 py_exc_base_str = extern("py_exc_base_str", (c_ptr, c_int64), c_ptr)
 py_exc_base_repr = extern("py_exc_base_repr", (c_ptr,), c_ptr)
@@ -2469,7 +2529,22 @@ def _descriptor_call_get(descriptor, obj, owner):
     return out
 
 
-def _descriptor_call_set(descriptor, obj, value) -> int:
+def _property_refuses(obj, name, ending) -> None:
+    """The AttributeError of a property that lacks the accessor asked for."""
+    offset: int = PYINSTANCEOBJECT_CLS_OFFSET
+    if load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
+        offset = PYCLASSOBJECT_METACLASS_OFFSET
+    cls = pcc_gc_load_ptr(obj, ptr_add(obj, offset))
+    parts = stack_alloc(5 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("property '"))
+    store_ptr(parts, C_POINTER_SIZE, name)
+    store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' of '"))
+    store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, 4 * C_POINTER_SIZE, ending)
+    _super_raise_message(6, parts, 5)
+
+
+def _descriptor_call_set(descriptor, obj, name, value) -> int:
     if ptr_is_null(descriptor) == 0:
         if is_tagged_int(descriptor) == 0:
             if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_PROPERTY:
@@ -2478,7 +2553,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
                     ptr_add(descriptor, PYPROPERTYOBJECT_FSET_OFFSET),
                 )
                 if ptr_is_null(fset) != 0:
-                    py_raise_owned(py_exc_new(6, cstr("can't set attribute")))
+                    _property_refuses(obj, name, cstr("' object has no setter"))
                     return -1
                 args = py_tuple_new(2)
                 if ptr_is_null(args) != 0:
@@ -2503,6 +2578,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
                 return 0
     method = _descriptor_method(descriptor, cstr("__set__"))
     if ptr_is_null(method) != 0:
+        py_raise_owned(py_exc_new(6, cstr("__set__")))
         return -1
     args = py_tuple_new(3)
     if ptr_is_null(args) != 0:
@@ -2528,7 +2604,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
     return 0
 
 
-def _descriptor_call_delete(descriptor, obj) -> int:
+def _descriptor_call_delete(descriptor, obj, name) -> int:
     if ptr_is_null(descriptor) == 0:
         if is_tagged_int(descriptor) == 0:
             if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_PROPERTY:
@@ -2537,7 +2613,7 @@ def _descriptor_call_delete(descriptor, obj) -> int:
                     ptr_add(descriptor, PYPROPERTYOBJECT_FDEL_OFFSET),
                 )
                 if ptr_is_null(fdel) != 0:
-                    py_raise_owned(py_exc_new(6, cstr("can't delete attribute")))
+                    _property_refuses(obj, name, cstr("' object has no deleter"))
                     return -1
                 args = py_tuple_new(1)
                 if ptr_is_null(args) != 0:
@@ -2561,6 +2637,7 @@ def _descriptor_call_delete(descriptor, obj) -> int:
                 return 0
     method = _descriptor_method(descriptor, cstr("__delete__"))
     if ptr_is_null(method) != 0:
+        py_raise_owned(py_exc_new(6, cstr("__delete__")))
         return -1
     args = py_tuple_new(2)
     if ptr_is_null(args) != 0:
@@ -3205,7 +3282,7 @@ def py_class_setattr(cls, name, value) -> int:
         meta_attr = _class_attr_lookup_in_mro(metaclass, name)
         if ptr_is_null(meta_attr) == 0:
             if _descriptor_is_data(meta_attr):
-                rc: int = _descriptor_call_set(meta_attr, cls, value)
+                rc: int = _descriptor_call_set(meta_attr, cls, name, value)
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
@@ -3232,7 +3309,7 @@ def py_class_delattr(cls, name) -> int:
         meta_attr = _class_attr_lookup_in_mro(metaclass, name)
         if ptr_is_null(meta_attr) == 0:
             if _descriptor_is_data(meta_attr):
-                rc: int = _descriptor_call_delete(meta_attr, cls)
+                rc: int = _descriptor_call_delete(meta_attr, cls, name)
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
@@ -3358,6 +3435,7 @@ def py_class_add_method(cls, name, func) -> None:
         _note_class_defines_del()
         store_ptr(cls, PYCLASSOBJECT_DEL_METHOD_OFFSET, func)
         _class_note_borrowed_metadata_slot_store(cls, ptr_add(cls, PYCLASSOBJECT_DEL_METHOD_OFFSET), func)
+    _note_class_store_hook(cls, name, 1 if _descriptor_is_data(func) else 0)
     # A newly installed data descriptor can shadow an already-cached instance
     # field. Release-publish only after the whole method-table/GC metadata
     # transaction is complete, matching the C oracle.
@@ -3564,6 +3642,10 @@ def py_instance_get_field(inst, idx: int):
             return null()
         if idx < 0 or idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
             return null()
+        # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
+        if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0:
+            if (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
+                return _instance_missing_field_lookup(inst, idx)
         field_out = stack_alloc(C_POINTER_SIZE)
         if _instance_field_load(
             inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, field_out,
@@ -3584,6 +3666,10 @@ def py_instance_get_field(inst, idx: int):
     n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
     if idx >= n_fields:
         return null()
+    # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
+    if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0:
+        if (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
+            return _instance_missing_field_lookup(inst, idx)
     v_out = stack_alloc(C_POINTER_SIZE)
     if _instance_field_load(
         inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, v_out,
@@ -3691,7 +3777,7 @@ def py_obj_set_declared_field(obj, name, value) -> int:
     offset: int = _field_site_offset(obj, name)
     if offset != 0:
         cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
-        if ptr_is_null(_instance_fields_dict(obj, cls)) != 0:
+        if _class_may_hook_stores(cls) == 0 and ptr_is_null(_instance_fields_dict(obj, cls)) != 0:
             pcc_gc_store_field_ptr(obj, ptr_add(obj, offset & -2), value)
             return 0
         return py_obj_setattr(obj, name, value)
@@ -3902,6 +3988,48 @@ def py_instance_set_field(inst, idx: int, value) -> None:
     pcc_gc_store_field_ptr(inst, ptr_add(fields_base, idx * C_POINTER_SIZE), value)
 
 
+
+
+def _assign_field_past_slot(inst, cls, idx: int, value) -> int:
+    """The hook or the descriptor that answers for a store in field ``idx``:
+    0 when it ran, -1 with an exception, 1 when the store is the slot's."""
+    flags: int = _class_store_flags(cls)
+    name = load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE)
+    if (flags & _STORES_MAY_HOOK) != 0:
+        hooked: int = _run_store_hook(inst, cls, name, value, _SPECIAL_SETATTR)
+        if hooked <= 0:
+            return hooked
+    if (flags & _FIELD_MAY_BE_DESCRIPTOR) != 0:
+        return py_instance_setattr(inst, name, value)
+    return 1
+
+
+@c_abi_export("py_instance_assign_field")
+def py_instance_assign_field(inst, idx: int, value) -> int:
+    """``self.<field idx> = value`` in a method: the class's own
+    ``__setattr__``, else a property or other data descriptor of that name,
+    else the slot. Negative with an exception."""
+    if not _ptr_is_instance(inst):
+        return 0
+    if idx < 0:
+        return 0
+    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        return 0
+    seen: int = load_i32(global_addr("pcc_class_store_hooks"), 0)
+    if seen != 0:
+        # _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR in _class_store_flags(cls)
+        if ((load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) | (seen >> 8)) & 5) != 0:
+            hooked: int = _assign_field_past_slot(inst, cls, idx, value)
+            if hooked <= 0:
+                return hooked
+    fields_dict = _instance_fields_dict(inst, cls)
+    if ptr_is_null(fields_dict) == 0:
+        return _instance_fields_dict_store(fields_dict, cls, idx, value)
+    pcc_gc_store_field_ptr(
+        inst, ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE), value,
+    )
+    return 0
 
 
 @c_abi_export("py_valuebox_new")
@@ -4256,8 +4384,10 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 return null()
     idx: int = _lookup_field_index(cls, name)
     if idx >= 0:
-        # Reached only when no data descriptor shadows the field.
-        _attr_res_store(cls, name, _ATTR_RES_FIELD, idx, outcome_epoch)
+        # A data descriptor without __get__ leaves the read to the field, but
+        # a store must still find it.
+        if class_attr_is_data == 0:
+            _attr_res_store(cls, name, _ATTR_RES_FIELD, idx, outcome_epoch)
         v_out = stack_alloc(C_POINTER_SIZE)
         if _instance_field_load(
             inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, v_out,
@@ -4677,13 +4807,10 @@ def py_instance_setattr(inst, name, value) -> int:
     outcome_epoch: int = _class_attr_cache_epoch()
     class_attr = _class_attr_lookup_in_mro(cls, name)
     if ptr_is_null(class_attr) == 0:
-        # A property is a data descriptor whether or not it has a setter;
-        # _descriptor_method only sees instance descriptors, so a property
-        # store used to land in the instance dict, unseen by its getter.
-        if _class_attr_is_property(class_attr) or ptr_is_null(
-            _descriptor_method(class_attr, cstr("__set__"))
-        ) == 0:
-            rc: int = _descriptor_call_set(class_attr, inst, value)
+        # A property is a data descriptor whether or not it has a setter, and
+        # an object with only __delete__ is one that refuses the store.
+        if _descriptor_is_data(class_attr):
+            rc: int = _descriptor_call_set(class_attr, inst, name, value)
             py_decref(class_attr)
             return rc
         py_decref(class_attr)
@@ -4732,10 +4859,8 @@ def py_instance_delattr(inst, name) -> int:
         return py_exc_state_setattr(inst, name, null())
     class_attr = _class_attr_lookup_in_mro(cls, name)
     if ptr_is_null(class_attr) == 0:
-        if _class_attr_is_property(class_attr) or ptr_is_null(
-            _descriptor_method(class_attr, cstr("__delete__"))
-        ) == 0:
-            rc: int = _descriptor_call_delete(class_attr, inst)
+        if _descriptor_is_data(class_attr):
+            rc: int = _descriptor_call_delete(class_attr, inst, name)
             py_decref(class_attr)
             return rc
         py_decref(class_attr)
@@ -4764,6 +4889,295 @@ def py_instance_delattr(inst, name) -> int:
     rc: int = py_dict_del(dyn, key)
     py_decref(key)
     return rc
+
+
+define_global_i32("pcc_store_hook_roots_map", 3)
+
+
+def _run_store_hook(receiver, cls, name, value, which: int) -> int:
+    """Call the ``__setattr__`` (or ``__delattr__``) that ``cls``, the type of
+    ``receiver``, selects: 0 when it ran, -1 with an exception, 1 when there
+    is none and object's own rule applies."""
+    entry = _class_special_selection(cls, which)
+    if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _SELECTS_NOTHING:
+        return 1
+    key = pcc_cached_name_key(name)
+    if ptr_is_null(key) == 0:
+        py_incref(key)
+    else:
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(key) != 0:
+            return -1
+    count: int = 1 if which == _SPECIAL_DELATTR else 2
+    handled = stack_alloc(8)
+    store_i64(handled, 0, 0)
+    result = null()
+    if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _SELECTS_FUNCTION and py_err_occurred() == 0:
+        values = stack_alloc(2 * C_POINTER_SIZE)
+        store_ptr(values, 0, key)
+        store_ptr(values, C_POINTER_SIZE, value)
+        sources = stack_alloc(2 * C_POINTER_SIZE)
+        store_ptr(sources, 0, values)
+        store_ptr(sources, C_POINTER_SIZE, ptr_add(values, C_POINTER_SIZE))
+        function = load_ptr(entry, 16)
+        py_incref(function)
+        result = py_func_try_vector_call_method_roots(function, receiver, sources, count, handled)
+        py_decref(function)
+    if load_i64(handled, 0) != 0:
+        py_decref(key)
+        if ptr_is_null(result) != 0:
+            return -1
+        py_decref(result)
+        return 0
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    memset(slots, 0, 3 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_store_hook_roots_map"), slots)
+    pcc_gc_store_root(slots, receiver)
+    args = py_tuple_new(count)
+    store_ptr(slots, C_POINTER_SIZE, args)
+    status: int = -1
+    if ptr_is_null(args) == 0:
+        py_tuple_set_item(args, 0, key)
+        if count == 2:
+            py_tuple_set_item(args, 1, value)
+        status = py_obj_special_call_slots(
+            slots, _special_method_name(which), ptr_add(slots, C_POINTER_SIZE), null(),
+            ptr_add(slots, 2 * C_POINTER_SIZE), handled,
+        )
+        if status == 0 and load_i64(handled, 0) == 0:
+            status = 1
+    py_decref(key)
+    index: int = 0
+    while index < 3:
+        py_cleanup_one_root_preserving_exception(ptr_add(slots, index * C_POINTER_SIZE))
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+    return -1 if status < 0 else status
+
+
+@c_abi_export("py_obj_run_store_hook")
+def py_obj_run_store_hook(o, name, value, delete: int) -> int:
+    """``o.name = value`` (``del o.name`` when ``delete``) for an instance or
+    a class: call the ``__setattr__`` or ``__delattr__`` of its type. 0 when
+    it ran, -1 with an exception, 1 when the type has none."""
+    cls = null()
+    if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
+        cls = _metaclass(o)
+        if ptr_is_null(cls) != 0:
+            return 1
+    else:
+        cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if _class_may_hook_stores(cls) == 0:
+        return 1
+    return _run_store_hook(o, cls, name, value, _SPECIAL_SETATTR if delete == 0 else _SPECIAL_DELATTR)
+
+
+# dataclasses.FrozenInstanceError: one class for the runtime, which raises it,
+# and for the dataclasses module, which exports it.
+define_global_ptr_null("pcc_frozen_instance_error")
+define_global_i32("pcc_frozen_instance_error_registered", 0)
+
+
+@c_abi_export("py_frozen_instance_error_class")
+def py_frozen_instance_error_class():
+    """``dataclasses.FrozenInstanceError``, a NEW reference, or NULL with an
+    exception."""
+    published = pcc_gc_load_ptr(null(), global_addr("pcc_frozen_instance_error"))
+    if ptr_is_null(published) != 0:
+        base = py_exc_builtin_class(6)  # AttributeError
+        if ptr_is_null(base) != 0:
+            return null()
+        bases = stack_alloc(C_POINTER_SIZE)
+        store_ptr(bases, 0, base)
+        made = py_class_new(cstr("FrozenInstanceError"), bases, 1, null(), 0)
+        if ptr_is_null(made) != 0:
+            return null()
+        py_class_mark_exception_subclass(made)
+        module = py_str_new(cstr("dataclasses"), 11)
+        py_class_setattr_raw(made, cstr("__module__"), module)
+        py_decref(module)
+        qualname = py_str_new(cstr("FrozenInstanceError"), 19)
+        py_class_setattr_raw(made, cstr("__qualname__"), qualname)
+        py_decref(qualname)
+        mutex = _object_namespace_mutex()
+        if ptr_is_null(mutex) != 0 or pcc_mutex_lock(mutex) != 0:
+            py_decref(made)
+            return _class_require_result(null(), cstr("FrozenInstanceError"),
+                                         cstr("exception class lock failed"))
+        # Another thread may have published its own in the meantime.
+        published = pcc_gc_load_ptr(null(), global_addr("pcc_frozen_instance_error"))
+        if ptr_is_null(published) != 0:
+            if load_i32(global_addr("pcc_frozen_instance_error_registered"), 0) == 0:
+                pcc_gc_scheduler_root_register_handle(global_addr("pcc_frozen_instance_error"))
+                store_i32(global_addr("pcc_frozen_instance_error_registered"), 0, 1)
+            pcc_gc_store_root(global_addr("pcc_frozen_instance_error"), made)
+            published = made
+        pcc_mutex_unlock(mutex)
+        py_incref(published)
+        py_decref(made)
+        return published
+    py_incref(published)
+    return published
+
+
+def _raise_frozen_instance(head, name) -> None:
+    """FrozenInstanceError(f"{head} {name!r}")."""
+    error_class = py_frozen_instance_error_class()
+    if ptr_is_null(error_class) != 0:
+        return
+    head_length: int = strlen(head)
+    name_length: int = strlen(name)
+    buffer = malloc(head_length + name_length + 4)
+    if ptr_is_null(buffer) == 0:
+        position: int = _super_append(buffer, 0, head)
+        position = _super_append(buffer, position, cstr(" '"))
+        position = _super_append(buffer, position, name)
+        position = _super_append(buffer, position, cstr("'"))
+        store_i8(buffer, position, 0)
+        message = py_str_new(buffer, position)
+        free(buffer)
+        args = py_tuple_new(1)
+        if ptr_is_null(args) == 0 and ptr_is_null(message) == 0:
+            py_tuple_set_item(args, 0, message)
+            error = py_obj_call(error_class, args, null())
+            if ptr_is_null(error) == 0:
+                py_raise_owned(error)
+        if ptr_is_null(args) == 0:
+            py_decref(args)
+        if ptr_is_null(message) == 0:
+            py_decref(message)
+    py_decref(error_class)
+
+
+def _frozen_store(captures, args, which: int):
+    """The generated ``__setattr__`` or ``__delattr__`` of a frozen dataclass
+    (Lib/dataclasses.py, _frozen_get_del_attr): an instance of the class
+    itself and every field refuse; another name on a subclass goes on to the
+    next class. ``captures`` holds the class and its field names, each
+    between spaces."""
+    name = _special_method_name(which)
+    expected: int = 2 if which == _SPECIAL_DELATTR else 3
+    if ptr_is_null(args) != 0 or py_tuple_len(args) != expected:
+        parts = stack_alloc(2 * C_POINTER_SIZE)
+        store_ptr(parts, 0, name)
+        store_ptr(parts, C_POINTER_SIZE, cstr("() got a wrong number of arguments"))
+        return _super_raise_message(3, parts, 2)
+    result = null()
+    receiver = py_tuple_get(args, 0)
+    name_obj = py_tuple_get(args, 1)
+    text = _object_name_text(null(), name_obj)
+    if ptr_is_null(text) == 0:
+        cls = py_tuple_get(captures, 0)
+        fields = py_tuple_get(captures, 1)
+        actual = _object_receiver_class(receiver)
+        if ptr_eq(actual, cls) != 0 or _names_contain(py_str_utf8(fields), text) != 0:
+            _raise_frozen_instance(
+                cstr("cannot delete field") if which == _SPECIAL_DELATTR else cstr("cannot assign to field"),
+                text,
+            )
+        elif ptr_is_null(actual) != 0:
+            _object_typed_error(cstr("super(type, obj): obj ("), receiver,
+                                cstr(" instance) is not an instance or subtype of type"))
+        else:
+            method = py_super_getattr(actual, cls, receiver, name)
+            if ptr_is_null(method) == 0:
+                rest = py_tuple_new(expected - 1)
+                if ptr_is_null(rest) == 0:
+                    py_tuple_set_item(rest, 0, name_obj)
+                    if which == _SPECIAL_SETATTR:
+                        value = py_tuple_get(args, 2)
+                        py_tuple_set_item(rest, 1, value)
+                        py_decref(value)
+                    result = py_obj_call(method, rest, null())
+                    py_decref(rest)
+                py_decref(method)
+        py_decref(fields)
+        py_decref(cls)
+    py_decref(name_obj)
+    py_decref(receiver)
+    return result
+
+
+def _frozen_setattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _frozen_store(captures, args, _SPECIAL_SETATTR)
+
+
+def _frozen_delattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _frozen_store(captures, args, _SPECIAL_DELATTR)
+
+
+def _class_own_member(cls, name) -> int:
+    """1 when the body of ``cls`` itself defined ``name``."""
+    if _class_method_alias_index(cls, name) >= 0:
+        return 1
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return 0
+    found: int = py_dict_contains(attrs, key)
+    py_decref(key)
+    return found
+
+
+def _class_install_native(cls, name, function) -> int:
+    """Publish NEW ``function`` (consumed) as ``cls``'s own ``name``, while no
+    subclass exists. The method table borrows it from the namespace."""
+    if ptr_is_null(function) != 0:
+        return -1
+    status: int = -1
+    attrs = py_class_attrs_dict(cls, 1)
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(attrs) == 0 and ptr_is_null(key) == 0:
+        py_dict_set(attrs, key, function)
+        if py_err_occurred() == 0:
+            py_class_add_method(cls, name, function)
+            status = 0
+    if ptr_is_null(key) == 0:
+        py_decref(key)
+    py_decref(function)
+    return status
+
+
+@c_abi_export("py_class_freeze_fields")
+def py_class_freeze_fields(cls, names) -> int:
+    """Make ``cls`` a frozen dataclass: install its ``__setattr__`` and
+    ``__delattr__``. ``names`` lists the fields, each between spaces.
+    Negative with an exception; a class whose body defines either name is a
+    TypeError, as in CPython."""
+    if not _ptr_is_class(cls):
+        py_raise_owned(py_exc_new(3, cstr("a frozen dataclass must be a class that pcc made")))
+        return -1
+    taken = null()
+    if _class_own_member(cls, cstr("__setattr__")) != 0:
+        taken = cstr("__setattr__")
+    elif _class_own_member(cls, cstr("__delattr__")) != 0:
+        taken = cstr("__delattr__")
+    if ptr_is_null(taken) == 0:
+        parts = stack_alloc(4 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("Cannot overwrite attribute "))
+        store_ptr(parts, C_POINTER_SIZE, taken)
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" in class "))
+        store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+        _super_raise_message(3, parts, 4)
+        return -1
+    captures = py_tuple_new(2)
+    fields = py_str_new(names, strlen(names))
+    status: int = -1
+    if ptr_is_null(captures) == 0 and ptr_is_null(fields) == 0:
+        py_tuple_set_item(captures, 0, cls)
+        py_tuple_set_item(captures, 1, fields)
+        status = _class_install_native(cls, cstr("__setattr__"), py_func_new_bound(
+            _frozen_setattr_entry, captures, cstr("__setattr__"), null()))
+        if status == 0:
+            status = _class_install_native(cls, cstr("__delattr__"), py_func_new_bound(
+                _frozen_delattr_entry, captures, cstr("__delattr__"), null()))
+    if ptr_is_null(fields) == 0:
+        py_decref(fields)
+    if ptr_is_null(captures) == 0:
+        py_decref(captures)
+    return status
 
 
 # Namespace application reuses the special-call frame and exception protocol.
@@ -5316,6 +5730,73 @@ def _type_subclasscheck_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _type_check_entry(args, cstr("__subclasscheck__"), 1)
 
 
+def _type_store(cls, name, value, delete: int) -> int:
+    """type's own rule for ``cls.name = value`` and ``del cls.name``, which
+    asks no metaclass hook: 0, or -1 with an exception."""
+    status: int = py_class_setattr(cls, name, value) if delete == 0 else py_class_delattr(cls, name)
+    if status == 0:
+        return 0
+    if py_err_occurred() == 0:
+        parts = stack_alloc(5 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("type object '"))
+        store_ptr(parts, C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' has no attribute '"))
+        store_ptr(parts, 3 * C_POINTER_SIZE, name)
+        store_ptr(parts, 4 * C_POINTER_SIZE, cstr("'"))
+        _super_raise_message(6, parts, 5)
+    return -1
+
+
+@c_abi_export("py_type_generic_setattr")
+def py_type_generic_setattr(cls, name, value) -> int:
+    """``type.__setattr__(cls, name, value)``; negative with an exception."""
+    if not _ptr_is_class(cls):
+        _member_receiver_error(0, cstr("type"), cstr("__setattr__"), cls)
+        return -1
+    return _type_store(cls, name, value, 0)
+
+
+@c_abi_export("py_type_generic_delattr")
+def py_type_generic_delattr(cls, name) -> int:
+    """``type.__delattr__(cls, name)``; negative with an exception."""
+    if not _ptr_is_class(cls):
+        _member_receiver_error(0, cstr("type"), cstr("__delattr__"), cls)
+        return -1
+    return _type_store(cls, name, null(), 1)
+
+
+def _type_store_entry(args, name, delete: int):
+    """``type.__setattr__(cls, name, value)`` and ``type.__delattr__(cls,
+    name)``: type's own rule, which asks no metaclass hook."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    receiver = load_ptr(slots, 0)
+    if not _ptr_is_class(receiver):
+        _member_receiver_error(0, cstr("type"), name, receiver)
+    elif _member_call_check(slots, cstr("type"), name, 0, 2 - delete) == 0:
+        name_obj = _object_call_arg(slots, 0)
+        text = _object_name_text(slots, name_obj)
+        if ptr_is_null(text) == 0:
+            value = null() if delete != 0 else _object_call_arg(slots, 1)
+            if _type_store(receiver, text, value, delete) == 0:
+                result = _object_new_ref(global_load_ptr("py_None"))
+            if ptr_is_null(value) == 0:
+                py_decref(value)
+        if ptr_is_null(name_obj) == 0:
+            py_decref(name_obj)
+    _object_call_release(slots)
+    return result
+
+
+def _type_setattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _type_store_entry(args, cstr("__setattr__"), 0)
+
+
+def _type_delattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _type_store_entry(args, cstr("__delattr__"), 1)
+
+
 def _type_check_member_name(name) -> int:
     if _strs_eq(name, cstr("__instancecheck__")) != 0:
         return 1
@@ -5325,11 +5806,14 @@ def _type_check_member_name(name) -> int:
 
 
 def _type_namespace_get(name):
-    """A NEW member of builtin type's namespace, or NULL: ``__call__``, which
-    super() reaches from a metaclass, and ``__instancecheck__`` and
-    ``__subclasscheck__``, which every class also reads as an attribute."""
+    """A NEW member of builtin type's namespace, or NULL: ``__call__``,
+    ``__setattr__`` and ``__delattr__``, which super() reaches from a
+    metaclass, and ``__instancecheck__`` and ``__subclasscheck__``, which
+    every class also reads as an attribute."""
     is_call: int = _strs_eq(name, cstr("__call__"))
-    if is_call == 0 and _type_check_member_name(name) == 0:
+    is_store: int = _strs_eq(name, cstr("__setattr__"))
+    is_delete: int = _strs_eq(name, cstr("__delattr__"))
+    if is_call + is_store + is_delete == 0 and _type_check_member_name(name) == 0:
         return null()
     captures = _object_member_captures(cstr("self"))
     if ptr_is_null(captures) != 0:
@@ -5337,6 +5821,10 @@ def _type_namespace_get(name):
     function = null()
     if is_call != 0:
         function = py_func_new_bound(_type_call_entry, captures, cstr("__call__"), null())
+    elif is_store != 0:
+        function = py_func_new_bound(_type_setattr_entry, captures, cstr("__setattr__"), null())
+    elif is_delete != 0:
+        function = py_func_new_bound(_type_delattr_entry, captures, cstr("__delattr__"), null())
     elif _strs_eq(name, cstr("__instancecheck__")) != 0:
         function = py_func_new_bound(_type_instancecheck_entry, captures, cstr("__instancecheck__"), null())
     else:
@@ -5455,6 +5943,24 @@ def _object_missing_attribute(receiver, text, tail):
     return _super_raise_message(6, parts, 5)
 
 
+@c_abi_export("py_type_refuse_object_store")
+def py_type_refuse_object_store(cls, name) -> int:
+    """object's ``__setattr__`` or ``__delattr__`` applied to a class, which
+    would pass type's own checks by: CPython's TypeError."""
+    shown = py_obj_type_name(cls)
+    if ptr_is_null(shown) != 0:
+        return -1
+    parts = stack_alloc(5 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("can't apply this "))
+    store_ptr(parts, C_POINTER_SIZE, name)
+    store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" to "))
+    store_ptr(parts, 3 * C_POINTER_SIZE, py_str_utf8(shown))
+    store_ptr(parts, 4 * C_POINTER_SIZE, cstr(" object"))
+    _super_raise_message(3, parts, 5)
+    py_decref(shown)
+    return -1
+
+
 def _object_setattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # PyObject_GenericSetAttr: no user __setattr__ is consulted.
     slots = stack_alloc(3 * C_POINTER_SIZE)
@@ -5466,8 +5972,11 @@ def _object_setattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         text = _object_name_text(slots, name_obj)
         if ptr_is_null(text) == 0:
             receiver = load_ptr(slots, 0)
-            if _ptr_is_instance(receiver) and py_instance_setattr(receiver, text, value) == 0:
-                result = _object_new_ref(global_load_ptr("py_None"))
+            if _ptr_is_class(receiver):
+                py_type_refuse_object_store(receiver, cstr("__setattr__"))
+            elif _ptr_is_instance(receiver):
+                if py_obj_generic_setattr(receiver, text, value) == 0:
+                    result = _object_new_ref(global_load_ptr("py_None"))
             elif py_err_occurred() == 0:
                 _object_missing_attribute(receiver, text,
                                           cstr("' and no __dict__ for setting new attributes"))
@@ -5488,8 +5997,11 @@ def _object_delattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         text = _object_name_text(slots, name_obj)
         if ptr_is_null(text) == 0:
             receiver = load_ptr(slots, 0)
-            if _ptr_is_instance(receiver) and py_instance_delattr(receiver, text) == 0:
-                result = _object_new_ref(global_load_ptr("py_None"))
+            if _ptr_is_class(receiver):
+                py_type_refuse_object_store(receiver, cstr("__delattr__"))
+            elif _ptr_is_instance(receiver):
+                if py_obj_generic_delattr(receiver, text) == 0:
+                    result = _object_new_ref(global_load_ptr("py_None"))
             elif py_err_occurred() == 0:
                 _object_missing_attribute(receiver, text, cstr("'"))
         if ptr_is_null(name_obj) == 0:
@@ -8033,6 +8545,29 @@ def _class_construct_equal(roots, borrowed, sequence: int, index: int) -> int:
     return result
 
 
+def _class_note_described_fields(cls) -> None:
+    """Mark a new class when a base holds a data descriptor for its field."""
+    names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    if ptr_is_null(names) != 0:
+        return
+    count: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
+    index: int = 0
+    while index < count:
+        attribute = _class_attr_lookup_in_mro(cls, load_ptr(names, index * C_POINTER_SIZE))
+        if ptr_is_null(attribute) == 0:
+            describes: int = 1 if _descriptor_is_data(attribute) else 0
+            py_decref(attribute)
+            if describes != 0:
+                atomic_rmw_i32(
+                    "or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _FIELD_MAY_BE_DESCRIPTOR, "relaxed",
+                )
+                atomic_rmw_i32(
+                    "or", global_addr("pcc_class_store_hooks"), 0, _FIELD_MAY_BE_DESCRIPTOR, "release",
+                )
+                return
+        index = index + 1
+
+
 def _class_construct_finish(roots, borrowed, success: int):
     if success != 0:
         pcc_gc_publish_initialized(pcc_gc_load_ptr(null(), roots))
@@ -8493,10 +9028,18 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     store_ptr(mro, 0, c)
     accumulator = pcc_gc_load_ptr(null(), ptr_add(roots, 24))
     index = 0
+    inherited: int = 0
     while index < tail_len:
         value = pcc_gc_load_ptr(accumulator, ptr_add(accumulator, 24 + index * C_POINTER_SIZE))
         store_ptr(mro, (1 + index) * C_POINTER_SIZE, value)
+        base_hooks: int = atomic_rmw_i32(
+            "or", value, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _HAS_SUBCLASS, "acq_rel"
+        )
+        inherited = inherited | base_hooks
         index = index + 1
+    inherited = inherited & (_STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR | _HAS_DATA_DESCRIPTOR)
+    if inherited != 0:
+        atomic_rmw_i32("or", c, PYCLASSOBJECT_STORE_HOOKS_OFFSET, inherited, "relaxed")
     if append_root != 0:
         store_ptr(mro, (mro_len - 1) * C_POINTER_SIZE, pcc_gc_load_ptr(null(), ptr_add(borrowed, 8)))
     store_ptr(c, PYCLASSOBJECT_MRO_OFFSET, mro)
@@ -8510,6 +9053,8 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     if payload_bases != 0:
         # One extra traced owner; __dict__ stays at the existing offset.
         store_i32(c, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, inst_size + C_POINTER_SIZE)
+    if (inherited & (_FIELD_MAY_BE_DESCRIPTOR | _HAS_DATA_DESCRIPTOR)) == _HAS_DATA_DESCRIPTOR:
+        _class_note_described_fields(c)
     # Every class owns its default documentation entry. Otherwise ordinary
     # MRO lookup incorrectly inherits a base's docstring (or reports absence).
     # The completed C3 scratch owner is no longer needed; reuse its rooted slot.
@@ -8663,11 +9208,14 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         py_raise_owned(py_exc_new(2, cstr("type name must not contain null characters")))
         return -1
     # Both name bytes and the tuple's inline item array have independent
-    # address leases. Its traced elements remain authoritative to C3.
+    # address leases. Its traced elements remain authoritative to C3. The
+    # bases' compiled methods reach their fields by position, so the class
+    # keeps their layout, as a class statement with run-time bases does.
     store_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE,
-        py_class_new_abi(py_str_utf8(load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)),
+        py_class_new_runtime_layout(
+            py_str_utf8(load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)),
             ptr_add(load_ptr(slots, _CLASS_OBJECTS_BASE_SNAPSHOT * C_POINTER_SIZE), PYTUPLEOBJECT_ITEMS_OFFSET),
-            n_bases, null(), 0))
+            n_bases))
     if _special_adopt(slots, tokens, _CLASS_OBJECTS_RESULT) != 0:
         return -1
     if ptr_is_null(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)) != 0:
@@ -10519,6 +11067,8 @@ _SPECIAL_COMPARE = 4
 _SPECIAL_NEXT = 10
 _SPECIAL_ENTER = 11
 _SPECIAL_EXIT = 12
+_SPECIAL_SETATTR = 13
+_SPECIAL_DELATTR = 14
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
@@ -10547,6 +11097,10 @@ def _special_method_name(which: int):
         return cstr("__enter__")
     if which == _SPECIAL_EXIT:
         return cstr("__exit__")
+    if which == _SPECIAL_SETATTR:
+        return cstr("__setattr__")
+    if which == _SPECIAL_DELATTR:
+        return cstr("__delattr__")
     return cstr("__eq__")
 
 
@@ -11003,12 +11557,18 @@ def _class_write_namespace_commit(slots: c_ptr, tokens: c_ptr, name: c_ptr, remo
     context = stack_alloc(_CLASS_WRITE_CONTEXT_COUNT * C_POINTER_SIZE)
     store_ptr(context, _CLASS_WRITE_CONTEXT_OWNER_SLOT * C_POINTER_SIZE, class_slot)
     store_ptr(context, _CLASS_WRITE_CONTEXT_NAME * C_POINTER_SIZE, name)
+    describes: int = 0
+    if remove == 0 and _descriptor_is_data(load_ptr(slots, _CLASS_WRITE_VALUE * C_POINTER_SIZE)):
+        describes = 1
     while True:
         acquired: int = _class_write_acquire_namespace(slots, tokens, 0 if remove != 0 else 1)
         if acquired < 0:
             return _special_error(cstr("class namespace owner acquisition failed"))
         if acquired == 0:
             return 1
+        if remove == 0:
+            # The receiver is a class from here on.
+            _note_class_store_hook(load_ptr(class_slot, 0), name, describes)
         if remove != 0:
             status: int = py_dict_namespace_del_slots(
                 ptr_add(slots, _CLASS_WRITE_DICT * C_POINTER_SIZE), key_slot, context,

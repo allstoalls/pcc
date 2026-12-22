@@ -158,6 +158,7 @@ def _runtime_signatures_part_2():
     "py_int_f64_cmp": (_I64, [_PYOBJ, _DOUBLE], False),
     "py_obj_hash": (_I64, [_PYOBJ], False),
     "py_instance_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
+    "py_instance_assign_field": (_I64, [_PYOBJ, _I32, _PYOBJ], False),
     "pcc_gc_telemetry": (_I64, [_I64], False),
     }
 
@@ -786,6 +787,10 @@ def _runtime_signatures_part_18():
     "py_obj_get_declared_field": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_obj_set_declared_field": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_obj_delattr": (_I64, [_PYOBJ, _CSTR], False),
+    "py_obj_generic_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
+    "py_obj_generic_delattr": (_I64, [_PYOBJ, _CSTR], False),
+    "py_type_generic_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
+    "py_type_generic_delattr": (_I64, [_PYOBJ, _CSTR], False),
     "py_obj_type_name": (_PYOBJ, [_PYOBJ], False),
     "py_type_builtin": (_PYOBJ, [_PYOBJ], False),
     "py_builtin_type_for_tag": (_PYOBJ, [_I64], False),
@@ -1358,6 +1363,7 @@ def _runtime_signatures_part_31():
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_valueclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_exception_subclass": (_VOID, [_PYOBJ], False),
+    "py_class_freeze_fields": (_I64, [_PYOBJ, _CSTR], False),
     "py_class_add_method": (_VOID, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_set_metaclass": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_class_lookup": (_PYOBJ, [_PYOBJ, _CSTR], False),

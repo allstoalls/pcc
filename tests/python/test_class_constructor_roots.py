@@ -63,7 +63,9 @@ class _C3Memory(_Memory):
                                       "_class_is_structseq"}
                         or node.name.startswith("_class_construct_"))]
         functions[:0] = [node for node in parsed.body if isinstance(node, ast.Assign)
-                         and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG")
+                         and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG",
+                                                                                      "_STORES_MAY_HOOK", "_HAS_SUBCLASS",
+                                                                                      "_FIELD_MAY_BE_DESCRIPTOR", "_HAS_DATA_DESCRIPTOR")
                                  for target in node.targets)]
         exec(compile(ast.Module(body=functions,type_ignores=[]),str(PORT),"exec"),self.namespace)
         dispatch = PORT.with_name("py_obj_ops_dispatch.py")
@@ -130,7 +132,13 @@ class _C3Memory(_Memory):
         assert frame_map in(5,-2)
         self.frames[id(slots)]=slots
     def rmw(self,operation,value,offset,operand,_order):
-        assert value.alive and offset==12
+        assert value.alive
+        if offset==abi.PYCLASSOBJECT_STORE_HOOKS_OFFSET:
+            assert operation=="or"
+            old=self.read(value,offset) or 0
+            self.write(value,offset,old|operand)
+            return old
+        assert offset==12
         old=value.flags
         value.flags=value.flags & operand if operation=="and" else value.flags | operand
         return old

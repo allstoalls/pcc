@@ -114,7 +114,7 @@ def test_cleanup_cache_fields_have_matching_host_export_and_ir_slots(tmp_path):
     text = (tmp_path / (mixin_name.replace(".", "_") + ".ll")).read_text()
     prefix = "user_" + mixin_name.replace(".", "_") + "_CallObjectLoweringMixin_"
     for suffix, field in zip(("function", "blocks", "borrowed"), _FIELDS):
-        for action, operation in (("store", "set"), ("load", "get")):
+        for action, operation in (("store", "assign"), ("load", "get")):
             symbol = prefix + action + "_" + suffix
             match = re.search(
                 r"^define[^\n]*@" + re.escape(symbol) + r"\([^\n]*\n(.*?)^\}",

@@ -1218,19 +1218,24 @@ class CallExpressionLoweringMixin:
             if dunder_class_ctor is not None:
                 return dunder_class_ctor
         if (
-            func_attr_name == "__setattr__"
-            and _call_name_ident(func_attr_obj) == "object"
-            and "object" not in self.env
-            and len(expr.args) == 3
+            func_attr_name in ("__setattr__", "__delattr__")
+            and _call_name_ident(func_attr_obj) in ("object", "type")
+            and _call_name_ident(func_attr_obj) not in self.env
+            and len(expr.args) == (3 if func_attr_name == "__setattr__" else 2)
             and not expr.kwargs
         ):
             # ``object.__setattr__`` is the standard frozen-dataclass escape
             # used during ``__post_init__``.  It has the same three-operand
             # object/name/value ABI as builtin ``setattr`` for pcc-native
-            # instances; lowering it before generic attribute-call dispatch
-            # avoids importing CPython's builtin ``object`` in no-libpython
+            # instances, but asks no ``__setattr__`` of the receiver's class;
+            # lowering it before generic attribute-call dispatch avoids
+            # importing CPython's builtin ``object`` in no-libpython
             # closures.  A user binding named ``object`` remains dynamic.
-            return self._emit_setattr_builtin(expr)
+            # ``type.__setattr__`` is the same escape from a metaclass hook.
+            owner = "py_obj_generic" if _call_name_ident(func_attr_obj) == "object" else "py_type_generic"
+            if func_attr_name == "__setattr__":
+                return self._emit_setattr_builtin(expr, owner + "_setattr")
+            return self._emit_delattr_builtin(expr, owner + "_delattr")
         if _call_is_attr(func_expr):
             return self._emit_method_call(expr)
         if func_name is None:

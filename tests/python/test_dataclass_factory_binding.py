@@ -588,6 +588,7 @@ def test_prepared_factory_fields_use_runtime_names(tmp_path, monkeypatch):
     initializer = _body(text, "user_prepared_fields_Box___init__")
     caller = _body(text, "user_prepared_fields_main")
     assert "@py_instance_set_field(" not in initializer
+    assert "@py_instance_assign_field(" not in initializer
     assert "@py_obj_setattr(" in initializer
     assert "@py_instance_get_field(" not in caller
     assert "@py_obj_getattr(" in caller
@@ -622,6 +623,7 @@ def test_prepared_layout_proof_reaches_imported_and_inherited_fields(tmp_path, m
         assert "strict.nolib.stub" not in caller
     store = _body(text, "user_app_replace")
     assert "@py_instance_set_field(" not in store
+    assert "@py_instance_assign_field(" not in store
     assert "@py_obj_setattr(" in store
     for module_text in re.split(r"^; ---- module: [^\n]* ----\n", text, flags=re.M)[1:]:
         assert emit_owned_object(module_text, _OBJECT_TARGET)[:4] == b"\xcf\xfa\xed\xfe"

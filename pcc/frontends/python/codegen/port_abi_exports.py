@@ -34,6 +34,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PYCLASSOBJECT_N_METHODS_OFFSET": {"kind": "constant", "value_kind": "int", "value": 56},
         "PYCLASSOBJECT_N_MRO_OFFSET": {"kind": "constant", "value_kind": "int", "value": 40},
         "PYCLASSOBJECT_NAME_OFFSET": {"kind": "constant", "value_kind": "int", "value": 16},
+        "PYCLASSOBJECT_STORE_HOOKS_OFFSET": {"kind": "constant", "value_kind": "int", "value": 44},
         "PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET": {"kind": "constant", "value_kind": "int", "value": 92},
         "PYCOMPLEXOBJECT_IMAG_OFFSET": {"kind": "constant", "value_kind": "int", "value": 24},
         "PYCOMPLEXOBJECT_REAL_OFFSET": {"kind": "constant", "value_kind": "int", "value": 16},

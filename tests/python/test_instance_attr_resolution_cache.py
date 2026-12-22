@@ -173,7 +173,17 @@ ABSENT_AND_DESCRIPTOR_SOURCE = r'''
         return overflow ? -3 : out;
     }
 
+    /* The slot itself, past every descriptor. */
     static int64_t raw_field0(PyObject *inst) {
+        PyObject *value = ((PyInstanceObject *)inst)->fields[0];
+        if (value == NULL) return -1;
+        int overflow = 0;
+        int64_t out = py_int_to_i64(value, &overflow);
+        return overflow ? -3 : out;
+    }
+
+    /* What compiled code reads for ``self.x``. */
+    static int64_t field0(PyObject *inst) {
         PyObject *value = py_instance_get_field((PyInstanceObject *)inst, 0);
         if (value == NULL) return -1;
         int overflow = 0;
@@ -236,6 +246,7 @@ ABSENT_AND_DESCRIPTOR_SOURCE = r'''
         for (int i = 0; i < 3; i++) {
             if (py_instance_setattr((PyInstanceObject *)inst, "x", py_int_from_i64(9 + i)) != 0) return 51;
             if (raw_field0(inst) != 9 + i || int_attr(inst, "x") != 9 + i) return 52;
+            if (field0(inst) != 9 + i) return 52;
         }
         PyObject *setter = py_func_new((void *)prop_set, py_tuple_new(0));
         PyObject *x_prop = py_property_new(getter, setter, NULL);
@@ -244,6 +255,7 @@ ABSENT_AND_DESCRIPTOR_SOURCE = r'''
         if (setter_calls != 2) return 55;
         if (raw_field0(inst) != 11) return 56;
         if (int_attr(inst, "x") != 501) return 57;
+        if (field0(inst) != 501) return 58;
         return 0;
     }
 '''

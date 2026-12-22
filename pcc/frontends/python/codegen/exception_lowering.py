@@ -1237,6 +1237,7 @@ class ExceptionLoweringMixin:
         status: ir.Value,
         attr_name: str,
         span: Optional[SourceSpan],
+        release_on_error: tuple[ir.Value, ...] = (),
     ) -> None:
         failed = self.builder.icmp_signed(
             "<",
@@ -1244,10 +1245,11 @@ class ExceptionLoweringMixin:
             ir.Constant(_I64, 0),
             name=self._fresh(f"setattr.{attr_name}.failed"),
         )
-        self._emit_attribute_failure(failed, attr_name, span, True)
+        self._emit_attribute_failure(failed, attr_name, span, True, release_on_error)
 
     def _emit_attribute_failure(
         self, failed: ir.Value, attr_name: str, span: Optional[SourceSpan], setting: bool,
+        release_on_error: tuple[ir.Value, ...] = (),
     ) -> None:
         prefix = "setattr" if setting else "attr"
         err_bb = self.current_function.append_basic_block(
@@ -1260,6 +1262,7 @@ class ExceptionLoweringMixin:
                 and self._try_inline_error_edge(failed, err_bb, span, -1)):
             resume = self.builder._block
             self.builder.position_at_end(err_bb)
+            self._emit_error_releases(release_on_error)
             self._emit_failure_report(
                 f"object has no attribute {attr_name}", self._error_site_span(span), True,
             )
@@ -1270,6 +1273,7 @@ class ExceptionLoweringMixin:
         )
         self.builder.cbranch(failed, err_bb, ok_bb)
         self.builder.position_at_end(err_bb)
+        self._emit_error_releases(release_on_error)
         pending = self.builder.call(
             self.runtime["py_err_occurred"],
             [],
@@ -1309,6 +1313,11 @@ class ExceptionLoweringMixin:
             span,
         )
         self.builder.position_at_end(ok_bb)
+
+    def _emit_error_releases(self, values: tuple[ir.Value, ...]) -> None:
+        for value in values:
+            if not self._value_is_never_gc_object(value):
+                self.builder.call(self.runtime["pcc_gc_release"], [value])
 
     def _build_exception_value(self, exc_expr: Expr) -> ir.Value:
         """Lower a ``raise`` operand expression to a ``PyObject*``.
@@ -2032,12 +2041,15 @@ class ExceptionLoweringMixin:
         pinned_release_on_error: tuple[tuple[ir.Value, bool], ...] = (),
         lifo_owned_root_slots_on_error: tuple[ir.Value, ...] = (),
         error_value: Optional[ir.Value] = None,
+        error_status: Optional[ir.Value] = None,
     ) -> None:
         """After any call that could raise a Python exception, emit
         `if (py_err_occurred()) goto err_target` where err_target is
         the try's handler block or (fallback) the function's
         err-exit epilogue. ``error_value`` is a pointer result whose NULL
-        is the callee's exception signal: the edge then tests it instead.
+        is the callee's exception signal, and ``error_status`` an integer
+        one that is negative with an exception: the edge then tests it
+        instead.
 
         Suppressed inside @c_abi_export-marked runtime functions: they
         may be invoked while TLS already holds a pending exception
@@ -2062,6 +2074,13 @@ class ExceptionLoweringMixin:
                 error_value,
                 ir.Constant(error_value.type, None),
                 name=self._fresh("err.null"),
+            )
+        elif error_status is not None:
+            cmp = self.builder.icmp_signed(
+                "<",
+                error_status,
+                ir.Constant(error_status.type, 0),
+                name=self._fresh("err.status"),
             )
         else:
             err_fn = self.runtime.get("py_err_occurred")
@@ -2200,9 +2219,7 @@ class ExceptionLoweringMixin:
         for value, release_owned in pinned_release_on_error:
             if release_owned and not self._value_is_never_gc_object(value):
                 self.builder.call(self.runtime["pcc_gc_release"], [value])
-        for value in release_on_error:
-            if not self._value_is_never_gc_object(value):
-                self.builder.call(self.runtime["pcc_gc_release"], [value])
+        self._emit_error_releases(release_on_error)
         if landing_slot is not None and payload >= 0:
             # The direct shared landing reads this site's traceback table
             # index from its slot; an edge straight into the landing stores

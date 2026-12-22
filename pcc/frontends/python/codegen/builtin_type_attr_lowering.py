@@ -240,7 +240,7 @@ class BuiltinTypeAttrLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
             operands = (obj,)
             order = ()
-            if runtime_name == "py_obj_setattr":
+            if len(expr.args) == 3:
                 value = self._emit_slot_call_operand(expr.args[2], "attribute.mutation.value")
                 roots.append(value)
                 operands = (obj, value)
@@ -272,13 +272,13 @@ class BuiltinTypeAttrLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_setattr_builtin(self, expr: Call) -> ir.Value:
+    def _emit_setattr_builtin(self, expr: Call, runtime_name: str = "py_obj_setattr") -> ir.Value:
         if (not self._expr_looks_cpython(expr.args[0])
                 and not self._expr_looks_cpython(expr.args[1])
                 and not self._is_valueclass_payload_type(expr.args[0].ty)
                 and not (isinstance(expr.args[0], Name)
                          and expr.args[0].ident in getattr(self, "_native_module_aliases", {}))):
-            return self._emit_owned_attribute_mutation(expr, "py_obj_setattr")
+            return self._emit_owned_attribute_mutation(expr, runtime_name)
         target = expr.args[0]
         if isinstance(target, Name):
             module_name = getattr(self, "_native_module_aliases", {}).get(target.ident)
@@ -312,7 +312,7 @@ class BuiltinTypeAttrLoweringMixin:
         )
         value = self._emit_expr_as_pcc_object(expr.args[2])
         status = self.builder.call(
-            self.runtime["py_obj_setattr"],
+            self.runtime[runtime_name],
             [obj, name_ptr, value],
             name=self._fresh("setattr.rc"),
         )
@@ -323,20 +323,20 @@ class BuiltinTypeAttrLoweringMixin:
         )
         return self._emit_none_literal()
 
-    def _emit_delattr_builtin(self, expr: Call) -> ir.Value:
+    def _emit_delattr_builtin(self, expr: Call, runtime_name: str = "py_obj_delattr") -> ir.Value:
         if (not self._expr_looks_cpython(expr.args[0])
                 and not self._expr_looks_cpython(expr.args[1])
                 and not self._is_valueclass_payload_type(expr.args[0].ty)
                 and not (isinstance(expr.args[0], Name)
                          and expr.args[0].ident in getattr(self, "_native_module_aliases", {}))):
-            return self._emit_owned_attribute_mutation(expr, "py_obj_delattr")
+            return self._emit_owned_attribute_mutation(expr, runtime_name)
         obj = self._emit_as_object(expr.args[0])
         name_ptr = self._emit_attr_name_ptr_arg(
             expr.args[1],
             "delattr.name",
         )
         status = self.builder.call(
-            self.runtime["py_obj_delattr"],
+            self.runtime[runtime_name],
             [obj, name_ptr],
             name=self._fresh("delattr.rc"),
         )

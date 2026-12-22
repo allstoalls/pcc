@@ -388,6 +388,7 @@ class _FieldMemory(_GetterMemory):
         super().__init__(backend=backend, phase="before_call", count_free=count_free)
         self.klass = self.make(abi.PY_TYPE_CLASS, abi.PY_FLAG_IMMORTAL)
         self.klass.fields[abi.PYCLASSOBJECT_N_FIELDS_OFFSET] = 1
+        self.klass.fields[abi.PYCLASSOBJECT_STORE_HOOKS_OFFSET] = 0
         self.record = self.make(abi.PY_TYPE_USER_CLASS_START)
         self.record.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET] = self.klass
         self.record.fields[abi.PYINSTANCEOBJECT_FIELDS_OFFSET] = self.item
@@ -404,6 +405,25 @@ def test_instance_field_getter_keeps_nonmoving_fast_path():
     result = memory.namespace["py_instance_get_field"](memory.record, 0)
     assert result is memory.item and result.references == 2
     assert not memory.moves and not memory.handles and not memory.pins
+
+
+@pytest.mark.parametrize("late", (False, True))
+def test_a_field_with_a_data_descriptor_is_looked_up_by_name(late):
+    memory = _FieldMemory(backend=0)
+    asked = []
+    memory.namespace["_instance_missing_field_lookup"] = lambda inst, idx: asked.append((inst, idx)) or "found"
+    flag = memory.namespace["_FIELD_MAY_BE_DESCRIPTOR"]
+    shift = memory.namespace["_LATE_STORE_HOOKS_SHIFT"]
+    # The numbers that the field accesses spell out.
+    assert flag | flag << shift == 0x404 and shift == 8
+    assert flag | memory.namespace["_STORES_MAY_HOOK"] == 5
+    seen = memory.global_cell("pcc_class_store_hooks").fields
+    if late:
+        seen[0] = flag << shift
+    else:
+        seen[0] = memory.klass.fields[abi.PYCLASSOBJECT_STORE_HOOKS_OFFSET] = flag
+    assert memory.namespace["py_instance_get_field"](memory.record, 0) == "found"
+    assert asked == [(memory.record, 0)]
 
 
 class _MissingFieldMemory(_FieldMemory):

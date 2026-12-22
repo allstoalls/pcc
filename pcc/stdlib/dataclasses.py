@@ -7,6 +7,14 @@ for lightweight stdlib tests; it deliberately avoids importing CPython's
 """
 from __future__ import annotations
 
+from pcc.extern import c_int64, c_obj, c_str, extern
+
+_frozen_instance_error_class = extern("py_frozen_instance_error_class", (), c_obj)
+_freeze_fields = extern("py_class_freeze_fields", (c_obj, c_str), c_int64)
+
+# The class the runtime raises for a store to a frozen dataclass.
+FrozenInstanceError = _frozen_instance_error_class()
+
 
 class _MissingType:
     pass
@@ -220,6 +228,8 @@ def dataclass(
                     raise TypeError("missing required dataclass field: " + item.name)
                 if item._init_var:
                     init_values.append(value)
+                elif frozen:
+                    object.__setattr__(self, item.name, value)
                 else:
                     setattr(self, item.name, value)
             if hasattr(self, "__post_init__"):
@@ -257,6 +267,9 @@ def dataclass(
             return hash(tuple(values))
 
         setattr(cls, "__hash__", __hash__)
+
+    if frozen:
+        _freeze_fields(cls, " " + "".join([item.name + " " for item in field_items if not item._init_var]))
 
     return cls
 

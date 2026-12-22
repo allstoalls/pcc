@@ -261,7 +261,7 @@ def _part_19(out):
     _append_method(out, '_emit_operator_getter', (('self', 'pos', False), ('getter_name', 'pos', False), ('key', 'pos', False)))
     _append_method(out, '_emit_owned_local_cleanup', (('self', 'pos', False), ('skip_name', 'pos', True), ('skip_payload', 'pos', True), ('shared_exit_leaves', 'pos', True), ('shared_pinned_target', 'pos', True)))
     _append_method(out, '_emit_pcc_args_list', (('self', 'pos', False), ('arg_exprs', 'pos', False), ('name_hint', 'pos', False), ('cpy_live_owned', 'pos', True), ('cpy_temp_root_out', 'pos', True)))
-    _append_method(out, '_emit_post_call_err_check', (('self', 'pos', False), ('span', 'pos', True), ('', 'kw_only', False), ('release_on_error', 'kw_only', True), ('cpy_release_on_error', 'kw_only', True), ('rooted_release_on_error', 'kw_only', True), ('pinned_release_on_error', 'kw_only', True), ('lifo_owned_root_slots_on_error', 'kw_only', True), ('error_value', 'kw_only', True)))
+    _append_method(out, '_emit_post_call_err_check', (('self', 'pos', False), ('span', 'pos', True), ('', 'kw_only', False), ('release_on_error', 'kw_only', True), ('cpy_release_on_error', 'kw_only', True), ('rooted_release_on_error', 'kw_only', True), ('pinned_release_on_error', 'kw_only', True), ('lifo_owned_root_slots_on_error', 'kw_only', True), ('error_value', 'kw_only', True), ('error_status', 'kw_only', True)))
     _append_method(out, '_emit_print_float_value', (('self', 'pos', False), ('value', 'pos', False)))
 
 
@@ -794,7 +794,8 @@ def _part_67(out):
 
 
 def _part_68(out):
-    _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False)))
+    _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True)))
+    _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
 
 
 def _build_static_methods():

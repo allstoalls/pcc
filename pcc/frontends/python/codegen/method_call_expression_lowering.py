@@ -972,11 +972,13 @@ class MethodCallExpressionLoweringMixin:
         ``name``, which the hinted class of ``receiver`` takes from ``owner``.
 
         It does where the class is only a hint, unless only a direct call
-        reaches the accessor (see ``_method_keeps_low_level_abi``).
+        reaches the accessor (see ``_method_keeps_low_level_abi``). A store
+        or a delete first asks the ``__setattr__`` or ``__delattr__`` of the
+        object's class, which can be a subclass even of a proven one.
         """
         hinted = self.class_lowering.classes.get(self.env_class_hint.get(receiver.ident))
-        if (self._receiver_class_is_proven(receiver) or owner.valueclass
-                or hinted is not None and hinted.valueclass):
+        if (owner.valueclass or hinted is not None and hinted.valueclass
+                or kind == "getter" and self._receiver_class_is_proven(receiver)):
             return False
         fd = self._property_accessor_definition(owner, name, kind)
         if fd is None:

@@ -66,6 +66,7 @@ class NamespaceWriterModel:
         self.input_value = 8016
         self.namespace_values = {2000: 3333, 6000: 4444}
         self.mutations = []
+        self.store_hook_names = []
         # Dictionaries marked as class namespaces (py_dict's set keeps the
         # graph lock for them), with the event count at marking time.
         self.marked = {}
@@ -90,6 +91,11 @@ class NamespaceWriterModel:
 
     def store(self, base, offset, value):
         self.memory[base + offset] = value
+
+    def note_store_hook(self, cls, name, describes):
+        # The hint is a write into the class, so its owner is checked first.
+        assert cls == self.cls and describes == 0
+        self.store_hook_names.append(name)
 
     def interrupt(self, reason):
         assert not self.locked
@@ -266,6 +272,8 @@ class NamespaceWriterModel:
             store_ptr=self.store, store_i64=self.store, stack_alloc=self.alloc,
             cstr=lambda s: s, strlen=lambda _: 7, _strs_eq=lambda a,b: int(a == self.name),
             _note_class_defines_del=lambda: self.events.append('del-hint'),
+            _note_class_store_hook=self.note_store_hook,
+            _descriptor_is_data=lambda value: False,
             _special_open=opened, _special_copy=copy, _special_adopt=adopt,
             _special_drop=drop, _special_close=close, _special_error=error,
             py_tls_exc_swap_slot=swap, py_dict_new=new_dictionary, py_str_new=new_key,
@@ -351,6 +359,7 @@ def test_invalid_receiver_is_failure_without_namespace_retry(receiver):
     model = NamespaceWriterModel()
     model.store(model.input_class, 0, receiver)
     assert model.run() == -1
+    assert not model.store_hook_names
     assert model.events.count('lock') == 1
     assert 'dict-operation' not in model.events
 

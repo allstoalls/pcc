@@ -1036,6 +1036,7 @@ class _InferCtx:
     _preload_dependency_modules: list[str]
     _record_preload_dependencies: bool
     _attribute_interceptors: Optional[set[str]]
+    _store_interceptors: Optional[set[str]]
     _assigned_attribute_names: Optional[dict]
     module_bound_builtin_names: frozenset
 
@@ -1186,6 +1187,7 @@ class _InferCtx:
         self._preload_dependency_modules = []
         self._record_preload_dependencies = False
         self._attribute_interceptors = None
+        self._store_interceptors = None
         self._assigned_attribute_names = None
 
     # -- helpers -----------------------------------------------------------
@@ -2839,14 +2841,35 @@ def _external_attribute_interceptors(ctx: _InferCtx) -> set[str]:
             "class_name": stmt.name,
             "base_names": tuple(bases),
             "methods": tuple(
-                {"name": member.name}
-                for member in stmt.body if isinstance(member, FuncDef)
+                {"name": name} for member in stmt.body for name in _class_member_names(member)
             ),
         }
     exports[ctx.module_name] = local_exports
-    cached = build_export_attribute_interceptors(exports)
+    cached, stores = build_export_attribute_interceptors(exports)
     ctx._attribute_interceptors = cached
+    ctx._store_interceptors = stores
     return cached
+
+
+def _field_stores_may_convert(ctx: _InferCtx, cls_ty: ClassType) -> bool:
+    """Whether an instance of ``cls_ty`` can have a ``__setattr__``, which can
+    store another value than the one assigned. The type inferred for a field
+    then proves nothing."""
+    if ctx.pointer_lane or cls_ty.valueclass:
+        return False
+    if ctx._store_interceptors is None:
+        _external_attribute_interceptors(ctx)
+    module_name = _class_type_module(cls_ty)
+    return bool(ctx._store_interceptors and module_name
+                and module_name + "." + _class_type_name(cls_ty) in ctx._store_interceptors)
+
+
+def _class_member_names(member) -> tuple[str, ...]:
+    if isinstance(member, FuncDef):
+        return (member.name,)
+    if isinstance(member, Assign):
+        return tuple(target.ident for target in member.targets if isinstance(target, Name))
+    return ()
 
 
 def _external_method_return_type(
@@ -5000,7 +5023,7 @@ def _lookup_class_attr_type(ctx: _InferCtx, cls_ty: ClassType, attr_name: str) -
                 return _make_func_type((TYPE_DYN,), TYPE_DYN)
         for fname, fty in _class_type_fields(cur):
             if fname == attr_name:
-                return fty
+                return TYPE_DYN if _field_stores_may_convert(ctx, cls_ty) else fty
         i += 1
     return None
 

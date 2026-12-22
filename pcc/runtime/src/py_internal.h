@@ -812,6 +812,9 @@ typedef struct PyClassObject {
     int32_t                  n_bases;
     struct PyClassObject   **bases;
     int32_t                  n_mro;
+    /* Whether storing or deleting an attribute may have to ask a
+     * __setattr__ or __delattr__ (py_class.py, _note_class_store_hook). */
+    int32_t                  store_hooks;
     struct PyClassObject   **mro;
     int32_t                  n_methods;
     PyClassMethod           *methods;
@@ -838,6 +841,7 @@ PCC_ASSERT_CLASS_OFFSET(name, 16);
 PCC_ASSERT_CLASS_OFFSET(n_bases, 24);
 PCC_ASSERT_CLASS_OFFSET(bases, 32);
 PCC_ASSERT_CLASS_OFFSET(n_mro, 40);
+PCC_ASSERT_CLASS_OFFSET(store_hooks, 44);
 PCC_ASSERT_CLASS_OFFSET(mro, 48);
 PCC_ASSERT_CLASS_OFFSET(n_methods, 56);
 PCC_ASSERT_CLASS_OFFSET(methods, 64);
@@ -1152,6 +1156,9 @@ PyObject *py_instance_new(PyClassObject *cls);
  * IR cannot segfault us. */
 PyObject *py_instance_get_field(PyInstanceObject *inst, int32_t idx);
 void      py_instance_set_field(PyInstanceObject *inst, int32_t idx, PyObject *value);
+/* `self.<field idx> = value`: the class's own __setattr__ when it has one,
+ * else the field. Negative with an exception. */
+int64_t   py_instance_assign_field(PyInstanceObject *inst, int32_t idx, PyObject *value);
 
 PyObject *py_valuebox_new(PyClassObject *cls);
 PyObject *py_valuebox_get_field(PyValueBoxObject *box, int32_t idx);

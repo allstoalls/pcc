@@ -4,9 +4,11 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
+import pcc
 from tests.python.guarded_call_ir import hot_dynamic_calls
 
 
@@ -377,22 +379,25 @@ def _functions(tmp_path, names):
                            _ir(tmp_path, names), re.DOTALL | re.MULTILINE))
 
 
-def _run_native(tmp_path, names, archive, expected):
+def _run_native(tmp_path, names, archive, expected, library=()):
     from pcc.frontends.python.pipeline import compile_python_multi
 
     native = tmp_path / "native"
-    compile_python_multi([str(tmp_path / (name + ".py")) for name in names], str(native),
-                         entry_module="main", module_names=names, backend="self",
+    sources = [str(tmp_path / (name + ".py")) for name in names]
+    sources += [str(Path(pcc.__file__).parent / "stdlib" / (name + ".py")) for name in library]
+    compile_python_multi(sources, str(native),
+                         entry_module="main", module_names=[*names, *library], backend="self",
                          ir_scaffold_mode="on", runtime_archive=str(archive))
     actual = subprocess.run([str(native)], capture_output=True, timeout=60)
     assert (actual.returncode, actual.stdout.decode(), actual.stderr) == (0, expected, b"")
 
 
-def _run_both(tmp_path, names, archive):
+def _run_both(tmp_path, names, archive, library=()):
+    """Compare with CPython; ``library`` names the pcc.stdlib modules used."""
     reference = subprocess.run([sys.executable, str(tmp_path / "main.py")],
                                capture_output=True, timeout=30)
     assert (reference.returncode, reference.stderr) == (0, b"")
-    _run_native(tmp_path, names, archive, reference.stdout.decode())
+    _run_native(tmp_path, names, archive, reference.stdout.decode(), library)
 
 
 @pytest.mark.parametrize("layout", ("same", "imported"))
@@ -411,7 +416,7 @@ def test_unproven_receivers_never_use_a_bare_slot(tmp_path, layout):
 def test_self_keeps_the_slot(tmp_path):
     body = _functions(tmp_path, _write(tmp_path, "same", ""))["user_main_Box_own"]
     assert "@py_instance_get_field(" in body
-    assert "@py_instance_set_field(" in body
+    assert "@py_instance_assign_field(" in body
     assert "_declared_field(" not in body
 
 

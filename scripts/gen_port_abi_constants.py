@@ -64,7 +64,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "PyDictObject": ("size", "capacity", "indices", "entries", "entries_used"),
     "DictEntry": ("hash", "key", "value"),
     "PyClassObject": (
-        "name", "n_bases", "bases", "n_mro", "mro", "n_methods",
+        "name", "n_bases", "bases", "n_mro", "store_hooks", "mro", "n_methods",
         "methods", "n_fields", "field_names", "instance_size",
         "type_tag_alloc", "del_method", "attrs", "metaclass",
     ),

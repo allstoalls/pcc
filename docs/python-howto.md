@@ -69,6 +69,17 @@ number: any other type raises TypeError there, also for `==`. An `int` field of
 `self` is not checked yet: one that holds another type reads as zero where a
 machine integer is needed, such as an index.
 
+A `__setattr__` or `__delattr__` that a class defines, inherits or gets later
+runs for every store and delete of an instance attribute, `self.name = value` in
+the class's own methods included, and one on the metaclass runs for the class's
+attributes. `object.__setattr__(obj, name, value)` and `super().__setattr__`
+store past it, as in CPython. An annotated field of such a class is read as an
+ordinary object, because the hook can store a value of another type.
+A property or another data descriptor that the class or a subclass has under the
+name of a field answers for that field, also when it is added later.
+`@dataclass(frozen=True)` installs both methods, so a store from outside the
+class raises `dataclasses.FrozenInstanceError` too.
+
 `typing` is resolved at compile time. A `TypeAlias` and a class statement
 deriving from `TypedDict` name typing forms for annotations and bind no
 run-time value: reading one as a value, such as calling a `TypedDict` class

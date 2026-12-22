@@ -190,7 +190,7 @@ def test_declared_signature_uses_static_fields_without_memoization(
     # fields use the declared-field read instead of dynamic getattr.  Field 23,
     # _has_raw_text_records (811125a0f), is a raw-text proof, not a cache.
     assert re.search(
-        r"@py_instance_set_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
+        r"@py_instance_assign_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
         init_body,
     )
     assert "i32 26" not in init_body
