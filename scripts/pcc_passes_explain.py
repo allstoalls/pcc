@@ -44,7 +44,12 @@ def _format(record):
     elapsed = record.get("elapsed_ms")
     if elapsed is None and isinstance(record.get("seconds"), (int, float)):
         elapsed = round(record["seconds"] * 1000, 3)
-    return f"{record['module']}: {name}: {record['status']}: {elapsed if elapsed is not None else 'unknown'} ms"
+    line = f"{record['module']}: {name}: {record['status']}: {elapsed if elapsed is not None else 'unknown'} ms"
+    steps = "; ".join(
+        f"{step['pass']} {'changed' if step['changed'] else 'unchanged'}"
+        for step in record.get("steps", ())
+    )
+    return f"{line} ({steps})" if steps else line
 
 
 def main(argv=None) -> int:
@@ -77,7 +82,7 @@ def main(argv=None) -> int:
                 except ValueError as exc:
                     parser.error(f"{ns.telemetry}:{number}: {exc}")
         identity = {"path": str(ns.telemetry.resolve()), "sha256": digest.hexdigest()}
-    # A pipeline result cannot establish which individual passes ran.
+    # A pipeline without steps cannot establish which individual passes ran.
     records = [r for r in events if r["event"] == "pass"]
     data = {
         "schema": "pcc.diagnostics.pass_explain.v1",

@@ -9,6 +9,7 @@ produce IR that neither would have produced alone.
 """
 
 import os
+import time
 
 from pcc.ir.optimization.mem2reg import mem2reg_text
 from pcc.ir.optimization.instsimplify import simplify_module_text
@@ -94,31 +95,32 @@ def record_indexed_passes(path, module, module_name, names):
 def run_module_passes(current: str, names: list[str], module_name: str) -> str:
     """Share one observed route between the IR driver and direct workers.
 
-    Keep diagnostics outside the pass loop. Only publish slot decisions once
-    the requested group has finished. A group has one inclusive duration.
+    Only publish slot decisions once the requested group has finished. A
+    group has one inclusive duration, and its steps report what each changed.
     """
     telemetry = os.environ.get("PCC_PYTHON_IR_PASS_TELEMETRY_PATH", "").strip()
     if not telemetry:
         return run_owned_passes(current, names)
     import json
-    import time
 
     started = time.perf_counter()
     decisions = []
+    steps = []
     records = [{"event": "start", "module": module_name, "passes": names,
                 "owner": "pcc", "ir_bytes": len(current.encode("utf-8"))}]
     try:
-        result = run_owned_passes(current, names, decisions)
+        result = run_owned_passes(current, names, decisions, steps.append)
     except Exception as error:
         records.append({"event": "error", "module": module_name,
-                        "owner": "pcc", "error": str(error)})
+                        "owner": "pcc", "error": str(error), "steps": steps})
         with open(telemetry, "a", encoding="utf-8") as stream:
             stream.write("".join(json.dumps(record) + "\n" for record in records))
         raise
     record = {"event": "pass" if len(names) == 1 else "pipeline", "module": module_name,
               "passes": names, "owner": "pcc",
               "status": "skipped" if _has_py_cpy_call(current) else "run",
-              "changed": result != current, "seconds": time.perf_counter() - started}
+              "changed": result != current, "steps": steps,
+              "seconds": time.perf_counter() - started}
     if len(names) == 1:
         record["pass"] = names[0]
     records.append(record)
@@ -132,20 +134,42 @@ def run_module_passes(current: str, names: list[str], module_name: str) -> str:
     return result
 
 
-def run_owned_passes(text: str, names: list[str], decisions=None) -> str:
-    if not owns_passes(names):
-        raise ValueError("unsupported owned optimizer pass list")
+def _report_step(observe, name: str, before: str, after: str, started: float) -> None:
+    # Compare the text instead of trusting the flag each pass returns.
+    observe({"pass": name, "changed": after != before,
+             "seconds": time.perf_counter() - started})
+
+
+def run_owned_passes(text: str, names: list[str], decisions=None, observe=None) -> str:
+    """Run ``names`` in order over one module, or reject the list untouched.
+
+    ``observe`` is called after every step with ``pass``, ``changed`` and
+    ``seconds``. A repeated name reports each time. ``mem2reg`` directly
+    followed by ``sroa`` runs as one step named ``mem2reg,sroa``.
+    ``fused-protocol`` precedes every list and reports only when it changed
+    the module. A module with a CPython fallback call runs no step.
+    """
+    if not names:
+        raise ValueError("empty owned IR pass list")
+    for name in names:
+        if name not in OWNED_PASS_NAMES:
+            raise ValueError("unsupported owned IR pass: " + str(name))
     if _has_py_cpy_call(text):
         return text
-    current = text
     # The one collector answers these calls without work
     # (pcc/frontends/python/fused_protocol_pass.py).
     from pcc.frontends.python.fused_protocol_pass import fused_protocol_text
 
-    current, _fused = fused_protocol_text(current)
+    started = time.perf_counter()
+    current, fused = fused_protocol_text(text)
+    if fused and observe is not None:
+        _report_step(observe, "fused-protocol", text, current, started)
     index = 0
     while index < len(names):
         name = names[index]
+        # Unobserved, a step must not keep its input text alive.
+        previous = current if observe is not None else ""
+        started = time.perf_counter()
         try:
             if name == "mem2reg":
                 if decisions is None:
@@ -159,6 +183,7 @@ def run_owned_passes(text: str, names: list[str], decisions=None) -> str:
                         current, ["mem2reg", "sroa"]
                     )
                     index += 1
+                    name = "mem2reg,sroa"
                 else:
                     current = _single_scalar_pass(current, name)
             elif name == "sroa":
@@ -189,6 +214,8 @@ def run_owned_passes(text: str, names: list[str], decisions=None) -> str:
         except Exception as exc:
             _write_owned_pass_exc(name, index, exc)
             raise
+        if observe is not None:
+            _report_step(observe, name, previous, current, started)
         index += 1
     return current
 

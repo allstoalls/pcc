@@ -468,7 +468,11 @@ Omit filters to discover IR names. The same opt-in path works for serial
 Python frontend passes and direct object workers when they run owned passes.
 The separate file-pair pool has no module names and emits no slot decisions.
 Missing observations yield `UNKNOWN`. A pipeline duration covers the whole
-group. Only individual pass events populate `ran` and `skipped`.
+group. Text pass records list their `steps` in execution order. Each step has
+its name, duration and whether it changed the module. A repeated pass has one
+step per run. `mem2reg` directly followed by `sroa` is one step, and
+`fused-protocol` appears only when it changed the module. An error record keeps
+the steps that finished. Only individual pass events populate `ran` and `skipped`.
 
 Each `pcc.optimization_decision.v1` row describes the CFG phase of mem2reg.
 It reports the first disqualifying use of a candidate or the estimated PHI

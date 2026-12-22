@@ -355,6 +355,12 @@ def _c_projection(source):
     return project_translation_unit_function(make_c_parser().parse(source, "c_input.c"), "f")
 
 
+def _owned_schedule(text, names):
+    # The dispatcher reports each finished step to its observer.
+    events = []
+    return run_owned_passes(text, list(names), observe=events.append), events
+
+
 def _python_projection(source):
     # The existing parser and type checker produce the typed module; the
     # frontend owner projects its function ``f``.
@@ -405,7 +411,7 @@ CASES = (
          requires=("constraints", "scalar-execution")),
     Case("effects", _effects, instruction_effects.permits, owner="pcc/analysis/ownership",
          requires=("scalar-effects",)),
-    Case("schedule", _schedule, owner="pcc/frontends/python/compiled_owned_passes.py",
+    Case("schedule", _schedule, _owned_schedule, owner="pcc/frontends/python/compiled_owned_passes.py",
          requires=("scalar-schedule", "text-rewrite")),
     Case("interpret", _interpret, owner="pcc/ir/structured/interpreter.py",
          requires=("ssa", "scalar-execution")),
