@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields, is_dataclass
 
-from pcc.proof.kernel import CLASH, STUCK, Context, KernelError
+from pcc.proof.kernel import CLASH, STUCK, UNUSED, Context, KernelError, uses_last
 from pcc.proof.linear_search import INTEGER, LINEAR, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
@@ -182,6 +182,9 @@ class MetaStore:
 
     def __init__(self):
         self.solutions = []
+        self.ignored = set()  # arguments that no type depends on
+        self.terms = {}
+        """The written form of the solutions that came from an argument."""
         self.scopes = []
         self.lines = []
         self.levels = []  # solution of each unknown level
@@ -766,8 +769,11 @@ class Elaborator:
             remaining = []
             for item in waiting:
                 local, value, type_value = item
+                if self._flexible(value) in self.metas.ignored:
+                    continue
                 machine = self.machine(local)
-                term = map_levels(machine.quote(value, local.depth), self.metas.level)
+                term = self.metas.terms.get(self._flexible(value)) or machine.quote(value, local.depth)
+                term = map_levels(term, self.metas.level)
                 if self.has_unknowns(term):
                     # Unknown levels inside it are found from their own typings.
                     remaining.append(item)
@@ -1193,11 +1199,28 @@ class Elaborator:
                     argument_term = self.in_type(self.check, local, argument, type_value.domain)
                 else:
                     argument_term = self.check(local, argument, type_value.domain)
+                if (
+                    isinstance(argument_term, App)
+                    and self.metas.solutions[ident] is None
+                    and not uses_last(type_value.closure.body)
+                ):
+                    # No type depends on this argument, so nothing needs its value,
+                    # and ``check`` has settled the levels in it.
+                    self.metas.ignored.add(ident)
+                    term = App(term, argument_term)
+                    type_value = machine.apply_closure(type_value.closure, UNUSED)
+                    continue
                 argument_value = machine.evaluate(argument_term, local.env)
                 # The expected type may already have tied this slot to another
                 # metavariable, which the argument then determines.  A clash
                 # is reported by the caller against the result type.
-                self.unify(machine, VNeutral(HMeta(ident), ()), argument_value, local.depth)
+                if self.metas.solutions[ident] is None and not contains_meta(argument_term):
+                    # The normal form of a proof can be far larger than the proof,
+                    # so nothing here or in ``solve_levels`` asks for it.
+                    self.metas.solutions[ident] = argument_value
+                    self.metas.terms[ident] = argument_term
+                else:
+                    self.unify(machine, VNeutral(HMeta(ident), ()), argument_value, local.depth)
             term = App(term, argument_term)
             type_value = machine.apply_closure(type_value.closure, argument_value)
         return term, type_value

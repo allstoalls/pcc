@@ -293,6 +293,32 @@ def reference_definition(operation, name, adder=None):
     return type_term, tree
 
 
+# -- arguments that a type ignores -------------------------------------------
+
+#: Stands for an argument that nothing looks at.
+UNUSED = VSort(0)
+
+
+def uses_last(term):
+    """Whether ``term`` mentions the variable that was bound last."""
+    stack = [(term, 0)]
+    while stack:
+        node, index = stack.pop()
+        if isinstance(node, Var):
+            if node.index == index:
+                return True
+        elif isinstance(node, App):
+            stack.append((node.fn, index))
+            stack.append((node.arg, index))
+        elif isinstance(node, Lam):
+            stack.append((node.domain, index))
+            stack.append((node.body, index + 1))
+        elif isinstance(node, Pi):
+            stack.append((node.domain, index))
+            stack.append((node.codomain, index + 1))
+    return False
+
+
 # -- reading declarations ----------------------------------------------------
 
 def _exact(value, kind, what):
@@ -476,6 +502,10 @@ class Kernel:
                     f"{self.show_value(ctx, fn_type)}"
                 )
             self.check(ctx, term.arg, fn_type.domain)
+            if isinstance(term.arg, App) and not uses_last(fn_type.closure.body):
+                # Only the type matters here, and running an argument that no
+                # type depends on, a proof most of the time, can take very long.
+                return machine.apply_closure(fn_type.closure, UNUSED)
             return machine.apply_closure(fn_type.closure, machine.evaluate(term.arg, ctx.env()))
         if isinstance(term, Lam):
             self.sort_of(ctx, term.domain)

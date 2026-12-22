@@ -74,7 +74,7 @@ def test_a_run_cannot_collect_an_owned_object(tmp_path):
         "perform(perform(empty_heap(), Allocate(0)), Link(0, 0))",
     )
     assert owned != COLLECTED_CYCLE
-    error = rejects(tmp_path, owned, "")
+    error = rejects(tmp_path, owned, "impossible")
     assert "impossible(seed)" in (tmp_path / "sample.py").read_text().splitlines()[error.line - 1]
 
 

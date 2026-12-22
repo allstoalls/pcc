@@ -9,6 +9,8 @@ from fractions import Fraction
 
 import pytest
 
+from pcc.proof import recheck
+from pcc.proof.certificate import certificate_lines
 from pcc.proof.linear_search import solve
 from pcc.proof.session import CheckError, Session
 from tests.proof.support import HEADER, check, rejects, write_module
@@ -219,3 +221,49 @@ def test_facts_that_are_not_needed_stay_out_of_the_proof(tmp_path):
     # Two facts, each in the list the check reads and in shorter tails of it.
     everything = repr(body).count("pcc.proof.linear.Le'")
     assert everything == 3
+
+
+LARGE_NUMBERS = """
+def capped(n: Nat) -> Nat:
+    return 0 if 2147483647 < n else n
+
+def above(n: Nat, few: Eq[n <= 2147483647, True]) -> Eq[2147483647 < n, False]:
+    return linear(few)
+
+def other[A: Type, c: Bool, yes: A, no: A, end: A](e: Eq[c, False], rest: Eq[no, end]) -> Eq[yes if c else no, end]:
+    match e:
+        case Refl():
+            return rest
+
+def kept(n: Nat, few: Eq[n <= 2147483647, True]) -> Eq[capped(n), n]:
+    return other(above(n, few), Refl())
+
+def next_kept(n: Nat, few: Eq[suc(n) <= 2147483647, True]) -> Eq[capped(suc(n)), suc(n)]:
+    return other(above(suc(n), few), Refl())
+
+def far(p: Nat, few: Eq[suc(p) <= 100000, True], e: Eq[p, 2147483647]) -> Eq[True, False]:
+    return linear(few, e)
+
+def last(few: Eq[2147483646 <= 2147483647, True]) -> Eq[2147483647 < 2147483646, False]:
+    return above(2147483646, few)
+"""
+
+
+def test_proofs_about_large_numbers_are_not_run(tmp_path):
+    # Their proofs go through a number one unit at a time. Checking them must
+    # not, neither here nor in the second checker.
+    path = write_module(tmp_path, IMPORT + LARGE_NUMBERS)
+    session = Session()
+    session.check_file(str(path))
+    reader = recheck.recheck(certificate_lines(session.kernel))
+    assert "sample.next_kept" in reader.checker.functions
+
+
+def test_a_wrong_claim_about_a_large_number_is_rejected(tmp_path):
+    rejects(
+        tmp_path,
+        IMPORT
+        + "def above(n: Nat, few: Eq[n <= 2147483648, True]) -> Eq[2147483647 < n, False]:\n"
+        + "    return linear(few)\n",
+        "linear arithmetic does not prove",
+    )
