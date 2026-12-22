@@ -53,7 +53,6 @@ from pcc.unsafe import (
 fclose = extern("fclose", (c_ptr,), c_int32)
 ferror = extern("ferror", (c_ptr,), c_int32)
 fflush = extern("fflush", (c_ptr,), c_int32)
-fgetc = extern("fgetc", (c_ptr,), c_int32)
 fopen = extern("fopen", (c_ptr, c_ptr), c_ptr)
 pcc_stdio_fdopen = extern("pcc_stdio_fdopen", (c_int64, c_ptr, c_int64, c_int64), c_ptr)
 pcc_stdio_set_buffering = extern("pcc_stdio_set_buffering", (c_ptr, c_int64), c_int64)
@@ -75,6 +74,8 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+pcc_platform_ftruncate = extern("pcc_platform_ftruncate", (c_int64, c_int64), c_int64)
+pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 
 define_global_ptr_null("py_sys_stdin_object")
 define_global_ptr_null("py_sys_stdout_object")
@@ -104,6 +105,7 @@ py_obj_special_call_slots = extern("py_obj_special_call_slots",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
+pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 pcc_errno_exception_kind = extern("pcc_errno_exception_kind", (c_int32,), c_int64)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 py_str_splitlines_keepends = extern(
@@ -942,6 +944,26 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     return _file_adopt(slots, _FILE_RESULT)
 
 
+def _file_receive(fp, target, size: int) -> int:
+    """One read: its byte count, 0 at the end of the file, or -1 with the
+    error set. A read that a signal interrupts starts again."""
+    while True:
+        # The stream's error flag outlives the call that set it, for example
+        # a failed seek on a pipe; errno tells whether this read failed.
+        pcc_errno_set(0)
+        received: int = fread(target, 1, size, fp)
+        if received > 0 or ferror(fp) == 0:
+            return received
+        code: int = pcc_errno_get()
+        if code == 0:
+            return 0
+        if code != 4:
+            return _file_raise_errno(code, null())
+        pcc_thread_safepoint()
+        if py_err_occurred() != 0:
+            return -1
+
+
 def _file_clear_decoder(file) -> None:
     state = load_ptr(file, 40)
     if ptr_is_null(state) == 0:
@@ -1046,10 +1068,10 @@ def _file_text_fill(file, state) -> int:
         store_i8(raw, index, load_i8(state, _FILE_TAIL + index))
         index = index + 1
     origin: int = load_i64(state, _FILE_RAW_OFFSET) - previous
-    received: int = fread(ptr_add(raw, previous), 1, 8192, load_ptr(file, 16))
-    if received == 0 and ferror(load_ptr(file, 16)) != 0:
+    received: int = _file_receive(load_ptr(file, 16), ptr_add(raw, previous), 8192)
+    if received < 0:
         free(raw)
-        return _file_error(14, cstr("file read failed"))
+        return -1
     total: int = previous + received
     store_i64(state, _FILE_RAW_OFFSET, origin + total)
     final: int = 1 if received == 0 else 0
@@ -1170,6 +1192,10 @@ def _file_decode_chunk(file, state, raw, total: int, origin: int, final: int) ->
     used: int = 0
     pending_cr: int = load_i64(state, _FILE_PENDING_CR)
     cr_offset: int = load_i64(state, _FILE_CR_OFFSET)
+    # As in CPython, only Windows translates the newlines of standard input.
+    keeps_cr: int = 0
+    if _file_std_fd_plus1(file) == 1 and (load_i8(target_sys_platform(), 0) & 255) != 119:
+        keeps_cr = 1
     while position < count:
         width: int = _file_text_width(text, position)
         first: int = load_i8(text, position) & 255
@@ -1203,7 +1229,7 @@ def _file_decode_chunk(file, state, raw, total: int, origin: int, final: int) ->
             if first == 10:
                 position = position + 1
                 continue
-        if first == 13:
+        if first == 13 and keeps_cr == 0:
             pending_cr = 1
             cr_offset = end
         else:
@@ -1259,12 +1285,12 @@ def _file_text_fill_all(file, state) -> int:
                 free(raw)
                 return _file_error(19, cstr("cannot grow file input buffer"))
             raw = grown
-        received: int = fread(ptr_add(raw, total), 1, capacity - total, load_ptr(file, 16))
+        received: int = _file_receive(load_ptr(file, 16), ptr_add(raw, total), capacity - total)
+        if received < 0:
+            free(raw)
+            return -1
         total = total + received
         if received == 0:
-            if ferror(load_ptr(file, 16)) != 0:
-                free(raw)
-                return _file_error(14, cstr("file read failed"))
             break
     store_i64(state, _FILE_RAW_OFFSET, origin + total)
     return _file_decode_chunk(file, state, raw, total, origin, 1)
@@ -1278,6 +1304,10 @@ def _file_read_body(file, limit: int, line: int):
         _file_error(14, cstr("file is not readable"))
         return null()
     if _file_binary(file) != 0:
+        if (load_i64(file, 32) & 512) != 0 and fflush(load_ptr(file, 16)) != 0:
+            # What was written comes before what is read next.
+            _file_raise_errno(pcc_errno_get(), null())
+            return null()
         if line != 0:
             return _file_binary_readline(file, limit)
         if limit < 0:
@@ -1633,9 +1663,10 @@ def _file_binary_read_all(file):
     cap: int = 0
     tmp = malloc(4096)
     if ptr_is_null(tmp):
+        _file_error(19, cstr("cannot allocate file read result"))
         return null()
     while True:
-        n: int = fread(tmp, 1, 4096, fp)
+        n: int = _file_receive(fp, tmp, 4096)
         if n > 0:
             if length + n + 1 > cap:
                 new_cap: int = cap
@@ -1647,16 +1678,18 @@ def _file_binary_read_all(file):
                 if ptr_is_null(grown):
                     free(tmp)
                     free(buf)
+                    _file_error(19, cstr("cannot allocate file read result"))
                     return null()
                 buf = grown
                 cap = new_cap
             memcpy(ptr_add(buf, length), tmp, n)
             length = length + n
-        if n < 4096:
-            if ferror(fp) != 0:
-                free(tmp)
-                free(buf)
-                return null()
+        if n < 0:
+            free(tmp)
+            free(buf)
+            return null()
+        # A pipe or terminal returns less than asked before its end.
+        if n == 0:
             break
     data = buf
     if ptr_is_null(data):
@@ -1679,11 +1712,16 @@ def _file_binary_read(file, limit: int):
     if limit > 0:
         buf = malloc(limit)
         if ptr_is_null(buf):
+            _file_error(19, cstr("cannot allocate file read result"))
             return null()
-        n = fread(buf, 1, limit, fp)
-        if n < limit and ferror(fp) != 0:
-            free(buf)
-            return null()
+        while n < limit:
+            received: int = _file_receive(fp, ptr_add(buf, n), limit - n)
+            if received < 0:
+                free(buf)
+                return null()
+            if received == 0:
+                break
+            n = n + received
     data = buf
     if ptr_is_null(data):
         data = cstr("")
@@ -1715,33 +1753,46 @@ def _file_binary_readline(file, limit: int):
     if ptr_is_null(f):
         return null()
     fp = load_ptr(f, 16)
-
+    # A file is read in blocks and then moved back to the end of the line. A
+    # pipe or terminal cannot take anything back, so it is read by the byte.
+    step: int = 1
+    position: int = ftell(fp)
+    if position >= 0 and isatty(fileno(fp)) == 0:
+        step = 4096
     buf = null()
     length: int = 0
     cap: int = 0
-    while True:
-        if limit >= 0 and length >= limit:
-            break
-        ch: int = fgetc(fp)
-        if ch < 0:
-            if ferror(fp) != 0:
-                free(buf)
-                return null()
-            break
-        if length + 2 > cap:
-            new_cap: int = 128
-            if cap != 0:
-                new_cap = cap * 2
+    stop: int = 0
+    while stop == 0 and (limit < 0 or length < limit):
+        size: int = step
+        if limit >= 0 and size > limit - length:
+            size = limit - length
+        if length + size > cap:
+            new_cap: int = 128 if cap == 0 else cap * 2
+            if new_cap < length + size:
+                new_cap = length + size
             grown = realloc(buf, new_cap)
             if ptr_is_null(grown):
                 free(buf)
+                _file_error(19, cstr("cannot allocate file read result"))
                 return null()
             buf = grown
             cap = new_cap
-        store_i8(buf, length, ch)
-        length = length + 1
-        if ch == 10:
+        received: int = _file_receive(fp, ptr_add(buf, length), size)
+        if received < 0:
+            free(buf)
+            return null()
+        if received == 0:
             break
+        end: int = length + received
+        while stop == 0 and length < end:
+            if load_i8(buf, length) == 10:
+                stop = 1
+            length = length + 1
+        if length < end and fseek(fp, position + length, 0) != 0:
+            free(buf)
+            _file_error(14, cstr("file seek after read failed"))
+            return null()
     data = buf
     if ptr_is_null(data):
         data = cstr("")
@@ -1822,6 +1873,37 @@ def py_file_tell(file):
     if _file_binary(f) == 0 and ptr_is_null(state) == 0:
         pos = load_i64(state, _FILE_LOGICAL_OFFSET)
     return py_int_from_i64(pos)
+
+
+def _file_truncate(file, size: int):
+    """Set the file's size, by default (-1) to the stream position, which
+    stays. A NEW int, or NULL with the error set."""
+    f = _checked_open_file(file)
+    if ptr_is_null(f):
+        return null()
+    fp = load_ptr(f, 16)
+    if (load_i64(f, 32) & 512) == 0:
+        _file_error(14, cstr("truncate"))
+        return null()
+    if fflush(fp) != 0:
+        _file_raise_errno(pcc_errno_get(), null())
+        return null()
+    if size == -1:
+        size = ftell(fp)
+        if size < 0:
+            # A pipe or terminal has no position: ESPIPE.
+            _file_raise_errno(29, null())
+            return null()
+    status: int = pcc_platform_ftruncate(fileno(fp), size)
+    while status == -4:
+        pcc_thread_safepoint()
+        if py_err_occurred() != 0:
+            return null()
+        status = pcc_platform_ftruncate(fileno(fp), size)
+    if status < 0:
+        _file_raise_errno(0 - status, null())
+        return null()
+    return py_int_from_i64(size)
 
 
 @c_abi_export("py_file_flush")
@@ -1986,6 +2068,10 @@ def _file_method_code(name) -> int:
         return 14
     if strcmp(name, cstr("writable")) == 0:
         return 15
+    if strcmp(name, cstr("seekable")) == 0:
+        return 16
+    if strcmp(name, cstr("truncate")) == 0:
+        return 17
     return 0
 
 
@@ -2017,7 +2103,8 @@ def _file_method_body(slots) -> int:
     nargs: int = 0
     if ptr_is_null(args) == 0:
         nargs = py_tuple_len(args)
-    if ((code >= 6 and code <= 8 or code >= 10 and code <= 12 or code >= 14) and nargs != 0
+    if ((code >= 6 and code <= 8 or code >= 10 and code <= 12 or code >= 14 and code <= 16) and nargs != 0
+            or code == 17 and nargs > 1
             or code == 13 and nargs != 3 or (code == 2 or code == 3) and nargs > 1
             or code == 9 and (nargs < 1 or nargs > 2)):
         return _file_error(3, cstr("invalid file method argument count"))
@@ -2085,6 +2172,19 @@ def _file_method_body(slots) -> int:
             if code == 15:
                 wanted = 512
             result = py_bool_from_bit((load_i64(f, 32) & wanted) != 0)
+    elif code == 16:
+        checked = _checked_open_file(f)
+        if ptr_is_null(checked) == 0:
+            result = py_bool_from_bit(seek_file(fileno(load_ptr(f, 16)), 0, 1) >= 0)
+    elif code == 17:
+        size: int = _method_arg_i64(slots, 0, -1, 1)
+        if not py_err_occurred() and size == -1 and nargs != 0:
+            none_given = ptr_eq(load_ptr(slots, _FILE_METHOD_OPERAND * _FILE_BYTES), none)
+            if none_given == 0:
+                # A real -1 is invalid, unlike the default.
+                size = -2
+        if not py_err_occurred():
+            result = _file_truncate(load_ptr(slots, _FILE_METHOD_RECEIVER * _FILE_BYTES), size)
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, result)
     if py_err_occurred():
         return -1
@@ -2124,6 +2224,10 @@ def _file_method_name(code: int):
         return cstr("__exit__")
     if code == 14:
         return cstr("readable")
+    if code == 16:
+        return cstr("seekable")
+    if code == 17:
+        return cstr("truncate")
     return cstr("writable")
 
 

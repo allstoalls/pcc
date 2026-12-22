@@ -562,6 +562,7 @@ def fread(buffer, size: i64, count: i64, stream) -> i64:
         return 0
     flags = load_i64(stream, abi_constant("stdio.file.flags_offset"))
     if (flags & abi_constant("stdio.flag.readable")) == 0:
+        pcc_errno_set(9)
         store_i64(
             stream,
             abi_constant("stdio.file.flags_offset"),
@@ -582,6 +583,10 @@ def fread(buffer, size: i64, count: i64, stream) -> i64:
         load_i64(stream, abi_constant("stdio.file.fd_offset")), buffer, total
     )
     if received < 0:
+        # Darwin's -1 comes with errno set. Linux returns -errno, and its
+        # read has no EPERM (1).
+        if received != -1:
+            pcc_errno_set(0 - received)
         store_i64(
             stream,
             abi_constant("stdio.file.flags_offset"),
