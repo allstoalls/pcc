@@ -266,6 +266,10 @@ def _top_level_import_targets(
             src = _locate_ir_scaffold_interface_source(module_name)
         if src is None:
             return
+        if (module_name == "pcc.extern" and importer_src is not None
+                and _is_foreign_extern_import(src, importer_src)):
+            seen.add(module_name)
+            return
         # A stdlib port uses extern declarations and owned runtime components
         # even when an enclosing checkout makes the compiler package visible.
         # Match recursive stdlib discovery without changing local shadow packages.
@@ -379,6 +383,26 @@ def _top_level_import_targets(
                         "source not found for PCC_PYTHON_INCLUDE_MODULES: " + name
                     )
     return targets
+
+
+def _is_foreign_extern_import(src: str, importer_src: str) -> bool:
+    """Whether a file outside the compiler package imports its pcc.extern.
+
+    The compiler consumes these declarations, so a program elsewhere never
+    compiles the module. A script below a pcc checkout resolved it there, and
+    compiled the compiler package, os and re with it: a three-line program
+    took 522 s on a CI runner. Modules of the compiler package keep the edge.
+    """
+    package = os.path.dirname(os.path.realpath(src))
+    if os.path.basename(src) == "__init__.py":
+        package = os.path.dirname(package)
+    importer = os.path.realpath(importer_src)
+    if importer.startswith(package + os.sep):
+        return False
+    for candidate in _pcc_package_dir_candidates():
+        if os.path.realpath(candidate) == package:
+            return True
+    return False
 
 
 def _resolves_owned_unsafe_provider(root_dir: str) -> bool:

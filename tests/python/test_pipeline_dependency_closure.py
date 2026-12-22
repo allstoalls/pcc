@@ -330,3 +330,32 @@ def test_stdlib_declarations_preserve_alternate_package_parents(tmp_path):
         top_level_only=True, importer_src=str(provider),
     )
     assert targets == [(str(parent), "pcc"), (str(leaf), "pcc.extern")]
+
+
+def test_program_below_a_checkout_does_not_compile_the_extern_declarations(tmp_path):
+    """The build directory of a checkout is an ordinary place for a program."""
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    root = Path(closure.__file__).resolve().parents[3]
+    below = root / "build" / "extern-closure" / tmp_path.name
+    below.mkdir(parents=True)
+    try:
+        found = {}
+        for place in (tmp_path, below):
+            program = place / "caller.py"
+            program.write_text("from pcc.extern import extern, c_int64\n"
+                               "probe = extern('probe', (), c_int64)\nprint(probe())\n")
+            found[place] = closure._collect_relative_module_closure(
+                str(program), recurse_same_package_absolute=True)[1]
+        assert found[tmp_path] == found[below] == ["caller"]
+    finally:
+        (below / "caller.py").unlink(missing_ok=True)
+        below.rmdir()
+
+    # A module of the compiler package itself keeps the dependency.
+    importer = str(root / "pcc/backend/native_object.py")
+    targets = closure._top_level_import_targets(
+        str(root), "from pcc.extern import extern\n", top_level_only=True, importer_src=importer)
+    assert "pcc.extern" in [name for _, name in targets]
