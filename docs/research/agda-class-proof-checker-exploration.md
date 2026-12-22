@@ -437,7 +437,13 @@ Layers in `pcc/proof/`, trusted first:
 - `runtime`, `prelude`: the run-time meaning of the primitives, and 37 checked
   declarations that are also plain importable Python.
 
-Entry point: `python -m pcc.proof check PATH...`.
+- `certificate`, `recheck`: the export of accepted declarations, and a second
+  checker for them that shares no code with the kernel
+  ([study](proof-capability-study.md#a-second-checker)).
+
+Entry points: `python -m pcc.proof check PATH...`,
+`python -m pcc.proof export CERTIFICATE PATH...` and
+`python -m pcc.proof.recheck CERTIFICATE`.
 
 The edition in `tests/proof/editions/church_turing` has eight modules so far:
 `LambdaDeBruijn`, `LambdaSubstitution`, `LambdaUntyped`, `LambdaParallel`,

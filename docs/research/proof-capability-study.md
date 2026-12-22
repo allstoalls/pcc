@@ -101,13 +101,51 @@ Validators fit pcc because its passes change often: a proved validator
 survives a rewrite of the heuristic it checks. A bootstrap fixed point shows
 reproducibility, not correctness, and replaces none of this.
 
+## A second checker
+
+Added on 2026-12-22. `python -m pcc.proof export` writes every declaration the
+kernel accepted as text, down to the prelude and the natural numbers.
+`python -m pcc.proof.recheck` reads that text and checks all of it again. It is
+one file that imports nothing else from pcc and runs alone.
+
+It answers the same questions in other ways, so that one mistake is unlikely
+to be made twice:
+
+| Question | Kernel | Second checker |
+| --- | --- | --- |
+| Running a term | values with closures | replacing variables in terms |
+| Matching a variable | a definition in the context | the variable is replaced |
+| Comparing universe levels | normal forms | values at chosen points |
+| Termination | closing calls both ways | extending paths by one call |
+
+Results:
+
+- It accepts all library modules and the lambda-calculus edition.
+- Every proof test now also asks it about each declaration the kernel decides,
+  except malformed ones that the text format cannot express.
+  Both must accept or both must refuse. They agree in all of them.
+- 45,624 declarations, each with one random change, got the same verdict from
+  both: 34,114 refused, 11,510 accepted. A smaller run is part of the tests.
+- For the largest library module it takes 0.07 s, after 0.98 s for elaboration
+  and the kernel. The certificate has 61 KB.
+
+One difference turned up while it was written: it first allowed a case on a
+variable that matching had already determined, which the kernel refuses. That
+was harmless, and it now follows the kernel's rule.
+
+What this does not cover: both checkers implement the same rules and were
+written in the same project, so a rule that is wrong is wrong in both. The next
+step, proofs about the rules themselves, is for that. The certificate also does
+not say whether a statement means what its reader expects.
+
 ## Where pcc can go further
 
-These are targets. None is achieved yet.
+These are targets that are still open.
 
 - A proof about the source the user reads. Verified systems commonly start
   after the front end, whose errors then escape the theorem.
-- A second checker written independently of the first.
+- Proofs that the kernel's rules are consistent, checked by the kernel itself as
+  far as that is possible.
 - One file that is both the running program and the proof, with the agreement
   of the two readings proved instead of tested.
 - Run-time guards where unverified callers enter verified code, so that a

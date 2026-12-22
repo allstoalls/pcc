@@ -14,6 +14,9 @@ Layers, from trusted to untrusted:
 ``surface``    Python syntax to a small surface tree (fragment validation)
 ``elaborate``  implicit arguments, pattern compilation, operators
 
+Beside them, ``certificate`` writes what the kernel accepted and ``recheck``
+checks that text again without using any other module here.
+
 The elaborator produces fully explicit core declarations.  The kernel checks
 every one of them again and has no knowledge of metavariables or of Python.
 

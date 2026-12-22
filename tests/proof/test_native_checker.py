@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pcc.proof.recheck import recheck
 from tests.proof.support import write_module
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +64,18 @@ def test_compiled_checker(tmp_path, pcc_runtime_archive):
     native = run([str(binary)], accepted)
     assert native[0] == 0, native[2]
     assert native == run(host, accepted)
+    # Both write the same certificate, and the second checker accepts it.
+    written = []
+    for command, name in ((host, "host"), ([str(binary)], "native")):
+        certificate = tmp_path / f"{name}.proof"
+        exported = subprocess.run(
+            [*command, "export", str(certificate), *map(str, accepted)],
+            cwd=ROOT, capture_output=True, text=True, timeout=300,
+        )
+        assert exported.returncode == 0, exported.stderr
+        written.append(certificate.read_text("utf-8"))
+    assert written[0] == written[1]
+    recheck(written[1].splitlines())
     for name, (text, words) in REJECTED.items():
         path = write_module(tmp_path, text, name)
         expected = run(host, [path])

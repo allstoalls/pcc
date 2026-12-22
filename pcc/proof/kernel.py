@@ -420,6 +420,8 @@ class Kernel:
     def __init__(self):
         self.sig = Signature()
         self._pending = None  # (kind, names) of the declaration being built
+        #: The names of each accepted declaration, in order, for a certificate.
+        self.accepted = []
 
     @property
     def idle(self):
@@ -626,6 +628,7 @@ class Kernel:
                 self.sig.constructors.pop(cname, None)
             del self.sig.datas[name]
             raise
+        self.accepted.append((name,))
 
     def _family_level(self, name, type_term):
         """The ``n`` in a family's type ``Pi ... . Sort n``."""
@@ -842,6 +845,7 @@ class Kernel:
         for name, tree in bodies:
             self.sig.functions[name].tree = tree
         self._pending = None
+        self.accepted.append(names)
 
     def _check_body(self, info, tree):
         """Check one body; returns the places where it may contain calls."""
