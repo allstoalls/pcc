@@ -2,6 +2,8 @@
 
 import sys
 
+import pytest
+
 
 def test_lazy_lookup_does_not_execute_host_package(tmp_path, monkeypatch):
     from pcc.frontends.python import pipeline_dependency_closure as closure
@@ -52,3 +54,49 @@ def test_folded_guard_alone_needs_no_live_sys_provider(tmp_path):
                 modules = ["consumer"]
                 expand([str(source)], modules, {"consumer": str(source)})
                 assert ("sys" in modules) == needs_provider, (alias, extra, modules)
+
+
+@pytest.mark.parametrize("source,needed", [
+    ("import re\n", {"re", "re._compiler", "re._parser", "re._constants", "re._casefix"}),
+    ("from urllib.parse import quote\n", {"urllib", "urllib.parse"}),
+    ("def late():\n    import importlib.util\n",
+     {"importlib", "importlib.util", "importlib.machinery"}),
+])
+def test_shallow_closure_holds_every_module_a_provider_needs(tmp_path, source, needed):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    path = tmp_path / "consumer.py"
+    path.write_text(source)
+    shallow = ["consumer"]
+    closure._expand_required_native_builtin_providers(
+        [str(path)], shallow, {"consumer": str(path)})
+    assert needed <= set(shallow) and len(shallow) == len(set(shallow))
+    recursive = ["consumer"]
+    closure._expand_recursive_stdlib([str(path)], recursive, {"consumer": str(path)})
+    assert set(shallow) == set(recursive)
+
+
+@pytest.mark.parametrize("entry_first", [True, False])
+def test_only_the_entry_directory_shadows_stdlib(tmp_path, entry_first):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    package = tmp_path / "library"
+    package.mkdir()
+    (package / "types.py").write_text("LOCAL = True\n")
+    member = package / "member.py"
+    member.write_text("import types\n")
+    entry = tmp_path / "application.py"
+    entry.write_text("import library.member\n")
+    listed = [(str(member), "library.member"), (str(entry), "application")]
+    if entry_first:
+        listed.reverse()
+
+    def types_source(entry_module):
+        sources, modules = closure._prepare_multi_source_compile_closure(
+            [path for path, _name in listed], [name for _path, name in listed],
+            recursive_stdlib=False, ir_scaffold_mode="on", entry_module=entry_module)
+        return sources[modules.index("types")]
+
+    assert closure._native_stdlib_root_for_path(types_source("application")) is not None
+    # A member run as the program does search its own directory first.
+    assert types_source("library.member") == str(package / "types.py")

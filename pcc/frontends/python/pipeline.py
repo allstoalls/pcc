@@ -4203,6 +4203,7 @@ def _compile_python_multi_routed(
         recursive_stdlib=recursive_stdlib,
         ir_scaffold_mode=ir_scaffold_mode,
         profile=profile,
+        entry_module=entry_module,
     )
     t = _profile_begin(profile)
     _validate_package_site_native_abi(src_paths)

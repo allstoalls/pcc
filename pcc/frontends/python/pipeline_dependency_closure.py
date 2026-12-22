@@ -154,6 +154,7 @@ def _prepare_multi_source_compile_closure(
     recursive_stdlib: bool,
     ir_scaffold_mode: str,
     profile: Optional[dict] = None,
+    entry_module: Optional[str] = None,
 ) -> tuple[list[str], list[str]]:
     """Build the admitted multi-file closure in dependency-pass order.
 
@@ -166,6 +167,7 @@ def _prepare_multi_source_compile_closure(
         src_paths,
         module_names,
         recursive_stdlib=False,
+        entry_module=entry_module,
     )
     _profile_end(profile, "collect_multi_source_relative_closure", t)
 
@@ -673,6 +675,7 @@ def _collect_multi_source_relative_closure(
     module_names: list[str],
     *,
     recursive_stdlib: bool = False,
+    entry_module: Optional[str] = None,
 ) -> tuple[list[str], list[str]]:
     """Return explicit sources plus their package-local source closure.
 
@@ -702,7 +705,12 @@ def _collect_multi_source_relative_closure(
     }
     queue = list(zip(ordered_srcs, ordered_mods))
     absolute_root = _module_root_from_src(queue[0][0], queue[0][1]) if queue else ""
-    script_dir = _script_search_dir(queue[0][0], queue[0][1]) if queue else None
+    # Absolute imports search the entry's directory first. Another listed
+    # source is an ordinary module, whose neighbours must not shadow stdlib.
+    script = 0
+    if entry_module in ordered_mods:
+        script = ordered_mods.index(entry_module)
+    script_dir = _script_search_dir(queue[script][0], queue[script][1]) if queue else None
     queue_i = 0
     while queue_i < len(queue):
         src_path, mod_name = queue[queue_i]
@@ -2369,18 +2377,33 @@ def _expand_required_native_builtin_providers(
     cannot omit a directly imported pcc-owned module required at runtime, nor
     one that defines symbols emitted directly by native lowering.  Keep these
     mandatory roots separate from the opt-in recursive stdlib closure; this
-    pass admits only the named provider, not its transitive stdlib graph.
+    pass admits only the named provider, not its transitive stdlib graph. The
+    modules of the provider's own package are part of that provider.
     """
     queue = list(zip(ordered_srcs, ordered_mods))
+
+    def admit(name: str, path: str) -> None:
+        if name in seen:
+            return
+        path = str(os.path.abspath(path))
+        seen[name] = path
+        ordered_srcs.append(path)
+        ordered_mods.append(name)
+        queue.append((path, name))
+
     queue_i = 0
     while queue_i < len(queue):
-        src_path, _mod_name = queue[queue_i]
+        src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:
             with open(src_path, "r", encoding="utf-8") as f:
                 source = f.read()
         except OSError:
             continue
+        if _native_stdlib_root_for_path(src_path) is not None:
+            for local_src, local_mod in _package_import_targets(src_path, mod_name):
+                if _native_stdlib_root_for_path(local_src) is not None:
+                    admit(local_mod, local_src)
         projected = {}
         for import_name in _source_absolute_imports_for_discovery(
             source,
@@ -2394,6 +2417,13 @@ def _expand_required_native_builtin_providers(
             )
             if component is not None:
                 provider_name = import_name
+            elif "." in import_name and provider_name not in _UNLINKED_COMPILE_TIME_PROVIDERS:
+                # The package object alone does not define urllib.parse.
+                submodule = _locate_native_stdlib_module_source(import_name)
+                if submodule is not None:
+                    for parent_name, parent_source in _native_stdlib_parent_package_sources(import_name):
+                        admit(parent_name, parent_source)
+                    admit(import_name, submodule)
             if provider_name in seen or provider_name in _UNLINKED_COMPILE_TIME_PROVIDERS:
                 continue
             if provider_name in ("builtins", "weakref"):
@@ -2419,11 +2449,7 @@ def _expand_required_native_builtin_providers(
                 elif (provider_name in _NATIVE_BUILTIN_IMPORTS
                       and provider_name not in _REQUIRED_COMPILED_STDLIB_PROVIDERS):
                     continue
-            provider = str(os.path.abspath(provider))
-            seen[provider_name] = provider
-            ordered_srcs.append(provider)
-            ordered_mods.append(provider_name)
-            queue.append((provider, provider_name))
+            admit(provider_name, provider)
 
 
 def _relative_import_targets(

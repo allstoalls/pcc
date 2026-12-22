@@ -183,6 +183,34 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             msg=f"unexpected py_cpy_* fallback call in {ll_path}",
         )
 
+    def test_multi_build_runs_package_and_dotted_stdlib_providers(self):
+        """A shallow build links the modules inside each imported provider."""
+        util = self._write(
+            "util.py",
+            """
+            import re
+            from urllib.parse import quote
+
+            def words(text):
+                return [quote(item + " ") for item in re.findall("a+", text)]
+        """,
+        )
+        main = self._write(
+            "main.py",
+            """
+            from util import words
+
+            print(words("baab a"))
+        """,
+        )
+        from pcc.frontends.python.pipeline import compile_python_multi
+
+        exe = os.path.join(self.td, "providers.out")
+        compile_python_multi([main, util], exe, module_names=["main", "util"],
+                             entry_module="main")
+        r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "['aa%20', 'a%20']\n", ""))
+
     def test_main_imports_from_sibling_and_runs(self):
         """``pkg/__main__.py`` imports ``run`` from ``pkg.pcc`` and
         invokes it at top level; the sibling defines ``run`` plus

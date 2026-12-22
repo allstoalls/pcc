@@ -20,10 +20,10 @@ ROOT=Path(__file__).resolve().parents[2]
 def emit(tmp_path,monkeypatch,program,*,port=None,target=None):
     monkeypatch.setenv('PYTHONPATH',str(ROOT))
     monkeypatch.setenv('PCC_PY_FRONTEND_JOBS','1')
-    # The standard 1-GiB language-gate cap. Under 512 MiB the scheduler
-    # refused the os worker's startup forecast once os.py grew from 33.9 KB
-    # to 43.9 KB: admission, not the bindings under test, failed.
-    monkeypatch.setenv('PCC_WORKER_TREE_BUDGET_BYTES','1073741824')
+    # os imports warnings and re, whose parser and compiler modules are part of
+    # the program. Under 1 GiB the scheduler refuses their startup forecast:
+    # admission, not the bindings under test, would fail.
+    monkeypatch.setenv('PCC_WORKER_TREE_BUDGET_BYTES','3221225472')
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES','off')
     source=tmp_path/'consumer.py';source.write_text(program)
     output=tmp_path/'consumer.ll';profile={}

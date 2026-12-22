@@ -20,9 +20,11 @@ ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = "pcc.frontends.python.pipeline_indexed_handoff"
 SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
 # warnings imports re, whose owned provider is CPython's re package over the
-# Python _sre engine; re brings functools, operator and the sys provider.
+# Python _sre engine; re brings functools, operator and the sys provider. Its
+# parser imports unicodedata for named escapes.
 RE_CLOSURE_MODULES = {
-    "re", "_sre", "functools", "operator", "sys", "_sitebuiltins",
+    "re", "re._compiler", "re._parser", "re._constants", "re._casefix",
+    "_sre", "functools", "operator", "sys", "unicodedata", "_sitebuiltins",
     "pcc.driver.python_target", "_pcc_audit",
 }
 EXPECTED_CLOSURE_MODULES = {
@@ -44,7 +46,7 @@ def _provider_source(name):
         return ROOT / "pcc/driver/python_target.py"
     if name == "re":
         return ROOT / "pcc/stdlib/re/__init__.py"
-    return ROOT / "pcc/stdlib" / (name + ".py")
+    return ROOT / "pcc/stdlib" / (name.replace(".", "/") + ".py")
 
 
 def _sha256(data):
@@ -104,6 +106,11 @@ def test_handoff_owned_import_census_source_policy():
         "types": {"__future__", "sys", "pcc.extern"},
         # The package's own submodules are relative imports.
         "re": {"_sre", "functools", "warnings", "._compiler", "._parser", "._constants"},
+        "re._compiler": {"_sre", "sys", "._parser", "._constants", "._casefix"},
+        "re._parser": {"unicodedata", "warnings", "._constants"},
+        "re._constants": {"_sre"},
+        "re._casefix": set(),
+        "unicodedata": {"__future__"},
         "_sre": {"__future__", "operator", "pcc.extern", "re", "sys", "types"},
         "functools": {"__future__", "pcc.virtual_thread", "threading", "types"},
         "operator": {"__future__", "operator", "pcc.extern", "sys"},
@@ -123,7 +130,7 @@ def test_handoff_owned_import_census_source_policy():
             if isinstance(node, ast.Import):
                 imports.update(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level:
-                assert name == "re" and node.level == 1, (name, "review new relative provider import")
+                assert name.split(".")[0] == "re" and node.level == 1, (name, "review new relative provider import")
                 imports.update(["." + node.module] if node.module
                                else ("." + alias.name for alias in node.names))
             elif isinstance(node, ast.ImportFrom):
