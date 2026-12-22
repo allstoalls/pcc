@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from .diagnostics import GoDiagnostic, UnsupportedGo
 from .records import DefinedType, underlying
-from .types import PointerType, Results, SliceType, is_integer, is_float
+from .types import Results, SliceType, is_integer, is_float, is_pointer
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ def require_callable_abi(sig, token):
         elif isinstance(q, SliceType):
             raise UnsupportedGo(token, 'go.unsupported.slice-storage',
                                 'indirect argument or result requires a backed slice value')
-        elif isinstance(q, PointerType):
+        elif is_pointer(q):
             raise UnsupportedGo(token, 'go.unsupported.pointer-signatures',
                                 'indirect pointer transfer requires a checked non-retention contract')
         elif not (q in ('void', 'bool') or is_integer(q) or is_float(q) or isinstance(q, TypeParameter)):

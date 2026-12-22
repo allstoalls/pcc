@@ -283,8 +283,8 @@ class BuiltinIO:
         self.exit_status(self.owner.builder, 2)
         self.owner.builder.unreachable()
 
-    def string_bounds_panic(self, value, limit, *, signed, mode):
-        """Report the terminal bounds error for a byte index or string view."""
+    def string_bounds_panic(self, value, limit, *, signed, mode, extent=b'length'):
+        """Report the terminal bounds error for an index or a string or slice view."""
         prefix = {
             'index': b'index out of range [',
             'slice_high': b'slice bounds out of range [:',
@@ -302,7 +302,7 @@ class BuiltinIO:
             b.cbranch(b.icmp_signed('<', value, number(0)), tail, nonnegative)
             b.position_at_end(nonnegative)
         if not low:
-            self.text(b' with length ')
+            self.text(b' with ' + extent + b' ')
         b.call(self.integer_helper(), [limit, ir.Constant(ir.IntType(1), 0)])
         b.branch(tail)
         b.position_at_end(tail)

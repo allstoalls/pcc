@@ -1,4 +1,4 @@
-"""Compiler-owned constant field layout, not a general unsafe package."""
+"""Compiler-owned constant field layout (the rest of unsafe: test_unsafe_operations)."""
 import os
 import pytest
 
@@ -72,20 +72,37 @@ def test_imported_record_uses_ordinary_visibility_and_layout():
 
 
 @pytest.mark.parametrize("declarations,body", (
-    ("", "var p *R; _=unsafe.Offsetof(p.X)"),
     ("type Zero struct{X uint64;Z [0]byte};", "_=unsafe.Offsetof(Zero{}.X)"),
     ("type Embedded struct{R};", "_=unsafe.Offsetof(Embedded{}.X)"),
-    ("", "_=unsafe.Offsetof(r.X);_=unsafe.Sizeof(r)"),
-    ("", "_=unsafe.Offsetof(r.X);_=unsafe.Pointer(nil)"),
-    ("", "_=unsafe.Offsetof(r.X);_=unsafe.Offsetof"),
 ))
-def test_unowned_layout_and_unsafe_members_remain_closed(declarations, body, monkeypatch):
+def test_unowned_layouts_remain_closed(declarations, body, monkeypatch):
     from pcc.frontends.go.lowering import Lowerer
     monkeypatch.setattr(Lowerer, "lower", lambda *_: pytest.fail("unsafe frontier reached IR"))
     source = ('package main;import "unsafe";type R struct{X uint64};'
               'var r R;'+declarations+'func main(){'+body+'}')
-    with pytest.raises(UnsupportedGo, match="unsafe|embedded"):
+    with pytest.raises(UnsupportedGo, match="ends in a zero-sized field|embedded"):
         compile_go(source)
+
+
+@pytest.mark.parametrize("body,value", (
+    # A selector through a pointer names the same field and reads no memory.
+    ("var p *R; const n=unsafe.Offsetof(p.Y)", 8),
+    ("const n=unsafe.Offsetof(r.X)+unsafe.Sizeof(r)", 16),
+    ("_=unsafe.Pointer(nil); const n=unsafe.Offsetof(r.Y)", 8),
+))
+def test_formerly_closed_members_have_exact_values(body, value):
+    source = ('package main;import "unsafe";type R struct{X uint64;Y int8};var r R;'
+              'func main(){'+body+';var fits [n]int8;_=fits[NUMBER]}')
+    assert str(compile_go(source.replace("NUMBER", str(value-1))))
+    with pytest.raises(GoDiagnostic, match="out of range|out of bounds"):
+        compile_go(source.replace("NUMBER", str(value)))
+
+
+def test_a_layout_function_is_only_a_call():
+    with pytest.raises(GoDiagnostic, match="must be called") as failure:
+        compile_go('package main;import "unsafe";type R struct{X uint64};var r R;'
+                   'func main(){_=unsafe.Offsetof(r.X);_=unsafe.Offsetof}')
+    assert not isinstance(failure.value, UnsupportedGo)
 
 
 @pytest.mark.parametrize("body", ("_=unsafe.Offsetof(7)", "_=unsafe.Offsetof(r.Unknown)"))
@@ -94,19 +111,19 @@ def test_invalid_field_selection_is_not_a_constant(body):
         compile_go('package main;import "unsafe";var r struct{X int};func main(){'+body+'}')
 
 
-def test_unsupported_unsafe_import_never_becomes_an_empty_package():
-    with pytest.raises(UnsupportedGo, match="package unsafe operations") as failure:
-        compile_go('package main\nimport "unsafe"\nfunc main(){_=unsafe.Sizeof(0)}\n', "size.go")
-    assert (failure.value.filename, failure.value.line, failure.value.column) == ("size.go", 2, 8)
+def test_the_unsafe_import_is_never_an_empty_package():
+    assert str(compile_go('package main\nimport "unsafe"\nfunc main(){_=unsafe.Sizeof(0)}\n', "size.go"))
+    with pytest.raises(GoDiagnostic, match="undefined: unsafe.Missing") as failure:
+        compile_go('package main\nimport "unsafe"\nfunc main(){_=unsafe.Missing(0)}\n', "size.go")
+    assert (failure.value.filename, failure.value.line, failure.value.column) == ("size.go", 3, 22)
 
 
 def test_unowned_unsafe_member_does_not_mask_an_earlier_blocker(monkeypatch):
-    # Go spec, Declarations and scope: the package's declarations are checked
-    # before the unsafe.Pointer use in f's signature, so the blank package
-    # variable is the first unsupported construct.
+    # The package's declarations are checked before f's signature, so the blank
+    # package variable is the first unsupported construct.
     from pcc.frontends.go.lowering import Lowerer
     monkeypatch.setattr(Lowerer, "lower", lambda *_: pytest.fail("unsafe frontier reached IR"))
-    source = 'package main\nimport "unsafe"\nvar _ = 1\nfunc f(p unsafe.Pointer){}\nfunc main(){}\n'
+    source = 'package main\nimport "unsafe"\nvar _ = 1\nfunc f() unsafe.Pointer {return nil}\nfunc main(){}\n'
     with pytest.raises(UnsupportedGo) as failure:
         compile_go(source, "blank.go")
     assert failure.value.code == "go.unsupported.blank-package-variables"
@@ -115,18 +132,24 @@ def test_unowned_unsafe_member_does_not_mask_an_earlier_blocker(monkeypatch):
 
 @pytest.mark.parametrize("declaration", (
     "func f(p unsafe.Pointer){}",
-    "func f()(n unsafe.Pointer){return}",
     "type P unsafe.Pointer",
     "var g = unsafe.Sizeof(0)",
 ))
-def test_each_reached_unowned_unsafe_member_fails_at_the_import(declaration, monkeypatch):
+def test_declarations_use_unsafe_members(declaration):
+    # Without the use, the same import is an error.
+    source = 'package main\nimport "unsafe"\n' + declaration + '\nfunc main(){}\n'
+    assert str(compile_go(source, "use.go"))
+    with pytest.raises(GoDiagnostic, match="imported and not used"):
+        compile_go(source.replace(declaration, ""), "use.go")
+
+
+def test_an_unsafe_pointer_result_reports_its_own_gap(monkeypatch):
     from pcc.frontends.go.lowering import Lowerer
     monkeypatch.setattr(Lowerer, "lower", lambda *_: pytest.fail("unsafe frontier reached IR"))
-    source = 'package main\nimport "unsafe"\n' + declaration + '\nfunc main(){}\n'
-    with pytest.raises(UnsupportedGo, match="package unsafe operations") as failure:
-        compile_go(source, "use.go")
-    assert failure.value.code == "go.unsupported.unsafe-operations"
-    assert (failure.value.filename, failure.value.line, failure.value.column) == ("use.go", 2, 8)
+    with pytest.raises(UnsupportedGo) as failure:
+        compile_go('package main\nimport "unsafe"\nfunc f()(n unsafe.Pointer){return}\nfunc main(){}\n', "use.go")
+    assert failure.value.code == "go.unsupported.pointer-signatures"
+    assert (failure.value.filename, failure.value.line, failure.value.column) == ("use.go", 3, 6)
 
 
 def test_shadowed_import_cannot_be_used_by_intrinsic_binding():
@@ -202,9 +225,8 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
     assert (whole.value.filename, whole.value.line, whole.value.column) == (
         original_name, 123, 6)
 
-    # The genuinely independent unsafe.Pointer frontier is not relaxed or
-    # hidden by the new constraint. Use the untouched upstream package that
-    # blocks the enry source closure, including its GC-live Data field.
+    # The untouched upstream package that declares the unsafe.Pointer headers
+    # passes: it declares the records and stores none of them.
     unsafe_name = "src/internal/unsafeheader/unsafeheader.go"
     unsafe_original = plan.original_files[unsafe_name]
     assert hashlib.sha256(unsafe_original).hexdigest() == "aeb2bf9d6c18b361ef4d2830dd63675960268432a4c5dd6131a374d654094da4"
@@ -215,8 +237,12 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
                                                  {"unsafe": "unsafe"}),
         "unsafe": SourceInstance("unsafe", (), {}),
     }
-    with pytest.raises(UnsupportedGo) as unsafe_frontier:
+    analyzed = analyze_source_instances(unsafe_instances, main_instance="main", target_triple=plan.target)
+    assert {"main", "internal/unsafeheader"} <= set(analyzed)
+    # Storing one of them would keep a reference the frontend cannot track.
+    unsafe_instances["main"] = SourceInstance("main", (("m.go",
+        'package main;import h "internal/unsafeheader";func main(){var s h.Slice;_=s}'),),
+        {"internal/unsafeheader": "internal/unsafeheader"})
+    with pytest.raises(UnsupportedGo) as stored:
         analyze_source_instances(unsafe_instances, main_instance="main", target_triple=plan.target)
-    assert unsafe_frontier.value.code == "go.unsupported.unsafe-operations"
-    assert (unsafe_frontier.value.filename, unsafe_frontier.value.line, unsafe_frontier.value.column) == (
-        unsafe_name, 13, 2)
+    assert stored.value.code == "go.unsupported.pointer-storage"

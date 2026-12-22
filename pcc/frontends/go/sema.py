@@ -12,6 +12,9 @@ import re
 import unicodedata
 
 from pcc.frontends.go.diagnostics import UnsupportedGo
+from pcc.frontends.go.unsafe_ops import (
+    UNSAFE, check_call as check_unsafe_call, check_conversion as check_unsafe_conversion, reject_member_value,
+)
 from pcc.frontends.go.variadics import (borrow as borrow_span, checked_span as require_variadic_element,
                                         check_call as check_variadic_call, reserve as reserve_span)
 from pcc.frontends.go.branches import Branches, unlabeled
@@ -37,9 +40,9 @@ from pcc.frontends.go.records import (
 )
 from pcc.frontends.go.types import (
     ArrayType, PointerType, Results, SliceType, TYPE_NAMES, TYPES,
-    result_types, integer_bits, integer_bounds, integer_signed, is_integer, is_string,
+    result_types, integer_bits, integer_bounds, integer_signed, is_integer, is_pointer, is_string,
     is_error_interface, is_float, is_numeric, is_untyped_integer, round_float,
-    same_underlying_ignoring_tags,
+    is_unsafe_pointer, same_underlying_ignoring_tags,
 )
 
 
@@ -80,6 +83,8 @@ class Symbol:
     link_storage: object = None
     static_option_catalog_proof: object = None
     static_catalog_copy: object = None
+    # A local slice made by package unsafe over storage it does not own.
+    borrowed_slice: bool = False
 
 
 def integer_literal(expr):
@@ -175,7 +180,7 @@ def checked_array_type(token, count, element):
     an array cannot hide a pointer/interface/slice-bearing record.
     """
     if not isinstance(element, TypeParameter):
-        if isinstance(underlying(element), PointerType):
+        if is_pointer(element):
             raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                 "pointer-bearing arrays require aggregate lifetime/storage analysis")
         if isinstance(underlying(element), ArrayType) or is_string(element):
@@ -307,9 +312,10 @@ def coerce(expr, dtype):
         failure.managed_plan = plan
         raise failure
     if expr.type == "untyped nil":
-        if not isinstance(underlying(dtype), (PointerType, CallableType)):
+        if not (is_pointer(dtype) or isinstance(underlying(dtype), (CallableType, SliceType))):
             raise GoDiagnostic(expr.token, "cannot use untyped nil as " + str(dtype))
         expr.type = dtype
+        expr.borrowed_slice = isinstance(underlying(dtype), SliceType)
         return
     if expr.type == dtype:
         check_representable(expr)
@@ -418,7 +424,7 @@ def require_value_type(dtype, token, *, declaration=False):
         if interface_type(base.element) is not None:
             raise UnsupportedGo(token, 'go.unsupported.interface-types',
                                 "pointers to interface storage require a runtime storage contract")
-        if isinstance(underlying(base.element), PointerType):
+        if is_pointer(base.element):
             raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                 "pointer-bearing pointees require a recursive lifetime/storage contract")
         require_value_type(base.element, token)
@@ -430,8 +436,8 @@ def require_value_type(dtype, token, *, declaration=False):
             if callable_signature(field.type) is not None:
                 raise UnsupportedGo(token, 'go.unsupported.function-values',
                                     'function-valued record storage is not implemented')
-            if (isinstance(underlying(field.type), PointerType)
-                    and not (declaration and bool_pointer_field_metadata(field.type))):
+            if is_pointer(field.type) and not (declaration and (
+                    bool_pointer_field_metadata(field.type) or is_unsafe_pointer(field.type))):
                 raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                     "pointer-bearing records require aggregate lifetime/storage analysis")
             if interface_type(field.type) is not None:
@@ -460,6 +466,8 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
         if getattr(expr, 'variadic_use', False):
             # Marked only at a specific borrow consumer, not on general loads.
             borrow_span(expr)
+        elif expr.borrowed_slice:
+            require_value_type(underlying(expr.type).element, expr.token)
         elif expr.kind != "type" and not (
                 source_only and expr.kind in {
                     "static_catalog_range", "static_catalog_index", "static_catalog_copy_value",
@@ -472,7 +480,7 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
 
     def statement(stmt):
         for symbol in stmt.symbols:
-            if not (source_only and (symbol.static_catalog_copy is not None
+            if not (symbol.borrowed_slice or source_only and (symbol.static_catalog_copy is not None
                                      or symbol.package_variable and symbol.static_option_catalog_proof is not None)):
                 storage(symbol.type, symbol.token)
         for expr in stmt.exprs + stmt.targets:
@@ -500,6 +508,8 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
         for symbol in function.locals + function.result_symbols:
             if symbol.variadic_formal:
                 require_variadic_element(symbol.type, symbol.token)
+            elif symbol.borrowed_slice:
+                require_value_type(underlying(symbol.type).element, symbol.token)
             elif not (source_only and symbol.static_catalog_copy is not None):
                 storage(symbol.type, symbol.token)
         for expr in function.temporaries:
@@ -786,8 +796,7 @@ class Analyzer:
                     raise UnsupportedGo(function.token, 'go.unsupported.external-function-owner',
                                         "owned native signature or symbol differs from checked source")
                 self.bound_native_functions[function.token.text] = owner
-            if any(isinstance(underlying(dtype), PointerType)
-                   for dtype in result_types(function.result)):
+            if any(is_pointer(dtype) for dtype in result_types(function.result)):
                 raise UnsupportedGo(function.token, 'go.unsupported.pointer-signatures',
                                     "pointer results require an escaping lifetime contract")
             if function.receiver is not None:
@@ -797,13 +806,13 @@ class Analyzer:
                     # storage frontier: **T and *P (P a defined pointer) are not
                     # legal receiver types, rather than unsupported Go methods.
                     base = self.resolve_type(syntax.element)
-                    if isinstance(underlying(base), PointerType):
+                    if is_pointer(base):
                         raise GoDiagnostic(token, "method receiver base cannot be a defined pointer type")
                     receiver_type = PointerType(base)
                 else:
                     receiver_type = self.resolve_type(syntax)
                 dtype = receiver_type.element if isinstance(receiver_type, PointerType) else receiver_type
-                if isinstance(underlying(dtype), PointerType):
+                if is_pointer(dtype):
                     raise GoDiagnostic(token, "method receiver base cannot be a defined pointer type")
                 if isinstance(dtype, DefinedType) and dtype.template is not None:
                     raise GoDiagnostic(token, 'cannot define methods on an alias to an instantiated generic type')
@@ -843,14 +852,6 @@ class Analyzer:
         for function in self.program.functions:
             if not function.declaration_only and function.byte_append_summary is None:
                 self.analyze_function(function)
-        # An unowned unsafe member the binder did not reach (packages.py)
-        # still fails closed at its import before this package can pass, and
-        # before an unbound use could read as an unused import.
-        for file_imports in self.imports.values():
-            for binding in file_imports.values():
-                if binding.unowned_unsafe:
-                    raise UnsupportedGo(binding.token, 'go.unsupported.unsafe-operations',
-                                        "package unsafe operations require pointer and layout semantics, which are not implemented")
         self.program.functions.extend(self.static_procedures)
         for file_imports in self.imports.values():
             for binding in file_imports.values():
@@ -866,9 +867,6 @@ class Analyzer:
             raise GoDiagnostic(token, "undefined imported package " + qualifier)
         if not token.text or unicodedata.category(token.text[0]) != "Lu":
             raise GoDiagnostic(token, "cannot access unexported package member " + token.text)
-        if binding.offsetof_only:
-            raise UnsupportedGo(binding.token, 'go.unsupported.unsafe-operations',
-                                "package unsafe operations require pointer and layout semantics, which are not implemented")
         surface = getattr(binding.analyzer, "owned_surface", None)
         if surface is not None and token.text not in surface:
             raise UnsupportedGo(token, 'go.unsupported.owned-runtime-surface',
@@ -1129,7 +1127,7 @@ class Analyzer:
             if interface_type(element) is not None:
                 raise UnsupportedGo(dtype.token, 'go.unsupported.interface-types',
                                     "pointers to interface storage require a runtime storage contract")
-            if isinstance(underlying(element), PointerType):
+            if is_pointer(element):
                 raise UnsupportedGo(dtype.token, 'go.unsupported.pointer-storage',
                                     "pointer-bearing pointees require a recursive lifetime/storage contract")
             return PointerType(element)
@@ -1175,7 +1173,7 @@ class Analyzer:
                         declaration = self.declarations_by_identity.get(target)
                         if declaration is not None and not declaration.resolving:
                             self.complete_named_identity(target)
-                    if interface_type(target) is not None or isinstance(underlying(target), PointerType):
+                    if interface_type(target) is not None or is_pointer(target):
                         raise GoDiagnostic(token, "embedded field cannot point to an interface or pointer type")
                     raise UnsupportedGo(token, 'go.unsupported.embedded-fields',
                                         "embedded pointer fields require lifetime storage and receiver adjustment")
@@ -1336,7 +1334,7 @@ class Analyzer:
         if symbol.package_variable and interface_type(symbol.type) is not None:
             raise UnsupportedGo(symbol.token, 'go.unsupported.interface-types',
                                 "package interface storage requires runtime initialization and symbol ownership")
-        if symbol.package_variable and isinstance(underlying(symbol.type), PointerType):
+        if symbol.package_variable and is_pointer(symbol.type):
             raise UnsupportedGo(symbol.token, 'go.unsupported.pointer-storage',
                                 "package pointer storage requires an escape and initialization contract")
         expr = symbol.declaration
@@ -1349,7 +1347,7 @@ class Analyzer:
                 if interface_type(dtype) is not None:
                     raise UnsupportedGo(symbol.token, 'go.unsupported.interface-types',
                                         "package interface storage requires runtime initialization and symbol ownership")
-                if isinstance(underlying(dtype), PointerType):
+                if is_pointer(dtype):
                     raise UnsupportedGo(symbol.token, 'go.unsupported.pointer-storage',
                                         "package pointer storage requires an escape and initialization contract")
                 symbol.initializer = self.static_initializer(expr)
@@ -1461,9 +1459,11 @@ class Analyzer:
         proof = getattr(self.function, "bounded_byte_proof", None)
         return self.source_only and proof is not None and proof.local == name
 
-    def declare(self, token, dtype, constant=None):
+    def declare(self, token, dtype, constant=None, *, borrowed_slice=False):
         catalog = self.static_catalog_copy_catalog if token is self.static_catalog_copy_token else None
-        if (catalog is None and not (dtype == SliceType("uintptr") and self.scalar_owner_local(token.text))
+        if borrowed_slice:
+            require_value_type(underlying(dtype).element, token)
+        elif (catalog is None and not (dtype == SliceType("uintptr") and self.scalar_owner_local(token.text))
                 and not (dtype == SliceType("uint8") and self.bounded_byte_local(token.text))):
             require_value_type(dtype, token)
         self.check_name(token, local_value=True)
@@ -1473,7 +1473,7 @@ class Analyzer:
             raise GoDiagnostic(token, "redeclaration in this block: " + token.text)
         symbol = Symbol(token, dtype, constant=constant, depth=len(self.scopes),
                         iteration_binding=self.iteration_binding or self.branches.reentered(token),
-                        static_catalog_copy=catalog)
+                        static_catalog_copy=catalog, borrowed_slice=borrowed_slice)
         if token.text != "_":
             self.scopes[-1][token.text] = symbol
         if constant is None:
@@ -1513,7 +1513,7 @@ class Analyzer:
                                 "addressed composite literals require distinct allocation/lifetime analysis")
         if not arg.addressable:
             raise GoDiagnostic(token, "address operator requires an addressable operand")
-        if isinstance(underlying(arg.type), PointerType):
+        if is_pointer(arg.type):
             raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                 "pointer-bearing pointees require a recursive lifetime/storage contract")
         if interface_type(arg.type) is not None:
@@ -1673,7 +1673,7 @@ class Analyzer:
                 if expr.type == "void":
                     raise GoDiagnostic(expr.token, "void function call used as a value")
                 coerce(expr, default_type(expr.type) if target.value == "_" else target.type)
-                if target.value != "_" and isinstance(underlying(target.type), PointerType):
+                if target.value != "_" and is_pointer(target.type):
                     self.pointer_store(expr, target.storage_depth, target.token)
             return
         if kind in ("var", "const", ":="):
@@ -1717,10 +1717,11 @@ class Analyzer:
                         if expr.constant is None:
                             raise GoDiagnostic(token, "const initializer is not a constant")
                         constant = expr.constant
-                    symbol = self.declare(token, dtype, constant)
+                    symbol = self.declare(token, dtype, constant,
+                                          borrowed_slice=expr is not None and expr.borrowed_slice)
                     if token.text != "_":
                         new_count += 1
-                if isinstance(underlying(symbol.type), PointerType) and token.text != "_":
+                if is_pointer(symbol.type) and token.text != "_":
                     self.pointer_store(expr, symbol.depth, token)
                 statement.symbols.append(symbol)
             if kind == ":=" and not new_count:
@@ -1812,7 +1813,7 @@ class Analyzer:
             # The equality checker owns assignability, pointer identity and
             # aggregate value comparison. Lowering captures the selector once.
             if not (is_numeric(selector.type) or is_boolean(selector.type) or is_string(selector.type)
-                    or isinstance(underlying(selector.type), (PointerType, ArrayType, StructType))
+                    or is_pointer(selector.type) or isinstance(underlying(selector.type), (ArrayType, StructType))
                     or isinstance(selector.type, TypeParameter) and comparable(selector.type)):
                 raise GoDiagnostic(selector.token, "switch requires a comparable type")
             if contains_parameter(selector.type) and not comparable(selector.type):
@@ -2173,6 +2174,15 @@ class Analyzer:
                         raise GoDiagnostic(expr.token, "slice indices are not in ascending order")
                     expr.kind, expr.type = "bounded_byte_view", dtype
                     return
+                if base.borrowed_slice and maximum is None:
+                    if (low is not None and high is not None and low.constant is not None
+                            and high.constant is not None and low.constant > high.constant):
+                        raise GoDiagnostic(expr.token, "slice indices are not in ascending order")
+                    borrow_span(base)
+                    expr.kind, expr.type, expr.borrowed_slice = "slice_view", base.type, True
+                    if self.function is not None:
+                        self.function.temporaries.append(expr)
+                    return
                 if (isinstance(dtype, SliceType) and maximum is None and
                         all(n is None or n.constant == 0 for n in (low,high))):
                     # [:] and [:0] need no panic path on any slice, including
@@ -2275,6 +2285,17 @@ class Analyzer:
                 # expression even when both operands happen to be constant.
                 expr.type = "uint8"
                 return
+            if base.borrowed_slice:
+                if not is_integer(index.type):
+                    raise GoDiagnostic(index.token, "slice index must be an integer")
+                if index.constant is not None and not 0 <= index.constant <= integer_bounds("int")[1]:
+                    raise GoDiagnostic(index.token, "slice index must be nonnegative and representable as int")
+                coerce(index, default_type(index.type))
+                borrow_span(base)
+                # The element is storage of the slice's source, whatever the
+                # slice variable is; pointer flow knows that storage's region.
+                expr.kind, expr.type, expr.addressable = "slice_index", underlying(base.type).element, True
+                return
             if (base.type == SliceType("uintptr") and self.managed_scalar_execution
                     and self.function.scalar_slice_consumer_proof is not None
                     and self.scalar_owner_local(base.token.text)):
@@ -2355,7 +2376,8 @@ class Analyzer:
                 expr.type, expr.constant, expr.symbol = symbol.type, symbol.constant, symbol
                 expr.addressable = symbol.constant is None
                 expr.storage_depth, expr.iteration_binding = symbol.depth, symbol.iteration_binding
-                if isinstance(underlying(symbol.type), PointerType):
+                expr.borrowed_slice = symbol.borrowed_slice
+                if is_pointer(symbol.type):
                     expr.pointer_depth = symbol.depth
             return
         if kind == "selector":
@@ -2386,6 +2408,8 @@ class Analyzer:
                 if base.parenthesized:
                     raise GoDiagnostic(base.token, "selector requires an unparenthesized imported package name")
                 imported = self.imported(base.value, expr.token)
+                if imported is UNSAFE:
+                    reject_member_value(expr)
                 if expr.value in imported.functions and imported.functions[expr.value].type_parameters:
                     raise UnsupportedGo(expr.token, 'go.unsupported.generic-boundaries',
                                         'generic function values require direct instantiation calls')
@@ -2487,13 +2511,12 @@ class Analyzer:
                 if binding is not None and not shadowed:
                     if base.parenthesized:
                         raise GoDiagnostic(base.token, "selector requires an unparenthesized imported package name")
-                    if binding.offsetof_only:
-                        from pcc.frontends.go.unsafe_layout import resolve_offsetof
-                        resolve_offsetof(self, expr, binding)
-                        return
                     owner = self.imported(base.value, expr.token)
                     if name in owner.types:
                         self.conversion(expr, owner.resolve_type_declaration(owner.types[name]))
+                        return
+                    if owner is UNSAFE:
+                        check_unsafe_call(self, expr)
                         return
                     function = owner.functions.get(name)
                     if function is None and name in owner.globals:
@@ -2728,7 +2751,7 @@ class Analyzer:
             if interface_type(element) is not None:
                 raise UnsupportedGo(expr.token, 'go.unsupported.interface-types',
                                     "pointers to interface storage require a runtime storage contract")
-            if isinstance(underlying(element), PointerType):
+            if is_pointer(element):
                 raise UnsupportedGo(expr.token, 'go.unsupported.pointer-storage',
                                     "pointer-bearing pointees require a recursive lifetime/storage contract")
             return PointerType(element)
@@ -2855,6 +2878,9 @@ class Analyzer:
                 raise GoDiagnostic(expr.token, f"invalid conversion from {arg.type} to {target}")
             expr.type = target
             return
+        if is_unsafe_pointer(target) or is_unsafe_pointer(arg.type):
+            check_unsafe_conversion(expr, arg, target)
+            return
         if isinstance(underlying(target), PointerType):
             if arg.type == "untyped nil":
                 coerce(arg, target)
@@ -2893,6 +2919,10 @@ class Analyzer:
                 codepoint = 0xfffd
             expr.type, expr.constant = target, chr(codepoint).encode("utf-8")
             return
+        source = underlying(arg.type)
+        if is_string(target) and isinstance(source, SliceType) and underlying(source.element) in ("uint8", "int32"):
+            raise UnsupportedGo(expr.token, 'go.unsupported.dynamic-string-conversion',
+                                "slice-to-string conversion requires shared-runtime allocation support")
         if not (same_underlying_ignoring_tags(target, arg.type) or
                 is_numeric(target) and is_numeric(arg.type) or
                 is_boolean(target) and is_boolean(arg.type) or
@@ -3055,7 +3085,7 @@ class Analyzer:
                 self.function.temporaries.extend((left, right))
             expr.kind, expr.type = "aggregate_compare", "untyped bool"
             return
-        if isinstance(underlying(left.type), PointerType) or isinstance(underlying(right.type), PointerType):
+        if is_pointer(left.type) or is_pointer(right.type):
             if op not in ("==", "!="):
                 raise GoDiagnostic(expr.token, "pointers permit only equality and inequality operators")
             if left.type == "untyped nil":

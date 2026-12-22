@@ -94,6 +94,8 @@ CASES = [
     ('external-function-owner', original('func External()')),
     # No supplied package defines dep.X (test_linkname_link).
     ('linkname-directives', 'package main\nimport _ "unsafe"\n//go:linkname X dep.X\nvar X int\nfunc main(){}\n'),
+    # A string seen through an unsafe.Pointer still has no provenance contract.
+    ('unsafe-operations', 'package main;import "unsafe";func main(){s:="a";_=unsafe.Pointer(&s)}'),
 ]
 
 
@@ -123,6 +125,8 @@ GRADUATED_INIT_FUNCTION_CASE = ('package-initialization', original('func init(){
 # The one-name form exports X and keeps its storage (test_linkname_directives).
 GRADUATED_LINKNAME_CASE = ('linkname-directives',
                            'package main\nimport _ "unsafe"\n//go:linkname X\nvar X int\nfunc main(){}\n')
+# Package unsafe is implemented (test_unsafe_operations).
+GRADUATED_UNSAFE_CASE = ('unsafe-operations', 'package main;import "unsafe";func main(){_=unsafe.Sizeof(0)}')
 RETIRED_DOT_IMPORT_CASE = ('dot-imports', 'package main;import . "local";func main(){}')
 # Exact historical input/index retained. It now reaches missing supplied source
 # (or unused import with that source), not positive program acceptance.
@@ -135,7 +139,7 @@ GRADUATED_CASES = (GRADUATED_SIGNED_SHIFT_CASE, GRADUATED_RECEIVER_CASE, GRADUAT
                   GRADUATED_STRUCT_TAG_CASE, GRADUATED_BLANK_FUNCTION_CASE, GRADUATED_BLANK_TYPE_CASE,
                   GRADUATED_RECORD_ARRAY_CASE, *GRADUATED_AGGREGATE_CASES, GRADUATED_DIVISION_CASE,
                   GRADUATED_LOCAL_TYPE_CASE, GRADUATED_FUNCTION_TYPE_CASE,
-                  GRADUATED_INIT_FUNCTION_CASE, GRADUATED_LINKNAME_CASE)
+                  GRADUATED_INIT_FUNCTION_CASE, GRADUATED_LINKNAME_CASE, GRADUATED_UNSAFE_CASE)
 assert all(CASES.count(case) == 1 for case in GRADUATED_CASES)
 assert all(CASES.count(case) == 1 for case in RETIRED_CASES)
 ACTIVE_CASES = [(i, name, text) for i, (name, text) in enumerate(CASES)

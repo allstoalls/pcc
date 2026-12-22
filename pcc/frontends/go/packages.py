@@ -21,7 +21,7 @@ from pcc.frontends.go.records import NativeFunctionBinding
 from pcc.frontends.go.sema import Analyzer, PREDECLARED, validate_value_types
 from pcc.frontends.go.syntax import GoDiagnostic, GoParser, Program
 from pcc.frontends.go.types import supported_target
-from pcc.frontends.go.unsafe_layout import offsetof_only_import
+from pcc.frontends.go.unsafe_ops import UNSAFE
 
 
 # Package runtime's Error interface (the contract of Go's runtime/error.go):
@@ -46,10 +46,6 @@ class ImportBinding:
     alias: str
     analyzer: object
     used: bool = False
-    offsetof_only: bool = False
-    # The file also names an unowned unsafe member (anything but a direct
-    # Offsetof call). Analyzer.analyze reports it after earlier blockers.
-    unowned_unsafe: bool = False
 
 
 @dataclass(frozen=True)
@@ -164,22 +160,20 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                 if imported.alias == "_":
                     continue
                 alias = imported.alias or "unsafe"
-                if (alias == "." or alias in PREDECLARED
-                        or not supported_target(target_triple)):
+                if alias == ".":
                     raise UnsupportedGo(imported.token, "go.unsupported.unsafe-operations",
-                                        "package unsafe operations require pointer and layout semantics, which are not implemented")
+                                        "dot imports of package unsafe are not implemented")
+                if alias in PREDECLARED:
+                    raise UnsupportedGo(imported.token, "go.unsupported.predeclared-shadowing",
+                                        "import alias shadows predeclared name " + alias)
+                if not supported_target(target_triple):
+                    raise GoDiagnostic(imported.token, "Go scalar frontend requires a supported 64-bit target")
                 file_imports = imports.setdefault(imported.token.filename, {})
                 if alias in file_imports:
                     raise GoDiagnostic(imported.token, "duplicate import name " + alias)
-                # This is an intrinsic binding, not a synthetic source package.
-                # No value, type, address, assembly or runtime ABI is supplied.
-                # Unowned members stay an import-position gap, but no longer
-                # mask the package's earlier blockers or its other imports:
-                # the binder fails closed at each one it reaches, and the
-                # analyzer reports the rest before the package can pass.
-                file_imports[alias] = ImportBinding(
-                    imported.token, alias, None, offsetof_only=True,
-                    unowned_unsafe=not offsetof_only_import(units, imported.token.filename, alias))
+                # The compiler owns the whole package (unsafe_ops.py). It has
+                # no source, storage, initialization or symbol of its own.
+                file_imports[alias] = ImportBinding(imported.token, alias, UNSAFE)
                 continue
             dependency = visit(destination, imported.token)
             dependency_paths.append(destination)

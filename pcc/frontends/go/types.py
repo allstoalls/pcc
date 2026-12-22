@@ -35,6 +35,20 @@ class PointerType:
         return "*" + str(self.element)
 
 
+# Package unsafe's Pointer: a named basic type whose value is an address and a
+# reference to the storage it points into, never an integer.
+UNSAFE_POINTER = "unsafe.Pointer"
+
+
+def is_unsafe_pointer(dtype):
+    return underlying(dtype) == UNSAFE_POINTER
+
+
+def is_pointer(dtype):
+    """*T, unsafe.Pointer and every type defined from them."""
+    return isinstance(underlying(dtype), PointerType) or is_unsafe_pointer(dtype)
+
+
 @dataclass(frozen=True)
 class SliceType:
     """Go []T identity; only call-bounded variadic formals currently have storage."""

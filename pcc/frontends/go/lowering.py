@@ -14,7 +14,11 @@ from pcc.frontends.go.managed_objects import static_string_plan
 from pcc.frontends.go.records import StructType, underlying
 from pcc.frontends.go.types import (
     ArrayType, PointerType, SliceType, Results, result_types, integer_bits, integer_signed, is_string,
-    is_error_interface, is_float, float_bits,
+    is_error_interface, is_float, is_pointer, is_unsafe_pointer, float_bits,
+)
+from pcc.frontends.go.unsafe_ops import (
+    lower_expression as lower_unsafe, lower_pointer_conversion, lower_slice_view,
+    panic_unless, require_panic_target, word_operand,
 )
 
 
@@ -46,6 +50,8 @@ def ir_type(dtype):
         return ir.LiteralStructType([ir_type(dtype.element).as_pointer(), ir.IntType(64), ir.IntType(64)])
     if isinstance(dtype, PointerType):
         return ir_type(dtype.element).as_pointer()
+    if is_unsafe_pointer(dtype):
+        return ir.IntType(8).as_pointer()
     if isinstance(dtype, StructType):
         return ir.LiteralStructType([ir_type(field.type) for field in dtype.fields])
     if isinstance(dtype, Results):
@@ -61,6 +67,15 @@ def ir_type(dtype):
     if is_float(dtype):
         return ir.FloatType() if float_bits(dtype) == 32 else ir.DoubleType()
     return ir.IntType(integer_bits(dtype))
+
+
+def indexes_slice(target):
+    """Whether storing to target needs a run-time slice bounds check."""
+    while target.kind in ("field", "index", "slice_index"):
+        if target.kind == "slice_index":
+            return True
+        target = target.args[0]
+    return False
 
 
 def scalar_constant(dtype, value):
@@ -127,7 +142,8 @@ class Lowerer:
         return self.builder.load(self.string_descriptors[data])
 
     def zero(self, dtype):
-        null_zero = is_error_interface(dtype) or isinstance(underlying(dtype), (ArrayType, StructType, PointerType, CallableType))
+        null_zero = (is_error_interface(dtype) or is_pointer(dtype) or
+                     isinstance(underlying(dtype), (ArrayType, StructType, CallableType)))
         if is_string(dtype):
             return self.string_constant(b"")
         return ir.Constant(ir_type(dtype), None) if null_zero else scalar_constant(dtype, 0)
@@ -246,12 +262,21 @@ class Lowerer:
             # Phase one evaluates LHS index operands and every RHS, left to
             # right; phase two commits stores left to right. Array SSA loads
             # are value snapshots, never an implicit pointer/decay alias.
-            targets = [None if target.kind == "name" and target.value == "_" else self.address(target)
-                       for target in statement.targets]
+            targets, captured = [], []
+            for target in statement.targets:
+                if target.kind == "name" and target.value == "_":
+                    targets.append(None)
+                elif indexes_slice(target):
+                    self.capture_target(target, captured)
+                    targets.append(target)
+                else:
+                    targets.append(self.address(target))
             values = self.values(statement.exprs)
-            for target, value in zip(targets, values):
+            for source, target, value in zip(statement.targets, targets, values):
                 if target is not None:
-                    self.builder.store(value, target)
+                    self.builder.store(value, self.address(target) if target is source else target)
+            for operand in captured:
+                del self.saved_values[id(operand)]
             return
         if kind in ("++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "&^=", "<<=", ">>="):
             target = statement.targets[0]
@@ -408,7 +433,7 @@ class Lowerer:
                         # never exposed for user mutation. No panic shortcut.
                         if span_range:
                             # index is strictly below the captured length.
-                            address = self.builder.gep(data,[index])
+                            address = self.span_element_address(data, dtype.element, index)
                         else:
                             storage = self.temps[id(ranged)]
                             if pointer_range:
@@ -500,7 +525,42 @@ class Lowerer:
                 extend = self.builder.sext if integer_signed(index.type) else self.builder.zext
                 offset = extend(offset, ir.IntType(64))
             return self.array_element_address(storage, expr.type, offset)
+        if expr.kind == "slice_index":
+            base, index = expr.args
+            span = self.expression(base)
+            offset = word_operand(self, index, ir)
+            length = self.builder.extract_value(span, 1)
+            require_panic_target(self, expr)
+            panic_unless(self, self.builder.icmp_unsigned("<", offset, length), "slice_index",
+                         lambda: self.builtin_io.string_bounds_panic(
+                             offset, length, signed=integer_signed(index.type), mode="index"))
+            return self.span_element_address(self.builder.extract_value(span, 0), expr.type, offset)
         raise AssertionError("unlowered address: " + expr.kind)
+
+    def capture_target(self, expr, captured):
+        """Evaluate the operands of an assignment target that indexes a slice.
+
+        https://go.dev/ref/spec#Assignment_statements: operands on both sides
+        are evaluated first; the store, and so the bounds panic, comes later.
+        """
+        if expr.kind == "slice_index" or expr.kind == "index":
+            operands = expr.args
+        elif expr.kind == "dereference":
+            operands = expr.args[:1]
+        else:
+            operands = []
+        for position, operand in enumerate(operands):
+            if expr.kind == "index" and position == 0:
+                self.capture_target(operand, captured)
+            else:
+                self.saved_values[id(operand)] = self.expression(operand)
+                captured.append(operand)
+        if expr.kind == "field":
+            self.capture_target(expr.args[0], captured)
+
+    def span_element_address(self, data, element_type, index):
+        """The same rule for a slice's data pointer, already checked by its length."""
+        return data if zero_sized(element_type) else self.builder.gep(data, [index])
 
     def array_element_address(self, storage, element_type, index):
         # The caller has already evaluated the index and Sema has proved its
@@ -674,8 +734,12 @@ class Lowerer:
             if expr.addressable:
                 return self.builder.load(self.address(expr))
             return self.builder.extract_value(self.expression(expr.args[0]), expr.indices[0])
-        if expr.kind in ("name", "selector", "index"):
+        if expr.kind in ("name", "selector", "index", "slice_index"):
             return self.builder.load(self.address(expr))
+        if expr.kind == "slice_view":
+            return lower_slice_view(self, expr, ir)
+        if expr.kind.startswith("unsafe_") or expr.kind == "generic_layout":
+            return lower_unsafe(self, expr, ir)
         if expr.kind == "builtin_io":
             return self.builtin_io.emit(expr)
         if expr.kind == "call":
@@ -695,6 +759,8 @@ class Lowerer:
                 target = ir_type(expr.type)
                 if value.type == target:
                     return value
+                if is_pointer(expr.type) or is_pointer(expr.args[0].type):
+                    return lower_pointer_conversion(self, value, target, ir)
                 if is_float(expr.type) or is_float(expr.args[0].type):
                     return self.numeric_conversion(value, expr.args[0].type, expr.type)
                 if value.type.width > target.width:
@@ -730,7 +796,7 @@ class Lowerer:
                         "*": self.builder.fmul, "/": self.builder.fdiv}[op](left, right)
             if op in ("==", "!=", "<", "<=", ">", ">="):
                 dtype = underlying(expr.args[0].type)
-                compare = (self.builder.icmp_unsigned if isinstance(dtype, PointerType) else
+                compare = (self.builder.icmp_unsigned if is_pointer(dtype) else
                            self.builder.icmp_signed if dtype in ("bool", "untyped bool") or integer_signed(dtype)
                            else self.builder.icmp_unsigned)
                 return compare(op, left, right)

@@ -125,7 +125,8 @@ class LockedGoSourcePlan:
         out=[]
         for path in sorted(set(paths)):
             pkg=self.packages[path]
-            if runtime_owner(path):
+            # The compiler implements package unsafe itself (unsafe_ops.py).
+            if runtime_owner(path) and path!='unsafe':
                 out.append((path,'PCC runtime/intrinsic owner',()))
             if pkg.assembly:
                 out.append((path,'Go assembly/ABI owner',pkg.assembly))

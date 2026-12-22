@@ -20,6 +20,10 @@ def checked_span(dtype, token):
 
 
 def borrow(expr):
+    if expr.borrowed_slice:
+        # Another owner keeps this storage live; pointer_flow proves the region.
+        expr.variadic_use = True
+        return
     if not (expr.kind == 'name' and getattr(expr.symbol, 'variadic_formal', False)
             or expr.kind == 'variadic_view' and expr.args[0].variadic_use):
         raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
@@ -127,7 +131,8 @@ def clear_span(lower, expr, ir, ir_type):
     i.add_incoming(ir.Constant(ir.IntType(64),0),start)
     b.cbranch(b.icmp_unsigned('<',i,length),write,done)
     b.position_at_end(write)
-    b.store(lower.zero(expr.type.element),b.gep(ptr,[i]))
+    element=expr.type.element
+    b.store(lower.zero(element),lower.span_element_address(ptr,element,i))
     next_i=b.add(i,ir.Constant(ir.IntType(64),1))
     b.branch(check);i.add_incoming(next_i,write)
     b.position_at_end(done)

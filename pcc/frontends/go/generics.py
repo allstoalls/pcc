@@ -14,7 +14,7 @@ from pcc.frontends.go.records import DefinedType, InterfaceType, StructType, is_
 from pcc.frontends.go.interface_methods import interface_type
 from pcc.frontends.go.syntax import TypeSetSyntax
 from pcc.frontends.go.types import (
-    ArrayType, PointerType, Results, SliceType, TYPE_NAMES, is_float, is_integer, is_string,
+    ArrayType, PointerType, Results, SliceType, TYPE_NAMES, is_float, is_integer, is_pointer, is_string,
 )
 
 MAX_FUNCTION_INSTANCES = 128
@@ -216,7 +216,7 @@ def comparable(dtype):
         # Interface comparison is legal, but dynamic values may panic.
         # Instantiation/value admission retains its separate capability gate.
         return True
-    return (isinstance(dtype, PointerType) or is_integer(dtype) or is_float(dtype)
+    return (is_pointer(dtype) or is_integer(dtype) or is_float(dtype)
             or is_string(dtype) or dtype == 'bool')
 
 
@@ -228,6 +228,8 @@ class GenericSession:
         self.parameters = {}
         self.owners = {}
         self.raw_bodies = {}
+        # Calls of unsafe.Sizeof and the like that depend on a type parameter.
+        self.variable_layouts = set()
         self.abstract_calls = []
 
     def parameter_scope(self, owner, specs, identity):
@@ -373,7 +375,7 @@ class GenericSession:
             if interface_type(argument) is not None:
                 raise UnsupportedGo(function.token, 'go.unsupported.generic-boundaries',
                                     'interface type arguments require abstract dynamic-value checking')
-            if isinstance(underlying(argument), PointerType):
+            if is_pointer(argument):
                 raise UnsupportedGo(function.token, 'go.unsupported.generic-boundaries',
                                     'pointer type arguments require an abstract escape/result contract')
             require_constraint(parameter, argument, function.token)

@@ -586,6 +586,38 @@ receiver method-set work is a separate Stage B implementation below; the old
 Stage A receipts do not qualify its new source bytes.
 
 
+### Package unsafe
+
+The compiler implements the package itself (`unsafe_ops.py`, `unsafe_layout.py`);
+it has no source, storage or symbols. Tests: `tests/go/test_unsafe_operations.py`.
+
+- `Sizeof`, `Alignof` and `Offsetof` are `uintptr` constants from the backend's
+  own layout of the selected target. Operands are checked, not evaluated. The
+  result is not a constant when its type depends on a type parameter. Go pads a
+  record that ends in a zero-sized field and the backend does not, so that
+  record is refused.
+- `unsafe.Pointer` converts to and from `*T` and `uintptr`, compares with `nil`
+  and other pointers, and passes as a direct argument. It keeps the nullness and
+  storage region of its source, so it follows the pointer rules above. A
+  `uintptr` is an integer and keeps nothing alive.
+  `unsafe.Pointer(uintptr(p) + offset)`, also with `-` and `&^`, must be one
+  expression. An address read back from a `uintptr` variable cannot be
+  dereferenced.
+- `Slice` checks its length at run time and returns a view of existing storage.
+  A local variable can hold the view, and it supports indexing with a bounds
+  panic, `s[low:high]`, `range`, `len`, `cap`, `clear`, comparison with `nil`,
+  a variadic spread and `SliceData`. It is not an allocated slice: it cannot be
+  returned, passed as a `[]T` parameter or stored elsewhere.
+- `String` over frame or caller storage stays in local variables. Over package
+  storage, or bytes from `StringData`, it is an ordinary string.
+- Refused with `go.unsupported.unsafe-operations`: converting a pointer to
+  storage that holds a string or a pointer, because the reference would be
+  hidden, and `import . "unsafe"`.
+- A record type with an `unsafe.Pointer` field can be declared and measured, but
+  no value of it can be stored. Arrays of `unsafe.Pointer` and package variables
+  of that type stay `go.unsupported.pointer-storage`.
+
+
 ### Pointer-to-array range
 
 Range over existing `*[N]E` values and their admitted defined/alias types uses

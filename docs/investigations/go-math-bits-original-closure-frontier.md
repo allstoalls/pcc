@@ -805,3 +805,26 @@ probe advanced to the unsafe import at `internal/bytealg/bytealg.go:9:2`.
 This is not native package admission. The next recommended unit is
 the shared managed-object design, not another shape-specific source
 admission.
+
+## Package unsafe and the shared-heap boundary (2026-12-23)
+
+The compiler now implements package `unsafe`, so the original
+`internal/unsafeheader` passes. Both pinned closures (go-enry's `bytes` and
+`regexp`, and the external math/bits tests) stop in the next package at
+`internal/abi/abi.go:38:7`, `Ptrs [IntArgRegs]unsafe.Pointer`, with
+`go.unsupported.pointer-storage`. The exact-instance analysis still stops at
+the bodyless `MakeNoZero`, `internal/bytealg/bytealg.go:123:6`.
+
+This boundary is storage that holds references, not syntax. `internal/abi` also
+needs recursive pointer records, pointer results and package slices. Admitting
+them needs the shared collector to provide, for every supported target:
+
+- allocation with a pointer map for references stored between scalar fields;
+- the owner of an interior pointer, for `unsafe.Pointer`, slices and strings;
+- roots for Go frames and package variables, and barriers for pointer stores;
+- availability in the default runtime archive. The current opt-in envelope is
+  Linux x86-64 only, keeps references outside the scalar payload and admits one
+  mutator at a time.
+
+`defer`, `recover` and goroutines additionally need shared unwinding and
+scheduler entry points.

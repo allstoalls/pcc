@@ -342,6 +342,10 @@ class Expr:
     # see actual operands in source order, never placeholder expressions.
     slice_bounds: tuple = ()
     spread: object = None
+    # A slice value over storage another owner keeps live (unsafe.Slice).
+    borrowed_slice: bool = False
+    # The pointer p of unsafe.Pointer(uintptr(p) + offset).
+    unsafe_base: object = None
     variadic_use: bool = False
     variadic_mode: str | None = None
     pack_count: int = 0

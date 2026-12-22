@@ -42,8 +42,8 @@ GAPS = (
      'go.unsupported.linkname-directives', (3, 1)),
     ('bound-runtime-error-value', HEADER + '//go:linkname e runtime.divideError\nvar e error\nfunc main(){_=e}\n',
      'go.unsupported.interface-types', (5, 15)),
-    ('named-unsafe-import', 'package main\nimport "unsafe"\nfunc main(){_=unsafe.Sizeof(0)}\n',
-     'go.unsupported.unsafe-operations', (2, 8)),
+    ('unsafe-string-storage', 'package main\nimport "unsafe"\nfunc main(){s:="a";_=unsafe.Pointer(&s)}\n',
+     'go.unsupported.unsafe-operations', (3, 29)),
 )
 
 

@@ -12,7 +12,7 @@ from pcc.frontends.go.diagnostics import UnsupportedGo
 from pcc.frontends.go.branches import walk
 from pcc.frontends.go.records import underlying
 from pcc.frontends.go.types import (
-    ArrayType, PointerType, Results, is_float, is_integer, is_string, result_types,
+    ArrayType, PointerType, Results, is_float, is_integer, is_pointer, is_string, result_types,
 )
 
 
@@ -75,7 +75,13 @@ def static_scalar_field_fact(place):
 
 
 def pointer(dtype):
-    return isinstance(underlying(dtype), PointerType)
+    return is_pointer(dtype)
+
+
+def region_symbol(symbol):
+    """Whether a variable's fact is a pointer fact: a pointer, or a slice that
+    only borrows its storage (unsafe.Slice)."""
+    return pointer(symbol.type) or symbol.borrowed_slice
 
 
 def join(states):
@@ -214,9 +220,14 @@ class Graph:
 
 
 class PointerFlow:
-    def __init__(self, function, callees):
+    def __init__(self, function, callees, *, unsafe_strings=False, addressed=frozenset()):
         self.function = function
         self.callees = callees
+        # Every string is immutable process storage except one unsafe.String
+        # makes over other storage. Only a function that calls it needs the
+        # string rules below, and the set of variables whose address it takes.
+        self.unsafe_strings = unsafe_strings
+        self.addressed = addressed
         self.graph = Graph(function)
         self.owner = function.abi_symbol
         self.incoming = {symbol: CallLifetime(self.owner) for symbol in function.parameters
@@ -225,7 +236,7 @@ class PointerFlow:
     def analyze(self):
         entry = {symbol: (PointerFact(UNKNOWN, frozenset({self.incoming[symbol]}))
                           if symbol in self.incoming else UNPROVEN)
-                 for symbol in self.function.locals if pointer(symbol.type)}
+                 for symbol in self.function.locals if region_symbol(symbol)}
         states = [None] * len(self.graph.nodes)
         states[self.graph.entry] = entry
         pending = deque([self.graph.entry])
@@ -262,17 +273,72 @@ class PointerFlow:
                                 'source control flow does not prove this evaluated indirection nonnil')
         self.require_live(fact, token)
 
+    def string_region(self, expr, state):
+        """Where the bytes of a string live; empty for static storage."""
+        if not self.unsafe_strings or expr.constant is not None or not is_string(expr.type):
+            return frozenset()
+        if expr.kind == 'unsafe_string':
+            fact = self.evaluate(expr.args[0], state, False)
+            return frozenset(item for item in fact.lifetimes if not isinstance(item, StaticLifetime))
+        if expr.kind in ('name', 'selector'):
+            return state.get(expr.symbol, UNPROVEN).lifetimes
+        if expr.kind == 'minmax':
+            return frozenset().union(*[self.string_region(item, state) for item in expr.args])
+        if expr.kind == 'call' and expr.symbol is None or expr.kind in ('string_slice', 'checked_string_slice'):
+            return self.string_region(expr.args[0], state)
+        # Calls return, and memory holds, only strings over static storage.
+        return frozenset()
+
+    def require_static_string(self, expr, state):
+        if self.string_region(expr, state):
+            raise UnsupportedGo(expr.token, 'go.unsupported.pointer-escape',
+                                'string made by unsafe.String over call or frame storage may only be '
+                                'kept in a local variable')
+
+    def string_sources(self, statement, values):
+        """The expression of each assigned value; a call's results have none."""
+        return statement.exprs if len(statement.exprs) == len(values) else [None] * len(values)
+
+    def store_string(self, state, symbol, expr, before, check):
+        region = self.string_region(expr, before) if expr is not None else frozenset()
+        if check and region:
+            if symbol.package_variable or symbol in self.addressed:
+                self.require_static_string(expr, before)
+            self.require_region(region, symbol)
+        state[symbol] = PointerFact(UNKNOWN, region)
+
+    def require_region(self, lifetimes, symbol):
+        for lifetime in lifetimes:
+            if isinstance(lifetime, LocalLifetime) and lifetime.depth > symbol.depth:
+                raise UnsupportedGo(symbol.token, 'go.unsupported.pointer-escape',
+                                    'pointer may outlive its lexical storage region')
+            if isinstance(lifetime, CallLifetime) and symbol.depth < 1:
+                raise UnsupportedGo(symbol.token, 'go.unsupported.pointer-escape',
+                                    'incoming pointer cannot outlive its current call')
+
     def store(self, state, symbol, fact, check):
         if check and fact.nulls & NONNULL:
             self.require_live(fact, symbol.token)
-            for lifetime in fact.lifetimes:
-                if isinstance(lifetime, LocalLifetime) and lifetime.depth > symbol.depth:
-                    raise UnsupportedGo(symbol.token, 'go.unsupported.pointer-escape',
-                                        'pointer may outlive its lexical storage region')
-                if isinstance(lifetime, CallLifetime) and symbol.depth < 1:
-                    raise UnsupportedGo(symbol.token, 'go.unsupported.pointer-escape',
-                                        'incoming pointer cannot outlive its current call')
+            self.require_region(fact.lifetimes, symbol)
         state[symbol] = fact
+
+    def unsafe_value(self, expr, state, check, saved):
+        """The fact of a pointer or borrowed slice made by package unsafe."""
+        facts = [self.evaluate(argument, state, check, saved) for argument in expr.args]
+        source = facts[0]
+        if expr.kind == 'unsafe_string_data':
+            # The data pointer of an empty string may be nil.
+            text = expr.args[0]
+            region = self.string_region(text, state) or frozenset({StaticLifetime('string')})
+            return PointerFact(NONNULL if text.constant else UNKNOWN, region)
+        if expr.kind == 'unsafe_add':
+            # The result points into the same object, which nil does not name.
+            if check:
+                self.require_nonnull(source, expr.token)
+            return PointerFact(NONNULL, source.lifetimes)
+        if check and source.nulls & NONNULL:
+            self.require_live(source, expr.token)
+        return source if expr.kind != 'unsafe_string' else UNPROVEN
 
     def address(self, expr, state, check, saved=frozenset()):
         if expr.kind == 'dereference':
@@ -301,6 +367,11 @@ class PointerFlow:
                 fact = UNPROVEN  # Such an array temporary is not source-addressable.
             self.evaluate(index, state, check, saved)
             return fact
+        if expr.kind == 'slice_index':
+            # The bounds check leaves only elements of a nonnil slice.
+            span = self.evaluate(expr.args[0], state, check, saved)
+            self.evaluate(expr.args[1], state, check, saved)
+            return PointerFact(NONNULL, span.lifetimes)
         raise AssertionError('unrecognized typed Go address: ' + expr.kind)
 
     def evaluate(self, expr, state, check, saved=frozenset()):
@@ -324,7 +395,11 @@ class PointerFlow:
         if kind in ('array', 'struct'):
             for item in expr.args:
                 self.evaluate(item, state, check, saved)
+                if check:
+                    self.require_static_string(item, state)
             return UNPROVEN
+        if kind.startswith('unsafe_'):
+            return self.unsafe_value(expr, state, check, saved)
         if expr.constant is not None:
             # In particular constant array len/cap does not evaluate its
             # operand. Do not manufacture a nonnull fact for that operand.
@@ -338,6 +413,8 @@ class PointerFlow:
             self.evaluate(expr.callee, state, check, saved)
             for argument in expr.args:
                 self.evaluate(argument, state, check, saved)
+                if check:
+                    self.require_static_string(argument, state)
             return UNPROVEN
         if kind == 'call':
             receiver = ([(expr.receiver, self.evaluate(expr.receiver, state, check, saved))]
@@ -345,6 +422,13 @@ class PointerFlow:
             arguments = [self.evaluate(arg, state, check, saved) for arg in expr.args]
             if expr.indirect_receiver and check:
                 self.require_nonnull(arguments[0], expr.token)
+            if expr.unsafe_base is not None:
+                # unsafe.Pointer(uintptr(p) + offset) still refers to p's
+                # storage. The operands were evaluated above, exactly once.
+                base = self.evaluate(expr.unsafe_base, state, False, saved)
+                if check:
+                    self.require_nonnull(base, expr.token)
+                return PointerFact(NONNULL, base.lifetimes)
             if expr.symbol is None:
                 return arguments[0] if pointer(expr.type) else UNPROVEN
             if check:
@@ -353,8 +437,11 @@ class PointerFlow:
                     raise UnsupportedGo(expr.token, 'go.unsupported.pointer-signatures',
                                         'call target lacks a checked original-source non-retention contract')
                 for argument, fact in [*receiver, *zip(expr.args, arguments)]:
-                    if pointer(argument.type) and fact.nulls & NONNULL:
+                    if (pointer(argument.type) or argument.borrowed_slice) and fact.nulls & NONNULL:
                         self.require_live(fact, argument.token)
+                    # The callee may return or store it: every string it can
+                    # see is static storage (string_region).
+                    self.require_static_string(argument, state)
             return UNPROVEN  # Pointer results are not admitted.
         if kind == 'field':
             if expr.addressable:
@@ -364,9 +451,14 @@ class PointerFlow:
             return UNPROVEN
         if kind in ('name', 'selector'):
             return self.pointer_value(expr, state)
-        if kind == 'index' and not isinstance(underlying(expr.args[0].type), str):
+        if kind == 'slice_index' or kind == 'index' and not isinstance(underlying(expr.args[0].type), str):
             self.address(expr, state, check, saved)
             return UNPROVEN
+        if kind == 'slice_view':
+            span = self.evaluate(expr.args[0], state, check, saved)
+            for bound in expr.args[1:]:
+                self.evaluate(bound, state, check, saved)
+            return span
         for argument in expr.args:
             self.evaluate(argument, state, check, saved)
         return UNPROVEN
@@ -374,9 +466,12 @@ class PointerFlow:
     def pointer_value(self, expr, state):
         if expr.kind == 'nil':
             return NULL
-        if expr.kind in ('name', 'selector') and pointer(expr.type):
+        if expr.kind in ('name', 'selector') and (pointer(expr.type) or expr.borrowed_slice):
             return state.get(expr.symbol, UNPROVEN)
-        if expr.kind == 'call' and expr.symbol is None and pointer(expr.type):
+        if expr.kind == 'name' and getattr(expr.symbol, 'variadic_formal', False):
+            # The caller keeps the packed arguments for the whole call.
+            return PointerFact(UNKNOWN, frozenset({CallLifetime(self.owner)}))
+        if expr.kind == 'call' and expr.symbol is None and pointer(expr.type) and expr.unsafe_base is None:
             return self.pointer_value(expr.args[0], state)
         return UNPROVEN
 
@@ -476,15 +571,28 @@ class PointerFlow:
                 if not (target.kind == 'name' and target.value == '_'):
                     self.address(target, state, check)
             values = self.values(statement.exprs, state, check)
-            for target, fact in zip(statement.targets, values):
-                if target.value != '_' and pointer(target.type):
+            strings = self.string_sources(statement, values)
+            for target, fact, source in zip(statement.targets, values, strings):
+                if target.kind == 'name' and target.value == '_':
+                    continue
+                if pointer(target.type) or target.borrowed_slice:
                     self.store(result, target.symbol, fact, check)
+                elif self.unsafe_strings and is_string(target.type):
+                    if target.kind == 'name':
+                        self.store_string(result, target.symbol, source, state, check)
+                    elif check and source is not None:
+                        self.require_static_string(source, state)
             return result
         if kind in ('var', ':='):
             values = self.values(statement.exprs, state, check)
             for index, symbol in enumerate(statement.symbols):
-                if symbol.token.text != '_' and pointer(symbol.type):
+                if symbol.token.text == '_':
+                    continue
+                if region_symbol(symbol):
                     self.store(result, symbol, values[index] if values else NULL, check)
+                elif self.unsafe_strings and is_string(symbol.type):
+                    source = self.string_sources(statement, values)[index] if values else None
+                    self.store_string(result, symbol, source, state, check)
             return result
         if kind in ('++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '&^=', '<<=', '>>='):
             target = statement.targets[0]
@@ -493,6 +601,13 @@ class PointerFlow:
             return result
         for expression in statement.exprs:
             self.evaluate(expression, state, check)
+        if kind == 'return' and check and self.unsafe_strings:
+            for expression in statement.exprs:
+                self.require_static_string(expression, state)
+            for symbol in self.function.result_symbols if not statement.exprs else ():
+                if state.get(symbol, UNPROVEN).lifetimes and is_string(symbol.type):
+                    raise UnsupportedGo(statement.token, 'go.unsupported.pointer-escape',
+                                        'result ' + symbol.token.text + ' holds a string over call or frame storage')
         return result
 
     def transfer(self, node, state, check):
@@ -541,6 +656,7 @@ def validate_pointer_flow(program):
         for nested in statement.body + (statement.otherwise or []) + statement.cases:
             yield from expressions(nested)
 
+    unsafe_strings, addressed = set(), {}
     for function in program.functions:
         pending = [expr for statement in function.body for expr in expressions(statement)]
         seen = set()
@@ -554,9 +670,18 @@ def validate_pointer_flow(program):
                 pending.append(expr.receiver)
             if expr.kind == 'indirect_call':
                 pending.append(expr.callee)
+            if expr.kind == 'unsafe_string':
+                unsafe_strings.add(function.abi_symbol)
+            if expr.kind == 'address':
+                place = expr.args[0]
+                while place.kind in ('field', 'index'):
+                    place = place.args[0]
+                if place.kind == 'name':
+                    addressed.setdefault(function.abi_symbol, set()).add(place.symbol)
             if expr.kind in ('call', 'function_ref') and expr.symbol is not None:
                 if callees.get(expr.symbol.abi_symbol) is not expr.symbol:
                     raise UnsupportedGo(expr.token, 'go.unsupported.pointer-signatures',
                                         'call target lacks a checked original-source non-retention contract')
     for function in program.functions:
-        PointerFlow(function, callees).analyze()
+        PointerFlow(function, callees, unsafe_strings=function.abi_symbol in unsafe_strings,
+                    addressed=addressed.get(function.abi_symbol, frozenset())).analyze()
