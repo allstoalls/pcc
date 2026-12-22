@@ -71,7 +71,7 @@ def test_linux_start_lowers_to_raw_syscalls_and_kernel_stack_contract(
     assert all("@write(" not in line for line in declarations)
     assert all("@_exit(" not in line for line in declarations)
     assert ir_text.count("syscall") >= 2
-    assert re.search(r"define void @_start\(ptr %[^)]+\)", ir_text)
+    assert re.search(r"define external void @_start\(ptr %[^)]+\)", ir_text)
 
     asm = emit_self_asm(ir_text, LINUX_TRIPLE)
     start_body = asm.split("_start:", 1)[1].split(".size _start", 1)[0]

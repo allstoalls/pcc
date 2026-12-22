@@ -184,11 +184,17 @@ class MultiFileCompileTests(unittest.TestCase):
         entry = os.path.join(pkg_dir, "entry.py")
         with open(entry, "w", encoding="utf-8") as fh:
             fh.write("from pkg.provider import Thing\n")
-            fh.write("def later():\n    from pkg.lazy import Lazy\n")
+            fh.write("def later():\n    from pkg.lazy import Lazy\n"
+                     "    from pkg.sub.deep import Deep\n")
         with open(os.path.join(pkg_dir, "provider.py"), "w", encoding="utf-8") as fh:
-            fh.write("class Thing:\n    pass\n")
+            fh.write("class Thing:\n    def later(self):\n        import pkg.optional\n")
         with open(os.path.join(pkg_dir, "lazy.py"), "w", encoding="utf-8") as fh:
             fh.write("class Lazy:\n    pass\n")
+        with open(os.path.join(pkg_dir, "optional.py"), "w", encoding="utf-8") as fh:
+            fh.write("VALUE = 1\n")
+        os.makedirs(os.path.join(pkg_dir, "sub"))
+        with open(os.path.join(pkg_dir, "sub", "deep.py"), "w", encoding="utf-8") as fh:
+            fh.write("class Deep:\n    pass\n")
 
         _srcs, modules = pipeline._collect_multi_source_relative_closure(
             [entry],
@@ -196,7 +202,11 @@ class MultiFileCompileTests(unittest.TestCase):
         )
 
         self.assertIn("pkg.provider", modules)
-        self.assertNotIn("pkg.lazy", modules)
+        # A listed module keeps lazy imports of its direct siblings. Other lazy
+        # imports stay out, whether nested or in a discovered module.
+        self.assertIn("pkg.lazy", modules)
+        self.assertNotIn("pkg.sub.deep", modules)
+        self.assertNotIn("pkg.optional", modules)
 
     def test_multi_compile_backend_self_uses_self_link(self):
         from pcc.frontends.python.pipeline import compile_python_multi
@@ -214,7 +224,7 @@ class MultiFileCompileTests(unittest.TestCase):
             # The pipeline has no external clang link any more; the self
             # backend's linker is the only route.
             with mock.patch(
-                "pcc.frontends.python.pipeline._link_with_self_backend_ir_texts"
+                "pcc.frontends.python.pipeline._link_with_self_backend_direct_artifacts"
             ) as self_link:
                 compile_python_multi(
                     [src],

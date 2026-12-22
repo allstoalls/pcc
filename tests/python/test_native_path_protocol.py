@@ -115,8 +115,9 @@ def test_path_protocol_ir_uses_provider_and_intrinsics(tmp_path):
     ir_text = output.read_text()
     check = _body(ir_text, "user_path_protocol_check")
     assert "@user_os_fspath" in check
-    for intrinsic in ("py_os_getenv", "py_os_getcwd_str", "py_os_path_join"):
-        assert "@" + intrinsic in check
+    # A module attribute can be rebound, so each call reads the live binding.
+    for name in ("getenv", "getcwd", "path", "join"):
+        assert "@.pyattr." + name in check
     for body in (check, _body(ir_text, "user_os_fspath")):
         assert "@py_cpy_" not in body
         assert "strict.nolib.stub" not in body
@@ -184,7 +185,7 @@ def test_diagnostic_span_original_shape_is_not_stubbed(tmp_path):
     ir_text = _compile_diagnostic_entry(tmp_path, emit_llvm_only=True).read_text()
     body = _body(ir_text, "user_pcc_diagnostics_compile_observability__diagnostic_span_from_compile_args")
     assert "@user_os_fspath" in body
-    assert "@.class.os.PathLike" in body
+    assert "@.pyattr.PathLike" in body
     assert "@py_cpy_" not in body
     assert "strict.nolib.stub" not in body
 

@@ -131,8 +131,10 @@ def test_eight_module_export_shards_preserve_provider_and_caller_abi(tmp_path, m
     assert re.search(r"define (?:external )?ptr @user_provider_sum_ints\(ptr", provider_ir)
     assert re.search(r"declare (?:external )?ptr @user_provider_sum_ints\(ptr", consumer_ir)
     assert re.search(r"call ptr[^\n]*@user_provider_sum_ints\(ptr", consumer_ir)
-    assert emit_owned_object(provider_ir, "x86_64-unknown-linux-gnu")[:4] == b"\x7fELF"
-    assert emit_owned_object(consumer_ir, "x86_64-unknown-linux-gnu")[:4] == b"\x7fELF"
+    # A worker declares its target, and the emitter refuses any other one.
+    for worker_ir in (provider_ir, consumer_ir):
+        triple = re.search(r'^target triple = "([^"]+)"$', worker_ir, re.M).group(1)
+        assert emit_owned_object(worker_ir, triple)
 
 
 @pytest.mark.integration

@@ -101,7 +101,7 @@ def test_unannotated_method_real_ir_keeps_pointer_formal(tmp_path, monkeypatch, 
     assert "@py_obj_type_tag(" in body or "@py_obj_isinstance(" in body, body
 
 
-def test_pointer_object_shape_hint_survives_abi_guard(tmp_path, monkeypatch):
+def test_unannotated_object_parameter_reads_its_field_by_name(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 
     _configure(monkeypatch)
@@ -114,9 +114,10 @@ def test_pointer_object_shape_hint_survives_abi_guard(tmp_path, monkeypatch):
     method = re.search(r"^define[^\n]*@[^\n(]*_Machine_step\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
     assert method is not None
     body = method.group(1)
-    assert "@py_instance_get_field(" in body
-    assert re.search(r"\bcall\b[^\n]*@py_list_get(?:item)?\(", body)
-    assert "@py_obj_getattr(" not in body
+    # One typed caller does not prove the class of an unannotated parameter.
+    assert re.search(r"\bcall\b[^\n]*@py_obj_getattr\([^\n]*@\.pyattr\.scratch,", body)
+    assert "@py_instance_get_field(" not in body
+    assert re.search(r"\bcall\b[^\n]*@py_obj_subscript\(", body)
 
 
 @pytest.fixture

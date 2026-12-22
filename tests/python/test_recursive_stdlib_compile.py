@@ -323,7 +323,7 @@ def test_recursive_stdlib_uses_compiled_export_after_native_lowering_declines(
     )
 
     compile_python_multi(
-        [str(src), str(_REPO_ROOT / "pcc" / "stdlib" / "re.py")],
+        [str(src), str(_REPO_ROOT / "pcc" / "stdlib" / "re" / "__init__.py")],
         str(out),
         emit_llvm_only=True,
         entry_module="class_body_regex",

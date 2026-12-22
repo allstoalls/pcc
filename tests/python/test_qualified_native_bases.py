@@ -137,8 +137,24 @@ def test_qualified_base_exports_keep_cross_module_diamond_fields(tmp_path):
     assert [(base.module, base.name) for base in cls.bases] == [("alpha", "Root")]
 
 
-@pytest.mark.parametrize("base", ["MISSING", "VALUE"])
-def test_invalid_qualified_owned_base_is_diagnosed(tmp_path, monkeypatch, capfd, base):
+def test_missing_qualified_base_raises_at_the_class_statement(tmp_path, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python_multi
+
+    provider = tmp_path / "alpha.py"
+    provider.write_text("VALUE = 42\n")
+    source = tmp_path / "invalid.py"
+    source.write_text("import alpha\ntry:\n    class Invalid(alpha.MISSING):\n        pass\n"
+                      "except AttributeError as error:\n    print(error)\n")
+    output = tmp_path / "invalid"
+    compile_python_multi([str(provider), str(source)], str(output),
+                         module_names=["alpha", "invalid"], entry_module="invalid",
+                         backend="self", runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "module 'alpha' has no attribute 'MISSING'\n", "")
+
+
+def test_invalid_qualified_owned_base_is_diagnosed(tmp_path, monkeypatch, capfd):
     from pcc.frontends.python.pipeline import compile_python_multi
     from pcc.frontends.python.codegen.errors import L1CodegenError
     from pcc.frontends.python.codegen.class_gen import ClassLoweringError
@@ -148,14 +164,13 @@ def test_invalid_qualified_owned_base_is_diagnosed(tmp_path, monkeypatch, capfd,
     provider = tmp_path / "alpha.py"
     provider.write_text("VALUE = 42\n")
     source = tmp_path / "invalid.py"
-    source.write_text("import alpha\nclass Invalid(alpha." + base + "):\n    pass\n")
+    source.write_text("import alpha\nclass Invalid(alpha.VALUE):\n    pass\n")
     with pytest.raises((ClassLoweringError, L1CodegenError, RuntimeError)) as caught:
         compile_python_multi([str(provider), str(source)], str(tmp_path / "invalid.ll"),
                              module_names=["alpha", "invalid"], entry_module="invalid",
                              backend="self", emit_llvm_only=True)
     diagnostic = type(caught.value).__name__ + ": " + str(caught.value) + capfd.readouterr().err
-    detail = "is unavailable" if base == "MISSING" else "is not a class"
-    assert "ClassLoweringError: native class base " + detail + ": alpha." + base in diagnostic
+    assert "ClassLoweringError: native class base is not a class: alpha.VALUE" in diagnostic
 
 
 def test_cyclic_qualified_base_exports_are_diagnosed():

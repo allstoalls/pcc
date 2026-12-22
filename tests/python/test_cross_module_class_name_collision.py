@@ -27,7 +27,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
 
 
 _COLLIDING_PROVIDER = '''
@@ -180,20 +179,6 @@ main()
 '''
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "pcc models enum members as integers only: "
-        "class_gen._enum_member_value accepts BoolLit, IntLit and auto(), so a "
-        "string-valued member is not registered in ClassInfo.enum_members at "
-        "all and the class becomes an ordinary class with string class "
-        "attributes.  Both spellings then fail with \"'Severity' object has no "
-        "attribute 'value'\".  pcc/diagnostics.py needs this -- it declares "
-        "class DiagnosticSeverity(str, Enum) and reads self.severity.value in "
-        "to_json and format_compact -- so it is a runtime gap in a closure "
-        "member, independent of the name collision above."
-    ),
-)
 def test_string_valued_enum_members_expose_value(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 

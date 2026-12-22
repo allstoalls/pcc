@@ -235,7 +235,10 @@ def test_function_import_real_ir_binds_owned_local(tmp_path, monkeypatch, scaffo
     body = function.group(1)
     assert "@py_compiled_module_import_by_name(" in body
     assert "@py_obj_getattr(" in body
-    assert "compiled.import.value" in body
+    # The value read from the module goes into a registered root.
+    value = re.search(r"(%[^ ]+) = call ptr \(ptr, ptr\) @py_obj_getattr\([^\n]*@\.pyattr\.VALUES,", body)
+    assert value is not None
+    assert re.search(r"store ptr " + re.escape(value.group(1)) + r", ptr %import\.member\.operand", body)
     assert "@.modvar.import_entry.VALUES" not in body, body
     main_body = re.search(r"^define[^\n]*@[^\n(]*_main\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)
     assert main_body is not None

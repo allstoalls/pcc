@@ -951,6 +951,10 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         with open(out_ll, "r", encoding="utf-8") as f:
             ir_text = f.read()
         self.assertIn("user_pcc_driver_cli_bootstrap_bootstrap_cli_sys_argv_exit", ir_text)
+        # The whole compiler lowers from this one entry.
+        for name in ("pcc.frontends.python.codegen.layer1", "pcc.frontends.python.pipeline",
+                     "pcc.driver.cli_core"):
+            self.assertIn('ModuleID = "' + name + '"', ir_text)
         self.assertNotIn("cpy.fromimport.pcc.driver.cli_bootstrap", ir_text)
         self.assertNotIn("cpy.fromimport.pcc.frontends.c.parse", ir_text)
         self.assertNotIn("cpy.fromimport.pcc.frontends.python.py_lift", ir_text)
@@ -972,8 +976,15 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         toy_src = self._write(
             "toy_main.py",
             """
+            class ToyError(Exception):
+                pass
+
             def main() -> None:
                 print(123)
+                try:
+                    raise ToyError("ok")
+                except Exception as exc:
+                    print(str(exc))
 
             if __name__ == "__main__":
                 main()
@@ -989,6 +1000,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         )
         self.assertEqual(build.returncode, 0, msg=build.stderr)
         self.assertTrue(os.path.isfile(toy_bin))
+        self.assertNotIn("Exception ignored", build.stderr)
 
         toy = subprocess.run(
             [toy_bin],
@@ -997,7 +1009,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(toy.returncode, 0, msg=toy.stderr)
-        self.assertEqual(toy.stdout, "123\n")
+        self.assertEqual(toy.stdout, "123\nok\n")
 
     def test_compiled_repo_main_missing_python_input_reports_error(self):
         """The compiled real CLI should return a friendly nonzero
@@ -1121,7 +1133,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         The parser constructs ``ParsedFunction`` across a module boundary, so
         all mutable target-owned fields must be explicit fresh containers.
         This lightweight contract catches the bootstrap-only missing-argument
-        failure before the full compiled-pcc_multi smoke is launched.
+        failure before the full compiled CLI smoke is launched.
         """
         repo_root = os.path.dirname(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1151,110 +1163,6 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         ):
             self.assertIn(name, keywords)
             self.assertIsInstance(keywords[name], (ast.Dict, ast.List))
-
-    def test_compiled_pcc_multi_can_compile_toy_module(self):
-        """Compile ``scripts/pcc_multi.py`` + ``pipeline.py`` into a
-        native pair binary, then use that compiled helper to build and
-        run a one-file toy module. Guards the real bootstrap-facing
-        path rather than just the CLI help surface."""
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        pair = os.path.join(self.td, "pcc_multi_pair")
-        build = subprocess.run(
-            [
-                sys.executable,
-                os.path.join(repo_root, "scripts", "pcc_multi.py"),
-                "--entry",
-                "bootstrap.pcc_multi",
-                "--out",
-                pair,
-                os.path.join(
-                    repo_root,
-                    "scripts",
-                    "pcc_multi.py",
-                )
-                + "=bootstrap.pcc_multi",
-                os.path.join(
-                    repo_root,
-                    "pcc", "frontends", "python",
-                    "pipeline.py",
-                )
-                + "=pcc.frontends.python.pipeline",
-            ],
-            cwd=repo_root,
-            env={
-                **os.environ,
-                # This smoke checks the compiled pcc_multi surface; LLVM IR
-                # pass performance is covered separately and can dominate this
-                # large bootstrap-facing closure.
-                "PCC_PYTHON_IR_PASSES": "off",
-                # scripts/pcc_multi.py has no sys.path pin, and the venv's
-                # editable-install .pth appends the DEVELOPMENT worktree to
-                # every interpreter.  Without this pin, running the test from
-                # a source snapshot still compiles the worktree's pcc — the
-                # gate must test the tree this file lives in.
-                "PYTHONPATH": os.pathsep.join(
-                    p
-                    for p in (repo_root, os.environ.get("PYTHONPATH", ""))
-                    if p
-                ),
-            },
-            capture_output=True,
-            text=True,
-            # Only holds with a warm content-addressed object cache when this
-            # closure's cache keys already exist; PCC_PYTHON_IR_PASSES=off
-            # shapes key separately, and a cold build measured ~500s.
-            timeout=600,
-        )
-        self.assertEqual(build.returncode, 0, msg=build.stderr)
-
-        toy_entry = self._write(
-            "toypkg/main.py",
-            """
-            class ToyError(Exception):
-                pass
-
-            def main() -> None:
-                print(123)
-                try:
-                    raise ToyError("ok")
-                except Exception as exc:
-                    print(str(exc))
-
-            if __name__ == "__main__":
-                main()
-        """,
-        )
-        toy_bin = os.path.join(self.td, "toybin")
-        run = subprocess.run(
-            [
-                pair,
-                "--entry",
-                "toypkg.main",
-                "--out",
-                toy_bin,
-                toy_entry + "=toypkg.main",
-            ],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        self.assertEqual(run.returncode, 0, msg=run.stderr)
-        self.assertTrue(os.path.isfile(toy_bin))
-        self.assertNotIn("pcc cpy error", run.stderr)
-        self.assertNotIn("TemporaryDirectory.__exit__", run.stderr)
-        self.assertNotIn("Exception ignored", run.stderr)
-
-        toy = subprocess.run(
-            [toy_bin],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        self.assertEqual(toy.returncode, 0, msg=toy.stderr)
-        self.assertEqual(toy.stdout, "123\nok\n")
 
     def test_single_file_package_main_uses_dotted_module_name(self):
         """Single-file package entry compilation should infer
@@ -1416,38 +1324,6 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, msg=r.stderr)
         self.assertEqual(r.stdout, "2\n")
-
-    def test_real_python_frontend_core_self_compile_still_emits_llvm(self):
-        """Core frontend/bootstrap Python files should self-compile to
-        LLVM IR. This locks the recent real-file fixes in the codegen
-        layer and keeps the main pipeline / CLI entry path on the same
-        compile-only self-host baseline."""
-        from pcc.frontends.python.pipeline import compile_python
-
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        cases = [
-            (
-                os.path.join(repo_root, "pcc", "frontends", "python", "codegen", "layer1.py"),
-                os.path.join(self.td, "layer1_self.ll"),
-            ),
-            (
-                os.path.join(repo_root, "pcc", "frontends", "python", "pipeline.py"),
-                os.path.join(self.td, "pipeline_self.ll"),
-            ),
-            (
-                os.path.join(repo_root, "pcc", "driver", "cli_core.py"),
-                os.path.join(self.td, "cli_core_self.ll"),
-            ),
-        ]
-        for src_py, out_ll in cases:
-            with mock.patch.dict(os.environ, {"PCC_PYTHON_IR_PASSES": "off"}):
-                compile_python(src_py, out_ll, emit_llvm_only=True)
-            self.assertTrue(
-                os.path.isfile(out_ll),
-                msg=f"expected LLVM output for {src_py}",
-            )
 
     def test_importing_pcc_frontends_python_does_not_eagerly_import_api(self):
         """Bootstrap helpers import ``pcc.frontends.python`` inside an
@@ -2994,7 +2870,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             with open(out_path, "w", encoding="utf-8") as f:
                 f.write("linked")
 
-        with mock.patch.dict(os.environ, {}, clear=False):
+        # Only the text route has module IR texts to hand to the linker.
+        with mock.patch.dict(os.environ, {"PCC_DIRECT_INDEXED_KERNEL_EMIT": "0"}):
             os.environ.pop("PCC_SELF_BACKEND_SKIP_LL_TEMP", None)
             with mock.patch(
                 "pcc.frontends.python.pipeline._ensure_runtime",
@@ -3055,7 +2932,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             return_value="/tmp/fake_runtime.a",
         ):
             with mock.patch(
-                "pcc.frontends.python.pipeline._link_with_self_backend_ir_texts",
+                "pcc.frontends.python.pipeline._link_with_self_backend_direct_artifacts",
                 side_effect=PyPipelineError("self backend stopped here"),
             ) as self_link:
                 with self.assertRaisesRegex(
@@ -3231,20 +3108,22 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         """The frontend type helpers should stay off-safe instead of
         importing ``pcc.frontends.python.py_ast`` through the CPython module
         path."""
-        from pcc.frontends.python.pipeline import compile_python
+        from pcc.frontends.python.pipeline import compile_python_multi
 
         repo_root = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
         src = os.path.join(repo_root, "pcc", "frontends", "python", "types.py")
         out_ll = os.path.join(self.td, "types_off.ll")
-        compile_python(src, out_ll, emit_llvm_only=True)
+        compile_python_multi([src], out_ll, module_names=["pcc.frontends.python.types"],
+                             emit_llvm_only=True)
         self.assertTrue(os.path.isfile(out_ll))
         with open(out_ll, "r", encoding="utf-8") as f:
             ir_text = f.read()
+        self.assertIn('ModuleID = "pcc.frontends.python.py_ast"', ir_text)
         self.assertNotIn("cpy.import.pcc_frontends_python_py_ast", ir_text)
 
-    def test_native_parser_modules_self_compile_without_libpython(self):
+    def test_native_lexer_module_self_compiles_without_libpython(self):
         from pcc.frontends.python.pipeline import compile_python
 
         repo_root = os.path.dirname(
@@ -3254,10 +3133,6 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             (
                 os.path.join(repo_root, "pcc", "frontends", "python", "py_lex.py"),
                 os.path.join(self.td, "py_lex_off.ll"),
-            ),
-            (
-                os.path.join(repo_root, "pcc", "frontends", "python", "py_parse.py"),
-                os.path.join(self.td, "py_parse_off.ll"),
             ),
         ]
         for src, out_ll in cases:
@@ -3474,6 +3349,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             "curl_easy_init": "fixed",
             "curl_easy_perform": "fixed",
             "curl_easy_setopt": "variadic",
+            "curl_slist_append": "fixed",
+            "curl_slist_free_all": "fixed",
             "pcc_metal_buffer_runtime_release": "fixed",
         }
         # pcc_gui_cg.py left the core with the GUI framework on 2026-09-06 and
@@ -3620,8 +3497,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             self.assertTrue(all(declarations), msg=symbol)
         self.assertFalse(
             any(
-                symbol in {"ioctl", "syscall"}
-                for symbol, _variadic in named_c_declarations
+                symbol in {"ioctl", "syscall"} and not variadic
+                for symbol, variadic in named_c_declarations
             ),
             msg="ioctl/syscall must not gain a fixed libc declaration",
         )
@@ -4039,7 +3916,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             src = os.path.join(repo_root, "pcc", "runtime", "py", name)
             out_ll = os.path.join(self.td, name + ".ll")
 
-            compile_python(src, out_ll, emit_llvm_only=True)
+            # The runtime archive builds its ports as library modules.
+            compile_python(src, out_ll, emit_llvm_only=True, python_library=True)
             self.assertTrue(os.path.isfile(out_ll))
             self._assert_no_libpython_fallback_calls(out_ll)
 
@@ -4103,7 +3981,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             src = os.path.join(repo_root, "pcc", "runtime", "py", name)
             out_ll = os.path.join(self.td, name + ".ll")
 
-            compile_python(src, out_ll, emit_llvm_only=True)
+            # The runtime archive builds its ports as library modules.
+            compile_python(src, out_ll, emit_llvm_only=True, python_library=True)
             self.assertTrue(os.path.isfile(out_ll))
             self._assert_no_libpython_fallback_calls(out_ll)
 

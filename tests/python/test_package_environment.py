@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 
 import pytest
@@ -438,7 +440,10 @@ def test_native_bootstrap_restarts_once_with_locked_defaults_in_initial_environm
     source = tmp_path / "app.py"
     output = tmp_path / "app"
     source.write_text("print(42)\n", encoding="utf-8")
-    monkeypatch.setattr(cli_bootstrap.sys, "argv", [str(native)])
+    # Only the pcc runtime restarts; an executable named pcc1 is not enough.
+    runtime = SimpleNamespace(**dict(
+        vars(sys), argv=[str(native)], implementation=SimpleNamespace(name="pcc")))
+    monkeypatch.setattr(cli_bootstrap, "sys", runtime)
     calls = []
 
     def fake_subprocess(args, *, check=False):

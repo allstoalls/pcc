@@ -2,10 +2,9 @@
 """scripts/pcc_multi.py — multi-file Python compile entry point.
 
 Wraps :func:`pcc.frontends.python.pipeline.compile_python_multi` with a
-small argparse-based CLI so the three-stage bootstrap
-(``scripts/bootstrap.py``) and other callers can build a single
-native executable from several ``.py`` sources without going
-through the click-based ``pcc`` entry point.
+small CLI so that callers can build a single native executable
+from several ``.py`` sources without going through the ``pcc``
+entry point. The bootstrap builds ``pcc/__main__.py`` instead.
 
 Usage::
 
