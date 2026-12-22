@@ -929,6 +929,7 @@ def _runtime_signatures_part_22():
     "py_gen_throw": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_gen_close": (_PYOBJ, [_PYOBJ], False),
     "py_gen_close_preserving_exception": (_I64, [_PYOBJ], False),
+    "py_gen_unwind_child": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_gen_take_send": (_PYOBJ, [_PYOBJ], False),
     "py_coroutine_has_throw_arguments": (_I64, [_PYOBJ], False),
     "py_coroutine_take_throw_arguments": (_PYOBJ, [_PYOBJ], False),

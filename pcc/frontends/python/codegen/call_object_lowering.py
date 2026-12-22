@@ -641,26 +641,12 @@ class CallObjectLoweringMixin:
         name = self._fresh(label + ".operand")
         if lifo:
             slot = self._alloca_in_entry(_CSTR, name=name, init_null=True)
-        else:
-            from pcc.frontends.python.codegen.generator_lowering import (
-                allocate_generator_operand_root,
-            )
-            slot = allocate_generator_operand_root(self, name)
-        if lifo:
             self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), slot)
         else:
-            self.env[name] = (slot, _CSTR, DynType(name="dyn"))
-            self._owned_local_names.add(name)
-            self._owned_local_has_value.add(name)
-            self._ensure_owned_local_gc_root(name, slot, _CSTR)
-            flag = self._ensure_owned_local_flag(name, slot)
-            # Empty counts as owned too: an output-slot runtime call can
-            # publish an owner before reporting failure to its caller.
-            self.builder.store(ir.Constant(_I1, 1), flag)
             from pcc.frontends.python.codegen.generator_lowering import (
-                register_generator_operand_root,
+                bind_generator_operand_root,
             )
-            register_generator_operand_root(self, name, slot, flag)
+            slot, flag = bind_generator_operand_root(self, name)
         if not hasattr(self, "_slot_call_root_records"):
             self._slot_call_root_records = []
         record = (slot, flag, lifo)

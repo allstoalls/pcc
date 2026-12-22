@@ -30,6 +30,7 @@ from pcc.frontends.python.py_ast import (
     ValueClassType, While,
 )
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.vthread_scope_lowering import SCOPE_MODULE
 from pcc.frontends.python.vthread_effect_summary_wire import (
     effect_module_exports as _effect_module_exports,
     read_summary as _read_vthread_effect_summary_wire,
@@ -68,6 +69,7 @@ _VTHREAD_VALUE_EXPORTS = (
     "transparent_call",
     "forward_call",
     "spawn",
+    "scope",
     "call",
     "join",
     "cancel",
@@ -2088,8 +2090,12 @@ def _collect_all_method_effect_names(
             names.add(fd.name)
     if native_exports is None:
         return names
-    for exports in native_exports.values():
-        if not isinstance(exports, dict):
+    for module_name, exports in native_exports.items():
+        # A program that uses vt.scope() must not lose every unrelated
+        # ``.result()`` call to Task.result. On a receiver of unknown type
+        # that method returns a finished task's result, and the runtime
+        # rejects the call if it would have to wait.
+        if module_name == SCOPE_MODULE or not isinstance(exports, dict):
             continue
         for class_info in exports.values():
             if not isinstance(class_info, dict):
@@ -2249,6 +2255,31 @@ def _threading_constructor_kind(
     return None
 
 
+def _threading_annotation_kind(
+    annotation,
+    module_aliases: set[str],
+    value_aliases: dict[str, str],
+) -> Optional[str]:
+    """The threading class a parameter annotation names, before inference.
+
+    ``_threading_receiver_kind`` proves the same receiver from its inferred
+    type; importers need the effect while the module is still untyped.
+    """
+    if not isinstance(annotation, ClassType):
+        return None
+    module_name = annotation.module
+    name = annotation.name
+    if not module_name and "." in name:
+        module_name, name = name.rsplit(".", 1)
+    if not module_name:
+        return value_aliases.get(name)
+    if name in _THREADING_SUSPENSION_METHODS and (
+        module_name == "threading" or module_name in module_aliases
+    ):
+        return name
+    return None
+
+
 def _threading_assignment_hints(
     fd: FuncDef,
     module_aliases: set[str],
@@ -2258,6 +2289,10 @@ def _threading_assignment_hints(
     locals_by_name: dict[str, str] = {}
     fields_by_name: dict[str, str] = {}
     self_name = fd.args[0].name if fd.args else "self"
+    for arg in fd.args:
+        kind = _threading_annotation_kind(arg.annotation, module_aliases, value_aliases)
+        if kind is not None:
+            locals_by_name[arg.name] = kind
     nodes = scope_nodes
     if nodes is None:
         nodes = _function_scope_nodes(fd)

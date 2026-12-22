@@ -52,6 +52,7 @@ _CSTR = _I8.as_pointer()
 
 _VTHREAD_EXPORTS = (
     "spawn",
+    "scope",
     "continuation",
     "completed",
     "continuation_factory",
@@ -98,6 +99,7 @@ _VTHREAD_EXPORTS = (
 def _is_vthread_export(name: str) -> bool:
     return (
         name == "spawn"
+        or name == "scope"
         or name == "continuation"
         or name == "completed"
         or name == "continuation_factory"
@@ -2295,6 +2297,13 @@ class NativeVirtualThreadLoweringMixin:
                 and kind not in ("pcc.virtual_thread.continuation", "pcc.virtual_thread.completed")
                 and self._vthread_suspension_call(call_expr, self.current_func_def) is not None):
             raise L1CodegenError("factory methods must defer parking operations with continuation()")
+        if kind == "pcc.virtual_thread.scope":
+            # vthread_scope_lowering replaced every supported use.
+            raise L1CodegenError(
+                "pcc.virtual_thread.scope() must be the context expression of a with "
+                "statement ('with vt.scope() as s:'), called through a name that only "
+                "its import of pcc.virtual_thread binds"
+            )
         if kind in ("pcc.virtual_thread.continuation", "pcc.virtual_thread.completed"):
             if call_expr is None:
                 raise L1CodegenError("continuation operations require a direct call site")

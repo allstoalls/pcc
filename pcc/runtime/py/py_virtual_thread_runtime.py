@@ -155,6 +155,9 @@ define_global_i64("pcc_vthread_carrier_steal_count_py", 0)
 define_global_i64("pcc_vthread_carrier_failures_py", 0)
 define_global_i64("pcc_vthread_bounded_pool_running_py", 0)
 define_global_i64("pcc_vthread_persistent_pool_running_py", 0)
+# 1 while the running pool was started by carrier_pool_claim and nobody asked
+# for it through carrier_pool_start: its claimant stops it.
+define_global_i64("pcc_vthread_persistent_pool_claimed_py", 0)
 define_global_i64("pcc_vthread_persistent_pool_stop_py", 0)
 define_global_i64("pcc_vthread_persistent_pool_failures_py", 0)
 define_global_i64("pcc_vthread_persistent_carrier_count_py", 0)
@@ -275,6 +278,7 @@ py_gen_next_direct = extern("py_gen_next_direct", (c_ptr, c_ptr), c_ptr)
 py_gen_state = extern("py_gen_state", (c_ptr,), c_int64)
 py_gen_set_done = extern("py_gen_set_done", (c_ptr,), c_void)
 py_gen_close = extern("py_gen_close", (c_ptr,), c_ptr)
+py_gen_unwind = extern("py_gen_unwind", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_handled_context_swap = extern("py_handled_context_swap", (c_ptr,), c_ptr)
 py_handled_context_retire = extern("py_handled_context_retire", (), c_void)
@@ -3834,6 +3838,31 @@ def _persistent_carrier_worker(arg):
 
 @c_abi_export("py_virtual_thread_carrier_pool_start")
 def py_virtual_thread_carrier_pool_start(carrier_count: int) -> int:
+    return _carrier_pool_open(carrier_count, 0)
+
+
+@c_abi_export("py_virtual_thread_carrier_pool_claim")
+def py_virtual_thread_carrier_pool_claim(carrier_count: int) -> int:
+    """Have a persistent pool run while the caller waits outside every carrier.
+
+    The carrier count when this call started the pool, which the caller then
+    ends with carrier_pool_release; 0 when one was already running; -1 when
+    none can start now, because a bounded run is active.
+    """
+    return _carrier_pool_open(carrier_count, 1)
+
+
+@c_abi_export("py_virtual_thread_carrier_pool_release")
+def py_virtual_thread_carrier_pool_release() -> int:
+    """Stop a claimed pool, unless carrier_pool_start took it over meanwhile."""
+    if atomic_cas_i64(
+        global_addr("pcc_vthread_persistent_pool_claimed_py"), 0, 1, 0, "acq_rel", "acquire"
+    ) != 1:
+        return 0
+    return py_virtual_thread_carrier_pool_stop()
+
+
+def _carrier_pool_open(carrier_count: int, claimed: int) -> int:
     if carrier_count <= 0 or pcc_threads_enabled() == 0:
         return 0
     if carrier_count > 64:
@@ -3852,10 +3881,12 @@ def py_virtual_thread_carrier_pool_start(carrier_count: int) -> int:
         existing = _counter(
             global_addr("pcc_vthread_persistent_carrier_count_py")
         )
+        if claimed == 0:
+            _counter_set(global_addr("pcc_vthread_persistent_pool_claimed_py"), 0)
         _scheduler_unlock()
         free(args)
         free(handles)
-        return existing
+        return 0 if claimed != 0 else existing
     if _counter(global_addr("pcc_vthread_bounded_pool_running_py")) != 0:
         _scheduler_unlock()
         free(args)
@@ -3895,6 +3926,7 @@ def py_virtual_thread_carrier_pool_start(carrier_count: int) -> int:
     _counter_set(global_addr("pcc_vthread_persistent_pool_failures_py"), 0)
     _counter_set(global_addr("pcc_vthread_persistent_carrier_count_py"), 0)
     _counter_set(global_addr("pcc_vthread_persistent_joined_count_py"), 0)
+    _counter_set(global_addr("pcc_vthread_persistent_pool_claimed_py"), claimed)
     _counter_set(global_addr("pcc_vthread_persistent_pool_running_py"), 1)
     _scheduler_unlock()
 
@@ -4106,6 +4138,129 @@ def py_virtual_thread_cancel_requested(vthread) -> int:
     return atomic_load_i64(vthread, 128, "acquire")
 
 
+# What will run a cancelled task again: at most one of its channel wait, its
+# join node or a freshly reserved ready node.
+_CANCEL_WAKE_CHANNEL = 0
+_CANCEL_WAKE_JOIN = 8
+_CANCEL_WAKE_READY = 16
+_CANCEL_WAKE_BYTES = 24
+
+
+def _cancel_wake_reserve_locked(vthread, wake) -> int:
+    """Detach the task's channel or join wait, or reserve a ready node for it.
+
+    Leaves all three NULL for a task that is running or already queued. -1
+    means nothing was detached and no memory was available.
+    """
+    store_ptr(wake, _CANCEL_WAKE_CHANNEL, null())
+    store_ptr(wake, _CANCEL_WAKE_JOIN, null())
+    store_ptr(wake, _CANCEL_WAKE_READY, null())
+    state = atomic_load_i64(vthread, 32, "acquire")
+    if state == 3:
+        wait_kind = load_i64(vthread, 120)
+        if (
+            wait_kind == PCC_VTHREAD_WAIT_CHANNEL_SEND
+            or wait_kind == PCC_VTHREAD_WAIT_CHANNEL_RECV
+            or wait_kind == PCC_VTHREAD_WAIT_CHANNEL_SELECT2
+        ):
+            channel_group = _channel_detach_wait_locked(vthread)
+            if ptr_is_null(channel_group):
+                return -1
+            store_ptr(wake, _CANCEL_WAKE_CHANNEL, channel_group)
+            return 0
+        if ptr_is_null(load_ptr(vthread, 104)) == 0:
+            join_node = _join_unlink_waiter(vthread)
+            if ptr_is_null(join_node):
+                return -1
+            store_ptr(wake, _CANCEL_WAKE_JOIN, join_node)
+            return 0
+    if (
+        state == 0
+        or state == 3
+        or (state == 1 and atomic_load_i64(vthread, 40, "acquire") == 0)
+    ):
+        # Reserve both allocation and scheduler-root ownership before removing
+        # a timer/IO registration. Once those roots are retired there is no
+        # future event that could recover an OOM-lost wakeup.
+        ready_node = _ready_reserve(vthread)
+        if ptr_is_null(ready_node):
+            return -1
+        store_ptr(wake, _CANCEL_WAKE_READY, ready_node)
+    return 0
+
+
+def _cancel_wake_commit_locked(vthread, wake) -> None:
+    """Queue the task through the node ``_cancel_wake_reserve_locked`` kept."""
+    channel_group = load_ptr(wake, _CANCEL_WAKE_CHANNEL)
+    join_node = load_ptr(wake, _CANCEL_WAKE_JOIN)
+    ready_node = load_ptr(wake, _CANCEL_WAKE_READY)
+    if ptr_is_null(channel_group) == 0:
+        _ready_commit(vthread, channel_group)
+        _effect(6, 4, 0, atomic_load_i64(vthread, 32, "acquire"))
+    elif ptr_is_null(join_node) == 0:
+        # Join and ready nodes share their rooted prefix. Hand the existing
+        # node directly to the ready queue without allocation or root churn.
+        _ready_commit(vthread, join_node)
+        _effect(6, 1, 0, atomic_load_i64(vthread, 32, "acquire"))
+    elif ptr_is_null(ready_node) == 0:
+        _timer_cancel(vthread)
+        _io_cancel(vthread)
+        # A waitset refresh can fail after _io_cancel has already retired this
+        # task's node/root. The cancellation and ready handoff are still
+        # committed: a stale aggregate kernel registration has no live task
+        # node and a later refresh will remove it.
+        _ready_commit(vthread, ready_node)
+        _effect(6, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
+
+
+# Offset 128 is the cancellation word: 0 none, 1 requested, 2 requested behind
+# a committed channel result, 3 completion claimed first, 4 delivered. In 4
+# the task runs its cleanup, which may wait like any other code; it no longer
+# accepts a request and ends cancelled unless the cleanup raises.
+_CANCEL_DELIVERED = 4
+
+
+def _cancel_deliver(vthread) -> int:
+    """Move a running task from requested to delivered, clear of old waits."""
+    if _scheduler_lock() != 0:
+        return -1
+    if atomic_load_i64(vthread, 32, "acquire") != 2 or load_i64(vthread, 128) != 1:
+        _scheduler_unlock()
+        return -1
+    if _channel_terminal_cleanup_locked(vthread) < 0:
+        _scheduler_unlock()
+        return -1
+    pcc_gc_store_ptr(vthread, ptr_add(vthread, 112), null())
+    _channel_task_clear(vthread, 1)
+    store_i64(vthread, 176, -1)
+    store_i64(vthread, 184, -1)
+    store_i64(vthread, 120, 0)
+    atomic_store_i64(vthread, 128, _CANCEL_DELIVERED, "release")
+    _scheduler_unlock()
+    return 0
+
+
+def _cancel_requeue(vthread) -> int:
+    """Run a task again whose cancellation arrived while it was suspending.
+
+    The request found the task running and left waking it to this carrier,
+    which still owns the step. The next resume delivers the cancellation.
+    """
+    if _scheduler_lock() != 0:
+        return -1
+    state = atomic_load_i64(vthread, 32, "acquire")
+    if state != 3:
+        # A wakeup queued it meanwhile, or it only yielded.
+        _scheduler_unlock()
+        return py_virtual_thread_unpark(vthread) if state == 2 else 0
+    wake = stack_alloc(_CANCEL_WAKE_BYTES)
+    result = _cancel_wake_reserve_locked(vthread, wake)
+    if result == 0:
+        _cancel_wake_commit_locked(vthread, wake)
+    _scheduler_unlock()
+    return result
+
+
 @c_abi_export("py_virtual_thread_cancel")
 def py_virtual_thread_cancel(vthread) -> int:
     vthread = _checked(vthread)
@@ -4131,67 +4286,20 @@ def py_virtual_thread_cancel(vthread) -> int:
         _scheduler_unlock()
         return 1
 
-    join_node = null()
-    channel_group = null()
-    ready_node = null()
-    needs_ready = (
-        state == 0
-        or state == 3
-        or (state == 1 and atomic_load_i64(vthread, 40, "acquire") == 0)
-    )
-    wait_kind = load_i64(vthread, 120)
-    if (
-        state == 3
-        and (
-            wait_kind == PCC_VTHREAD_WAIT_CHANNEL_SEND
-            or wait_kind == PCC_VTHREAD_WAIT_CHANNEL_RECV
-            or wait_kind == PCC_VTHREAD_WAIT_CHANNEL_SELECT2
-        )
-    ):
-        channel_group = _channel_detach_wait_locked(vthread)
-        if ptr_is_null(channel_group):
-            _scheduler_unlock()
-            return -1
-        needs_ready = False
-    elif state == 3 and ptr_is_null(load_ptr(vthread, 104)) == 0:
-        join_node = _join_unlink_waiter(vthread)
-        if ptr_is_null(join_node):
-            _scheduler_unlock()
-            return -1
-        needs_ready = False
-    elif needs_ready:
-        # Reserve both allocation and scheduler-root ownership before removing
-        # a timer/IO registration. Once those roots are retired there is no
-        # future event that could recover an OOM-lost wakeup.
-        ready_node = _ready_reserve(vthread)
-        if ptr_is_null(ready_node):
-            _scheduler_unlock()
-            return -1
+    wake = stack_alloc(_CANCEL_WAKE_BYTES)
+    if _cancel_wake_reserve_locked(vthread, wake) != 0:
+        _scheduler_unlock()
+        return -1
 
     # A running thread can claim completion (3) without this lock, after the
     # checks above; it then finishes with its result, as if first.
     if atomic_cas_i64(vthread, 128, 0, 1, "acq_rel", "acquire") != 0:
+        ready_node = load_ptr(wake, _CANCEL_WAKE_READY)
         if ptr_is_null(ready_node) == 0:
             _ready_release(ready_node)
         _scheduler_unlock()
         return 0
-    if ptr_is_null(channel_group) == 0:
-        _ready_commit(vthread, channel_group)
-        _effect(6, 4, 0, atomic_load_i64(vthread, 32, "acquire"))
-    elif ptr_is_null(join_node) == 0:
-        # Join and ready nodes share their rooted prefix. Hand the existing
-        # node directly to the ready queue without allocation or root churn.
-        _ready_commit(vthread, join_node)
-        _effect(6, 1, 0, atomic_load_i64(vthread, 32, "acquire"))
-    elif ptr_is_null(ready_node) == 0:
-        _timer_cancel(vthread)
-        _io_cancel(vthread)
-        # A waitset refresh can fail after _io_cancel has already retired this
-        # task's node/root. The cancellation and ready handoff are still
-        # committed: a stale aggregate kernel registration has no live task
-        # node and a later refresh will remove it.
-        _ready_commit(vthread, ready_node)
-        _effect(6, 0, 0, atomic_load_i64(vthread, 32, "acquire"))
+    _cancel_wake_commit_locked(vthread, wake)
     _scheduler_unlock()
     return 1
 
@@ -4277,19 +4385,15 @@ def _resume_generator_owned(vthread, generator) -> int:
             result = py_virtual_thread_cancel_complete(vthread)
             py_decref(generator)
             return result
-        closed = py_gen_close(generator)
-        if ptr_is_null(closed):
-            # A cleanup exception remains in task-local TLS for run_once to
-            # publish as RAISED. Yielding/parking from close is rejected by
-            # py_gen_close as the same synchronous-cleanup failure.
+        if _cancel_deliver(vthread) != 0:
             py_decref(generator)
             return -1
-        py_decref(closed)
-        result = py_virtual_thread_cancel_complete(vthread)
-        py_decref(generator)
-        return result
     returned = stack_alloc(8)
-    yielded = py_gen_next_direct(generator, returned)
+    store_i64(returned, 0, 0)
+    if cancel_pending == 1:
+        yielded = py_gen_unwind(generator)
+    else:
+        yielded = py_gen_next_direct(generator, returned)
     if ptr_is_null(yielded) == 0 and load_i64(returned, 0) != 0:
         # The generator returned: its value arrives as a new reference
         # instead of a StopIteration to construct, match and clear.
@@ -4306,11 +4410,14 @@ def _resume_generator_owned(vthread, generator) -> int:
             py_decref(generator)
             return -1
         if cancel_pending == 1:
-            # The request may have raced with this generator's transition from
-            # RUNNING into a timer/IO/join park. We still own the active carrier,
-            # so close synchronously here instead of canceling the registration
-            # and allocating another ready node (which could lose the wake on
-            # OOM). cancel_complete/fail retires the registration afterwards.
+            # The request raced with this generator's transition from RUNNING
+            # into a park. Queue the task again: its next resume unwinds it.
+            if _cancel_requeue(vthread) == 0:
+                py_decref(generator)
+                return 0
+            # No memory for the wakeup. This carrier still owns the step, so
+            # finish the cleanup here; it cannot wait. cancel_complete/fail
+            # retires the registration afterwards.
             closed = py_gen_close(generator)
             if ptr_is_null(closed):
                 py_decref(generator)
@@ -4324,6 +4431,15 @@ def _resume_generator_owned(vthread, generator) -> int:
         py_decref(generator)
         return result
     current = py_current_exception()
+    if py_virtual_thread_cancel_requested(vthread) == _CANCEL_DELIVERED:
+        # The cleanup is over. Its own error stays pending for the caller to
+        # publish as RAISED.
+        result = -1
+        if py_exc_matches(current, py_exc_builtin_class(55)) != 0:
+            py_clear_exception()
+            result = py_virtual_thread_cancel_complete(vthread)
+        py_decref(generator)
+        return result
     if py_exc_matches(current, py_exc_builtin_class(8)) != 0:
         value = py_exc_get_message(current)
         if ptr_is_null(value):

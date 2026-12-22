@@ -8,7 +8,7 @@ All scheduler operations still trap outside pcc lowering.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 
 OUTCOME_PENDING = 0
@@ -26,6 +26,20 @@ SELECT_RIGHT = 1
 
 def _trap(name: str) -> None:
     raise NotImplementedError(f"pcc.virtual_thread.{name}() requires pcc lowering")
+
+
+def scope(*, timeout: Optional[float] = None) -> Any:
+    """``with scope() as s:`` runs tasks that end before the block does.
+
+    ``s.spawn(fn, *args)`` runs ``fn`` in its own virtual thread and returns a
+    task, whose ``result()`` waits for it and returns its value or raises its
+    error. The block ends once every task has ended. If a task or the block
+    raises, the other tasks are cancelled and the block ends with that first
+    error; tasks still running after ``timeout`` seconds are cancelled and the
+    block ends with TimeoutError. Both wait for the cleanup of cancelled
+    tasks. The statement works in ordinary and in virtual threads.
+    """
+    _trap("scope")
 
 
 def spawn(fn: Callable[..., Any], *args: Any) -> Any:
@@ -306,6 +320,7 @@ __all__ = [
     "RECV_RECEIVER_CLOSED",
     "SELECT_LEFT",
     "SELECT_RIGHT",
+    "scope",
     "spawn",
     "continuation",
     "completed",

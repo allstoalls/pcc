@@ -8,6 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
     Assign,
@@ -24,6 +25,7 @@ from pcc.frontends.python.py_ast import (
     ComplexLit,
     ComplexType,
     DictExpr,
+    DictType,
     DynType,
     ExceptHandler,
     Expr,
@@ -45,6 +47,7 @@ from pcc.frontends.python.py_ast import (
     Raise,
     RawPointerType,
     Return,
+    SetType,
     Slice,
     Stmt,
     StrLit,
@@ -227,6 +230,21 @@ def register_generator_operand_root(host, name, slot, flag) -> None:
     host.builder.store(current, slot)
     host.builder.store(ir.Constant(_I1, 1), flag)
     host.builder.position_at_end(saved)
+
+
+def bind_generator_operand_root(host, name):
+    """Allocate an owned operand cell that the environment knows as ``name``."""
+    slot = allocate_generator_operand_root(host, name)
+    host.env[name] = (slot, _CSTR, DynType(name="dyn"))
+    host._owned_local_names.add(name)
+    host._owned_local_has_value.add(name)
+    host._ensure_owned_local_gc_root(name, slot, _CSTR)
+    flag = host._ensure_owned_local_flag(name, slot)
+    # Empty counts as owned too: an output-slot runtime call can
+    # publish an owner before reporting failure to its caller.
+    host.builder.store(ir.Constant(_I1, 1), flag)
+    register_generator_operand_root(host, name, slot, flag)
+    return slot, flag
 
 
 def emit_generator_operand_restores(host) -> None:
@@ -526,11 +544,16 @@ def emit_generator_may_park_sync(
         [child],
         name=host._fresh("vthread.sync.result"),
     )
+    result_ty = getattr(expr, "ty", None)
+    sink = None
+    if (result_ty is not None and not isinstance(result_ty, NoneType)
+            and host._is_object(result_ty)
+            and not host._is_valueclass_payload_type(result_ty)):
+        sink = host._vthread_publish_owned_result(expr, result, "may_park result")
     host._gc_release(child)
     _release_may_park_arg_provenance(host, pinned_arg_provenance)
     host._emit_post_call_err_check(host._expr_span_or_none(expr))
 
-    result_ty = getattr(expr, "ty", None)
     if result_ty is None or isinstance(result_ty, NoneType):
         host._gc_release(result)
         return host._emit_none_literal()
@@ -545,8 +568,9 @@ def emit_generator_may_park_sync(
         host._gc_release(result)
         return payload
     if host._is_object(result_ty):
-        host._note_owned_object_value(result)
-        return result
+        if sink is None:
+            host._note_owned_object_value(result)
+        return host._vthread_owned_result_value(sink, result, "vthread.sync.value")
     native_result = marshal.marshal_from_object(
         host.builder,
         host.module,
@@ -769,8 +793,16 @@ def emit_generator_may_park_child(
         # The cell starts NULL on every activation and every publication
         # terminates in exactly one take; a raw store transfers this owner.
         host.builder.store(yielded, handoff_slot)
+    # The child's step parks here, and so does its cleanup while the child is
+    # being unwound (child_unwind_bb below).
+    park_bb = parent_fn.append_basic_block(name=host._fresh("vthread.delegate.park"))
+    yielded_end = host.builder._block
+    host.builder.branch(park_bb)
+    host.builder.position_at_end(park_bb)
+    parked = host.builder.phi(_CSTR, name=host._fresh("vthread.delegate.parked"))
+    parked.add_incoming(yielded, yielded_end)
     host._emit_generator_yield_value(
-        yielded,
+        parked,
         resume_err_target=child_unwind_bb,
         result_slot=handoff_slot,
     )
@@ -780,11 +812,37 @@ def emit_generator_may_park_child(
         child_slot,
         name=host._fresh("vthread.delegate.child.unwind.value"),
     )
-    host.builder.call(
-        host.runtime["py_gen_close_preserving_exception"],
-        [unwind_child],
-        name=host._fresh("vthread.delegate.child.close.rc"),
+    # Cancellation passes its GeneratorExit on to the child, whose cleanup may
+    # park again; the parent then parks with it and later resumes the child
+    # like any other step. Other throws finish the child here.
+    unwind_parked = host.builder.call(
+        host.runtime["py_gen_unwind_child"],
+        [
+            host._generator_current_object(host._generator_ctx_stack[-1]),
+            unwind_child,
+        ],
+        name=host._fresh("vthread.delegate.child.unwind.parked"),
     )
+    unwound_bb = parent_fn.append_basic_block(
+        name=host._fresh("vthread.delegate.child.unwound")
+    )
+    suspended_bb = parent_fn.append_basic_block(
+        name=host._fresh("vthread.delegate.child.unwind.suspended")
+    )
+    host.builder.cbranch(
+        host.builder.icmp_unsigned(
+            "!=", unwind_parked, ir.Constant(_CSTR, None),
+            name=host._fresh("vthread.delegate.child.unwind.is_suspended"),
+        ),
+        suspended_bb,
+        unwound_bb,
+    )
+    host.builder.position_at_end(suspended_bb)
+    if handoff_slot is not None:
+        host.builder.store(unwind_parked, handoff_slot)
+    parked.add_incoming(unwind_parked, suspended_bb)
+    host.builder.branch(park_bb)
+    host.builder.position_at_end(unwound_bb)
     unwind_root_ptr = host._as_gc_ptr(
         child_slot,
         name=host._fresh("vthread.delegate.child.unwind.root"),
@@ -914,7 +972,12 @@ def generator_frame_result_value(
             [result_root_ptr, host._emit_none_literal()],
         )
         return payload
-    if host._is_object(result_ty):
+    if host._is_object(result_ty) or (
+        isinstance(result_ty, IntType) and result_ty.name == "int"
+        and host._int_exprs_are_boxed()
+    ):
+        # An ordinary call to an ``-> int`` function also returns the int
+        # object there; the i64 lane has no room for a larger value.
         return take_generator_frame_result(host, expr, child_slot)
     native_result = marshal.marshal_from_object(
         host.builder,
@@ -1168,6 +1231,7 @@ def _dataclass_field_names(obj):
 
 _SPILL_LITERALS = (IntLit, FloatLit, ComplexLit, BoolLit, NoneLit, StrLit, BytesLit)
 _SPILL_WRAPPERS = ("*", "__starred__", "**")
+_SPILL_COMPREHENSIONS = ("_list_comp", "_set_comp", "_dict_comp", "_gen_comp")
 _SPILL_SCALAR_TYPES = (IntType, FloatType, BoolType, ComplexType)
 # Receivers whose method lookup cannot observe argument evaluation.
 _SPILL_FIXED_METHOD_TYPES = ("list", "dict", "set", "frozenset", "str", "bytes",
@@ -1239,6 +1303,11 @@ def generator_expr_suspends(host, expr, fd, owner_class_name) -> bool:
             if field != "span" and field != "ty":
                 work.append(_dataclass_field_value(node, field, None))
     return False
+
+
+def _spill_operand_suspends(host, operand) -> bool:
+    fd, owner = _spill_function(host)
+    return generator_expr_suspends(host, operand, fd, owner)
 
 
 def _spill_wrapped_operand(node):
@@ -1340,6 +1409,17 @@ def _spill_receiver_lookup_is_fixed(host, obj) -> bool:
 
 def _spill_call(host, call, fd, owner, state):
     func = call.func
+    if (isinstance(func, Name) and func.ident in ("_walrus", "__walrus__")
+            and len(call.args) == 2):
+        # ``target := value`` binds its target after the park; the target is
+        # not an operand to read before it.
+        spilled = _spill_ordered(host, [call.args[1]], fd, owner, state)
+        if spilled is None:
+            return call
+        return Call(span=call.span, ty=call.ty, func=func,
+                    args=(call.args[0], spilled[0]), kwargs=call.kwargs,
+                    operand_order=call.operand_order,
+                    builtin_callee=call.builtin_callee)
     operands = []
     func_kind = ""
     if isinstance(func, Attr):
@@ -1412,13 +1492,16 @@ def _spill_normalize(host, expr, fd, owner, state):
     Operands evaluated before the last parking operand, and that operand,
     move into ``state["hoists"]``; evaluating the result can still park, but
     only at its own root. Conditional expressions become a shared root whose
-    selected branch is emitted as a statement; nested scopes stay in place.
+    selected branch is emitted as a statement, and a comprehension the root of
+    its container, filled by a loop statement; nested scopes stay in place.
     """
     if expr is None or state["refused"]:
         return expr
     if not generator_expr_suspends(host, expr, fd, owner):
         return expr
     if isinstance(expr, Call):
+        if _spill_comprehension_clauses(expr) is not None:
+            return _spill_placeholder(host, expr, state)
         if host._vthread_dynamic_callback_call(expr, fd):
             # vt.call keeps its callable and argument list in frame roots
             # while a later argument parks.
@@ -1866,6 +1949,198 @@ def _emit_conditional_spill(host, operand):
     return root
 
 
+def _spill_comprehension_clauses(expr):
+    """The ``(target, iterable, conditions)`` clauses of a comprehension, or None."""
+    if not (isinstance(expr, Call) and isinstance(expr.func, Name)
+            and expr.func.ident in _SPILL_COMPREHENSIONS and len(expr.args) >= 2):
+        return None
+    clauses = []
+    for clause in expr.args[1:]:
+        if not (isinstance(clause, Call) and isinstance(clause.func, Name)
+                and clause.func.ident == "_gen_clause" and len(clause.args) == 3
+                and isinstance(clause.args[2], TupleExpr)):
+            return None
+        clauses.append((clause.args[0], clause.args[1], clause.args[2].elems))
+    return clauses
+
+
+def _spill_target_names(host, target, names) -> None:
+    """Append the names that a comprehension target binds."""
+    if isinstance(target, Name):
+        if target.ident not in names:
+            names.append(target.ident)
+    elif isinstance(target, TupleExpr) or isinstance(target, ListExpr):
+        for elem in target.elems:
+            _spill_target_names(host, elem, names)
+    elif host._is_starred_unpack_expr(target):
+        _spill_target_names(host, target.args[0], names)
+
+
+def _spill_renamed_target(host, target, owners):
+    """``target`` storing into the roots ``owners`` names for its own names."""
+    if isinstance(target, Name):
+        return Name(span=target.span, ty=DynType(name="dyn"), ident=owners[target.ident])
+    if isinstance(target, TupleExpr) or isinstance(target, ListExpr):
+        elems = []
+        for elem in target.elems:
+            elems.append(_spill_renamed_target(host, elem, owners))
+        return TupleExpr(span=target.span, ty=target.ty, elems=tuple(elems))
+    if host._is_starred_unpack_expr(target):
+        return Call(span=target.span, ty=target.ty, func=target.func,
+                    args=(_spill_renamed_target(host, target.args[0], owners),), kwargs=())
+    return target
+
+
+def _spill_name_tables(host):
+    """The per-name records that lowering a comprehension scope replaces."""
+    return (host.env, host.env_class_hint, host._cpy_env_flags, host._exact_int_env_flags,
+            host._owned_local_flag_slots, host._owned_local_flag_allocas)
+
+
+def _spill_name_sets(host):
+    return (host._owned_local_names, host._owned_local_has_value,
+            host._gc_rooted_local_names, host._borrowed_gc_rooted_local_names)
+
+
+def _enter_comprehension_names(host, owners):
+    """Read each comprehension target from its root; return the outer scope.
+
+    The targets hide the enclosing function's names. Only the loop stores into
+    the roots, through their own names, so the targets need no ownership flag.
+    """
+    saved = []
+    for name, owner in owners.items():
+        for table in _spill_name_tables(host):
+            for key in (name, ".bound." + name):
+                if key in table:
+                    saved.append((table, key, table.pop(key)))
+        for names in _spill_name_sets(host):
+            if name in names:
+                saved.append((names, name, None))
+                names.discard(name)
+        host.env[name] = host.env[owner]
+        host._gc_rooted_local_names.add(name)
+        if owner in host._borrowed_gc_rooted_local_names:
+            host._borrowed_gc_rooted_local_names.add(name)
+    outer = (saved, host._current_param_names, host._current_global_names)
+    host._current_param_names = host._current_param_names.difference(owners)
+    host._current_global_names = host._current_global_names.difference(owners)
+    return outer
+
+
+def _leave_comprehension_names(host, owners, outer) -> None:
+    saved, host._current_param_names, host._current_global_names = outer
+    for name in owners:
+        for table in _spill_name_tables(host):
+            table.pop(name, None)
+            table.pop(".bound." + name, None)
+        for names in _spill_name_sets(host):
+            names.discard(name)
+    for owner, key, value in saved:
+        if isinstance(owner, dict):
+            owner[key] = value
+        else:
+            owner.add(key)
+
+
+def _emit_comprehension_spill(host, operand):
+    """Lower a comprehension that parks as a loop statement; its result's root.
+
+    An element or condition is evaluated once for each item, so it cannot move
+    in front of the statement as an ordinary operand does. The container, the
+    targets and the iterators are frame roots, and each part of the loop body
+    is a statement with its own spill plan.
+    """
+    span = operand.span
+    dyn = DynType(name="dyn")
+    kind = operand.func.ident
+    clauses = _spill_comprehension_clauses(operand)
+    roots = []
+
+    result_root = host._new_slot_call_root("spill.comprehension")
+    source_root = host._new_slot_call_root("comprehension.source")
+    roots.append(source_root)
+    source = Name(span=span, ty=dyn, ident=_spill_root_owner_name(host, source_root))
+    names = []
+    for target, _iterable, _conditions in clauses:
+        _spill_target_names(host, target, names)
+    owners = {}
+    for name in names:
+        root = host._new_slot_call_root("comprehension.target")
+        roots.append(root)
+        owners[name] = _spill_root_owner_name(host, root)
+
+    result_name = _spill_root_owner_name(host, result_root)
+    if kind == "_dict_comp":
+        # Python evaluates the key before the value.
+        result = Name(span=span, ty=DictType(name="dict", key=dyn, value=dyn), ident=result_name)
+        empty = DictExpr(span=span, ty=result.ty, pairs=())
+        stores = []
+        for part in operand.args[0].elems:
+            root = host._new_slot_call_root("comprehension.item")
+            roots.append(root)
+            item = Name(span=part.span, ty=dyn, ident=_spill_root_owner_name(host, root))
+            stores.append(Assign(span=part.span, targets=(item,), value=part))
+        entry = Subscript(span=span, ty=dyn, obj=result, idx=stores[0].targets[0])
+        stores.append(Assign(span=span, targets=(entry,), value=stores[1].targets[0]))
+        body = tuple(stores)
+    else:
+        if kind == "_set_comp":
+            result = Name(span=span, ty=SetType(name="set", elem=dyn), ident=result_name)
+            empty = Call(span=span, ty=result.ty, func=Name(span=span, ty=dyn, ident="set"),
+                         args=(ListExpr(span=span, ty=ListType(name="list", elem=dyn), elems=()),),
+                         kwargs=(), is_set_literal=True)
+            add = "add"
+        else:
+            result = Name(span=span, ty=ListType(name="list", elem=dyn), ident=result_name)
+            empty = ListExpr(span=span, ty=result.ty, elems=())
+            add = "append"
+        body = (ExprStmt(span=span, expr=Call(
+            span=span, ty=NoneType(name="None"),
+            func=Attr(span=span, ty=dyn, obj=result, name=add),
+            args=(operand.args[0],), kwargs=(),
+        )),)
+    for index in range(len(clauses) - 1, -1, -1):
+        target, iterable, conditions = clauses[index]
+        for position in range(len(conditions) - 1, -1, -1):
+            condition = conditions[position]
+            body = (If(span=condition.span, cond=condition, body=body, else_body=()),)
+        store = _spill_renamed_target(host, target, owners)
+        if not isinstance(target, Name):
+            root = host._new_slot_call_root("comprehension.item")
+            roots.append(root)
+            item = Name(span=target.span, ty=dyn, ident=_spill_root_owner_name(host, root))
+            body = (Assign(span=target.span, targets=(store,), value=item),) + body
+            store = item
+        loop = For(span=target.span, target=store, iter=source if index == 0 else iterable,
+                   body=body, else_body=(), is_async=False)
+        iterator = host._generator_for_iter_name(loop)
+        if iterator not in host._generator_ctx_stack[-1]["frame_slots"]:
+            bind_generator_operand_root(host, iterator)
+        body = (loop,)
+
+    previous = host._current_try_err_block()
+    error = previous if previous is not None else host._ensure_fn_err_exit()
+    saved_cpy = host._cpy_operand_cleanup_block
+    host._try_err_block = host._slot_call_cleanup_block(tuple([result_root] + roots), error)
+    host._cpy_operand_cleanup_block = host._try_err_block
+    try:
+        # The outermost iterable belongs to the enclosing scope.
+        host._emit_stmt(Assign(span=clauses[0][1].span, targets=(source,), value=clauses[0][1]))
+        host._emit_stmt(Assign(span=span, targets=(
+            Name(span=span, ty=dyn, ident=result_name),), value=empty))
+        outer = _enter_comprehension_names(host, owners)
+        try:
+            host._emit_stmt(body[0])
+        finally:
+            _leave_comprehension_names(host, owners, outer)
+        host._release_slot_call_roots(tuple(roots))
+    finally:
+        host._try_err_block = previous
+        host._cpy_operand_cleanup_block = saved_cpy
+    return result_root
+
+
 def _generator_spill_last_uses(hoists, consumer, inplace=None):
     """Last completed hoist using each root, or the final consumer boundary.
 
@@ -1924,9 +2199,13 @@ def begin_generator_statement_spills(host, hoists, consumer, inplace=None):
     live = {}
     for index, (ident, operand) in enumerate(hoists):
         hint = host._class_hint_for_expr(operand)
-        root = (_emit_conditional_spill(host, operand)
-                if isinstance(operand, (BoolExpr, IfExpr))
-                else host._emit_slot_call_operand(operand, "spill"))
+        if isinstance(operand, (BoolExpr, IfExpr)):
+            root = _emit_conditional_spill(host, operand)
+        elif (_spill_comprehension_clauses(operand) is not None
+                and _spill_operand_suspends(host, operand)):
+            root = _emit_comprehension_spill(host, operand)
+        else:
+            root = host._emit_slot_call_operand(operand, "spill")
         _bind_spill_root(host, spills, ident, root, hint)
         live[ident] = root
         retired = tuple(live.pop(name) for name in retire_after[index])
@@ -2266,6 +2545,14 @@ class GeneratorLoweringMixin:
                 continue
             if isinstance(node, (FuncDef, ClassDef)):
                 continue
+            if (isinstance(node, Call) and isinstance(node.func, Name)
+                    and node.func.ident == "print"
+                    and (len(node.args) > 1 or bool(node.kwargs))):
+                # A print that is not a statement of its own, for example the
+                # value of ``return print(a, b)``.
+                hidden = self._generator_print_args_name(node)
+                if hidden not in names:
+                    names.append(hidden)
             if isinstance(node, TupleExpr) and self._generator_expr_may_suspend(node):
                 hidden = self._generator_tuple_build_name(node)
                 for tuple_name in (hidden, hidden + "_item"):
@@ -2424,6 +2711,12 @@ class GeneratorLoweringMixin:
                     work.append(item)
                 for item in s.finally_body:
                     work.append(item)
+
+        # ``name := value`` binds a local of this function from inside any
+        # expression, a comprehension's included.
+        for name in sorted(walrus_target_names(fd.body)):
+            if name not in names:
+                names.append(name)
 
         self._collect_generator_exact_int_frame_names(names, fd.body)
 

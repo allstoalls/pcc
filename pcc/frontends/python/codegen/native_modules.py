@@ -161,6 +161,7 @@ def _is_virtual_thread_export(name: str) -> bool:
     return (
         name in _VIRTUAL_THREAD_CONSTANTS
         or name == "spawn"
+        or name == "scope"
         or name == "continuation"
         or name == "completed"
         or name == "continuation_factory"

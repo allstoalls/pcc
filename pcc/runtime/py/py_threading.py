@@ -882,10 +882,12 @@ def py_threading_lock_acquire_vthread(lock) -> int:
 
 @c_abi_export("py_threading_acquire_wait_cancel")
 def py_threading_acquire_wait_cancel(resource) -> int:
-    """Abandon the current task's pending acquire without consuming a unit.
+    """Abandon the current task's pending acquire or event wait.
 
     If a notified task is closed before it can reacquire, pass availability
-    to another waiter. Preserve the caller's pending exception throughout.
+    to another waiter. An event wakes all its waiters, so leaving its list is
+    enough; a stale entry would wake a later wait of the task's cleanup.
+    Preserve the caller's pending exception throughout.
     """
     if ptr_is_null(resource) or is_tagged_int(resource):
         return -1
@@ -897,7 +899,7 @@ def py_threading_acquire_wait_cancel(resource) -> int:
         head_offset = 48
         tail_offset = 56
         cond_offset = 40
-    elif tag != PY_TYPE_THREAD_LOCK and tag != PY_TYPE_THREAD_SEMAPHORE:
+    elif tag != PY_TYPE_THREAD_LOCK and tag != PY_TYPE_THREAD_SEMAPHORE and tag != PY_TYPE_THREAD_EVENT:
         return -1
     current = _current_vthread()
     mutex = load_ptr(resource, 16)
@@ -910,6 +912,8 @@ def py_threading_acquire_wait_cancel(resource) -> int:
     available: int = 1 if state == 0 else 0
     if tag == PY_TYPE_THREAD_SEMAPHORE:
         available = 1 if state > 0 else 0
+    elif tag == PY_TYPE_THREAD_EVENT:
+        available = 0
     if available != 0:
         _waiter_wake_one(resource, head_offset, tail_offset)
         pcc_cond_signal(load_ptr(resource, cond_offset))

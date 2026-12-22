@@ -78,8 +78,8 @@ missing from this page, or when an entry here no longer exists.
 - `pcc/unsafe/`: compiler-recognized unsafe intrinsics for runtime code and
   [kernels](kernel-images.md).
 - `pcc/value_model.py`: value-class markers for the Python frontend.
-- `pcc/virtual_thread.py` and `pcc/vthread/`: virtual-thread helpers and CPU-only
-  scheduling oracles.
+- `pcc/virtual_thread.py` and `pcc/vthread/`: the [virtual-thread API](virtual-threads.md)
+  and CPU-only scheduling oracles.
 - `pcc/gpu.py`, `pcc/gpu_runtime/`, `pcc/kernel_ir/`, `pcc/kernel_assets/`,
   `pcc/gpu_gc/`: GPU kernel markers, device host runtimes, Kernel IR, foreign
   Metal kernels and the GPU collector research oracle.

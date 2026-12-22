@@ -491,6 +491,11 @@ def py_dealloc_gen(o) -> None:
     pcc_gc_free_object_memory(o)
 
 
+def _gen_is_suspended(gen) -> int:
+    """1 when ``gen`` started and is neither running nor finished."""
+    return 1 if (load_i64(gen, 40) & 3) == 0 and load_i64(gen, 32) != 0 else 0
+
+
 @c_abi_export("py_gen_finalize")
 def py_gen_finalize(gen) -> None:
     _gen_finalize_mode(gen, 1)
@@ -503,7 +508,7 @@ def py_gen_finalize_pending(gen) -> int:
     Reads only the generator's own words: a collector asks this in a stopped
     world to learn whether it must resume the world before finalizing.
     """
-    if ptr_is_null(gen) or load_i64(gen, 40) != 0 or load_i64(gen, 32) == 0:
+    if ptr_is_null(gen) or _gen_is_suspended(gen) == 0:
         return 0
     if (load_i32(gen, 12) & 4) != 0:
         return 0
@@ -512,7 +517,7 @@ def py_gen_finalize_pending(gen) -> int:
 
 def _gen_finalize_mode(gen, invalidate_weakrefs: int) -> None:
     # An unstarted generator has not entered its try/finally body.
-    if ptr_is_null(gen) or load_i64(gen, 40) != 0 or load_i64(gen, 32) == 0:
+    if ptr_is_null(gen) or _gen_is_suspended(gen) == 0:
         return
     flags: int = load_i32(gen, 12)
     if (flags & 4) != 0:
@@ -545,7 +550,7 @@ def _gen_finalize_mode(gen, invalidate_weakrefs: int) -> None:
 
 @c_abi_export("py_gen_finalize_from_dealloc")
 def py_gen_finalize_from_dealloc(gen) -> int:
-    if load_i64(gen, 40) != 0 or load_i64(gen, 32) == 0 or (load_i32(gen, 12) & 4) != 0:
+    if _gen_is_suspended(gen) == 0 or (load_i32(gen, 12) & 4) != 0:
         return 0
     # Keep a guard owner while close() borrows the zero-refcount generator.
     # Drop the guard with the shared counter primitive, avoiding recursive
@@ -657,6 +662,13 @@ _DIRECT_DELIVERED = 8
 _DIRECT_BYTES = 16
 
 
+# Word 40 of a generator: bit 0 done, bit 1 running, bit 2 unwinding. An
+# unwinding generator received the GeneratorExit of a cancelled virtual thread
+# (py_gen_unwind); its cleanup may suspend, and its end is always GeneratorExit
+# or the error the cleanup raised, never a value.
+_GEN_UNWINDING: i64 = 4
+
+
 def _direct_request_for(gen):
     request = global_load_ptr("pcc_tls_gen_direct_request")
     if ptr_is_null(request) == 0 and ptr_eq(load_ptr(request, _DIRECT_TARGET), gen) != 0:
@@ -669,7 +681,12 @@ def py_gen_finish(gen, value):
     gen = _checked_gen(gen)
     if ptr_is_null(gen):
         return null()
-    atomic_rmw_i64("or", gen, 40, 1, "release")
+    before: i64 = i64(atomic_rmw_i64("or", gen, 40, 1, "release"))
+    if (before & _GEN_UNWINDING) != 0:
+        # Its owner is being cancelled: as with close(), a body that caught
+        # GeneratorExit and returned does not stop the unwinding.
+        py_raise_owned(py_exc_new(55, null()))
+        return null()
     request = _direct_request_for(gen)
     if ptr_is_null(request) == 0:
         # The driving py_gen_next_direct takes the value from the finished
@@ -755,7 +772,7 @@ def _gen_sync_build(slots) -> None:
         store_ptr(slots, 32, closed)
         _gen_sync_clear(slots, 32)
         py_clear_exception()
-        py_raise_owned(py_exc_new(7, cstr("a parking call suspended outside a resumable caller")))
+        py_raise_owned(py_exc_new(7, cstr("a call has to wait, but its caller cannot be suspended; a virtual thread can wait in pcc.virtual_thread.call(function, ...)")))
         return
     error = py_current_exception()
     if ptr_is_null(error):
@@ -809,11 +826,18 @@ def _gen_enter(gen) -> int:
     from 0 claims the frame, so a second resume, from inside the generator
     itself or from another thread, raises ValueError ("generator already
     executing", as CPython does) instead of entering the same frame twice.
-    A finished generator raises StopIteration as before.
+    A finished generator raises StopIteration as before. An unwinding
+    generator keeps that bit while it runs.
     """
     observed: i64 = i64(atomic_cas_i64(gen, 40, 0, 2, "acquire", "relaxed"))
     if observed == 0:
         return 1
+    if observed == _GEN_UNWINDING:
+        observed = i64(atomic_cas_i64(
+            gen, 40, _GEN_UNWINDING, _GEN_UNWINDING | 2, "acquire", "relaxed"
+        ))
+        if observed == _GEN_UNWINDING:
+            return 1
     if (observed & 2) != 0:
         running = py_exc_new(2, cstr("generator already executing"))
         py_raise_owned(running)
@@ -824,7 +848,7 @@ def _gen_enter(gen) -> int:
 
 
 def _gen_leave(gen) -> None:
-    """Clear the running bit _gen_enter set; the done bit stays."""
+    """Clear the running bit _gen_enter set; the other bits stay."""
     atomic_rmw_i64("and", gen, 40, -3, "release")
 
 
@@ -966,6 +990,11 @@ def py_gen_close(gen):
         return null()
     # As _gen_enter, except that closing a finished generator returns None.
     observed: i64 = i64(atomic_cas_i64(gen, 40, 0, 2, "acquire", "relaxed"))
+    if observed == _GEN_UNWINDING:
+        # Closing a suspended cleanup ends it here; it may not suspend again.
+        observed = i64(atomic_cas_i64(gen, 40, _GEN_UNWINDING, 2, "acquire", "relaxed"))
+        if observed == _GEN_UNWINDING:
+            observed = 0
     if (observed & 2) != 0:
         running = py_exc_new(2, cstr("generator already executing"))
         py_raise_owned(running)
@@ -1083,6 +1112,55 @@ def _gen_close_claimed(gen):
     none = global_load_ptr("py_None")
     py_incref(none)
     return none
+
+
+def _gen_unwind_pending(gen):
+    """Resume ``gen`` with the pending GeneratorExit and mark it unwinding.
+
+    Returns the value its cleanup suspended with, or NULL with GeneratorExit
+    or the cleanup's own error pending.
+    """
+    gen = _checked_gen(gen)
+    if ptr_is_null(gen) or _gen_enter(gen) == 0:
+        return null()
+    atomic_rmw_i64("or", gen, 40, _GEN_UNWINDING, "release")
+    resume = load_ptr(gen, 16)
+    frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
+    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) != 0:
+        frame = gen
+    _set_send_value(gen, global_load_ptr("py_None"))
+    result = call_ptr2(resume, gen, frame)
+    _gen_leave(gen)
+    if ptr_is_null(result):
+        py_runtime_error_if_unset(cstr("py_gen_unwind"), cstr("generator unwind returned NULL without setting an exception"))
+    return result
+
+
+@c_abi_export("py_gen_unwind")
+def py_gen_unwind(gen):
+    """Begin closing a suspended generator whose cleanup may suspend again.
+
+    py_gen_close needs the cleanup to finish before it returns. Here a cleanup
+    that suspends hands its value back like any other step, and later steps
+    are ordinary resumes until the generator ends with GeneratorExit.
+    """
+    py_raise_owned(py_exc_new(55, null()))
+    return _gen_unwind_pending(gen)
+
+
+@c_abi_export("py_gen_unwind_child")
+def py_gen_unwind_child(parent, child):
+    """Unwind the child a suspended ``parent`` was driving when it was thrown into.
+
+    An unwinding parent passes its pending GeneratorExit on, and drives the
+    child further when this returns a value. Any other throw or a close()
+    finishes the child before the parent continues; that returns NULL.
+    """
+    word: i64 = i64(atomic_load_i64(parent, 40, "acquire"))
+    if (word & _GEN_UNWINDING) == 0:
+        py_gen_close_preserving_exception(child)
+        return null()
+    return _gen_unwind_pending(child)
 
 
 @c_abi_export("py_gen_close_preserving_exception")

@@ -585,6 +585,7 @@ class NativeThreadingLoweringMixin:
             runtime_name: str,
             hint: str,
             reacquire_runtime_name: Optional[str] = None,
+            leave_on_cancel: bool = False,
         ) -> ir.Value:
             raw = self.builder.call(
                 self.runtime[runtime_name],
@@ -616,7 +617,7 @@ class NativeThreadingLoweringMixin:
             )
             self.builder.cbranch(parked, park_bb, done_bb)
             cancelled_bb = None
-            if reacquire_runtime_name is not None:
+            if reacquire_runtime_name is not None or leave_on_cancel:
                 outer_error = self._current_try_err_block()
                 if outer_error is None:
                     outer_error = self._ensure_fn_err_exit()
@@ -822,6 +823,7 @@ class NativeThreadingLoweringMixin:
                     return _vthread_park_bool_call(
                         "py_threading_event_wait_vthread",
                         "threading.event.wait",
+                        leave_on_cancel=True,
                     )
                 return _bool_call("py_threading_event_wait", "threading.event.wait")
         if kind == "Condition":

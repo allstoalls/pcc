@@ -176,6 +176,26 @@ def _source_calls_sys_audit(source: str) -> bool:
     return ".audit(" in source or ".addaudithook(" in source
 
 
+def _source_uses_vthread_scope(source: str) -> bool:
+    """Whether ``source`` imports ``pcc.virtual_thread`` and names ``scope``.
+
+    ``with vt.scope()`` is lowered to the owned ``_pcc_vthread_scope`` module
+    (vthread_scope_lowering), which must then be in the program.
+    """
+    if "virtual_thread" not in source or "scope" not in source:
+        return False
+    through_module = ".scope(" in source
+    for raw_line in source.splitlines():
+        line = raw_line.strip()
+        if line.startswith("from pcc.virtual_thread import"):
+            return True
+        if through_module and (
+                line.startswith("import ") and "pcc.virtual_thread" in line
+                or line.startswith("from pcc import")):
+            return True
+    return False
+
+
 _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 
 
@@ -234,6 +254,7 @@ def _iter_source_import_specs_with_scope_state(
     ``types`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
+    ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit`` and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
@@ -248,6 +269,8 @@ def _iter_source_import_specs_with_scope_state(
         out.append("collections")
     if _source_calls_sys_audit(source):
         out.append("_pcc_audit")
+    if _source_uses_vthread_scope(source):
+        out.append("_pcc_vthread_scope")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:

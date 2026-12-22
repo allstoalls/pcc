@@ -500,6 +500,7 @@ NATIVE_IMPORT_FROMS = {
             "SELECT_LEFT",
             "SELECT_RIGHT",
             "spawn",
+            "scope",
             "continuation",
             "completed",
             "continuation_factory",

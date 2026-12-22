@@ -38,6 +38,7 @@ from pcc.frontends.python.builtin_function_values import inject_builtin_function
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
+from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
 from pcc.frontends.python.class_body_statements import (
     lower_class_body_statements,
     with_static_attributes,
@@ -1785,12 +1786,14 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
 def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
-    A TypedDict class statement binds its typing form, freestanding integer
+    ``with vt.scope()`` waits through a method call that can park, a
+    TypedDict class statement binds its typing form, freestanding integer
     constants fold to their values, and a builtin named as a value
     (``f = len``) gets its Python wrapper before inference (freestanding and
     runtime-port modules have none). Every path that lifts a module for
     compilation must finish it here.
     """
+    lifted = lower_vthread_scopes(lifted)
     lifted = lower_typeddict_classes(lifted)
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)

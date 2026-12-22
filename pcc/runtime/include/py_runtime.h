@@ -1692,6 +1692,13 @@ PyObject *py_gen_close(PyObject *gen);
 void      py_gen_finalize(PyObject *gen);
 int64_t   py_gen_finalize_from_dealloc(PyObject *gen);
 int64_t   py_gen_close_preserving_exception(PyObject *gen);
+/* Deliver a virtual thread's cancellation: raise GeneratorExit once in the
+   suspended generator and let its cleanup suspend again. Returns the value it
+   suspended with, or NULL with GeneratorExit or the cleanup's error pending.
+   The child form passes an unwinding parent's pending exit to the child it was
+   driving; any other throw closes that child first and returns NULL. */
+PyObject *py_gen_unwind(PyObject *gen);
+PyObject *py_gen_unwind_child(PyObject *parent, PyObject *child);
 PyObject *py_gen_take_send(PyObject *gen);
 int64_t   py_gen_state(PyObject *gen);
 void      py_gen_set_state(PyObject *gen, int64_t state);
@@ -1914,6 +1921,11 @@ int64_t   py_virtual_thread_run_once(void);
 int64_t   py_virtual_thread_run_until_idle(int64_t max_steps);
 int64_t   py_virtual_thread_run_carrier_pool(int64_t carrier_count, int64_t max_steps);
 int64_t   py_virtual_thread_carrier_pool_start(int64_t carrier_count);
+/* Have a pool run while an ordinary thread waits for virtual threads: >0
+   started here, 0 already running, -1 not possible now. release stops a
+   claimed pool unless carrier_pool_start took it over. */
+int64_t   py_virtual_thread_carrier_pool_claim(int64_t carrier_count);
+int64_t   py_virtual_thread_carrier_pool_release(void);
 int64_t   py_virtual_thread_carrier_pool_stop(void);
 int64_t   py_virtual_thread_state(PyObject *vthread);
 int64_t   py_virtual_thread_complete(PyObject *vthread, PyObject *result);

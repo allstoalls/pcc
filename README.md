@@ -302,17 +302,10 @@ def worker(number: int) -> int:
     return number
 
 
-def main() -> None:
-    tasks = [vt.spawn(worker, number) for number in range(10_000)]
-    total = 0
-    for task in tasks:
-        total += vt.join(task)
-    print(total)
+with vt.scope() as s:
+    tasks = [s.spawn(worker, number) for number in range(10_000)]
 
-
-root = vt.spawn(main)
-while vt.outcome(root) == vt.OUTCOME_PENDING:
-    vt.run(4, 10_000)              # four OS threads, up to 10,000 steps
+print(sum(task.result() for task in tasks))
 ```
 
 ```bash
@@ -320,9 +313,14 @@ uv run pcc sleepers.py -o sleepers
 ./sleepers             # 49995000
 ```
 
-The loop at the end drives the scheduler until `main` finishes. The 10,000 tasks
-each sleep for 100 ms, and the whole program finished in about half a second on
-an M2 Max. These calls work only in compiled programs.
+The block ends when every task it started has ended. If a task fails, the others
+are cancelled and the block raises that error. `vt.scope(timeout=5)` cancels the
+tasks still running after five seconds and raises `TimeoutError`.
+
+The 10,000 tasks each sleep for 100 ms, and the whole program finished in about
+two seconds on an M2 Max that was busy with other builds. `pcc.virtual_thread`
+works only in compiled programs; [Virtual threads](docs/virtual-threads.md)
+describes the rest of it.
 [pcc-gateway](https://github.com/allstoalls/pcc-gateway) builds its HTTP server
 on them.
 
