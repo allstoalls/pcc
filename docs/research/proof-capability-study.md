@@ -182,4 +182,4 @@ when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
   available.
 - The new equality rules have tests and a written argument, not a proof that
   they are consistent with univalence.
-- Nothing here has run under native pcc1.
+- The checker has run as a native program built by host pcc, but not by pcc1.

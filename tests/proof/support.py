@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import textwrap
 
 import pytest
@@ -10,6 +12,10 @@ from pcc.proof.kernel import Context
 from pcc.proof.session import CheckError, Session
 
 PRELUDE = "pcc.proof.prelude"
+
+# A compiled checker. When it is set, each source that a test checks is also
+# given to that program, which must reach the same verdict.
+NATIVE_CHECKER = os.environ.get("PCC_PROOF_NATIVE_CHECKER")
 
 HEADER = """\
 from dataclasses import dataclass
@@ -32,11 +38,29 @@ def write_module(tmp_path, source, name="sample", header=True):
     return path
 
 
+def confirm_natively(path, error=None):
+    """Assert that the compiled checker accepts ``path`` or reports ``error``."""
+    if not NATIVE_CHECKER:
+        return
+    run = subprocess.run(
+        [NATIVE_CHECKER, "check", str(path)], capture_output=True, text=True, timeout=300
+    )
+    shown = run.stdout + run.stderr
+    if error is None:
+        assert run.returncode == 0, shown
+    elif "syntax" in str(error).lower():
+        # The words of a SyntaxError belong to each Python implementation.
+        assert run.returncode == 1 and run.stderr.startswith(f"{path}:"), shown
+    else:
+        assert (run.returncode, run.stderr) == (1, f"{error}\n"), shown
+
+
 def check(tmp_path, source, name="sample", header=True):
     """Check ``source`` as module ``name``; returns the session."""
     path = write_module(tmp_path, source, name, header)
     session = Session(roots=[str(tmp_path)])
     session.check_file(str(path))
+    confirm_natively(path)
     return session
 
 
@@ -47,6 +71,7 @@ def rejects(tmp_path, source, message, name="sample", header=True):
     with pytest.raises(CheckError, match=message) as raised:
         session.check_file(str(path))
     assert session.kernel.idle
+    confirm_natively(path, raised.value)
     return raised.value
 
 

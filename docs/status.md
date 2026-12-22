@@ -158,7 +158,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    M3. Native execution (M2) waits for a current pcc1. The [proof checker](research/agda-class-proof-checker-exploration.md)
    meets the P2 exit and proves linear goals on naturals and Python integers
    automatically, with universe levels as parameters
-   ([study](research/proof-capability-study.md)). P3 is next. Take a named branch when requested. For “推进架构演进”
+   ([study](research/proof-capability-study.md)). For P3, host pcc compiles it
+   to a native program with CPython's verdicts; the build by pcc1 remains. Take a named branch when requested. For “推进架构演进”
    follow the [IR checks](design/pcc-ir-optimization.md) from `--next` through
    `--check-round` and the selected consumer.
 7. **CPython replacement and standard library.** Advance the obligations in

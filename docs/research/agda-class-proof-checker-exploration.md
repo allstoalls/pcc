@@ -335,10 +335,10 @@ local-model milestones (M0-M6).
 
 | Milestone | Content | Exit |
 | --- | --- | --- |
-| P0 | Executable slice in ordinary Python: terms, substitution, reduction search, machine step, the TM-to-lambda compiler, the demo facts. No checker. | Same output under host CPython and native pcc1 on all five GC backends, compared with the Agda demo's `refl` facts and the C edition's tests |
+| P0 | Executable slice in ordinary Python: terms, substitution, reduction search, machine step, the TM-to-lambda compiler, the demo facts. No checker. | Same output under host CPython and native pcc1, compared with the Agda demo's `refl` facts and the C edition's tests |
 | P1 | Checker under host CPython for inductive families, `match` with index unification and coverage, structural termination, `Set`/`Set₁`, implicit arguments | Python counterparts of the de Bruijn, reduction and weak-head modules accepted; four negative controls rejected (ill-typed proof, non-covering `match`, non-terminating recursion, non-positive datatype) |
 | P2 | `with`, `rewrite`, records, `Fin`, `Vec`, `Dec`, prelude lemmas | Lambda meta-theory through confluence and standardization checked, with a proof map to Agda symbols |
-| P3 | The checker compiled by pcc1 | Same accept and reject corpus natively; time and RSS recorded; five GC backends |
+| P3 | The checker compiled by pcc1 | Same accept and reject corpus natively, on pcc's one collector; time and RSS recorded |
 | P4 | Machine side: finite tape machines and the TM-to-lambda equivalence | Decide whether proofs by computation need compiled evaluation; if so, label the compiler as trusted for those proofs |
 | P5 | Automation outside the kernel that emits checked proof terms; compiler use of proofs (range proofs for the "proven-in-range" raw-integer lane of the value model). Optional: Lean replay kernel | Linear arithmetic goals from the bounded-loop certificates closed without handwritten proofs |
 | P6 | Proofs about pcc itself: a checked semantics for the IR, then passes, code generation and the runtime | To be set per component; each states what remains trusted |
@@ -412,8 +412,9 @@ checker accepts wrong proofs, so the negative corpus has to exist from P1.
 
 ## Implementation state
 
-P1 and P2 of the route above exist, under host CPython. Nothing here has been
-compiled by pcc1.
+P1 and P2 of the route above exist. For P3, host pcc compiles the checker to
+a native program that reaches CPython's verdicts
+([results](#the-checker-as-a-native-program)). pcc1 has not compiled it yet.
 
 Layers in `pcc/proof/`, trusted first:
 
@@ -482,6 +483,47 @@ no len()`, where CPython matched. The owned parser now lowers class patterns
 through `__match_args__` and keyword attributes, and compile-time `@dataclass`
 expansion defines `__match_args__`; see `tests/python/test_match_class_patterns.py`.
 
+### The checker as a native program
+
+`pcc.proof` compiles with host pcc and the self backend. The program is 42 MB,
+links only libSystem on macOS arm64 and parses source with pcc's own `ast`
+module. `PCC_PROOF_NATIVE_CHECKER` names such a program, and `tests/proof` then
+gives every accepted and rejected source to it as well as to CPython:
+
+```sh
+printf 'import sys\nfrom pcc.proof.__main__ import main\nsys.exit(main())\n' > build/checker.py
+uv run python -m pcc --backend=self -o build/checker build/checker.py
+PCC_PROOF_NATIVE_CHECKER=$PWD/build/checker uv run pytest tests/proof
+```
+
+On 2026-12-22 all 426 tests passed that way. The first complete run had not:
+the native checker accepted three sources that bind a captured name again,
+because `dataclasses.fields()` was empty in compiled code. The compiler now
+publishes the fields. Compiling the checker also exposed wrong results for
+nested and starred assignment targets, dataclass field options, values typed
+`tuple` that are namedtuples, and `str.isidentifier()` outside ASCII. Each has
+a regression test under `tests/python`.
+
+One run per library on a machine with other work, whole process:
+
+| Library | Declarations | Native | CPython 3.15 |
+| --- | ---: | ---: | ---: |
+| `candidate_revalidation` | 47 | 0.13 s, 23 MB | 0.10 s, 35 MB |
+| `reachability` | 62 | 0.24 s, 23 MB | 0.15 s, 35 MB |
+| `arithmetic` | 85 | 0.82 s, 25 MB | 0.20 s, 35 MB |
+| `linear` | 119 | 1.44 s, 27 MB | 0.35 s, 35 MB |
+| `bounded_loop` | 126 | 1.76 s, 28 MB | 0.34 s, 36 MB |
+| `integer` | 146 | 6.28 s, 41 MB | 1.43 s, 38 MB |
+
+The native checker is slower, about four times on the larger libraries. A
+profile of `integer` spends most of its time counting references, reading
+thread-local state, probing dictionaries and dispatching `isinstance`.
+
+Two limits remain. The program finds `prelude.py` and the libraries through
+the source tree it was compiled from, so it cannot be moved to a machine
+without that tree. The exit of P3 also asks for a build by pcc1, which needs a
+pcc1 made from sources with these fixes.
+
 ### P2 example on the cycle collector
 
 The [finite positions and vectors](../../pcc/proof/vectors.py) support a total
@@ -517,8 +559,7 @@ These results assume current identities, stable counts that fit the runtime
 word, complete edge and root visits, and correct synchronization at the
 handover. They do not establish those assumptions, graph traversal, liveness,
 finalizer ordering or the safety of every interleaving. The native probes
-exercise parts of that boundary. Compiling the checker with pcc1 remains a
-separate P3 check.
+exercise parts of that boundary.
 
 ### Preserving a path through the candidate graph
 

@@ -1294,11 +1294,12 @@ class Kernel:
         some call that composes with itself to itself; the run is impossible
         when that call makes an argument smaller than itself.
         """
-        paths = set()
+        # A dict keeps the order, so the function a rejection names is fixed.
+        paths = {}
         waiting = []
         for call in calls:
             if call not in paths:
-                paths.add(call)
+                paths[call] = True
                 waiting.append(call)
         while waiting:
             path = waiting.pop()
@@ -1312,7 +1313,7 @@ class Kernel:
                             raise KernelError(
                                 f"{first[0]}: the recursion has too many call paths to check"
                             )
-                        paths.add(composed)
+                        paths[composed] = True
                         waiting.append(composed)
         for caller, callee, rows in paths:
             if (
