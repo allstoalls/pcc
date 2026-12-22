@@ -8,9 +8,15 @@ not call it yet; see docs/design/pcc-ir-optimization.md.
 Only explicit ``pcc.i64`` lanes qualify. Their ``+``, ``-`` and ``*`` wrap
 modulo 2**64, as the plain LLVM ``add``, ``sub`` and ``mul`` of the existing
 route do. An ordinary ``int`` keeps Python's arbitrary precision and is
-refused. So are ``pcc.u64`` (structured operations record no signedness),
-other operators, unary operators, calls, names other than parameters,
-defaults, decorators and any body other than a single ``return``.
+refused. So are ``pcc.u64`` (its comparisons would need unsigned predicates),
+other operators, unary operators, calls, names other than parameters and
+assigned locals, defaults and decorators.
+
+A body consists of assignments to local names, ``if``, ``while``, ``pass`` and
+``return``. A condition is one comparison of two ``pcc.i64`` lanes. Truth
+tests, ``and``, ``or``, chained comparisons, ``break``, ``continue`` and a loop
+``else`` are refused. So are a local that may be unassigned where it is read,
+a path that ends without ``return`` and statements after one.
 
 The result covers the arithmetic only. Argument conversion at the object
 boundary (an out-of-range ``int`` raises OverflowError), recursion
@@ -20,11 +26,12 @@ that replaces the emitted function has to preserve them.
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.types import IntType
-from pcc.ir.structured.model import Builder, Function, verify
+from pcc.ir.structured.model import Builder, Edge, Function
 
 _I64_MIN = -(1 << 63)
 _I64_END = 1 << 63
 _BINARY_OPCODES = {"+": "add", "-": "sub", "*": "mul"}
+_PREDICATES = {"==": "eq", "!=": "ne", "<": "slt", "<=": "sle", ">": "sgt", ">=": "sge"}
 _POSITIONAL_KINDS = ("pos", "pos_only")
 
 
@@ -50,13 +57,13 @@ def _require_i64(ty, node, what: str) -> None:
     if name == "int":
         reason = "is an ordinary int with arbitrary precision; annotate the lane as pcc.i64"
     elif name == "pcc.u64":
-        reason = "is pcc.u64; structured operations do not record unsigned results"
+        reason = "is pcc.u64; unsigned comparisons are not projected"
     else:
         reason = f"has type {name}; only pcc.i64 qualifies"
     raise ProjectionError(f"{_location(node)}{what} {reason}")
 
 
-def _project_expression(root, parameters: dict, builder: Builder) -> int:
+def _project_expression(root, names: dict, builder: Builder) -> int:
     # Post-order with an explicit stack so the nesting depth of the source
     # expression never becomes Python recursion depth.
     results: list[int] = []
@@ -70,12 +77,12 @@ def _project_expression(root, parameters: dict, builder: Builder) -> int:
             continue
         _require_i64(getattr(node, "ty", None), node, f"{type(node).__name__} expression")
         if isinstance(node, pa.Name):
-            if node.ident not in parameters:
+            if node.ident not in names:
                 raise ProjectionError(
-                    f"{_location(node)}name {node.ident!r} is not a parameter; "
-                    "a global can be rebound at run time"
+                    f"{_location(node)}name {node.ident!r} is not a parameter or a local "
+                    "assigned on every path; a global can be rebound at run time"
                 )
-            results.append(parameters[node.ident])
+            results.append(names[node.ident])
         elif isinstance(node, pa.IntLit):
             value = node.value
             if type(value) is not int or not _I64_MIN <= value < _I64_END:
@@ -96,6 +103,131 @@ def _project_expression(root, parameters: dict, builder: Builder) -> int:
             )
     (result,) = results
     return result
+
+
+def _project_condition(node, names: dict, builder: Builder) -> int:
+    if not isinstance(node, pa.Compare) or node.op not in _PREDICATES:
+        what = f"operator {node.op!r}" if isinstance(node, pa.Compare) else type(node).__name__
+        raise ProjectionError(
+            f"{_location(node)}{what} is not one comparison of two pcc.i64 lanes"
+        )
+    left = _project_expression(node.lhs, names, builder)
+    right = _project_expression(node.rhs, names, builder)
+    return builder.compare(_PREDICATES[node.op], left, right)
+
+
+def _assigned_name(target, node) -> str:
+    if not isinstance(target, pa.Name):
+        raise ProjectionError(f"{_location(node)}only a local name can be assigned")
+    return target.ident
+
+
+def _assigned_names(statements) -> set[str]:
+    names = set()
+    for node in statements:
+        if isinstance(node, pa.Assign):
+            names.update(target.ident for target in node.targets if isinstance(target, pa.Name))
+        elif isinstance(node, pa.AugAssign) and isinstance(node.target, pa.Name):
+            names.add(node.target.ident)
+        elif isinstance(node, (pa.If, pa.While)):
+            names |= _assigned_names(node.body) | _assigned_names(node.else_body)
+    return names
+
+
+def _project_assignment(node, names: dict, builder: Builder) -> None:
+    if isinstance(node, pa.AugAssign):
+        name = _assigned_name(node.target, node)
+        operation = pa.BinOp(
+            span=node.span, ty=node.target.ty, op=node.op.removesuffix("="),
+            lhs=node.target, rhs=node.value,
+        )
+        names[name] = _project_expression(operation, names, builder)
+        return
+    if len(node.targets) != 1 or not node.has_value:
+        raise ProjectionError(f"{_location(node)}an assignment needs one target and a value")
+    name = _assigned_name(node.targets[0], node)
+    _require_i64(node.targets[0].ty, node, f"local {name!r}")
+    if node.annotation is not None:
+        _require_i64(node.annotation, node, f"local {name!r}")
+    names[name] = _project_expression(node.value, names, builder)
+
+
+def _project_if(node, names: dict, builder: Builder) -> dict | None:
+    condition = _project_condition(node.cond, names, builder)
+    head = builder.block
+    builder.begin()
+    taken = builder.block
+    after_taken = _project_statements(node.body, dict(names), builder)
+    taken_end = builder.block
+    builder.begin()
+    otherwise = builder.block
+    after_otherwise = _project_statements(node.else_body, dict(names), builder)
+    otherwise_end = builder.block
+    builder.branch(head, condition, Edge(taken), Edge(otherwise))
+    if after_taken is None:
+        return after_otherwise
+    if after_otherwise is None:
+        builder.begin()
+        builder.jump(taken_end, builder.block)
+        return after_taken
+    # A name assigned on one path only may be unassigned afterwards.
+    merged = {name: value for name, value in after_taken.items() if name in after_otherwise}
+    changed = [name for name in merged if merged[name] != after_otherwise[name]]
+    parameters = builder.begin(*["i64"] * len(changed))
+    builder.jump(taken_end, builder.block, *(after_taken[name] for name in changed))
+    builder.jump(otherwise_end, builder.block, *(after_otherwise[name] for name in changed))
+    merged.update(zip(changed, parameters))
+    return merged
+
+
+def _project_while(node, names: dict, builder: Builder) -> dict:
+    if node.else_body:
+        raise ProjectionError(f"{_location(node)}a loop else has no structured form")
+    assigned = _assigned_names(node.body)
+    carried = [name for name in names if name in assigned]
+    before = builder.block
+    inside = dict(names)
+    inside.update(zip(carried, builder.begin(*["i64"] * len(carried))))
+    header = builder.block
+    builder.jump(before, header, *(names[name] for name in carried))
+    condition = _project_condition(node.cond, inside, builder)
+    builder.begin()
+    body = builder.block
+    after = _project_statements(node.body, dict(inside), builder)
+    if after is not None:
+        builder.jump(builder.block, header, *(after[name] for name in carried))
+    builder.begin()
+    builder.branch(header, condition, Edge(body), Edge(builder.block))
+    # The loop may run zero times, so names first assigned inside stay unknown.
+    return inside
+
+
+def _project_statements(statements, names: dict, builder: Builder) -> dict | None:
+    """Return the names assigned at the end, or None when every path returned."""
+    for position, node in enumerate(statements):
+        if isinstance(node, pa.Return) and node.value is not None:
+            builder.ret(builder.block, _project_expression(node.value, names, builder))
+            after = None
+        elif isinstance(node, (pa.Assign, pa.AugAssign)):
+            _project_assignment(node, names, builder)
+            after = names
+        elif isinstance(node, pa.If):
+            after = _project_if(node, names, builder)
+        elif isinstance(node, pa.While):
+            after = _project_while(node, names, builder)
+        elif isinstance(node, pa.Pass):
+            after = names
+        else:
+            raise ProjectionError(
+                f"{_location(node)}{type(node).__name__} statement has no structured form"
+            )
+        if after is None:
+            if position + 1 != len(statements):
+                following = statements[position + 1]
+                raise ProjectionError(f"{_location(following)}statement is unreachable")
+            return None
+        names = after
+    return names
 
 
 def project_function(function) -> Function:
@@ -123,12 +255,9 @@ def project_function(function) -> Function:
             raise ProjectionError(f"{where}{label} has duplicate parameter {arg.name!r}")
         _require_i64(arg.annotation, function, f"{label} parameter {arg.name!r}")
         parameters[arg.name] = builder.argument("i64")
-    body = function.body
-    if len(body) != 1 or not isinstance(body[0], pa.Return) or body[0].value is None:
-        raise ProjectionError(f"{where}{label} body must be a single return of an expression")
-    projected = builder.finish(_project_expression(body[0].value, parameters, builder))
-    verify(projected)
-    return projected
+    if _project_statements(function.body, parameters, builder) is not None:
+        raise ProjectionError(f"{where}{label} must return a value on every path")
+    return builder.finish()
 
 
 def project_module_function(module, name: str) -> Function:

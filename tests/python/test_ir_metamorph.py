@@ -443,6 +443,53 @@ entry:
         assert _link_and_run(text, tmp_path, label, monkeypatch) == execute(fn, (value,)) == expected
 
 
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+def test_projected_control_flow_runs_natively(tmp_path, monkeypatch):
+    """A Python loop, its branch and its early return keep their results in machine code."""
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.structured_projection import project_module_function
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.ir.structured.cpu import lower_cpu
+    from pcc.ir.structured.interpreter import execute
+
+    source = """import pcc
+def f(x: pcc.i64, n: pcc.i64) -> pcc.i64:
+    a = x
+    b: pcc.i64 = 1
+    while n > 0:
+        t = a
+        a = b
+        b = t + b
+        if b < 0:
+            return n
+        n -= 1
+    return a * 1000 + b
+"""
+    module = infer_module(parse_and_lift(source, "loop.py", "loop"))
+    function = project_module_function(module, "f")
+    checks = [
+        (f"call i64 @evaluate(i64 {x}, i64 {n})", execute(function, (x, n)))
+        for x, n in ((0, 0), (0, 1), (0, 10), (5, 7), ((1 << 62), 4))
+    ]
+    assert checks[2][1] == 55 * 1000 + 89 and checks[4][1] == 2
+    lines, seen = [], []
+    for index, (call, expected) in enumerate(checks):
+        signed = expected - (1 << 64) if expected >> 63 else expected
+        lines += [
+            f"  %r{index} = {call}",
+            f"  %d{index} = xor i64 %r{index}, {signed}",
+            f"  %e{index} = or i64 %d{index}, {seen[-1] if seen else '0'}",
+        ]
+        seen.append(f"%e{index}")
+    text = str(lower_cpu(function, HOST_TARGET)) + (
+        "\ndefine i64 @pcc_meta_entry() {\nentry:\n" + "\n".join(lines)
+        + f"\n  %result = add i64 {seen[-1]}, 7\n  ret i64 %result\n}}\n"
+    )
+    verify_ir_text(text)
+    # Seven plus every differing bit, so an unexecuted program cannot pass as zero.
+    assert _link_and_run(text, tmp_path, "control-flow", monkeypatch) == 7
+
+
 _C_PROJECTION_SOURCE = "unsigned f(unsigned x, unsigned y) { return (x + 1u) * x - y * 0x10; }\n"
 _C_PROJECTION_INPUTS = ((0, 0), (6, 1), (65537, 3), (M32, M32), (1 << 31, 12345))
 

@@ -94,15 +94,15 @@ kernel_module = lower_fill(folded, (2, 3))
 
 | Owner | What works in this layer | Next boundary |
 | --- | --- | --- |
-| [model.py](../../pcc/ir/structured/model.py) | `Builder.emit` and `verify` share operation declarations. `arg`, `const`, `add`, `sub`, `mul` admit matching i8/i16/i32/i64 operands and one result. | Frontend adapters, attributes and aggregate types. Blocks and edges stay in the emitter's verified records, so this model holds one block. |
-| [uses.py](../../pcc/ir/structured/uses.py) | `uses(fn)` returns ordered (user, operand) pairs including duplicates and the return. An ID is a definition index in one immutable function. | PHI predecessors, exceptional edges, indexed mutation and invalidation. |
+| [model.py](../../pcc/ir/structured/model.py) | `Builder.emit` and `verify` share operation declarations. `arg`, `const`, `add`, `sub`, `mul` admit matching i8/i16/i32/i64 operands and one result. Ten comparisons give an `i1` condition. A function has one or more blocks that end in a return, a jump or a branch. An edge passes one argument per `param` of its target. Verification requires reachable blocks and definitions that dominate their uses and precede them in layout order. | Conversions, division, attributes and aggregate types. Exceptional edges need defined effects first. |
+| [uses.py](../../pcc/ir/structured/uses.py) | `uses(fn)` returns ordered (user, operand) pairs including duplicates, block exits and edge arguments. An ID is a definition index in one immutable function. | Exceptional edges, indexed mutation and invalidation. |
 | [effects.py](../../pcc/ir/structured/effects.py) | `permits(action, opcode)` admits pure scalars. Unknown effects and argument changes are refused. | Connect call, release, alias, suspension and device fence facts. Purity alone cannot establish dominance. |
-| [rewrite.py](../../pcc/ir/structured/rewrite.py) | One forward traversal redirects values or replaces definitions. Replacement types and effect permissions are checked. Rebuild uses after each new function. | Cross-block movement, convergence checks and provenance of transformations. |
+| [rewrite.py](../../pcc/ir/structured/rewrite.py) | One forward traversal redirects values or replaces definitions across blocks. Blocks and edges stay as they are, also when a branch condition folds. Replacement types, dominance and effect permissions are checked. Rebuild uses after each new function. | Removal of folded branches, cross-block movement, convergence checks and provenance of transformations. |
 | [passes.py](../../pcc/ir/structured/passes.py) | `run(fn, names)` preflights the ordered list and reports every actual change. It preserves repeated names. | Share analysis lifetimes and per-pass reporting with the production dispatcher. |
-| [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates one structured function. `execute_ir(text, args, budget=..., name=...)` runs one integer definition with branches, switches and PHIs. It reads the blocks and edges that the emitters use, after their verifier accepts them. Every operation, PHI and terminator costs one step. Results are wrapped bit patterns, computed without the constant folder. Poison is followed, and a branch, divisor or result that depends on it is refused. So are calls, memory, floating point, pointers, integers above i64 and flags the parser does not record, on every path. | Calls and memory need defined effects first. Runtime behavior remains a separate gate. |
-| [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
+| [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates one structured function, including loops, within the step budget. `execute_ir(text, args, budget=..., name=...)` runs one integer definition with branches, switches and PHIs. It reads the blocks and edges that the emitters use, after their verifier accepts them. Every operation, PHI and terminator costs one step. Results are wrapped bit patterns, computed without the constant folder. Poison is followed, and a branch, divisor or result that depends on it is refused. So are calls, memory, floating point, pointers, integers above i64 and flags the parser does not record, on every path. | Calls and memory need defined effects first. Runtime behavior remains a separate gate. |
+| [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Block parameters become PHIs. Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
 | [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
-| [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters and result are `pcc.i64` and whose body returns `+`, `-` or `*` of parameters and literals. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals and other statements are refused with their source location. | The ordinary compile route does not select it. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
+| [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters, locals and result are `pcc.i64`. Its body can assign locals, use `if`, `while` and early returns, compare two lanes and combine them with `+`, `-` or `*`. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals, truth tests, `break`, possibly unassigned locals and other statements are refused with their source location. | The ordinary compile route does not select it. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
 | [C structured_projection.py](../../pcc/frontends/c/structured_projection.py) | `project_translation_unit_function(unit, name, target)` projects one definition whose parameters and result share an `unsigned int`, `unsigned long` or `unsigned long long` lane sized by the target layout. Its body returns `+`, `-` or `*` of parameters and integer constants that do not outrank the lane. The operations wrap modulo 2**N. Signed and promoted types, volatile access, pointers, casts, calls, globals, typedef names, operations between two constants and other statements are refused with their source location. | The ordinary C route does not select it. Typedef resolution, mixed widths and conversions need conversion operations first. |
 | [ownership effects.py](../../pcc/analysis/ownership/effects.py) | `permits(action, instruction, function_attrs)` decides erase, duplicate and move for one lowered text instruction. Releases, stores, atomics, fences and calls without attribute proof keep their place and count. DCE takes its erase decision here. SimplifyCFG asks `speculatable` before it hoists, so a division stays behind the branch that guards its divisor. | Moves that involve a pointer need lifetime and root facts. Indexed operands and frontend call facts are not connected. |
 | [compiled_owned_passes.py](../../pcc/frontends/python/compiled_owned_passes.py) | `run_owned_passes(text, names, observe=...)` rejects an unknown name before it reads the module, then reports each finished step with its name, duration and whether the text changed. The runtime archive driver and pass telemetry use the same report. | The indexed route reports one inclusive result for its group. Analyses are not shared between steps. |
@@ -136,7 +136,8 @@ the model. Recheck dependencies after integration.
 | `effects` — [ownership](../../pcc/analysis/ownership/), [call facts](../../pcc/frontends/python/codegen/runtime_call_effects.py) | Check erase, move and duplicate against ownership, observable calls and memory ordering. Retain releases and fences. | scalar-effects |
 | `schedule` — [dispatch](../../pcc/frontends/python/compiled_owned_passes.py) | Report each actual transformation in order, including repeated passes. Reject unknown names before modifying input. | scalar-schedule, text-rewrite |
 | `interpret` — [reference execution](../../pcc/ir/structured/interpreter.py) | Interpret verified branches and PHIs, check the step limit and reject unsupported calls. Agree with the model owner on block and edge representation first. | ssa, scalar-execution |
-| `indexed-dce` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use indexed operands without rendering text. Preserve exceptional uses and effects. Verify the codec round trip. | effects, indexed-uses |
+| `control-flow` — [structured layer](../../pcc/ir/structured/) | Project a loop with a branch and an early return. Compare reference execution before and after rewriting with the lowered blocks and PHIs. Reject a local that may be unassigned and a path without a return. | constraints, ssa, scalar-execution, python-input |
+| `indexed-dce` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use indexed operands without rendering text. Preserve exceptional uses and effects. Verify the codec round trip. Read the [measured ceiling](#indexed-dce-ceiling) first. | effects, indexed-uses |
 
 After the first two adapters, compare equivalent unsigned or explicitly
 bounded computations from both frontends. Bring C++, Rust, Java and Go into
@@ -173,7 +174,8 @@ Run the producer's own regression and the relevant consumer as well.
   For C input also run
   `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_c_projection_matches_the_existing_c_route`.
   It links the projected function with the C route's own `f` at -O0 and
-  the default level and compares their native results.
+  the default level and compares their native results. For control flow run
+  `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_projected_control_flow_runs_natively`.
 - For a text pass, compare results with reference execution:
   `uv run --frozen pytest -x -n0 tests/python/test_ir_reference_execution.py`.
   [Seeded programs](../../tests/ir_programs.py) run through each scalar pass,
@@ -220,6 +222,17 @@ emitter with and without the change. Check output, peak tree RSS and zero
 fallbacks. Use [matched measurements](../development-tools.md#choosing-a-compiler-measurement)
 and the [validation workflow](../validation-workflow.md) for authorized
 stage runs. Retain the current defaults if evidence is absent or inconclusive.
+
+### Indexed DCE ceiling
+
+At `6a2541b25`, seven compiler modules captured with the settings of
+`bootstrap.py` held 1,251,346 instructions. A complete worklist deletion
+would remove 5,860 of them (0.47%), and 5,848 of those are ordinary loads.
+Only eight fall in a chain behind another deletion. With `mem2reg,sroa` the
+share is 0.46%. The arm64 and x86-64 emitters printed no instruction for an
+unused load, addition or address in a small probe, so the assembly would
+barely change. The capture ran on a CPython host without a stage build.
+Keep this pass out of the default path unless a new producer changes the count.
 
 ### Decided defaults
 

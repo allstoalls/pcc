@@ -4,6 +4,8 @@ See the python-input case in docs/design/pcc-ir-optimization.md.
 """
 
 from dataclasses import replace
+import random
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,11 +16,20 @@ from pcc.frontends.python.structured_projection import (
     project_module_function,
 )
 from pcc.frontends.python.type_infer import infer_module
-from pcc.ir.structured.interpreter import execute
-from pcc.ir.structured.model import Operation
+from pcc.ir.structured.cpu import lower_cpu
+from pcc.ir.structured.interpreter import execute, execute_ir
+from pcc.ir.structured.model import Edge, Operation
+from pcc.ir.structured.passes import run
 
 HEADER = "import pcc\n"
 MASK64 = (1 << 64) - 1
+
+
+def _body(text):
+    """A function of one lane whose body is ``text``."""
+    return HEADER + "def f(x: pcc.i64) -> pcc.i64:\n" + "".join(
+        f"    {line}\n" for line in text.splitlines()
+    )
 
 
 def _project(source, name="f"):
@@ -67,6 +78,100 @@ def test_projection_rejects_duplicate_arguments_in_an_already_typed_definition()
         project_function(replace(function, args=function.args * 2))
 
 
+def test_a_loop_carries_only_the_locals_it_assigns():
+    function = _project(_body("n: pcc.i64 = 3\nt = x\nwhile n > 0:\n    t = t + x\n    n -= 1\nreturn t"))
+    assert [block.edges for block in function.blocks] == [
+        (Edge(1, (1, 0)),),            # n and t enter the header, x does not
+        (Edge(2), Edge(3)),
+        (Edge(1, (8, 6)),),
+        (),
+    ]
+    assert function.operations[2:4] == (Operation("param", "i64"),) * 2
+    assert execute(function, (5,)) == 20
+
+
+def test_a_join_carries_only_the_locals_that_differ():
+    function = _project(_body("y = x\nif x > 0:\n    y = 1\nelse:\n    pass\nreturn y + x"))
+    join = function.blocks[3]
+    assert [edge.arguments for block in function.blocks for edge in block.edges][2:] == [(3,), (0,)]
+    assert not join.edges
+    assert [execute(function, (x,)) for x in (7, 0)] == [8, 0]
+
+
+_OPERATORS = "+-*"
+_RELATIONS = ("==", "!=", "<", "<=", ">", ">=")
+
+
+def _random_program(rng):
+    """Write a terminating program over i64 locals. Loops count down a private local."""
+    lines = ["def f(x: pcc.i64, y: pcc.i64) -> pcc.i64:", "    z = x"]
+    counters = 0
+
+    def value():
+        return rng.choice(["x", "y", "z", "z", str(rng.choice([0, 1, 3, 1 << 32, (1 << 63) - 1]))])
+
+    def expression():
+        left = value()
+        # A literal on the left would be typed on its own.
+        return f"{left if left in 'xyz' else 'z'} {rng.choice(_OPERATORS)} {value()}"
+
+    def statements(depth, indent):
+        nonlocal counters
+        pad = "    " * indent
+        for _ in range(rng.randint(1, 3)):
+            kind = rng.choice(["assign", "augment", "if", "while", "exit"][: 5 if depth else 2])
+            name = rng.choice("xyz")
+            if kind == "assign":
+                lines.append(f"{pad}{name} = {expression()}")
+            elif kind == "augment":
+                lines.append(f"{pad}{name} {rng.choice(_OPERATORS)}= {value()}")
+            elif kind == "while":
+                counter = f"n{counters}"
+                counters += 1
+                lines.append(f"{pad}{counter}: pcc.i64 = {rng.randint(0, 3)}")
+                lines.append(f"{pad}while {counter} > 0:")
+                lines.append(f"{pad}    {counter} -= 1")
+                statements(depth - 1, indent + 1)
+            else:
+                lines.append(f"{pad}if {rng.choice('xyz')} {rng.choice(_RELATIONS)} {value()}:")
+                statements(depth - 1, indent + 1)
+                if kind == "exit":
+                    lines.append(f"{pad}    return {expression()}")
+                elif rng.random() < 0.6:
+                    lines.append(f"{pad}else:")
+                    statements(depth - 1, indent + 1)
+
+    statements(3, 1)
+    lines.append(f"    return {expression()}")
+    return "\n".join(lines) + "\n"
+
+
+class _Lane(int):
+    """Python's own control flow over a wrapping signed 64-bit value."""
+
+    def __new__(cls, value):
+        return super().__new__(cls, (int(value) + (1 << 63)) % (1 << 64) - (1 << 63))
+
+    __add__ = lambda self, other: _Lane(int(self) + int(other))
+    __sub__ = lambda self, other: _Lane(int(self) - int(other))
+    __mul__ = lambda self, other: _Lane(int(self) * int(other))
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_generated_control_flow_agrees_with_python(seed):
+    text = _random_program(random.Random(seed))
+    function = _project(HEADER + text)
+    optimized, _ = run(function, ("fold-constants", "identities", "fold-constants"))
+    # Lowering is checked by running the emitters' own blocks and edges.
+    lowered = [str(lower_cpu(item, "arm64-apple-darwin")) for item in (function, optimized)]
+    namespace = {"pcc": SimpleNamespace(i64=_Lane)}
+    exec(text, namespace)
+    for x, y in ((0, 0), (1, -1), (7, 3), (-5, 1 << 62), ((1 << 63) - 1, -(1 << 63))):
+        expected = int(namespace["f"](_Lane(x), _Lane(y))) & MASK64
+        assert execute(function, (x, y)) == execute(optimized, (x, y)) == expected, text
+        assert [execute_ir(item, (x, y)) for item in lowered] == [expected] * 2, text
+
+
 @pytest.mark.parametrize(("source", "message"), [
     ("def f(x: int) -> int:\n    return x + 1\n", "arbitrary precision"),
     (HEADER + "def f(x: pcc.u64) -> pcc.u64:\n    return x + 1\n", "unsigned"),
@@ -74,15 +179,27 @@ def test_projection_rejects_duplicate_arguments_in_an_already_typed_definition()
     (HEADER + "def f(x: pcc.i64) -> pcc.i64:\n    return -x\n", "UnaryOp"),
     (HEADER + "def f(x: pcc.i64) -> pcc.i64:\n    return abs(x)\n", "Call"),
     (HEADER + "def f(x: pcc.i64) -> pcc.i64:\n    print(x)\n    return x + 1\n",
-     "single return"),
+     "ExprStmt"),
     (HEADER + "K: pcc.i64 = 3\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + K\n",
      "not a parameter"),
     (HEADER + "def f(x: pcc.i64 = 1) -> pcc.i64:\n    return x + 1\n", "without a default"),
     (HEADER + "def f(*, x: pcc.i64) -> pcc.i64:\n    return x + 1\n", "positional"),
     (HEADER + "def f(x: pcc.i64):\n    return x + 1\n", "return annotation"),
-    (HEADER + 'def f(x: pcc.i64) -> pcc.i64:\n    "doc"\n    return x + 1\n', "single return"),
-    (HEADER + "def f(x: pcc.i64) -> pcc.i64:\n    y: pcc.i64 = x + 1\n    return y\n",
-     "single return"),
+    (HEADER + 'def f(x: pcc.i64) -> pcc.i64:\n    "doc"\n    return x + 1\n', "ExprStmt"),
+    (_body("if x:\n    return 1\nreturn x"), "Name is not one comparison"),
+    (_body("if x > 0 and x < 9:\n    return 1\nreturn x"), "BoolExpr"),
+    (_body("if 0 < x < 9:\n    return 1\nreturn x"), "BoolExpr"),
+    (_body("while True:\n    x = x + 1\nreturn x"), "BoolLit"),
+    (_body("while x > 0:\n    break\nreturn x"), "Break"),
+    (_body("while x > 0:\n    x -= 1\nelse:\n    x = 5\nreturn x"), "loop else"),
+    (_body("if x > 0:\n    y = x\nreturn y"), "assigned on every path"),
+    (_body("while x > 0:\n    y = x\n    x -= 1\nreturn y"), "assigned on every path"),
+    (_body("if x > 0:\n    return x"), "every path"),
+    (_body("return x\nx = 1"), "unreachable"),
+    (_body("y = z = x\nreturn y"), "one target"),
+    (_body("y: pcc.i64\nreturn x"), "one target"),
+    (_body("y: int = 1\nreturn x"), "arbitrary precision"),
+    (_body("x //= 2\nreturn x"), "operator '//'"),
     (HEADER + "import functools\n@functools.cache\ndef f(x: pcc.i64) -> pcc.i64:\n"
      "    return x + 1\n", "undecorated"),
     (HEADER + "def f(x: pcc.i64) -> pcc.i64:\n    return x\n"

@@ -1,10 +1,9 @@
 """Bounded scalar reference execution. Results are unsigned bit patterns.
 
-``execute`` runs a straight-line structured function. ``execute_ir`` runs one
-definition of textual IR with branches, switches and PHIs. Its blocks and
-edges are the verified records that the emitters read, so there is no second
-control flow model to keep in step. The arithmetic here is independent of the
-optimizer.
+``execute`` runs a structured function. ``execute_ir`` runs one definition of
+textual IR with branches, switches and PHIs. Its blocks and edges are the
+verified records that the emitters read. Running a structured function both
+ways checks its lowering. The arithmetic here is independent of the optimizer.
 
 None stands for a value without a determined bit pattern: poison, undef, or
 freeze of either. It propagates, and execution stops where a branch, a
@@ -21,7 +20,7 @@ from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.self_backend_verify import verify_parsed_function
 from pcc.backend.self_backend_wide_int import legalize_wide_integers
 
-from .model import Function, WIDTHS, verify
+from .model import COMPARISONS, Function, WIDTHS, verify
 
 _OVERFLOW = frozenset(("nuw", "nsw"))
 _EXACT = frozenset(("exact",))
@@ -139,23 +138,42 @@ def _cast(opcode, source, target, value):
 
 
 def execute(function: Function, arguments: tuple[int, ...], *, budget: int = 4096) -> int:
-    if len(function.operations) > budget:
-        raise ValueError("operation budget exceeded")
+    """Run a structured function. Each operation and block exit costs one step."""
     verify(function)
-    if len(arguments) != sum(op.opcode == "arg" for op in function.operations):
+    operations, blocks = function.operations, function.body()
+    if len(arguments) != sum(op.opcode == "arg" for op in operations):
         raise ValueError("argument count mismatch")
-    values = []
-    for op in function.operations:
-        width = WIDTHS[op.dtype]
-        if op.opcode == "arg":
-            value = _bits(arguments[len(values)], width, "argument")
-        elif op.opcode == "const":
-            value = _bits(op.value, width, "literal")
-        else:
+    values = [0] * len(operations)
+    incoming: tuple[int, ...] = tuple(
+        _bits(argument, WIDTHS[op.dtype], "argument")
+        for argument, op in zip(arguments, operations)
+    )
+    index = 0
+    while True:
+        block = blocks[index]
+        start = blocks[index - 1].end if index else 0
+        budget -= block.end - start + 1
+        if budget < 0:
+            raise ValueError("operation budget exceeded")
+        # Arguments and parameters lead their block, in the order supplied.
+        values[start:start + len(incoming)] = incoming
+        for position in range(start + len(incoming), block.end):
+            op = operations[position]
+            width = WIDTHS[op.dtype]
+            if op.opcode == "const":
+                values[position] = _bits(op.value, width, "literal")
+                continue
             left, right = op.operands
-            value = _binary(op.opcode, (), width, values[left], values[right])
-        values.append(value)
-    return values[function.result]
+            if op.opcode in COMPARISONS:
+                width = WIDTHS[operations[left].dtype]
+                values[position] = _compare(op.opcode, width, values[left], values[right])
+            else:
+                values[position] = _binary(op.opcode, (), width, values[left], values[right])
+        if not block.edges:
+            return values[block.value]
+        edge = block.edges[0 if block.value is None or values[block.value] else 1]
+        incoming = tuple(values[argument] for argument in edge.arguments)
+        index = edge.target
 
 
 def _width(dtype) -> int:

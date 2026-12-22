@@ -1,12 +1,19 @@
-"""Forward rewrites over a verified SSA sequence, including every return use."""
+"""Forward rewrites over a verified function, including every exit use.
+
+Blocks, edges and parameters stay as they are. Definitions are visited in
+layout order, where they precede their uses. Edge arguments are remapped once
+every definition is known, because a loop passes a later value backwards.
+"""
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 
-from pcc.ir.optimization.integer_fold_contract import FOLD_CONSTANT, fold_llvm_integer_binary
+from pcc.ir.optimization.integer_fold_contract import (
+    FOLD_CONSTANT, fold_llvm_integer_binary, fold_llvm_integer_compare,
+)
 
 from .effects import permits
-from .model import Function, Operation, WIDTHS, verify
+from .model import COMPARISONS, Block, Edge, Function, Operation, WIDTHS, verify
 
 
 # A rule sees already remapped operands. It may redirect the result to a
@@ -18,7 +25,10 @@ def rewrite(function: Function, pattern: Pattern) -> Function:
     verify(function)
     definitions: list[Operation] = []
     remap: list[int] = []
+    # The new index of the first definition at or after each old index.
+    starts: list[int] = []
     for source in function.operations:
+        starts.append(len(definitions))
         op = replace(source, operands=tuple(remap[x] for x in source.operands))
         change = pattern(op, definitions) if permits("erase", op.opcode) else None
         if type(change) is int:
@@ -33,7 +43,21 @@ def rewrite(function: Function, pattern: Pattern) -> Function:
             op = change
         remap.append(len(definitions))
         definitions.append(op)
-    result = Function(tuple(definitions), remap[function.result])
+    starts.append(len(definitions))
+    if function.blocks:
+        result = Function(tuple(definitions), None, tuple(
+            Block(
+                starts[block.end],
+                None if block.value is None else remap[block.value],
+                tuple(
+                    Edge(edge.target, tuple(remap[value] for value in edge.arguments))
+                    for edge in block.edges
+                ),
+            )
+            for block in function.blocks
+        ))
+    else:
+        result = Function(tuple(definitions), remap[function.result])
     verify(result)
     return result
 
@@ -50,12 +74,14 @@ def identities(op: Operation, definitions: Sequence[Operation]) -> int | None:
 
 
 def fold_constants(op: Operation, definitions: Sequence[Operation]) -> Operation | None:
-    if op.opcode not in ("add", "sub", "mul"):
+    compares = op.opcode in COMPARISONS
+    if not compares and op.opcode not in ("add", "sub", "mul"):
         return None
     left, right = (definitions[index].value for index in op.operands)
     if left is None or right is None:
         return None
-    status, bits = fold_llvm_integer_binary(op.opcode, WIDTHS[op.dtype], left, right)
+    fold = fold_llvm_integer_compare if compares else fold_llvm_integer_binary
+    status, bits = fold(op.opcode, WIDTHS[definitions[op.operands[0]].dtype], left, right)
     if status != FOLD_CONSTANT:
         raise ValueError(f"cannot fold {op.opcode} with status {status}")
-    return Operation("const", op.dtype, value=bits)
+    return Operation("const", op.dtype, value=int(bits))

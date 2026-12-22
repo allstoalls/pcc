@@ -14,6 +14,8 @@ def lower_fill(function: Function, shape: tuple[int, int]) -> KernelModule:
             or any(type(n) is not int or n <= 0 for n in shape)
             or shape[0] * shape[1] >= 1 << 32):
         raise ValueError("expected a positive rank-two shape with a u32 element count")
+    if function.blocks:
+        raise ValueError("kernel fill requires a constant expression without control flow")
     result = function.operations[function.result]
     if result.dtype != "i32" or any(op.opcode != "const" for op in function.operations):
         raise ValueError("kernel fill requires a closed constant i32 expression")
