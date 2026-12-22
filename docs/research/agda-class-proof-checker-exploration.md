@@ -645,5 +645,153 @@ uv run pytest -x tests/proof/test_handover.py
 uv run pytest -x -m integration tests/python/test_gc_handover_revalidation.py
 ```
 
+### No interleaving frees a reachable object
+
+This is the first part of P6. Two modules state and prove the collector's
+safety for heaps, batches and runs of any size.
+
+[The verdict](../../pcc/proof/collection.py) models one stopped view: the
+strong references, the counts, the collector's holds, the borrowed roots and
+any batch of objects. `only_reclaimed_refer` proves that every object that
+refers to a reclaimed one is reclaimed with it. `reclaimed_is_unowned`,
+`reclaimed_is_no_root` and `pending_release_is_kept` add that no thread owns
+it, no root names it and no thread is about to free it. The marking work is a
+list of seeds and scans in any order. The only premise is that the pass ended:
+its queue is empty and no seed was skipped. The proof keeps the invariant that
+a marked object is queued or has all its references marked.
+
+[The heap](../../pcc/proof/heap_safety.py) is a state machine with eleven
+moves. A run is any finite sequence of allowed moves, so it covers every order
+in which threads, finalizers and the collector take turns. `run_good` proves
+that each move keeps counts exact and names only live storage.
+`reachable_is_live` and `no_reference_dangles` follow for every run from the
+empty heap. The second also covers garbage that waits for a later collection.
+
+| Move | Runtime | What the runtime must ensure |
+| --- | --- | --- |
+| `Acquire`, `Release` | `py_incref`, `py_decref`, a collector thread's `_hold` and `_release` | The count changes atomically, and only a live object is acquired |
+| `Link`, `Unlink` | Field and container stores | The slot and both counts change as one step for any observer |
+| `Allocate` | Object allocation | A cell is reused only after its storage was released |
+| `Root`, `Unroot` | Registered roots without a count | The root is registered while the object is live |
+| `Hold`, `Unhold` | `_COLLECTOR_HELD` in `_collect` | One hold for each member of the batch |
+| `Dispose` | The last `py_decref` | The count is zero and no borrowed root remains |
+| `Collect` | The verdict and disposal in `_collect` | The world is stopped, visitors report every strong reference, the root walk is complete, and the batch that is freed is the batch whose references were subtracted |
+
+The concurrent discovery pass in
+[the incremental module](../../pcc/runtime/py/freestanding_gc_backend0_incremental.py)
+needs no move of its own beyond its holds. It only selects candidates, and the
+theorem holds for every selection, stale or wrong.
+
+**A defect the proof found.** The last obligation of `Collect` did not hold.
+After finalizers ran, the runtime recomputed reachability over all objects but
+freed only the original batch. A finalizer could store its object in another
+object that lost its last owner at the same time. Both were then unreachable,
+only the first was freed, and the second one's finalizer read freed storage.
+`_recheck_batch` in
+[the collector](../../pcc/runtime/py/freestanding_gc_backend0_collector.py)
+now subtracts references from the batch alone. The
+[native test](../../tests/python/test_gc_finalizer_stores_in_garbage.py)
+compares the program with CPython.
+
+The [tests](../../tests/proof/test_heap_safety.py) check a run that does
+collect a cycle, so the premises can be met. Eight unsafe variants fail in the
+kernel, the defect above among them. Random runs of the same functions in
+Python agree with an independent search. The second checker accepts both
+modules.
+
+What this does not establish:
+
+- The table is a reading of the source, except for the part that
+  [the source proof](#what-is-proved-about-the-source) covers.
+- The moves are atomic. Lock and memory ordering, and the parts of one store
+  that another thread can see, are outside the model.
+- Counts are unbounded, and weak references are not modelled.
+- Safety only. That garbage is collected in the end, that marking ends and
+  that finalizers run once are separate statements.
+
+```sh
+uv run python -m pcc.proof check pcc/proof/heap_safety.py
+uv run pytest -x tests/proof/test_heap_safety.py tests/proof/test_recheck.py
+uv run pytest -x -m integration tests/python/test_gc_finalizer_stores_in_garbage.py
+```
+
+### From the model to the runtime source
+
+On 2026-12-23 the maintainer set the goal: both the model and the
+implementation of the concurrent collector are to be proved. The section above
+covers the model. This is the plan for the implementation. The next section
+says what exists.
+
+1. **Memory.** A checked module defines the runtime's raw memory and the
+   meaning of the operations in `pcc.unsafe` that the collector uses: loads and
+   stores of both widths, pointer arithmetic, bit operations and atomics.
+2. **Extraction.** A small translator reads the runtime's own source and
+   writes each function as a checked definition over that memory. A loop
+   becomes a recursion with a bound. A test repeats the translation, so a
+   change of the source without its proof fails. The translator is trusted.
+3. **The verdict.** For each function prove that it does what the model says,
+   in this order: `subtract_slot`, `mark_slot`, `mark_reachable`,
+   `_recompute_subset`, `_recheck_batch`, then `_collect`. The model's premises
+   about counts and seeds become theorems about these functions.
+4. **Visitors and roots.** The slot visitors report every strong reference of
+   each object layout, and the root walk reports every root.
+5. **Threads.** The moves stop being atomic. Shard, container and graph locks,
+   stops and the atomic counts get their own steps, first under sequential
+   consistency and then with acquire and release ordering.
+6. **What the model leaves out.** Weak references, bounded counts, and that
+   garbage is collected in the end.
+
+The compiler that turns this source into machine code is a separate part of P6.
+
+The next goal after this one, set the same day, is a pause that does not grow
+with the heap or with the garbage. The verdict and the root scan then run beside
+the program or in bounded parts. The present pauses are measured first. The
+change counts as done only when the model and the runtime source are both
+proved. References change during such a verdict, so locks and memory ordering
+are part of that proof and not premises.
+
+### What is proved about the source
+
+`python -m pcc.proof.extract` reads the runtime's own files and writes
+[their translation](../../pcc/proof/collector_source.py) over
+[a model of raw memory](../../pcc/proof/memory.py). A pointer is a block and an
+offset. A cell holds a count, flags or a pointer, or nothing. An access of the
+wrong kind or to a missing cell is a fault, so a proof of a normal end is also
+a proof that no freed storage is read or written.
+
+`recheck_computes_residuals` in
+[the verdict module](../../pcc/proof/collector_verdict.py) covers the first two
+of the three loops of `_recheck_batch`, with `subtract_slot`, `visit_subtract`
+and `node_in_collection` below them. For every heap and batch of any size:
+
+- Both loops end without a fault.
+- They change nothing but the scratch count and the flags of nodes.
+- On each object of the batch, the third loop's test "count above zero" gives
+  the answer of `positive(residual(...))` in the model. That is the count minus
+  the collector's hold and the references from the batch.
+
+Its premises are about the state before the call: the index finds each tracked
+object's node and no node twice, the array holds nodes or null, and the slot
+visitor reports each object's strong references once. A checked example, an
+unowned cycle, meets all of them.
+
+[The tests](../../tests/proof/test_collector_source.py) repeat the translation
+and compare it with the checked-in text. They run the source under CPython and
+its translation on 800 random heaps, half of them damaged, and compare the
+memory and the faults. Seven wrong edits of the source leave the theorem
+without a proof. One of them, a loop that starts at index 1, was accepted at
+first and showed that the theorem had left out the body around the loops.
+
+Not proved yet about the source: `mark_reachable`, the seed rule for a pending
+release, the runtime's roots, `_recompute_subset` and
+`_recompute_reachability`, disposal in `_collect`, and steps 4 to 6 above. The
+model theorems therefore do not yet apply to the running collector as a whole.
+Trusted here: the translator, the memory model with its unbounded counts, and
+the compiler.
+
+The elaborator gained one rule. When nothing else decides an implicit argument,
+it takes two equal calls to have equal arguments. The kernel checks the
+finished term, so a wrong guess is an error and never a wrong proof.
+
 [arena]: https://arena.lean-lang.org/
 [rpylean]: https://arena.lean-lang.org/checker/rpylean/

@@ -1,0 +1,497 @@
+"""Write functions of the runtime's own source as checked definitions.
+
+``python -m pcc.proof.extract`` reads the collector's source and prints
+``pcc/proof/collector_source.py``. A test repeats this, so the source cannot
+change without its proofs being checked against the new text.
+
+This translator is trusted, so it is small and refuses what it does not know.
+Each function becomes one expression over ``pcc.proof.memory``:
+
+* a load, a store or a call is a ``bind``, in the order of the source;
+* a loop becomes a function of its own that recurses on a bound, ``fuel``;
+* a call to a function outside the translated set is a ``Fault``, so nothing
+  can be proved about a run that reaches one.
+"""
+from __future__ import annotations
+
+import ast
+import os
+import re
+import sys
+
+FLAG_BITS = 7
+RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
+
+#: (file, functions to translate, functions that stay outside), callees first
+SOURCES = (
+    ("freestanding_gc_backend0_slots.py", (
+        "_in_collection", "pcc_gc_backend0_subtract_slot", "pcc_gc_backend0_visit_subtract",
+    )),
+    ("freestanding_gc_backend0_collector.py", ("_recheck_batch",)),
+)
+OUTSIDE = {"pcc_gc_backend0_mark_reachable", "_mark_runtime_roots"}
+
+LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
+CELLS = {"store_i64": ("Count", "Int"), "store_i32": ("State", "Flags"), "store_ptr": ("Link", "Ptr")}
+ANNOTATIONS = {"i64": "Int", "c_ptr": "Ptr"}
+COMPARE = {ast.Eq: "==", ast.Lt: "<", ast.LtE: "<="}
+RESERVED = re.compile(r"m|w|fuel|slot|_|t\d+")  # names that the translation binds itself
+FLAG_OPERATIONS = {ast.BitAnd: "flags_and", ast.BitOr: "flags_or"}
+
+
+class Unsupported(Exception):
+    def __init__(self, node, what):
+        super().__init__(f"line {getattr(node, 'lineno', 0)}: {what}")
+
+
+def flags(value):
+    bits = [bool(value >> i & 1) for i in range(FLAG_BITS)]
+    if value != sum(bit << i for i, bit in enumerate(bits)):
+        raise ValueError(f"{value} has a flag that the model does not have")
+    return "Bits(" + ", ".join(map(str, bits)) + ")"
+
+
+def always_returns(body):
+    last = body[-1] if body else None
+    return isinstance(last, ast.Return) or (
+        isinstance(last, ast.If) and always_returns(last.body) and always_returns(last.orelse)
+    )
+
+
+def returns(body):
+    return any(isinstance(node, ast.Return) for item in body for node in ast.walk(item))
+
+
+def assigned(body):
+    """Names that ``body`` binds, in order."""
+    names = []
+    for item in body:
+        for node in ast.walk(item):
+            target = None
+            if isinstance(node, ast.Assign):
+                (target,) = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                target = node.target
+            if target is not None and target.id not in names:
+                names.append(target.id)
+    return names
+
+
+def reads(node):
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def live(body):
+    """Names whose value before ``body`` it may read."""
+    needed = set()
+    for item in reversed(body):
+        if isinstance(item, (ast.Assign, ast.AnnAssign)):
+            needed = needed - set(assigned([item])) | reads(item.value)
+        elif isinstance(item, ast.If):
+            needed = reads(item.test) | (live(item.body) | needed) | (live(item.orelse) | needed)
+        elif isinstance(item, ast.While):
+            needed = needed | reads(item.test) | live(item.body)
+        else:
+            needed = needed | reads(item)
+    return needed
+
+
+class Module:
+    """The constants of one source file and the functions written so far."""
+
+    def __init__(self):
+        self.globals = {}  # symbol -> its number
+        self.functions = {}  # name -> (parameter types, result type, needs fuel)
+        self.exported = {}  # the name other files call -> the name here
+        self.lines = []
+        self.constants = {}
+
+    def read(self, path, names):
+        with open(path, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read(), path)
+        self.constants = {
+            item.targets[0].id: item.value.value
+            for item in tree.body
+            if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)
+            and isinstance(item.value, ast.Constant) and type(item.value.value) is int
+        }
+        found = {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
+        for name in names:
+            Function(self, found[name]).write()
+
+    def symbol(self, name):
+        return f"Global({self.globals.setdefault(name, len(self.globals))})"
+
+
+class Function:
+    def __init__(self, module, node):
+        self.module = module
+        self.node = node
+        self.name = node.name.lstrip("_")
+        self.fuel = any(isinstance(n, ast.While) for n in ast.walk(node)) or any(
+            isinstance(n, ast.Name) and self.callee(n.id) and self.callee(n.id)[1][2]
+            for n in ast.walk(node)
+        )
+        self.loops = 0
+        self.fresh = 0
+
+    def callee(self, name):
+        name = self.module.exported.get(name, name)
+        entry = self.module.functions.get(name)
+        return (name, entry) if entry else None
+
+    def write(self):
+        node = self.node
+        env = {}
+        for argument in node.args.args:
+            annotation = argument.annotation
+            env[argument.arg] = ANNOTATIONS[annotation.id] if annotation is not None else "Ptr"
+        returned = node.returns
+        if isinstance(returned, ast.Constant) and returned.value is None:
+            result = "Unit"
+        elif isinstance(returned, ast.Name):
+            result = ANNOTATIONS[returned.id]
+        else:
+            result = "Ptr"
+        self.result = result
+        body = [s for s in node.body if not (
+            isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str)
+        )]
+        # The visitor binds ``slot`` and ``role`` around a call that passes none of its caller's.
+        for name in [*assigned(body), *(v for v in env if v != "slot")]:
+            if RESERVED.fullmatch(name):
+                raise Unsupported(node, f"{name} is reserved")
+        text = self.block(body, dict(env), None)
+        self.define(self.name, env, result, f"    return {text}")
+        self.module.functions[self.name] = (tuple(env.values()), result, self.fuel)
+        self.module.exported[node.name] = self.name
+        for decorator in node.decorator_list:
+            self.module.exported[decorator.args[0].value] = self.name
+
+    def define(self, name, env, result, body):
+        fuel = "fuel: Nat, " if self.fuel else ""
+        parameters = "".join(f", {v}: {t}" for v, t in env.items())
+        self.module.lines.append(f"def {name}({fuel}w: World, m: Memory{parameters}) -> Out[{result}]:\n{body}\n")
+
+    def temporary(self):
+        self.fresh += 1
+        return f"t{self.fresh}"
+
+    # -- statements ----------------------------------------------------------
+
+    def block(self, body, env, end):
+        """``body`` as an ``Out``. ``end`` gives the text for falling off its end."""
+        if not body:
+            return end(env) if end else "Done(m, Tt())"
+        first, rest = body[0], body[1:]
+        if isinstance(first, ast.Return):
+            if first.value is None:
+                return "Done(m, Tt())"
+            return self.value(first.value, env, self.result, lambda text: f"Done(m, {text})")
+        if isinstance(first, (ast.Assign, ast.AnnAssign)):
+            (name,) = assigned([first])
+            kind = env.get(name) or (
+                ANNOTATIONS[first.annotation.id] if isinstance(first, ast.AnnAssign) else None
+            )
+            if isinstance(first, ast.AnnAssign) and self.kind(first.value, env) == "Flags":
+                kind = "Flags"
+            kind = kind or self.kind(first.value, env)
+            after = dict(env)
+            after[name] = kind
+            return self.value(first.value, env, kind, lambda text: (
+                f"bind(Done(m, {text}), lambda m: lambda {name}: {self.block(rest, after, end)})"
+            ))
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Call):
+            return self.call(first.value, env, lambda _: self.block(rest, env, end))
+        if isinstance(first, ast.If):
+            return self.conditional(first, rest, env, end)
+        if isinstance(first, ast.While):
+            return self.loop(first, rest, env, end)
+        raise Unsupported(first, type(first).__name__)
+
+    def conditional(self, node, rest, env, end):
+        def branches(test):
+            if always_returns(node.body):
+                return f"({self.block(node.body, env, None)} if {test} else {self.block(node.orelse + rest, env, end)})"
+            if returns(node.body) or returns(node.orelse):
+                return (
+                    f"({self.block(node.body + rest, env, end)} if {test}"
+                    f" else {self.block(node.orelse + rest, env, end)})"
+                )
+            changed = [v for v in assigned(node.body + node.orelse) if v in env and v in self.wanted(rest, end)]
+            if len(changed) > 1:
+                raise Unsupported(node, "an if that changes several names")
+            name = changed[0] if changed else "_"
+
+            def leave(_):
+                return f"Done(m, {name if changed else 'Tt()'})"
+
+            joined = (
+                f"({self.block(node.body, env, leave)} if {test} else {self.block(node.orelse, env, leave)})"
+            )
+            return f"bind({joined}, lambda m: lambda {name}: {self.block(rest, env, end)})"
+
+        return self.value(node.test, env, "Bool", branches)
+
+    def wanted(self, rest, end):
+        return live(rest) | (end.needs if hasattr(end, "needs") else set())
+
+    def loop(self, node, rest, env, end):
+        if returns(node.body) or node.orelse:
+            raise Unsupported(node, "a loop with a return or an else")
+        self.loops += 1
+        name = f"{self.name}_loop{self.loops}"
+        used = live([node])
+        state = {v: t for v, t in env.items() if v in used}
+        changed = [v for v in assigned(node.body) if v in env and v in self.wanted(rest, end)]
+        if len(changed) > 1:
+            raise Unsupported(node, "a loop that leaves several names")
+        kind = env[changed[0]] if changed else "Unit"
+        arguments = "".join(f", {v}" for v in state)
+
+        def again(_):
+            return f"{name}(fuel - 1, w, m{arguments})"
+
+        again.needs = set(state)
+        text = self.value(node.test, state, "Bool", lambda test: (
+            f"({self.block(node.body, state, again)} if {test}"
+            f" else Done(m, {changed[0] if changed else 'Tt()'}))"
+        ))
+        self.define(name, state, kind, (
+            f"    match fuel:\n        case 0:\n            return Unfinished()\n"
+            f"        case _:\n            return {text}"
+        ))
+        return (
+            f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
+            f"{self.block(rest, env, end)})"
+        )
+
+    # -- expressions ---------------------------------------------------------
+
+    def kind(self, node, env):
+        """The type that an expression has by itself, or None for a literal."""
+        if isinstance(node, ast.Name):
+            return env.get(node.id)
+        if isinstance(node, ast.BinOp):
+            return self.kind(node.left, env) or self.kind(node.right, env)
+        if isinstance(node, ast.UnaryOp):
+            return "Bool" if isinstance(node.op, ast.Not) else self.kind(node.operand, env)
+        if isinstance(node, (ast.Compare, ast.BoolOp)):
+            return "Bool"
+        if isinstance(node, ast.IfExp):
+            return self.kind(node.body, env) or self.kind(node.orelse, env)
+        if isinstance(node, ast.Call):
+            name = node.func.id
+            if name in LOADS:
+                return LOADS[name]
+            if name in ("ptr_is_null", "ptr_eq", "is_tagged_int"):
+                return "Bool"
+            if self.callee(name):
+                return self.callee(name)[1][1]
+            return "Ptr"
+        return None
+
+    def literal(self, node):
+        """The value of a constant expression, or None."""
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            return node.value
+        if isinstance(node, ast.Name):
+            return self.module.constants.get(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            left, right = self.literal(node.left), self.literal(node.right)
+            return None if left is None or right is None else left | right
+        return None
+
+    def value(self, node, env, kind, then):
+        """The text that computes ``node`` as a ``kind`` and goes on with ``then``."""
+        number = self.literal(node) if not (isinstance(node, ast.Name) and node.id in env) else None
+        if number is not None:
+            if kind == "Int":
+                return then(f"nonneg({number})")
+            if kind == "Flags":
+                return then(flags(number))
+            raise Unsupported(node, f"a number as {kind}")
+        if isinstance(node, ast.Name):
+            if env.get(node.id) != kind:
+                raise Unsupported(node, f"{node.id} is not {kind}")
+            return then(node.id)
+        if isinstance(node, ast.BinOp):
+            return self.binary(node, env, kind, then)
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.Not) and kind == "Bool":
+                return self.value(node.operand, env, "Bool", lambda a: then(f"(not {a})"))
+            if isinstance(node.op, ast.Invert) and kind == "Flags":
+                return self.value(node.operand, env, "Flags", lambda a: then(f"flags_not({a})"))
+        if isinstance(node, ast.Compare) and kind == "Bool":
+            return self.compare(node, env, then)
+        if isinstance(node, ast.BoolOp) and kind == "Bool":
+            return self.logic(node.op, node.values, env, then)
+        if isinstance(node, ast.IfExp):
+            return self.value(node.test, env, "Bool", lambda test: self.pure(
+                node.body, env, kind, lambda a: self.pure(
+                    node.orelse, env, kind, lambda b: then(f"({a} if {test} else {b})"))))
+        if isinstance(node, ast.Call):
+            if self.kind(node, env) != kind:
+                raise Unsupported(node, f"{node.func.id} is not {kind}")
+            return self.call(node, env, then)
+        raise Unsupported(node, f"{type(node).__name__} as {kind}")
+
+    def pure(self, node, env, kind, then):
+        """Like ``value``, for a place where nothing may run early."""
+        if any(isinstance(n, ast.Call) for n in ast.walk(node)):
+            raise Unsupported(node, "a call in a branch of an expression")
+        return self.value(node, env, kind, then)
+
+    def binary(self, node, env, kind, then):
+        if kind == "Int" and type(node.op) in (ast.Add, ast.Sub, ast.Mult):
+            sign = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}[type(node.op)]
+            return self.value(node.left, env, kind, lambda a: self.value(
+                node.right, env, kind, lambda b: then(f"({a} {sign} {b})")))
+        if kind == "Flags" and type(node.op) in FLAG_OPERATIONS:
+            name = FLAG_OPERATIONS[type(node.op)]
+            return self.value(node.left, env, kind, lambda a: self.value(
+                node.right, env, kind, lambda b: then(f"{name}({a}, {b})")))
+        raise Unsupported(node, f"{type(node.op).__name__} on {kind}")
+
+    def compare(self, node, env, then):
+        if len(node.ops) != 1:
+            raise Unsupported(node, "a chained comparison")
+        operator, left, right = node.ops[0], node.left, node.comparators[0]
+        kind = self.kind(left, env)
+        zero = self.literal(right) == 0
+        if kind in ("Bool", "Flags"):
+            if not zero or not isinstance(operator, (ast.Eq, ast.NotEq)):
+                raise Unsupported(node, f"this comparison of {kind}")
+            is_zero = isinstance(operator, ast.Eq)
+            if kind == "Bool":
+                return self.value(left, env, kind, lambda a: then(f"(not {a})" if is_zero else a))
+            return self.value(left, env, kind, lambda a: then(
+                f"flags_zero({a})" if is_zero else f"(not flags_zero({a}))"))
+        if kind != "Int":
+            raise Unsupported(node, f"a comparison of {kind}")
+
+        def text(a, b):
+            if isinstance(operator, ast.Gt):
+                return f"({b} < {a})"
+            if isinstance(operator, ast.NotEq):
+                return f"(not ({a} == {b}))"
+            if type(operator) not in COMPARE:
+                raise Unsupported(node, type(operator).__name__)
+            return f"({a} {COMPARE[type(operator)]} {b})"
+
+        return self.value(left, env, "Int", lambda a: self.value(
+            right, env, "Int", lambda b: then(text(a, b))))
+
+    def logic(self, operator, values, env, then):
+        """Python evaluates the right operand only when the left one decides nothing."""
+        first, rest = values[0], values[1:]
+        if not rest:
+            return self.value(first, env, "Bool", then)
+        name = "or" if isinstance(operator, ast.Or) else "and"
+
+        def joined(a):
+            if not any(isinstance(n, ast.Call) and n.func.id not in ("ptr_is_null", "is_tagged_int")
+                       for value in rest for n in ast.walk(value)):
+                return self.logic(operator, rest, env, lambda b: then(f"({a} {name} {b})"))
+            right = self.logic(operator, rest, env, lambda b: f"Done(m, {b})")
+            pair = f"Done(m, True) if {a} else {right}" if name == "or" else f"{right} if {a} else Done(m, False)"
+            t = self.temporary()
+            return f"bind(({pair}), lambda m: lambda {t}: {then(t)})"
+
+        return self.value(first, env, "Bool", joined)
+
+    # -- calls ---------------------------------------------------------------
+
+    def place(self, base, offset, env, then):
+        """A pointer and an offset within what it points to."""
+        number = self.literal(offset)
+        if number is not None:
+            return self.value(base, env, "Ptr", lambda p: then(p, str(number)))
+        return self.value(base, env, "Ptr", lambda p: self.value(
+            offset, env, "Int", lambda o: then(f"item({p}, {o})", "0")))
+
+    def call(self, node, env, then):
+        name, args = node.func.id, node.args
+        if name in LOADS:
+            t = self.temporary()
+            return self.place(args[0], args[1], env, lambda p, o: (
+                f"bind({name}(m, {p}, {o}), lambda m: lambda {t}: {then(t)})"))
+        if name in CELLS:
+            cell, kind = CELLS[name]
+            return self.place(args[0], args[1], env, lambda p, o: self.value(
+                args[2], env, kind, lambda v: f"bind(store(m, {p}, {o}, {cell}({v})), lambda m: lambda _: {then('')})"))
+        if name == "pcc_gc_load_ptr":
+            # The owner names the object for a barrier; the load does not read it.
+            t = self.temporary()
+            return self.value(args[1], env, "Ptr", lambda p: (
+                f"bind(load_ptr(m, {p}, 0), lambda m: lambda {t}: {then(t)})"))
+        if name == "null":
+            return then("Null()")
+        if name in ("ptr_is_null", "is_tagged_int"):
+            test = {"ptr_is_null": "is_null", "is_tagged_int": "is_tagged"}[name]
+            return self.value(args[0], env, "Ptr", lambda p: then(f"{test}({p})"))
+        if name == "ptr_eq":
+            return self.value(args[0], env, "Ptr", lambda p: self.value(
+                args[1], env, "Ptr", lambda q: then(f"same_ptr({p}, {q})")))
+        if name == "global_addr":
+            return then(self.module.symbol(args[0].value))
+        if name == "py_gc_index_find":
+            return self.value(args[0], env, "Ptr", lambda p: then(f"w.node_of({p})"))
+        if name == "pcc_gc_visit_object_slots":
+            target, (_, _, needs_fuel) = self.callee(args[1].id)
+            fuel = "fuel, " if needs_fuel else ""
+            return self.value(args[0], env, "Ptr", lambda p: self.value(args[2], env, "Ptr", lambda context: (
+                f"bind(visit_slots(lambda m: lambda slot: lambda role: {target}({fuel}w, m, slot, role, {context}), "
+                f"m, w.slots_of({p})), lambda m: lambda _: {then('')})")))
+        if name in OUTSIDE:
+            return "Fault()"
+        if self.callee(name):
+            target, (kinds, result, needs_fuel) = self.callee(name)
+            return self.arguments(args, kinds, env, [], lambda texts: self.called(
+                target, needs_fuel, result, texts, then))
+        raise Unsupported(node, f"a call to {name}")
+
+    def arguments(self, args, kinds, env, done, then):
+        if not args:
+            return then(done)
+        return self.value(args[0], env, kinds[0], lambda a: self.arguments(
+            args[1:], kinds[1:], env, [*done, a], then))
+
+    def called(self, target, needs_fuel, result, texts, then):
+        fuel = "fuel, " if needs_fuel else ""
+        name = self.temporary() if result != "Unit" else "_"
+        arguments = "".join(f", {text}" for text in texts)
+        return f"bind({target}({fuel}w, m{arguments}), lambda m: lambda {name}: {then(name)})"
+
+
+HEADER = '''"""The collector's verdict, translated from the runtime's source.
+
+Written by ``python -m pcc.proof.extract``. Do not edit: change
+{files} and write it again.
+{symbols}"""
+from __future__ import annotations
+
+from pcc.proof.integer import int_add, int_eq, int_lt, int_mul, int_sub
+from pcc.proof.memory import (
+    Bits, Count, Done, Fault, Flags, Global, Link, Memory, Null, Out, Ptr, State, Unfinished,
+    World, bind, flags_and, flags_not, flags_or, flags_zero, is_null, is_tagged, item, load_i32, load_i64,
+    load_ptr, same_ptr, store, visit_slots,
+)
+from pcc.proof.prelude import Tt, Unit
+from pcc.proof.runtime import Int, Nat, nonneg
+
+
+'''
+
+
+def translate(root=RUNTIME):
+    module = Module()
+    for name, functions in SOURCES:
+        module.read(os.path.join(root, name), functions)
+    symbols = "".join(f"\n``Global({number})`` is ``{name}``." for name, number in module.globals.items())
+    header = HEADER.format(files=" or\n".join(f"``{name}``" for name, _ in SOURCES), symbols=symbols + "\n")
+    return header + "\n\n".join(module.lines)
+
+
+if __name__ == "__main__":
+    sys.stdout.write(translate())

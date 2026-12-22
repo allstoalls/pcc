@@ -384,6 +384,7 @@ class Elaborator:
         self.scope = {}
         self.metas = MetaStore()
         self.pending = []
+        self.guessing = False
         self.type_depth = 0
         self.level_names = {}  # the current declaration's level parameters
         self.assigned = frozenset()  # names the current body binds anywhere
@@ -660,8 +661,9 @@ class Elaborator:
             if isinstance(left.head, HVar):
                 return self._unify_all(machine, left.spine, right.spine, depth, solve)
             # A stuck call may become equal later without its arguments being
-            # equal, so comparing them must not commit to a solution.
-            return self._unify_all(machine, left.spine, right.spine, depth, False)
+            # equal, so comparing them must not commit to a solution. Only
+            # ``guess`` does, when nothing else is left to try.
+            return self._unify_all(machine, left.spine, right.spine, depth, solve and self.guessing)
         return False
 
     def _unify_all(self, machine, lefts, rights, depth, solve):
@@ -802,6 +804,8 @@ class Elaborator:
                 else:
                     remaining.append(item)
             self.pending = remaining
+            if not progress:
+                progress = self.guess()
         if self.pending:
             local, actual, expected, item_line, what = self.pending[0]
             self.fail(
@@ -810,6 +814,25 @@ class Elaborator:
                 f"{self.show_value(local, expected)}; an implicit argument is not determined",
             )
         self.solve_levels(line)
+
+    def guess(self):
+        """Settle one waiting equation by taking equal calls to have equal arguments.
+
+        The equation stays on the list, and the kernel checks the finished
+        term, so a wrong guess is an error and never a wrong proof.
+        """
+        for local, actual, expected, _, _ in self.pending:
+            metas = self.metas
+            before = (list(metas.solutions), list(metas.levels), list(metas.level_equations))
+            self.guessing = True
+            try:
+                found = self.unify(self.machine(local), actual, expected, local.depth)
+            finally:
+                self.guessing = False
+            if found and metas.solutions != before[0]:
+                return True
+            metas.solutions[:], metas.levels[:], metas.level_equations[:] = before
+        return False
 
     def zonk(self, local, term, depth=None):
         if depth is None:

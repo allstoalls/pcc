@@ -27,7 +27,10 @@ EDITIONS = Path(__file__).parent / "editions"
 
 def proof_modules():
     library = sorted(PROOF.glob("*.py"))
-    checked = [path for path in library if "from pcc.proof.runtime import" in path.read_text("utf-8")]
+    checked = [
+        path for path in library
+        if "from pcc.proof.runtime import" in path.read_text("utf-8") and path.name != "extract.py"
+    ]
     return checked + sorted((EDITIONS / "church_turing").glob("[a-z]*.py"))
 
 
