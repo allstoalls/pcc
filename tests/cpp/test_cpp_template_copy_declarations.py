@@ -116,7 +116,6 @@ def test_specializations_project_only_exact_declared_copy_symbols():
     ('template<class T>struct Box{Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}', 'cpp.template-definition'),
     ('template<class T>class Box{Box(Box&);public:Box(const Box&);};void f(Box<int>*p){Box<int>b(*p);}', 'cpp.member-access'),
     ('template<class T>class Box{Box(Box&);public:Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}', 'cpp.template-definition'),
-    ('template<class T>struct Box{Box(int);};void f(Box<int>*p){Box<int>b(*p);}', 'cpp.unsupported.class-initialization'),
     ('template<class T>struct Box{void operator=(const Box&){}};', 'cpp.unsupported.member-templates'),
     ('template<class T>struct Box{static void operator=(const Box&);};', 'cpp.invalid-assignment-operator'),
     ('template<class T>struct Box{void operator=(int);};', 'cpp.unsupported.class-templates'),

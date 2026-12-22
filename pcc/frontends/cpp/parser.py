@@ -1943,7 +1943,7 @@ class CppParser:
                 plain = (storage is None and virtual_specifier is None and not virt_specifiers and not variadic
                          and not declarator.chunks[0].qualifiers and exception_specification is not False)
                 assignment(self, member_definition, result_type, [dtype for _, dtype in params], name.coord,
-                           plain=plain)
+                           plain=plain, nonthrowing=exception_specification is True)
                 return None
         if constexpr is not None:
             # [dcl.constexpr]/1: the declaration carries a constexpr (and
@@ -2590,6 +2590,11 @@ class CppParser:
                 or self._peek().value == "="
                 and self.cursor.tokens[self.cursor.position + 1].value == "{"
             )
+            if aggregate_list and definition.constructors.overloads:
+                from pcc.frontends.cpp.implicit_members import value_initializes
+                opening = self.cursor.position + (self._peek().value == "=")
+                if self.cursor.tokens[opening + 1].value == "}" and value_initializes(definition):
+                    aggregate_list = False
             if definition.constructors.overloads and not aggregate_list:
                 from pcc.frontends.cpp.constructors import construct_local
                 statements = construct_local(self, symbol)

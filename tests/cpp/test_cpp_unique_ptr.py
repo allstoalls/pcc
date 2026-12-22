@@ -142,7 +142,7 @@ def test_reference_lifetime(name, tmp_path):
 
 @pytest.mark.parametrize(("body", "code"), [
     ("std::unique_ptr<int> p; std::unique_ptr<int> q(p);", "cpp.use-of-deleted-function"),
-    ("std::unique_ptr<int> p; std::unique_ptr<int> q; q = p;", "cpp.unsupported.class-assignment"),
+    ("std::unique_ptr<int> p; std::unique_ptr<int> q; q = p;", "cpp.use-of-deleted-function"),
     ("std::unique_ptr<int[]> a(new int[5]);", "cpp.unsupported.unknown-bound-array-pointers"),
     ("std::unique_ptr<int, long> p;", "cpp.static-assertion-failed"),
     ("std::unique_ptr<int> p = new int(1);", "cpp.no-viable-overload"),

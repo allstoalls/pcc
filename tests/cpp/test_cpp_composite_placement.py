@@ -112,9 +112,6 @@ POTENTIALLY_THROWING = (
 )
 
 DEFERRED = (
-    ('implicit-outer-d1-not-a-noop',
-     'struct M{~M(){}};struct O{M member;};void f(O*p){p->~O();}',
-     'cpp.unsupported.destructor-subobjects'),
     ('implicit-trivial-composite-d1-stays-outside-this-batch',
      'struct M{};struct O{M member;};void f(O*p){p->~O();}',
      'cpp.unsupported.destructor-subobjects'),

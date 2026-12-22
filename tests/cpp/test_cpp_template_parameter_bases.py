@@ -155,7 +155,6 @@ GAPS = [
     ('template<class T>struct B{T v;T w=3;B(T x):v(x){}T get()const{return v+w;}};struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};int main(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}', 'cpp.unsupported.class-templates'),
     ('int n=0;template<class T>struct B{~B(){n+=sizeof(T);}virtual int f(){return 1;}};struct D:B<short>{int f()override{return 5;}~D(){n*=10;}};int main(){{D d;B<short>&b=d;n=b.f();}return n-52;}', 'cpp.unsupported.namespace-object-templates'),
     ('template<class T>struct B{T v;T w;explicit B(T x):v(x),w(3){}T get()const{return v+w;}};struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};int main(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}', 'cpp.unsupported.syntax'),
-    ('template<class T>struct A{A(){}};template<class T>struct B:A<T>{};int main(){B<int> b;return 0;}', 'cpp.unsupported.constructor-subobjects'),
 ]
 
 

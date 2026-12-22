@@ -116,23 +116,38 @@ def _bind_class(parser, member, copy):
             or not unqualified(member.dtype).definition.constructors.overloads):
         unsupported(member.coord)
     arguments = tuple(parse_arguments(parser))
-    _check_arguments(parser, member, arguments)
+    member.default_initializer_constructor = _check_arguments(parser, member, arguments)
     member.default_initializer_arguments = arguments
 
 
 def _check_arguments(parser, member, arguments):
-    """The program is ill-formed even if no constructor uses the initializer."""
+    """The selected constructor. The program is ill-formed even if nothing uses the initializer."""
     from pcc.frontends.cpp.constructor_lists import check_arguments, require_simple_candidates
     from pcc.frontends.cpp.sema import resolve_overload
     group = unqualified(member.dtype).definition.constructors
-    if not arguments and any(not candidate.parameters for candidate in group.overloads):
-        return
+    if not arguments:
+        for candidate in group.overloads:
+            if not candidate.parameters:
+                return candidate
     require_simple_candidates(group, member.coord, arguments, unqualified(member.dtype))
     selected = resolve_overload(group, [item.dtype for item in arguments], parser.types, member.coord,
                                 [item.null_pointer for item in arguments],
                                 [item.lvalue or item.assignment_result for item in arguments])
     parser.scope.check_member_access(selected, member.coord)
     check_arguments(parser, arguments, selected.parameters)
+    return selected
+
+
+def nonthrowing(parser, member):
+    """[except.spec]/7: whether no call of this initializer can throw."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.exceptions import calls_nonthrowing
+    if array_type(member.dtype):
+        return True
+    if is_class_type(member.dtype):
+        return member.default_initializer_constructor.nonthrowing and all(
+            calls_nonthrowing(parser, argument.node) for argument in member.default_initializer_arguments)
+    return calls_nonthrowing(parser, member.default_initializer_node)
 
 
 def _clone(member, node, receiver):

@@ -78,9 +78,11 @@ DELETED_BASES = (
     ('const_member_implicit_deletion',
      'struct B{const int uninitialized;int pad;virtual int value(){return 1;}};'),
 )
-UNSUPPORTED = (
-    'struct B{B(){}};struct S:B{S()=default;};',
-    'struct B{B(){}virtual int value(){return 1;}};struct D:B{};',
+USER_CONSTRUCTORS = (
+    ('defaulted_over_a_base', 'struct B{int n;B():n(42){}};struct S:B{S()=default;};'
+     'int cpp_test_entry(){S s;return s.n;}'),
+    ('implicit_over_a_polymorphic_base', 'struct B{B(){}virtual int value(){return 1;}};'
+     'struct D:B{int value()override{return 42;}};int cpp_test_entry(){D d;B*p=&d;return p->value();}'),
 )
 
 
@@ -108,7 +110,6 @@ def test_real_base_call_precedes_derived_vptr_and_member_store():
     base, derived = _ctor(parser, 'Base'), _ctor(parser, 'Derived')
     context = derived.defaulted_definition
     assert context.function is not None and base.defaulted_definition.function is not None
-    assert context.construction_dependencies == (base,)
 
     def events(function, base_symbol=None):
         result = []
@@ -163,16 +164,18 @@ def test_protected_constructor_uses_derived_access_scope():
            'struct D:B{};int cpp_test_entry(){D obj;return obj.value();}')
 
 
-@pytest.mark.parametrize('source', UNSUPPORTED)
-def test_original_unqualified_base_contracts_remain_unsupported(source):
-    with pytest.raises(CppDiagnostic) as caught:
-        _parse(source)
-    assert caught.value.code == 'cpp.unsupported.constructor-subobjects'
+@pytest.mark.parametrize('name,source', USER_CONSTRUCTORS, ids=[c[0] for c in USER_CONSTRUCTORS])
+def test_a_base_constructor_that_the_user_defines_is_called(name, source):
+    parser, _ = _parse(source)
+    derived = _ctor(parser, 'S' if name == 'defaulted_over_a_base' else 'D')
+    base = _ctor(parser, 'B')
+    calls = [n.name.name for n in _walk(derived.defaulted_definition.function.body) if isinstance(n, c_ast.FuncCall)]
+    assert calls == [base.c_name]
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('name,source', POSITIVE, ids=[c[0] for c in POSITIVE])
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.parametrize('name,source', POSITIVE + USER_CONSTRUCTORS, ids=[c[0] for c in POSITIVE + USER_CONSTRUCTORS])
 def test_identical_source_owned_and_gcc17(tmp_path, monkeypatch, name, source):
     _host()
     compiler = _compiler()

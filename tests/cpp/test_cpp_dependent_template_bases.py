@@ -93,7 +93,6 @@ INVALID = (
     ('template<class T>struct A;template<class T>struct B:A<T*>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.instantiation-depth'),
 )
 GAPS = (
-    ('template<class T>struct A{A(){}};template<class T>struct B:A<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.constructor-subobjects'),
     ('template<class T>struct A{virtual int f(){return 3;}};template<class T>struct B:A<T>{};int run(){B<int> b;return b.f();}', 'cpp.unsupported.virtual-functions'),
     ('template<class T>struct A{static int f(){return 3;}};template<class T>struct B:A<T>{};int run(){return B<int>::f();}', 'cpp.unsupported.class-templates'),
     ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>,B{};int run(){return sizeof(X<D>);}', 'cpp.unsupported.base-classes'),

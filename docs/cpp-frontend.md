@@ -526,8 +526,7 @@ assigned value to its class ([over.match.copy]).
 
 These uses are diagnosed: temporaries in member initializers, in default
 arguments and at namespace scope, `c ? S(1) : S(2)`, conversion functions, and
-passing such a class by value. An implicit copy assignment that must call the
-operator of a member is diagnosed as well. The
+passing such a class by value. The
 [temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
 [result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
 construction and destruction with a C++17 reference.
@@ -547,9 +546,17 @@ array of such classes can also have static storage. Its initializer holds
 constants and the addresses of functions, objects and string literals, also
 after a cast to another pointer type. An initializer that needs code before
 `main`, floating-point members and a deduced bound with elided braces are
-diagnosed. A local object whose class has no declared
-constructor, but has members with constructors, is constructed member by member
-(`implicit_construction.py`).
+diagnosed.
+
+A class need not define its special members, also when its base or members have
+their own (`implicit_members.py`). The implicit and the defaulted constructors,
+copies, moves, assignments and destructors then call the functions of these
+subobjects, or are deleted if one has no usable function. A copy that calls
+nothing stays a C structure copy. These functions are emitted once per program
+like other inline functions, and only when a program uses them. Aggregate
+initialization with clauses for members that need such functions, `A(A &) =
+default` and classes whose only constructors are defaulted copies are
+diagnosed ([tests](../tests/cpp/test_cpp_implicit_members.py)).
 
 An empty class whose special members are all implicit can be a tag: `T{}`,
 `S<1>{}` and by-value parameters of free functions work (`empty_values.py`). On
@@ -603,18 +610,16 @@ Parameters, results and locals can be rvalue references (`references.py`). They
 bind to an xvalue or to a temporary, which a local reference keeps for its
 block. Move constructors and move assignments take part in overload resolution,
 and `return` moves an automatic object when such a constructor exists. The
-reference declarators of a name that denotes a reference collapse. Implicit
-moves that must call the constructor of a member, array members of an xvalue,
-and `c ? std::move(a) : std::move(b)` are diagnosed. The owned `<utility>` has
+reference declarators of a name that denotes a reference collapse. Array
+members of an xvalue and `c ? std::move(a) : std::move(b)` are diagnosed. The owned `<utility>` has
 `move`, `forward`, `swap` and `pair`
 ([reference tests](../tests/cpp/test_cpp_rvalue_references.py),
 [header tests](../tests/cpp/test_cpp_utility_header.py)).
 
 A class may have anonymous unions of trivial members (`anonymous_unions.py`).
-Their members belong to the scope of the class. Copy and move members that are
-defaulted in the class are accepted where the implicit ones would be trivial
-(`defaulted_copies.py`). Anonymous structures, and defaulted copies that need
-code, are diagnosed.
+Their members belong to the scope of the class. Copy and move members can be
+defaulted in the class (`defaulted_copies.py`). Anonymous structures are
+diagnosed.
 
 ### Constants, `<array>`, `<atomic>` and `<functional>`
 

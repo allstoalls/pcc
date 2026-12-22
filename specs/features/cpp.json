@@ -1120,7 +1120,7 @@
         "class",
         "expr.pseudo"
       ],
-      "scope": "Authored, execution-unrun obligations for non-template first-declaration defaulted D1s, independent deletion/triviality/user-provided identity, recursive implicit-member deletion and access checks, and lazy emitted bodies through the existing exact member cleanup and external-ODR worklist. Class completion classifies deletion before deferred default arguments and DMIs, including the unchanged deleted-D1 unevaluated default-argument counterexample. Unused declarations and valid unevaluated calls request no member body. Ordinary, placement, reverse-order, return, loop, nested-member, body-local and cross-TU original programs have authored owned-native/reference rows; no observed pass is claimed. The exact formerly rejected defaulted declaration is preserved unchanged as a positive original. Implicit nontrivial D1 synthesis, template/later defaulting, class-array lifetimes, unavailable evaluated-use bodies, bases/virtual dispatch, internal-linkage ownership remain explicit boundaries. Native pcc1 frontend and unchanged TinyXML2 project acceptance remain unqualified. No local tests, imports, compilers or collection were run; CI must establish these outcomes.",
+      "scope": "Authored, execution-unrun obligations for non-template first-declaration defaulted D1s, independent deletion/triviality/user-provided identity, recursive implicit-member deletion and access checks, and lazy emitted bodies through the existing exact member cleanup and external-ODR worklist. Class completion classifies deletion before deferred default arguments and DMIs, including the unchanged deleted-D1 unevaluated default-argument counterexample. Unused declarations and valid unevaluated calls request no member body. Ordinary, placement, reverse-order, return, loop, nested-member, body-local and cross-TU original programs have authored owned-native/reference rows; no observed pass is claimed. The exact formerly rejected defaulted declaration is preserved unchanged as a positive original. Template/later defaulting, class-array lifetimes, unavailable evaluated-use bodies, bases/virtual dispatch, internal-linkage ownership remain explicit boundaries. Native pcc1 frontend and unchanged TinyXML2 project acceptance remain unqualified. No local tests, imports, compilers or collection were run; CI must establish these outcomes.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:769fab815555cf9f146851b6450d2d9654e22702569ab8fdd9d85cf23c9a5442",
@@ -1202,6 +1202,50 @@
       ],
       "diagnostics": [],
       "evidence": []
+    },
+    {
+      "id": "cpp.implicit-members",
+      "title": "Special members that a class does not define",
+      "chapter_ids": [
+        "special"
+      ],
+      "scope": "Implicit default constructors, copy and move constructors, copy and move assignments and destructors of classes whose base or members have such functions, and copies and moves defaulted in the class. Each works on the base and then on the members in declaration order, with the function that overload resolution selects, and is deleted when one has no usable function. A copy that calls nothing stays a C structure copy. A function is emitted on use, once per program. Not aggregate lists with clauses for such members, A(A &) = default, a class whose only constructors are defaulted copies, arrays of such classes, or class templates bound once. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_implicit_members.py",
+        "tests/cpp/test_cpp_primary_default_base.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0e5bde8127e9022dd51f8a0d9c1b073867bd128c0bc384f1553220bfa6a395dc",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "b5b0e3bf3b62b887401ce23bb68c1179434cdbbf403415369964916450019ef1"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "eead8ab7dcd79330b58948260f7e146cbde89b3344f0698d4d36fe4466838679"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_constructors.py",
+            "sha256": "8e881309f8cf175d08ea99955556dffcc86d50b2aee0d49b870dc83ab2f9d9a9"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_destructors.py",
+            "sha256": "70a31da4c7bc660bb4eaded142f5fdde2c0c68866a898a322822bee8ecf70644"
+          },
+          {
+            "path": "pcc/frontends/cpp/defaulted_copies.py",
+            "sha256": "d6949b72846fb6d61cbf517ce14dbd857239bb33baadd3565cc0b51f76487ec4"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "6ab71c00ad9fc292a752cba2eb4e10adddceab1b9de0ff6f4dfcfd6712d1c704"
+          }
+        ]
+      }
     },
     {
       "id": "cpp.classes.trivial-array-members",

@@ -26,7 +26,7 @@ def finish_return(parser, expression, coord):
     statements = []
     if result_object.named_by(expression):
         require_usable_destructor(parser, dtype, coord)
-        require_copy(parser, expression, coord, emitted=False)
+        require_copy(parser, expression, coord)
     elif result_object.symbol is not None:
         raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                             "another object named '" + result_object.name + "' hides the result object", coord)

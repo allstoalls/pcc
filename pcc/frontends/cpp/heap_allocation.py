@@ -177,12 +177,21 @@ def _initialize(parser, dtype, kind, arguments, pointer, coord):
     plain = unqualified(dtype)
     if is_class_type(plain):
         definition = plain.definition
-        if definition.constructors.overloads:
+        copied = len(arguments) == 1 and unqualified(arguments[0].dtype) is plain
+        if copied:
+            from pcc.frontends.cpp.class_result_guards import pending_node
+            if pending_node(arguments[0].node):
+                # [dcl.init]/17.6.1: the prvalue constructs the new object itself.
+                from pcc.frontends.cpp.class_result_lifetimes import construct
+                from pcc.frontends.cpp.parser import Expression
+                return [construct(parser, arguments[0], plain, Expression(pointer, PointerType(plain)), coord)]
+        if definition.constructors.overloads or copied:
             from pcc.frontends.cpp.constructors import constructor_call
             # Only value-initialization adds the zeroing phase before C1.
             initialization = 'value' if kind == 'value' else 'default'
             return [constructor_call(parser, plain, list(arguments), pointer, coord,
-                                     initialization_kind=initialization, object_type=dtype)]
+                                     initialization_kind=initialization, object_type=dtype,
+                                     temporaries=True, prvalue=True)]
         if kind == 'direct':
             unsupported(coord, 'parenthesized aggregate initialization of a new object is not implemented')
         from pcc.frontends.cpp.classes import trivial_special_members

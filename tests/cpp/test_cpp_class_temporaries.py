@@ -256,8 +256,8 @@ INVALID = [
     ('struct S{S(int);~S();};int main(){S*p=&S(1);return 0;}', 'cpp.unsupported.class-result-context'),
     ('struct S{S(int);private:~S();};int g(const S&);int main(){return g(S(1));}', 'cpp.member-access'),
     ('struct S{S(int);~S()=delete;};int g(const S&);int main(){return g(1);}', 'cpp.invalid-destructor'),
-    ('struct M{M&operator=(const M&)=delete;};struct H{M m;H(int);~H();};void f(H&a,H&b){a=b;}', 'cpp.unsupported.class-assignment'),
-    ('struct H{const int k;H(int);~H();};H f(){return H(1);}void g(H&a){a=H(2);}', 'cpp.unsupported.class-assignment'),
+    ('struct M{M&operator=(const M&)=delete;};struct H{M m;H(int);~H();};void f(H&a,H&b){a=b;}', 'cpp.use-of-deleted-function'),
+    ('struct H{const int k;H(int);~H();};H f(){return H(1);}void g(H&a){a=H(2);}', 'cpp.use-of-deleted-function'),
     ('struct S{S(int);explicit S(const S&);~S();};int main(){S a(1);S b=a;return 0;}', 'cpp.no-viable-overload'),
 ]
 GAPS = [
@@ -265,8 +265,6 @@ GAPS = [
     (PLAIN + 'static int f(const S&s=S(3)){return s.v;}', 'cpp.unsupported.default-argument-context'),
     (PLAIN + 'int x=S(4).get();', 'cpp.unsupported.class-temporaries'),
     (PLAIN + 'struct U{int a;U(int x):a(S(x).get()+1){}};', 'cpp.unsupported.class-temporaries'),
-    (PLAIN + 'struct M{int v;M&operator=(const M&o){v=o.v;return *this;}};struct H{M m;H(){}~H(){}};void f(H&a,H&b){a=b;}', 'cpp.unsupported.class-assignment'),
-    (PLAIN + 'struct W{int v;W(int x):v(x){}W&operator=(const char*){return *this;}};void f(W&a){a=5;}', 'cpp.unsupported.class-assignment'),
     (PLAIN + 'struct A{S s;};int f(const A&);int g(){return f(A{1});}', 'cpp.unsupported.class-initialization'),
 ]
 

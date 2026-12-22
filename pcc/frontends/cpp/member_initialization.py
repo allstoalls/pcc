@@ -4,13 +4,13 @@ N4659 [class.base.init]/7,9,13: initialize the actual member subobject in
 declaration order, before the enclosing constructor body. This is neither
 aggregate assignment nor synthesis of an implicit special member. A member
 whose class has only implicit, trivial special members needs no call. Class-element
-arrays and other implicit special members remain gaps.
+arrays remain gaps.
 """
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ConstType, array_type, unqualified
+from pcc.frontends.cpp.types import ConstType, PointerType, array_type, unqualified
 
 
 class MemberArguments:
@@ -81,10 +81,18 @@ def initialize(parser, member, this, initializer):
     from pcc.frontends.cpp.constructors import constructor_call
     from pcc.frontends.cpp.anonymous_unions import field as member_field
     field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
-    if not unqualified(member.dtype).definition.constructors.overloads:
-        return _initialize_trivially(parser, member, field, initializer)
-    address = c_ast.UnaryOp("&", field, member.coord)
     arguments = [] if initializer is None else list(initializer.expressions)
+    address = c_ast.UnaryOp("&", field, member.coord)
+    if len(arguments) == 1 and unqualified(arguments[0].dtype) is unqualified(member.dtype):
+        from pcc.frontends.cpp.class_result_guards import pending_node
+        if pending_node(arguments[0].node):
+            # [dcl.init]/17.6.1: the prvalue constructs the member itself.
+            from pcc.frontends.cpp.class_result_lifetimes import construct
+            from pcc.frontends.cpp.parser import Expression
+            storage = Expression(address, PointerType(unqualified(member.dtype)))
+            return construct(parser, arguments[0], member.dtype, storage, member.coord)
+    elif not unqualified(member.dtype).definition.constructors.overloads:
+        return _initialize_trivially(parser, member, field, initializer)
     # Omission default-initializes; an explicit empty () value-initializes.
     # The selected C1 owns whether value initialization first zeroes storage;
     # this must not be guessed from the mere presence of a declaration.

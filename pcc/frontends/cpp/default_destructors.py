@@ -114,6 +114,8 @@ def request_definition(parser, symbol, coord):
     if pending is None or parser.unevaluated_depth:
         return
     require_usable(symbol, coord)
+    from pcc.frontends.cpp.implicit_members import require_linkage
+    require_linkage(symbol.class_owner.definition, symbol, coord)
     if pending.function is None:
         from pcc.frontends.cpp.destructors import complete_body
         body = complete_body(

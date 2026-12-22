@@ -2,9 +2,10 @@
 
 N4659 [class.ctor]/4-7, [class.base.init]/13. A class without a declared
 constructor, whose members have constructors, gets a default constructor that
-runs those of its members in declaration order. No program can name that
-constructor, so the local object that needs it gets the calls in place. Scalar
-members stay indeterminate.
+runs those of its members in declaration order. implicit_members.py declares
+that constructor. This module serves the classes for which it cannot: a local
+class whose functions cannot be static. The object that needs the constructor
+gets the calls in place, and scalar members stay indeterminate.
 
 Bases, default member initializers, virtual functions and members that need
 destruction keep their own boundaries.

@@ -27,7 +27,8 @@ class ClassResultPrvalue(PendingClassResult):
         if not isinstance(pointer, PointerType) or pointer.pointee is not self.dtype:
             raise CppDiagnostic('cpp.class-result-destination',
                                 'result destination must be a writable pointer to the exact class', coord)
-        if not self.dtype.definition.constructors.overloads:
+        if not self.dtype.definition.constructors.overloads and not (
+                len(self.arguments) == 1 and unqualified(self.arguments[0].dtype) is self.dtype):
             raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                                 'implicit/aggregate result initialization requires its own initialization owner', coord)
         from pcc.frontends.cpp.constructors import constructor_call
@@ -70,7 +71,9 @@ def parse_prvalue(parser, dtype, coord):
 def list_prvalue(parser, dtype, clauses, coord, *, copy_initialization=False):
     """The value that a braced list initializes, of a class with constructors."""
     require_context(parser, dtype, coord)
-    if dtype.definition.aggregate or not dtype.definition.constructors.overloads:
+    from pcc.frontends.cpp.implicit_members import value_initializes
+    listed = dtype.definition.aggregate and not (not clauses.clauses and value_initializes(dtype.definition))
+    if listed or not dtype.definition.constructors.overloads:
         raise CppDiagnostic('cpp.unsupported.class-initialization',
                             'a list that initializes a temporary of this class is not implemented', coord)
     from pcc.frontends.cpp.constructor_lists import list_arguments

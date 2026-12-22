@@ -222,7 +222,7 @@ INVALID = [
     ('struct S{int v;S(int x):v(x){}S(const S&o)=delete;S(S&&o):v(o.v){}};int main(){S a(1);S b(a);return b.v;}', 'cpp.use-of-deleted-function'),
     ('int f(int&&x){return x;}int main(){int a=1;return f(a);}', 'cpp.no-viable-overload'),
     ('int f(int&&x){return x;}int g(int&&y){return f(y);}int main(){return g(1);}', 'cpp.no-viable-overload'),
-    ('struct S{int v;S(int x):v(x){}S&operator=(S&&o){v=o.v+1;return *this;}};int main(){S a(1),b(2);a=b;return a.v;}', 'cpp.invalid-reference-binding'),
+    ('struct S{int v;S(int x):v(x){}S&operator=(S&&o){v=o.v+1;return *this;}};int main(){S a(1),b(2);a=b;return a.v;}', 'cpp.use-of-deleted-function'),
     ('int main(){int a=5;int&&r=a;return r;}', 'cpp.invalid-reference-binding'),
     ('int main(){int a=1;int& &r=a;return r;}', 'cpp.invalid-reference-type'),
     ('int main(){int a=1;int& &&r=a;return r;}', 'cpp.invalid-reference-type'),
@@ -238,8 +238,6 @@ GAPS = [
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
     ('struct A{int v;A(int x):v(x){}A(const A&o):v(o.v+10){}A(A&&o):v(o.v+100){}~A(){}};struct B:A{B(int x):A(x){}};A f(B&b){return static_cast<B&&>(b);}int main(){B b(1);return f(b).v-101;}', 'cpp.unsupported.class-result-prvalue'),
     ('struct S{int v;S(int x):v(x){}S(const S&)=delete;S(S&&o):v(o.v+1){}~S(){}};int f(S s){return s.v;}int main(){S a(4);return f(static_cast<S&&>(a))-5;}', 'cpp.unsupported.class-value-abi'),
-    ('struct S{int v;S(int x):v(x){}S(S&&o):v(o.v+1){}};S*f(S&&s){return new S(static_cast<S&&>(s));}int main(){S a(4);S*p=f(static_cast<S&&>(a));int r=p->v;delete p;return r-5;}', 'cpp.unsupported.class-values'),
-    ('struct S{int v;S(int x):v(x){}S(S&&o):v(o.v+1){}~S(){}};struct T{S s;T(int x):s(x){}};int main(){T a(4);T b(static_cast<T&&>(a));return b.s.v-5;}', 'cpp.unsupported.destructor-subobjects'),
     ('struct S{int a[2];};int f(S&&s){return static_cast<S&&>(s).a[1];}int main(){return f(S{0,0});}', 'cpp.unsupported.references'),
 ]
 

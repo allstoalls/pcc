@@ -99,7 +99,6 @@ DEFERRED = (
     # Original inline virtual destructor moved verbatim to
     # test_cpp_implicit_polymorphic_constructors (implicit constructor).
     "struct S{virtual ~S()=delete;};",
-    "struct T{~T(){}};struct S{T value;};int f(){S s;return 0;}",
     "struct S{~S(){}};int f(){S array[2];return 0;}",
 )
 

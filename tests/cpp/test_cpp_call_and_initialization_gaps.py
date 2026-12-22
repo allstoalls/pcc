@@ -125,7 +125,6 @@ INVALID = (
 )
 GAPS = (
     ('int main(){int a=0;switch(a,1){case 1:return 0;}return 1;}', 'cpp.unsupported.syntax'),
-    ('struct V{V(const int&a){}};int main(){V*v=new V(1);return 0;}', 'cpp.unsupported.reference-temporaries'),
     ('int f(){void*p=::operator new(4);::operator delete(p);return 0;}', 'cpp.unsupported.allocation'),
 )
 

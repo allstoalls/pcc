@@ -120,7 +120,7 @@ INVALID = (
     ('struct T{T(int){}};int f(){static T t;return 3;}', 'cpp.unsupported.static-initialization-analysis'),
     ('struct S{union{int a;static int b;};};', 'cpp.unsupported.classes'),
     ('struct S{int a;union{int a;float b;};};', 'cpp.redeclaration'),
-    ('struct S{S(S&&)=default;S();int v;};int f(){S a;S b=a;return b.v;}', 'cpp.unsupported.class-initialization'),
+    ('struct S{S(S&&)=default;S();int v;};int f(){S a;S b=a;return b.v;}', 'cpp.use-of-deleted-function'),
     ('int f() noexcept;int f(){return 1;}', 'cpp.conflicting-exception-specification'),
 )
 GAPS = (

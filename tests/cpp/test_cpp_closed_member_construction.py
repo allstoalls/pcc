@@ -151,10 +151,6 @@ OBJECTS = (
 )
 
 RETAINED_BOUNDARIES = (
-    ('implicit-destructor-of-the-class', CLOSED_MEMBER + 'struct O{M member;O(){}};',
-     'cpp.unsupported.destructor-subobjects'),
-    ('implicit-destructor-of-a-member', CLOSED_MEMBER + 'struct Middle{M member;};struct O{Middle member;O(){}~O(){}};',
-     'cpp.unsupported.destructor-subobjects'),
     ('braced-member-c1-keeps-list-boundary', CLOSED_MEMBER +
      'struct O{M member;O():member{1}{}~O(){}};', 'cpp.unsupported.constructor-list-initialization'),
     ('member-array-keeps-element-lifetime-boundary', CLOSED_MEMBER +

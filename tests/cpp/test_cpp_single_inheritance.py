@@ -165,21 +165,6 @@ def test_invalid_inheritance_originals_are_ordinary_errors(name):
     assert caught.value.code == code
 
 
-# Implicit construction still requires a separate synthesis path.
-SYNTHESIS_GAPS = {
-    "implicit-derived-constructor": ("struct B{int x;B(){x=1;}};struct D:B{};int f(){D d;return d.x;}",
-                                     "cpp.unsupported.constructor-subobjects"),
-}
-
-
-@pytest.mark.parametrize("name", SYNTHESIS_GAPS)
-def test_implicit_derived_special_members_stay_explicit_gaps(name):
-    source, code = SYNTHESIS_GAPS[name]
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(source)
-    assert caught.value.code == code
-
-
 def test_implicit_derived_destructor_is_only_emitted_on_use():
     source = "struct B{B(){}~B(){}};struct D:B{D(){}};"
     assert not any("_ZN1DD1Ev(" in line for line in lower(source).splitlines() if line.startswith("define "))
@@ -241,10 +226,9 @@ def test_inheritance_originals_execute_against_explicit_cpp17_reference(name, tm
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS, *SYNTHESIS_GAPS])
+@pytest.mark.parametrize("name", [*INVALID, *GAPS])
 def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = (INVALID[name][0] if name in INVALID else SYNTHESIS_GAPS[name][0] if name in SYNTHESIS_GAPS
-              else GAPS[name])
+    source = INVALID[name][0] if name in INVALID else GAPS[name]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],

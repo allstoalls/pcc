@@ -99,11 +99,10 @@ int cpp_test_entry() {
 INVALID = (
     ('struct S{int v;S(int x):v(x){}S(const S&)=delete;};static S f(){S r(1);return r;}int main(){S s=f();return s.v;}', 'cpp.use-of-deleted-function'),
     ('class S{S(const S&o):v(o.v){}public:int v;S(int x):v(x){}~S(){}};static S f(){S r(1);return r;}int main(){S s=f();return s.v;}', 'cpp.member-access'),
-    ('struct M{int v;M(int x):v(x){}M(const M&)=delete;};struct A{M m;A(int x):m(x){}};static A f(){A r(1);return r;}int main(){A a=f();return a.m.v;}', 'cpp.deleted-function'),
+    ('struct M{int v;M(int x):v(x){}M(const M&)=delete;};struct A{M m;A(int x):m(x){}};static A f(){A r(1);return r;}int main(){A a=f();return a.m.v;}', 'cpp.use-of-deleted-function'),
 )
 GAPS = (
     ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v){}};static S f(){S r(1);{S r(2);return r;}}int main(){S s=f();return s.v;}', 'cpp.unsupported.class-result-prvalue'),
-    ('struct M{int v;M(int x):v(x){}M(const M&o):v(o.v){}};struct A{M m;A(int x):m(x){}};static A f(const A&x){return x;}int main(){A a(1);A b=f(a);return b.m.v;}', 'cpp.unsupported.class-initialization'),
     ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v){}};S f(){return S(1);}int main(){S s=f();return s.v;}', 'cpp.unsupported.class-value-abi'),
     ('struct S{int v;S(int x):v(x){}S(const S&o):v(o.v){}S twice()const{return S(v*2);}};int main(){S a(1);S s=a.twice();return s.v;}', 'cpp.unsupported.class-value-abi'),
 )

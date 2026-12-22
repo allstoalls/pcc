@@ -159,9 +159,13 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
         else:
             kind = 'direct'
             while True:
-                expression = parser._expression()
-                parser._require_value(expression)
-                arguments.append(parser._decay_array(expression))
+                if is_class_type(dtype) and not in_class_template:
+                    from pcc.frontends.cpp.constructors import parse_constructor_argument
+                    arguments.append(parse_constructor_argument(parser))
+                else:
+                    expression = parser._expression()
+                    parser._require_value(expression)
+                    arguments.append(parser._decay_array(expression))
                 if parser._accept(')'):
                     break
                 parser._expect(',')
@@ -305,7 +309,8 @@ def lower_reserved_placement(parser, dtype, placement, arguments, initialization
     # No initializer and () both select a default constructor but differ in
     # default/value initialization. Only a non-user-provided selected C1 can
     # require the preceding value-initialization zero phase.
-    if not owner.definition.constructors.overloads:
+    if not owner.definition.constructors.overloads and not (
+            len(arguments) == 1 and unqualified(arguments[0].dtype) is owner):
         raise CppDiagnostic('cpp.unsupported.placement-implicit-construction',
                             'implicit placement default/value initialization is not implemented', coord)
     name = parser._fresh_projection_name('__pcc_cpp_placement_')

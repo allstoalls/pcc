@@ -5,8 +5,8 @@ is no D0 delete and no D2 base destruction. A destructor is virtual
 if declared so or if its base's destructor is (virtual_functions.py); the
 destructor of a polymorphic class stores its own table pointer on entry.
 In-class bodies use the existing completed-class external-ODR method owner.
-Explicit member D1 calls share the cleanup owner of lifetimes.py; implicit D1
-synthesis remains an explicit boundary.
+Explicit member D1 calls share the cleanup owner of lifetimes.py. A class
+without a declared destructor gets one from implicit_members.py if it needs it.
 """
 
 from pcc.frontends.c.ast import c_ast

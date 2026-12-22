@@ -143,9 +143,6 @@ INVALID = (
 
 COPY_CLASS = 'struct S{S(int){}S(const S&){} };'
 DEFERRED = (
-    ('implicit-copy-not-synthesized', 'struct S{S(int){} };int f(){S a(1);S b(a);return 0;}', 'cpp.unsupported.class-initialization'),
-    ('extra-required-parameter-not-copy-constructor', 'struct S{S(int){}S(const S&,int){} };'
-     'int f(){S a(1);S b(a);return 0;}', 'cpp.unsupported.class-initialization'),
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
     # The original namespace object precedes the reference default and needs its own lifetime owner.
     ('class-reference-default', 'struct N{};N node;struct H{H(const N&n=node){}};',

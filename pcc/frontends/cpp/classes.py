@@ -7,11 +7,11 @@ constructors use this layout; constructors.py owns explicit construction of
 scalar/pointer subobjects and declared C1 members.
 destructors.py and lifetimes.py own explicitly declared member destruction on
 every exit. inheritance.py owns single non-virtual bases and
-virtual_functions.py the table pointer, overriding and dispatch. Multiple and
-virtual bases, union member functions and non-trivial union members, and implicit
-non-trivial special members remain gaps. A union is a
-class whose data members share offset 0 ([class.union]); only trivial members
-are admitted, so its implicit special members are trivial.
+virtual_functions.py the table pointer, overriding and dispatch.
+implicit_members.py makes the special members that a class leaves out. Multiple
+and virtual bases, union member functions and non-trivial union members remain
+gaps. A union is a class whose data members share offset 0 ([class.union]);
+only trivial members are admitted, so its implicit special members are trivial.
 
 The parser and this module share ``Scope``/``Symbol``. There is no second
 ordinary-name lookup implementation. Physical layout is performed by the
@@ -165,6 +165,9 @@ class ClassDefinition:
         self.defaulted_constructors = []
         # Copy and move members defaulted here, by name (defaulted_copies.py).
         self.defaulted_copies = {}
+        self.nonthrowing_copies = set()
+        # The implicit copies by whether they assign (implicit_members.py).
+        self.implicit_copies = {}
         self.inline_methods = []
         self.member_templates = []
         self.pending_member_templates = []
@@ -249,7 +252,8 @@ class ClassDefinition:
             for member in self.members:
                 if is_class_type(member.dtype):
                     require_declared_constructor(member)
-                if member.name == self.dtype.name:
+                if member.name == self.dtype.name and not all(
+                        getattr(item, "constructor_implicit", False) for item in self.constructors.overloads):
                     raise CppDiagnostic("cpp.class-name-member",
                                         "a class with a constructor cannot have a same-named data member", member.coord)
         from pcc.frontends.cpp.inheritance import check_derived_definition
@@ -850,20 +854,8 @@ def _parse_class_definition(parser, keyword, dtype):
         parser.scope = parent
     from pcc.frontends.cpp.inheritance import check_using_declarations
     check_using_declarations(definition)
-    from pcc.frontends.cpp.virtual_functions import base_without_destructor
-    if definition.destructor is None and definition.base is not None:
-        # [class.dtor] A derived guard still owns the cleanup of its
-        # non-virtual base. Reuse the checked defaulted member and request
-        # its body on the same evaluated uses as an explicit default.
-        from pcc.frontends.cpp.inline_methods import static_definitions
-        virtual = definition.polymorphic and base_without_destructor(definition)
-        base_dtor = definition.base.dtype.definition.destructor
-        if (virtual or (base_dtor is not None
-                        and not getattr(base_dtor, "destructor_trivial", False)
-                        and (not definition.dtype.internal_linkage or static_definitions(definition.dtype)))):
-            from pcc.frontends.cpp.default_destructors import declare_implicit_destructor
-            definition.method_declarations.append(
-                declare_implicit_destructor(parser, definition, virtual=virtual))
+    from pcc.frontends.cpp.implicit_members import declare as declare_implicit_members
+    definition.method_declarations.extend(declare_implicit_members(parser, definition))
     # A deleted D1 cannot override a non-deleted base D1. Check that rule
     # on the complete member list before checking constructor capabilities.
     from pcc.frontends.cpp.default_destructors import bind_definition, require_usable

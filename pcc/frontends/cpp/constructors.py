@@ -5,8 +5,8 @@ Out-of-class bodies and delayed in-class bodies share scalar/pointer member
 initialization and declared C1 calls for class members. An exception destroys
 the subobjects that are complete (lifetimes.py).
 In-class definitions additionally require the shared external-ODR
-linkage contract before emission. No base-object C2, copy or dynamic
-initialization semantics are synthesized.
+linkage contract before emission. Constructors that the class does not define
+belong to implicit_members.py and default_constructors.py.
 """
 
 from pcc.frontends.c.ast import c_ast
@@ -137,7 +137,8 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         if params:
             from pcc.frontends.cpp.defaulted_copies import constructor as defaulted_copy
             if defaulted_copy(definition, [dtype for _, dtype in params], name.coord,
-                              explicit=explicit, defaults=default_arguments):
+                              explicit=explicit, defaults=default_arguments,
+                              nonthrowing=exception_specification is True):
                 parser._expect(";")
                 return None
             if (len(params) == 1 and isinstance(params[0][1], ReferenceType)
@@ -327,7 +328,13 @@ def lower_member_initializers(parser, definition, this, initializers):
         from pcc.frontends.cpp.virtual_functions import vptr_store
         stores.append(vptr_store(definition, this, this.coord))
     from pcc.frontends.cpp.anonymous_unions import field as member_field, initialized_member
+    from pcc.frontends.cpp.implicit_members import CopiedStorage
     for member in definition.members:
+        given = initializers.get(member)
+        if isinstance(given, CopiedStorage):
+            field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
+            stores.append(given.store(parser, member.dtype, field, member.coord))
+            continue
         member = initialized_member(member, initializers)
         if member is None:
             continue
@@ -378,7 +385,9 @@ def lower_base_initializer(parser, definition, this, initializer):
     from pcc.frontends.cpp.inheritance import base_slot
     slot = base_slot(definition)
     base = slot.dtype
-    if not base.definition.constructors.overloads:
+    copied = initializer is not None and len(initializer.expressions) == 1 and (
+        unqualified(initializer.expressions[0].dtype) is base)
+    if not base.definition.constructors.overloads and not copied:
         if initializer is not None:
             raise CppDiagnostic("cpp.unsupported.base-classes",
                                 "value-initializing a base without constructors is not implemented", slot.coord)
@@ -652,14 +661,14 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
     """
     group = dtype.definition.constructors
     from pcc.frontends.cpp.inheritance import is_proper_base
-    if (len(arguments) == 1 and (unqualified(arguments[0].dtype) is dtype
-                                 or is_proper_base(dtype, arguments[0].dtype))
-            and not any(is_copy_constructor(candidate, dtype) for candidate in group.overloads)):
-        # A same-class argument can select an implicitly declared copy
-        # constructor even when no spelled constructor is viable. Do not
-        # mistake the incomplete candidate set for a no-viable diagnostic.
-        raise CppDiagnostic("cpp.unsupported.class-initialization",
-                            "implicit copy constructor declaration/definition requires special-member semantics", coord)
+    if len(arguments) == 1 and (unqualified(arguments[0].dtype) is dtype
+                                or is_proper_base(dtype, arguments[0].dtype)):
+        from pcc.frontends.cpp.class_result_guards import reject_pending
+        from pcc.frontends.cpp.implicit_members import copied, copying_constructors
+        group = copying_constructors(parser, dtype, arguments[0], coord)
+        if group is None:
+            reject_pending("constructor argument", coord, arguments[0])
+            return copied(parser, dtype, address, arguments[0], coord)
     if copy_initialization and not direct_list:
         from pcc.frontends.cpp.constructor_lists import converting_candidates
         group = converting_candidates(group)

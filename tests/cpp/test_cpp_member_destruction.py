@@ -168,8 +168,6 @@ INVALID = (
 
 DEFERRED = (
     ('implicit-default-parentheses-declare-function', NONAGGREGATE_PRIVATE_DECLARATIONS + 'void f(){O o();}', 'cpp.unsupported.block-function-declarations'),
-    ('implicit-outer-d1', 'struct M{~M(){}};struct O{M member;};void f(){O o;}', 'cpp.unsupported.destructor-subobjects'),
-    ('implicit-intermediate-d1', 'struct M{~M(){}};struct Middle{M member;};struct O{Middle member;~O(){}};', 'cpp.unsupported.destructor-subobjects'),
     ('aggregate-initializer-call-after-member', 'int effect();struct M{~M(){}};struct O{M member;int n;~O(){}};'
      'void f(){O o{{},effect()};}', 'cpp.unsupported.destructor-subobjects'),
     ('aggregate-initializer-default-argument-call', 'int effect();int use(int n=effect());'

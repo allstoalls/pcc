@@ -112,7 +112,6 @@ def test_the_implicit_constructor_stores_the_table_pointer_in_its_c1():
 @pytest.mark.parametrize('source,code', (
     # Constructing a base that has a constructor from an implicit or
     # defaulted constructor remains the existing base-subobject gap.
-    ('struct B{B(){} virtual int f(){return 1;}};struct D:B{};', 'cpp.unsupported.constructor-subobjects'),
     # Class-template specializations have no defaulted-constructor binding.
     ('template<int N>struct T{virtual int f(){return N;}};int g(){T<1> t;return t.f();}',
      'cpp.unsupported.virtual-functions'),
