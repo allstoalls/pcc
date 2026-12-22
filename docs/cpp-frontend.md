@@ -296,8 +296,10 @@ repeated parameters by identity. For example, `const T*` wins over `T*`
 for a pointer to const. A class template distinguishes `T&` from `T&&`
 in deduction, member aliases and mangled names.
 The frontend deduces the type patterns in both directions and
-diagnoses incomparable matches. Ordering overlapping parameter packs or
-dependent value patterns remains unimplemented.
+diagnoses incomparable matches. A pattern may name a class template-id, as in
+`struct P<C<T>>` ([tests](../tests/cpp/test_cpp_partial_template_ids.py)), but
+not one with a pack or an omitted default argument. Ordering overlapping
+parameter packs or dependent value patterns remains unimplemented.
 
 A class template keeps its body tokens, and each specialization is parsed as an
 ordinary class (`retained_class_templates.py`), when it uses one of these forms:
@@ -523,9 +525,25 @@ keeps the temporary that it binds for its block. A constructor that is not
 `explicit` also converts an argument, an initializer, a returned value or an
 assigned value to its class ([over.match.copy]).
 
-These uses are diagnosed: temporaries in member initializers, in default
-arguments and at namespace scope, `c ? S(1) : S(2)`, conversion functions, and
-passing such a class by value. The
+Function templates, members of class templates and member templates can return
+such a class too. The result of a specialization is classified after
+substitution ([tests](../tests/cpp/test_cpp_template_class_results.py)).
+
+An assignment calls the `operator=` that overload resolution selects, also for a
+value of another type, and evaluates the right operand first
+([tests](../tests/cpp/test_cpp_assignment_functions.py)).
+
+A data member can be an lvalue reference (`reference_members.py`). The C record
+holds the address of the referent. The member is bound by a mem-initializer or
+an aggregate list and keeps its referent when the object is copied. Each
+mem-initializer is a full-expression, so its temporaries are destroyed before
+the next one starts. Rvalue reference members, references to functions and
+default member initializers of references are diagnosed
+([tests](../tests/cpp/test_cpp_reference_members.py)).
+
+These uses are diagnosed: temporaries in default arguments and at namespace
+scope, `c ? S(1) : S(2)`, implicit conversion functions, and passing such a
+class by value. The
 [temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
 [result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
 construction and destruction with a C++17 reference.
@@ -648,22 +666,18 @@ comments at the top of each header list.
 
 ### Class results in the caller's storage
 
-A class with a destructor, a virtual function or a copy constructor of its own is
-returned through storage that the caller provides (`class_result_abi.py`). The C
+A class with a destructor or a copy constructor of its own is returned through
+storage that the caller provides (`class_result_abi.py`). On Linux x86-64 the C
 function takes the address of that object as its first parameter and returns it.
-This is the Itanium convention on Linux x86-64. AArch64 passes the address in
-`x8`, which pcc cannot do yet. There, only functions with internal linkage and
-unused inline functions can return such a class, and every other definition or
-call is diagnosed. Windows is diagnosed too.
+AArch64 passes the address in `x8`. Objects of pcc and of another compiler with
+the Itanium convention can call each other. Windows is diagnosed.
 
 A local object that every `return` of the function names is built in the
 caller's storage (`class_result_objects.py`), so a class like `std::vector` can be
-returned without a copy. Any other object is copied before the local objects are
-destroyed. A constructor that takes `T &&` is not implemented. A result
-initializes a local object, is returned again, or is discarded. Uses inside a
-larger expression are diagnosed.
+returned without a copy. Any other object is copied or moved before the local
+objects are destroyed.
 
-### `<mutex>`, `<shared_mutex>` and `<vector>`
+### `<mutex>`, `<shared_mutex>`, `<vector>`, `<memory>` and `<complex>`
 
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
@@ -676,9 +690,22 @@ own Linux C library has no reader-writer locks, so a program that uses
 through `operator new`, which throws `std::bad_alloc` when that fails. It has the default,
 size and size-and-value constructors, iterators as pointers, element access,
 `reserve`, `resize`, `push_back`, `pop_back`, `clear`, copies and construction
-from a `std::initializer_list`. There is no move constructor, so a vector is
-copied where C++ would move it. Insertion, erasure and allocators are
-diagnosed.
+from a `std::initializer_list`, moves, `swap` and comparisons. The constructor
+from a range, insertion, erasure and allocators are diagnosed.
+
+`std::unique_ptr` owns single objects with the default deleter and moves.
+`std::shared_ptr` counts its owners with atomic operations. Its layout is not
+that of another standard library, so it lives in an inline namespace and cannot
+be passed to a unit that uses one. `make_unique` and `make_shared` take at most
+three arguments. `weak_ptr`, deleters, arrays and conversions between owners of
+different types are diagnosed.
+
+`std::complex` has its three specializations with the parts, assignment,
+addition, subtraction, comparison, `norm`, `conj` and products with real
+scalars. The product and the quotient of two complex values are diagnosed. The
+class is incomplete on Windows, and `complex<long double>` on Linux arm64. The
+[library tests](../tests/cpp/test_cpp_library_values.py) compare these classes with
+another standard library.
 
 Members of these classes that a unit does not use add nothing to its object
 file.
@@ -746,7 +773,8 @@ does not cast away constness at any level. Arrays, references, functions and
 integers in it are diagnosed.
 
 `<cmath>` and `<math.h>` define `isnan`, `isinf` and `isfinite` for `float` and
-`double`, and for `long double` where it has the format of `double`.
+`double`, and for `long double` where it has the format of `double`. An overload
+such as `std::cos(long double)` calls the C function of its type, here `cosl`.
 
 `<stdalign.h>`, `<stdbool.h>`, `<wchar.h>` and `<cwchar>` are provided. The first
 two define only their feature macros, because `alignas`, `bool`, `true` and
@@ -808,16 +836,19 @@ tokens or borrowing Python garbage collection semantics.
 
 ### NumPy sources that do not compile
 
-Eight of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
+Seven of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
 ([census](../scripts/numpy_compile_census.py)). For the first six the one
-remaining cause is the compiler check. The other two need more than the
-header that their error names:
+remaining cause is the compiler check. The last one needs more than the header
+that its error names:
 
 | Source | Reported | What it needs |
 | --- | --- | --- |
 | Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. |
 | `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes |
-| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, moves of array classes with destructors |
+
+`_pocketfft_umath.cpp` compiles. A program that runs its transforms of 37 lengths
+up to 2310 in each floating type returns the same bits as with another compiler
+on macOS arm64 and Linux x86-64.
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)

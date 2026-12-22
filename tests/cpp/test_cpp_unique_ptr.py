@@ -148,7 +148,7 @@ def test_reference_lifetime(name, tmp_path):
     ("std::unique_ptr<int> p = new int(1);", "cpp.no-viable-overload"),
     ("std::unique_ptr<void> p;", "cpp.invalid-reference-type"),
     ("std::unique_ptr<int> p; bool b = p;", "cpp.unsupported.class-values"),
-    ("std::shared_ptr<int> p;", "cpp.incomplete-class"),
+    ("std::weak_ptr<int> p;", "cpp.incomplete-class"),
 ])
 def test_unsupported_or_copying_owners_are_rejected(body, code):
     source = "#include <memory>\nvoid bad(){" + body + "}"

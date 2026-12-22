@@ -94,8 +94,8 @@ def instantiate_body(parser, instance, request_coord):
         declarations, instance.parameter_objects = split_parameters(
             parser, declarations[len(hidden):], parameters, instance.parameters)
         declarations = hidden + declarations
-        declaration = parser._decl(instance.c_name, instance.dtype, origin.coord)
-        declaration.type = c_ast.FuncDecl(c_ast.ParamList(declarations, origin.coord), declaration.type, origin.coord)
+        from pcc.frontends.cpp.class_result_declarations import specialized_declaration
+        declaration = specialized_declaration(parser, instance, declarations, origin.coord)
         instance.explicit_inline = True
         if instance.internal_linkage:
             declaration.storage = ["static"]

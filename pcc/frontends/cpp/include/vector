@@ -1,11 +1,8 @@
 /* PCC-owned C++17 vector ([vector]) of trivially copyable elements.
  *
  * The elements must be trivially copyable and not bool. There is no
- * allocator parameter. An allocation that fails ends the program. There is no
- * move constructor or move assignment, so a vector is copied where C++ would
- * move it. The constructor from a range, insert, erase, emplace,
- * swap, at, reverse iterators and the comparisons are not provided, so a use
- * of them is diagnosed.
+ * allocator parameter. The constructor from a range, insert, erase, emplace,
+ * at and reverse iterators are not provided, so a use of them is diagnosed.
  */
 #ifndef PCC_OWNED_CPP_VECTOR
 #define PCC_OWNED_CPP_VECTOR
@@ -45,9 +42,22 @@ class vector {
       push_back(*__p);
   }
   vector(const vector &__other) : __begin(nullptr), __end(nullptr), __limit(nullptr) { __assign(__other); }
+  vector(vector &&__other) noexcept : __begin(__other.__begin), __end(__other.__end), __limit(__other.__limit) {
+    __other.__begin = __other.__end = __other.__limit = nullptr;
+  }
   vector &operator=(const vector &__other) {
     if (this != &__other)
       __assign(__other);
+    return *this;
+  }
+  vector &operator=(vector &&__other) noexcept {
+    if (this != &__other) {
+      ::operator delete(__begin);
+      __begin = __other.__begin;
+      __end = __other.__end;
+      __limit = __other.__limit;
+      __other.__begin = __other.__end = __other.__limit = nullptr;
+    }
     return *this;
   }
 
@@ -93,6 +103,11 @@ class vector {
   }
   void pop_back() { --__end; }
   void clear() { __end = __begin; }
+  void swap(vector &__other) noexcept {
+    vector __old(static_cast<vector &&>(__other));
+    __other = static_cast<vector &&>(*this);
+    *this = static_cast<vector &&>(__old);
+  }
 
  private:
   /* The capacity for __n elements: at least twice the current one. */
@@ -123,6 +138,34 @@ class vector {
   _Tp *__end;
   _Tp *__limit;
 };
+
+template<class _Tp>
+bool operator==(const vector<_Tp> &__x, const vector<_Tp> &__y) {
+  if (__x.size() != __y.size())
+    return false;
+  for (size_t __i = 0; __i < __x.size(); ++__i)
+    if (!(__x[__i] == __y[__i]))
+      return false;
+  return true;
+}
+template<class _Tp>
+bool operator!=(const vector<_Tp> &__x, const vector<_Tp> &__y) { return !(__x == __y); }
+template<class _Tp>
+bool operator<(const vector<_Tp> &__x, const vector<_Tp> &__y) {
+  for (size_t __i = 0; __i < __x.size() && __i < __y.size(); ++__i) {
+    if (__x[__i] < __y[__i])
+      return true;
+    if (__y[__i] < __x[__i])
+      return false;
+  }
+  return __x.size() < __y.size();
+}
+template<class _Tp>
+bool operator>(const vector<_Tp> &__x, const vector<_Tp> &__y) { return __y < __x; }
+template<class _Tp>
+bool operator<=(const vector<_Tp> &__x, const vector<_Tp> &__y) { return !(__y < __x); }
+template<class _Tp>
+bool operator>=(const vector<_Tp> &__x, const vector<_Tp> &__y) { return !(__x < __y); }
 
 }
 

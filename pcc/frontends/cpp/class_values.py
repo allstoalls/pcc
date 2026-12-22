@@ -344,7 +344,7 @@ def assign_list(parser, lhs, coord):
 def _user_assignment(parser, lhs, rhs, coord):
     """[expr.ass]/1, [over.ass]. Capture the RHS before evaluating the receiver."""
     from pcc.frontends.cpp.inheritance import derived_to_base
-    from pcc.frontends.cpp.members import call_member, select_member_overload
+    from pcc.frontends.cpp.members import call_member, select_member_overload, single_overload
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.references import bind, call_result, ordinary_class_result_context, xvalue
     from pcc.frontends.cpp.types import PointerType
@@ -357,7 +357,8 @@ def _user_assignment(parser, lhs, rhs, coord):
     # object. bind() checks access and cv before projecting the base subobject.
     denoted = rhs if rhs.xvalue_object is None else rhs.xvalue_object
     copied = denoted.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
-    if not copied:
+    scalar = not copied and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+    if not copied and not scalar:
         if not array_type(rhs.dtype) and not pointer_type(rhs.dtype):
             return None
         rhs = parser._decay_array(rhs)
@@ -367,6 +368,9 @@ def _user_assignment(parser, lhs, rhs, coord):
         return None
     method = group.overloads[0]
     receiver = parser._unary_expression('&', lhs, coord)
+    if scalar and all(is_class_type(m.parameters[0].referent if isinstance(m.parameters[0], ReferenceType)
+                                    else m.parameters[0]) for m in group.overloads):
+        return None  # A constructor converts the value.
     if len(group.overloads) > 1:
         # Rank on the original RHS before capturing its address. Instantiated
         # class templates can offer both a copy and an unrelated overload.
@@ -383,6 +387,8 @@ def _user_assignment(parser, lhs, rhs, coord):
         return None
     parameter, = method.parameters
     name = parser._fresh_projection_name("__pcc_cpp_rhs_address_")
+    if scalar:
+        return _assign_scalar(parser, single_overload(group, method, coord), receiver, rhs, name, coord)
     if copied:
         if not isinstance(parameter, ReferenceType) or unqualified(parameter.referent) is not owner:
             return None
@@ -443,6 +449,37 @@ def _memory_operand(parser, rhs, owner, coord):
     return base_subobject(parser, rhs, owner, coord).node
 
 
+def _assign_scalar(parser, group, receiver, rhs, name, coord):
+    """`object = value` with an `operator=` that is not a copy. `group` holds the selected function."""
+    from pcc.frontends.cpp.members import call_member
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import bind, call_result
+    from pcc.frontends.cpp.types import PointerType
+    method, = group.overloads
+    parameter, = method.parameters
+    if is_class_type(parameter.referent if isinstance(parameter, ReferenceType) else parameter):
+        return None
+    if isinstance(parameter, ReferenceType) and rhs.lvalue and unqualified(parameter.referent) == unqualified(rhs.dtype):
+        capture = parser._decl(name, PointerType(parameter.referent), coord, bind(parser, rhs, parameter, coord))
+        argument = Expression(c_ast.UnaryOp('*', c_ast.ID(name, coord), coord), parameter.referent, True)
+    else:
+        held = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
+        capture = parser._decl(name, held, coord, parser._convert(rhs, held, coord))
+        argument = Expression(c_ast.ID(name, coord), held)
+    result = call_member(parser, group, receiver, [argument], coord)
+    value = c_ast.StmtExpr(c_ast.Compound([capture, result.discarded_node], coord), coord)
+    return call_result(value, method.dtype, coord, allow_class=True)
+
+
+def _needs_object(parser, lhs, rhs):
+    """Whether an `operator=` function takes this class value, which has no object yet."""
+    from pcc.frontends.cpp.implicit_members import assignment_candidates
+    owner = unqualified(lhs.dtype)
+    return (is_class_type(owner) and owner.definition is not None and lhs.lvalue
+            and is_class_type(rhs.dtype) and not rhs.lvalue and rhs.xvalue_object is None
+            and available(parser, rhs.dtype) and assignment_candidates(parser, owner) is not None)
+
+
 def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
     from pcc.frontends.cpp.class_result_guards import pending_node
@@ -452,6 +489,10 @@ def assign(parser, lhs, rhs, coord):
     explicit = _user_assignment(parser, lhs, rhs, coord)
     if explicit is not None:
         return explicit
+    if _needs_object(parser, lhs, rhs):
+        from pcc.frontends.cpp.references import xvalue
+        return through_temporary(parser, rhs, coord, lambda held: assign(
+            parser, lhs, held if rhs.assignment_result else xvalue(held, coord), coord))
     value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
     if value is None and is_class_type(lhs.dtype) and is_class_type(rhs.dtype):
         value = _memory_operand(parser, rhs, unqualified(lhs.dtype), coord)

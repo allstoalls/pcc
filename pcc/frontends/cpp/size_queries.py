@@ -50,7 +50,8 @@ def object_layout(dtype, types, coord):
                 bits = (bits + 1) % 8
             else:
                 bits = 0
-                fields.append(object_layout(member.dtype, types, member.coord))
+                stored = PointerType("void") if isinstance(unqualified(member.dtype), ReferenceType) else member.dtype
+                fields.append(object_layout(stored, types, member.coord))
         if plain.is_union:
             # [class.union]/2: every member starts at offset 0.
             alignment = max([1] + [field.alignment for field in fields])

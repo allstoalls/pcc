@@ -95,7 +95,7 @@ def _const_part(dtype):
     """[class.copy.assign]/7: such a member deletes the assignment."""
     while array_type(dtype):
         dtype = dtype.element
-    return isinstance(dtype, ConstType)
+    return isinstance(dtype, (ConstType, ReferenceType))
 
 
 def _copy_deleted(definition, assignment):
@@ -199,7 +199,7 @@ def _plan(parser, definition, move, const, assignment):
     for part in _parts(definition):
         owner = _element_class(part.dtype)
         if assignment and _const_part(part.dtype):
-            raise CppDiagnostic("cpp.const-assignment", "a const member cannot be assigned", definition.dtype.coord)
+            raise CppDiagnostic("cpp.const-assignment", "a const or reference member cannot be assigned", definition.dtype.coord)
         if owner is None:
             continue
         group = assignment_candidates(parser, owner) if assignment else copy_candidates(parser, owner)
@@ -334,10 +334,11 @@ class CopyMember(DeferredMember):
         from pcc.frontends.cpp.constructors import lower_member_initializers
         from pcc.frontends.cpp.inheritance import BaseSlot
         from pcc.frontends.cpp.member_initialization import MemberArguments
+        from pcc.frontends.cpp.reference_members import reference
         initializers = {}
         for part in _parts(self.definition):
             source = self._source(parser, part)
-            if array_type(part.dtype) or getattr(part, "unnamed_object", False):
+            if array_type(part.dtype) or getattr(part, "unnamed_object", False) or reference(part.dtype):
                 initializers[part] = CopiedStorage(source.node)
             elif is_class_type(part.dtype):
                 key = self.definition.base if isinstance(part, BaseSlot) else part
@@ -371,7 +372,7 @@ class CopyMember(DeferredMember):
 
 
 class CopiedStorage:
-    """The initializer of an array or of an anonymous union: the storage of another one."""
+    """The initializer of an array, an anonymous union or a reference: the storage of another one."""
 
     def __init__(self, node):
         self.node = node

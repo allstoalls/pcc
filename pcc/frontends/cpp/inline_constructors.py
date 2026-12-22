@@ -38,6 +38,20 @@ def _balanced(parser, opening):
                 raise CppDiagnostic('cpp.unsupported.syntax', 'unbalanced in-class definition', token.coord)
 
 
+def class_name(parser):
+    """Consume the rest of a mem-initializer-id, such as `<T, (N > 1)>::Base`."""
+    depth = 0
+    while depth or parser._peek().value not in ('(', '{'):
+        token = parser._peek()
+        if token.value in ('(', '[', '{'):
+            _balanced(parser, token.value)
+            continue
+        if token.kind == 'EOF' or not depth and token.value not in ('<', ':', '::') and token.kind != 'ID':
+            raise CppDiagnostic('cpp.unsupported.syntax', 'this mem-initializer is not implemented', token.coord)
+        depth += {'<': 1, '>': -1, '>>': -2}.get(token.value, 0)
+        parser.cursor.take()
+
+
 def collect_body(parser):
     """Retain a complete original function body, including its delimiters."""
     start = parser.cursor.position
@@ -60,9 +74,10 @@ def collect_definition(parser, owner):
     if parser._accept(':'):
         while True:
             name = parser._identifier()
-            if name.value == owner.name:
+            if name.value == owner.name and parser._peek().value != '<':
                 raise CppDiagnostic('cpp.unsupported.delegating-constructors',
                                     'delegation requires constructor lifetime integration', name.coord)
+            class_name(parser)
             if parser._peek().value == '{':
                 raise CppDiagnostic('cpp.unsupported.constructor-list-initialization',
                                     'braced member initialization requires direct-list conversion rules',

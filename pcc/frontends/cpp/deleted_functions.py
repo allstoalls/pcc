@@ -48,7 +48,9 @@ def finish(parser, symbol, coord, *, redeclaration=False):
 
 
 def deleted(symbol):
-    return getattr(symbol, "deleted", False)
+    """Whether this function, or the template that it specializes, is defined as deleted."""
+    origin = getattr(symbol, "template_origin", None)
+    return getattr(symbol, "deleted", False) or origin is not None and origin.deleted_template
 
 
 def require_usable(symbol, coord):

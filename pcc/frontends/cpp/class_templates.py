@@ -704,7 +704,8 @@ def specialize(parser, symbol, coord):
     pattern = symbol.dtype
     member_declaration = getattr(parser, 'class_template_member_declaration', False)
     function_patterns = (getattr(parser, 'function_template_type_patterns', False)
-                         or getattr(parser, 'class_template_member_alias', False))
+                         or getattr(parser, 'class_template_member_alias', False)
+                         or getattr(parser, 'partial_template_patterns', False))
     default_patterns = getattr(parser, 'class_template_default_pattern', False)
     if parser.parsing_template and not (member_declaration or function_patterns or default_patterns):
         unsupported(coord, 'dependent/nested template-id member type patterns are not implemented')
@@ -713,6 +714,8 @@ def specialize(parser, symbol, coord):
     arguments = bind_arguments(parser, pattern, allow_dependent=member_declaration or default_patterns,
                                allow_function_patterns=function_patterns,
                                allow_default_patterns=default_patterns)
+    if any(isinstance(argument, Symbol) for argument in arguments):
+        unsupported(coord, 'a pack inside an argument of a partial specialization is not implemented')
     if any(isinstance(argument, ValueParameter) or dependent(argument)
            for argument in arguments if not isinstance(argument, IntegralArgument)):
         return TemplateIdPattern(symbol, arguments, coord)

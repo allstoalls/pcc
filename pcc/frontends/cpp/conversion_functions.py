@@ -10,6 +10,7 @@ unsupported. Itanium ABI 5.1.5.3 names them `cv <type>`.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import is_enum_type, unqualified
 
@@ -38,6 +39,7 @@ def parse(parser, definition, explicit):
         raise CppDiagnostic("cpp.invalid-conversion-function", "a conversion function has no parameters", coord)
     parser._expect(")")
     const = parser._accept("const") is not None
+    nonthrowing = parse_exception_specification(parser) is True
     if parser._peek().value != "{":
         _unsupported("only conversion functions defined in their class are implemented", parser._peek().coord)
     if definition.dtype.internal_linkage and not static_definitions(definition.dtype):
@@ -45,6 +47,7 @@ def parse(parser, definition, explicit):
                             "in-class methods of internal-linkage classes require distinct definition ownership", coord)
     symbol = declare_member_function(definition, Symbol(
         name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=()), const)
+    symbol.nonthrowing = nonthrowing
     own_definition(symbol)
     parser.function_projection_names.add(symbol.c_name)
     this = Symbol("this", "value", coord, c_name=parser._local_projection_name("this"),

@@ -122,6 +122,21 @@ template <class R, class... A> Cache<R, A...> deduce(R (*)(A...)) { return Cache
 template <class T> int through(T p) { Const<T> q = &p; return *q; }
 int cpp_test_entry() { Full<int> x; x.v = 2; Two<int> y; return bits(x) + through(5) - 3 - y.lanes(); }
 '''),
+    ('operators-without-a-candidate-are-removed', 42, '''
+template<typename T> struct cmplx {
+  T r, i;
+  cmplx() {}
+  cmplx(T r_, T i_) : r(r_), i(i_) {}
+  template<typename T2> auto operator*(const T2 &other) const -> cmplx<decltype(r*other)> { return {r*other, i*other}; }
+  template<typename T2> auto operator*(const cmplx<T2> &other) const -> cmplx<decltype(r+other.r)> { return {r*other.r-i*other.i, r*other.i + i*other.r}; }
+  template<bool fwd, typename T2> auto special_mul(const cmplx<T2> &other) const -> cmplx<decltype(r+other.r)> {
+    using Tres = cmplx<decltype(r+other.r)>;
+    return fwd ? Tres(r*other.r+i*other.i, i*other.r-r*other.i) : Tres(r*other.r-i*other.i, r*other.i+i*other.r);
+  }
+};
+static int check(){cmplx<float> a(1,2);cmplx<double> b(3,4);auto c=a*b;auto d=a*2.0;auto e=a.special_mul<true>(b);auto f=a.special_mul<false>(b);return (int)(c.r+5+c.i-10+d.r-2+d.i-4+e.r-11+e.i-2+f.r+5+f.i-10)+(int)sizeof(c)-16;}
+int cpp_test_entry() { return 42 + check(); }
+'''),
 )
 INVALID = (
     ('template<class T,int N=16/sizeof(T)>struct V{typedef T E;T r[N];};template<class T>static int f(V<T>v){return 1;}int main(){V<int,2>a;return f(a);}', 'cpp.no-viable-overload'),

@@ -31,7 +31,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    TYPE_WORDS, ConstType, PointerType, array_type, contains_function, pointer_type,
+    TYPE_WORDS, ConstType, PointerType, ReferenceType, array_type, contains_function, pointer_type,
     qualify_const, unqualified, volatile_qualified,
 )
 
@@ -201,9 +201,10 @@ class ClassDefinition:
         if self.complete:
             raise ValueError("cannot append a member to a completed class")
         dtype = unqualified(symbol.dtype)
-        from pcc.frontends.cpp.types import ReferenceType
         if isinstance(dtype, ReferenceType):
-            raise CppDiagnostic("cpp.unsupported.references", "reference data members require initialization/lifetime semantics", symbol.coord)
+            from pcc.frontends.cpp.reference_members import check_declared
+            check_declared(self.dtype, symbol, mutable)
+            return self._declare_member(symbol, mutable)
         leaf = dtype
         while array_type(leaf):
             leaf = unqualified(leaf.element)
@@ -229,6 +230,9 @@ class ClassDefinition:
             raise CppDiagnostic(
                 "cpp.invalid-mutable", "a mutable member cannot be const-qualified", symbol.coord
             )
+        return self._declare_member(symbol, mutable)
+
+    def _declare_member(self, symbol, mutable):
         symbol.kind = "member"
         symbol.access = self.access
         symbol.mutable = mutable
@@ -320,6 +324,7 @@ class ClassDefinition:
     def default_constructor_deleted(self):
         from pcc.frontends.cpp.arrays import const_array_elements
         from pcc.frontends.cpp.deleted_functions import declares_default_constructor
+        from pcc.frontends.cpp.reference_members import reference
         if self.user_default_constructor:
             return False
         if declares_default_constructor(self):
@@ -337,17 +342,18 @@ class ClassDefinition:
                 if (isinstance(member.dtype, ConstType)
                         and not definition.const_default_constructible):
                     return True
-            elif const_array_elements(member.dtype):
+            elif const_array_elements(member.dtype) or reference(member.dtype):
                 return True
         return False
 
     @property
     def copy_assignment_deleted(self):
         from pcc.frontends.cpp.arrays import const_array_elements
+        from pcc.frontends.cpp.reference_members import reference
         if self.base is not None and self.base.dtype.definition.copy_assignment_deleted:
             return True
         return any(
-            const_array_elements(member.dtype)
+            const_array_elements(member.dtype) or reference(member.dtype)
             or is_class_type(member.dtype)
             and unqualified(member.dtype).definition.copy_assignment_deleted
             for member in self.members
@@ -840,6 +846,10 @@ def _parse_class_definition(parser, keyword, dtype):
                 if dtype.is_union and parser._peek().value in ("=", "{"):
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
                 if parser._peek().value in ("=", "{"):
+                    if isinstance(unqualified(member_type), ReferenceType):
+                        raise CppDiagnostic("cpp.unsupported.default-member-initializers",
+                                            "the default member initializer of a reference is not implemented",
+                                            member.coord)
                     from pcc.frontends.cpp.default_member_initializers import collect
                     symbol.default_initializer_tokens = collect(parser)
                     break
@@ -1230,13 +1240,32 @@ def member_access(parser, expression, operator, member):
         expression = lvalue(parser, expression, member.coord)
     if not expression.lvalue and operator == ".":
         _unsupported(member, "class temporary materialization and xvalue members are not implemented")
+    return data_member(parser, expression, operator, symbol, dtype, member.coord)
+
+
+def named_data_member(parser, symbol, naming, coord):
+    """[class.mfct.non-static]/3: `naming::member` inside a member function is `(*this).naming::member`."""
+    from pcc.frontends.cpp.inheritance import base_pointer, require_member_access
+    this = parser._implicit_object(symbol.class_owner, coord)
+    current = unqualified(unqualified(this.dtype).pointee)
+    require_member_access(parser.scope, symbol, naming, current, coord)
+    if current is not symbol.class_owner:
+        this = base_pointer(this, symbol.class_owner, coord)
+    return data_member(parser, this, "->", symbol, unqualified(this.dtype).pointee, coord)
+
+
+def data_member(parser, expression, operator, symbol, dtype, coord):
+    """The non-static data member `symbol` of an object of type `dtype` ([expr.ref]/4)."""
     result_type = symbol.dtype
     if isinstance(dtype, ConstType) and not symbol.mutable:
         result_type = qualify_const(result_type)
     from pcc.frontends.cpp.anonymous_unions import field
-    node = field(expression.node, operator, symbol, member.coord)
+    node = field(expression.node, operator, symbol, coord)
+    from pcc.frontends.cpp.reference_members import named, reference
+    if reference(symbol.dtype):
+        return named(type(expression), node, symbol, coord)
     result = type(expression)(node, result_type, lvalue=True, decltype_entity=symbol.dtype,
-                              constant_fact=glvalue_fact(result_type, parser.types, member.coord))
+                              constant_fact=glvalue_fact(result_type, parser.types, coord))
     result.bit_field = getattr(symbol, "bool_bit_field", False)
     if is_class_type(result_type) or unqualified(result_type) == "nullptr":
         # Selecting a class or nullptr_t subobject as a glvalue does not load that object.
@@ -1375,6 +1404,9 @@ def _empty_list_initialize(dtype, coord):
         elif array_type(member.dtype):
             from pcc.frontends.cpp.arrays import zero_array_initializer
             values.append(zero_array_initializer(member.dtype, coord))
+        elif isinstance(member.dtype, ReferenceType):
+            raise CppDiagnostic("cpp.reference-initializer-required",
+                                "a reference member needs an initializer", coord)
         else:
             # All admitted scalar/pointer members have ordinary C zero-init
             # semantics; no class conversion or user constructor is bypassed.

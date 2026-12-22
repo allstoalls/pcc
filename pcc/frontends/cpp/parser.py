@@ -268,7 +268,7 @@ class CppParser:
         # The parameter scope while a retained template body is being bound.
         self.retained_parameters = None
         # Whether `typename T::name` may stay dependent in this declaration.
-        self.dependent_member_types = False
+        self.dependent_member_types = self.function_template_type_patterns = False
         # While the parameters of a template that keeps its tokens are parsed.
         self.retained_signature = False
         # The template parameters, and the scope of the template, in a
@@ -2096,6 +2096,8 @@ class CppParser:
                 self._expect("=")
                 self._expect("delete")
                 self._expect(";")
+                from pcc.frontends.cpp.retained_templates import declare
+                declare(self, symbol)  # There is no body that a Pattern could hold.
                 return None
             if not definition:
                 self._expect(";")
@@ -2226,8 +2228,8 @@ class CppParser:
         """A by-value class in a free function that class_values does not own."""
         from pcc.frontends.cpp.class_values import trivially_copied
         from pcc.frontends.cpp.empty_values import left_out, returned
-        if not signature_index and (retained or not template_parameters) and returned(self, dtype, retained):
-            return True
+        if not signature_index and (retained or not template_parameters and returned(self, dtype, retained)):
+            return True  # `plan_specialization` checks the result of a retained template.
         if member_owner is not None or variadic or template_parameters and not retained:
             return False
         return retained and trivially_copied(dtype) or bool(signature_index) and left_out(self, dtype, name.coord)
@@ -3213,6 +3215,8 @@ class CppParser:
             if called is not None:
                 return called
             if operator not in ("&&", "||"):
+                from pcc.frontends.cpp.operators import reject_without_candidate
+                reject_without_candidate(self, operator, (lhs, rhs), coord)
                 raise CppDiagnostic("cpp.unsupported.class-operators", "class operator lookup/conversion is not implemented", coord)
             # Keep both conversions inside the short-circuit expression.
             # A skipped right operand must not execute its conversion.
@@ -3848,6 +3852,8 @@ class CppParser:
     def _check_call_value_abi(self, selected, coord):
         from pcc.frontends.cpp.references import check_result, ordinary_class_result_context
         check_result(selected.dtype, coord, allow_class=ordinary_class_result_context(self))
+        from pcc.frontends.cpp.class_result_declarations import plan_specialization
+        plan_specialization(self, selected, coord)
         # An independently projected, ordinary result admits a destination
         # plan. Trivially copied classes are C aggregates in either direction.
         from pcc.frontends.cpp.class_values import available
@@ -4459,7 +4465,15 @@ class CppParser:
                 # [class.mfct.non-static]/3 still transforms the id through
                 # implicit this in unevaluated contexts. Reuse the same cv and
                 # mutable-member checks; sizeof must not admit writes to const.
-                result = member_access(self, self._implicit_object(symbol.class_owner, token.coord), "->", token)
+                this = self._implicit_object(symbol.class_owner, token.coord)
+                from pcc.frontends.cpp.inheritance import find_member
+                if ((name.global_scope or len(name.parts) > 1)
+                        and find_member(unqualified(unqualified(this.dtype).pointee), token.value)[0] is not symbol):
+                    # A derived class can hide the member that `B::name` names.
+                    from pcc.frontends.cpp.classes import named_data_member
+                    result = named_data_member(self, symbol, symbol.class_owner, token.coord)
+                else:
+                    result = member_access(self, this, "->", token)
             result.decltype_entity = symbol.dtype
             result.bit_field = getattr(symbol, "bool_bit_field", False)
             if name.global_scope or len(name.parts) > 1:

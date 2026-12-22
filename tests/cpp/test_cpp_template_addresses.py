@@ -207,7 +207,7 @@ INVALID = (
     ('template<class T> int f(T *p){return *p+1;} int run(){return sizeof(f<int>);}', 'cpp.invalid-sizeof'),
     ('template<class T> int f(T *p){return *p+1;} int run(){return f<int,int>!=nullptr;}', 'cpp.no-matching-function'),
     ('template<class T> int f(typename T::type *p){return *p+1;} int run(){int (*g)(int*)=f<int>;int x=4;return g(&x);}', 'cpp.no-matching-function'),
-    ('template<class T> int f(T *p)=delete; int run(){int (*g)(int*)=f<int>;return g!=nullptr;}', 'cpp.template-definition'),
+    ('template<class T> int f(T *p)=delete; int run(){int (*g)(int*)=f<int>;return g!=nullptr;}', 'cpp.use-of-deleted-function'),
     ('template<class T> int f(T*p){return 1;} int run(){return f<3>!=nullptr;}', 'cpp.template-argument-kind'),
     ('template<int N> int f(int*p){return N;} int run(){return f<int>!=nullptr;}', 'cpp.template-argument-kind'),
     ('namespace a{template<class T>struct H{T v;};} int run(){a::template H h;return 1;}', 'cpp.invalid-template-name'),

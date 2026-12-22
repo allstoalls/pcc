@@ -277,7 +277,6 @@ CLASS_UNIMPLEMENTED_CASES = (
     "namespace n{struct S;}using n::S;struct S{int value;};",
     "struct S{~S(){}};int f(S s);",
     "struct S{};int f(){S a;S b;a=b;return 0;}",
-    "struct S{};int f(){S a;S b;a+b;return 0;}",
     "struct S{};int f(){S a;+a;return 0;}",
     "struct S{};int f(){S a;bool b=a;return 0;}",
     "struct S{};template<class T>T id(T p){return p;}int f(){S a;id(a);return 0;}",

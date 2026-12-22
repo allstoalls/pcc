@@ -141,7 +141,7 @@ def omitted_argument(omitted, arguments):
     parameter = omitted.pattern.parameters[omitted.index]
     default = parameter.retained_default
     if default is None:
-        return parameter.default_value or substitute(parameter.default_type, arguments)
+        return parameter.default_value or _named_default(omitted.parser, parameter.default_type, arguments)
     scope = parameter_scope(default.scope, default.parameters, arguments)
     named = _dependent_parameters(default.parameters, arguments)
     if isinstance(parameter, TypeParameter):
@@ -151,6 +151,19 @@ def omitted_argument(omitted, arguments):
     kept = RetainedArgument(omitted.parser, default.tokens, named, scope)
     kept.encoding_scope, kept.serial = scope, default.serial
     return kept
+
+
+def _named_default(parser, dtype, arguments):
+    """A default type in terms of `arguments`, which can name the parameters of a function template."""
+    from pcc.frontends.cpp.class_templates import TemplateIdPattern, specialization
+    from pcc.frontends.cpp.templates import dependent, substitute
+    if not getattr(dtype, "cpp_template_id_pattern", False):
+        return substitute(dtype, arguments)
+    written = tuple(argument if getattr(argument, "cpp_omitted_default", False)
+                    else _named_default(parser, argument, arguments) for argument in dtype.arguments)
+    if any(map(dependent, written)):
+        return TemplateIdPattern(dtype.symbol, written, dtype.coord)
+    return specialization(parser, dtype.symbol, written, dtype.coord)
 
 
 def _dependent_parameters(parameters, arguments):
@@ -183,6 +196,8 @@ def _encode(node, substitutions):
     if kind == "operand":
         position, qualifiers = node.value
         return "fp" + qualifiers + ("" if position == 0 else str(position - 1)) + "_"
+    if kind == "this":
+        return "fpT"
     if kind == "object":
         return "L_Z" + encode_scoped_name(*node.value, [] if substitutions is None else substitutions) + "E"
     if kind == "member":
@@ -536,6 +551,9 @@ class _Reader:
             return _Node("parameter", coord, symbol.template_parameter.index, (), True, dependent(symbol.dtype))
         if symbol.kind == "retained-argument":
             return _expression_of(symbol.retained_argument)
+        if symbol.kind == "member" and level[1] is None:
+            # [class.mfct.non-static]/3: the name means `(*this).name`.
+            return _Node("member", coord, (_operator("de", coord, (_Node("this", coord),)), False, level))
         return self._constant(symbol, coord)
 
     def _constant(self, symbol, coord):

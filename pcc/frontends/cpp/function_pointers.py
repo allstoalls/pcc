@@ -154,6 +154,7 @@ def template_id_designator(parser, group, explicit, coord):
     if _in_pattern(parser) or getattr(group, "class_owner", None) is not None:
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "a function template-id is implemented only as a direct call here", coord)
+    from pcc.frontends.cpp.deleted_functions import require_usable
     from pcc.frontends.cpp.sema import function_specialization
     from pcc.frontends.cpp.templates import deduce, names_member_types
     found, errors = [], []
@@ -181,6 +182,7 @@ def template_id_designator(parser, group, explicit, coord):
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "selecting an overloaded function template-id by its target type is not implemented", coord)
     selected = found[0]
+    require_usable(selected, coord)
     parser._check_call_value_abi(selected, coord)
     origin = selected.template_origin
     if origin.bind_signature_type is not None:

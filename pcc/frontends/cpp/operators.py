@@ -257,6 +257,22 @@ def call(parser, operator, operands, coord):
     return _call(parser, operator, receiver, arguments, group, functions, coord)
 
 
+def reject_without_candidate(parser, operator, operands, coord):
+    """After `call` found nothing: [over.match.oper]/3 leaves the built-in operators.
+
+    A class operand needs an implicit conversion function for one. The
+    frontend has none, except that a closure can become a function pointer.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.types import unqualified
+    owners = [owner for owner in (unqualified(operand.dtype) for operand in operands) if is_class_type(owner)]
+    if ('operator' + operator in OPERATOR_CODES and ordinary_class_result_context(parser)
+            and all(owner.definition is not None and owner.closure is None for owner in owners)):
+        raise CppDiagnostic('cpp.no-viable-overload',
+                            "no viable 'operator" + operator + "' for these operands", coord)
+
+
 def _call(parser, operator, receiver, arguments, group, functions, coord):
     from pcc.frontends.cpp.member_template_calls import has_templates
     from pcc.frontends.cpp.members import call_member, select_member_overload

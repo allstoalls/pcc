@@ -75,11 +75,16 @@ def class_expression(parser, owner, coord):
         if getattr(group, "value_only_constant", False):
             return constant_value(parser, group, member.coord)
         return object_expression(parser, group, member.coord)
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if group.kind == "member" and ordinary_class_result_context(parser):
+        from pcc.frontends.cpp.classes import named_data_member
+        result = named_data_member(parser, group, owner, member.coord)
+        result.qualified_member = group
+        return result
     if declaring is not owner:
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "inherited template-id value members require a separate static/object owner", member.coord)
     from pcc.frontends.cpp.member_template_calls import call as call_template, has_templates
-    from pcc.frontends.cpp.references import ordinary_class_result_context
     if group.kind == "function" and has_templates(group) and ordinary_class_result_context(parser):
         explicit = parser._explicit_template_arguments(allow_class_types=True) if parser._peek().value == "<" else None
         parser._expect("(")

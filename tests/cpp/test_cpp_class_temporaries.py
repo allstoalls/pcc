@@ -264,7 +264,6 @@ GAPS = [
     (PLAIN + 'static S f(int a){return a?S(1):S(2);}', 'cpp.unsupported.class-result-context'),
     (PLAIN + 'static int f(const S&s=S(3)){return s.v;}', 'cpp.unsupported.default-argument-context'),
     (PLAIN + 'int x=S(4).get();', 'cpp.unsupported.class-temporaries'),
-    (PLAIN + 'struct U{int a;U(int x):a(S(x).get()+1){}};', 'cpp.unsupported.class-temporaries'),
     (PLAIN + 'struct A{S s;};int f(const A&);int g(){return f(A{1});}', 'cpp.unsupported.class-initialization'),
 ]
 

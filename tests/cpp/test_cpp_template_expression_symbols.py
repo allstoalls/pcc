@@ -100,6 +100,14 @@ FORMS = [
      '_ZN1h3f45INS_1ZEiTnPNS_3EnTIXeqstT0_Li4EEvE4typeELPv0EEES3_T_'),
     ('template<class T,En<F(sizeof(T)/4)==F::b>* =nullptr>int f46(T){return 1;}', 'f46(1)',
      '_ZN1h3f46IiTnPNS_3EnTIXeqcvNS_1FEdvstT_Li4ELS2_1EEvE4typeELPv0EEEiS3_'),
+    ('template<class T,class X=Tr<T>,class Y=Tr<X>*>struct Df{T k;};template<class T>int f47(const Df<T>&,Df<T,Vv<T>>*){return 1;}', 'f47<int>(*(Df<int>*)a,nullptr)',
+     '_ZN1h3f47IiEEiRKNS_2DfIT_NS_2TrIS2_EEPNS3_IS4_EEEEPNS1_IS2_NS_2VvIS2_EEPNS3_ISB_EEEE'),
+    ('template<class T>struct Cx{T r,i;Cx(T x,T y):r(x),i(y){}int v()const{return (int)r;}template<class V>auto add(const Cx<V>&o)const->Cx<decltype(r+o.r)>{return {r+o.r,i+o.i};}};', 'Cx<float>(1,2).add(Cx<double>(3,4)).v()',
+     '_ZNK1h2CxIfE3addIdEENS0_IDTpldtdefpT1rdtfp_1rEEERKNS0_IT_EE'),
+    ('template<class T>struct Cx{T r,i;Cx(T x,T y):r(x),i(y){}int v()const{return (int)r;}template<class V>auto mul(const V&o)const->Cx<decltype(r*o)>{return {r*o,i*o};}};', 'Cx<float>(1,2).mul(3.0).v()',
+     '_ZNK1h2CxIfE3mulIdEENS0_IDTmldtdefpT1rfp_EEERKT_'),
+    ('template<class T>struct Cx{T r,i;Cx(T x,T y):r(x),i(y){}int v()const{return (int)r;}template<bool B,class V>auto sel(const Cx<V>&o)->Cx<decltype(i-o.i)>{return {r-o.r,i-o.i};}};', 'Cx<float>(1,2).sel<true>(Cx<double>(3,4)).v()',
+     '_ZN1h2CxIfE3selILb1EdEENS0_IDTmidtdefpT1idtfp_1iEEERKNS0_IT0_EE'),
 ]
 
 
@@ -116,7 +124,7 @@ int main() {
     return (int)''' + call + ';\n}\n'
 
 
-@pytest.mark.parametrize('declaration,call,name', FORMS, ids=[row[2].split('I')[0] for row in FORMS])
+@pytest.mark.parametrize('declaration,call,name', FORMS, ids=[row[2].split('IDT')[0] for row in FORMS])
 def test_names_are_those_of_the_abi(declaration, call, name):
     source = preprocess_cpp(unit(declaration, call), target_triple='arm64-apple-darwin', source_name='unit.cpp')
     parser = CppParser(target_triple='arm64-apple-darwin')
@@ -124,7 +132,7 @@ def test_names_are_those_of_the_abi(declaration, call, name):
     assert name in {getattr(entry.value, 'c_name', None) for entry in parser.instance_registry.entries.values()}
 
 
-@pytest.mark.parametrize('declaration,call,name', FORMS, ids=[row[2].split('I')[0] for row in FORMS])
+@pytest.mark.parametrize('declaration,call,name', FORMS, ids=[row[2].split('IDT')[0] for row in FORMS])
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_uses_the_same_name(declaration, call, name, tmp_path):
     (tmp_path / 'unit.cpp').write_text(unit(declaration, call))

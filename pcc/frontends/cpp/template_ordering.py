@@ -39,7 +39,7 @@ def _shape(dtype, parameters, top=True):
     if type(dtype) is ReferenceType:
         inner = _shape(dtype.referent, parameters, False) if top else None
         return None if inner is None else ('reference', inner)
-    template, arguments = _template_id(dtype)
+    template, arguments = template_id(dtype)
     if template is not None:
         inner = [_shape(argument, parameters, False) for argument in arguments]
         return None if None in inner else ('template', template, *inner)
@@ -48,7 +48,8 @@ def _shape(dtype, parameters, top=True):
     return None if dependent(dtype) else ('type', dtype)
 
 
-def _template_id(dtype):
+def template_id(dtype):
+    """The class template and the arguments that a type names, or (None, ())."""
     if getattr(dtype, 'cpp_template_id_pattern', False):
         return dtype.symbol, dtype.arguments
     if getattr(dtype, 'template_origin', None) is not None:

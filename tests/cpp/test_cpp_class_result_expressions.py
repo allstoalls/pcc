@@ -39,7 +39,6 @@ def test_result_has_a_complete_destination(source):
     ('int g(){return f()?1:2;}', 'class-result-context'),
     ('int g(){return (f(),42);}', 'class-result-context'),
     ('H g(){return (0,f());}', 'class-result-context'),
-    ('int g(){return f()+1;}', 'class-operators'),
     ('int use(H); int g(){return use(f());}', 'class-value-abi'),
     ('H g(int n){return n?H(1):H(2);}', 'class-result-context'),
     ('H g(){return (H(1),H(2));}', 'class-result-context'),

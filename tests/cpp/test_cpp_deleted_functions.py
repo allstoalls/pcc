@@ -50,6 +50,9 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'struct R{R(){}R(const R&)=delete;};R f(){return R();}int main(){f();return 0;}',
+    'int g_;template<class T>struct R{T&p;R(T&q):p(q){g_++;}~R(){g_--;}R(const R&)=delete;};int main(){{int x=0;R<int>r(x);if(g_!=1||r.p)return 1;}return g_;}',
+    'int g_;struct M{void lock(){g_++;}void unlock(){g_--;}};template<class T>class G{T&m;public:explicit G(T&x):m(x){m.lock();}~G(){m.unlock();}G(const G&)=delete;G&operator=(const G&)=delete;};int main(){M m;{G<M> g(m);if(g_!=1)return 1;}return g_;}',
     'struct R{int x;R&operator=(R&&)=delete;R&operator=(const R&o){x=o.x;return *this;}};int main(){R a;a.x=0;R b;b=a;return b.x;}',
     'int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;R(R&&)=delete;R&operator=(const R&)=delete;R&operator=(R&&)=delete;};int main(){{R r;if(g_!=1)return 1;}return g_;}',
     'int g_;class R{int v;public:R(int x):v(x){g_+=v;}~R(){g_-=v;}R(const R&)=delete;R(R&&o)=delete;R&operator=(const R&)=delete;R&operator=(R&&)=delete;int get(){return v;}};int f(int k){R r(3);if(k)return r.get()-3;return g_-3;}int main(){return f(0)+f(1)+g_;}',
@@ -138,7 +141,7 @@ INVALID = (
     ('struct S{int f()&=delete;};int main(){return 0;}', 'cpp.unsupported.syntax'),
     ('struct S{bool operator==(const S&)const=delete;};int main(){S a;return a==a;}', 'cpp.use-of-deleted-function'),
     ('struct S{int x;};bool operator==(const S&,const S&)=delete;int main(){S a;return a==a;}', 'cpp.use-of-deleted-function'),
-    ('struct S{S&operator=(int)=delete;int x;};int main(){S a;a=1;return 0;}', 'cpp.unsupported.class-assignment'),
+    ('struct S{S&operator=(int)=delete;int x;};int main(){S a;a=1;return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{~R()=delete;int x;};int main(){R*p=0;delete p;return 0;}', 'cpp.invalid-destructor'),
     ('struct R{~R()=delete;int x;};struct Q{R r;};int main(){Q q;return 0;}', 'cpp.invalid-destructor'),
     ('struct R{~R()=delete;int x;};struct Q{R r;~Q(){}};int main(){return 0;}', 'cpp.invalid-destructor'),
@@ -170,11 +173,8 @@ INVALID = (
 )
 GAPS = (
     ('struct S{static void*operator new(unsigned long)=delete;};int main(){return 0;}', 'cpp.unsupported.class-allocation-functions'),
-    ('struct R{R(){}R(const R&)=delete;};R f(){return R();}int main(){f();return 0;}', 'cpp.unsupported.class-value-abi'),
     ('int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;};int main(){R a[3];return g_-3;}', 'cpp.unsupported.class-array-lifetime'),
     ('int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;};int f(int k){R a;while(k--){R b;if(k==2)goto out;}return 5;out:return g_;}int main(){return f(4)-1+g_;}', 'cpp.unsupported.goto-lifetime'),
-    ('int g_;template<class T>struct R{T&p;R(T&q):p(q){g_++;}~R(){g_--;}R(const R&)=delete;};int main(){{int x=0;R<int>r(x);if(g_!=1||r.p)return 1;}return g_;}', 'cpp.unsupported.references'),
-    ('int g_;struct M{void lock(){g_++;}void unlock(){g_--;}};template<class T>class G{T&m;public:explicit G(T&x):m(x){m.lock();}~G(){m.unlock();}G(const G&)=delete;G&operator=(const G&)=delete;};int main(){M m;{G<M> g(m);if(g_!=1)return 1;}return g_;}', 'cpp.unsupported.references'),
     ('struct S{operator int()=delete;};int main(){S a;return 0;}', 'cpp.unsupported.classes'),
     ('struct S{virtual void f()=delete;};int main(){return 0;}', 'cpp.unsupported.virtual-functions'),
     ('struct R{~R()=delete;int x;};int main(){R*p=new R;return p==nullptr;}', 'cpp.unsupported.destructor-subobjects'),

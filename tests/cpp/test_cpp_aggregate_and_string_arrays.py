@@ -116,7 +116,7 @@ INVALID = (
     ('struct P{int a;};int f(){P q[2];P p[2]=q;return p[1].a;}', 'cpp.unsupported.class-array-initialization'),
     ('struct P{int a;};int f(){const P p[1];return p[0].a;}', 'cpp.unsupported.class-array-lifetime'),
     ('struct P{const int a;};int f(){P q[2];return 0;}', 'cpp.deleted-default-constructor'),
-    ('struct P{int&a;};int f(){P q[2];return 0;}', 'cpp.unsupported.references'),
+    ('struct P{int&a;};int f(){P q[2];return 0;}', 'cpp.deleted-default-constructor'),
     ('struct P{int a;};int f(){const P q[2];return 0;}', 'cpp.unsupported.class-array-lifetime'),
 )
 GAPS = (

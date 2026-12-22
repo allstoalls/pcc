@@ -74,6 +74,24 @@ def _calls_retained_template(parser, tokens, index, names):
     return dependent and tokens[index + 1].value == "("
 
 
+def _deduces_retained_template(parser, tokens, index):
+    """Whether `f(` at `index` calls an overloaded template of this lane that takes a reference.
+
+    A Pattern has no rule that deduces the arguments of such a call when it is replayed.
+    """
+    if tokens[index].kind != "ID" or tokens[index + 1].value != "(" or tokens[index - 1].value in (
+            ".", "->", ":", "::"):
+        return False
+    symbol = parser.scope.lookup(tokens[index].value)
+    if symbol is None or symbol.kind != "function" or not any(
+            candidate.bind_signature_type for candidate in symbol.overloads):
+        return False
+    referents = [dtype.referent for candidate in symbol.overloads for dtype in candidate.parameters
+                 if isinstance(dtype, ReferenceType)]
+    return bool(referents) and (len(symbol.overloads) > 1
+                                or not all(isinstance(dtype, TypeParameter) for dtype in referents))
+
+
 def _names_dependent_alias(parser, tokens, index, names):
     """Whether the `<` at `index` follows an alias template, with a parameter among its arguments."""
     if tokens[index - 2].value in (".", "->", ":", "::") or not names_alias(parser, tokens[index - 1]):
@@ -120,6 +138,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
                 or value == "[" and introducer_ahead(tokens, index)):
             return True
         if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
+            return True
+        if following == "(" and _deduces_retained_template(parser, tokens, index):
             return True
         if value == "<" and (_calls_retained_template(parser, tokens, index, names)
                              or _names_static_variable(parser, tokens, index)
@@ -178,6 +198,18 @@ def _names_class(parser, index):
                                    or symbol.kind == "type" and is_class_type(symbol.dtype))
 
 
+def class_result_ahead(parser, index):
+    """Whether the declaration at `index` starts with the name of a class and that of a function."""
+    tokens = parser.cursor.tokens
+    while tokens[index].value in ("static", "inline", "constexpr", "const"):
+        index += 1
+    if not _names_class(parser, index):
+        return False
+    while tokens[index].kind == "ID" and tokens[index + 1].value == ":" and tokens[index + 2].value == ":":
+        index += 3
+    return tokens[index].kind == "ID" and tokens[index + 1].kind == "ID" and tokens[index + 2].value == "("
+
+
 def _signature_ahead(parser, parameters):
     """Where the declarator of this function template ends, and what it contains."""
     from pcc.frontends.cpp.operators import name_end
@@ -186,6 +218,8 @@ def _signature_ahead(parser, parameters):
     names = _type_names(parameters)
     tokens, index = parser.cursor.tokens, parser.cursor.position
     specifiers, depth, opening, closed = set(), 0, None, False
+    if class_result_ahead(parser, index):
+        specifiers.add("class value")
     list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
@@ -340,9 +374,8 @@ def external_declaration(parser, instance, coord):
     parameters = [parser._decl("__pcc_cpp_unnamed_" + str(index), dtype, coord)
                   for index, dtype in enumerate(instance.parameters)]
     parameters, _ = split_parameters(parser, parameters, [None] * len(parameters), instance.parameters)
-    declaration = parser._decl(instance.c_name, instance.dtype, coord)
-    declaration.type = c_ast.FuncDecl(c_ast.ParamList(parameters, coord), declaration.type, coord)
-    return declaration
+    from pcc.frontends.cpp.class_result_declarations import specialized_declaration
+    return specialized_declaration(parser, instance, parameters, coord)
 
 
 def retain(parser, symbol, parameter_symbols, declaration_scope):
@@ -510,9 +543,8 @@ def instantiate_body(parser, instance, request_coord):
         from pcc.frontends.cpp.empty_values import split_parameters
         declarations, instance.parameter_objects = split_parameters(parser, declarations, parameters,
                                                                     instance.parameters)
-        declaration = parser._decl(instance.c_name, instance.dtype, origin.coord)
-        declaration.type = c_ast.FuncDecl(c_ast.ParamList(declarations, origin.coord),
-                                          declaration.type, origin.coord)
+        from pcc.frontends.cpp.class_result_declarations import specialized_declaration
+        declaration = specialized_declaration(parser, instance, declarations, origin.coord)
         instance.explicit_inline = True
         instance.constexpr_function = origin.constexpr_function
         if instance.internal_linkage:

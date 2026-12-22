@@ -144,6 +144,12 @@ template<>struct F<0>{};
 static int check(){F<30> f;return f.k()-30;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('declared-members-of-one-line-and-a-constructor', 42, '''
+template<class T>struct B{T v;T w;explicit B(T x):v(x),w(3){}T get()const{return v+w;}};
+struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};
+static int check(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}
+int cpp_test_entry() { return 42 + check(); }
+'''),
 ]
 INVALID = [
     ('template<class T>struct B;struct D:B<int>{};int main(){return 0;}', 'cpp.incomplete-class'),
@@ -154,7 +160,6 @@ INVALID = [
 GAPS = [
     ('template<class T>struct B{T v;T w=3;B(T x):v(x){}T get()const{return v+w;}};struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};int main(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}', 'cpp.unsupported.class-templates'),
     ('int n=0;template<class T>struct B{~B(){n+=sizeof(T);}virtual int f(){return 1;}};struct D:B<short>{int f()override{return 5;}~D(){n*=10;}};int main(){{D d;B<short>&b=d;n=b.f();}return n-52;}', 'cpp.unsupported.namespace-object-templates'),
-    ('template<class T>struct B{T v;T w;explicit B(T x):v(x),w(3){}T get()const{return v+w;}};struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};int main(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}', 'cpp.unsupported.syntax'),
 ]
 
 

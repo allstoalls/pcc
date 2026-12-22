@@ -172,8 +172,8 @@ def _prototype(parser, selected, parameters, symbols, coord):
                                  else "__pcc_cpp_unnamed_" + str(index), dtype, coord)
                     for index, (_, dtype) in enumerate(parameters)]
     declarations, objects = split_parameters(parser, declarations, symbols, [dtype for _, dtype in parameters])
-    declaration = parser._decl(selected.c_name, selected.dtype, coord)
-    declaration.type = c_ast.FuncDecl(c_ast.ParamList(declarations, coord), declaration.type, coord)
+    from pcc.frontends.cpp.class_result_declarations import specialized_declaration
+    declaration = specialized_declaration(parser, selected, declarations, coord)
     if selected.internal_linkage:
         declaration.storage = ["static"]
     return declaration, objects

@@ -99,4 +99,4 @@ def initialize(parser, member, this, initializer):
     return constructor_call(parser, unqualified(member.dtype), arguments, address, member.coord,
                             direct_list=initializer is not None and initializer.direct_list,
                             initialization_kind="value" if initializer is not None and not arguments else "default",
-                            object_type=member.dtype)
+                            object_type=member.dtype, temporaries=True)

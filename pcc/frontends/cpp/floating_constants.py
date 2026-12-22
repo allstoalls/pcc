@@ -1,16 +1,17 @@
 """Floating-point constant facts, N4659 [expr.const], [conv.double], [conv.fpint], [expr]/4.
 
-A fact holds the exact value of an IEEE binary32 or binary64 object, computed
-with integers and rounded to nearest, ties to even, as the target's operations
-do. It has its own status, FLOATING, so a consumer of integral facts never
-takes one for an integral proof. `long double` is included where the target
-gives it the representation of `double`.
+A fact holds the exact value of an object in the target's format, computed with
+integers and rounded to nearest, ties to even, as the target's operations do. It
+has its own status, FLOATING, so a consumer of integral facts never takes one
+for an integral proof. `long double` has the format of `double` or the 80 bits
+of x87, and no fact on a target with another one.
 
 [expr]/4 makes a result that is not in the range of its type undefined, and
 implementations differ in whether an infinity or a NaN is then a constant. Such
 results stay unmodeled.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.c.c_abi_layout import long_double_width
 from pcc.frontends.c.codegen.c_float_constants import ConstFloatValue
 from pcc.frontends.cpp.types import unqualified
 
@@ -23,6 +24,8 @@ def width(dtype, types):
     dtype = unqualified(dtype)
     if dtype not in _SUFFIXES or not types.value_lowering_supported(dtype):
         return None
+    if dtype == "long double":
+        return long_double_width(types.target_triple)
     return 32 if dtype == "float" else 64
 
 

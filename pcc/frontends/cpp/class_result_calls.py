@@ -32,7 +32,8 @@ class CallResultPlan(PendingClassResult):
         self.owner = parser
         if parser.template_function is not None or parser.instantiating_template:
             _reject(coord, 'class result calls in template contexts are not owned')
-        if len(self.arguments) != len(selected.parameters):
+        from pcc.frontends.cpp.empty_values import left_out
+        if len(self.arguments) != sum(not left_out(parser, dtype, coord) for dtype in selected.parameters):
             raise ValueError('selected result call requires expanded converted explicit arguments')
         nonstatic = (getattr(selected, 'class_owner', None) is not None
                      and not getattr(selected, 'method_static', False))

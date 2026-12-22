@@ -23,7 +23,7 @@ from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT
 from pcc.frontends.cpp.floating_constants import (
     FLOATING, converted as floating_converted, width as floating_width,
 )
-from pcc.frontends.cpp.types import PointerType, array_type, function_type, is_enum_type, unqualified
+from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified
 
 
 _FLOAT_RANKS = {"float": 1, "double": 2, "long double": 3}
@@ -178,6 +178,8 @@ def check_list_conversion(expression, dtype, types, coord):
 
 
 def _zero_initializer(dtype, coord):
+    if isinstance(dtype, ReferenceType):
+        raise CppDiagnostic("cpp.reference-initializer-required", "a reference member needs an initializer", coord)
     if array_type(dtype):
         from pcc.frontends.cpp.arrays import zero_array_initializer
         return zero_array_initializer(dtype, coord)
@@ -324,6 +326,13 @@ def initialize_element(dtype, clauses, types, convert, scope):
         array_elements, lower_array_initializer, string_initializer, takes_string,
     )
     clause = clauses.peek()
+    if isinstance(dtype, ReferenceType):
+        if isinstance(clause, ListInitializer) or is_class_type(dtype.referent):
+            raise CppDiagnostic("cpp.unsupported.references",
+                                "this initializer of a reference member of an aggregate is not implemented",
+                                clauses.coord)
+        clauses.take()
+        return convert(clause, dtype, clause.node.coord)
     if isinstance(clause, ListInitializer):
         clauses.take()
         if array_type(dtype):

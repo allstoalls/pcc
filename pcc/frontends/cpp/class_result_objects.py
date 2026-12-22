@@ -127,7 +127,7 @@ def place(body, symbol, hidden):
         for field in node.__slots__:
             if field in ("coord", "__weakref__"):
                 continue
-            value = getattr(node, field)
+            value = getattr(node, field, None)  # Some nodes leave a slot unset.
             if isinstance(value, list):
                 _place_items(value, symbol, hidden)
                 pending.extend(item for item in value if isinstance(item, c_ast.Node))

@@ -5,6 +5,7 @@ type patterns by deduction in both directions. Incomparable matches and
 overlapping pack patterns remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.template_ordering import template_id
 from pcc.frontends.cpp.templates import (
     ArrayBoundParameter, IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key,
 )
@@ -26,8 +27,12 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
     from pcc.frontends.cpp.template_defaults import has_default
     if any(map(has_default, parameters)):
         unsupported(name.coord, 'partial class template defaults are not implemented')
-    args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
-                          partial_pattern=True)
+    parser.partial_template_patterns = True
+    try:
+        args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
+                              partial_pattern=True)
+    finally:
+        parser.partial_template_patterns = False
     expansion = bool(args) and args[-1] is pack and pack is not None
     if pack is not None and not expansion:
         # [temp.class.spec]/8.3 and [temp.deduct.type]/5: nothing would deduce it.
@@ -59,6 +64,9 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
         elif isinstance(arg, FunctionType):
             constrained = True
             pending.extend((arg.result, *arg.parameters))
+        elif getattr(arg, 'cpp_template_id_pattern', False):
+            constrained = True
+            pending.extend(arg.arguments)
         elif isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
                 unsupported(name.coord, 'partial class template argument has foreign parameter identity')
@@ -127,6 +135,11 @@ def match(partial, arguments):
                 return None
             pending.append((pattern.result, actual.result))
             pending.extend(zip(pattern.parameters, actual.parameters))
+        elif getattr(pattern, 'cpp_template_id_pattern', False):
+            symbol, named = template_id(actual)
+            if symbol is not pattern.symbol or len(named) != len(pattern.arguments):
+                return None
+            pending.extend(zip(pattern.arguments, named))
         elif isinstance(pattern, (TypeParameter, ValueParameter)):
             if isinstance(pattern, ValueParameter) != isinstance(actual, IntegralArgument):
                 return None

@@ -163,7 +163,6 @@ GAPS = (
     ('struct S{int a;};S f();S s=f();', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int a;};S f();S s{f()};', 'cpp.unsupported.class-initialization'),
     ('struct S{int a;};S s={1};S t=s;', 'cpp.unsupported.static-class-lifetime'),
-    ('struct S{int a;int&r;};int x;S s={1,x};', 'cpp.unsupported.references'),
     ('struct S{int a=1;};S s;', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int a=1;};S s={};', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int a=1;};const S s;', 'cpp.unsupported.static-class-lifetime'),

@@ -1218,15 +1218,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0e5bde8127e9022dd51f8a0d9c1b073867bd128c0bc384f1553220bfa6a395dc",
+        "source_revision": "sha256:eb84ced24c0a3ff288a847f8aef8d8ce467540058a13fa3c8afc008ab5e2a2c5",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_values.py",
-            "sha256": "b5b0e3bf3b62b887401ce23bb68c1179434cdbbf403415369964916450019ef1"
+            "sha256": "a268698e6f6712e52d327c230aaa145ead7b97d062b8da89e71f1445d5d15ddd"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "eead8ab7dcd79330b58948260f7e146cbde89b3344f0698d4d36fe4466838679"
+            "sha256": "548129bb8000579de7637700e29bc435e7ed3ce8c133b26e86606635a1cdd80d"
           },
           {
             "path": "pcc/frontends/cpp/default_constructors.py",
@@ -1242,7 +1242,7 @@
           },
           {
             "path": "pcc/frontends/cpp/implicit_members.py",
-            "sha256": "6ab71c00ad9fc292a752cba2eb4e10adddceab1b9de0ff6f4dfcfd6712d1c704"
+            "sha256": "2cc3b9eebc6cf5f71ad558eb0adecd3e5b72b069f2a0f16efc1b5a998f00605d"
           }
         ]
       }
@@ -1255,7 +1255,7 @@
         "special",
         "stmt"
       ],
-      "scope": "Functions, static and non-virtual member functions and closures that return a class with a nontrivial copy, move or destructor. The caller provides the storage and the callee constructs the result there, without a copy where every return names one local object. The storage address is the hidden first argument on x86-64 and x8 on AArch64, so that objects of pcc and of another Itanium C++ compiler can call each other. Not virtual functions, calls through function pointers, function templates and members of class templates bound once, or class parameters by value with a destructor or copy of their own. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Functions, static and non-virtual member functions and closures that return a class with a nontrivial copy, move or destructor. The caller provides the storage and the callee constructs the result there, without a copy where every return names one local object. The storage address is the hidden first argument on x86-64 and x8 on AArch64, so that objects of pcc and of another Itanium C++ compiler can call each other. Not virtual functions, calls through function pointers, or class parameters by value with a destructor or copy of their own. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_result_abi_owner.py",
         "tests/cpp/test_cpp_class_result_objects.py",
@@ -1265,7 +1265,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:efd17a6e65446314fe3a1fdb02392def3a7eb71080417a3efd70842a1f0f48b8",
+        "source_revision": "sha256:dc9890d078c8d8f21cea22709581a0e99065e3a97e853679ae3c3a9d05a0c59e",
         "sources": [
           {
             "path": "pcc/backend/self_backend_aarch64_darwin_abi.py",
@@ -1273,11 +1273,171 @@
           },
           {
             "path": "pcc/frontends/cpp/class_result_abi.py",
-            "sha256": "60d140545c498b705490e82bf022ae5db9d4acd974520b79e29c199409742d11"
+            "sha256": "b55ba69656448ed79cfd38f10af4f3a2ff1ffa9ed01161c7b88f31f088daacf8"
           },
           {
             "path": "pcc/frontends/cpp/class_result_objects.py",
-            "sha256": "5e11133e27352c2aefc613c11942e7a6c6e1c7f50b184d8a5e1050a1a54802b0"
+            "sha256": "2ec87e0583a951df3fbb4fccc7b843bae429489f01c525bb016a411499f3a1da"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.reference-members",
+      "title": "Reference data members and mem-initializers",
+      "chapter_ids": [
+        "class.base.init",
+        "class.mem",
+        "dcl.init.ref",
+        "dcl.init.aggr"
+      ],
+      "scope": "Lvalue reference members bound by a mem-initializer or an aggregate list, their copies, their size, classes that they leave without a default constructor or an assignment, and access through namespace-qualified and template-id bases. Each mem-initializer is a full-expression. Not rvalue reference members, references to functions, default member initializers of references, or class templates bound once. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_reference_members.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:15149b293c9c92349b7ecd2d29ce0caa7914cb21f47e2312cf07946449884fbb",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "548129bb8000579de7637700e29bc435e7ed3ce8c133b26e86606635a1cdd80d"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_initialization.py",
+            "sha256": "59061e81e88cffcf90efad0ec515dbaec381718a1fe0542c7fde21fcfb201e0c"
+          },
+          {
+            "path": "pcc/frontends/cpp/reference_members.py",
+            "sha256": "bb7950d3a3d5c532f3d839b221eb540b1d035fe4cb08da2ac66688d6e557f6a9"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.template-class-results",
+      "title": "Class results of function templates and template members",
+      "chapter_ids": [
+        "dcl.fct",
+        "special",
+        "stmt"
+      ],
+      "scope": "Function templates, members of class templates, member templates and explicit specializations whose result is a class with a nontrivial copy, move or destructor. The result is classified after substitution. Not pointers to such functions, or templates bound once with explicit class arguments. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_template_class_results.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ef9b0d7bbfef52f5548eb161ed9f3d8885b4d282349c3dc8a2cd0d9115db8457",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_result_declarations.py",
+            "sha256": "769014c92cb89a906ef0f98a681e2b800160a5683ebaf7c25e38f6808fffa60d"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "c77678cde57a5b92222a64a17f4e214de39e47a5aebc7ac93950190e83e66ff9"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_member_templates.py",
+            "sha256": "bf022b9b1b3bb4ee5ec450cf6b4f9d3ca72a2bd1623b4c993e5e19cf47c5b94a"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "e5c02846cec151efddc76cf42f6710e9adfe3b4e28e9f32198f4f7951c360e85"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.partial-template-ids",
+      "title": "Partial specializations that match class template-ids",
+      "chapter_ids": [
+        "temp"
+      ],
+      "scope": "Patterns that name a class template-id, also nested, qualified and repeated, their ordering, and their members. Not a pack inside such a template-id or an omitted default argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_partial_template_ids.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f68d47813b3df37a4c9ab1e57da8c6d0fbf86b92cdbfd3d06cb210d35f7b6cbf",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "ddb8b485bd7bf1b260570abca395ab3c40e61f21d69606f43b628f0c6266c186"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "2fe455d44ee607c1b6c7eb63f1ebe137f9761ada54bcfbada3239b5882369a48"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.assignment-functions",
+      "title": "Assignment through operator= functions",
+      "chapter_ids": [
+        "special",
+        "class.mfct.non-static"
+      ],
+      "scope": "Assignment to a class object from a value of any type with the operator= that overload resolution selects among the declared and the implicit functions. The right operand is evaluated first, and a class prvalue gets an object. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_assignment_functions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ae22a99e35e4eeb7cadcb8d1371a9a524c15c4ab7863e09969b3bc8aa6d755ec",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "a268698e6f6712e52d327c230aaa145ead7b97d062b8da89e71f1445d5d15ddd"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "2cc3b9eebc6cf5f71ad558eb0adecd3e5b72b069f2a0f16efc1b5a998f00605d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.values",
+      "title": "Owned smart pointers, vector moves and complex objects",
+      "chapter_ids": [
+        "cmplx.over",
+        "special"
+      ],
+      "scope": "std::unique_ptr with the default deleter, std::shared_ptr with atomic owner counts, make_unique and make_shared with up to three arguments, moves, swap and comparisons of std::vector, and the three specializations of std::complex without the product and quotient of two complex values. Deleters, arrays, weak_ptr, conversions between owners, range constructors, insertion and allocators are diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_library_values.py",
+        "tests/cpp/test_cpp_unique_ptr.py",
+        "tests/cpp/test_cpp_mutex_and_vector_headers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bad623950f4c172d688a7e70044300798b7c5e7585cae176bed7536524ceb084",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/complex",
+            "sha256": "9844e41a95697dedfc9a3db043afef476652076f41a7816d51fd16fd5e82c5cc"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/memory",
+            "sha256": "d0e173f2ee26ac5bff47bcbccdb7788ce25c25879479ce200f2b399a9745759f"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/vector",
+            "sha256": "9aa4f7b9d11e31acd038c1bb6e58860e80ff04ba5b2df11353635524db947008"
           }
         ]
       }
@@ -4619,7 +4779,7 @@
         "cmath.syn",
         "depr.c.headers"
       ],
-      "scope": "The owned C++17 search path supplies <cmath> and <math.h> for the binary64 fabs, floor, ceil, rint, sqrt, exp, log, log2, log10, sin, cos and tan providers. Global and std floating overloads remain typed; float and long-double calls cannot be silently substituted with binary64. Integral forwarding, other math functions and macros, missing precision-specific providers, full C++17, native pcc1 and NumPy acceptance remain open.",
+      "scope": "The owned C++17 search path supplies <cmath> and <math.h> for the binary64 fabs, floor, ceil, rint, sqrt, exp, log, log2, log10, sin, cos and tan providers. Global and std floating overloads remain typed; the float and long double overloads call the C function of their own type and never the binary64 one. Integral forwarding, other math functions and macros, missing precision-specific providers, full C++17, native pcc1 and NumPy acceptance remain open.",
       "status": "missing",
       "tests": [
         "tests/cpp/test_cpp_cmath_header.py"
@@ -4636,7 +4796,7 @@
         "depr.c.headers",
         "dcl.fct.def.delete"
       ],
-      "scope": "The owned header chain supplies the genuine incomplete std::complex class template and its scalar norm overload set. On targets with the shared external-ODR function definition contract, float and double compute their own squared magnitude and the supported integer types convert to double before multiplication. Program-defined inline functions in named namespaces use the same weak ODR owner; namespace variables, local static storage, separately qualified inline definitions and targets without shared ODR remain gated. The C++ parser does not implement char16_t or char32_t; on a compiler that advertises Unicode character types the header also provides their exact overloads. An unqualified namespace function-template deleted definition is retained as an overload, never a linkable body; selection of it diagnoses even in unevaluated calls. This blocks conversion-only matches to arithmetic overloads. Object storage/construction, complex arithmetic, long-double norm and full C++17/NumPy/native-pcc1 acceptance remain unqualified.",
+      "scope": "The owned header chain supplies the std::complex class template and its scalar norm overload set. On targets with the shared external-ODR function definition contract, float and double compute their own squared magnitude and the supported integer types convert to double before multiplication. Program-defined inline functions in named namespaces use the same weak ODR owner; namespace variables, local static storage, separately qualified inline definitions and targets without shared ODR remain gated. The C++ parser does not implement char16_t or char32_t; on a compiler that advertises Unicode character types the header also provides their exact overloads. An unqualified namespace function-template deleted definition is retained as an overload, never a linkable body; selection of it diagnoses even in unevaluated calls. This blocks conversion-only matches to arithmetic overloads. cpp.standard-library.values owns complex objects. Products and quotients of complex values and full C++17/NumPy/native-pcc1 acceptance remain unqualified.",
       "status": "missing",
       "tests": [
         "tests/cpp/test_cpp_complex_header.py"

@@ -215,11 +215,11 @@ def _require_executable_type_id(
         header: CompilerInt4 = kernel.type_header(type_id)
         scalar = header.first == TYPE_KIND_FP and header.second == 80
         aggregate = header.first in (TYPE_KIND_STRUCT, TYPE_KIND_ARRAY)
-        if scalar or (aggregate and kernel.types[type_id].slot_size == 32):
-            # Linux x86-64 only. Non-vector 32-byte aggregates containing
-            # fp80 pass in memory. A named C complex_x87 result alone uses
-            # the two x87 result registers; ordinary records use sret.
-            # Smaller records (e.g. a sole fp80 member) need more classes.
+        if scalar or (aggregate and kernel.types[type_id].slot_size >= 32):
+            # Linux x86-64 only. Non-vector aggregates of 32 or more bytes
+            # that contain fp80 pass in memory. A named C complex_x87 result
+            # alone uses the two x87 result registers; ordinary records use
+            # sret. A record of 16 bytes (a sole fp80 member) needs more classes.
             if bit and type_id < len(kernel.types):
                 kernel._verifier_executable_type_mask = mask | bit
             return

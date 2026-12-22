@@ -111,13 +111,16 @@ class IndirectResult:
     def __init__(self, parser, symbol, coord):
         if classify_result(parser, symbol.dtype, coord) != 'indirect':
             _unsupported(coord, 'indirect result requires a proven nontrivial class')
+        origin = getattr(symbol, 'template_origin', None)
         if (getattr(symbol, 'variadic', False)
                 or getattr(symbol, 'template_parameters', ())
-                or getattr(symbol, 'template_origin', None) is not None
+                or origin is not None and getattr(origin, 'bind_signature_type', None) is None
                 or getattr(symbol, 'method_virtual', False)):
             _unsupported(coord, 'variadic/template/virtual class result ABI is not owned')
         from pcc.frontends.cpp.class_values import trivially_copied
-        if any(contains_function(t) or is_class_type(t) and not trivially_copied(t) for t in symbol.parameters):
+        from pcc.frontends.cpp.empty_values import left_out
+        if any(contains_function(t) or is_class_type(t) and not (trivially_copied(t) or left_out(parser, t, coord))
+               for t in symbol.parameters):
             _unsupported(coord, 'class by-value or callback arguments need separate ABI owners')
         self.result_type = unqualified(symbol.dtype)
         self.pointer_type = PointerType(self.result_type)

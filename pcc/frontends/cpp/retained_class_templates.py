@@ -93,7 +93,30 @@ def _operator_ahead(tokens, index, owner):
     return False
 
 
-def _class_template_member(parser, tokens, index):
+def _class_result_ahead(parser, tokens, index):
+    """Whether the member at `index` is defined here and returns a class that is not trivially copied."""
+    from pcc.frontends.cpp.class_values import trivially_copied
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.retained_templates import class_result_ahead
+    clause = _parameters_ahead(tokens, index)
+    if clause is None:
+        return False
+    end = clause[1] + 1
+    while tokens[end].value in ("const", "noexcept"):
+        end += 1
+    if tokens[end].value != "{":
+        return False
+    while tokens[index].value in ("static", "inline", "const"):
+        index += 1
+    if tokens[index + 1].value == "<":
+        return _class_template_member(parser, tokens, index, ("(",))
+    if tokens[index].kind != "ID" or not class_result_ahead(parser, index):
+        return False
+    symbol = parser.scope.lookup(tokens[index].value)
+    return symbol is None or symbol.kind != "type" or not is_class_type(symbol.dtype) or not trivially_copied(symbol.dtype)
+
+
+def _class_template_member(parser, tokens, index, ends=(";", ",", "[", "=", "{")):
     """Whether the member at `index` is declared with a class template-id, not a name in it."""
     while tokens[index].value in ("const", "mutable"):
         index += 1
@@ -110,7 +133,7 @@ def _class_template_member(parser, tokens, index):
             break
     while tokens[index].kind == "ID":
         index += 1
-    return tokens[index].value in (";", ",", "[", "=", "{")
+    return tokens[index].value in ends
 
 
 def _parameters_ahead(tokens, index):
@@ -207,6 +230,8 @@ def belongs(parser, pattern, partial):
         if "constexpr" in (value, following) and _function_ahead(tokens, start):
             return True
         if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
+            return True
+        if _class_result_ahead(parser, tokens, start):
             return True
         if _deleted_ahead(tokens, start) or _reference_parameter_ahead(tokens, start, pattern.name):
             return True
