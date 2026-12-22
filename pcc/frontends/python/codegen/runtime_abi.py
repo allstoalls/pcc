@@ -602,7 +602,6 @@ def _runtime_signatures_part_15():
     "py_list_items_source": (_PYOBJ, [_PYOBJ], False),
     "py_dict_loop_source": (_PYOBJ, [_PYOBJ], False),
     "py_dict_loop_keys": (_PYOBJ, [_PYOBJ], False),
-    "py_dict_typed_keys": (_PYOBJ, [_PYOBJ], False),
     "py_list_get_i64": (_I64, [_PYOBJ, _I64], False),
     "py_list_get_i64_nonnegative": (_I64, [_PYOBJ, _I64], False),
     "py_list_set": (_VOID, [_PYOBJ, _I64, _PYOBJ], False),
@@ -640,15 +639,6 @@ def _runtime_signatures_part_15():
     # rooted-temporary protocol (measured 18 emitted calls per entry).
     "py_dict_from_static_pairs": (_PYOBJ, [_CSTR, _I64], False),
     "py_tuple_from_static_items": (_PYOBJ, [_CSTR, _I64], False),
-    "py_list_from_static_items": (_PYOBJ, [_CSTR, _I64], False),
-    "py_list_from_owned_roots": (_I64, [_PTR, _I64, _PTR], False),
-    # Nested constant table from a static descriptor; see
-    # py_static_aggregate_build in pcc/runtime/py/py_dict.py.
-    "py_static_aggregate_build": (_PYOBJ, [_CSTR], False),
-    "py_dict_get": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_dict_getitem": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_dict_fromkeys": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_dict_get_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     }
 
 
@@ -664,6 +654,8 @@ def _runtime_signatures_part_16():
     "py_dict_watch_check": (_I64, [_PYOBJ, _I64], False),
     "py_dict_entry_key_at": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_dict_entry_value_at": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_dict_view_new": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_dict_walk": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_dict_keys": (_PYOBJ, [_PYOBJ], False),
     "py_dict_values": (_PYOBJ, [_PYOBJ], False),
     "py_dict_items": (_PYOBJ, [_PYOBJ], False),
@@ -705,6 +697,11 @@ def _runtime_signatures_part_16():
     "py_set_symmetric_difference": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_set_intersection_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
+    }
+
+
+def _runtime_signatures_part_17():
+    return {
     "py_set_symmetric_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_issubset": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_set_issuperset": (_I64, [_PYOBJ, _PYOBJ], False),
@@ -718,11 +715,6 @@ def _runtime_signatures_part_16():
     "py_obj_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_default_sync": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    }
-
-
-def _runtime_signatures_part_17():
-    return {
     "py_obj_call_sync": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     # for k, v in x.items(): the dict whose entries the loop walks, or NULL.
     "py_dict_items_loop_source": (_PYOBJ, [_PYOBJ], False),
@@ -882,13 +874,13 @@ def _runtime_signatures_part_20():
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),
-    "py_module_attr_del": (_I64, [_CSTR, _CSTR], False),
-    "py_module_attr_len": (_I64, [_CSTR], False),
     }
 
 
 def _runtime_signatures_part_21():
     return {
+    "py_module_attr_del": (_I64, [_CSTR, _CSTR], False),
+    "py_module_attr_len": (_I64, [_CSTR], False),
     "py_native_extension_import": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_native_extension_import_by_name": (_PYOBJ, [_CSTR], False),
     # ---- Native function objects -----------------------------------
@@ -974,12 +966,12 @@ def _runtime_signatures_part_22():
     "py_continuation_slot_count": (_I64, [_PYOBJ], False),
     "py_continuation_get_slot": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_continuation_set_slot": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
-    "py_virtual_thread_current": (_PYOBJ, [], False),
     }
 
 
 def _runtime_signatures_part_23():
     return {
+    "py_virtual_thread_current": (_PYOBJ, [], False),
     "py_gen_frame_take": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_gen_frame_move": (_VOID, [_PYOBJ, _I64, _PYOBJ, _I64], False),
     "py_gen_frame_take_group": (_I64, [_PYOBJ, _I64, _I64, _PYOBJ], False),
@@ -1134,14 +1126,14 @@ def _runtime_signatures_part_25():
     "py_fileinput_new": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_fileinput_readline": (_PYOBJ, [_PYOBJ], False),
     "py_fileinput_filename": (_PYOBJ, [_PYOBJ], False),
-    "py_fileinput_lineno": (_PYOBJ, [_PYOBJ], False),
-    "py_fileinput_filelineno": (_PYOBJ, [_PYOBJ], False),
-    "py_fileinput_isfirstline": (_PYOBJ, [_PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_26():
     return {
+    "py_fileinput_lineno": (_PYOBJ, [_PYOBJ], False),
+    "py_fileinput_filelineno": (_PYOBJ, [_PYOBJ], False),
+    "py_fileinput_isfirstline": (_PYOBJ, [_PYOBJ], False),
     "py_fileinput_close": (_PYOBJ, [_PYOBJ], False),
     # ---- Printing --------------------------------------------------
     }
@@ -1274,14 +1266,14 @@ def _runtime_signatures_part_29():
     "py_handled_context_pop": (_I64, [_PTR], False),
     "py_handled_exception_slot": (_PTR, [], False),
     "py_handled_context_head": (_PTR, [], False),
-    "py_handled_context_set": (_VOID, [_PTR], False),
-    "py_handled_context_retire": (_VOID, [], False),
-    "py_handled_context_swap": (_PTR, [_PTR], False),
     }
 
 
 def _runtime_signatures_part_30():
     return {
+    "py_handled_context_set": (_VOID, [_PTR], False),
+    "py_handled_context_retire": (_VOID, [], False),
+    "py_handled_context_swap": (_PTR, [_PTR], False),
     # Additional OS signatures.
     "py_os_path_lexists": (_I32, [_PYOBJ], False),
     "py_current_exception": (_PYOBJ, [], False),
@@ -1380,6 +1372,11 @@ def _runtime_signatures_part_31():
     "py_exception_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_set_slots": (_I64, [_PTR, _PTR, _PTR], False),
     "py_dict_update_slots": (_I64, [_PTR, _PTR], False),
+    }
+
+
+def _runtime_signatures_part_32():
+    return {
     "py_dict_merge_mapping_slots": (_I64, [_PTR, _PTR], False),
     "py_dict_setdefault_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_get_default_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
@@ -1387,11 +1384,6 @@ def _runtime_signatures_part_31():
     "py_class_setattr_raw": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_bind_body_attr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_apply_namespace_dict": (_I64, [_PYOBJ, _PYOBJ], False),
-    }
-
-
-def _runtime_signatures_part_32():
-    return {
     "py_obj_call_value_roots": (_I64, [_PTR, _PTR, _I64, _PTR], False),
     "py_obj_call_loaded_method_owned_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR], False),
     "py_obj_call_vector_borrowed_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR, _I64], False),
@@ -1595,6 +1587,20 @@ def _runtime_signatures_part_36():
     }
 
 
+def _runtime_signatures_part_37():
+    return {
+    "py_list_from_static_items": (_PYOBJ, [_CSTR, _I64], False),
+    "py_list_from_owned_roots": (_I64, [_PTR, _I64, _PTR], False),
+    # Nested constant table from a static descriptor; see
+    # py_static_aggregate_build in pcc/runtime/py/py_dict.py.
+    "py_static_aggregate_build": (_PYOBJ, [_CSTR], False),
+    "py_dict_get": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_dict_getitem": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_dict_fromkeys": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_dict_get_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    }
+
+
 RUNTIME_SIGNATURES: dict[str, tuple[ir.Type, list[ir.Type], bool]] = (
     _runtime_signatures_part_0()
 )
@@ -1635,6 +1641,7 @@ RUNTIME_SIGNATURES.update(_runtime_signatures_part_34())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_35())
 
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_36())
+RUNTIME_SIGNATURES.update(_runtime_signatures_part_37())
 _PURE_RUNTIME_ATTRS = frozenset({"readnone", "willreturn", "nounwind"})
 _READONLY_RUNTIME_ATTRS = frozenset({"readonly", "willreturn", "nounwind"})
 RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {

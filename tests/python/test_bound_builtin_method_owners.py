@@ -41,7 +41,7 @@ class BoundMethodMemory(BoundListMemory):
         env.update(py_int_value_i64=lambda value: self.object(value)['data'],
                    unsigned_div_i64=lambda left, right: left // right,
                    _cstr_append=lambda buffer, at, text: at,
-                   py_list_reverse=reverse, py_dict_keys=keys)
+                   py_list_reverse=reverse, py_dict_view_new=lambda receiver, kind: keys(receiver))
         return env
 
 

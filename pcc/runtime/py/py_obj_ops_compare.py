@@ -95,6 +95,9 @@ py_dict_keys         = extern("py_dict_keys",         (c_ptr,),                 
 py_tuple_get         = extern("py_tuple_get",         (c_ptr, c_int64),            c_ptr)
 py_tuple_len         = extern("py_tuple_len",         (c_ptr,),                    c_int64)
 
+py_dict_view_contains = extern("py_dict_view_contains", (c_ptr, c_int64, c_ptr), c_int64)
+py_dict_view_kind = extern("py_dict_view_kind", (c_ptr,), c_int64)
+py_dict_view_list = extern("py_dict_view_list", (c_ptr,), c_ptr)
 py_dict_contains     = extern("py_dict_contains",     (c_ptr, c_ptr),              c_int64)
 py_dict_get          = extern("py_dict_get",          (c_ptr, c_ptr),              c_ptr)
 py_set_contains      = extern("py_set_contains",      (c_ptr, c_ptr),              c_int64)
@@ -2844,7 +2847,12 @@ def py_obj_sorted(x):
         if ptr_is_null(x_handle) == 0:
             pcc_gc_scheduler_root_unregister_handle(x_handle)
         return null()
-    if _type_of(x) == PY_TYPE_DICT:
+    listed = py_dict_view_list(x)
+    if ptr_is_null(listed) == 0:
+        # A dict view: sort the list of its items.
+        py_decref(out)
+        out = listed
+    elif _type_of(x) == PY_TYPE_DICT:
         # dict -> sort its keys. py_obj_getitem(dict, int) would look up the
         # int as a KEY (returns NULL -> [<null>,...]); use py_dict_keys instead.
         # (The C py_obj_sorted uses the iterator protocol for all non-indexables;
@@ -3058,6 +3066,9 @@ def py_obj_contains(container, item) -> int:
         if cext_contains == -1:
             return 0  # the slot's exception stays set
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
+        view: int = py_dict_view_kind(container)
+        if view >= 0:
+            return py_dict_view_contains(container, view, item)
         # ``item in cls`` calls the metaclass's __contains__ (enum classes).
         selected = stack_alloc(8)
         store_i64(selected, 0, 0)

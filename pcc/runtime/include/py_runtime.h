@@ -1195,10 +1195,13 @@ PyObject *py_list_getitem(PyObject *lst, int64_t i); /* a[i]; IndexError if OOB 
 PyObject *py_list_loop_source(PyObject *value);
 PyObject *py_dict_loop_source(PyObject *value);
 PyObject *py_dict_loop_keys(PyObject *source);
+/* The live views of an exact dict (py_dict_view.py): kind 0 keys, 1 values,
+ * 2 items. py_dict_walk is iter() of the view without making it. */
+PyObject *py_dict_view_new(PyObject *mapping, int64_t kind);
+PyObject *py_dict_walk(PyObject *mapping, int64_t kind);
 PyObject *py_list_loop_item(PyObject *source, int64_t i);
 int64_t   py_list_loop_i64(PyObject *source, int64_t i, int64_t *output);
 PyObject *py_list_items_source(PyObject *value);     /* NEW exact list of its items */
-PyObject *py_dict_typed_keys(PyObject *value);       /* NEW exact list of value.keys() */
 int64_t   py_list_get_i64(PyObject *lst, int64_t i); /* borrowed typed-int fast path */
 int64_t   py_list_get_i64_nonnegative(PyObject *lst, int64_t i); /* non-negative typed-int fast path */
 void      py_list_set(PyObject *lst, int64_t i, PyObject *item);

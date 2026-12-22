@@ -93,6 +93,9 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 pcc_gc_init_admitted_ptr_locked = extern("pcc_gc_init_admitted_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
+py_dict_view_list = extern("py_dict_view_list", (c_ptr,), c_ptr)
+py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
@@ -2112,6 +2115,23 @@ def _native_body_py_list_extend(_native_inputs) -> None:
         return
     a = load_ptr(list_slot, 0)
     b = load_ptr(source_slot, 0)
+    # CPython copies the items of a set, a dict or a dict view in one step,
+    # so another thread's change cannot fall between two of them.
+    listed = null()
+    if btag == PY_TYPE_SET:
+        listed = py_set_items(b)
+    elif btag == PY_TYPE_DICT:
+        listed = py_dict_keys(b)
+    else:
+        listed = py_dict_view_list(b)
+    if ptr_is_null(listed) == 0:
+        store_ptr(source_slot, 0, listed)
+        if _list_extend_locked(list_slot, source_slot, PY_TYPE_LIST) == -1:
+            py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
+        py_decref(listed)
+        return
+    if py_err_occurred() != 0:
+        return
     _list_extend_iterable(a, b)
 
 

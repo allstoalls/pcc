@@ -76,7 +76,9 @@ def test_set_ior_uses_native_union(mode):
     ir = _compile_to_ll(program, f"set_ior_{mode}", mode=mode)
     body = _function_body(ir, "f")
     assert body is not None
-    assert "@py_set_update" in body, body
+    # The in-place operator keeps the set's identity and takes any set-like.
+    assert "@py_obj_inplace_op" in body, body
+    assert "@py_obj_or(" not in body, body
     assert "@py_int_to_i64" not in body, body
 
 
@@ -93,7 +95,9 @@ def test_annotated_set_ior_stays_set_union(mode):
     ir = _compile_to_ll(program, f"set_ior_annotated_{mode}", mode=mode)
     body = _function_body(ir, "f")
     assert body is not None
-    assert "@py_set_update" in body, body
+    # The in-place operator keeps the set's identity and takes any set-like.
+    assert "@py_obj_inplace_op" in body, body
+    assert "@py_obj_or(" not in body, body
     assert "@py_int_to_i64" not in body, body
 
 

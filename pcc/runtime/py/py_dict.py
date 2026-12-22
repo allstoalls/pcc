@@ -1746,6 +1746,61 @@ def py_dict_entry_value_at(d, i: int):
     return v
 
 
+@c_abi_export("py_dict_entry_step")
+def py_dict_entry_step(d, position: int, step: int, key_slot, value_slot) -> int:
+    """The first entry in use from ``position`` on, going ``step`` (1 or -1).
+
+    Stores its key and value, each a NEW reference, in the slots that are not
+    NULL, and answers its position, or -1 past the last one. The entry is
+    found and retained in one transaction, so a concurrent store or resize
+    cannot free what it reads.
+    """
+    if not _ptr_is_dict(d):
+        return -1
+    status: int = 1
+    _dict_read_lock(d)
+    used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+    if step < 0 and position >= used:
+        position = used - 1
+    entry = null()
+    searching: int = 1
+    while searching != 0:
+        if position < 0 or position >= used:
+            searching = 0
+            status = -1
+        else:
+            entry = ptr_add(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), position * DICTENTRY_SIZE)
+            if ptr_is_null(load_ptr(entry, DICTENTRY_KEY_OFFSET)) == 0:
+                searching = 0
+            else:
+                position = position + step
+    if status > 0:
+        if _dict_gc0_admitted_locked() == 0:
+            status = 0
+        else:
+            if ptr_is_null(key_slot) == 0:
+                if pcc_gc_try_init_ptr_locked(key_slot, ptr_add(entry, DICTENTRY_KEY_OFFSET)) == 0:
+                    store_ptr(key_slot, 0, null())
+                    status = 0
+            if status > 0 and ptr_is_null(value_slot) == 0:
+                if pcc_gc_try_init_ptr_locked(value_slot, ptr_add(entry, DICTENTRY_VALUE_OFFSET)) == 0:
+                    store_ptr(value_slot, 0, null())
+                    status = 0
+    _dict_read_unlock(d)
+    if status > 0:
+        return position
+    if status < 0:
+        return -1
+    # A read the transaction does not admit takes the general readers.
+    if ptr_is_null(key_slot) == 0:
+        if ptr_is_null(load_ptr(key_slot, 0)) == 0:
+            py_decref(load_ptr(key_slot, 0))
+        store_ptr(key_slot, 0, py_dict_entry_key_at(d, position))
+    if ptr_is_null(value_slot) == 0:
+        store_ptr(value_slot, 0, py_dict_entry_value_at(d, position))
+    return position
+
+
 @c_abi_export("py_dict_keys")
 def py_dict_keys(d):
     return _dict_materialize_raw(d, _DICT_MATERIALIZE_KEYS)

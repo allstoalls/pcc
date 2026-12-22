@@ -6,9 +6,10 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
-    Attr, Call, DictExpr, DictType, DynType, Expr, Name, NoneLit, NoneType,
-    StrLit, StrType,
+    Attr, Call, DictExpr, DictType, DynType, Expr, ListType, Name, NoneLit,
+    NoneType, StrLit, StrType,
 )
+from pcc.frontends.python.dict_views import DICT_VIEW_KINDS, is_dict_view_iterator
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_DICT,
@@ -37,6 +38,16 @@ _DYN_DICT_METHOD_NATIVE = frozenset(
 
 def _dict_method_box(host, e: Expr) -> ir.Value:
     return host._emit_expr_as_pcc_object(e)
+
+
+def _dict_view_producer(expr: Call):
+    """The runtime entry, and its arguments after the dict, of a keys(),
+    values() or items() call: a view, or what a marked call's consumer reads."""
+    name = expr.func.name
+    if isinstance(expr.ty, ListType) and not is_dict_view_iterator(expr):
+        return "py_dict_" + name, ()
+    kind = (ir.Constant(_I64, DICT_VIEW_KINDS[name]),)
+    return ("py_dict_walk" if is_dict_view_iterator(expr) else "py_dict_view_new"), kind
 
 
 def _emit_rooted_dict_method(self, expr):
@@ -110,10 +121,11 @@ def _emit_rooted_dict_method(self, expr):
             self.builder.position_at_end(join_bb)
             self._release_slot_call_roots((key, default))
         else:
-            runtime_name = ('py_copy_copy' if method_name == 'copy'
-                            else 'py_dict_' + method_name)
+            runtime_name, extra = (('py_copy_copy', ()) if method_name == 'copy'
+                                   else _dict_view_producer(expr))
             self._slot_call_runtime_call(
-                runtime_name, (receiver,), result_slot=output, span=expr.span,
+                runtime_name, (receiver,), result_slot=output, suffix_args=extra,
+                span=expr.span,
             )
         self.builder.branch(done_bb)
 
@@ -466,29 +478,14 @@ class DictLoweringMixin:
             if len(expr.args) in (1, 2):
                 return self._emit_owned_dict_get(expr, recv, recv_borrowed)
             return None
-        if name == "keys":
+        if name in DICT_VIEW_KINDS:
             if expr.args:
                 return None
+            runtime_name, extra = _dict_view_producer(expr)
             return self.builder.call(
-                self.runtime["py_dict_keys"],
-                [recv],
-                name=self._fresh("dict.keys"),
-            )
-        if name == "values":
-            if expr.args:
-                return None
-            return self.builder.call(
-                self.runtime["py_dict_values"],
-                [recv],
-                name=self._fresh("dict.values"),
-            )
-        if name == "items":
-            if expr.args:
-                return None
-            return self.builder.call(
-                self.runtime["py_dict_items"],
-                [recv],
-                name=self._fresh("dict.items"),
+                self.runtime[runtime_name],
+                [recv] + list(extra),
+                name=self._fresh("dict." + name),
             )
         receiver = () if recv_borrowed else ((recv, attr.obj),)
         if name in ("popitem", "clear"):

@@ -46,6 +46,9 @@ from pcc.frontends.python.codegen.class_override_index import build_export_attri
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name, module_bound_builtin_names
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CONTEXTUAL_MIXIN, per_module_probe_policy
 from pcc.frontends.python.export_meta import decode_type, encode_type, encode_type_memo
+from pcc.frontends.python.dict_views import (
+    COPYING_BUILTINS, DICT_VIEW_ITERATOR, DICT_VIEW_KINDS, ITERATING_BUILTINS, mark_dict_view,
+)
 from pcc.frontends.python.py_ast import (
     RawPointerType,
     Arg,
@@ -2084,6 +2087,12 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             builtin_unshadowed = (
                 expr.builtin_callee or not _scope_binds_visibly(scope, bname)
             )
+            if builtin_unshadowed and new_args:
+                if bname in COPYING_BUILTINS:
+                    new_args = (mark_dict_view(new_args[0], "list"),) + tuple(new_args[1:])
+                elif bname in ITERATING_BUILTINS:
+                    # Marking map's and filter's function changes nothing.
+                    new_args = tuple([mark_dict_view(arg, DICT_VIEW_ITERATOR) for arg in new_args])
             if builtin_unshadowed and new_args and _is_valueclass_type(new_args[0].ty):
                 if bname == "vars":
                     _raise_frontend_error(
@@ -4086,7 +4095,7 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         return replace(stmt, cond=cond, body=body, else_body=else_body)
 
     if isinstance(stmt, For):
-        iter_e = _infer_expr(ctx, scope, stmt.iter)
+        iter_e = mark_dict_view(_infer_expr(ctx, scope, stmt.iter), DICT_VIEW_ITERATOR)
         # Phase 1: loop variable type = element type of the iterable if
         # we can discover it; else dyn.
         elem_ty = ctx.resolve_type_refs(
@@ -4537,7 +4546,7 @@ def _infer_comprehension_args(
         new_clauses = []
         for clause in generators.elems:
             target, iter_e, ifs, is_async = clause.elems
-            iter_typed = _infer_expr(ctx, comp_scope, iter_e)
+            iter_typed = mark_dict_view(_infer_expr(ctx, comp_scope, iter_e), DICT_VIEW_ITERATOR)
             target_typed = _bind_comprehension_target(ctx, comp_scope, target, iter_typed)
             new_clauses.append(replace(clause, elems=(
                 target_typed,
@@ -4564,7 +4573,7 @@ def _infer_comprehension_args(
         new_clauses = []
         for clause in expr.args[1:]:
             target, iter_e, ifs = clause.args
-            iter_typed = _infer_expr(ctx, comp_scope, iter_e)
+            iter_typed = mark_dict_view(_infer_expr(ctx, comp_scope, iter_e), DICT_VIEW_ITERATOR)
             target_typed = _bind_comprehension_target(ctx, comp_scope, target, iter_typed)
             new_clauses.append(replace(
                 clause,
@@ -9324,18 +9333,8 @@ def _container_method_return_type(
             return recv_ty
         if method in ("get", "pop", "setdefault"):
             return recv_ty.value
-        if method == "keys":
-            return ListType(name="list", elem=recv_ty.key)
-        if method == "values":
-            return ListType(name="list", elem=recv_ty.value)
-        if method == "items":
-            return ListType(
-                name="list",
-                elem=TupleType(
-                    name="tuple",
-                    elems=(recv_ty.key, recv_ty.value),
-                ),
-            )
+        if method in DICT_VIEW_KINDS:
+            return TYPE_DYN  # a live view; see mark_dict_view
     if isinstance(recv_ty, SetType):
         if method == "copy":
             return recv_ty

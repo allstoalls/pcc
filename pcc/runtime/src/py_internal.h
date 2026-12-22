@@ -118,10 +118,11 @@ int64_t pcc_platform_socket_peer_text(
  * markers cannot share PY_FLAG_GC_TRACKED or PY_FLAG_FINALIZED. */
 #define PY_FLAG_CLASS_SLOTS_ONLY 0x200000
 #define PY_FLAG_CLASS_DICT_SUBCLASS 0x400000
-/* The same bits on an iterator object (PY_TYPE_ITER): it walks a snapshot
- * of a dict's keys or of a set's items, so type() names it dict_keyiterator
+/* The same bits on an iterator object (PY_TYPE_ITER): it walks a
+ * dict's keys, values or items in place, or a snapshot of a set's items, so
+ * type() names it dict_keyiterator, dict_valueiterator, dict_itemiterator
  * or set_iterator rather than list_iterator. */
-#define PY_FLAG_ITER_DICT_KEYS 0x200000
+#define PY_FLAG_ITER_DICT 0x200000
 #define PY_FLAG_ITER_SET 0x400000
 /* Bit 21 on a set object (PY_TYPE_SET): it is a frozenset. Both share the
  * set layout, as CPython's PySet_Type and PyFrozenSet_Type do; the bit is

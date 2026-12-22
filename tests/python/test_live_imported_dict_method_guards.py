@@ -93,9 +93,9 @@ main()
 @pytest.mark.parametrize("expression,helper", (
     ("DATA.get(key)", "py_dict_get_default_slots"),
     ("DATA.setdefault(key, value)", "py_dict_setdefault_slots"),
-    ("DATA.keys()", "py_dict_keys"),
-    ("DATA.values()", "py_dict_values"),
-    ("DATA.items()", "py_dict_items"),
+    ("DATA.keys()", "py_dict_view_new"),
+    ("DATA.values()", "py_dict_view_new"),
+    ("DATA.items()", "py_dict_view_new"),
     ("DATA.update(value)", "py_dict_update_slots"),
     ("DATA.copy()", "py_copy_copy"),
     ("DATA.pop(key, value)", "py_dict_get"),

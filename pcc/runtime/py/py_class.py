@@ -222,6 +222,7 @@ py_func_try_vector_call_snapshot = extern(
 py_call_validate_kwargs = extern("py_call_validate_kwargs", (c_ptr,), c_int64)
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
 py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr), c_ptr)
+py_dict_view_new = extern("py_dict_view_new", (c_ptr, c_int64), c_ptr)
 py_func_new_bound = extern(
     "py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -2300,7 +2301,6 @@ py_dict_get_default = extern("py_dict_get_default", (c_ptr, c_ptr, c_ptr), c_ptr
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_dict_popitem = extern("py_dict_popitem", (c_ptr,), c_ptr)
-py_dict_values = extern("py_dict_values", (c_ptr,), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
@@ -4978,6 +4978,34 @@ def _object_call_arg(slots, index: int):
     return py_tuple_get(load_ptr(slots, C_POINTER_SIZE), index)
 
 
+@c_abi_export("py_builtin_member_captures")
+def py_builtin_member_captures() -> c_ptr:
+    """The captures of a builtin class's member: self, *args, **kwargs."""
+    return _object_member_captures(cstr("self"))
+
+
+@c_abi_export("py_builtin_member_begin")
+def py_builtin_member_begin(args: c_ptr, slots: c_ptr, owner: c_ptr, name: c_ptr,
+                            kind: int, expected: int) -> int:
+    """Unpack a member call into ``slots`` (three pointers: self, the other
+    positional arguments, the keywords) for py_builtin_member_end. 0 when it
+    has ``expected`` arguments (-1: any number); else -1 with a TypeError."""
+    _object_call_args(args, slots)
+    if expected < 0:
+        expected = _member_call_given(slots)
+    return _member_call_check(slots, owner, name, kind, expected)
+
+
+@c_abi_export("py_builtin_member_end")
+def py_builtin_member_end(slots: c_ptr) -> None:
+    _object_call_release(slots)
+
+
+@c_abi_export("py_builtin_member_receiver_error")
+def py_builtin_member_receiver_error(kind: int, owner: c_ptr, name: c_ptr, receiver: c_ptr) -> None:
+    _member_receiver_error(kind, owner, name, receiver)
+
+
 def _object_new_ref(value):
     py_incref(value)
     return value
@@ -6557,17 +6585,13 @@ def _dict_popitem_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 
 def _dict_view(args, name, which: int):
+    # ``which`` is py_dict_view.py's kind: 0 keys, 1 values, 2 items.
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
     result = null()
     storage = _dict_member_storage(load_ptr(slots, 0), 1, name)
     if ptr_is_null(storage) == 0 and _member_call_check(slots, cstr("dict"), name, 1, 0) == 0:
-        if which == 0:
-            result = py_dict_keys(storage)
-        elif which == 1:
-            result = py_dict_values(storage)
-        else:
-            result = py_dict_items(storage)
+        result = py_dict_view_new(storage, which)
     _object_call_release(slots)
     return result
 
@@ -6891,6 +6915,12 @@ def py_list_payload(value):
     list a list subclass instance holds (made on first use); NULL for
     anything else. An immediate view, as py_tuple_payload."""
     return _container_like(value, PY_TYPE_LIST)
+
+
+@c_abi_export("py_set_payload")
+def py_set_payload(value):
+    """The set or frozenset ``value`` stands for, as in py_list_payload."""
+    return _container_like(value, PY_TYPE_SET)
 
 
 @c_abi_export("py_dict_check")

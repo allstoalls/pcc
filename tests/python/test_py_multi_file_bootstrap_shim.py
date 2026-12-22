@@ -1387,9 +1387,15 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
                                 "_write_runtime_archive_target_stamp"
                             ):
                                 # Make is the explicitly selected host
-                                # reference builder.
+                                # reference builder. It is mocked, so neither
+                                # a prebuilt archive nor a ban on building
+                                # one in the caller's environment applies.
                                 with mock.patch.dict(
-                                    os.environ, {"PCC_RUNTIME_BUILD": "make"},
+                                    os.environ, {
+                                        "PCC_RUNTIME_BUILD": "make",
+                                        "PCC_RUNTIME_ARCHIVE": "",
+                                        "PCC_TEST_NO_NATIVE_PROVISIONING": "",
+                                    },
                                 ):
                                     pipeline._ensure_runtime(verbose=False)
 

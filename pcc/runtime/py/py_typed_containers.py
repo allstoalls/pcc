@@ -275,18 +275,3 @@ def py_list_items_source(value):
         py_decref(items)
         return null()
     return items
-
-
-@c_abi_export("py_dict_typed_keys")
-def py_dict_typed_keys(value):
-    """NEW exact list of what ``value.keys()`` gives for a value typed ``dict``."""
-    if ptr_is_null(value) != 0:
-        return null()
-    if _type_tag(value) == PY_TYPE_DICT:
-        return py_dict_keys(value)
-    view = py_typed_method_call(value, cstr("keys"), 0, null(), null())
-    if ptr_is_null(view) != 0:
-        return null()
-    keys = py_list_items_source(view)
-    py_decref(view)
-    return keys

@@ -19,7 +19,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYFLOATOBJECT_VALUE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
-    PYOBJECTHEADER_FLAGS_OFFSET,
+    PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYPROPERTYOBJECT_FGET_OFFSET,
@@ -31,7 +31,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
-    PY_FLAG_ITER_DICT_KEYS,
+    PY_FLAG_ITER_DICT,
     PY_FLAG_ITER_SET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -207,8 +207,6 @@ py_dict_get_default_slots = extern("py_dict_get_default_slots", (c_ptr, c_ptr, c
 py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
-py_dict_values = extern("py_dict_values", (c_ptr,), c_ptr)
-py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_popitem = extern("py_dict_popitem", (c_ptr,), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_dict_setdefault_slots = extern("py_dict_setdefault_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -331,6 +329,10 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_file_type_kind = extern("py_file_type_kind", (c_ptr,), c_int64)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
+py_dict_view_class_kind = extern("py_dict_view_class_kind", (c_ptr,), c_int64)
+py_dict_view_kind = extern("py_dict_view_kind", (c_ptr,), c_int64)
+py_dict_view_len = extern("py_dict_view_len", (c_ptr,), c_int64)
+py_dict_view_new = extern("py_dict_view_new", (c_ptr, c_int64), c_ptr)
 py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
 py_user_bool_dispatch = extern("py_user_bool_dispatch", (c_ptr, c_ptr), c_int64)
 py_user_getitem_dispatch = extern("py_user_getitem_dispatch", (c_ptr, c_ptr), c_ptr)
@@ -2320,6 +2322,8 @@ def py_obj_len(o) -> int:
         if cext_len >= 0:
             return cext_len
     if _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
+        if py_dict_view_kind(o) >= 0:
+            return py_dict_view_len(o)
         # len(cls) calls the metaclass's __len__ (enum classes).
         return py_user_len_dispatch(o, null())
     return 0
@@ -3062,7 +3066,20 @@ def _builtin_instance_setattr_error(o, cls, name) -> int:
             return -1
     if kind >= 0:
         return _no_dict_setattr_error(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0 and py_dict_view_kind(o) >= 0:
+        return _builtin_attribute_store_error(o, name)
     return 1
+
+
+def _instance_store_status(o, name) -> int:
+    """-1 after storing or deleting an attribute an instance has no place
+    for, with CPython's AttributeError unless one is set."""
+    if py_err_occurred() != 0:
+        return -1
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+        return _no_dict_setattr_error(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
+    return _raise_attribute_status(o, name)
 
 
 @c_abi_export("py_slice_new")
@@ -3310,14 +3327,17 @@ def _iter_kind(o) -> int:
     1 tuple_iterator, 2 str_ascii_iterator, 3 str_iterator, 4
     bytes_iterator, 5 bytearray_iterator, 6 memory_iterator, 7
     dict_keyiterator, 8 set_iterator, 9 callable_iterator, 10 iterator (the
-    sequence protocol), 11 generator."""
+    sequence protocol), 11 generator, 12 dict_valueiterator, 13
+    dict_itemiterator, 14 dict_reversevalueiterator, 15
+    dict_reverseitemiterator."""
     if _type_of(o) == PY_TYPE_GEN:
         return 11
     if load_i64(o, 24) < 0:  # iter(callable, sentinel)
         return 9
     flags: int = atomic_load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, "relaxed")
-    if (flags & PY_FLAG_ITER_DICT_KEYS) != 0:
-        return 7
+    if (flags & PY_FLAG_ITER_DICT) != 0:
+        mode: int = load_i64(o, 56)  # py_iter's py_dict_entries_iter
+        return 7 if mode == 4 else 12 + mode
     if (flags & PY_FLAG_ITER_SET) != 0:
         return 8
     seq = pcc_gc_load_ptr(o, ptr_add(o, 16))
@@ -3366,6 +3386,14 @@ def _iter_kind_name(kind: int):
         return cstr("callable_iterator")
     if kind == 11:
         return cstr("generator")
+    if kind == 12:
+        return cstr("dict_valueiterator")
+    if kind == 13:
+        return cstr("dict_itemiterator")
+    if kind == 14:
+        return cstr("dict_reversevalueiterator")
+    if kind == 15:
+        return cstr("dict_reverseitemiterator")
     return cstr("iterator")
 
 
@@ -4970,11 +4998,11 @@ def _bound_method_body(slots, tokens) -> int:
             return -1
         return _bound_method_adopt(slots, tokens, _BOUND_METHOD_RESULT)
     elif operation == 2:
-        result = py_dict_keys(receiver)
+        result = py_dict_view_new(receiver, 0)
     elif operation == 3:
-        result = py_dict_values(receiver)
+        result = py_dict_view_new(receiver, 1)
     elif operation == 4:
-        result = py_dict_items(receiver)
+        result = py_dict_view_new(receiver, 2)
     elif operation == 6:
         result = py_dict_popitem(receiver)
     elif operation == 7:
@@ -6436,9 +6464,7 @@ def py_obj_setattr(o, name, v) -> int:
         rc: int = py_instance_setattr(o, name, v)
         if rc == 0:
             return rc
-        if py_err_occurred() != 0:
-            return rc
-        return _raise_attribute_status(o, name)
+        return _instance_store_status(o, name)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
         rc: int = py_class_setattr(o, name, v)
         if rc == 0:
@@ -6491,7 +6517,9 @@ def py_obj_delattr(o, name) -> int:
         )
         if refused <= 0:
             return refused
-        return _delattr_status(o, name, py_instance_delattr(o, name))
+        if py_instance_delattr(o, name) == 0:
+            return 0
+        return _instance_store_status(o, name)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
         return _delattr_status(o, name, py_class_delattr(o, name))
     if tag == PY_TYPE_FUNC:
@@ -7566,6 +7594,17 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         if ptr_eq(callable, global_load_ptr("pcc_type_cls_builtin_function")) != 0:
             py_raise_owned(py_exc_new(3, cstr("cannot create 'builtin_function_or_method' instances")))
             return null()
+        if (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            view_kind: int = py_dict_view_class_kind(callable)
+            if view_kind == 0:
+                py_raise_owned(py_exc_new(3, cstr("cannot create 'dict_keys' instances")))
+                return null()
+            if view_kind == 1:
+                py_raise_owned(py_exc_new(3, cstr("cannot create 'dict_values' instances")))
+                return null()
+            if view_kind == 2:
+                py_raise_owned(py_exc_new(3, cstr("cannot create 'dict_items' instances")))
+                return null()
         if ptr_eq(callable, global_load_ptr("pcc_type_cls_function")) != 0:
             # A function is built from a code object; pcc compiles code ahead
             # of time and has no runtime code objects to build one from.

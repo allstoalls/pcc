@@ -11,7 +11,6 @@ from pcc.frontends.python.codegen.cpy_import_state import (
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_LIST,
-    PY_TYPE_SET,
     PY_TYPE_TUPLE,
 )
 
@@ -208,14 +207,10 @@ def _assign_list_elem(ty):
 def _emit_rooted_name_augassign(host, stmt, op, declared):
     """Own both operands and replace the binding through the root protocol."""
     code = _INPLACE_OP_CODES.get(op)
-    # A frozenset has no in-place operators: ``f |= s`` rebinds f to f | s.
-    set_update = (isinstance(declared, SetType) and declared.name != "frozenset"
-                  and isinstance(stmt.value.ty, (SetType, DynType))
-                  and op in ("|", "&", "-", "^"))
     if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
             and not isinstance(stmt.value.ty, (FloatType, ComplexType))):
         host._guard_integer_power_operand_provenance(stmt.target, stmt.value)
-    if code is None and not set_update:
+    if code is None:
         combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op,
                          lhs=stmt.target, rhs=stmt.value)
         result = host._emit_slot_call_operand(combined, "augassign.result")
@@ -229,33 +224,15 @@ def _emit_rooted_name_augassign(host, stmt, op, declared):
     try:
         host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
         host._cpy_operand_cleanup_block = host._try_err_block
-        if code is not None or set_update:
+        if code is not None:
             for expr in (stmt.target, stmt.value):
                 roots.append(host._emit_slot_call_operand(expr, "augassign.input"))
                 host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
                 host._cpy_operand_cleanup_block = host._try_err_block
-            if set_update:
-                tags = [host._slot_call_runtime_call("py_obj_type_tag", (slot,), span=stmt.span)
-                        for slot in roots[1:]]
-                valid = host.builder.and_(
-                    host.builder.icmp_signed("==", tags[0], ir.Constant(_I64, PY_TYPE_SET)),
-                    host.builder.icmp_signed("==", tags[1], ir.Constant(_I64, PY_TYPE_SET)),
-                )
-                ready = host.current_function.append_basic_block(host._fresh("augassign.set.ready"))
-                bad = host.current_function.append_basic_block(host._fresh("augassign.set.bad"))
-                host.builder.cbranch(valid, ready, bad)
-                host.builder.position_at_end(bad)
-                host._emit_builtin_exception_and_branch("TypeError", "set binary operator requires set operands", stmt.span)
-                host.builder.position_at_end(ready)
-                helper = {"|": "py_set_update", "&": "py_set_intersection_update",
-                          "-": "py_set_difference_update", "^": "py_set_symmetric_difference_update"}[op]
-                host._slot_call_runtime_call(helper, tuple(roots[1:]), span=stmt.span)
-                host._slot_call_copy_source(result, roots[1], span=stmt.span)
-            else:
-                host._slot_call_runtime_call(
-                    "py_obj_inplace_op", tuple(roots[1:]), result_slot=result,
-                    suffix_args=(ir.Constant(_I64, code),), span=stmt.span,
-                )
+            host._slot_call_runtime_call(
+                "py_obj_inplace_op", tuple(roots[1:]), result_slot=result,
+                suffix_args=(ir.Constant(_I64, code),), span=stmt.span,
+            )
         host._store_unpack_root_target(stmt.target, result, DynType(name="dyn"))
         host._release_slot_call_roots(tuple(roots))
     finally:
@@ -2485,26 +2462,6 @@ class AssignmentStatementLoweringMixin:
             # immutable scalars keep the static binop path.
             _inplace_code = _INPLACE_OP_CODES.get(op_bare)
             if (
-                isinstance(declared_ty, SetType)
-                and declared_ty.name != "frozenset"
-                and isinstance(stmt.value.ty, (SetType, DynType))
-                and op_bare in ("|", "&", "-", "^")
-            ):
-                rhs_obj = marshal.marshal_to_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    rhs,
-                    stmt.value.ty,
-                )
-                result = self._emit_checked_set_inplace_values(
-                    op_bare,
-                    cur,
-                    rhs_obj,
-                    getattr(stmt, "span", None),
-                )
-                self._gc_release_if_owned(rhs_obj, stmt.value)
-            elif (
                 _inplace_code is not None
                 and isinstance(declared_ty, (DynType, ClassType, FuncType, ListType, DictType, SetType))
                 and isinstance(cur.type, ir.PointerType)

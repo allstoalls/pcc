@@ -9,7 +9,7 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYINSTANCEOBJECT_CLS_OFFSET,
-    PY_FLAG_ITER_DICT_KEYS,
+    PY_FLAG_ITER_DICT,
     PY_FLAG_ITER_SET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -155,6 +155,10 @@ py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int6
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
+py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
+py_dict_view_iter = extern("py_dict_view_iter", (c_ptr, c_int64), c_ptr)
+py_dict_view_kind = extern("py_dict_view_kind", (c_ptr,), c_int64)
 py_set_len = extern("py_set_len", (c_ptr,), c_int64)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
@@ -190,12 +194,12 @@ def _iter_new(seq):
     return it
 
 
-def _iter_new_watching(seq, source, flag: int):
-    """An iterator over the snapshot ``seq`` of the dict or set ``source``
-    that raises, as CPython's does, when ``source`` changes size while it
-    is iterated: {seq 16, index 24, source 32, length 40}. ``flag`` is
-    PY_FLAG_ITER_DICT_KEYS or PY_FLAG_ITER_SET, which also names its type;
-    the GC visits the source slot of an iterator carrying either."""
+def _iter_new_watching(seq, source):
+    """An iterator over the snapshot ``seq`` of the set ``source`` that
+    raises, as CPython's does, when ``source`` changes size while it is
+    iterated: {seq 16, index 24, source 32, length 40}. PY_FLAG_ITER_SET
+    also names its type; the GC visits the source slot of an iterator
+    carrying that flag or PY_FLAG_ITER_DICT."""
     if ptr_is_null(seq):
         return null()
     it = pcc_gc_alloc(48, PY_TYPE_ITER, 0)
@@ -206,34 +210,117 @@ def _iter_new_watching(seq, source, flag: int):
     store_i64(it, 24, 0)
     py_incref(source)
     store_ptr(it, 32, source)
-    store_i64(it, 40, _watched_len(source, flag))
-    atomic_rmw_i32("or", it, 12, flag, "relaxed")
+    store_i64(it, 40, py_set_len(source))
+    atomic_rmw_i32("or", it, 12, PY_FLAG_ITER_SET, "relaxed")
     py_gc_track(it)
     return it
 
 
-def _watched_len(source, flags: int) -> int:
-    if (flags & PY_FLAG_ITER_SET) != 0:
-        return py_set_len(source)
-    return py_dict_len(source)
+@c_abi_export("py_dict_entries_iter")
+def py_dict_entries_iter(d, mode: int):
+    """iter() of a dict's values (``mode`` 0), items (1) or keys (4), or
+    reversed() of the values or items (2, 3): an iterator over the dict's own
+    entries, which it reads at each step as CPython's does.
+
+    PY_FLAG_ITER_DICT marks it: {dict 16, entry index 24, dict 32, length
+    40, items left 48, mode 56}. A reverse iterator's index is one more than
+    the entry it looks at next, so no index is negative."""
+    if ptr_is_null(d):
+        return null()
+    it = pcc_gc_alloc(64, PY_TYPE_ITER, 0)
+    if ptr_is_null(it):
+        return null()
+    length: int = py_dict_len(d)
+    py_incref(d)
+    store_ptr(it, 16, d)
+    store_i64(it, 24, 0)
+    if (mode & 2) != 0:
+        store_i64(it, 24, py_dict_entries_used(d))
+    store_ptr(it, 32, null())
+    store_i64(it, 40, length)
+    store_i64(it, 48, length)
+    store_i64(it, 56, mode)
+    atomic_rmw_i32("or", it, 12, PY_FLAG_ITER_DICT, "relaxed")
+    py_gc_track(it)
+    return it
 
 
-def _watched_step_failed(it_obj, flags: int) -> int:
-    """1 with RuntimeError set when the iterated dict or set changed size
-    since the iterator was made; an exhausted iterator lets it go, as
-    CPython's drops its dict."""
+def _dict_entries_next(it_obj, quiet: i64):
+    d = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
+    if ptr_is_null(d) != 0:
+        _iter_exhausted(quiet)
+        return null()
+    expected: int = load_i64(it_obj, 40)
+    if expected < 0 or py_dict_len(d) != expected:
+        # Every later step fails too, as CPython's iterator remembers.
+        store_i64(it_obj, 40, -1)
+        _raise_changed_size(PY_FLAG_ITER_DICT)
+        return null()
+    mode: int = load_i64(it_obj, 56)
+    position: int = load_i64(it_obj, 24)
+    step: int = 1
+    if (mode & 2) != 0:
+        position = position - 1
+        step = -1
+    pair = stack_alloc(16)
+    store_ptr(pair, 0, null())
+    store_ptr(pair, 8, null())
+    value_slot = ptr_add(pair, 8)
+    if mode == 4:
+        position = py_dict_entry_step(d, position, step, pair, null())
+    elif (mode & 1) != 0:
+        position = py_dict_entry_step(d, position, step, pair, value_slot)
+    else:
+        position = py_dict_entry_step(d, position, step, null(), value_slot)
+    key = load_ptr(pair, 0)
+    value = load_ptr(pair, 8)
+    left: int = load_i64(it_obj, 48)
+    if position < 0 or left == 0:
+        # An exhausted iterator lets go of its dict.
+        if ptr_is_null(key) == 0:
+            py_decref(key)
+        if ptr_is_null(value) == 0:
+            py_decref(value)
+        pcc_gc_store_ptr(it_obj, ptr_add(it_obj, 16), null())
+        if position < 0 or (mode & 2) != 0:
+            _iter_exhausted(quiet)
+        else:
+            py_raise_owned(py_exc_new(7, cstr("dictionary keys changed during iteration")))
+        return null()
+    store_i64(it_obj, 48, left - 1)
+    if step > 0:
+        store_i64(it_obj, 24, position + 1)
+    else:
+        store_i64(it_obj, 24, position)
+    if mode == 4:
+        return key
+    if (mode & 1) == 0:
+        return value
+    item = py_tuple_new(2)
+    if ptr_is_null(item) == 0:
+        py_tuple_set_item(item, 0, key)
+        py_tuple_set_item(item, 1, value)
+    py_decref(key)
+    py_decref(value)
+    return item
+
+
+def _watched_step_failed(it_obj) -> int:
+    """1 with RuntimeError set when the iterated set changed size since the
+    iterator was made; an exhausted iterator lets it go, as CPython's drops
+    its set."""
     source = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 32))
     if ptr_is_null(source) != 0:
         return 0
     expected: int = load_i64(it_obj, 40)
-    if expected >= 0 and _watched_len(source, flags) == expected:
+    if expected >= 0 and py_set_len(source) == expected:
         seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
         if ptr_is_null(seq) == 0 and load_i64(it_obj, 24) >= py_list_len(seq):
             pcc_gc_store_ptr(it_obj, ptr_add(it_obj, 32), null())
         return 0
     # Every later step fails too, as CPython's iterator remembers.
     store_i64(it_obj, 40, -1)
-    _raise_changed_size(flags)
+    _raise_changed_size(PY_FLAG_ITER_SET)
     return 1
 
 
@@ -250,7 +337,7 @@ def py_dict_watch_check(d, expected: int) -> int:
     items; otherwise -1 with CPython's RuntimeError."""
     if ptr_is_null(d) != 0 or py_dict_len(d) == expected:
         return 0
-    _raise_changed_size(PY_FLAG_ITER_DICT_KEYS)
+    _raise_changed_size(PY_FLAG_ITER_DICT)
     return -1
 
 
@@ -294,7 +381,7 @@ def py_dealloc_iter(o) -> None:
     seq = pcc_gc_load_ptr(o, ptr_add(o, 16))
     if not ptr_is_null(seq):
         py_decref(seq)
-    if (load_i32(o, 12) & (PY_FLAG_ITER_DICT_KEYS | PY_FLAG_ITER_SET)) != 0:
+    if (load_i32(o, 12) & (PY_FLAG_ITER_DICT | PY_FLAG_ITER_SET)) != 0:
         source = pcc_gc_load_ptr(o, ptr_add(o, 32))
         if not ptr_is_null(source):
             py_decref(source)
@@ -544,23 +631,11 @@ def _obj_iter_body(o, unpacking: int):
             cstr("sequence iterator allocation failed without setting an exception"),
         )
     if tag == PY_TYPE_DICT:                          # dict -> keys iterator
-        keys = py_dict_keys(o)
-        if ptr_is_null(keys):
-            return _require_result(
-                null(),
-                cstr("py_dict_keys"),
-                cstr("dictionary iterator snapshot failed without setting an exception"),
-            )
-        # type() names it dict_keyiterator, not list_iterator.
-        it = _iter_new_watching(keys, o, PY_FLAG_ITER_DICT_KEYS)
-        if ptr_is_null(it):
-            _require_result(
-                null(),
-                cstr("py_iter_new"),
-                cstr("dictionary iterator allocation failed without setting an exception"),
-            )
-        py_decref(keys)
-        return it
+        return _require_result(
+            py_dict_entries_iter(o, 4),
+            cstr("py_dict_entries_iter"),
+            cstr("dictionary iterator allocation failed without setting an exception"),
+        )
     if tag == PY_TYPE_SET:                          # set -> snapshot item list
         items = py_set_items(o)
         if ptr_is_null(items):
@@ -570,7 +645,7 @@ def _obj_iter_body(o, unpacking: int):
                 cstr("set iterator snapshot failed without setting an exception"),
             )
         # type() names it set_iterator, not list_iterator.
-        it = _iter_new_watching(items, o, PY_FLAG_ITER_SET)
+        it = _iter_new_watching(items, o)
         if ptr_is_null(it):
             _require_result(
                 null(),
@@ -583,6 +658,9 @@ def _obj_iter_body(o, unpacking: int):
         it = pcc_capi_cext_object_iter(o)
         if ptr_is_null(it) == 0 or py_err_occurred() != 0:
             return it
+    view: int = py_dict_view_kind(o)
+    if view >= 0:
+        return py_dict_view_iter(o, view)
     if py_iter_adapter_kind(o) >= 0:
         # map, filter, zip, enumerate and reversed are their own iterators.
         py_incref(o)
@@ -739,9 +817,12 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
 
     if load_i64(it_obj, 24) <= _TUPLE_ITER_START:
         return _tuple_iter_transaction(it_obj, 0)
-    watched: int = load_i32(it_obj, 12) & (PY_FLAG_ITER_DICT_KEYS | PY_FLAG_ITER_SET)
-    if watched != 0 and _watched_step_failed(it_obj, watched) != 0:
-        return null()
+    watched: int = load_i32(it_obj, 12) & (PY_FLAG_ITER_DICT | PY_FLAG_ITER_SET)
+    if watched != 0:
+        if watched == PY_FLAG_ITER_DICT:
+            return _dict_entries_next(it_obj, quiet_exhaustion)
+        if _watched_step_failed(it_obj) != 0:
+            return null()
     it_slot = stack_alloc(8)
     store_ptr(it_slot, 0, it_obj)
     it_obj = load_ptr(it_slot, 0)
@@ -1498,7 +1579,7 @@ def _dict_reverse_changed(o) -> int:
         if ptr_is_null(sticky) == 0:
             py_instance_setattr(o, cstr("__pcc_size__"), sticky)
             py_decref(sticky)
-    _raise_changed_size(PY_FLAG_ITER_DICT_KEYS)
+    _raise_changed_size(PY_FLAG_ITER_DICT)
     return 1
 
 

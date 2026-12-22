@@ -4840,6 +4840,17 @@ def _repr_leave(record) -> None:
     global_store_ptr("pcc_tls_repr_in_progress", load_ptr(record, 8))
 
 
+@c_abi_export("py_repr_enter")
+def py_repr_enter(record: c_ptr, o: c_ptr) -> int:
+    """_repr_enter for a repr made in another module; ``record`` is 16 bytes."""
+    return _repr_enter(record, o)
+
+
+@c_abi_export("py_repr_leave")
+def py_repr_leave(record: c_ptr) -> None:
+    _repr_leave(record)
+
+
 def _format_list_str(o):
     # An element's __repr__ may change the list: its length and items are
     # read again for every element, and the element is held while formatted.

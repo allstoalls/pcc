@@ -117,6 +117,71 @@ def test_two_threads_exhaust_and_replace_the_same_public_set(tmp_path: Path, pcc
 
 
 
+SHARED_COPY = '''import threading
+
+def copy_set(shared, result):
+    try:
+        for i in range(400):
+            values = list(shared)
+            if len(values) != len(set(values)):
+                raise ValueError("duplicate")
+            extended = [-1]
+            extended.extend(shared)
+        result.append("set copied")
+    except RuntimeError as error:
+        result.append(str(error))
+
+def copy_dict(shared, result):
+    try:
+        for i in range(400):
+            list(shared)
+            list(shared.keys())
+            list(shared.values())
+            list(shared.items())
+        result.append("dict copied")
+    except RuntimeError as error:
+        result.append(str(error))
+
+def main():
+    numbers = set(range(50))
+    table = {i: str(i) for i in range(50)}
+    result = []
+    stop = threading.Event()
+
+    def change():
+        i = 100
+        while not stop.is_set():
+            numbers.add(i)
+            table[i] = "new"
+            numbers.discard(i)
+            table.pop(i)
+            i = 100 + (i + 1) % 50
+
+    writer = threading.Thread(target=change)
+    readers = [threading.Thread(target=copy_set, args=(numbers, result)),
+               threading.Thread(target=copy_dict, args=(table, result))]
+    writer.start()
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
+    stop.set()
+    writer.join()
+    print(sorted(result))
+
+main()
+'''
+
+
+def test_list_copies_a_set_or_dict_that_another_thread_changes(tmp_path: Path, pcc_runtime_archive):
+    """Each copy is one step, as under CPython, so none sees a size change."""
+    source = tmp_path / "shared_copy.py"
+    binary = tmp_path / "shared_copy"
+    source.write_text(SHARED_COPY, encoding="utf-8")
+    compile_python(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=60)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "['dict copied', 'set copied']\n", "")
+
 
 def test_native_set_clear_detaches_before_key_destructor_reentry(tmp_path: Path, pcc_runtime_archive):
     # Ordinary RC runs qualifying finalizers synchronously. Do not require

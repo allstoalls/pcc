@@ -119,8 +119,6 @@ call them out if you hit one:
   float. CPython runs both calls unchanged. An override on a `str` or `int`
   subclass whose result is not the builtin's kind (a `__lt__` returning a
   string) is converted to it.
-- `dict.keys()`, `values()` and `items()` return a list of the entries at the
-  call. CPython returns a live view.
 - `print(f)` on a CPython float may format differently than
   CPython's `print()` — pcc goes through `py_cpy_to_pcc_str` which
   uses `PyObject_Str`, so output matches CPython for supported types.

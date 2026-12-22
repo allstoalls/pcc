@@ -18,9 +18,9 @@ from tests.python.test_shared_call_binding import _emit, _function
     ('list(range(3))', 'py_obj_call'),
     ('tuple(range(3, 0, -1))', 'py_obj_call'),
     ('list(reversed(item))', 'py_obj_call'),
-    ('list(item.keys())', 'py_dict_keys'),
-    ('tuple(item.values())', 'py_dict_values'),
-    ('list(item.items())', 'py_dict_items'),
+    ('list(item.keys())', 'py_dict_view_new'),
+    ('tuple(item.values())', 'py_dict_view_new'),
+    ('list(item.items())', 'py_dict_view_new'),
     ('sorted(os.listdir(item))', 'py_os_listdir'),
 ))
 @pytest.mark.parametrize('site', ('return', 'argument', 'default', 'attribute', 'later-error'))
@@ -48,7 +48,7 @@ def test_collection_input_result_is_published_before_any_cleanup(expression, run
         assert 'strict.nolib.stub' not in text
         return
     calls = list(re.finditer(
-        r'^  (%call\.slot\.runtime[^ ]*) = call [^\n]*@' + runtime + r'\([^\n]*\)\n',
+        r'^  (%(?:call\.slot\.runtime|range\.obj\.call|reversed\.obj)[^ ]*) = call [^\n]*@' + runtime + r'\([^\n]*\)\n',
         text, re.M,
     ))
     assert calls, runtime
@@ -61,7 +61,7 @@ def test_collection_input_result_is_published_before_any_cleanup(expression, run
 def test_dynamic_dictionary_view_preserves_override_dispatch(method):
     text = _function(_emit('def probe(item):\n    return list(item.' + method + '())\n'))
     assert '@py_obj_type_tag(' in text
-    assert '@py_dict_' + method + '(' in text
+    assert '@py_dict_view_new(' in text
     # Since b69540947 the generic arm loads the method, as CPython's
     # LOAD_ATTR method form does, instead of binding it with getattr.
     assert '@py_obj_load_method(' in text
