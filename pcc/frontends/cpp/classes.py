@@ -169,6 +169,7 @@ class ClassDefinition:
         # The implicit copies by whether they assign (implicit_members.py).
         self.implicit_copies = {}
         self.inline_methods = []
+        self.conversion_functions = []
         self.member_templates = []
         self.pending_member_templates = []
         self.default_arguments = []
@@ -731,7 +732,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 explicit, inline, constexpr = special
                 if parser._peek().value == "operator":
                     from pcc.frontends.cpp.conversion_functions import parse as parse_conversion
-                    definition.method_declarations.append(parse_conversion(parser, definition, explicit))
+                    definition.method_declarations.append(parse_conversion(
+                        parser, definition, explicit, constexpr))
                     continue
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(
@@ -1015,8 +1017,6 @@ def _special_member_specifiers(parser, dtype):
         raise CppDiagnostic("cpp.invalid-explicit" if words.count("explicit") > 1 else
                             "cpp.duplicate-inline-specifier",
                             "a declaration specifier may occur only once", tokens[start].coord)
-    if "constexpr" in words and conversion:
-        _unsupported(tokens[start], "constexpr conversion functions are not implemented")
     for attribute in attributes:
         parser.cursor.position = attribute
         parser._inert_attribute()

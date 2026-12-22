@@ -198,7 +198,8 @@ def value_conversion_rank(source, destination, types, null_pointer=False, *, lva
     rank = types.conversion_rank(source, destination, null_pointer)
     if rank is None and user_conversions:
         from pcc.frontends.cpp.class_temporaries import converts
-        if converts(source, destination, lvalue, types, null_pointer):
+        from pcc.frontends.cpp.conversion_functions import select
+        if select(source, destination, types) or converts(source, destination, lvalue, types, null_pointer):
             return USER_CONVERSION
     return rank
 
@@ -227,8 +228,14 @@ def compare(source, first, second, types, null_pointer=False):
             return 1
     first_user, second_user = (
         value_conversion_rank(source, dtype, types, null_pointer, user_conversions=False) is None for dtype in (a, b))
+    if first_user and second_user:
+        # [over.ics.rank]/3.3: only two conversions by one function have an order.
+        from pcc.frontends.cpp.conversion_functions import select
+        chosen, other = select(source, a, types), select(source, b, types)
+        if len(chosen) == 1 and len(other) == 1 and chosen[0] is other[0]:
+            return types.compare_conversions(chosen[0].conversion_type, a, b)
+        return 0
     if first_user or second_user:
-        # Conversions by the constructors of two classes have no order.
         return int(first_user) - int(second_user)
     # A reference and a by-value exact match do not gain a fictitious ordering.
     return types.compare_conversions(source, a, b, null_pointer)
@@ -301,6 +308,9 @@ def convert_call_arguments(parser, arguments, parameters, coord):
             if isinstance(target, ReferenceType) and is_class_type(target.referent):
                 continue
             from pcc.frontends.cpp.class_values import same_class_value
+            if target is not None and not is_class_type(
+                    target.referent if isinstance(target, ReferenceType) else target):
+                continue  # [over.match.conv]
             if target is None or same_class_value(parser, argument, target) is None:
                 raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                     'class arguments require an explicit reference parameter', coord)
@@ -335,6 +345,11 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             from pcc.frontends.cpp.braced_lists import initialized
             argument = initialized(parser, argument.dtype.initializer,
                                    target.referent if isinstance(target, ReferenceType) else target, coord)
+        if target is not None:
+            from pcc.frontends.cpp.conversion_functions import converted
+            if not isinstance(target, ReferenceType) or target.rvalue or binds_temporary(target.referent):
+                argument = converted(parser, argument, unqualified(
+                    target.referent if isinstance(target, ReferenceType) else target), coord)
         if target is not None and accepts(parser, argument, target, coord):
             evaluated = evaluation(argument, coord)
             if evaluated is not None:

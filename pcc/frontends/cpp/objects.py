@@ -72,6 +72,8 @@ def static_initializer(parser, dtype, coord):
     direct = None if equals is not None else parser._expect("(")
     from pcc.frontends.cpp.function_pointers import select
     expression = select(parser, parser._expression(), dtype, coord)
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, unqualified(dtype), coord, direct=direct is not None)
     parser._require_value(expression)
     if direct is not None:
         parser._expect(")")
@@ -211,6 +213,8 @@ def static_element(parser):
             raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
                                 "a static class subobject requires explicit braces or a braced temporary", coord)
         expression = select(parser, expression, target, coord)
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(parser, expression, unqualified(target), coord)
         parser._require_value(expression)
         return static_value(parser, expression, target, coord)[0]
 

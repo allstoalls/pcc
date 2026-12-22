@@ -19,6 +19,8 @@ def parse(parser):
         expression = parser._expression()
     finally:
         parser.constant_manifest -= 1
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, "bool", coord, direct=True)
     parser._require_value(expression)
     parser._convert(expression, "bool", coord, contextual=True)
     fact = parser._constant_fact(expression)

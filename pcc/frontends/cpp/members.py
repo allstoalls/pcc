@@ -19,7 +19,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import same_type
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, _mangle_type, encoded_operator, scalar_mangling_code, unqualified,
+    ConstType, PointerType, ReferenceType, _mangle_type, encoded_operator, unqualified,
 )
 
 
@@ -27,19 +27,18 @@ def encoded_member_name(name, parameters=()):
     operator = encoded_operator(name, len(parameters) + 1)
     if operator is not None:
         return operator
-    if name.startswith("operator "):
-        return "cv" + scalar_mangling_code(name[len("operator "):])
     return str(len(name)) + name
 
 
-def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None):
+def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None, conversion=None):
     substitutions = [] if substitutions is None else substitutions
     prefix = _mangle_type(unqualified(owner), substitutions)
     # Use the type owner's real namespace/template-prefix substitution order.
     # Only nested-name framing is removed; template-argument E remains intact.
     if prefix.startswith("N") and prefix.endswith("E"):
         prefix = prefix[1:-1]
-    encoded_name = encoded_member_name(name, parameters)
+    encoded_name = (encoded_member_name(name, parameters) if conversion is None
+                    else "cv" + _mangle_type(conversion, substitutions))
     encoded = "_ZN" + ("K" if const else "") + prefix + encoded_name + "E"
     return encoded + ("".join(_mangle_type(unqualified(t), substitutions)
                               for t in parameters) + ("z" if variadic else "") or "v")
@@ -91,7 +90,8 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
     symbol.language_linkage = "C++"
     symbol.internal_linkage = definition.dtype.internal_linkage
     if encode_name:
-        symbol.c_name = mangle_member(definition.dtype, symbol.name, symbol.parameters, const, symbol.variadic)
+        symbol.c_name = mangle_member(definition.dtype, symbol.name, symbol.parameters, const, symbol.variadic,
+                                      conversion=symbol.conversion_type)
     if group is None:
         group = Symbol(symbol.name, "function", symbol.coord)
         group.class_owner = definition.dtype

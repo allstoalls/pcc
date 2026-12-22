@@ -416,9 +416,12 @@ class CppParser:
                     declarations.append(definition)
             else:
                 from pcc.frontends.cpp.constructors import constructor_ahead, parse_constructor
+                from pcc.frontends.cpp.conversion_functions import definition_ahead, parse_definition
                 from pcc.frontends.cpp.destructors import destructor_ahead, parse_destructor
                 if destructor_ahead(self):
                     declaration = parse_destructor(self)
+                elif definition_ahead(self):
+                    declaration = parse_definition(self)
                 elif constructor_ahead(self):
                     declaration = parse_constructor(self)
                 else:
@@ -973,7 +976,9 @@ class CppParser:
 
     def _array_bound(self):
         if not self.parsing_template:
-            return self._expression()
+            from pcc.frontends.cpp.conversion_functions import constant_operand
+            coord = self._peek().coord
+            return constant_operand(self, self._expression(), coord)
         coord = self._peek().coord
         bound = self._expression() if self.retained_signature else None
         if bound is None or value_dependent(bound):
@@ -1198,6 +1203,11 @@ class CppParser:
         return self._nullptr_rvalue(expression).node
 
     def _convert(self, expression, dtype, coord, force=False, contextual=False):
+        if is_class_type(expression.dtype) and not isinstance(dtype, ReferenceType):
+            from pcc.frontends.cpp.conversion_functions import converted
+            scalar = converted(self, expression, unqualified(dtype), coord, direct=force or contextual)
+            if scalar is not expression:
+                return self._convert(scalar, dtype, coord, force=force, contextual=contextual)
         reject_pending('conversion', coord, expression)
         if isinstance(dtype, ReferenceType):
             from pcc.frontends.cpp.references import bind
@@ -1211,11 +1221,6 @@ class CppParser:
             expression = select(self, expression, dtype, coord)
         expression = self._nullptr_rvalue(self._decay_array(expression))
         if is_class_type(dtype) or is_class_type(expression.dtype):
-            if contextual and dtype == "bool" and is_class_type(expression.dtype):
-                from pcc.frontends.cpp.conversion_functions import convert as convert_class
-                converted = convert_class(self, expression, "bool", coord)
-                if converted is not None:
-                    return converted.node
             from pcc.frontends.cpp.class_values import converted_value, same_class_value
             value = same_class_value(self, expression, dtype) if is_class_type(dtype) else None
             if value is None:
@@ -2627,6 +2632,8 @@ class CppParser:
             init = self._convert(initializer, dtype, name.coord)
         elif equals is not None:
             expression = select(self, self._expression(), dtype, name.coord)
+            from pcc.frontends.cpp.conversion_functions import converted
+            expression = converted(self, expression, dtype, name.coord)
             self._require_value(expression)
             init = self._convert(expression, dtype, name.coord)
             initializer = expression
@@ -2634,7 +2641,9 @@ class CppParser:
             if self._peek().value == ")" or self._is_type(self._peek()):
                 self._unsupported(self._peek(), "block function declarations")
             expression = select(self, self._expression(), dtype, name.coord)
-            self._require_value(expression, allow_class=unqualified(dtype) == "bool")
+            from pcc.frontends.cpp.conversion_functions import converted
+            expression = converted(self, expression, unqualified(dtype), name.coord, direct=True)
+            self._require_value(expression)
             init = self._convert(expression, dtype, name.coord, contextual=True)
             initializer = expression
             direct_initializer = True
@@ -2819,6 +2828,8 @@ class CppParser:
         expression = expression_sequence(self)
         self._expect(")")
         coord = expression.node.coord
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(self, expression, "bool", coord, direct=True)
         return Expression(self._converted_condition(expression, coord), "bool",
                           constant_fact=converted_fact(self._constant_fact(expression),
                                                        "bool", self.types, coord))
@@ -2838,6 +2849,8 @@ class CppParser:
 
     def _constant_condition_value(self, expression):
         coord = expression.node.coord
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(self, expression, "bool", coord, direct=True)
         self._require_value(expression)
         fact = self._constant_fact(expression)
         if fact is None or fact.status != KNOWN or not self.types.integral_operand(expression.dtype):
@@ -2950,6 +2963,9 @@ class CppParser:
             if contains_function(result_type):
                 from pcc.frontends.cpp.function_pointers import select
                 expression = select(self, expression, result_type, coord)
+            if self.template_function is None and not isinstance(result_type, ReferenceType):
+                from pcc.frontends.cpp.conversion_functions import converted
+                expression = converted(self, expression, result_type, coord)
             from pcc.frontends.cpp.empty_values import returned
             class_result = class_reference_result or available(self, result_type) or returned(self, result_type)
             self._require_value(expression, allow_void=True, allow_class=class_result,
@@ -3041,9 +3057,13 @@ class CppParser:
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
             from pcc.frontends.cpp.operators import call
             called = call(self, operator + "=", (lhs, rhs), coord)
-            if called is None:
+            if called is not None:
+                return called
+            if not is_class_type(lhs.dtype):
+                from pcc.frontends.cpp.conversion_functions import operand
+                rhs = operand(self, rhs, coord)
+            if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
                 raise CppDiagnostic("cpp.unsupported.class-assignment", "class compound assignment requires operator lookup", coord)
-            return called
         from pcc.frontends.cpp.assignment_results import lvalue
         lhs = lvalue(self, lhs, coord)
         if not lhs.lvalue:
@@ -3096,6 +3116,9 @@ class CppParser:
         reject_pending('assignment', coord, lhs)
         if array_type(lhs.dtype):
             raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
+        if not is_class_type(lhs.dtype):
+            from pcc.frontends.cpp.conversion_functions import converted as convert_class
+            rhs = convert_class(self, rhs, unqualified(lhs.dtype), coord)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
             if is_class_type(lhs.dtype) and unqualified(lhs.dtype).closure is not None:
                 raise CppDiagnostic('cpp.deleted-function', 'C++17 closure copy assignment is deleted', coord)
@@ -3251,16 +3274,19 @@ class CppParser:
             called = call(self, operator, (lhs, rhs), coord)
             if called is not None:
                 return called
+            from pcc.frontends.cpp.conversion_functions import converted, operand
             if operator not in ("&&", "||"):
-                from pcc.frontends.cpp.operators import reject_without_candidate
-                reject_without_candidate(self, operator, (lhs, rhs), coord)
-                raise CppDiagnostic("cpp.unsupported.class-operators", "class operator lookup/conversion is not implemented", coord)
-            # Keep both conversions inside the short-circuit expression.
-            # A skipped right operand must not execute its conversion.
-            if is_class_type(lhs.dtype):
-                lhs = Expression(self._convert(lhs, "bool", coord, contextual=True), "bool")
-            if is_class_type(rhs.dtype):
-                rhs = Expression(self._convert(rhs, "bool", coord, contextual=True), "bool")
+                operands = lhs, rhs
+                lhs, rhs = operand(self, lhs, coord), operand(self, rhs, coord)
+                if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
+                    from pcc.frontends.cpp.operators import reject_without_candidate
+                    reject_without_candidate(self, operator, operands, coord)
+                    raise CppDiagnostic("cpp.unsupported.class-operators", "class operator lookup/conversion is not implemented", coord)
+            else:
+                # Keep both conversions inside the short-circuit expression.
+                # A skipped right operand must not execute its conversion.
+                lhs = converted(self, lhs, "bool", coord, direct=True)
+                rhs = converted(self, rhs, "bool", coord, direct=True)
         reject_pending('binary operator', coord, lhs, rhs)
         self._require_value(lhs)
         self._require_value(rhs)
@@ -3400,8 +3426,8 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported." + feature,
                                 "dependent explicit casts require additional template conversion semantics", coord)
         if is_class_type(source) and target != "void":
-            from pcc.frontends.cpp.conversion_functions import convert as convert_class
-            converted = convert_class(self, expression, target, coord)
+            from pcc.frontends.cpp.conversion_functions import explicit
+            converted = explicit(self, expression, target, coord)
             if converted is not None:
                 return converted
         if is_class_type(source) and target == "void" and self.template_function is None:
@@ -3658,6 +3684,10 @@ class CppParser:
             require_complete(owner, coord)
             group = owner.definition.scope.names.get('operator[]')
             if group is None or group.kind != 'function':
+                from pcc.frontends.cpp.conversion_functions import operand
+                pointer = operand(self, left, coord)
+                if not is_class_type(pointer.dtype):
+                    return self._subscript_expression(pointer, right, coord)
                 raise CppDiagnostic("cpp.no-viable-overload", "class has no operator[]", coord)
             from pcc.frontends.cpp.class_values import available, through_temporary
             if not left.lvalue and available(self, owner):
@@ -3667,6 +3697,9 @@ class CppParser:
             from pcc.frontends.cpp.members import call_member
             return call_member(self, group, receiver, [right], coord)
         left, right = self._decay_array(left), self._decay_array(right)
+        if is_class_type(right.dtype):
+            from pcc.frontends.cpp.conversion_functions import operand
+            right = operand(self, right, coord)
         if is_class_type(left.dtype) or is_class_type(right.dtype):
             raise CppDiagnostic("cpp.unsupported.class-operators", "subscript overload lookup is not implemented", coord)
         first_pointer = pointer_type(left.dtype)
@@ -3767,7 +3800,8 @@ class CppParser:
                           constant_fact=fact)
 
     def _unary_expression(self, operator, expression, coord):
-        reject_pending('unary operator', coord, expression)
+        if operator == "&" or not is_class_type(expression.dtype):
+            reject_pending('unary operator', coord, expression)
         if operator == "&" and getattr(expression, "bit_field", False):
             raise CppDiagnostic("cpp.not-lvalue", "cannot take the address of a bit-field", coord)
         if operator == "&" and expression.qualified_member is not None:
@@ -3783,8 +3817,12 @@ class CppParser:
                 called = call(self, operator, (expression,), coord)
                 if called is not None:
                     return called
+                from pcc.frontends.cpp.conversion_functions import converted, operand
                 if operator == "!":
-                    expression = Expression(self._convert(expression, "bool", coord, contextual=True), "bool")
+                    expression = converted(self, expression, "bool", coord, direct=True)
+                elif operator in ("+", "-", "~", "*"):
+                    expression = operand(self, expression, coord)
+                reject_pending('unary operator', coord, expression)
         self._require_value(expression, allow_class=operator == "&", object_address=operator == "&")
         if operator in ("&", "*"):
             if (self.parsing_template and getattr(self, 'class_template_method', None) is None
@@ -4149,7 +4187,8 @@ class CppParser:
                 argument = TemplateArgument("value", kept, coord)
             else:
                 from pcc.frontends.cpp.function_pointers import overloaded
-                expression = self._expression(template_argument=True)
+                from pcc.frontends.cpp.conversion_functions import constant_operand
+                expression = constant_operand(self, self._expression(template_argument=True), coord)
                 if not overloaded(expression):
                     self._require_value(expression)
                 elif self.template_function is not None:
@@ -4356,8 +4395,8 @@ class CppParser:
             expression = self._expression()
             self._expect(")")
             if is_class_type(expression.dtype) and dtype != "void":
-                from pcc.frontends.cpp.conversion_functions import convert as convert_class
-                converted = convert_class(self, expression, dtype, token.coord)
+                from pcc.frontends.cpp.conversion_functions import explicit
+                converted = explicit(self, expression, dtype, token.coord)
                 if converted is not None:
                     return converted
             if self.template_function is None and (pointer_type(dtype) or pointer_type(unqualified(expression.dtype))

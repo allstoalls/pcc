@@ -186,7 +186,7 @@ GAPS = (
     ('struct S{const char*p=__func__;};', 'cpp.unsupported.function-names'),
     ('void f(const char*p=__func__){}', 'cpp.unsupported.function-names'),
     ('void f(){struct L{const char*g(){return __func__;}};L l;l.g();}', 'cpp.unsupported.class-linkage'),
-    ('struct S{operator int(){return sizeof __func__;}};', 'cpp.unsupported.classes'),
+    ('struct S{operator const char*(){return __func__;}};', 'cpp.unsupported.function-names'),
     ('void f(){static const char*p=__func__;}', 'cpp.unsupported.static-initialization-analysis'),
     ('void f(){static const char*const p[]={__func__,"a"};}', 'cpp.unsupported.static-initialization-analysis'),
     ('template<int N>int f(const char(&)[N]){return N;}int g(){return f(__func__);}', 'cpp.unsupported.syntax'),

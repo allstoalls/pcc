@@ -153,12 +153,6 @@ GAPS = (
     ('address-of-a-conditional-static-constant',
      'struct S{static constexpr int k=3;static constexpr int m=4;};int f(int c){const int*q=&(c?S::k:S::m);return *q;}',
      'cpp.unsupported.static-data-members'),
-    ('conversion-to-a-pointer',
-     'struct S{int n;operator int*(){return &n;}};',
-     'cpp.unsupported.classes'),
-    ('conversion-defined-outside-its-class',
-     'struct S{int n;explicit operator int()const;};S::operator int()const{return n;}',
-     'cpp.unsupported.classes'),
 )
 
 

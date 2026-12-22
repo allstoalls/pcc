@@ -851,6 +851,39 @@
       }
     },
     {
+      "id": "cpp.conversion-functions",
+      "title": "Conversion functions to scalar types",
+      "chapter_ids": [
+        "conv",
+        "over",
+        "over.match.oper"
+      ],
+      "scope": "Implicit and explicit functions to arithmetic, enumeration and object pointer types, defined in the class or outside it, in initializers, arguments, results, assignments, conditions, casts, built-in operators and constant expressions. Not conversions to references or classes, conversion function templates, deleted ones, or a built-in operator without a single choice. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_conversion_functions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4008c8cf4dbf9f759e1080ce0682cd7dfbd704da2dc5bc681df19c661dbb7bdd",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/conversion_functions.py",
+            "sha256": "c0fd885f3f9611037c4df05f61b06806c6fdffbf37e916cb7fdd988ed303db1e"
+          },
+          {
+            "path": "pcc/frontends/cpp/dependent_template_values.py",
+            "sha256": "a7fa5ae97541636262a66026eaa5257a3f7aeba0feefdd492af4ce15f53e6b77"
+          },
+          {
+            "path": "pcc/frontends/cpp/function_names.py",
+            "sha256": "11c0c5c05c1f61a5f0498c3063304ca0ebcf078509a147ee9a327bcb12f959f9"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.half-storage",
       "title": "The binary16 storage type __fp16 on AArch64",
       "chapter_ids": [

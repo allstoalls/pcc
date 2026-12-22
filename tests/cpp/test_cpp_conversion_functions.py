@@ -1,0 +1,235 @@
+"""Implicit and explicit conversion functions to scalar types.
+
+N4659 [class.conv.fct], [over.match.conv], [over.best.ics], [conv]/4-6. A class
+object converts in initializers, arguments, results, assignments, conditions,
+constant expressions and as an operand of a built-in operator. GAPS are valid
+C++17 that is not implemented. INVALID must be rejected by both compilers.
+"""
+import pytest
+
+from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.darwin_execution import (
+    REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+)
+from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.test_cpp_owned_execution import owned_only
+
+PROGRAMS = (
+    ('initialization-and-arguments', 108, '''
+struct S { int v; operator int() const { return v; } };
+struct D { double v; operator double() const { return v; } };
+
+int twice(int x) { return x * 2; }
+long third(int a, double b, const long &c) { return a + (long)(b * 2) + c; }
+int returned(S s) { return s; }
+int cpp_test_entry() {
+    S s{7}; D d{1.5};
+    int a = s; long b = s; double c = s; const int e(s); int f{s}; bool g = s; const double &h = d;
+    int list[3] = {s, 2, s}; struct { int x; double y; } pair = {s, d};
+    int *n = new int(s); a += *n; delete n;
+    return a + b + (int)c + e + f + g + (int)(h * 2) + list[0] + list[2] + pair.x + (int)(pair.y * 2)
+         + twice(s) + third(s, d, s) + returned(s);
+}
+'''),
+    ('operators', 7742, '''
+struct S { int v; operator int() const { return v; } };
+struct D { double v; operator double() const { return v; } };
+
+int cpp_test_entry() {
+    S s{7}, t{3}; D d{2.5}; int total = 0, list[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    total += (s + 1) + (2 - s) + s * t + s / t + s % t + (s & t) + (s | 8) + (s ^ t) + (s << 1);
+    total += (s < t) + (s == 7) * 2 + (8 >= s) * 4 + (s != t) * 8 + -s + +s + ~s + !s;
+    total += (int)(s + d) + (int)(d * 4) + (int)-d + list[t] + s[list - 5] + *(list + t);
+    int *p = list; p += t; total += *p; p -= t; total += (int)(p - list);
+    total += s; total -= t; total *= t; total <<= S{1}; total |= S{1};
+    if (s) total++; while (S{0}) total = 0; for (int i = 0; i < t; i++) total++;
+    switch (s) { case 7: total += 100; break; default: total = 0; }
+    return total + (s ? 1000 : 0) + (s && t ? 2000 : 0) + (S{0} || t ? 4000 : 0) + (total ? s : 5);
+}
+'''),
+    ('temporaries', 92508621, '''
+int log_ = 0;
+struct S {
+    int v;
+    S(int a) : v(a) {}
+    S(const S &o) : v(o.v + 1) {}
+    ~S() { log_ = log_ * 3 % 1009 + v; }
+    operator int() const { log_ = log_ * 7 % 1009 + v; return v; }
+};
+S make(int a) { return S(a); }
+double half(const double &a) { return a / 2; }
+int cpp_test_entry() {
+    int x = make(3) + make(4); int y = make(5); y += make(1);
+    if (make(1)) x++;
+    const int &r = make(2); int list[4] = {1, 2, 3, 4};
+    return x * 1000 + y * 100 + r * 10 + list[make(2)] + -make(6) + (int)half(make(9)) + log_ * 100000;
+}
+'''),
+    ('choice', 11358, '''
+struct B { int v; operator int() const { return v; } };
+struct Derived : B { Derived(int a) { v = a; } };
+struct Hiding : B { operator long() const { return 90; } };
+struct Const { operator int() { return 1; } operator int() const { return 2; } };
+struct Buffer { int d[3]; operator int *() { return d; } operator const int *() const { return d; } };
+int sum(const int *p) { return p[0] + p[1] + p[2]; }
+int pick(double) { return 1; }
+int pick(const char *) { return 2; }
+enum class E { A, B };
+struct Choice { operator E() const { return E::B; } };
+int cpp_test_entry() {
+    Derived d(4); Hiding h; h.v = 5; Const m; const Const c;
+    Buffer b = {{1, 2, 3}}; const Buffer k = {{4, 5, 6}};
+    b[1] = 7; *b = 9; long l = h; int i = h; Choice e; E chosen = e;
+    int total = d + i + (int)l + m * 10 + c * 100 + sum(b) + sum(k) + b[1] + k[2] + pick(d) * 1000;
+    switch (e) { case E::B: total += 10000; break; case E::A: break; }
+    return total + (chosen == E::B) + (e == E::B);
+}
+'''),
+    ('definitions', 423, '''
+namespace N {
+struct S {
+    typedef int Value;
+    int v;
+    operator Value() const;
+    explicit operator const char *() const noexcept;
+    struct Inner { operator double(); };
+};
+S::operator Value() const { return v; }
+S::operator const char *() const noexcept { return v ? "true" : "false"; }
+}
+N::S::Inner::operator double() { return 2.5; }
+template <class T> struct Optional {
+    T value; bool present;
+    explicit operator bool() const { return present; }
+    operator T() const { return value; }
+};
+template <class T> T get(const Optional<T> &o) { return o; }
+int cpp_test_entry() {
+    N::S s{6}; N::S::Inner t; double d = t;
+    Optional<long> o{40, true}; Optional<double> p{2.5, false};
+    return s + (int)(d * 100) + static_cast<const char *>(s)[0] + (int)get(o) + (int)(get(p) * 4) + (o ? 1 : 0)
+         + (p ? 1 : 0);
+}
+'''),
+    ('constants', 6442, '''
+#include <type_traits>
+struct Three { constexpr operator int() const { return 3; } };
+struct True { constexpr operator bool() const noexcept { return true; } };
+template <int N> int number() { return N; }
+template <bool B> int truth() { return B ? 1 : 2; }
+enum { ENUMERATOR = Three{} };
+const long global = Three{};
+struct M { int a = Three{}; static constexpr int k = Three{}; };
+int defaulted(int a = Three{}) { return a; }
+constexpr int returned(Three t) { return t; }
+int tagged(std::true_type) { return 1; }
+int tagged(std::false_type) { return 2; }
+int cpp_test_entry() {
+    int list[Three{}] = {1, 2, 3}; constexpr int y = Three{}; static int n = Three{}; M m;
+    static_assert(True{}, ""); static_assert(-Three{} == -3 && returned(Three{}) == 3, "");
+    if constexpr (True{}) n++;
+    switch (list[2]) { case Three{}: n += 10; }
+    bool same = std::is_same<int, int>{}; std::integral_constant<int, 5> five;
+    return (int)sizeof(list) + number<Three{}>() + truth<True{}>() + ENUMERATOR + (int)global + m.a + M::k + defaulted()
+         + y + n * 100 + same + tagged(std::is_same<int, long>{}) + five + five() * 1000;
+}
+'''),
+    ('variable-templates', 10123, '''
+#include <type_traits>
+template <class T> int first(T a) { return std::is_same<T, int>::value * 2 + std::is_same_v<T, int>; }
+template <class T, class U> int second(T a, U b) { if constexpr (std::is_same_v<T, U>) return 1; return 0; }
+template <class T> int third(T a) { if constexpr (std::is_integral_v<T>) return 1; else return 0; }
+int cpp_test_entry() {
+    return first(1) + first(1L) * 10 + second(1, 2) * 100 + second(1, 2L) * 1000 + third('a') * 10000 + third(1.5)
+         + std::is_same_v<int, int> * 20;
+}
+'''),
+    ('class-operators', 10199, '''
+struct S { int v; operator int() const { return v; } bool operator==(const S &) const { return false; } };
+struct T {
+    int v;
+    T(int a) : v(a) {}
+    T &operator+=(int k) { v += k; return *this; }
+    T &operator=(int k) { v = k; return *this; }
+    int operator[](int i) const { return v * i; }
+    int operator()(int a, double b) const { return a * (int)b; }
+};
+int cpp_test_entry() {
+    S s{3}; T t(1); t += s; int first = t.v; t = s; T direct(s); unsigned char c = 250; c += s; double d = 1.5; d *= s;
+    return first + t.v * 10 + t[s] * 100 + t(s, s) * 1000 + direct.v + (s == s) + (s == 3) * 5 + (s != 3) + c + (int)d;
+}
+'''),
+)
+S = 'struct S{int v;operator int()const{return v;}};'
+INVALID = (
+    ('struct S{explicit operator int()const{return 1;}};int f(S s){return s;}', 'cpp.invalid-conversion'),
+    ('struct S{explicit operator int()const{return 1;}};int f(S s){return s+1;}', None),
+    ('struct S{operator int(){return 1;}};int f(const S&s){return s;}', 'cpp.invalid-conversion'),
+    ('struct S{operator int()const{return 1;}};bool*f(S s){return s;}', 'cpp.invalid-conversion'),
+    ('struct S{operator double()const{return 1;}};int f(){S s;int x{s};return x;}', None),
+    ('struct S{operator int()const{return 1;}operator long()const{return 1;}};double f(S s){return s;}',
+     'cpp.ambiguous-conversion'),
+    ('struct B{operator int()const{return 1;}operator long()const{return 1;}};double f(B b){return b+1.5;}', None),
+    ('class S{operator int()const{return 1;}};int f(S s){return s;}', 'cpp.member-access'),
+    ('struct S{operator int()const{return 1;}operator int()const{return 2;}};', 'cpp.redeclaration'),
+    ('struct S{operator int(int)const{return 1;}};', 'cpp.invalid-conversion-function'),
+    ('struct S{int v;};S::operator int()const{return v;}', 'cpp.no-matching-member'),
+    ('struct S{int v;operator int()const;};S::operator int(){return v;}', 'cpp.no-matching-member'),
+    ('struct S{operator int()const{return 3;}};int f(){int a[S{}];return 0;}', 'cpp.nonconstant-array-bound'),
+    ('struct A{A(int){}};' + S + 'int g(A);int f(S s){return g(s);}', None),
+)
+GAPS = (
+    ('struct S{int v;operator int&(){return v;}};', 'cpp.unsupported.classes'),
+    ('struct A{int a;};struct S{operator A()const{return A{1};}};', 'cpp.unsupported.classes'),
+    ('struct S{template<class T>operator T()const{return T();}};', None),
+    ('struct S{operator int()=delete;};', 'cpp.unsupported.classes'),
+)
+
+
+def units(source, target='arm64-apple-darwin'):
+    return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+    linux = units(source, 'x86_64-unknown-linux-gnu')
+    assert compile_host_cpp(linux) == compile_host_cpp(linux)
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expected, source, tmp_path, monkeypatch):
+    assert run_owned_cpp(units(source), tmp_path, monkeypatch) == expected
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
+
+
+@pytest.mark.parametrize('source,code', INVALID)
+def test_invalid_conversions_are_rejected(source, code):
+    with pytest.raises(CppDiagnostic) as caught:
+        CppParser().parse(source)
+    if code is not None:
+        assert caught.value.code == code
+
+
+@pytest.mark.parametrize('source', [row[0] for row in INVALID])
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
+    rejected, message = reference_rejects(units(source), tmp_path)
+    assert rejected, message
+
+
+@pytest.mark.parametrize('source,code', GAPS)
+def test_unimplemented_conversions_stay_diagnosed(source, code):
+    with pytest.raises(CppDiagnostic) as caught:
+        CppParser().parse(source)
+    if code is not None:
+        assert caught.value.code == code

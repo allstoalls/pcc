@@ -107,6 +107,23 @@ def _class_value(parser, condition, consequent, alternative, coord):
     return value(c_ast.TernaryOp(condition, first, second, coord), consequent.dtype, coord)
 
 
+def _to_scalar(parser, consequent, alternative, coord):
+    """[expr.cond]/4.3: a class operand becomes the type of the other, scalar one."""
+    from pcc.frontends.cpp.class_temporaries import converts
+    from pcc.frontends.cpp.conversion_functions import converted, select
+    swapped = is_class_type(alternative.dtype)
+    held, scalar = (alternative, consequent) if swapped else (consequent, alternative)
+    scalar = parser._decay_array(scalar)
+    target = unqualified(scalar.dtype)
+    if select(held.dtype, target, parser.types):
+        if converts(target, unqualified(held.dtype), scalar.lvalue, parser.types, scalar.null_pointer):
+            raise CppDiagnostic('cpp.invalid-operands', 'each conditional operand converts to the type of the other', coord)
+        held = parser._convert(converted(parser, held, target, coord), target, coord)
+        from pcc.frontends.cpp.parser import Expression
+        held = Expression(held, target)
+    return (scalar, held) if swapped else (held, scalar)
+
+
 def conditional_expression(parser, condition, consequent, alternative, coord):
     reject_pending('conditional expression', coord, condition, consequent, alternative)
     from pcc.frontends.cpp.parser import Expression
@@ -139,6 +156,9 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
                                 'conditional assignment-result lvalues require address-preserving lowering', coord)
         dtype = lvalue_dtype
     else:
+        if is_class_type(first) != is_class_type(second):
+            consequent, alternative = _to_scalar(parser, consequent, alternative, coord)
+            first, second = unqualified(consequent.dtype), unqualified(alternative.dtype)
         if is_class_type(first) or is_class_type(second):
             value = _class_value(parser, condition_node, consequent, alternative, coord)
             if value is not None:

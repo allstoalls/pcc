@@ -358,6 +358,11 @@ def _user_assignment(parser, lhs, rhs, coord):
     denoted = rhs if rhs.xvalue_object is None else rhs.xvalue_object
     copied = denoted.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
     scalar = not copied and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+    if not copied and is_class_type(rhs.dtype):
+        rhs = _assigned_scalar(parser, lhs, rhs, coord)
+        scalar = rhs is not None and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+        if rhs is None:
+            return None
     if not copied and not scalar:
         if not array_type(rhs.dtype) and not pointer_type(rhs.dtype):
             return None
@@ -407,6 +412,21 @@ def _user_assignment(parser, lhs, rhs, coord):
     result = call_member(parser, group, receiver, [argument], coord)
     address = c_ast.StmtExpr(c_ast.Compound([capture, result.discarded_node], coord), coord)
     return call_result(address, method.dtype, coord, allow_class=True)
+
+
+def _assigned_scalar(parser, lhs, rhs, coord):
+    """The scalar that another class gives the operator= selected for it, or None."""
+    from pcc.frontends.cpp.conversion_functions import converted
+    from pcc.frontends.cpp.implicit_members import assignment_candidates
+    from pcc.frontends.cpp.members import select_member_overload
+    group = assignment_candidates(parser, unqualified(lhs.dtype))
+    if group is None or not group.overloads or any(m.template_parameters for m in group.overloads):
+        return None
+    parameter, = select_member_overload(parser, group, parser._unary_expression("&", lhs, coord), [rhs],
+                                        coord).parameters
+    parameter = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
+    result = converted(parser, rhs, parameter, coord)
+    return None if result is rhs else result
 
 
 def _assign_prvalue(parser, lhs, rhs, coord):

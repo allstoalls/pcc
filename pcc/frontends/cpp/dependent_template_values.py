@@ -6,6 +6,7 @@ access, storage and value proof. This slice admits integral static constexpr
 members, not arbitrary dependent member calls or dependent type aliases.
 """
 from pcc.frontends.cpp.classes import require_complete
+from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import IntegralArgument, Pattern, ValueParameter, dependent, substitute
@@ -13,6 +14,12 @@ from pcc.frontends.cpp.templates import IntegralArgument, Pattern, ValueParamete
 
 def unsupported(coord, message):
     raise CppDiagnostic("cpp.unsupported.dependent-template-value", message, coord)
+
+
+def _ordinary_constant(symbol):
+    """A constant member of a class that is bound for each specialization."""
+    return (getattr(symbol, "static_data_member", False)
+            and symbol.constant_fact is not None and symbol.constant_fact.status == KNOWN)
 
 
 def select_static_member(owner, name, scope, coord):
@@ -25,7 +32,7 @@ def select_static_member(owner, name, scope, coord):
         scope.check_member_access(symbol, coord)
     else:
         require_member_access(scope, symbol, owner, None, coord)
-    if not getattr(symbol, "template_static_constant", False):
+    if not getattr(symbol, "template_static_constant", False) and not _ordinary_constant(symbol):
         unsupported(coord, "qualified dependent value requires an owned integral static constexpr member")
     return symbol
 
@@ -42,6 +49,10 @@ def parse_member(parser, origin, coord):
         # Nondependent lookup still happens at the definition point.
         owner = specialization(parser, origin, arguments, coord)
         symbol = select_static_member(owner, member.value, parser.scope, member.coord)
+        if _ordinary_constant(symbol) and not getattr(symbol, "template_static_constant", False):
+            return Expression(Pattern("constant-name", member.coord, (symbol, symbol.constant_fact)),
+                              symbol.dtype, True, symbol, constant_fact=symbol.constant_fact,
+                              decltype_entity=symbol.dtype)
         from pcc.frontends.cpp.class_template_static_constants import materialize
         previous = parser.template_function
         parser.template_function = None
@@ -74,4 +85,9 @@ def replay_member(parser, value, bindings, coord):
         unsupported(coord, "qualified value arguments remain dependent")
     owner = specialization(parser, origin, arguments, coord)
     symbol = select_static_member(owner, name, scope, coord)
-    return value_expression(parser, symbol, coord)
+    if getattr(symbol, "template_static_constant", False):
+        return value_expression(parser, symbol, coord)
+    from pcc.frontends.cpp.static_data_members import constant_value, object_expression
+    if getattr(symbol, "value_only_constant", False):
+        return constant_value(parser, symbol, coord)
+    return object_expression(parser, symbol, coord)

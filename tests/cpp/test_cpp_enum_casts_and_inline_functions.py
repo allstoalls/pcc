@@ -66,7 +66,7 @@ INVALID = (
     ('enum class E{A};int f(){return static_cast<E>(1);}', 'cpp.invalid-conversion'),
     ('enum E{A=1};constexpr E e=(E)2;int a[e];', 'cpp.unsupported.dynamic-initialization'),
     ('enum E{A=(E)0};', 'cpp.incomplete-enum'),
-    ('enum E{A};struct S{};int f(S s){return (E)s;}', 'cpp.unsupported.class-conversions'),
+    ('enum E{A};struct S{};int f(S s){return (E)s;}', 'cpp.invalid-conversion'),
     ('enum E{A};void g();int f(){return (E)g();}', 'cpp.void-value'),
     ('enum E{A};enum F{B};F f(E e){return e;}', 'cpp.invalid-conversion'),
     ('enum E{A};E f(int e){return E{e};}', 'cpp.unsupported.syntax'),

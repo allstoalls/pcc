@@ -145,7 +145,8 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
     if parser._accept('['):
         if parser._peek().value == ']':
             raise CppDiagnostic('cpp.unsupported.array-new', 'array-new bound inference is not implemented', coord)
-        count = parser._expression()
+        from pcc.frontends.cpp.conversion_functions import constant_operand
+        count = constant_operand(parser, parser._expression(), coord)
         parser._require_value(count)
         parser._expect(']')
         if parser._peek().value == '[':
@@ -164,6 +165,9 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
                     arguments.append(parse_constructor_argument(parser))
                 else:
                     expression = parser._expression()
+                    if not in_class_template:
+                        from pcc.frontends.cpp.conversion_functions import converted
+                        expression = converted(parser, expression, unqualified(dtype), coord, direct=True)
                     parser._require_value(expression)
                     arguments.append(parser._decay_array(expression))
                 if parser._accept(')'):

@@ -113,7 +113,8 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
                                     initializer_list.coord)
             expression = initializer_list.clauses[0]
         else:
-            expression = parser._expression()
+            from pcc.frontends.cpp.conversion_functions import converted
+            expression = converted(parser, parser._expression(), unqualified(dtype), name.coord)
         parser._require_value(expression)
         if string_pointer:
             if not isinstance(expression.node, c_ast.Constant) or expression.node.type != "string":

@@ -84,7 +84,8 @@ def bind(parser, definition):
                     from pcc.frontends.cpp.constants import known
                     member.default_initializer_fact = known(unqualified(member.dtype), 0, member.coord)
             else:
-                expression = parser._expression()
+                from pcc.frontends.cpp.conversion_functions import converted
+                expression = converted(parser, parser._expression(), unqualified(member.dtype), member.coord)
                 parser._require_value(expression)
                 member.default_initializer_node = parser._convert(expression, member.dtype, member.coord)
             if parser._peek().kind != 'EOF':

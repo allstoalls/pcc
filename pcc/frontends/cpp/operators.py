@@ -243,6 +243,8 @@ def call(parser, operator, operands, coord):
     functions = None if operator == '->' else _functions(parser, name, operands, coord)
     if group is None and functions is None:
         return None
+    if _prefers_builtin(parser, operator, operands, group, functions, coord):
+        return None
     if group is not None and pending_node(receiver.node):
         return through_object(parser, receiver, coord,
                               lambda held: call(parser, operator, (held, *arguments), coord))
@@ -260,8 +262,8 @@ def call(parser, operator, operands, coord):
 def reject_without_candidate(parser, operator, operands, coord):
     """After `call` found nothing: [over.match.oper]/3 leaves the built-in operators.
 
-    A class operand needs an implicit conversion function for one. The
-    frontend has none, except that a closure can become a function pointer.
+    No operand here has a conversion function for one. A closure without
+    captures can become a function pointer, which is not implemented.
     """
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.references import ordinary_class_result_context
@@ -297,6 +299,65 @@ def _call(parser, operator, receiver, arguments, group, functions, coord):
                                     'ranking member and non-member operator functions is not implemented', coord)
             return call_member(parser, group, address, list(arguments), coord)
     return parser._call_expression(functions, list(operands), coord)
+
+
+def _prefers_builtin(parser, operator, operands, group, functions, coord):
+    """[over.match.best]: whether the built-in operator wins over the operator functions.
+
+    A class operand reaches the built-in one by its conversion function, which
+    is worse than binding a parameter of its class. Another operand can prefer
+    the promoted type of the built-in one.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.conversion_functions import builtin_operand
+    from pcc.frontends.cpp.members import object_pointer_type, select_member_overload
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import compare
+    from pcc.frontends.cpp.sema import resolve_overload
+    from pcc.frontends.cpp.types import PointerType, ReferenceType, unqualified
+    owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
+    if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
+            operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
+                                          or owner.definition is not None and owner.definition.base is not None
+                                          for owner in owners):
+        return False
+    builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]
+    if any(dtype is None for dtype in builtin):
+        return False
+    receiver, arguments = operands[0], [parser._decay_array(operand) for operand in operands[1:]]
+    selected = parameters = None
+    if group is not None:
+        address = Expression(receiver.node, PointerType(receiver.dtype))
+        selected = _selected(lambda: select_member_overload(parser, group, address, arguments, coord))
+        if selected is not None:
+            parameters = [ReferenceType(object_pointer_type(selected).pointee), *selected.parameters]
+    if selected is None and functions is not None:
+        decayed = [parser._decay_array(operand) for operand in operands]
+        selected = _selected(lambda: resolve_overload(
+            functions, [operand.dtype for operand in decayed], parser.types, coord,
+            [operand.null_pointer for operand in decayed],
+            [operand.lvalue or operand.assignment_result for operand in decayed]))
+        if selected is not None:
+            parameters = list(selected.parameters)
+    if selected is None:
+        return True
+    orders = [compare(operand.dtype, parameter, dtype, parser.types, operand.null_pointer)
+              for operand, parameter, dtype in zip(operands, parameters, builtin)]
+    better, worse = any(order < 0 for order in orders), any(order > 0 for order in orders)
+    if better and worse or not better and not worse and selected.template_origin is None:
+        raise CppDiagnostic('cpp.ambiguous-overload',
+                            "'operator" + operator + "' and the built-in operator match equally well", coord)
+    return not better
+
+
+def _selected(resolve):
+    """The candidate that overload resolution selects, or None without a viable one."""
+    try:
+        return resolve()
+    except CppDiagnostic as error:
+        if error.code == 'cpp.no-viable-overload':
+            return None
+        raise
 
 
 def assigned_in_order(parser, receiver, argument, coord, use):

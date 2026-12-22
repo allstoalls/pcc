@@ -291,6 +291,8 @@ def _return(parser, dtype):
     coord = parser.cursor.take().coord
     expression = expression_sequence(parser)
     parser._expect(";")
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, unqualified(dtype), coord)
     parser._require_value(expression)
     parser._convert(expression, dtype, coord)
     return converted_fact(parser._constant_fact(expression), dtype, parser.types, coord)
@@ -303,6 +305,8 @@ def _if(parser, dtype):
     parser._expect("(")
     condition = parser._expression()
     parser._expect(")")
+    from pcc.frontends.cpp.conversion_functions import converted
+    condition = converted(parser, condition, "bool", coord, direct=True)
     parser._convert(condition, "bool", coord, contextual=True)
     fact = converted_fact(parser._constant_fact(condition), "bool", parser.types, coord)
     if fact.status != KNOWN:

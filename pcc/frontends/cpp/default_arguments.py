@@ -111,6 +111,8 @@ def bind(parser, record):
         if parser._peek().kind != 'EOF':
             raise CppDiagnostic('cpp.unsupported.default-argument-context',
                                 'default expression requires unimplemented grammar', parser._peek().coord)
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(parser, expression, unqualified(record.dtype), record.coord)
         parser._require_value(expression)
         node = parser._convert(expression, record.dtype, record.coord)
         dtype = unqualified(record.dtype)

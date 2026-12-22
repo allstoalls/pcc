@@ -114,7 +114,10 @@ def extended(parser, expression, reference, coord):
     from pcc.frontends.cpp.class_result_prvalues import converted
     from pcc.frontends.cpp.inheritance import derived_to_base
     from pcc.frontends.cpp.parser import Expression
-    dtype, referent = unqualified(expression.dtype), unqualified(reference.referent)
+    from pcc.frontends.cpp.conversion_functions import converted as converted_scalar
+    referent = unqualified(reference.referent)
+    expression = converted_scalar(parser, expression, referent, coord)
+    dtype = unqualified(expression.dtype)
     if not pending_node(expression.node):
         if not converts(dtype, referent, expression.lvalue, parser.types, expression.null_pointer):
             return _extended_scalar(parser, expression, reference, coord)

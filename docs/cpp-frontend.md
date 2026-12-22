@@ -421,7 +421,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | --- | --- | --- |
 | In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
 | Internal `constinit thread_local` objects | supported | An integral initializer or same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
-| General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies, separate `constexpr` declarations and conversion functions remain diagnosed under `cpp.unsupported.classes`. |
+| General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies and separate `constexpr` declarations remain diagnosed under `cpp.unsupported.classes`. |
 
 A call of a `constexpr` function in a constant expression takes its value from
 the function body, bound with the values of the arguments (`constant_calls.py`).
@@ -555,8 +555,8 @@ the next one starts. Rvalue reference members, references to functions and
 default member initializers of references are diagnosed
 ([tests](../tests/cpp/test_cpp_reference_members.py)).
 
-These uses are diagnosed: temporaries in default arguments, `c ? S(1) : S(2)`,
-implicit conversion functions, and passing such a class by value. The
+These uses are diagnosed: temporaries in default arguments, `c ? S(1) : S(2)`
+and passing such a class by value. The
 [temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
 [result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
 construction and destruction with a C++17 reference.
@@ -763,10 +763,16 @@ as `long double`, with size and alignment of eight bytes. The
 identity and execute the same program with independent platform headers.
 The Linux and Windows types remain incomplete.
 
-Explicit conversion functions to arithmetic types work when defined in the
-class, as do comparison operators. An explicit `operator bool` participates
-in conditions, built-in logical operators and direct initialization of
-`bool`. Ordinary copy initialization still requires an implicit conversion.
+A class converts to an arithmetic, enumeration or object pointer type by its
+conversion functions, which can be defined in the class or outside it. They
+apply in initializers, arguments, results, assignments, conditions, `switch`,
+casts, subscripts and as operands of built-in operators. A `constexpr` one also
+gives array bounds, template arguments, enumerators and case labels. An
+`explicit` one takes part in casts, direct initialization and, for `bool`, in
+conditions and logical operators. Conversion to a reference or a class,
+conversion function templates, and a built-in operator whose operand has
+several conversion functions with no single choice are diagnosed
+([tests](../tests/cpp/test_cpp_conversion_functions.py)).
 A `static constexpr` integral member is used
 by value: taking its address or binding a reference to it is diagnosed. Where
 the object format has no weak data (Mach-O), the same rule covers static members

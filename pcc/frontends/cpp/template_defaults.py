@@ -149,7 +149,8 @@ def bind(parser, parameter, bindings, coord):
         else:
             from pcc.frontends.cpp.retained_templates import bind_type
             parser.constant_manifest = 1
-            expression = parser._expression()
+            from pcc.frontends.cpp.conversion_functions import constant_operand
+            expression = constant_operand(parser, parser._expression(), coord)
             parser._require_value(expression)
             argument = convert_integral_argument(expression, bind_type(parser, parameter.dtype, bindings),
                                                  parser.types, coord)

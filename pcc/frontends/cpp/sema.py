@@ -46,6 +46,9 @@ class Symbol:
         self.variadic = False
         self.constexpr = False
         self.constexpr_function = False
+        # The type that a conversion function gives, and whether it is explicit.
+        self.conversion_type = None
+        self.conversion_explicit = False
         # The definition that a call in a constant expression evaluates
         # (constant_calls.py), and the value of a parameter meanwhile.
         self.constant_body = None

@@ -37,6 +37,8 @@ def parse_switch(parser):
         raise CppDiagnostic("cpp.unsupported.switch-init-statement",
                             "switch init-statements require separate lifetime scopes", parser._peek().coord)
     parser._expect(")")
+    from pcc.frontends.cpp.conversion_functions import constant_operand
+    condition = constant_operand(parser, condition, token.coord)
     parser._require_value(condition, allow_class=True)
     dtype = unqualified(condition.dtype)
     if is_class_type(dtype):
@@ -104,7 +106,8 @@ def parse_case(parser):
         context.has_default = True
         expression = None
     else:
-        expression = parser._expression()
+        from pcc.frontends.cpp.conversion_functions import constant_operand
+        expression = constant_operand(parser, parser._expression(), token.coord)
         source = unqualified(expression.dtype)
         if not (parser.types.integral_operand(source) or is_enum_type(source)):
             raise CppDiagnostic("cpp.case-type", "case requires an integral or enumeration constant", token.coord)

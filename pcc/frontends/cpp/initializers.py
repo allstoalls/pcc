@@ -108,6 +108,15 @@ def check_list_conversion(expression, dtype, types, coord):
               else PointerType(expression.dtype) if function_type(expression.dtype)
               else unqualified(expression.dtype))
     destination = unqualified(dtype)
+    from pcc.frontends.cpp.conversion_functions import select
+    functions = select(source, destination, types)
+    if len(functions) > 1:
+        raise CppDiagnostic("cpp.ambiguous-conversion", "several conversion functions convert equally well", coord)
+    if functions:
+        # The result of the function is the source of the standard conversion.
+        from pcc.frontends.cpp.references import call_result
+        result = unqualified(functions[0].conversion_type)
+        return check_list_conversion(call_result(None, result, coord, selected=functions[0]), dtype, types, coord)
     from pcc.frontends.cpp.function_pointers import overloaded, pointer_to_function
     if overloaded(expression):
         if pointer_to_function(destination):
