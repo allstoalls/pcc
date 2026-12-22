@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -217,10 +219,34 @@ def test_stdlib_ast_lifter_preserves_interleaved_call_operand_order() -> None:
     )
 
 
+def _pcc_modules_imported_by(program: str) -> dict[str, str]:
+    """Module name to source path of the pcc modules that ``program`` imports,
+    directly or through the module level of another one."""
+    root = Path(__file__).resolve().parents[2]
+    found: dict[str, str] = {}
+    pending = [program]
+    while pending:
+        nodes: list[ast.AST] = list(ast.parse(pending.pop()).body)
+        names: list[str] = []
+        while nodes:
+            node = nodes.pop()
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                continue
+            nodes.extend(ast.iter_child_nodes(node))
+            if isinstance(node, ast.Import):
+                names += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names += [str(node.module)] + [f"{node.module}.{alias.name}" for alias in node.names]
+        for name in names:
+            path = root.joinpath(*name.split(".")).with_suffix(".py")
+            if name.startswith("pcc.") and name not in found and path.is_file():
+                found[name] = str(path)
+                pending.append(path.read_text(encoding="utf-8"))
+    return found
+
+
 @pytest.mark.integration
-def test_native_ast_wire_uses_shared_contract_all_gcs(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
-) -> None:
+def test_native_ast_wire_uses_shared_contract_all_gcs(tmp_path, pcc_runtime_archive) -> None:
     source = tmp_path / "wire_contract.py"
     binary = tmp_path / "wire_contract"
     # The host produces canonical short escapes. A provider-only roundtrip
@@ -238,8 +264,14 @@ def test_native_ast_wire_uses_shared_contract_all_gcs(
     program = program.replace("__ESCAPE_POINTS__", "[8, 12, 9, 10, 13, 34, 92, 0, 31]")
     program = program.replace("__DIRECT_WIRE_PATH__", repr(str(tmp_path / "direct-wire.json")))
     source.write_text(program)
-    python_program_compiler(
-        str(source), str(binary), backend="self",
+    # A compiled program does not contain the compiler's modules, so this one
+    # brings those it imports as sources of its own.
+    from pcc.frontends.python.pipeline import compile_python_multi
+
+    modules = _pcc_modules_imported_by(program)
+    compile_python_multi(
+        [str(source), *modules.values()], str(binary), backend="self",
+        entry_module="wire_contract", module_names=["wire_contract", *modules],
         runtime_archive=str(pcc_runtime_archive),
     )
     for gc in (0,):

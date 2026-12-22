@@ -276,6 +276,8 @@ def test_no_log_generator_group_finalization_and_cleanup_matches_reference(tmp_p
     monkeypatch.setenv("PCC_INLINE_GENERATOR_FRAMES", "1")
     monkeypatch.setenv("PCC_LOG", "")
     monkeypatch.setenv("PCC_GC_REFCOUNT_PROVENANCE_PROBE", "0")
+    # The text route: the default one hands the linker no IR text to check.
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
     executable = tmp_path / "frame_group_finalizers"
     from pcc.frontends.python import pipeline
     original_link = pipeline._link_with_self_backend_ir_texts

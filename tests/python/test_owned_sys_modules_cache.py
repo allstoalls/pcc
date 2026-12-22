@@ -306,6 +306,7 @@ class ExtensionMemory(CacheMemory):
         self.definition = self.malloc(32)
         self.definition.fields[0] = "pcc_capi_moduledef_marker"
         self.ns.update(
+            c_abi_typed_export=lambda *_signature: lambda function: function,
             atomic_load_i64=self.extension_atomic_load,
             atomic_store_i64=self.extension_atomic_store,
             atomic_cas_i64=self.extension_atomic_cas,

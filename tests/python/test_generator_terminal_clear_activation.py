@@ -249,6 +249,8 @@ def test_terminal_native_reference_and_actual_optimized_linker_input(tmp_path, m
     monkeypatch.setenv("PCC_INLINE_GENERATOR_FRAMES", "1")
     monkeypatch.setenv("PCC_LOG", "")
     monkeypatch.setenv("PCC_GC_REFCOUNT_PROVENANCE_PROBE", "0")
+    # The text route: the default one hands the linker no IR text to check.
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
     original = pipeline._link_with_self_backend_ir_texts
     saved = []
     def observe(texts, *args, **kwargs):
@@ -386,7 +388,7 @@ def test_native_transitive_finalizer_and_weakref_range_is_rejected(tmp_path, pcc
         statuses[str(backend)] = "RUNNING"
         status_path.write_text(json.dumps(statuses, indent=2) + "\n")
         try:
-            result = _run(executable, backend)
+            result = _run(executable, PCC_GC_BACKEND=str(backend))
             (tmp_path / ("transitive-gc" + str(backend) + ".stdout")).write_text(result.stdout)
             (tmp_path / ("transitive-gc" + str(backend) + ".stderr")).write_text(result.stderr)
             assert (result.returncode, result.stdout, result.stderr) == (

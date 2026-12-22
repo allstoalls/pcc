@@ -38,7 +38,9 @@ def test_pcc_log_alloc_covers_scalar_class_func_weakref_exception_paths(tmp_path
             PyObject *z = py_complex_new(1.0, 2.0);
             PyObject *fn = py_func_new((void *)dummy_func, NULL);
             PyObject *exc = py_exc_new(1 /* PY_EXC_EXCEPTION */, "bad");
-            PyObject *wr = py_weakref_new(s, NULL);
+            /* A str has no weak references, a function does. */
+            PyObject *wr = py_weakref_new(fn, NULL);
+            if (wr == NULL) return 2;
 
             py_decref(wr);
             py_decref(exc);

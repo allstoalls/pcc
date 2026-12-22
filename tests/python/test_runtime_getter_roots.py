@@ -618,6 +618,8 @@ def _install_missing_field_dynamic_dict(memory, *, found=False, fail=''):
         '_dynamic_attr_slot': lambda inst: memory.add(inst, offset),
         'py_str_new': new_key,
         'py_dict_get': get_item,
+        # The lookup by name bytes leaves this dictionary to the general probe.
+        'pcc_dict_get_name_bytes': lambda dyn, text, length, output: -1,
     })
     return dynamic
 
@@ -706,6 +708,8 @@ def test_missing_field_getattr_keeps_method_key_and_arguments_current(phase, raw
     if method_name == '__getattribute__':
         memory.namespace['_no_getattribute_known'] = lambda cls: 0
         memory.namespace['py_obj_getattr'] = memory.namespace['py_instance_getattr']
+        # The model's class is no exception class.
+        memory.namespace['py_exc_has_member'] = lambda cls, name: 0
 
     def new_key(name, length):
         memory.gc('callback_key')
@@ -840,6 +844,7 @@ def test_missing_field_custom_getattribute_fallback_preserves_alias_leases(phase
     calls = []
     memory.namespace.update({
         '_no_getattribute_known': lambda cls: 0,
+        'py_exc_has_member': lambda cls, name: 0,  # no exception class
         'py_obj_getattr': memory.namespace['py_instance_getattr'],
         '_class_lookup_in_mro': lambda cls, name: memory.resolve(method if name == '__getattribute__' else fallback),
         'py_str_new': lambda name, length: memory.make(abi.PY_TYPE_STR),
