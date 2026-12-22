@@ -62,3 +62,27 @@ def test_windows_abspath_does_not_manage_the_full_path_buffer(tmp_path):
     assert "ternary.else.retain" not in body
     assert "@pcc_gc_resolve_owned_ptr(" not in body
     assert "%result.addr" not in body
+
+
+def test_conditional_with_a_c_string_is_not_managed(tmp_path):
+    """The extern's result is a C string as well: a retain would write a
+    reference count over its first bytes."""
+    source = tmp_path / "raw_text.py"
+    source.write_text('''__pcc_runtime_port__ = True
+
+from pcc.extern import c_abi_typed_export, c_ptr, extern
+from pcc.unsafe import cstr, store_ptr
+
+text_of = extern("py_str_utf8", (c_ptr,), c_ptr)
+
+
+@c_abi_typed_export("raw_text_store", "void", ("ptr", "ptr", "i64"))
+def raw_text_store(target, value, named: int) -> None:
+    store_ptr(target, 0, text_of(value) if named != 0 else cstr(""))
+    store_ptr(target, 8, cstr("") if named != 0 else text_of(value))
+''')
+    output = tmp_path / "raw_text.ll"
+    _compile_runtime_module("raw_text", str(source), str(output), "arm64-apple-darwin")
+    body = _function_ir(output.read_text(), "raw_text_store")
+    assert body.count("@py_str_utf8(") == 2
+    assert "retain" not in body and "decref" not in body

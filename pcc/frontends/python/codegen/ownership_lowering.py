@@ -727,6 +727,10 @@ class OwnershipLoweringMixin:
         ]
         return len(matches) == 1
 
+    def _is_c_string_literal(self, expr: Expr) -> bool:
+        return (isinstance(expr, Call) and isinstance(expr.func, Name)
+                and self._unsafe_intrinsic_for_name(expr.func.ident) == "cstr")
+
     def _expr_returns_unsafe_raw_pointer(self, expr: Expr) -> bool:
         if isinstance(getattr(expr, "ty", None), RawPointerType):
             return True
@@ -742,9 +746,12 @@ class OwnershipLoweringMixin:
             # The result is a raw pointer only if both possible values are.
             # In particular, `cstr(a) if flag else cstr(b)` must not cross
             # the managed ternary retain path in a freestanding function.
-            return self._expr_returns_unsafe_raw_pointer(
-                expr.then_e
-            ) and self._expr_returns_unsafe_raw_pointer(expr.else_e)
+            if (self._expr_returns_unsafe_raw_pointer(expr.then_e)
+                    and self._expr_returns_unsafe_raw_pointer(expr.else_e)):
+                return True
+            # A C string is never an object, so the other value, which may
+            # come from an ordinary extern declaration, is not one either.
+            return self._is_c_string_literal(expr.then_e) or self._is_c_string_literal(expr.else_e)
         if not isinstance(expr, Call):
             return False
         if not isinstance(expr.func, Name):
