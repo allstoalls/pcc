@@ -115,6 +115,8 @@ py_obj_getitem       = extern("py_obj_getitem",       (c_ptr, c_ptr),           
 
 py_user_hash_dispatch = extern("py_user_hash_dispatch", (c_ptr, c_ptr),            c_int64)
 py_user_contains_dispatch = extern("py_user_contains_dispatch", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_eq_dispatch = extern("py_user_eq_dispatch", (c_ptr, c_ptr),               c_int64)
 # CPython weakref_hash/weakref_richcompare: referent hash and equality.
 py_weakref_hash = extern("py_weakref_hash", (c_ptr,), c_int64)
@@ -2956,6 +2958,39 @@ def py_obj_sorted(x):
 
 # ---- Membership -----------------------------------------------------
 
+def _iterated_contains(container, item) -> int:
+    """Membership without a ``__contains__`` (Language Reference 6.10.2):
+    whether an item that ``iter(container)`` yields is ``item`` or equals it.
+    The iterator is consumed up to that item, and an object that is not
+    iterable raises TypeError. 0 with the exception set on failure."""
+    iterator = py_obj_iter(container)
+    if ptr_is_null(iterator) != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0:  # TypeError
+            py_clear_exception()
+            py_raise_type_named_error(
+                cstr("argument of type '"), container, cstr("' is not a container or iterable"))
+        return 0
+    found: int = 0
+    done: int = 0
+    while done == 0:
+        element = py_obj_next(iterator)
+        if ptr_is_null(element) != 0:
+            done = 1
+            if py_err_occurred() != 0:
+                if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:  # StopIteration
+                    py_clear_exception()
+        else:
+            found = py_obj_eq(element, item)
+            py_decref(element)
+            if py_err_occurred() != 0:
+                found = 0
+                done = 1
+            elif found != 0:
+                done = 1
+    py_decref(iterator)
+    return found
+
+
 @c_abi_export("py_obj_contains_borrowed")
 def py_obj_contains_borrowed(container_slot, needle) -> int:
     """``needle in container`` for a stable borrowed parameter's slot.
@@ -3024,8 +3059,18 @@ def py_obj_contains(container, item) -> int:
             return 0  # the slot's exception stays set
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
         # ``item in cls`` calls the metaclass's __contains__ (enum classes).
-        return py_user_contains_dispatch(container, item, null())
-    return 0
+        selected = stack_alloc(8)
+        store_i64(selected, 0, 0)
+        answer: int = py_user_contains_dispatch(container, item, selected)
+        if load_i64(selected, 0) != 0:
+            if py_err_occurred() != 0 and py_obj_special_state(container, cstr("__contains__")) == 2:
+                # ``__contains__ = None`` opts out, without the iteration below.
+                py_clear_exception()
+                py_raise_type_named_error(cstr("'"), container, cstr("' object is not a container"))
+            return answer
+        if py_err_occurred() != 0:
+            return 0
+    return _iterated_contains(container, item)
 
 
 # ---- slice: compared and hashed as (start, stop, step) --------------------
