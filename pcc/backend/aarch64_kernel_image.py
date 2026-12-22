@@ -234,7 +234,7 @@ def symbol_references(objects) -> tuple[set[str], set[str]]:
 
 
 def link_kernel_image(objects, *, load_address: int,
-                      stack_size: int = DEFAULT_STACK_SIZE) -> bytearray:
+                      stack_size: int = DEFAULT_STACK_SIZE) -> bytes:
     """Link kernel objects for LOAD_ADDRESS, with identical virtual and physical addresses."""
     from .arm64_elf_driver import assemble_file
 
