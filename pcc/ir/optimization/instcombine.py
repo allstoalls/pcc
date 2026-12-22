@@ -64,6 +64,7 @@ from .simplifycfg import (
     _module_context_for_function,
     _split_functions,
 )
+from .text_tokens import replace_local_names
 
 
 _BINOP_RE = re.compile(
@@ -203,6 +204,11 @@ def _format_scaled_value(
     base: str,
     scale: object,
 ) -> str:
+    # Two in-range factors can combine to one outside the type: x + x * -1
+    # spelled as 2**N - 1 has the factor 2**N, which is 0, not a shift by N.
+    width = int(ty[1:])
+    if scale >= power_of_two(width) or scale < -power_of_two(width - 1):
+        scale = signed_value(scale, width)
     if scale == 0:
         return f"{indent}%{result} = add{flags} {ty} 0, 0\n"
     if scale == -1:
@@ -459,51 +465,28 @@ def _combine_add_same_base(state: _CombineState, idx: int, info: dict[str, str])
         and (lhs_affine[1] != 0 or rhs_affine[1] != 0)
     ):
         combined_const = lhs_affine[1] + rhs_affine[1]
-        tmp_name = _unique_ssa_name("reass.add", ssa_names)
-        rhs_info = binops.get(rhs[1:]) if rhs.startswith("%") else None
-        reuse_rhs_name = (
-            rhs_info is not None
-            and rhs_info["op"] in {"add", "sub"}
-            and rhs_info["ty"] == ty
-        )
-        if reuse_rhs_name:
-            tmp_name = rhs[1:]
-            lines[rhs_info["line_idx"]] = _format_line(
-                indent=rhs_info["indent"],
-                result=tmp_name,
+        if combined_const == 0:
+            lines[idx] = _format_line(
+                indent=info["indent"],
+                result=result,
                 op="shl",
-                flags=rhs_info["flags"],
+                flags=flags,
                 ty=ty,
                 lhs=lhs_affine[0],
                 rhs="1",
             )
-        if combined_const == 0:
-            if tmp_name == result:
-                lines[idx] = _format_line(
-                    indent=info["indent"],
-                    result=result,
-                    op="shl",
-                    flags=flags,
-                    ty=ty,
-                    lhs=lhs_affine[0],
-                    rhs="1",
-                )
-            else:
-                replacements[result] = f"%{tmp_name}"
-                lines[idx] = ""
         else:
-            prefix = ""
-            if not reuse_rhs_name:
-                prefix = _format_line(
-                    indent=info["indent"],
-                    result=tmp_name,
-                    op="shl",
-                    flags=flags,
-                    ty=ty,
-                    lhs=lhs_affine[0],
-                    rhs="1",
-                )
-            lines[idx] = prefix + _format_line(
+            # Other users may still need the operands' own definitions.
+            tmp_name = _unique_ssa_name("reass.add", ssa_names)
+            lines[idx] = _format_line(
+                indent=info["indent"],
+                result=tmp_name,
+                op="shl",
+                flags=flags,
+                ty=ty,
+                lhs=lhs_affine[0],
+                rhs="1",
+            ) + _format_line(
                 indent=info["indent"],
                 result=result,
                 op="add",
@@ -741,31 +724,16 @@ def _combine_sub(state: _CombineState, idx: int, info: dict[str, str]) -> bool:
         and lhs_affine[0] == rhs_not_base
         and lhs_affine[1] != 0
     ):
-        tmp_name = lhs[1:] if lhs.startswith("%") else _unique_ssa_name("reass.add", ssa_names)
-        lhs_info = binops.get(lhs[1:]) if lhs.startswith("%") else None
-        if lhs_info is not None and lhs_info["op"] in {"add", "sub"} and lhs_info["ty"] == ty:
-            lines[lhs_info["line_idx"]] = _format_line(
-                indent=lhs_info["indent"],
+        tmp_name = _unique_ssa_name("reass.add", ssa_names)
+        lines[idx] = (
+            _format_line(
+                indent=info["indent"],
                 result=tmp_name,
                 op="shl",
-                flags=lhs_info["flags"],
+                flags=flags,
                 ty=ty,
                 lhs=rhs_not_base,
                 rhs="1",
-            )
-        lines[idx] = (
-            (
-                ""
-                if lhs_info is not None and lhs_info["op"] in {"add", "sub"} and lhs_info["ty"] == ty
-                else _format_line(
-                    indent=info["indent"],
-                    result=tmp_name,
-                    op="shl",
-                    flags=flags,
-                    ty=ty,
-                    lhs=rhs_not_base,
-                    rhs="1",
-                )
             )
             + _format_line(
                 indent=info["indent"],
@@ -2348,7 +2316,6 @@ def _rewrite_function(
             )
             state.changed = True
         binops[match.group("result")] = {
-            "line_idx": idx,
             "indent": match.group("indent"),
             "result": match.group("result"),
             "op": match.group("op"),
@@ -2399,6 +2366,10 @@ def _rewrite_function(
                 )
                 state.changed = True
                 continue
+
+            # The flags promise that this operation does not wrap. A rewrite
+            # has other operands, so keeping them could introduce poison.
+            info["flags"] = ""
 
             if op == "add":
                 if _combine_add_same_base(state, idx, info):
@@ -2489,15 +2460,12 @@ def _rewrite_function(
             continue
 
     if replacements:
-        text = "".join(lines)
-        for _ in range(8):
-            next_text = text
-            for name, rep in replacements.items():
-                next_text = re.sub(r"%" + re.escape(name) + r"\b", rep, next_text)
-            if next_text == text:
-                break
-            text = next_text
-        lines = text.splitlines(keepends=True)
+        for name in replacements:
+            value = replacements[name]
+            while value.startswith("%") and value[1:] in replacements:
+                value = replacements[value[1:]]
+            replacements[name] = value
+        lines = replace_local_names("".join(lines), replacements).splitlines(keepends=True)
 
     if not state.changed:
         return fn_text, False
