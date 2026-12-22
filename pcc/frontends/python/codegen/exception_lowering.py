@@ -39,7 +39,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_store_owned_target,
 )
 from pcc.frontends.python.codegen.generator_lowering import (
-    emit_generator_context_leaves, emit_generator_terminal_frame_clear,
+    emit_generator_context_leaves, emit_generator_terminal_frame_clear, funcdef_has_source_yield,
 )
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
@@ -2350,6 +2350,13 @@ class ExceptionLoweringMixin:
                 self.runtime["py_gen_set_done"],
                 [self._generator_current_object(self._generator_ctx_stack[-1])],
             )
+            # An ordinary function that can park is resumable too, but a
+            # StopIteration leaves it unchanged.
+            fd = self.current_func_def
+            if fd is not None and (fd.is_async or funcdef_has_source_yield(fd)):
+                self.builder.call(
+                    self.runtime["py_gen_convert_stop"], [ir.Constant(_I64, 1 if fd.is_async else 0)],
+                )
             # Escaping throw() and close() take err.exit, bypassing both
             # normal resume exits. Restore the caller before retiring slots.
             emit_generator_context_leaves(self, self._generator_ctx_stack[-1])

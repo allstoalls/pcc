@@ -29,6 +29,8 @@ not rebuilding all of CPython.
 | `json` | stub | loads/dumps for JSON subset used by pcc |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
 | `functools` | skeleton | lru_cache, wraps, partial |
+| `contextlib` | skeleton+ | `contextmanager`, `asynccontextmanager`, `closing`, `aclosing`, `nullcontext`, `suppress` and a basic `ExitStack` |
+| `_pcc_async` | provider | Async generator objects and the builtins `aiter` and `anext`; the compiler adds it to programs that need it |
 | `itertools` | skeleton | chain, repeat, islice |
 | `collections` | skeleton | OrderedDict, defaultdict, Counter without its multiset operators, deque; `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.0's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.0/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). This does not extend the pickle wire formats. |
@@ -42,7 +44,8 @@ not rebuilding all of CPython.
 | `xml.sax.saxutils` | finite port | `escape`, `unescape` and `quoteattr` with custom entities. SAX parsing and stream I/O are outside this port. |
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
-| `time` | stub | binds libc via extern (time, monotonic, sleep) |
+| `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
+| `resource` | finite port | `getrusage`, `getrlimit`, `setrlimit` and `getpagesize` on macOS and Linux |
 | `string` | skeleton | ascii_lowercase/uppercase/digits constants |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |

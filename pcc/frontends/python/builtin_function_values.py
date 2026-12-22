@@ -26,6 +26,9 @@ from pcc.frontends.python.py_ast import (
 BUILTIN_VALUE_PREFIX = "__pcc_builtin_value_"
 BUILTIN_HELPER_PREFIX = "__pcc_builtin_"
 BUILTIN_SOURCE_FILE = "<pcc-builtins>"
+# What a lowered async generator calls (async_generators.py).
+ASYNC_GENERATOR_HELPER = BUILTIN_HELPER_PREFIX + "async_generator"
+ASYNC_YIELD_HELPER = BUILTIN_HELPER_PREFIX + "async_yield"
 
 _HELPERS = {
     "exactly_one": \
@@ -87,6 +90,16 @@ _HELPERS = {
     if name == "quit":
         return _sitebuiltins.quit
     return _sitebuiltins.exit
+''',
+    "async_generator": \
+'''def __pcc_builtin_async_generator(function, arguments, name):
+    import _pcc_async
+    return _pcc_async.async_generator(function, arguments, name)
+''',
+    "async_yield": \
+'''def __pcc_builtin_async_yield(value):
+    import _pcc_async
+    return _pcc_async.Yielded(value)
 ''',
     "min_max": \
 '''def __pcc_builtin_min_max(name, args, kwargs, want_max):
@@ -230,6 +243,19 @@ _SOURCES = {
             "    if len(args) < 2 and \"start\" not in kwargs:\n"
             "        return sum(values[0])\n"
             "    return sum(values[0], values[1])\n"),
+    "aiter": (("exactly_one",),
+              "def " + BUILTIN_VALUE_PREFIX + "aiter(*args, **kwargs):\n"
+              "    __pcc_builtin_exactly_one(\"aiter\", args, kwargs)\n"
+              "    import _pcc_async\n"
+              "    return _pcc_async.aiter(args[0])\n"),
+    "anext": (("positional",),
+              "def " + BUILTIN_VALUE_PREFIX + "anext(*args, **kwargs):\n"
+              "    __pcc_builtin_positional(\"anext\", args, kwargs, 1, 2)\n"
+              "    import _pcc_async\n"
+              "    waited = _pcc_async.anext(args[0])\n"
+              "    if len(args) == 1:\n"
+              "        return waited\n"
+              "    return _pcc_async.anext_or_default(waited, args[1])\n"),
     # Their module parses and runs source text; see _pcc_eval.
     "compile": ((),
                 "def " + BUILTIN_VALUE_PREFIX + "compile(*args, **kwargs):\n"
@@ -328,7 +354,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("compile", "eval", "exec", "input")
+_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -496,6 +522,11 @@ def _global_names(body, names: set) -> None:
             _global_names(node.body, names)
 
 
+def global_names(body, names: set) -> None:
+    """Add the names the ``global`` statements in ``body`` declare."""
+    _global_names(body, names)
+
+
 def _module_bound_names(body, names: set) -> None:
     """Add the names ``body`` binds in the module namespace.
 
@@ -611,6 +642,11 @@ def _parse_function(name: str, source: str) -> FuncDef:
         _PARSED[name] = function
         return function
     raise TypeError("builtin function source must start with a function definition")
+
+
+def builtin_helper_definition(name: str) -> FuncDef:
+    """The definition of the helper function ``name``, prefix included."""
+    return _parse_function(name, _HELPERS[name[len(BUILTIN_HELPER_PREFIX):]])
 
 
 _RAW_MODULE_DIRECTIVES = ("__pcc_freestanding__", "__pcc_runtime_port__")

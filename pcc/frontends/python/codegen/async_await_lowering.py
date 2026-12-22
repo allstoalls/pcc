@@ -1,4 +1,5 @@
-"""Await delegation through persistent owning slots, including throw/send."""
+"""Delegation of ``await`` and ``yield from`` through persistent owning slots,
+including throw/send."""
 
 from pcc.ir.compat import ir
 
@@ -8,6 +9,15 @@ _I64 = ir.IntType(64)
 
 
 def emit_resumable_await(host, expr):
+    return emit_resumable_delegation(host, expr, "py_await_iterator")
+
+
+def emit_resumable_delegation(host, expr, start):
+    """The result of the iterator that ``start`` makes of ``expr``'s operand.
+
+    The iterator's values are the function's own; what the function is sent
+    or thrown goes to the iterator (PEP 380).
+    """
     previous = host._current_try_err_block()
     target = previous if previous is not None else host._ensure_fn_err_exit()
     saved_cpy = host._cpy_operand_cleanup_block
@@ -35,7 +45,7 @@ def emit_resumable_await(host, expr):
         roots.append(source)
         host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
         host._cpy_operand_cleanup_block = host._try_err_block
-        host._slot_call_runtime_call("py_await_iterator", (source,), result_slot=child, span=expr.span)
+        host._slot_call_runtime_call(start, (source,), result_slot=child, span=expr.span)
         host._release_slot_call_roots((source,))
 
         fn = host.current_function

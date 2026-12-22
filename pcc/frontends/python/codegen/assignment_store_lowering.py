@@ -11,6 +11,7 @@ from pcc.frontends.python.py_ast import (
     Attr,
     DynType,
     Expr,
+    FloatType,
     IntType,
     ListExpr,
     Name,
@@ -671,10 +672,23 @@ class AssignmentStoreLoweringMixin:
         # (out-of-range list store -> IndexError, an immutable container);
         # without this check the pending exception skips the enclosing
         # try/except and corrupts later dispatch.
-        self._emit_post_call_err_check(target.span)
-        if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in self._cpy_values:
-                self._gc_release(v_obj)
+        owned = self._owned_operands(((k_obj, target.idx), (obj, target.obj))) + self._owned_store_value(
+            value, v_obj, value_ty, release_value)
+        self._emit_post_call_err_check(target.span, release_on_error=owned)
+        self._release_operands(owned)
+
+    def _owned_store_value(
+        self, value: ir.Value, boxed: ir.Value, value_ty: Type, release_value: bool,
+    ) -> tuple[ir.Value, ...]:
+        """The stored value, if the statement has to release it: the target
+        takes its own reference."""
+        if not isinstance(boxed.type, ir.PointerType) or boxed in self._cpy_values:
+            return ()
+        if isinstance(value_ty, (IntType, FloatType)):
+            self._note_scalar_box(value, boxed)
+        if release_value or (boxed is not value and self._value_is_owned_object(boxed)):
+            return (boxed,)
+        return ()
 
     def _store_value_at_attr(
         self,
@@ -715,11 +729,12 @@ class AssignmentStoreLoweringMixin:
             [obj, name_ptr, v_obj],
             name=self._fresh(f"setattr.{target.name}.rc"),
         )
+        # The status is in hand, so the operands end before its check, on
+        # both edges.
+        self._release_operands(self._owned_operands(((obj, target.obj),)) + self._owned_store_value(
+            value, v_obj, value_ty, release_value))
         self._emit_attribute_error_if_status_failed(
             status,
             target.name,
             target.span,
         )
-        if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in self._cpy_values:
-                self._gc_release(v_obj)

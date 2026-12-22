@@ -883,6 +883,12 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.async_generators"] = {
+        "lower_async_generators": _function_export(
+            ("dyn",), (("dyn",), ("dyn",)),
+            (_export_arg("module", ("dyn",)), _export_arg("filename", ("dyn",))),
+        ),
+    }
     out["pcc.frontends.python.builtin_function_values"] = {
         "inject_builtin_function_values": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),

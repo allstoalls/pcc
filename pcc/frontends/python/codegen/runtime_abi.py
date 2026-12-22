@@ -946,6 +946,7 @@ def _runtime_signatures_part_22():
     "py_gen_state": (_I64, [_PYOBJ], False),
     "py_gen_set_state": (_VOID, [_PYOBJ, _I64], False),
     "py_gen_set_done": (_VOID, [_PYOBJ], False),
+    "py_gen_convert_stop": (_VOID, [_I64], False),
     "py_gen_is_done": (_I64, [_PYOBJ], False),
     "py_gen_finish": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # ---- Native coroutine shell objects ----------------------------

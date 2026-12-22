@@ -2638,7 +2638,7 @@ class Parser:
                     # ``f(x for y in z)`` — generator comprehension as
                     # the sole argument. The grammar allows a bare
                     # ``for`` right after the first expression.
-                    if self._peek().kind == TK_KEYWORD and self._peek().text == "for":
+                    if self._at_comp_for():
                         gens = self._parse_comp_for()
                         args.append(
                             _Comp(
@@ -2751,11 +2751,7 @@ class Parser:
                 return _Tuple(elems=[], line=t.line)
             first = self._parse_list_item()
             # Generator expression: ``(x for y in z)``.
-            if (
-                self._peek().kind == TK_KEYWORD
-                and self._peek().text == "for"
-                and not isinstance(first, _Starred)
-            ):
+            if self._at_comp_for() and not isinstance(first, _Starred):
                 gens = self._parse_comp_for()
                 self._expect(TK_OP, ")")
                 return _Comp(kind="gen", elt=first, generators=gens, line=t.line)
@@ -2777,11 +2773,7 @@ class Parser:
                 return _List(elems=[], line=t.line)
             first = self._parse_list_item()
             # List comprehension: ``[expr for ...]``.
-            if (
-                self._peek().kind == TK_KEYWORD
-                and self._peek().text == "for"
-                and not isinstance(first, _Starred)
-            ):
+            if self._at_comp_for() and not isinstance(first, _Starred):
                 gens = self._parse_comp_for()
                 self._expect(TK_OP, "]")
                 return _Comp(kind="list", elt=first, generators=gens, line=t.line)
@@ -2837,7 +2829,7 @@ class Parser:
             if self._accept(TK_OP, ":"):
                 # Dict literal or dict comprehension.
                 v = self._parse_expr()
-                if self._peek().kind == TK_KEYWORD and self._peek().text == "for":
+                if self._at_comp_for():
                     gens = self._parse_comp_for()
                     self._expect(TK_OP, "}")
                     elt = (first, v)
@@ -2857,7 +2849,7 @@ class Parser:
                     values.append(self._parse_expr())
                 self._expect(TK_OP, "}")
                 return _Dict(keys=keys, values=values, line=t.line)
-            if self._peek().kind == TK_KEYWORD and self._peek().text == "for":
+            if self._at_comp_for():
                 gens = self._parse_comp_for()
                 self._expect(TK_OP, "}")
                 return _Comp(kind="set", elt=first, generators=gens, line=t.line)
@@ -2882,16 +2874,34 @@ class Parser:
             return self._pos(_Starred(value=val, is_kw=False, line=t.line), start)
         return self._parse_expr()
 
+    def _at_comp_for(self) -> bool:
+        """Whether a comprehension's first clause starts here."""
+        t = self._peek()
+        if t.kind != TK_KEYWORD:
+            return False
+        if t.text == "async":
+            t = self._peek(1)
+            return t.kind == TK_KEYWORD and t.text == "for"
+        return t.text == "for"
+
     def _parse_comp_for(self) -> list:
-        """Parse one or more ``for <target> in <iter> [if <cond>]`` clauses."""
+        """Parse one or more ``[async] for <target> in <iter> [if <cond>]``
+        clauses. An async clause's iterable is a call of ``__async_iter__``,
+        which async_generators.py lowers."""
         gens: list = []
-        while self._peek().kind == TK_KEYWORD and self._peek().text == "for":
+        while self._at_comp_for():
+            start = self.pos
+            line = self._peek().line
+            is_async = self._accept(TK_KEYWORD, "async")
             self._advance()
             target = self._parse_for_target()
             self._expect(TK_KEYWORD, "in")
             # Disjunction rather than full expr to avoid swallowing
             # the trailing ``if``/``for``.
             it = self._parse_or()
+            if is_async:
+                it = self._pos(
+                    _Call(func=self._pos(_Name("__async_iter__", line), start), args=[it], line=line), start)
             ifs: list = []
             while self._peek().kind == TK_KEYWORD and self._peek().text == "if":
                 self._advance()

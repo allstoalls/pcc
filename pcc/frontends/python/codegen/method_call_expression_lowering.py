@@ -547,6 +547,7 @@ class MethodCallExpressionLoweringMixin:
         if release_receiver:
             self._gc_release(obj_val)
         self._emit_post_call_err_check(span)
+        self._note_owned_dynamic_call_value(result)
         return result
 
     def _release_receiver_if_lookup_failed(
@@ -582,7 +583,6 @@ class MethodCallExpressionLoweringMixin:
         span,
         *,
         attribute_error_span=None,
-        dynamic_result: bool = False,
         release_receiver: bool = False,
     ) -> ir.Value:
         """Positional ``obj.name(args)`` without allocating a bound method.
@@ -621,8 +621,7 @@ class MethodCallExpressionLoweringMixin:
         if release_receiver:
             self._gc_release(obj_val)
         self._emit_post_call_err_check(span)
-        if dynamic_result:
-            self._note_owned_dynamic_call_value(result)
+        self._note_owned_dynamic_call_value(result)
         return result
 
     def _emit_slot_method_call(self, expr, label, receiver_slot=None):

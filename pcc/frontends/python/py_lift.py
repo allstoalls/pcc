@@ -34,6 +34,7 @@ from pcc.frontends.python.dataclass_bodies import (
     annotation_texts,
 )
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
+from pcc.frontends.python.async_generators import lower_async_generators
 from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
@@ -187,6 +188,8 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     decorated = L.decorated_annotation_candidates(mod.body)
     if decorated:
         module = add_decorated_annotate_accessors(module, decorated, L.pcc_names)
+    if L.uses_async:
+        module = lower_async_generators(module, filename)
     return module
 
 
@@ -228,6 +231,8 @@ class _Lifter:
         # Function bodies being lifted around the current statement; a class
         # body's global declarations depend on whether one encloses it.
         self.function_depth = 0
+        # An async function, or an async clause of a comprehension.
+        self.uses_async = False
         # Names read as ``NAME.__annotations__`` (function_annotations.py).
         self.annotation_reads: list[str] = []
         # Local names of typing.overload and of the typing module, from the
@@ -544,6 +549,8 @@ class _Lifter:
         body = self._lift_stmt_list(s.body)
         self.exit_marker_scope()
         self.function_depth -= 1
+        if s.is_async:
+            self.uses_async = True
         return pa.FuncDef(
             self._span(s.line),
             s.name,
@@ -1308,6 +1315,8 @@ class _Lifter:
         for gen in e.generators:
             target = gen[0]
             it = gen[1]
+            if type(it) is pp._Call and type(it.func) is pp._Name and it.func.ident == "__async_iter__":
+                self.uses_async = True
             ifs = gen[2]
             if_list = []
             for i in ifs:

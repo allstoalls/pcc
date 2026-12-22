@@ -2417,10 +2417,6 @@ class GeneratorLoweringMixin:
             return ("yield", expr)
         return None
 
-    def _generator_yield_from_iter_name(self, expr: Expr) -> str:
-        span = expr.span
-        return f"__pcc_yield_from_iter_{span.line}_{span.col}"
-
     def _generator_for_iter_name(self, stmt: For) -> str:
         span = stmt.span
         return f"__pcc_for_iter_{span.line}_{span.col}"
@@ -2627,11 +2623,6 @@ class GeneratorLoweringMixin:
             if isinstance(s, FuncDef) or isinstance(s, ClassDef):
                 continue
             if isinstance(s, ExprStmt):
-                sentinel = self._yield_sentinel_call(s.expr)
-                if sentinel is not None and sentinel[0] == "yield_from":
-                    hidden = self._generator_yield_from_iter_name(s.expr)
-                    if hidden not in names:
-                        names.append(hidden)
                 if (
                     isinstance(s.expr, Call)
                     and isinstance(s.expr.func, Name)
@@ -4036,10 +4027,6 @@ class GeneratorLoweringMixin:
             name=self._fresh("gen.send.value"),
         )
 
-    def _emit_generator_discard_send(self) -> None:
-        value = self._emit_generator_take_send()
-        self._gc_release(value)
-
     def _generator_yield_value_needs_retain(
         self,
         value: ir.Value,
@@ -4086,94 +4073,13 @@ class GeneratorLoweringMixin:
         sent = self._emit_generator_yield_expr(expr)
         self._gc_release(sent)
 
-    def _emit_generator_yield_from(self, expr: Call) -> None:
+    def _emit_generator_yield_from_expr(self, expr: Call) -> ir.Value:
+        """``yield from``: its value is what the delegate returns."""
+        from pcc.frontends.python.codegen.async_await_lowering import emit_resumable_delegation
+
         if len(expr.args) != 1:
             raise NotImplementedError("yield from expects one iterable")
-        ctx = self._generator_ctx_stack[-1]
-        hidden = self._generator_yield_from_iter_name(expr)
-        frame_entry = ctx["frame_slots"].get(hidden)
-        if frame_entry is None:
-            raise L1CodegenError("yield from missing generator frame slot")
-        iter_slot = frame_entry[1]
-        iterable = self._emit_as_object(expr.args[0])
-        iterator = self.builder.call(
-            self.runtime["py_obj_iter"],
-            [iterable],
-            name=self._fresh("gen.yf.iter"),
-        )
-        self._emit_post_call_err_check(expr.span)
-        self.builder.store(iterator, iter_slot)
+        return emit_resumable_delegation(self, expr, "py_obj_iter")
 
-        fn = self.current_function
-        header_bb = fn.append_basic_block(name=self._fresh("gen.yf.next"))
-        body_bb = fn.append_basic_block(name=self._fresh("gen.yf.body"))
-        maybe_end_bb = fn.append_basic_block(name=self._fresh("gen.yf.maybe_end"))
-        clear_bb = fn.append_basic_block(name=self._fresh("gen.yf.clear"))
-        propagate_bb = fn.append_basic_block(name=self._fresh("gen.yf.propagate"))
-        end_bb = fn.append_basic_block(name=self._fresh("gen.yf.end"))
-
-        self.builder.branch(header_bb)
-        self.builder.position_at_end(header_bb)
-        iterator_cur = self.builder.load(
-            iter_slot,
-            name=self._fresh("gen.yf.iter.cur"),
-        )
-        item = self.builder.call(
-            self.runtime["py_obj_next"],
-            [iterator_cur],
-            name=self._fresh("gen.yf.item"),
-        )
-        is_null = self.builder.icmp_unsigned(
-            "==",
-            item,
-            ir.Constant(_CSTR, None),
-            name=self._fresh("gen.yf.null"),
-        )
-        self.builder.cbranch(is_null, maybe_end_bb, body_bb)
-
-        self.builder.position_at_end(body_bb)
-        self._emit_generator_yield_value(item)
-        self._emit_generator_discard_send()
-        if not self._builder_block_is_terminated():
-            self.builder.branch(header_bb)
-
-        self.builder.position_at_end(maybe_end_bb)
-        current_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("gen.yf.cur_exc"),
-        )
-        stop_cls = self.builder.call(
-            self.runtime["py_exc_builtin_class"],
-            [ir.Constant(_I64, _STOP_ITERATION_TAG)],
-            name=self._fresh("gen.yf.stop_cls"),
-        )
-        match_i64 = self.builder.call(
-            self.runtime["py_exc_matches"],
-            [current_exc, stop_cls],
-            name=self._fresh("gen.yf.stop_match"),
-        )
-        is_stop = self.builder.icmp_signed(
-            "!=",
-            match_i64,
-            ir.Constant(_I64, 0),
-            name=self._fresh("gen.yf.stop_i1"),
-        )
-        self.builder.cbranch(is_stop, clear_bb, propagate_bb)
-
-        self.builder.position_at_end(clear_bb)
-        self.builder.call(self.runtime["py_clear_exception"], [])
-        self.builder.branch(end_bb)
-
-        self.builder.position_at_end(propagate_bb)
-        # The delegate's error passes through this frame at the yield from.
-        self._emit_exception_frame(
-            self.builder.call(self.runtime["py_current_exception"], [], name=self._fresh("gen.yf.frame.exc")),
-            expr.span,
-        )
-        err_target = getattr(self, "_try_err_block", None)
-        if err_target is None:
-            err_target = self._ensure_fn_err_exit()
-        self.builder.branch(err_target)
-
-        self.builder.position_at_end(end_bb)
+    def _emit_generator_yield_from(self, expr: Call) -> None:
+        self._gc_release(self._emit_generator_yield_from_expr(expr))

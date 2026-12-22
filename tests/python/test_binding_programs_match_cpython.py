@@ -1,4 +1,4 @@
-"""Programs about names and their binding print what CPython prints."""
+"""Programs about binding, generators and coroutines print what CPython prints."""
 
 import os
 import subprocess
@@ -16,16 +16,25 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 @pytest.mark.integration
 @pytest.mark.parametrize("name", [
     "assignment_targets",
+    "async_comprehensions",
+    "async_context_managers",
+    "async_generators",
     "async_iteration",
     "closure_context_managers",
     "coroutine_conditions_and_close",
+    "generator_assigned_results",
     "generator_loop_ownership",
     "generator_saved_bindings",
     "generator_unbound_locals",
+    "instance_callback_results",
     "local_class_scopes",
     "loop_else_in_generators",
     "nested_starred_unpacking",
     "nested_unpacking",
+    "stop_iteration_in_context_managers",
+    "stop_iteration_in_generators",
+    "unpacked_store_ownership",
+    "yield_from_delegation",
     pytest.param("cpu_clocks_and_resource", marks=pytest.mark.skipif(
         sys.platform == "win32", reason="CPython has no resource module on Windows")),
 ])

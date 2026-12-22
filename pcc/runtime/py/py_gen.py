@@ -94,6 +94,7 @@ pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
+py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -641,6 +642,29 @@ def py_gen_set_done(gen) -> None:
         return
     # The running bit stays until the resume entry leaves the frame.
     atomic_rmw_i64("or", gen, 40, 1, "release")
+
+
+@c_abi_export("py_gen_convert_stop")
+def py_gen_convert_stop(coroutine: int) -> None:
+    """Replace a StopIteration that leaves a generator's body (PEP 479).
+
+    A caller would take it for the generator's own end. The RuntimeError that
+    replaces it names it as its cause.
+    """
+    error = py_current_exception()
+    if ptr_is_null(error) or py_exc_matches(error, py_exc_builtin_class(8)) == 0:
+        return
+    py_incref(error)
+    py_clear_exception()
+    if coroutine != 0:
+        replaced = py_exc_new(7, cstr("coroutine raised StopIteration"))
+    else:
+        replaced = py_exc_new(7, cstr("generator raised StopIteration"))
+    if ptr_is_null(replaced) == 0:
+        py_exc_set_context(replaced, error)
+        py_exc_set_cause(replaced, error)
+        py_raise_owned(replaced)
+    py_decref(error)
 
 
 @c_abi_export("py_gen_is_done")

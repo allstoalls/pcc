@@ -934,12 +934,11 @@ class AssignmentStatementLoweringMixin:
             sentinel = self._yield_sentinel_call(stmt.value)
             if sentinel is not None:
                 kind, call = sentinel
-                if kind != "yield":
-                    raise NotImplementedError(
-                        "assignment from yield from is not implemented yet"
-                    )
-                sent = self._emit_generator_yield_expr(call)
-                self._store_unpack_target(target, sent, DynType(name="dyn"))
+                if kind == "yield":
+                    sent = self._emit_generator_yield_expr(call)
+                else:
+                    sent = self._emit_generator_yield_from_expr(call)
+                self._store_unpack_target(target, sent, DynType(name="dyn"), True)
                 return
 
         # Tuple-unpacking assignment: ``a, b = x, y`` where the RHS is a
