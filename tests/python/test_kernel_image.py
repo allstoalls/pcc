@@ -250,7 +250,7 @@ def test_generated_symbols_and_bad_layout_are_rejected(tmp_path):
 def test_hosted_source_is_rejected(tmp_path):
     path = tmp_path / "hosted.py"
     path.write_text("print('hello')\n")
-    with pytest.raises(KernelImageError, match="__pcc_freestanding__"):
+    with pytest.raises(PyPipelineError, match="hosted.py: module must declare __pcc_freestanding__"):
         build_kernel_image(str(path))
 
 
@@ -266,7 +266,7 @@ def test_command_line(tmp_path, capsys):
         (request + ["--load-address=here"], 2, "needs a decimal or 0x-prefixed number"),
         (request + ["--load-address", "0x48000001"], 1, "base"),
         (request + ["--bogus"], 2, "unknown option"),
-        (request + ["other.py"], 2, "one source module"),
+        (request + ["other.py"], 2, "name only the entry module"),
         (["kernel-image", source], 2, "missing -o"),
         (["kernel-image", source, "-o", source], 1, "would replace the kernel source"),
         (["kernel-image", str(tmp_path / "none.py"), "-o", str(output)], 1, "not found"),

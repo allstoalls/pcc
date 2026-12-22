@@ -1,7 +1,7 @@
 """`pcc kernel-image FILE.py -o OUT`: a bootable AArch64 kernel from Python.
 
-FILE.py is one freestanding module that defines ``kernel_main`` and
-``kernel_trap``. pcc compiles it, generates the entry point and exception
+FILE.py is a freestanding module. It and the freestanding modules it imports
+define ``kernel_main`` and ``kernel_trap``. pcc compiles them, generates the entry point and exception
 vectors, and links a static ELF image for the chosen load address. No
 assembly source, external toolchain or runtime library takes part.
 """
@@ -17,8 +17,8 @@ _DEFAULT_LOAD_ADDRESS = 0x40200000
 
 _USAGE = """Usage: pcc kernel-image FILE.py -o OUT [--load-address ADDRESS] [--stack-size BYTES]
 
-Compile one freestanding Python module into a bootable AArch64 EL1 kernel.
-The module defines kernel_main(boot_argument, image_end) and
+Compile a freestanding Python module, and the ones it imports, into a bootable
+AArch64 EL1 kernel. The modules define kernel_main(boot_argument, image_end) and
 kernel_trap(frame, vector) -> frame.
 
 Options:
@@ -67,7 +67,7 @@ def _parse_arguments(argv):
         elif argument.startswith("-"):
             raise KernelImageError("unknown option: " + argument)
         elif path:
-            raise KernelImageError("a kernel image has one source module; unexpected " + argument)
+            raise KernelImageError("name only the entry module; unexpected " + argument)
         else:
             path = argument
         index += 1
@@ -101,22 +101,20 @@ def build_kernel_image(path: str, *, load_address: int = _DEFAULT_LOAD_ADDRESS,
     from pcc.backend.aarch64_kernel_image import link_kernel_image
     from pcc.backend.elf_x86_64 import parse_relocatable
     from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.python.freestanding_closure import load_freestanding_closure
     from pcc.frontends.python.pipeline import compile_python
-    from pcc.frontends.python.pipeline_freestanding import source_declares_freestanding_module
 
-    with open(path, encoding="utf-8") as stream:
-        source = stream.read()
-    if not source_declares_freestanding_module(source):
-        raise KernelImageError("kernel source must declare __pcc_freestanding__ = True")
+    texts = []
     with tempfile.TemporaryDirectory(prefix="pcc-kernel-image-") as working:
         ir_path = os.path.join(working, "kernel.ll")
-        compile_python(path, ir_path, emit_llvm_only=True, python_library=True,
-                       backend="self", target_triple=_ABI_TRIPLE)
-        with open(ir_path, encoding="utf-8") as stream:
-            ir_text = stream.read()
-    _check_exports(ir_text)
-    kernel = parse_relocatable(emit_owned_object(ir_text, _ABI_TRIPLE))
-    return bytes(link_kernel_image([kernel], load_address=load_address, stack_size=stack_size))
+        for unit in load_freestanding_closure(path):
+            compile_python(unit.path, ir_path, emit_llvm_only=True, python_library=True,
+                           backend="self", target_triple=_ABI_TRIPLE, freestanding_unit=unit)
+            with open(ir_path, encoding="utf-8") as stream:
+                texts.append(stream.read())
+    _check_exports("\n".join(texts))
+    objects = [parse_relocatable(emit_owned_object(text, _ABI_TRIPLE)) for text in texts]
+    return bytes(link_kernel_image(objects, load_address=load_address, stack_size=stack_size))
 
 
 def main(argv, write_text) -> int:

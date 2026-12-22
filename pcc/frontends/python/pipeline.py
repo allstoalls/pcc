@@ -2692,6 +2692,7 @@ def compile_python(
     runtime_archive: Optional[str] = None,
     link_args: tuple[str, ...] = (),
     object_inputs: tuple[str, ...] = (),
+    freestanding_unit=None,
     profile: Optional[dict] = None,
 ) -> None:
     """Compile a single ``.py`` file to a native executable.
@@ -2756,6 +2757,7 @@ def compile_python(
             runtime_archive=runtime_archive,
             link_args=link_args,
             object_inputs=object_inputs,
+            freestanding_unit=freestanding_unit,
             profile=profile,
         )
     finally:
@@ -2777,6 +2779,7 @@ def _compile_python_routed(
     runtime_archive: Optional[str] = None,
     link_args: tuple[str, ...] = (),
     object_inputs: tuple[str, ...] = (),
+    freestanding_unit=None,
     profile: Optional[dict] = None,
 ) -> None:
     """``compile_python`` once its emission route is selected."""
@@ -2802,7 +2805,10 @@ def _compile_python_routed(
     if not os.path.isfile(src_path):
         raise PyPipelineError(f"input file not found: {src_path}")
 
-    module_name = _entry_module_name_from_src(src_path)
+    if freestanding_unit is None:
+        module_name = _entry_module_name_from_src(src_path)
+    else:
+        module_name = freestanding_unit.name
     gpu_source = None
     gpu_source_has_kernels = False
     gpu_artifact_dir: Optional[str] = None
@@ -2954,6 +2960,8 @@ def _compile_python_routed(
         if freestanding_module
         else set()
     )
+    if freestanding_unit is not None:
+        freestanding_external_symbols |= freestanding_unit.imported_symbols
     if freestanding_module and not python_library:
         raise PyPipelineError(
             "freestanding modules require python_library mode"
@@ -2993,11 +3001,15 @@ def _compile_python_routed(
 
     _log(verbose, "parse")
     t = _profile_begin(profile)
-    ast_mod = _parse_and_lift(
-        source,
-        src_path,
-        module_name,
-    )
+    if freestanding_unit is None:
+        ast_mod = _parse_and_lift(
+            source,
+            src_path,
+            module_name,
+        )
+    else:
+        # Already parsed, with imports from sibling modules bound.
+        ast_mod = freestanding_unit.tree
     _profile_end(profile, "parse_and_lift", t)
 
     t = _profile_begin(profile)

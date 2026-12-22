@@ -1,7 +1,7 @@
 # Kernels in Python
 
-`pcc kernel-image` compiles one Python module into a bootable AArch64 kernel.
-The kernel source is Python only. pcc generates the entry point and exception
+`pcc kernel-image` compiles a Python module, and the modules it imports, into a
+bootable AArch64 kernel. The kernel source is Python only. pcc generates the entry point and exception
 vectors, assembles them itself and links a static ELF image, so no assembly
 file, C compiler, external linker or runtime library is involved.
 
@@ -57,7 +57,31 @@ stops a third that reads kernel memory.
   board.
 - `--stack-size` sets the boot stack and defaults to 65536 bytes.
 
+## Several modules
+
+Name only the entry module on the command line. pcc follows its imports, and a
+kernel is usually a package:
+
+```python
+from kernel.console import UART, put_text
+from .memory import allocate as take
+```
+
+- Another module can import functions and integer constants. A freestanding
+  module runs no initialization, so nothing else exists to import, and import
+  cycles are allowed.
+- An imported function needs a complete raw signature: plain positional
+  parameters annotated `i64`, `float`, `bool` or `c_ptr`, and one of these or
+  `None` as the result.
+- `@c_abi_export` is optional in a kernel image, except for the two functions
+  below and for functions named by `function_addr`. Without it, functions with
+  the same name in two modules do not clash.
+- Mutable globals stay inside their module. Export a function that reads or
+  changes them.
+
 ## The two functions a kernel defines
+
+They may be in any module of the image.
 
 `kernel_main(boot_argument: c_ptr, image_end: i64) -> None` runs once, at EL1
 on the boot stack, with interrupts masked and paging off. `boot_argument` is
@@ -136,14 +160,13 @@ not a barrier for other memory.
 ## The freestanding subset
 
 A freestanding module has no runtime: no objects, strings, lists, exceptions or
-garbage collection. It works with `i64`, `float` and raw pointers, and every
-function carries `@c_abi_export("name")`. Module constants must be integer
-literals. Mutable globals come from `define_global_i64` and its siblings. A
-call that leaves the module is rejected at compile time.
+garbage collection. It works with `i64`, `float` and raw pointers. Module
+constants must be integer literals. Mutable globals come from
+`define_global_i64` and its siblings. A call that leaves the module is
+rejected at compile time.
 
 ## Current limits
 
-- One source module per image. Freestanding modules cannot call each other yet.
 - AArch64 only, entered at EL1 on one core. If the loader starts the image at
   another exception level, the core sleeps without running `kernel_main`.
 - `--target` is not accepted. pcc uses the ELF and procedure-call conventions of
