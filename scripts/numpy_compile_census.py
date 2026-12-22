@@ -190,7 +190,7 @@ def _macos_sdk_defines(tokens, build):
     return [f"-D{macro}={versions.pop()}"] if versions else []
 
 
-def read_units(build, generated):
+def read_units(build, generated, defines=()):
     """Return the recorded C and C++ compilations, reading generated files from the copy."""
     from scripts.numpy_head_gate import _is_historical_core_surface
 
@@ -216,7 +216,7 @@ def read_units(build, generated):
             "includes": [path for path in dict.fromkeys(includes) if "Python.framework" not in path],
             "defines": [token for token in tokens
                         if token.startswith("-D") and not DROPPED_DEFINE.match(token)]
-                       + _macos_sdk_defines(tokens, build),
+                       + _macos_sdk_defines(tokens, build) + ["-D" + define for define in defines],
         })
     return units
 
@@ -385,6 +385,9 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--only", action="append", default=[], metavar="TEXT",
                         help="compile only units whose output path contains TEXT")
+    parser.add_argument("--define", action="append", default=[], metavar="NAME[=VALUE]",
+                        help="define a macro in every unit, for example one that NumPy's headers "
+                             "let a build override; the report lists them")
     parser.add_argument("--compiler", type=Path, metavar="PCC1",
                         help="native pcc executable to count instead of host pcc")
     parser.add_argument("--cython", type=Path, metavar="EXECUTABLE",
@@ -445,7 +448,7 @@ def main(argv=None):
     else:
         use_scalar_configuration(source, generated)
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
-    units = [unit for unit in read_units(build, generated)
+    units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
     if options.cython:
         from scripts.numpy_cython_replay import regenerate
@@ -460,7 +463,7 @@ def main(argv=None):
     report = {
         "claim": f"{'native' if compiler else 'host'} pcc object emission; no link, import or execution",
         "compiler": compiler and {"path": str(compiler), "sha256": compiler_digest},
-        "revision": revision(), "target": target, "configuration": "scalar",
+        "revision": revision(), "target": target, "configuration": "scalar", "defines": options.define,
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
     if owned_headers:

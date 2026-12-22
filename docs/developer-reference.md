@@ -450,6 +450,11 @@ The optional limited API setting applies only to regenerated sources.
 Omit `--only` for a full census. A successful replay measures generation and
 object emission separately from the extension link, import and upstream tests.
 
+`--define NAME=VALUE` defines a macro in every unit and can be repeated. Use it
+for macros that NumPy's sources let a build override, such as those of
+[Highway's compiler check](cpp-frontend.md#numpy-sources-that-do-not-compile).
+`census.json` lists them, so a count with them is told from one without.
+
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
 full command to check `_multiarray_umath` and `_umath_linalg` separately.
 The host script checks both links for either compiler's object set. Build the

@@ -56,6 +56,11 @@ def test_census_separates_objects_implicit_calls_and_failures(recorded_build, tm
         "core C": {"object": 1, "total": 3}, "other C": {"object": 1, "total": 1}}
 
 
+def test_census_defines_the_requested_macros_in_every_unit(recorded_build, tmp_path):
+    units = census.read_units(recorded_build, tmp_path, ["KEPT=2", "ADDED"])
+    assert [unit["defines"] for unit in units] == [["-DKEPT=1", "-DKEPT=2", "-DADDED"]] * 4
+
+
 def test_census_refuses_to_reuse_an_output_directory(recorded_build, tmp_path):
     with pytest.raises(FileExistsError):
         census.main(["--build-dir", str(recorded_build), "--out", str(tmp_path)])
