@@ -171,7 +171,7 @@ def test_used_d1_has_concrete_this_d1_identity_and_external_odr_definition():
     assert context.record.symbol.destructor
     assert entry.key == (context.record.symbol, context.arguments)
     assert function.decl.definition_linkage == 'external_odr' and not function.decl.storage
-    assert context.symbol.defined and context.symbol.closed_destruction_body
+    assert context.symbol.defined
     assert parser.lifetimes.frames == []
     assert parser.current_function is parser.member_function is parser.this_symbol is None
 
@@ -231,9 +231,6 @@ BOUNDARIES = (
     # used-dependent-delete moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.
     # The nonthrowing explicit D1 original now has an emitted instantiated
     # body assertion in test_cpp_destructor_exception_specifications.
-    ('explicit-potentially-throwing-d1-without-proof',
-     'template<class T>struct Box{~Box()noexcept(false){}};'
-     'void f(Box<int>*p){p->~Box();}', 'cpp.unsupported.dependent-destruction'),
     # nested-template-d1-without-proof moved verbatim to test_cpp_member_destruction's
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
     ('class-local', 'struct L{int n;};template<class T>struct Box{~Box(){L local;}};',
@@ -287,8 +284,6 @@ def test_used_dependent_delete_lowers_the_preserved_expression_in_the_instantiat
     entry, = (entry for entry in parser.instance_registry.entries.values()
               if isinstance(entry.context, MethodInstance))
     assert entry.value.defined
-    # The body's unknown deallocation call is not a closed-destruction proof.
-    assert not getattr(entry.value, 'closed_destruction_body', False)
 
 
 def test_dependent_delete_substitutes_operand_constraints_before_unowned_allocation():

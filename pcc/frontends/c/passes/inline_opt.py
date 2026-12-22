@@ -105,8 +105,9 @@ class _InlineAnalyzer(ASTTransformer):
 
         # f(x, y) { return g(x, y); } → f is a wrapper for g
         # A weak wrapper may be replaced at link time, so its calls stay its own.
+        # A wrapper with a handler, or one that must not throw, is not its target.
         weak = any(attribute.base_name == "weak" for attribute in getattr(funcdef.decl, "attributes", ()) or ())
-        eta_target = None if weak else self._detect_eta(funcdef)
+        eta_target = None if weak or func_name in self.ctx.volatile_functions else self._detect_eta(funcdef)
         if eta_target and self._has_safe_eta_signature(funcdef, eta_target):
             self._eta_targets[func_name] = eta_target
             self.ctx.record(

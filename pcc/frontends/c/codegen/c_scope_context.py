@@ -14,6 +14,9 @@ class NewScopeContext:
     def __enter__(self):
         codegen = self._codegen
         self._old_scope_id = codegen._current_scope_id
+        self._unwind = codegen._unwind
+        if self._unwind is not None:
+            self._active_regions = self._unwind.active
         codegen._scope_id_counter += 1
         codegen._current_scope_id = codegen._scope_id_counter
         codegen.env = codegen.env.new_child()
@@ -23,6 +26,8 @@ class NewScopeContext:
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         codegen = self._codegen
+        if self._unwind is not None:
+            self._unwind.active = self._active_regions
         codegen.env = codegen.env.parents
         codegen._decl_ast_types = codegen._decl_ast_types.parents
         codegen._typedef_ast_types = codegen._typedef_ast_types.parents

@@ -954,10 +954,15 @@ def _compile_parsed_translation_unit(
     if evaluation_entry:
         pass_ctx.entry_roots.add(evaluation_entry)
 
-    pass_ctx.volatile_functions = volatile[0] if volatile is not None else set()
+    unwinding = getattr(ast, "unwinding", None)
+    if volatile is not None:
+        pass_ctx.volatile_functions = volatile[0]
+    else:
+        pass_ctx.volatile_functions = set() if unwinding is None else unwinding.held_functions(ast)
 
     # HighTier: AST analysis passes (populate PassContext)
     ast = pass_pipeline.run_high_tier(ast, pass_ctx)
+    ast.unwinding = unwinding
 
     # MidTier: codegen reads PassContext for smarter IR generation
     codegen = CCodeGenerator(
@@ -1112,30 +1117,10 @@ def _invoke_compile_preprocessed_translation_unit_artifact(
     )
 
 
-_CXX_ALLOCATION_SUPPORT = """
-void *malloc(unsigned long);
-void free(void *);
-void abort(void);
-__attribute__((weak)) void *_Znwm(unsigned long size) {
-    void *p = malloc(size ? size : 1);
-    if (!p) abort();
-    return p;
-}
-__attribute__((weak)) void *_Znam(unsigned long size) { return _Znwm(size); }
-char _ZSt7nothrow;
-__attribute__((weak)) void *_ZnwmRKSt9nothrow_t(unsigned long size, void *tag) { (void)tag; return malloc(size ? size : 1); }
-__attribute__((weak)) void *_ZnamRKSt9nothrow_t(unsigned long size, void *tag) { return _ZnwmRKSt9nothrow_t(size, tag); }
-__attribute__((weak)) void _ZdlPv(void *p) { free(p); }
-__attribute__((weak)) void _ZdlPvm(void *p, unsigned long size) { (void)size; _ZdlPv(p); }
-__attribute__((weak)) void _ZdaPv(void *p) { _ZdlPv(p); }
-__attribute__((weak)) void _ZdaPvm(void *p, unsigned long size) { (void)size; _ZdaPv(p); }
-"""
-
-
-def cxx_allocation_support_unit(target_triple):
-    """Compile the same replaceable C++ defaults for executable and library links."""
-    artifact = _compile_preprocessed_translation_unit_artifact(
-        "__pcc_cxx_allocation.c", _CXX_ALLOCATION_SUPPORT, target_triple=target_triple)
+def compile_support_unit(name, source, target_triple):
+    """Compile a unit of pcc's own C++ runtime, as the driver compiles a source file."""
+    artifact = _compile_translation_unit_artifact_job(
+        TranslationUnit(name, None, source), ".", False, None, None, None, False, target_triple=target_triple)
     return _artifact_to_compiled_unit(artifact)
 
 
@@ -1500,17 +1485,18 @@ class CEvaluator(object):
         return _ensure_runtime(False, target_triple=self.target_triple)
 
     def _cxx_allocation_support_units(self, compiled_units):
-        """Owned default global allocation functions for a C++ program.
+        """The unwinder and the default allocation functions for a C++ program.
 
         N4659 [new.delete.single]/[new.delete.array] and [replacement.functions]:
         the defaults are weak, so a program's own replacement wins at link.
-        Allocation failure terminates (no exception support); the array and
-        sized forms forward to the single unsized ones as the defaults do.
+        The array and sized forms forward to the single unsized ones as the
+        defaults do.
         """
         from pcc.frontends.cpp.driver import is_cpp_path
         if not any(is_cpp_path(unit[0]) for unit in compiled_units):
             return []
-        return [cxx_allocation_support_unit(self.target_triple)]
+        from pcc.frontends.cpp.exception_runtime import support_units
+        return list(support_units(self.target_triple))
 
     def emit_executable(self, compiled_units, output: str, *, optimize=True,
                         link_args=None, freestanding_libc=False):

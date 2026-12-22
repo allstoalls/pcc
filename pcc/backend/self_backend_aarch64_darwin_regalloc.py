@@ -99,6 +99,7 @@ from .self_backend_target_passes import (
     AArch64MaddFusion,
     aarch64_madd_fusion_for_product,
 )
+from .self_backend_unwind import has_landing
 from .self_backend_value_arena import CompilerInt2, CompilerInt3, CompilerInt4
 
 
@@ -1579,6 +1580,7 @@ def _linear_scan_assign_pools(
     kernel,
     intervals: list[tuple[int, int, int, bool]],
     fixed_registers: dict[int, int],
+    callee_pool=_CALLEE_SAVED_POOL,
 ) -> list[int]:
     """Two-pool linear scan; return the callee-saved registers it assigned.
 
@@ -1593,7 +1595,7 @@ def _linear_scan_assign_pools(
     intervals.sort(key=lambda interval: (interval[0], interval[1], interval[2]))
     active: list[tuple[int, int, int]] = []
     free_caller = list(_REGISTER_POOL)
-    free_callee = list(_CALLEE_SAVED_POOL)
+    free_callee = list(callee_pool)
     for start, end, value_id, needs_callee_saved in intervals:
         still_active: list[tuple[int, int, int]] = []
         for active_end, active_id, register_index in active:
@@ -2539,6 +2541,10 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
     func.aarch64_test_predicates = {}
     func.aarch64_folded_test_ands = {}
     func.aarch64_frameless = False
+    unwind_entry = has_landing(get_indexed_function_kernel(func))
+    if unwind_entry:
+        # The unwinder restores no callee-saved register: save every one, use none.
+        func.aarch64_callee_saved = list(_CALLEE_SAVED_POOL)
     if func.is_vararg:
         return
     function_level = function_live_intervals_enabled()
@@ -2961,10 +2967,13 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
             for member in group_members[root]:
                 if member in fixed_registers:
                     fixed_roots[root] = fixed_registers[member]
-        _linear_scan_assign_pools(kernel, group_intervals, fixed_roots)
-        func.aarch64_callee_saved = _publish_group_registers(
+        _linear_scan_assign_pools(kernel, group_intervals, fixed_roots,
+                                  () if unwind_entry else _CALLEE_SAVED_POOL)
+        used_registers = _publish_group_registers(
             kernel, group_intervals, group_members
         )
+        if not unwind_entry:
+            func.aarch64_callee_saved = used_registers
     elif function_level:
         _linear_scan_assign(kernel, function_intervals)
 

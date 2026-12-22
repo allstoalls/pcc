@@ -81,7 +81,6 @@ DELETED_BASES = (
 UNSUPPORTED = (
     'struct B{B(){}};struct S:B{S()=default;};',
     'struct B{B(){}virtual int value(){return 1;}};struct D:B{};',
-    'int unknown();struct B{int n=unknown();virtual int value(){return 1;}};struct D:B{};',
 )
 
 
@@ -110,7 +109,6 @@ def test_real_base_call_precedes_derived_vptr_and_member_store():
     context = derived.defaulted_definition
     assert context.function is not None and base.defaulted_definition.function is not None
     assert context.construction_dependencies == (base,)
-    assert derived.closed_construction_body and base.closed_construction_body
 
     def events(function, base_symbol=None):
         result = []
@@ -271,3 +269,10 @@ def test_original_explicit_delete_gcc_reference_only(tmp_path, used):
     if used:
         assert b'error:' in result.stderr
         assert b'internal compiler error' not in result.stderr.lower()
+
+
+def test_implicit_constructors_may_throw_through_a_default_member_initializer():
+    source = ('int unknown();struct B{int n=unknown();virtual int value(){return 1;}};struct D:B{};'
+              'int f(){D d;return d.value();}')
+    parser, _ = _parse(source)
+    assert not _ctor(parser, 'B').nonthrowing and not _ctor(parser, 'D').nonthrowing

@@ -108,7 +108,7 @@ class vector {
   }
   void __reallocate(size_type __n) {
     size_type __count = size();
-    /* operator new ends the program for this size, as for any it cannot serve. */
+    /* operator new fails for this size, as for any it cannot serve. */
     size_type __bytes = __n > size_type(-1) / sizeof(_Tp) ? size_type(-1) : __n * sizeof(_Tp);
     _Tp *__storage = static_cast<_Tp *>(::operator new(__bytes));
     for (size_type __i = 0; __i < __count; ++__i)

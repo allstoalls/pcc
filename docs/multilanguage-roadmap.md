@@ -22,7 +22,7 @@ Sharing an IR is necessary but insufficient. Agree and test these boundaries bef
 - **Memory:** one owned allocator and shared GC/root machinery. Rust-owned ordinary allocations are not tracing-GC objects. Language-specific object layouts remain valid; do not impose a universal object header that breaks Itanium layout or Java/Go dispatch semantics.
 - **GC metadata:** compiled frames need exact roots and aggregate pointer maps. State when roots become visible and when values are initialized/retired. Moving, concurrent and finalization behavior require actual collector-specific tests, not merely five launches.
 - **Scheduling:** use shared blocking/wakeup mechanisms. Define OS/platform threads separately from logical virtual threads. Carrier-local state is not automatically virtual-thread-local. Explicitly specify errno, TLS, exception state, callbacks, pinning and suspension boundaries.
-- **Exceptions:** shared unwind-table decoding and frame walking, with language-specific personalities and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
+- **Exceptions:** one mechanism to walk frames and enter landings ([marks after a call](../pcc/backend/self_backend_unwind.py)), with language-specific handler and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
 - **Generics:** reuse instantiation identity, memoization, work queues and cycle handling where correct. C++ overload/SFINAE, Rust traits and Go constraints retain their own rules.
 - **Tests:** reuse project materialization, source/manifest integrity, compile/link/run ownership and exact-output checks. Unsupported source is a capability failure, never a semantic pass just because a reference accepts it.
 
@@ -34,7 +34,7 @@ A frontend needing a missing shared capability must state the required contract 
 
 Complete domains rather than rewriting source tokens: namespaces/name lookup; nominal classes and access; constructors/destructors and lifetimes; references/value categories; operators and overload resolution; class/function templates, partial specialization, SFINAE and packs; lambdas; RTTI and exceptions.
 
-Preserve Itanium object layout, mangling, virtual dispatch and RTTI. Implement owned table-driven unwinding and backend CFI/.eh_frame/compact-unwind support. External unwind libraries can be interoperability references, not final dependencies.
+Preserve Itanium object layout, mangling, virtual dispatch and RTTI. Exceptions work between functions that pcc compiled. Interoperation with exceptions of other C++ compilers needs `.eh_frame`, compact unwind and RTTI. External unwind libraries can be interoperability references, not final dependencies.
 
 The standard library is PCC-owned: template headers shipped by PCC, non-template runtime operations implemented in pcc-Python over shared intrinsics. Do not substitute system or self-built libc++/libstdc++ as the final owned implementation. Their tests may be licensed acceptance inputs.
 

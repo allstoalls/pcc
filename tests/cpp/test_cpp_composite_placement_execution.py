@@ -1,4 +1,4 @@
-"""Same-original native/reference composite lifetime obligations; locally UNRUN."""
+"""The programs of test_cpp_composite_placement.py, run against a C++17 reference."""
 
 import struct
 import subprocess

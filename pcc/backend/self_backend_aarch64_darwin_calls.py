@@ -26,6 +26,7 @@ from .self_backend_aarch64_darwin_abi import (
 from .self_backend_aarch64_darwin_flow import emit_bit_count_intrinsic_call
 from .self_backend_aarch64_darwin_regalloc import (
     allocated_register_name,
+    callee_saved_area_size,
     commit_allocated_scalar_result,
     commit_allocated_scalar_result_indexed,
 )
@@ -45,6 +46,7 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_compare_immediate_line,
     emitted_compare_register_line,
     emitted_cset_line,
+    emitted_branch_line,
     emitted_direct_call_line,
     emitted_fixed_instruction_line,
     emitted_global_address_lines,
@@ -102,6 +104,10 @@ from .self_backend_kernel import (
 )
 from .self_backend_value_arena import CompilerInt4
 from .self_backend_dynamic_alloca import DYNAMIC_ALLOCA_INTRINSIC
+from .self_backend_unwind import (
+    ENTER as UNWIND_ENTER, LANDING as UNWIND_LANDING, PREFIX as UNWIND_PREFIX, SITE as UNWIND_SITE,
+    begin_site, entry_label, require_enter_operands, site_number, take_mark,
+)
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .self_backend_parse import (
     aggregate_literal_to_bytes,
@@ -2598,6 +2604,8 @@ def emit_indexed_call_from_header(
                     asm_symbol_prevalidated(callee, module_symbols)
                 )
             )
+    if func.unwind_mark:
+        lines.extend(_unwind_mark_lines(func))
     if stack_size:
         lines.extend(emit_add_offset("sp", "sp", stack_size, scratch_reg="x15"))
     dest_offset = (
@@ -2656,6 +2664,45 @@ def emit_indexed_call_from_header(
                     )
                 )
     return lines
+
+
+def emit_unwind_call(func, dest, ret_type, callee, args, module_symbols) -> list[str]:
+    """The unwind intrinsics (self_backend_unwind)."""
+    if callee == UNWIND_ENTER:
+        require_enter_operands(args)
+        # x9 carries the exception. RET needs no BTI landing pad at its target.
+        lines = materialize_value(func, args[0][1], args[0][0], 11, module_symbols)
+        lines.extend(materialize_value(func, args[1][1], args[1][0], 10, module_symbols))
+        lines.extend(materialize_value(func, args[2][1], args[2][0], 9, module_symbols))
+        lines.append(emitted_move_register_line("x29", "x11"))
+        lines.append(emitted_move_register_line("x30", "x10"))
+        lines.append(emitted_fixed_instruction_line("ret"))
+        return lines
+    symbol = asm_symbol(func.name, module_symbols)
+    if callee == UNWIND_SITE:
+        begin_site(func, callee, args, symbol)
+        return []
+    if callee != UNWIND_LANDING or not ret_type.is_ptr:
+        raise BackendUnavailable(f"unknown unwind intrinsic {callee!r}")
+    if func.aarch64_dynamic_stack:
+        raise BackendUnavailable(f"self backend cannot unwind into {func.name!r}, which allocates stack storage")
+    take_mark(func)
+    lines = [emitted_move_register_line("x9", "xzr"), entry_label(symbol, site_number(callee, args)) + ":"]
+    # A call leaves sp as it was, so this changes it only for the unwinder.
+    total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
+    lines.extend(emit_add_offset("sp", "x29", -total_frame, scratch_reg="x10"))
+    if dest is not None and parsed_function_has_value_slot(func, dest):
+        lines.extend(store_value_regs_to_value_slot(func, dest, 9))
+    return lines
+
+
+def _unwind_mark_lines(func) -> list[str]:
+    mark = take_mark(func)
+    if not mark:
+        return []
+    if mark == "pass":
+        return [emitted_fixed_instruction_line("nop")]
+    return [emitted_branch_line("cbnz", mark, "xzr")]
 
 
 def emit_call_instruction(
@@ -2776,6 +2823,8 @@ def emit_call_instruction(
         if dest is not None and parsed_function_has_value_slot(func, dest):
             lines.extend(store_value_regs_to_value_slot(func, dest, 9))
         return lines
+    if not is_indirect and callee.startswith(UNWIND_PREFIX):
+        return emit_unwind_call(func, dest, ret_type, callee, args, module_symbols)
     if not is_indirect and callee.startswith("llvm.frameaddress."):
         # Every prologue saves the caller's x29/x30 and points x29 at them; a
         # call keeps even a leaf off the frameless path, so x29 is this frame.
@@ -3138,6 +3187,8 @@ def emit_call_instruction(
                 asm_symbol_prevalidated(callee, module_symbols)
             )
         )
+    if func.unwind_mark:
+        lines.extend(_unwind_mark_lines(func))
     if stack_size:
         lines.extend(emit_add_offset("sp", "sp", stack_size, scratch_reg="x15"))
     dest_offset = (

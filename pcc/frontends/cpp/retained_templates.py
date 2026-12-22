@@ -89,6 +89,13 @@ def _names_dependent_alias(parser, tokens, index, names):
     return False
 
 
+def _names_class_template(parser, index):
+    """Whether the `<` at `index` follows the name of a class template."""
+    from pcc.frontends.cpp.template_defaults import named_symbol
+    symbol = named_symbol(parser, index - 1)
+    return symbol is not None and symbol.kind == "class-template"
+
+
 def _names_static_variable(parser, tokens, index):
     """Whether the `<` at `index` follows a variable template that keeps its tokens."""
     if tokens[index - 1].kind != "ID" or tokens[index - 2].value in (".", "->"):
@@ -116,6 +123,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
             return True
         if value == "<" and (_calls_retained_template(parser, tokens, index, names)
                              or _names_static_variable(parser, tokens, index)
+                             or _names_class_template(parser, index)
                              or _names_dependent_alias(parser, tokens, index, names)):
             return True
         if value in names and (following in (":", "::") and tokens[index + 2].value in (":", "::")
@@ -328,9 +336,6 @@ def external_declaration(parser, instance, coord):
     if instance.internal_linkage or origin.explicit_inline:
         raise CppDiagnostic("cpp.template-definition",
                             "no other unit can define '" + instance.name + "', and this one has no definition", coord)
-    if origin.nonthrowing or origin.noreturn:
-        raise CppDiagnostic("cpp.unsupported.exceptions",
-                            "a declared contract of an undefined template is not implemented", coord)
     from pcc.frontends.cpp.empty_values import split_parameters
     parameters = [parser._decl("__pcc_cpp_unnamed_" + str(index), dtype, coord)
                   for index, dtype in enumerate(instance.parameters)]
@@ -516,9 +521,6 @@ def instantiate_body(parser, instance, request_coord):
             instance.definition_linkage = declaration.definition_linkage = "external_odr"
         function = parser._bind_function_body(instance, instance.dtype, body_scope, parameters,
                                               declaration, None, None, origin.coord)
-        if origin.nonthrowing:
-            from pcc.frontends.cpp.nonthrowing import oblige
-            oblige(parser, instance, origin.coord)
     except CppDiagnostic as error:
         raise CppDiagnostic(error.code, error.message + " (while instantiating " + instance.c_name
                             + " requested at " + str(request_coord) + ")", error.coord)

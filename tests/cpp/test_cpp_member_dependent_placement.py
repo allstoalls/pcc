@@ -72,10 +72,6 @@ def test_member_placement_actual_owned_storage_and_effects(name,body,tmp_path,mo
 
 
 DEFERRED = (
-    ('unknown-constructor-effects',
-     'struct N{N(int);};struct F{template<class T>T* make(void*p){return new(p)T(7);}};'
-     'int f(void*p){F maker;return (void*)maker.make<N>(p)!=p;}',
-     'cpp.unsupported.placement-constructor-effects'),
     ('nonreserved-overload',
      'void* operator new(size_type,int*);struct N{N(int);};N::N(int){}'
      'struct F{template<class T>T* make(int*p){return new(p)T(7);}};'
@@ -189,8 +185,6 @@ def test_cold_nondependent_reference_rejects(name, definition, expression, code,
 @pytest.mark.parametrize('definition,expression,code', (
     ('struct Concrete{Concrete()=delete;};', 'new(p) Concrete()',
      'cpp.use-of-deleted-function'),
-    ('struct Concrete{Concrete();};', 'new(p) Concrete()',
-     'cpp.unsupported.placement-constructor-effects'),
 ))
 def test_cold_unqualified_constructor_paths_remain_unsupported(definition, expression, code):
     with pytest.raises(CppDiagnostic) as error:
@@ -235,3 +229,12 @@ def test_concrete_placement_actual_odr_use_reference_rejects(
     diagnostic = result.stderr.decode(errors='replace').lower()
     assert 'concrete' in diagnostic
     assert ('private' if name == 'private-constructor' else 'deleted') in diagnostic
+
+
+@pytest.mark.parametrize('source', (
+    'struct N{N(int);};struct F{template<class T>T* make(void*p){return new(p)T(7);}};'
+    'int f(void*p){F maker;return (void*)maker.make<N>(p)!=p;}',
+    cold_source('struct Concrete{Concrete();};', 'new(p) Concrete()'),
+), ids=('dependent', 'unqualified'))
+def test_placement_calls_a_constructor_of_another_unit(source):
+    CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source if source.startswith(DECLARATION) else DECLARATION + source)

@@ -38,10 +38,28 @@ class HostArtifact:
 # Trapping stand-ins for what the programs call outside the unit: the static Linux link has no C or C++ library.
 TRAPPING_LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
     '_Znwm', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_Znam', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm',
-    '_ZSt7nothrow', 'abort', 'pthread_create', 'pthread_join', 'pthread_mutex_destroy', 'pthread_mutex_lock',
+    'abort', 'pthread_create', 'pthread_join', 'pthread_mutex_destroy', 'pthread_mutex_lock',
     'pthread_mutex_trylock', 'pthread_mutex_unlock', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock',
     'pthread_rwlock_tryrdlock', 'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
 ))
+
+
+def unit_ir(source, target=TARGET):
+    """The IR of one translation unit, which needs no entry."""
+    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
+    from pcc.frontends.c.passes.context import PassContext
+    from pcc.frontends.cpp import CppParser
+
+    generator = CCodeGenerator(translation_unit_name="unit.cpp", pass_ctx=PassContext(opt_level=0, target_triple=target))
+    generator.generate_code(CppParser(target_triple=target).parse(source, "unit.cpp"))
+    return str(generator.module)
+
+
+def functions_with_cleanups(source, target=TARGET):
+    """The functions of `source` that destroy objects when an exception passes."""
+    text = unit_ir(source, target)
+    return {re.search(r'@"?([\w$.]+)', part)[1] for part in text.split("\ndefine ")[1:]
+            if "@__pcc_cxx_resume" in part.split("\n}")[0]}
 
 
 def assert_exact(actual: Execution, expected: Execution) -> None:
@@ -93,7 +111,8 @@ def compile_host_cpp(
     The corpus defines ``int cpp_test_entry()``. Its int result is written as
     four little-endian bytes to stdout and is also the process exit status
     (low eight bits on Linux). This exposes more than an exit-code-only test.
-    No libc, C++ runtime, host assembler, linker, or external compiler is used.
+    No libc, host assembler, linker, or external compiler is used; the C++
+    runtime is pcc's own (tests.cpp.static_runtime).
     Optional ABI-observer support is assembly processed by the owned assembler,
     not an injected external object or a replacement for source operations.
     """
@@ -107,6 +126,7 @@ def compile_host_cpp(
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
     from pcc.frontends.c.passes.context import PassContext
     from pcc.frontends.cpp import CppParser
+    from tests.cpp.static_runtime import runtime_objects
 
     if not units:
         raise ValueError("C++ project has no translation units")
@@ -141,13 +161,21 @@ def compile_host_cpp(
     for assembly in owned_support_assembly:
         object_bytes.append(emit_relocatable(assemble_file(assembly)))
     objects = [parse_relocatable(data) for data in object_bytes]
+    support = runtime_objects(TARGET, ir_texts)
+    objects.extend(parse_relocatable(data) for data in support)
     # This start routine replaces the platform's, which calls the initializers before main.
     initializers = any(section.name.startswith(".init_array") for item in objects for section in item.sections)
     # Linux starts with 16-byte aligned rsp; retain SysV call alignment. The
     # source result survives write's use of rax/rcx/r11 in the local stack slot.
     startup = assemble_file(
         ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
-        "  sub rsp, 16\n"
+        + ("  mov rdi, rsp\n"
+           "  call cpp_test_thread_pointer\n"
+           "  mov rsi, rax\n"
+           "  mov edi, 4098\n"  # ARCH_SET_FS
+           "  mov eax, 158\n"  # arch_prctl
+           "  syscall\n" if support else "")
+        + "  sub rsp, 16\n"
         + ("  lea rbx, __init_array_start[rip]\n"
            "  lea r12, __init_array_end[rip]\n"
            "initializer:\n"

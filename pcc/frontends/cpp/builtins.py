@@ -104,7 +104,6 @@ def _bits(parser, token, argument):
     dtype, width = SWAPS.get(name) or COUNTS[name]
     result = dtype if name in SWAPS else "int"
     call = _call(parser, name, [parser._convert(argument, dtype, coord)], result, coord)
-    parser.nonthrowing_calls.add(call.node)
     source = converted_fact(parser._constant_fact(argument), dtype, parser.types, coord)
     if source.status != KNOWN:
         fact = operands_fact(result, [source], source.reason, coord)
@@ -130,9 +129,7 @@ def _prefetch(parser, token, arguments):
             raise CppDiagnostic("cpp.invalid-conversion",
                                 "this option of '__builtin_prefetch' requires a constant from 0 to " + str(limit), coord)
         nodes.append(c_ast.Constant("int", str(fact.value), coord))
-    expression = _call(parser, token.value, nodes, "void", coord)
-    parser.nonthrowing_calls.add(expression.node)
-    return expression
+    return _call(parser, token.value, nodes, "void", coord)
 
 
 def _memory(parser, token, arguments):
@@ -149,18 +146,12 @@ def _memory(parser, token, arguments):
     nodes = [parser._convert(arg, target, token.coord)
              for arg, target in zip(arguments, parameters)]
     result = "int" if callee == "memcmp" else writable
-    expression = _call(parser, callee, nodes, result, token.coord)
-    parser.nonthrowing_calls.add(expression.node)
-    return expression
+    return _call(parser, callee, nodes, result, token.coord)
 
 
 def _call(parser, name, nodes, result, coord):
     from pcc.frontends.cpp.parser import Expression
     call = c_ast.FuncCall(c_ast.ID(name, coord), c_ast.ExprList(nodes, coord), coord)
-    if name in ATOMIC or name in FENCES:
-        # These validated builtins lower to owned atomic IR. Their operands
-        # are visited independently by the constructor effect check.
-        parser.nonthrowing_calls.add(call)
     fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_")
             else unmodeled(result, "builtin constant evaluation is not implemented", coord))
     return Expression(call, result, constant_fact=fact)

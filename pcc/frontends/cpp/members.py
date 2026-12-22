@@ -264,13 +264,6 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
         from pcc.frontends.cpp.virtual_functions import callee
         function = callee(selected, c_ast.ID(name, coord), coord)
     call = c_ast.FuncCall(function, c_ast.ExprList(converted, coord), coord)
-    if isinstance(function, c_ast.ID):
-        from pcc.frontends.cpp.construction_state import record_member
-        record_member(parser, call, selected)
-    if (parser.lifetimes.direct_destructor_helpers is not None
-            or parser.direct_destruction_member_graph is not None):
-        from pcc.frontends.cpp.destructors import record_direct_member_effect
-        record_direct_member_effect(parser, call, selected)
     # [expr.call]: postfix-expression (including object) precedes every
     # argument. Capture once before evaluating arguments; do not rely on C's
     # argument evaluation order, or repeat an effectful object expression.

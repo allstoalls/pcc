@@ -981,10 +981,10 @@ class CSSALoweringMixin:
         is_void = isinstance(ftype.return_type, ir.VoidType)
         call_target = self._direct_call_callee(callee_func, call_args)
         if is_void:
-            self.builder.call(call_target, call_args)
+            self.emit_call(None, call_target, call_args)
             return None
 
-        result = self.builder.call(call_target, call_args, name=inst.name)
+        result = self.emit_call(None, call_target, call_args, inst.name)
         # If the actual LLVM return type doesn't match the SSA metadata
         # type (e.g. builder defaulted to `int` for an undeclared
         # `strlen` but LLVM knows it returns `size_t`/i64), convert the

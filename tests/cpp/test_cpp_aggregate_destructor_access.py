@@ -121,9 +121,7 @@ def test_aggregate_d1_access_preserves_caller_and_prototype_controls(name, sourc
     parser = CppParser()
     parser.parse(source)
     for class_name in ('M', 'O'):
-        destructor = parser.scope.names[class_name].dtype.definition.destructor
-        assert not destructor.defined
-        assert not getattr(destructor, 'closed_destruction_body', False)
+        assert not parser.scope.names[class_name].dtype.definition.destructor.defined
 
 
 def test_empty_list_zero_storage_does_not_invent_aggregate_caller_contexts():

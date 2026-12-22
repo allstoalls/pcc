@@ -13,7 +13,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import compile_host_cpp, unit_ir
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
@@ -93,7 +93,7 @@ int cpp_test_entry() {
         + (s[0] == 'x') + (t[0] == 'q') + (int)wide + (int)table + scale(10) - 5;
 }
 '''),
-    ('proven-noexcept-definitions', 1126, '''
+    ('noexcept-definitions', 1126, '''
 int odd(int n); int calls;
 int even(int n) { return n == 0 ? 1 : odd(n - 1); }
 int guarded(int x) noexcept { ++calls; return even(4) + x; }
@@ -124,12 +124,7 @@ INVALID = (
     ('int f() noexcept;int f(){return 1;}', 'cpp.conflicting-exception-specification'),
 )
 GAPS = (
-    ('extern "C" void ext();void f()noexcept{ext();}', 'cpp.unsupported.exceptions'),
-    ('extern "C" void ext();void g(){ext();}void f()noexcept{g();}', 'cpp.unsupported.exceptions'),
-    ('void(*p)(int);void f()noexcept{p(1);}', 'cpp.unsupported.exceptions'),
-    ('int f(int);int g()noexcept{int(*f)(int)=0;return f(1);}int f(int x){return x;}', 'cpp.unsupported.exceptions'),
     ('int f(int);template<class T>void g(T)noexcept{f(1);}void h(){g(1);}', 'cpp.unsupported.exceptions'),
-    ('struct S{int f()noexcept{return 1;}};', 'cpp.unsupported.exceptions'),
     ('int f(){constexpr int a[2]={1,2};return a[0];}', 'cpp.unsupported.constexpr-objects'),
     ('int f(){constexpr int a{1};return a;}', 'cpp.unsupported.constexpr-objects'),
     ('struct T{int a;T():a(3){}};int f(){static T t;return t.a;}', 'cpp.unsupported.static-initialization-analysis'),
@@ -174,3 +169,14 @@ def test_rejected_programs_name_their_diagnostic(source, code):
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
     assert rejected is not valid, message
+
+
+@pytest.mark.parametrize('source,terminates', (
+    ('extern "C" void ext();void f()noexcept{ext();}', True),
+    ('extern "C" void ext();void g(){ext();}void f()noexcept{g();}', True),
+    ('void(*p)(int);void f()noexcept{p(1);}', True),
+    ('int f(int);int g()noexcept{int(*f)(int)=0;return f(1);}int f(int x){return x;}', True),
+    ('struct S{int f()noexcept{return 1;}};int g(){S s;return s.f();}', False),
+))
+def test_noexcept_definition_terminates_when_a_callee_throws(source, terminates):
+    assert ('@llvm.pcc.unwind.site(i32 -1)' in unit_ir(source)) == terminates

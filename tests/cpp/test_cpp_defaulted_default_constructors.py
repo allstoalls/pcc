@@ -161,8 +161,6 @@ DEFERRED = (
      'cpp.unsupported.constructor-subobjects'),
     ('aggregate-list-with-dmi-retains-existing-owner-gap', 'struct S{S()=default;int n=42;};void f(){S s{};}',
      'cpp.unsupported.default-member-initializer-path'),
-    ('unknown-dmi-call-needs-implicit-exception-owner', 'int unknown();struct S{S()=default;int n=unknown();};'
-     'void f(){S s;}', 'cpp.unsupported.default-member-initializer-path'),
     ('const-nonaggregate-value-init-stays-explicit', 'struct S{explicit S()=default;int n;};void f(){const S s{};}',
      'cpp.unsupported.const-class-initialization'),
 )
@@ -204,7 +202,7 @@ def test_unused_defaulted_c1_checks_body_but_emits_no_definition_or_instance():
     ast = parser.parse(UNUSED_EXTERN_DMI)
     pending = parser.scope.names['S'].dtype.definition.defaulted_constructors[0]
     assert pending.function is not None
-    assert pending.symbol.closed_construction_body
+    assert pending.symbol.nonthrowing
     assert pending.function.body.block_items[0].rvalue.name == parser.scope.names['external_value'].c_name
     assert not any(isinstance(item, c_ast.FuncDef) and item.decl.name == pending.symbol.c_name
                    for item in ast.ext)
@@ -361,3 +359,10 @@ def test_original_namespace_extern_tag_is_a_declaration_not_a_lifetime_request()
     assert not any(isinstance(node, c_ast.FuncDef) and node.decl.name == pending.symbol.c_name
                    for node in ast.ext)
     assert not parser.instance_registry.entries
+
+
+def test_defaulted_constructor_may_throw_through_a_default_member_initializer():
+    parser = CppParser()
+    parser.parse('int unknown();struct S{S()=default;int n=unknown();};void f(){S s;}')
+    selected, = parser.scope.names['S'].dtype.definition.constructors.overloads
+    assert not selected.nonthrowing

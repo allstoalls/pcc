@@ -105,7 +105,7 @@ def darwin_observer_object(entry: str) -> bytes:
     return emit_object(sections, undefined=undefined)
 
 
-def linux_arm_executable(objects, entry, *, observe):
+def linux_arm_executable(objects, entry, *, observe, thread_storage=False):
     """Call the original entry. Optionally publish the complete four-byte result."""
     from pcc.backend.arm64_elf_driver import assemble_file
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
@@ -115,7 +115,8 @@ def linux_arm_executable(objects, entry, *, observe):
     assembly = (
         ".section __TEXT,__text,regular,pure_instructions\n"
         ".p2align 2\n.globl _start\n_start:\n"
-        f"  bl {entry}\n"
+        + ("  mov x0, sp\n  bl cpp_test_thread_pointer\n  msr tpidr_el0, x0\n" if thread_storage else "")
+        + f"  bl {entry}\n"
     )
     if observe:
         assembly += (
@@ -154,6 +155,16 @@ def link_main_object(data, target):
     raise ValueError("unsupported C++ test target: " + target)
 
 
+def exception_support(ir_texts):
+    """The driver's support units, for the Darwin programs that need them."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from tests.cpp.darwin_execution import allocation_support
+
+    if not any("@__pcc_cxx_" in ir_text for ir_text in ir_texts):
+        return []
+    return [emit_owned_object(ir_text, DARWIN_TARGET) for ir_text in allocation_support("\n".join(ir_texts))]
+
+
 def compile_native_cpp(units) -> HostArtifact:
     """Own emission/link/signing on the real host, never a reference fallback."""
     target = native_target()
@@ -161,12 +172,16 @@ def compile_native_cpp(units) -> HostArtifact:
         return compile_host_cpp(units)
     compiled = compile_target_objects(units, target=target)
     if target == LINUX_ARM_TARGET:
-        executable = linux_arm_executable(compiled.objects, compiled.entry_symbol, observe=True)
+        from tests.cpp.static_runtime import runtime_objects
+        support = runtime_objects(target, compiled.ir)
+        executable = linux_arm_executable((*compiled.objects, *support), compiled.entry_symbol, observe=True,
+                                          thread_storage=bool(support))
         return HostArtifact(compiled.ir, compiled.objects, executable)
     from pcc.backend.macho_exec import link_executable
 
     observer = darwin_observer_object(compiled.entry_symbol)
-    executable = link_executable([observer, *compiled.objects])
+    support = exception_support(compiled.ir)
+    executable = link_executable([observer, *compiled.objects, *support])
     return HostArtifact(
         compiled.ir, compiled.objects, executable,
         owner="host-python/pcc-cpp/pcc-self/pcc-macho",

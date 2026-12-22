@@ -1,4 +1,4 @@
-"""Closed composite placement/explicit D1 obligations, all locally UNRUN.
+"""Placement new and explicit destructor calls of classes with class members.
 
 N4659 [expr.new]/17-18, [new.delete.placement], [class.base.init]/13,
 [class.dtor]/9, [basic.life]/8:
@@ -8,16 +8,16 @@ https://timsong-cpp.github.io/cppwp/n4659/class.base.init
 https://timsong-cpp.github.io/cppwp/n4659/class.dtor
 https://timsong-cpp.github.io/cppwp/n4659/basic.life
 
-No allocator, implicit special member, array lifetime, virtual/base dispatch or
-unwind owner is introduced. Reference execution explicitly force-includes real
-<new>; original program TU bytes match, standard-header closures do not.
+POTENTIALLY_THROWING calls may leave by an exception. No deallocation function
+matches the placement form, so nothing is deallocated then. Reference execution
+includes the real <new> before the program.
 """
 
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from tests.cpp.owned_execution import compile_host_cpp
-from tests.cpp.test_cpp_closed_member_construction import ORIGINAL_CLOSED_PLACEMENT
+from tests.cpp.owned_execution import compile_host_cpp, functions_with_cleanups
+from tests.cpp.test_cpp_closed_member_construction import ORIGINAL_OWNER_PLACEMENT
 from tests.cpp.test_cpp_member_construction import ORIGINAL_PLACEMENT
 from tests.cpp.test_cpp_owned_execution import owned_only
 from tests.cpp.test_cpp_placement_new import DECLARATION
@@ -32,7 +32,7 @@ SUM_OWNER = ('int destroyed=0;struct M{int n;M(int n):n(n){}~M(){destroyed+=n;}}
 
 PRESERVED_ORIGINALS = (
     ('original-trivial-placement-subobject', ORIGINAL_PLACEMENT),
-    ('original-closed-placement-subobject', ORIGINAL_CLOSED_PLACEMENT),
+    ('original-owner-placement-subobject', ORIGINAL_OWNER_PLACEMENT),
 )
 
 CASES = (
@@ -94,36 +94,24 @@ PROGRAMS = tuple((name, ((name + '.cpp', DECLARATION + source),)) for name, sour
     for name, source in PRESERVED_ORIGINALS
 )
 
+POTENTIALLY_THROWING = (
+    ('trivial-member-constructor-body',
+     'void effect();struct M{M(){effect();}};struct O{M member;O(){}};void f(void*p){new(p)O;}'),
+    ('trivial-member-constructor-of-another-unit', 'struct M{M();};struct O{M member;O(){}};void f(void*p){new(p)O;}'),
+    ('constructor-body', 'void effect();struct M{M(){}};struct O{M member;O(){effect();}};void f(void*p){new(p)O;}'),
+    ('constructor-of-another-unit', 'struct M{M(){}};struct O{M member;O();};void f(void*p){new(p)O;}'),
+    ('member-default-argument',
+     'int effect();struct M{M(int n=effect()){}};struct O{M member;O(){}};void f(void*p){new(p)O;}'),
+    ('constructor-argument', 'int effect();' + SUM_OWNER + 'void f(void*p){new(p)O(effect());}'),
+    ('destructor-of-another-unit',
+     'struct M{~M(){}};struct O{M member;~O()noexcept(false);};void f(O*p){p->~O();}'),
+    ('destructor-body',
+     'void effect();struct M{};struct O{M member;~O()noexcept(false){effect();}};void f(O*p){p->~O();}'),
+    ('member-destructor-body',
+     'void effect();struct M{~M()noexcept(false){effect();}};struct O{M member;~O(){}};void f(O*p){p->~O();}'),
+)
+
 DEFERRED = (
-    ('unknown-trivial-member-c1-body',
-     'void effect();struct M{M(){effect();}};struct O{M member;O(){}};'
-     'void f(void*p){new(p)O;}', 'cpp.unsupported.placement-constructor-effects'),
-    ('unbound-trivial-member-c1',
-     'struct M{M();};struct O{M member;O(){}};void f(void*p){new(p)O;}',
-     'cpp.unsupported.placement-constructor-effects'),
-    ('unknown-composite-c1-body',
-     'void effect();struct M{M(){}};struct O{M member;O(){effect();}};'
-     'void f(void*p){new(p)O;}', 'cpp.unsupported.placement-constructor-effects'),
-    ('unbound-composite-c1',
-     'struct M{M(){}};struct O{M member;O();};void f(void*p){new(p)O;}',
-     'cpp.unsupported.placement-constructor-effects'),
-    ('unknown-member-c1-default',
-     'int effect();struct M{M(int n=effect()){}};struct O{M member;O(){}};'
-     'void f(void*p){new(p)O;}', 'cpp.unsupported.placement-constructor-effects'),
-    ('nontrivial-complete-c1-argument-effect', 'int effect();' + SUM_OWNER +
-     'void f(void*p){new(p)O(effect());}', 'cpp.unsupported.destructor-subobjects'),
-    ('unbound-composite-d1-potentially-throwing',
-     'struct M{~M(){}};struct O{M member;~O()noexcept(false);};void f(O*p){p->~O();}',
-     'cpp.unsupported.placement-constructor-effects'),
-    ('unknown-outer-d1-with-trivial-member-potentially-throwing',
-     'void effect();struct M{};struct O{M member;~O()noexcept(false){effect();}};void f(O*p){p->~O();}',
-     'cpp.unsupported.placement-constructor-effects'),
-    # A potentially-throwing member propagates its specification to O, so
-    # its unproven destruction still needs an owned exception cleanup path.
-    ('unknown-member-d1-potentially-throwing',
-     'void effect();struct M{~M()noexcept(false){effect();}};'
-     'struct O{M member;~O(){}};void f(O*p){p->~O();}',
-     'cpp.unsupported.placement-constructor-effects'),
     ('implicit-outer-d1-not-a-noop',
      'struct M{~M(){}};struct O{M member;};void f(O*p){p->~O();}',
      'cpp.unsupported.destructor-subobjects'),
@@ -172,51 +160,18 @@ def test_unowned_or_invalid_composite_lifetimes_fail_closed(name, source, code):
     assert error.value.code == code
 
 
+@pytest.mark.parametrize('name,source', POTENTIALLY_THROWING, ids=[row[0] for row in POTENTIALLY_THROWING])
+def test_placement_and_explicit_destruction_that_may_throw_need_no_cleanup(name, source):
+    assert '_Z1fPv' not in functions_with_cleanups(DECLARATION + source)
+    assert '_Z1fP1O' not in functions_with_cleanups(DECLARATION + source)
+
+
 @pytest.mark.parametrize('source', (
     'struct M{~M(){}};struct O{M member;~O();};void f(O*p){p->~O();}',
     'void effect();struct M{};struct O{M member;~O(){effect();}};void f(O*p){p->~O();}',
     'void effect();struct M{~M(){effect();}};struct O{M member;~O(){}};void f(O*p){p->~O();}',
 ))
-def test_nonthrowing_composite_d1_originals_need_no_body_closure(source):
+def test_explicit_destruction_is_nonthrowing_by_default(source):
     parser = CppParser()
     parser.parse(DECLARATION + source)
-    definition = parser.scope.names['O'].dtype.definition
-    assert definition.destructor.nonthrowing
-    assert not getattr(definition.destructor, 'closed_destruction_body', False)
-    assert parser.pending_explicit_destruction_members == []
-
-
-@pytest.mark.parametrize('kind', ('constructor', 'destructor'))
-def test_placement_never_substitutes_call_free_metadata_for_missing_chain_proof(kind, monkeypatch):
-    if kind == 'constructor':
-        from pcc.frontends.cpp import constructors as owner
-        attribute, binding = 'closed_construction_body', 'bind_constructor_body'
-        source = 'struct M{M(){}};struct O{M member;O(){}};void f(void*p){new(p)O;}'
-    else:
-        from pcc.frontends.cpp import destructors as owner
-        attribute, binding = 'closed_destruction_body', 'bind_destructor_body'
-        source = 'struct M{~M(){}};struct O{M member;~O()noexcept(false){}};void f(O*p){p->~O();}'
-    original = getattr(owner, binding)
-
-    def without_proof(parser, definition, symbol, *args, **kwargs):
-        function = original(parser, definition, symbol, *args, **kwargs)
-        if definition.dtype.name == 'O':
-            delattr(symbol, attribute)
-            symbol.closed_normal_body = True
-        return function
-
-    monkeypatch.setattr(owner, binding, without_proof)
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(DECLARATION + source)
-    assert error.value.code == 'cpp.unsupported.placement-constructor-effects'
-
-
-def test_composite_chain_proofs_remain_distinct_from_call_free_metadata():
-    parser = CppParser()
-    parser.parse(DECLARATION + LEAF + OWNER + 'void f(void*p){O*o=new(p)O;o->~O();}')
-    definition = parser.scope.names['O'].dtype.definition
-    assert definition.constructors.overloads[0].closed_construction_body
-    assert not definition.constructors.overloads[0].closed_normal_body
-    assert definition.destructor.closed_destruction_body
-    assert not definition.destructor.closed_normal_body
-    assert parser.lifetimes.frames == [] and parser.lifetimes.controls == []
+    assert parser.scope.names['O'].dtype.definition.destructor.nonthrowing

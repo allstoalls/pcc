@@ -21,7 +21,7 @@ import pytest
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import compile_host_cpp, unit_ir
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 ALLOCATOR = (
@@ -76,7 +76,8 @@ def test_new_and_delete_call_the_selected_usual_functions(owned_only):
     assert '@_Znwm(i64 4)' in entry and '@_Znwm(i64 16)' in entry
     assert '@_ZN7CounterC1EPi' in entry and '@_Znam(' in entry
     # [expr.delete]/10: sized operator delete for complete objects, after D1.
-    assert entry.index('@_ZN7CounterD1Ev') < entry.index('@_ZdlPvm')
+    destroyed = entry.index('@_ZN7CounterD1Ev')
+    assert '@_ZdlPvm(' in entry[destroyed:entry.index('\n  br ', destroyed)]
     assert '@_ZdaPv(' in entry and '@_ZdaPvm(' not in entry
 
 
@@ -128,28 +129,34 @@ def test_cpp_executables_link_weak_default_allocation_functions():
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
     evaluator = CEvaluator(target_triple='x86_64-unknown-linux-gnu')
     assert evaluator._cxx_allocation_support_units([('main.c', '', None, [])]) == []
-    unit, = evaluator._cxx_allocation_support_units([('main.cpp', '', None, [])])
-    defines = [line for line in unit[1].splitlines() if line.startswith('define')]
-    assert len(defines) == 8 and all(line.startswith('define weak ') for line in defines)
-    assert {(kind, name) for kind, name, _ in unit[3]} == {('object', '_ZSt7nothrow')} | {
-        ('weak function', name) for name in (
-            '_Znwm', '_Znam', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm')}
-    calls = unit[1][unit[1].index('@_Znwm('):]
-    assert '@malloc(' in calls and '@abort(' in calls
+    library, unwinder = evaluator._cxx_allocation_support_units([('main.cpp', '', None, [])])
+    functions = {'_Znwm', '_Znam', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_ZdlPv', '_ZdlPvm', '_ZdaPv',
+                 '_ZdaPvm', '_ZdlPvRKSt9nothrow_t'}
+    externals = {(kind, name) for unit in (library, unwinder) for kind, name, _ in unit[3]}
+    assert {name for kind, name in externals if name.startswith(('_Zn', '_Zd')) and kind == 'weak function'} == functions
+    assert not any(name.startswith(('_Zn', '_Zd')) for kind, name in externals if kind == 'function')
+    assert ('object', '_ZSt7nothrow') in externals
+    text = library[1] + unwinder[1]
+    assert '@malloc(' in _function(text, '_Znwm') and '@abort(' in text
 
 
-@pytest.mark.parametrize('source', (
-    'void f();void operator delete(void*p)noexcept{f();}',
-    'void f();void operator delete[](void*p)noexcept{if(0)f();}',
-    'void f();void operator delete(void*p,unsigned long n)noexcept{f();}',
-    'void f();void operator delete[](void*p,unsigned long n)noexcept{f();}',
-    'void operator delete(void*p)noexcept(false){}',
-    'void f();void g()noexcept{f();}',
+@pytest.mark.parametrize('source,name', (
+    ('void f();void operator delete(void*p)noexcept{f();}', '_ZdlPv'),
+    ('void f();void operator delete[](void*p){if(0)f();}', '_ZdaPv'),
+    ('void f();void operator delete(void*p,unsigned long n)noexcept{f();}', '_ZdlPvm'),
+    ('void f();void operator delete[](void*p,unsigned long n)noexcept{f();}', '_ZdaPvm'),
+    ('void f();void g()noexcept{f();}', '_Z1gv'),
 ))
-def test_noexcept_deallocation_stays_closed_and_ordinary_contracts_rejected(source):
+def test_exception_from_a_call_in_a_nonthrowing_function_terminates(source, name):
+    # [basic.stc.dynamic.deallocation]/3: a deallocation function never throws.
+    body = _function(unit_ir(source), name)
+    assert body.index('@llvm.pcc.unwind.site(i32 -1)') < body.index('@_Z1fv')
+
+
+def test_deallocation_function_cannot_be_declared_potentially_throwing():
     with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
-    assert error.value.code == 'cpp.unsupported.exceptions'
+        CppParser().parse('void operator delete(void*p)noexcept(false){}')
+    assert error.value.code == 'cpp.conflicting-exception-specification'
 
 
 def test_noexcept_usual_deallocation_signature_redeclaration_and_call_free_body():

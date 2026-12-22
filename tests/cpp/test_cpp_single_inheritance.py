@@ -17,6 +17,7 @@ import pytest
 
 from pcc.frontends.cpp import CppDiagnostic
 from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.owned_execution import functions_with_cleanups
 
 TARGET = "x86_64-unknown-linux-gnu"
 
@@ -187,28 +188,21 @@ def test_implicit_derived_destructor_is_only_emitted_on_use():
     assert any("_ZN1BD1Ev(" in line for line in ir.splitlines() if "call " in line)
 
 
-def test_implicit_derived_destructor_keeps_unknown_post_base_effects_rejected():
-    with pytest.raises(CppDiagnostic) as error:
-        lower("void risky(); struct B{B(){}~B(){}};struct D:B{D(){risky();}};")
-    assert error.value.code == "cpp.unsupported.destructor-subobjects"
+def test_constructor_body_destroys_the_base_on_an_exception():
+    source = "void risky(); struct B{B(){}~B(){}};struct D:B{D(){risky();}};void f(){D d;}"
+    assert functions_with_cleanups(source) == {"_ZN1DC1Ev"}
 
 
-def test_potentially_throwing_first_base_does_not_prove_enclosing_constructor():
+def test_failure_of_the_first_base_destroys_nothing():
     from pcc.frontends.cpp import CppParser
     source = "struct B{B(bool);~B(){}};struct D:B{D():B(false){}};"
     parser = CppParser()
     parser.parse(source)
     definition = parser.scope.names["D"].dtype.definition
     ctor, = definition.constructors.overloads
-    assert not ctor.nonthrowing and not ctor.closed_construction_body
-    assert definition.destructor.destructor_implicit
-    # With no earlier live object, failure of the first construction
-    # invokes no derived destructor. A placement expression still needs
-    # the stronger proof to own its failure path.
-    assert "_ZN1DC1Ev" in lower(source + "void f(){ D object; }")
-    with pytest.raises(CppDiagnostic) as error:
-        lower("#include <new>\n" + source + "void f(){ long long raw[4]; new(raw) D(); }")
-    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
+    assert not ctor.nonthrowing and definition.destructor.destructor_implicit
+    assert functions_with_cleanups(source + "void f(){ D object; }") == set()
+    assert "_ZN1DC1Ev" in lower("#include <new>\n" + source + "void f(){ long long raw[4]; new(raw) D(); }")
 
 
 @pytest.mark.parametrize("name", GAPS)

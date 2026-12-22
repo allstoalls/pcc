@@ -188,6 +188,8 @@ class Expression:
         self.xvalue_object = None
         # Whether this lvalue is an inline constant that no object holds.
         self.by_value = False
+        # Whether this is a throw-expression, for [expr.cond]/2.
+        self.throws = False
 
 
 def _class_glvalue(expression):
@@ -202,9 +204,6 @@ class CppParser:
         self.unevaluated_depth = 0
         self.instantiating_template = False
         self.signature_parameters = None
-        self.state_member_calls = {}
-        self.state_member_bodies = {}
-        self.state_pending_constructors = {}
 
     def parse(self, text, filename=""):
         self.scope = Scope()
@@ -277,23 +276,15 @@ class CppParser:
         self.signature_parameters = None
         # Whether expression_abi.py reads a signature again for its symbol name.
         self.encoding_signature = False
-        self.nonthrowing_definitions = set()
-        # The (C name, coord) of noexcept definitions that nonthrowing.py proves.
-        self.nonthrowing_obligations = []
-        # Exact direct call nodes bound to non-throwing declarations.
-        # Indirect calls and argument expressions need their own proofs.
-        self.nonthrowing_calls = set()
+        # The C names of the functions that are declared not to throw, and the
+        # calls whose exceptions terminate the program (exceptions.py).
+        self.nonthrowing_functions, self.terminating_calls = set(), set()
+        self.exception_types = None
         self.explicit_instantiations = set()
         # The goto statements and labels of the body that is being bound.
         self.function_jumps = None
         self.constexpr_if_depth = 0
         self.default_argument_binding = None
-        self.pending_construction_proofs = {}
-        self.state_member_calls = {}
-        self.state_member_bodies = {}
-        self.state_pending_constructors = {}
-        self.pending_explicit_destruction_members = []
-        self.direct_destruction_member_graph = None
         self.language_linkage = None
         tokens = self._tokenize(text, filename)
         self.projection_names = {token.value for token in tokens if token.kind == "ID"}
@@ -334,12 +325,6 @@ class CppParser:
         )
         instances = [item for item in instances if item is not None] + self.closure_definitions
         declarations += self.variable_definitions
-        from pcc.frontends.cpp.construction_state import finish as finish_state_construction
-        finish_state_construction(self)
-        from pcc.frontends.cpp.constructors import unbound_construction_proofs
-        unbound_construction_proofs(self)
-        from pcc.frontends.cpp.destructors import resolve_explicit_destruction_members
-        resolve_explicit_destruction_members(self)
         if self.variadic_virtual_obligations is not None:
             self.variadic_virtual_obligations.finish()
         if self.dynamic_initializers:
@@ -353,8 +338,6 @@ class CppParser:
             declarations.insert(0, c_declaration(tokens[0].coord))
         from pcc.frontends.cpp.inline_functions import drop_unused
         declarations = drop_unused(declarations, self.inline_constant_objects + instances, self.inline_functions)
-        from pcc.frontends.cpp.nonthrowing import finish as prove_nonthrowing
-        prove_nonthrowing(self, declarations + instances)
         from pcc.frontends.cpp.class_result_abi import require_transport
         require_transport(self, declarations + instances)
         if self.function_name_objects:
@@ -374,11 +357,11 @@ class CppParser:
                 if isinstance(decl.type, c_ast.FuncDecl) and decl.name not in names:
                     prototypes.append(decl)
                     names.add(decl.name)
-            from pcc.frontends.cpp.class_result_guards import seal_projection
-            return seal_projection(c_ast.FileAST(prototypes + declarations + instances),
-                                   self.has_class_result_plans, self.open_temporaries)
+            declarations = prototypes + declarations + instances
         from pcc.frontends.cpp.class_result_guards import seal_projection
-        return seal_projection(c_ast.FileAST(declarations), self.has_class_result_plans, self.open_temporaries)
+        from pcc.frontends.cpp.exceptions import finish as finish_exceptions
+        unit = seal_projection(c_ast.FileAST(declarations), self.has_class_result_plans, self.open_temporaries)
+        return finish_exceptions(self, unit)
 
     @property
     def pending_instances(self):
@@ -1952,6 +1935,8 @@ class CppParser:
                     finally:
                         self.free_scalar_reference_parameters = previous_reference_mode
         exception_specification = declarator.chunks[0].exception_specification
+        if exception_specification is None and name.value in ("operator delete", "operator delete[]"):
+            exception_specification = True  # [except.spec]/9
         if member_definition is not None and name.value == "operator=" and not template_parameters:
             from pcc.frontends.cpp.defaulted_copies import ahead as defaulted_ahead, assignment
             if defaulted_ahead(self):
@@ -1975,34 +1960,12 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.constexpr-templates",
                                     "only a declaration of noexcept T*(T*) is implemented", constexpr.coord)
         validate_declaration(self, name, result_type, tuple(t for _, t in params),
-                             bool(exception_specification), definition, member_owner, storage, template_parameters, bool(variadic))
-        # The allocation owner above has admitted only the usual global,
-        # unaligned replacement definitions. [new.syn] specifies noexcept
-        # for the deallocation forms. Admit a definition only when its
-        # lowered body can prove that it cannot call anything that throws.
-        closed_deallocation_definition = (definition and exception_specification is True
-                                          and not noreturn
-                                          and name.value in ('operator delete', 'operator delete[]'))
-        # A scalar function object can declare its real nonthrowing type
-        # without a runtime unwind boundary if body binding proves that it
-        # contains only a scalar projection of its input.
-        closed_scalar_call_operator = (
-            definition and exception_specification is True and not noreturn
-            and name.value == "operator()" and member_definition is not None
-            and virtual_specifier is None and not virt_specifiers
-            and not pure and not variadic and not template_parameters
-            and "const" in declarator.chunks[0].qualifiers
-            and self.types.integral(result_type) and len(params) == 1
-            and (self.types.integral(params[0][1]) or pointer_type(params[0][1]))
-        )
-        # nonthrowing.py proves this body once the whole unit is known.
-        proven_definition = (definition and not noreturn and member_owner is None and not template_parameters
-                             and name.value not in ('operator delete', 'operator delete[]'))
-        if ((exception_specification is not None or noreturn) and constexpr is None and not deleted
-                and (definition or member_owner is not None or template_parameters)
-                and not closed_deallocation_definition and not closed_scalar_call_operator and not proven_definition
-                and not (retained and not noreturn)):
+                             exception_specification, definition, member_owner, storage, template_parameters, bool(variadic))
+        if (noreturn and constexpr is None and not deleted
+                and (definition or member_owner is not None or template_parameters)):
             raise CppDiagnostic("cpp.unsupported.exceptions", "function contract definitions/members/templates require additional semantics", name.coord)
+        if exception_specification is not None and template_parameters and not retained and constexpr is None:
+            raise CppDiagnostic("cpp.unsupported.exceptions", "an exception specification of this template is not implemented", name.coord)
         if (definition or member_owner is not None or template_parameters) and any(
                 contains_function(t) for t in (result_type,) + tuple(t for _, t in params)):
             from pcc.frontends.cpp.function_pointers import require_object
@@ -2105,16 +2068,9 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.inline-declarations",
                                     "an external inline function requires a definition in its own namespace",
                                     name.coord)
-        if closed_scalar_call_operator:
-            if getattr(symbol, "method_virtual", False):
-                raise CppDiagnostic("cpp.unsupported.exceptions",
-                                    "virtual noexcept call operators are not implemented", name.coord)
-            symbol.closed_scalar_call_operator = True
-        if proven_definition and symbol.nonthrowing and not symbol.noreturn:
-            from pcc.frontends.cpp.nonthrowing import oblige
-            oblige(self, symbol, name.coord)
-        elif (definition and (symbol.nonthrowing or symbol.noreturn)
-                and not closed_deallocation_definition and not closed_scalar_call_operator and not retained):
+        from pcc.frontends.cpp.exceptions import declare_nonthrowing
+        declare_nonthrowing(self, symbol)
+        if definition and symbol.noreturn:
             raise CppDiagnostic("cpp.unsupported.exceptions", "definitions of inherited function contracts require runtime enforcement", name.coord)
         if template_parameters:
             # Sema may inspect viable signatures without registering work.
@@ -2291,15 +2247,8 @@ class CppParser:
         previous_result_object = getattr(self, 'class_result_object', None)
         self.class_result_constructed_returns = []
         result_plan = getattr(symbol, 'class_result_abi', None)
-        previous_member_graph = self.direct_destruction_member_graph
-        member_graph = None
-        if (member_owner is not None and result_plan is None and not symbol.variadic
-                and not getattr(symbol, "method_virtual", False)
-                and not getattr(symbol, "constructor", False)
-                and not getattr(symbol, "destructor", False)
-                and symbol.template_origin is None and not symbol.template_parameters):
-            member_graph = (symbol, {})
-        self.direct_destruction_member_graph = member_graph
+        from pcc.frontends.cpp.exceptions import declare_nonthrowing
+        declare_nonthrowing(self, symbol)
         self.class_result_projection = ((result_plan, symbol.class_result_hidden_name)
                                         if result_plan is not None else None)
         from pcc.frontends.cpp.class_result_objects import ResultObject, place
@@ -2313,23 +2262,6 @@ class CppParser:
             if symbol.parameter_objects:
                 body.block_items[:0] = symbol.parameter_objects
             self.function_jumps.finish()
-            if getattr(symbol, "closed_scalar_call_operator", False):
-                statements = body.block_items or []
-                expression = (statements[0].expr if len(statements) == 1
-                              and isinstance(statements[0], c_ast.Return) else None)
-                while isinstance(expression, c_ast.Cast):
-                    expression = expression.expr
-                parameter, = parameter_symbols
-                if (not isinstance(expression, c_ast.ID) or parameter is None
-                        or expression.name != parameter.c_name):
-                    raise CppDiagnostic(
-                        "cpp.unsupported.exceptions",
-                        "noexcept call operator must directly project its scalar parameter", coord)
-            if symbol.nonthrowing and symbol.name in ('operator delete', 'operator delete[]'):
-                from pcc.frontends.cpp.constructors import call_free_body
-                if not call_free_body(body):
-                    raise CppDiagnostic('cpp.unsupported.exceptions',
-                                        'noexcept deallocation definition requires a closed call-free body', coord)
             if result_plan is not None:
                 from pcc.frontends.cpp.class_result_body import require_constructed_returns
                 require_constructed_returns(body, self.class_result_constructed_returns, coord)
@@ -2339,7 +2271,6 @@ class CppParser:
             self.scope = parent
             self.return_type = previous_return_type
             self.current_function = previous_function
-            self.direct_destruction_member_graph = previous_member_graph
             self.class_result_projection = previous_class_result
             self.class_result_constructed_returns = previous_constructed_returns
             self.class_result_object = previous_result_object
@@ -2351,14 +2282,6 @@ class CppParser:
             # fallthrough behavior. Appending after a return is harmless AST.
             body.block_items.append(c_ast.Return(c_ast.Constant("int", "0", coord), coord))
         function = c_ast.FuncDef(declaration, None, body, coord)
-        if (member_owner is None and symbol.internal_linkage
-                and symbol.language_linkage == "C++" and not symbol.variadic
-                and result_plan is None):
-            from pcc.frontends.cpp.constructors import call_free_body
-            symbol.closed_destructor_leaf_helper = call_free_body(body)
-        elif member_graph is not None:
-            from pcc.frontends.cpp.destructors import bind_direct_member_effects
-            bind_direct_member_effects(symbol, body, member_graph[1])
         if self.variadic_virtual_obligations is not None and symbol.variadic:
             self.variadic_virtual_obligations.bound(symbol, function)
         return function
@@ -2394,9 +2317,16 @@ class CppParser:
         from pcc.frontends.cpp.class_temporaries import FullExpression
         enclosing, self.full_expression = self.full_expression, FullExpression()
         try:
-            return self._one_statement(for_init)
+            return self._marked(self._one_statement(for_init))
         finally:
             self.full_expression = enclosing
+
+    def _marked(self, statement):
+        """`statement` with the marks of the objects that it declared (lifetimes.py)."""
+        marks = self.lifetimes.take_marks()
+        if not marks:
+            return statement
+        return [*(statement if isinstance(statement, list) else [statement]), *marks]
 
     def _one_statement(self, for_init):
         token = self._peek()
@@ -2456,6 +2386,9 @@ class CppParser:
             return self._if_statement()
         if token.value == "for":
             return self._for_statement()
+        if token.value == "try":
+            from pcc.frontends.cpp.exceptions import try_statement
+            return try_statement(self)
         if token.value == "do":
             return self._do_while_statement()
         if token.value == "while":
@@ -2565,7 +2498,7 @@ class CppParser:
         """Each init-declarator after a `,` is its own declaration ([dcl.decl]/3)."""
         items = []
         while True:
-            item = self._init_declarator(base, for_init)
+            item = self._marked(self._init_declarator(base, for_init))
             items.extend(item if isinstance(item, list) else [item])
             if self.cursor.tokens[self.cursor.position - 1].value == ";":
                 break
@@ -3022,6 +2955,9 @@ class CppParser:
             self._unsupported(self._peek(), "function-to-pointer conversion")
 
     def _expression(self, template_argument=False):
+        if self._peek().value == "throw":
+            from pcc.frontends.cpp.exceptions import throw_expression
+            return throw_expression(self)
         lhs = self._binary(1, template_argument=template_argument)
         question = self._accept('?')
         if question:
@@ -4012,8 +3948,6 @@ class CppParser:
         if retained:
             from pcc.frontends.cpp.retained_templates import require_specialization
             require_specialization(self, selected, coord)
-            if selected.nonthrowing:
-                self.nonthrowing_definitions.add(selected.c_name)
         # [except.spec]/11 and [dcl.attr.noreturn] oblige the function that is
         # called, whose definition here would be diagnosed, not its caller.
         if (self.instantiating_template or selected.template_origin is not None and not retained) and any(
@@ -4054,13 +3988,6 @@ class CppParser:
             from pcc.frontends.cpp.class_result_calls import selected_call
             return selected_call(self, selected, converted, coord, temporaries=bound)
         call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
-        if callee is None and selected.nonthrowing:
-            self.nonthrowing_calls.add(call)
-        observer = self.lifetimes.direct_destructor_helpers
-        if (observer is not None and observer[0] is self.current_function
-                and selected.template_origin is None
-                and getattr(selected, "closed_destructor_leaf_helper", False)):
-            observer[1][call] = selected
         from pcc.frontends.cpp.references import check_bound_temporaries
         check_bound_temporaries(bound, selected.dtype, coord)
         if callee is not None:

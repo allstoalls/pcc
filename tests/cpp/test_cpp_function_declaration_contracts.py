@@ -5,7 +5,7 @@ exists. A call needs none: the contract obliges the function that is called.
 """
 import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import compile_host_cpp, unit_ir
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 SOURCE = ('extern "C" { [[noreturn]] void fatal() noexcept; '
@@ -45,7 +45,6 @@ def test_redeclarations_preserve_the_canonical_contract():
     ('extern "C" int f() noexcept; namespace n{extern "C" int f();}', 'cpp.conflicting-exception-specification'),
     ('void f(); [[noreturn]] void f();', 'cpp.invalid-noreturn'),
     ('[[noreturn]] int object;', 'cpp.invalid-noreturn'),
-    ('int g();int f() noexcept{return g();}', 'cpp.unsupported.exceptions'),
     ('[[noreturn]] void f(){}', 'cpp.unsupported.exceptions'),
     ('[[noreturn]] void f(); void f(){}', 'cpp.unsupported.exceptions'),
     ('int x; int f() noexcept(x);', 'cpp.unsupported.exceptions'),
@@ -59,3 +58,8 @@ def test_contract_conflicts_or_unimplemented_enforcement_are_explicit(source, co
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source)
     assert error.value.code == code
+
+
+def test_nonthrowing_function_terminates_when_a_callee_throws():
+    text = unit_ir('int g();int f() noexcept{return g();}')
+    assert text.index('@llvm.pcc.unwind.site(i32 -1)') < text.index('call i32 () @_Z1gv')

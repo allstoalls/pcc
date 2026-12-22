@@ -1,4 +1,4 @@
-"""Closed declared member C1/D1 chains: source-only C++17 obligations.
+"""Construction and destruction of class members, in the order of declaration.
 
 N4659 [class.base.init]/7,9,12,13, [class.ctor]/10, [class.dtor]/9,
 [dcl.fct.default], [except.ctor]/3:
@@ -7,23 +7,16 @@ https://timsong-cpp.github.io/cppwp/n4659/class.ctor
 https://timsong-cpp.github.io/cppwp/n4659/class.dtor
 https://timsong-cpp.github.io/cppwp/n4659/except.ctor
 
-Only exact generated member C1 calls may use already-bound construction proofs.
-Arguments/defaults, scalar stores and the completed body must be closed too.
-This is a bounded no-unknown-call proof, not a noexcept declaration, exception
-runtime or implicit special-member synthesis. Reserved placement now consumes
-the same proof. Unknown body-local C1/D1 calls remain conservative boundaries.
-All compiler, test, native and reference execution is locally UNRUN.
+EFFECTS are constructors with a call that may throw after a member with a
+destructor is complete: they destroy the member then. test_cpp_exceptions.py
+runs such programs.
 """
-
-from types import SimpleNamespace
 
 import pytest
 
-from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from pcc.frontends.cpp.constructors import closed_construction_body
-from tests.cpp.owned_execution import compile_host_cpp
-from tests.cpp.test_cpp_member_destruction import ORIGINAL_CLOSED_MEMBER_C1
+from tests.cpp.owned_execution import compile_host_cpp, functions_with_cleanups
+from tests.cpp.test_cpp_member_destruction import ORIGINAL_MEMBER_C1
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 
@@ -37,7 +30,7 @@ def observed(definition, body, expected):
 
 
 SINGLE_PROGRAMS = (
-    ('exact-original-formerly-deferred-source', ORIGINAL_CLOSED_MEMBER_C1 +
+    ('one-member', ORIGINAL_MEMBER_C1 +
      'int cpp_test_entry(){O o;return 42;}'),
     ('construction-and-destruction-declaration-order', observed(
         'struct O{M first;M last;O():last(2),first(1){trace=trace*10+3;}'
@@ -49,7 +42,7 @@ SINGLE_PROGRAMS = (
         'struct O{M first;M last;O():first(1),last(2){while(true){int n=3;'
         'trace=trace*10+n;return;}}~O(){trace=trace*10+4;}};',
         '{O o;if(trace!=123)return 1;}', 123476)),
-    ('recursive-closed-construction-tree', observed(
+    ('members-of-members', observed(
         'struct Middle{M first;M last;Middle():first(1),last(2){trace=trace*10+3;}'
         '~Middle(){trace=trace*10+4;}};'
         'struct O{Middle middle;M tail;O():tail(3),middle(){trace=trace*10+5;}'
@@ -61,7 +54,7 @@ SINGLE_PROGRAMS = (
         'int next=0;struct O{M first;int middle;M last;'
         'O():last(2),middle(++next),first(++next){trace=trace*10+3;}'
         '~O(){trace=trace*10+4;}};', '{O o;if(next!=2||o.middle!=2)return 1;}', 123476)),
-    ('omitted-and-empty-member-initializers-expand-closed-defaults',
+    ('omitted-and-empty-member-initializers',
      'int trace=0;struct M{int n;M(int n=21):n(n){}~M(){trace+=n;}};'
      'struct O{M first;M last;O():last(){}~O(){}};'
      'int cpp_test_entry(){{O o;}return trace;}'),
@@ -69,15 +62,15 @@ SINGLE_PROGRAMS = (
      'int trace=0;struct M{M*self;int n;M(int n):self(this),n(n){}'
      '~M(){if(self==this)trace+=n;}};struct O{M first;M last;O():first(20),last(22){}~O(){}};'
      'int cpp_test_entry(){{O o;}return trace;}'),
-    ('explicit-member-copy-keeps-closed-proof-and-d1',
+    ('copied-member',
      'int trace=0;struct M{int n;M(int n):n(n){}M(const M&other):n(other.n+1){}~M(){trace+=n;}};'
      'struct O{M member;O(int n):member(n){}O(const O&other):member(other.member){}~O(){}};'
      'int cpp_test_entry(){{O first(41);O second(first);}if(trace!=83)return 1;return 42;}'),
-    ('selected-overload-proof-does-not-require-every-overload-closed',
+    ('selected-overload',
      'int trace=0;void effect(){}struct M{int n;M(int n):n(n){}'
      'M(long n):n(1){effect();}~M(){trace+=n;}};'
      'struct O{M member;O():member(42){}~O(){}};int cpp_test_entry(){{O o;}return trace;}'),
-    ('unevaluated-argument-call-does-not-invent-an-effect',
+    ('unevaluated-argument',
      'int trace=0;int effect();struct M{int n;M(int n):n(n){}~M(){trace+=n;}};'
      'struct O{M member;O():member(sizeof(effect())){}~O(){}};'
      'int cpp_test_entry(){{O o;}return trace+38;}'),
@@ -85,7 +78,7 @@ SINGLE_PROGRAMS = (
      'int trace=0;struct M{int n;M(int);~M();};M::M(int n):n(n){}M::~M(){trace+=n;}'
      'struct O{M member;O(int);~O();};O::O(int n):member(n){}O::~O(){}'
      'int cpp_test_entry(){{O o(42);}return trace;}'),
-    ('direct-list-complete-object-call-keeps-closed-proof',
+    ('list-initialized-object',
      'int trace=0;struct M{int n;M(int n):n(n){}~M(){trace+=n;}};'
      'struct O{M member;O(int n):member(n){}~O(){}};int cpp_test_entry(){{O o{42};}return trace;}'),
     ('private-enclosing-c1-d1-inside-own-method',
@@ -114,49 +107,53 @@ INVALID = (
 
 CLOSED_MEMBER = 'struct M{M(int n=1){}~M(){}};'
 CLOSED_OWNER = CLOSED_MEMBER + 'struct O{M member;O(int n):member(n){}~O(){}};'
-ORIGINAL_CLOSED_PLACEMENT = (
+ORIGINAL_OWNER_PLACEMENT = (
     'using Size=decltype(sizeof(0));void*operator new(Size,void*)noexcept;' + CLOSED_OWNER +
     'void f(O*p){new(p) O(1);}'
 )
-DEFERRED = (
-    ('unknown-member-c1-body-effect', 'void effect();struct M{M(){effect();}~M(){}};struct O{M member;O(){}~O(){}};'),
-    ('member-c1-body-not-bound', 'struct M{M();~M(){}};struct O{M member;O(){}~O(){}};'),
-    ('later-member-c1-definition-is-not-a-proof', 'struct M{M();~M(){}};struct O{M member;O(){}~O(){}};M::M(){}'),
-    ('explicit-member-argument-effect', 'int effect();' + CLOSED_MEMBER + 'struct O{M member;O():member(effect()){}~O(){}};'),
-    ('expanded-member-default-effect', 'int effect();struct M{M(int n=effect()){}~M(){}};struct O{M member;O(){}~O(){}};'),
-    ('later-expanded-member-default-effect', 'int effect();struct M{M(int n=effect()){}~M(){}};'
-     'struct O{M first;M last;O():first(1){}~O(){}};'),
-    ('nested-function-default-effect-in-member-argument', 'int effect();int use(int n=effect());' + CLOSED_MEMBER +
-     'struct O{M member;O():member(use()){}~O(){}};'),
-    ('scalar-meminitializer-effect-after-member', 'int effect();' + CLOSED_MEMBER +
-     'struct O{M member;int n;O():n(effect()){}~O(){}};'),
-    ('later-trivial-member-c1-may-throw', 'void effect();' + CLOSED_MEMBER +
-     'struct T{T(){effect();}};struct O{M first;T last;O(){}~O(){}};'),
-    ('later-trivial-member-default-may-throw', 'int effect();' + CLOSED_MEMBER +
-     'struct T{T(int n=effect()){}};struct O{M first;T last;O(){}~O(){}};'),
-    ('enclosing-body-user-call-is-not-a-member-c1', 'void effect(){}' + CLOSED_MEMBER +
-     'struct O{M member;O(){effect();}~O(){}};'),
-    ('unreachable-user-call-retains-conservative-boundary', 'void effect();' + CLOSED_MEMBER +
-     'struct O{M member;O(){if(false)effect();}~O(){}};'),
-    ('body-local-c1-is-not-a-member-c1', 'struct Local{Local(){}};' + CLOSED_MEMBER +
-     'struct O{M member;O(){Local local;}~O(){}};'),
-    ('body-local-d1-needs-a-separate-effect-owner', 'struct Local{~Local(){}};' + CLOSED_MEMBER +
-     'struct O{M member;O(){Local local;}~O(){}};'),
-    ('selected-unclosed-overload', 'void effect();struct M{M(int){}M(long){effect();}~M(){}};long n=1;'
-     'struct O{M member;O():member(n){}~O(){}};'),
-    ('implicit-enclosing-d1-not-synthesized', CLOSED_MEMBER + 'struct O{M member;O(){}};'),
-    ('implicit-member-d1-not-synthesized', CLOSED_MEMBER + 'struct Middle{M member;};struct O{Middle member;O(){}~O(){}};'),
-    ('complete-object-prototype-call-has-no-body-proof', CLOSED_MEMBER +
-     'struct O{M member;O();~O();};void f(){O o;}'),
-    ('complete-object-argument-effects-stay-closed', 'int effect();' + CLOSED_OWNER + 'void f(){O o(effect());}'),
-    ('complete-object-direct-list-preparation-effects-stay-closed', 'int effect();' + CLOSED_OWNER + 'void f(){O o{effect()};}'),
-    ('complete-object-expanded-default-effects-stay-closed', 'int effect();' + CLOSED_MEMBER +
+# The third column says whether O's constructor destroys a complete member on
+# the way out. A member whose own construction or arguments fail needs nothing.
+EFFECTS = (
+    ('member-constructor-body', 'void effect();struct M{M(){effect();}~M(){}};struct O{M member;O(){}~O(){}};', False),
+    ('member-constructor-of-another-unit', 'struct M{M();~M(){}};struct O{M member;O(){}~O(){}};', False),
+    ('member-constructor-defined-later', 'struct M{M();~M(){}};struct O{M member;O(){}~O(){}};M::M(){}', False),
+    ('member-argument', 'int effect();' + CLOSED_MEMBER + 'struct O{M member;O():member(effect()){}~O(){}};', False),
+    ('member-default-argument', 'int effect();struct M{M(int n=effect()){}~M(){}};struct O{M member;O(){}~O(){}};', False),
+    ('default-argument-of-the-second-member', 'int effect();struct M{M(int n=effect()){}~M(){}};'
+     'struct O{M first;M last;O():first(1){}~O(){}};', True),
+    ('default-argument-of-a-call-in-an-argument', 'int effect();int use(int n=effect());' + CLOSED_MEMBER +
+     'struct O{M member;O():member(use()){}~O(){}};', False),
+    ('scalar-initializer-after-a-member', 'int effect();' + CLOSED_MEMBER +
+     'struct O{M member;int n;O():n(effect()){}~O(){}};', True),
+    ('constructor-of-a-later-trivial-member', 'void effect();' + CLOSED_MEMBER +
+     'struct T{T(){effect();}};struct O{M first;T last;O(){}~O(){}};', True),
+    ('default-argument-of-a-later-trivial-member', 'int effect();' + CLOSED_MEMBER +
+     'struct T{T(int n=effect()){}};struct O{M first;T last;O(){}~O(){}};', True),
+    ('call-in-the-body', 'void effect(){}' + CLOSED_MEMBER + 'struct O{M member;O(){effect();}~O(){}};', True),
+    ('unreachable-call-in-the-body', 'void effect();' + CLOSED_MEMBER +
+     'struct O{M member;O(){if(false)effect();}~O(){}};', True),
+    ('constructor-of-a-local', 'struct Local{Local(){}};' + CLOSED_MEMBER +
+     'struct O{M member;O(){Local local;}~O(){}};', True),
+    ('destructor-of-a-local-is-noexcept', 'struct Local{~Local(){}};' + CLOSED_MEMBER +
+     'struct O{M member;O(){Local local;}~O(){}};', False),
+    ('selected-overload', 'void effect();struct M{M(int){}M(long){effect();}~M(){}};long n=1;'
+     'struct O{M member;O():member(n){}~O(){}};', False),
+    ('scalar-default-member-initializer',
+     'int effect();struct M{int n=effect();M(){}~M(){}};struct O{M first;M member;O(){}~O(){}};', True),
+)
+# Only the argument may fail; O itself is not complete then.
+OBJECTS = (
+    ('constructor-of-another-unit', CLOSED_MEMBER + 'struct O{M member;O();~O();};void f(){O o;}'),
+    ('argument', 'int effect();' + CLOSED_OWNER + 'void f(){O o(effect());}'),
+    ('list-argument', 'int effect();' + CLOSED_OWNER + 'void f(){O o{effect()};}'),
+    ('default-argument', 'int effect();' + CLOSED_MEMBER +
      'struct O{M member;O(int n=effect()):member(n){}~O(){}};void f(){O o;}'),
 )
 
 RETAINED_BOUNDARIES = (
-    ('scalar-dmi-effect-inside-member-needs-its-effects',
-     'int effect();struct M{int n=effect();M(){}~M(){}};struct O{M member;O(){}~O(){}};',
+    ('implicit-destructor-of-the-class', CLOSED_MEMBER + 'struct O{M member;O(){}};',
+     'cpp.unsupported.destructor-subobjects'),
+    ('implicit-destructor-of-a-member', CLOSED_MEMBER + 'struct Middle{M member;};struct O{Middle member;O(){}~O(){}};',
      'cpp.unsupported.destructor-subobjects'),
     ('braced-member-c1-keeps-list-boundary', CLOSED_MEMBER +
      'struct O{M member;O():member{1}{}~O(){}};', 'cpp.unsupported.constructor-list-initialization'),
@@ -171,12 +168,8 @@ def test_closed_member_construction_original_artifacts_are_stable(owned_only, na
 
 
 @pytest.mark.parametrize('name,source', DECLARATION_CONTROLS, ids=[row[0] for row in DECLARATION_CONTROLS])
-def test_member_construction_declarations_do_not_invent_body_proofs(name, source):
-    parser = CppParser()
-    parser.parse(source)
-    for class_name in ('M', 'O'):
-        selected = parser.scope.names[class_name].dtype.definition.constructors.overloads[0]
-        assert not getattr(selected, 'closed_construction_body', False)
+def test_declarations_need_no_bodies_or_access_to_destructors(name, source):
+    CppParser().parse(source)
 
 
 @pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
@@ -192,65 +185,18 @@ def test_invalid_closed_member_construction_stops_before_emission(name, source, 
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('name,source', DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_unclosed_member_construction_remains_explicit(name, source):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
-    assert error.value.code == 'cpp.unsupported.destructor-subobjects'
+@pytest.mark.parametrize('name,source,destroys', EFFECTS, ids=[row[0] for row in EFFECTS])
+def test_constructor_destroys_complete_members_on_an_exception(name, source, destroys):
+    assert functions_with_cleanups(source + 'void f(){O o;}') == ({'_ZN1OC1Ev'} if destroys else set())
+
+
+@pytest.mark.parametrize('name,source', OBJECTS, ids=[row[0] for row in OBJECTS])
+def test_object_that_was_not_constructed_is_not_destroyed(name, source):
+    assert functions_with_cleanups(source) == set()
 
 
 @pytest.mark.parametrize('name,source,code', RETAINED_BOUNDARIES, ids=[row[0] for row in RETAINED_BOUNDARIES])
-def test_closed_construction_does_not_expand_other_lifetime_owners(name, source, code):
+def test_other_lifetimes_name_their_boundary(name, source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source)
     assert error.value.code == code
-
-
-@pytest.mark.parametrize('initializer,closed', (('', False), (':n(42)', True)))
-def test_leaf_construction_proof_visits_only_consumed_scalar_dmi(initializer, closed):
-    parser = CppParser()
-    parser.parse('int effect();struct M{int n=effect();M()' + initializer + '{}~M(){}};')
-    selected = parser.scope.names['M'].dtype.definition.constructors.overloads[0]
-    assert selected.closed_construction_body is closed
-
-
-def test_nontrivial_member_initialization_requires_its_owning_proof_collector():
-    from pcc.frontends.cpp.member_initialization import initialize
-
-    parser = CppParser()
-    parser.parse('struct M{M();~M();};struct O{M member;O();~O();};')
-    member, = parser.scope.names['O'].dtype.definition.members
-    with pytest.raises(CppDiagnostic, match='cpp.unsupported.destructor-subobjects'):
-        initialize(parser, member, None, None)
-
-
-def test_construction_proof_uses_exact_nodes_and_separate_metadata():
-    selected = SimpleNamespace(closed_construction_body=True, closed_normal_body=False)
-    known = c_ast.FuncCall(c_ast.ID('same_name'), c_ast.ExprList([c_ast.Constant('int', '1')]))
-    other = c_ast.FuncCall(c_ast.ID('same_name'), c_ast.ExprList([c_ast.Constant('int', '1')]))
-    assert closed_construction_body(known, {known: selected})
-    assert not closed_construction_body(other, {known: selected})
-    assert not closed_construction_body(known, {known: SimpleNamespace(closed_normal_body=True)})
-
-
-@pytest.mark.parametrize('position', (0, 1))
-def test_permitted_member_call_never_hides_address_or_argument_effects(position):
-    effect = c_ast.FuncCall(c_ast.ID('effect'), None)
-    arguments = [c_ast.Constant('int', '0'), c_ast.Constant('int', '1')]
-    arguments[position] = effect
-    member = c_ast.FuncCall(c_ast.ID('member_c1'), c_ast.ExprList(arguments))
-    selected = SimpleNamespace(closed_construction_body=True)
-    assert not closed_construction_body(member, {member: selected})
-
-
-def test_member_constructor_body_has_no_member_cleanup_frame():
-    parser = CppParser()
-    parser.parse(ORIGINAL_CLOSED_MEMBER_C1)
-    owner = parser.scope.names['O'].dtype.definition
-    pending, = owner.inline_constructors
-    call, = pending.function.body.block_items
-    assert isinstance(call, c_ast.FuncCall)
-    assert call.name.name.endswith('C1Ev')
-    assert owner.constructors.overloads[0].closed_construction_body
-    assert not owner.constructors.overloads[0].closed_normal_body
-    assert parser.lifetimes.frames == [] and parser.lifetimes.controls == []

@@ -8,9 +8,10 @@ declared as the argument types and constants. It owns the forms that the
 Pattern lane has no rules for: operators other than `[]` and `=`, member
 templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
 deleted members, template-ids with an expression over the parameters,
-members with reference parameters, subobjects whose type is a class
-template-id, uses of alias templates, non-type parameters of enumeration type, and partial or explicit
-specializations with storage or member functions.
+members with reference parameters, bodies with `try` or `throw`, subobjects
+whose type is a class template-id, uses of alias templates, non-type
+parameters of enumeration type, and partial or explicit specializations with
+storage or member functions.
 
 [temp.inst]/2: completing a class instantiates its member declarations. A
 member function body is bound when a use requests it, as for the Pattern lane.
@@ -160,6 +161,12 @@ def _function_ahead(tokens, index):
     return tokens[index].value == "("
 
 
+def _handles_exceptions(tokens, index):
+    """Whether `try` or a throw-expression is at `index`, not the specification `throw()`."""
+    value = tokens[index].value
+    return value == "try" or value == "throw" and [token.value for token in tokens[index + 1:index + 3]] != ["(", ")"]
+
+
 def belongs(parser, pattern, partial):
     """Whether the definition ahead, at its base clause or body, is of this lane."""
     from pcc.frontends.cpp.templates import TypeParameter
@@ -190,6 +197,8 @@ def belongs(parser, pattern, partial):
     from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
            and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
+        return True
+    if any(_handles_exceptions(tokens, at) for at in range(index, end - 1)):
         return True
     for start in _member_starts(tokens, index):
         value, following = tokens[start].value, tokens[start + 1].value
@@ -355,9 +364,6 @@ class DeferredMember:
                 pending.function = parser._bind_function_body(
                     pending.symbol, pending.result_type, pending.parameter_scope, pending.parameter_symbols,
                     pending.declaration, pending.this, self.definition, pending.coord)
-                from pcc.frontends.cpp.construction_state import record_instance_body
-                record_instance_body(parser, pending.symbol, pending.function.body, pending.this,
-                                     pending.parameter_symbols)
             if parser._peek().kind != "EOF":
                 raise CppDiagnostic("cpp.unsupported.syntax", "unexpected in-class definition tail",
                                     parser._peek().coord)
@@ -387,7 +393,7 @@ _CONTEXT = (
     ("function_template_type_patterns", False), ("class_template_signature", False), ("signature_parameters", None),
     ("retained_signature", False), ("encoding_signature", False),
     ("free_scalar_reference_parameters", False), ("class_array_alias", False),
-    ("direct_destruction_member_graph", None), ("default_initializer_receivers", None),
+    ("default_initializer_receivers", None),
     ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
 )
 

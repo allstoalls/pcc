@@ -142,6 +142,66 @@ def test_cpp_shared_allocation_defaults_are_private(tmp_path):
 
 
 @_NATIVE
+def test_cpp_shared_library_handles_its_own_exceptions_in_every_thread(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from pcc import build
+    from pcc.backend.macho_shared import link_shared_library
+    from pcc.frontends.cpp.shared import darwin_shared_inputs
+
+    target = "arm64-apple-darwin"
+    text = """
+        #include <stdexcept>
+        struct Counter { int *n; Counter(int *p) : n(p) { ++*n; } ~Counter() { --*n; } };
+        static int fail(int k, int *live) {
+            Counter c(live);
+            if (k % 3 == 0) throw k;
+            if (k % 3 == 1) throw std::runtime_error("odd");
+            return k;
+        }
+        static int again(int k, int *live) {
+            try { return fail(k, live); }
+            catch (...) { Counter c(live); if (k % 2) throw; return SCALE; }
+        }
+        extern "C" int run(int count) {
+            int live = 0, sum = 0;
+            for (int k = 0; k < count; ++k) {
+                try { sum += again(k, &live); }
+                catch (int e) { sum += e * SCALE; }
+                catch (const std::exception &e) { sum += e.what()[0]; }
+            }
+            return live ? -1 : sum;
+        }
+    """
+    loaded = []
+    for scale in (10, 1000):
+        source = _source(tmp_path, text.replace("SCALE", str(scale)), f"unit{scale}.cpp")
+        artifact = build(source, kind="object", out_dir=tmp_path / str(scale), use_compile_cache=False)
+        inputs, exports = darwin_shared_inputs(
+            [Path(artifact.output_path).read_bytes()], target, export_symbols=("_run",))
+        path = tmp_path / f"library{scale}.dylib"
+        path.write_bytes(link_shared_library(inputs, target=target, identity=str(path), export_symbols=exports))
+        loaded.append((scale, ctypes.CDLL(str(path))))
+
+    def expected(count, scale):
+        total = 0
+        for k in range(count):
+            if k % 3 == 2:
+                total += k
+            elif k % 2 == 0:
+                total += scale
+            else:
+                total += k * scale if k % 3 == 0 else ord("o")
+        return total
+
+    with ThreadPoolExecutor(8) as pool:
+        jobs = [(pool.submit(library.run, count), count, scale)
+                for count in range(200, 260) for scale, library in loaded]
+        for job, count, scale in jobs:
+            assert job.result() == expected(count, scale)
+
+
+@_NATIVE
 def test_cpp_shared_extension_preserves_its_explicit_exports(tmp_path):
     from pcc import build
     from pcc.backend.macho_shared import link_shared_library

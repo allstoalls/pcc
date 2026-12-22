@@ -241,7 +241,6 @@ GAPS = [
     ('struct S{int v=[]{return 3;}();};int main(){S s;return s.v-3;}', 'cpp.unsupported.lambda'),
     ('int f(int a=[]{return 3;}()){return a;}int main(){return f()-3;}', 'cpp.unsupported.lambda'),
     ('auto mk(int k){return [k](int a){return a+k;};}int main(){return mk(2)(3)-5;}', 'cpp.unsupported.syntax'),
-    ('int main(){auto f=[](int a)noexcept{return a;};return f(0);}', 'cpp.unsupported.exceptions'),
     ('int main(){constexpr auto sq=[](int a){return a*a;};static_assert(sq(3)==9,"");return sq(2)-4;}', 'cpp.unsupported.constexpr-objects'),
     ('int main(){int n=3;auto f=[](int k){return k;};auto g=[f,n]{return f(n);};return g()-3;}', 'cpp.unsupported.lambda'),
 ]

@@ -87,10 +87,7 @@ def bind_defaulted_definitions(parser, definition):
             raise CppDiagnostic('cpp.unsupported.constructor-subobjects',
                                 'defaulted C1 base subobjects require recursive special-member initialization',
                                 definition.dtype.coord)
-    from pcc.frontends.cpp.constructors import (
-        closed_construction_body,
-        lower_member_initializers,
-    )
+    from pcc.frontends.cpp.constructors import lower_member_initializers
     for pending in definition.defaulted_constructors:
         symbol = pending.symbol
         symbol.constructor_deleted = (definition.default_constructor_deleted
@@ -104,7 +101,6 @@ def bind_defaulted_definitions(parser, definition):
             continue
         if symbol.constexpr:
             _check_constexpr(definition, symbol)
-        construction_calls = {}
         if primary_plan is None:
             stores = lower_member_initializers(parser, definition, pending.this, {})
         else:
@@ -114,32 +110,16 @@ def bind_defaulted_definitions(parser, definition):
             parser.scope = pending.parameter_scope
             parser.defaulted_construction_dependencies = dependencies
             try:
-                stores = lower_member_initializers(parser, definition, pending.this, {},
-                                                  construction_calls=construction_calls)
+                stores = lower_member_initializers(parser, definition, pending.this, {})
             finally:
                 parser.scope = previous_scope
                 parser.defaulted_construction_dependencies = previous_dependencies
             pending.construction_dependencies = tuple(dependencies)
-            if list(construction_calls.values()) != [primary_plan.selected]:
-                raise CppDiagnostic('cpp.unsupported.constructor-subobjects',
-                                    'generated base C1 differs from its qualified declaration', pending.coord)
         body = c_ast.Compound(stores, pending.coord)
-        closed = closed_construction_body(body, construction_calls)
-        from pcc.frontends.cpp.constructors import require_deferred_construction_proof
-        require_deferred_construction_proof(symbol, closed)
-        symbol.closed_construction_body = symbol.closed_normal_body = closed
-        if not closed:
-            # Bound DMI expressions remain intact. Their calls need an owned
-            # implicit exception specification, not a guessed noexcept body.
-            symbol.defaulted_definition_unavailable = True
-            continue
-        symbol.nonthrowing = True
-        parser.nonthrowing_definitions.add(symbol.c_name)
+        from pcc.frontends.cpp.exceptions import calls_nonthrowing, declare_nonthrowing
+        symbol.nonthrowing = calls_nonthrowing(parser, body)  # [except.spec]/7
+        declare_nonthrowing(parser, symbol)
         pending.function = c_ast.FuncDef(pending.declaration, None, body, pending.coord)
-        # Preserve the exact generated closed C1, not merely its noexcept
-        # flag, for any later member-state proof of this selected subobject.
-        from pcc.frontends.cpp.construction_state import record_body
-        record_body(parser, symbol, body, pending.this, (), construction_calls)
     # DMI binding, conversion and deletion checks belong to class completion.
     # [class.ctor]/7 does not, however, implicitly define an unused defaulted
     # C1. An eager projected body could introduce an otherwise absent extern
@@ -196,9 +176,6 @@ def require_usable(symbol, coord, *, object_type=None, initialization_kind='defa
     if symbol.constructor_deleted:
         raise CppDiagnostic('cpp.deleted-default-constructor',
                             'selected defaulted default constructor is deleted', coord)
-    if getattr(symbol, 'defaulted_definition_unavailable', False):
-        raise CppDiagnostic('cpp.unsupported.default-member-initializer-path',
-                            'defaulted C1 with unknown initializer calls requires implicit exception semantics', coord)
     if (isinstance(object_type, ConstType)
             and not symbol.class_owner.definition.const_default_constructible):
         if initialization_kind == 'value':

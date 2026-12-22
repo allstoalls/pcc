@@ -94,6 +94,7 @@ from pcc.frontends.c.codegen.c_integer_fold_contract import (
 )
 from pcc.frontends.c.codegen.c_switch_flow import CSwitchFlowMixin
 from pcc.frontends.c.codegen.c_ssa_lowering import CSSALoweringMixin
+from pcc.frontends.c.codegen.c_unwind import UnwindLowering
 from pcc.frontends.c.codegen.c_volatile import LVALUE_NODES, CVolatileAccessMixin
 IRBuilder = ir.IRBuilder
 from pcc.frontends.c.codegen.c_varargs import (
@@ -263,6 +264,7 @@ class CCodeGenerator(
     CInitializerLoweringMixin,
     CSwitchFlowMixin,
     CSSALoweringMixin,
+    UnwindLowering,
     object,
 ):
 
@@ -1926,6 +1928,7 @@ class CCodeGenerator(
 
     def generate_code(self, node):
         self._init_debug_info()
+        self.unwinding = getattr(node, "unwinding", None)
         normal = self.codegen(node)
 
         # for else end have no instruction
@@ -5790,6 +5793,8 @@ class CCodeGenerator(
                 return self._codegen_builtin_expect(node)
             if callee == "__builtin_complex":
                 return self._codegen_complex_constructor(node)
+            if callee in ("__builtin_pcc_exception", "__builtin_pcc_frame", "__builtin_pcc_unwind"):
+                return self.codegen_unwind_builtin(callee, node)
             if callee == "__builtin_pcc_pointer_slot":
                 return self._codegen_pointer_slot(node)
             if callee == "__builtin_trap":
@@ -5980,9 +5985,9 @@ class CCodeGenerator(
                     fp_val, ftype, call_args, "fpcall.callabi"
                 )
                 if isinstance(ret_type, ir.VoidType):
-                    self.builder.call(call_target, call_args)
+                    self.emit_call(node, call_target, call_args)
                     return ir.Constant(int64_t, 0), None
-                result = self.builder.call(call_target, call_args, "fpcall")
+                result = self.emit_call(node, call_target, call_args, "fpcall")
                 return (
                     self._extend_call_result(
                         result,
@@ -6041,9 +6046,9 @@ class CCodeGenerator(
                         func_val, ftype, coerced, "fpcall.callabi"
                     )
                     if is_void:
-                        self.builder.call(call_target, coerced)
+                        self.emit_call(node, call_target, coerced)
                         return ir.Constant(int64_t, 0), None
-                    result = self.builder.call(call_target, coerced, "fpcall")
+                    result = self.emit_call(node, call_target, coerced, "fpcall")
                     return (
                         self._extend_call_result(
                             result,
@@ -6075,9 +6080,9 @@ class CCodeGenerator(
             is_void = False
         try:
             if is_void:
-                self.builder.call(call_target, converted)
+                self.emit_call(node, call_target, converted)
                 return ir.Constant(int64_t, 0), None
-            result = self.builder.call(call_target, converted, "calltmp")
+            result = self.emit_call(node, call_target, converted, "calltmp")
         except (TypeError, IndexError) as exc:
             raise SemanticError("call to '" + callee + "' has incompatible arguments: " + str(exc)) from exc
 
@@ -7804,6 +7809,7 @@ class CCodeGenerator(
                 self.env.maps[1][funcname] = (ir_type, self.function)
             self.define(funcname, (ir_type, self.function))
             self._enter_volatile_function(funcname)
+            self.begin_unwinding(funcname)
             for param_idx, (pname, arg_type, p) in enumerate(param_infos):
                 if param_idx >= len(arg_types):
                     break
@@ -7865,6 +7871,7 @@ class CCodeGenerator(
             if not _used_ssa_lowering:
                 self._codegen_compound_items(node.body, use_new_scope=False, function_definition=node)
 
+            self.finish_unwinding()
             if not self.builder.block.is_terminated:
                 if isinstance(ir_type, ir.VoidType):
                     self.builder.ret_void()

@@ -23,7 +23,8 @@ class Point:
             self.bindings.extend(symbol for symbol in scope.names.values()
                                  if symbol.kind == "value" and symbol.owner is scope)
             scope = scope.parent
-        self.objects = [entry[0] for frame in parser.lifetimes.frames for entry in frame]
+        self.objects = [entry.region for frame in parser.lifetimes.frames for entry in frame]
+        self.protected = list(parser.lifetimes.protected)
 
 
 class FunctionJumps:
@@ -49,6 +50,9 @@ class FunctionJumps:
                     raise CppDiagnostic("cpp.unsupported.goto-lifetime",
                                         "a jump past the declaration of '" + symbol.name + "' is not implemented",
                                         source.coord)
+            if source.protected[:len(target.protected)] != target.protected:
+                raise CppDiagnostic("cpp.jump-into-try",
+                                    "goto '" + name + "' enters a try block or a handler", source.coord)
             if source.objects != target.objects:
                 raise CppDiagnostic("cpp.unsupported.goto-lifetime",
                                     "a jump that leaves the scope of an object with a destructor is not implemented",

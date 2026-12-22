@@ -83,7 +83,6 @@ int cpp_test_entry() {
 # Trapping stand-ins for what the programs call outside the unit: the static Linux link has no C or C++ library.
 LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
     '_Znwm', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_Znam', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm',
-    '_ZSt7nothrow',
 ))
 ADMITTED = (
     'int main(){int a=1,b=2;a=3,b=4;return a+b-7;}',

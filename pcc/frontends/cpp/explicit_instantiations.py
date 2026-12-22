@@ -110,8 +110,6 @@ def parse(parser):
     if origin.retained_body is not None:
         from pcc.frontends.cpp.retained_templates import require_specialization
         require_specialization(parser, selected, name.coord)
-        if selected.nonthrowing:
-            parser.nonthrowing_definitions.add(selected.c_name)
     from pcc.frontends.cpp.explicit_specializations import ExplicitSpecialization
     entry = parser.instance_registry.get((origin, selected.template_arguments))
     if entry is not None and isinstance(entry.context, ExplicitSpecialization):

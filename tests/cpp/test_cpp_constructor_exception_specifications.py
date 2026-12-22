@@ -1,9 +1,8 @@
 """N4659 [except.spec]/1-3,7 and [except.ctor]/3.
 
-A user-provided C1 has no implicit non-throwing promise. A declared promise
-belongs to the selected constructor rather than a source-shape recognizer.
-The supported normal-exit cases do not exercise throwing/termination or
-exception unwinding.
+A user-provided constructor has no implicit non-throwing promise. A declared
+promise belongs to the selected constructor. test_cpp_exceptions.py runs
+constructors that throw and functions that terminate.
 """
 
 import struct
@@ -13,7 +12,7 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from tests.cpp.owned_execution import (
     Execution, assert_exact, compile_host_cpp, compile_reference_cpp,
-    run_executable, write_host_executable,
+    functions_with_cleanups, run_executable, unit_ir, write_host_executable,
 )
 from tests.cpp.test_cpp_placement_new import compile_reference_with_new
 
@@ -33,7 +32,6 @@ def test_user_provided_c1_contract_is_not_implicit(specifier, expected):
     symbol, = parser.scope.names['S'].dtype.definition.constructors.overloads
     assert symbol.nonthrowing is expected
     assert not symbol.defined
-    assert not getattr(symbol, 'closed_construction_body', False)
 
 
 @pytest.mark.parametrize('source,expected', (
@@ -44,11 +42,11 @@ def test_user_provided_c1_contract_is_not_implicit(specifier, expected):
     ('struct S{S(){} };', False),
     ('struct S{S()noexcept{} };', True),
 ))
-def test_matching_c1_definitions_keep_contract_and_independent_body_proof(source, expected):
+def test_matching_c1_definitions_keep_contract(source, expected):
     parser = CppParser()
     parser.parse(source)
     symbol, = parser.scope.names['S'].dtype.definition.constructors.overloads
-    assert symbol.defined and symbol.closed_construction_body
+    assert symbol.defined
     assert symbol.nonthrowing is expected
 
 
@@ -59,30 +57,41 @@ def test_matching_c1_definitions_keep_contract_and_independent_body_proof(source
     ('struct S{S()noexcept(2);};', 'cpp.narrowing-conversion'),
     ('struct S{S()throw(int);};', 'cpp.invalid-exception-specification'),
     ('int n;struct S{S()noexcept(n);};', 'cpp.unsupported.exceptions'),
-    ('struct S{S()noexcept{throw 1;}};', 'cpp.unsupported.exceptions'),
-    # A valid declaration does not implement termination if a new PCC body
-    # calls a potentially-throwing function. Do not silently discard it.
-    ('void unknown();struct S{S()noexcept{unknown();}};', 'cpp.unsupported.exceptions'),
-    ('void unknown();struct S{S()noexcept;};S::S()noexcept{unknown();}', 'cpp.unsupported.exceptions'),
-    ('void unknown();template<class T>struct S{S()noexcept{unknown();}};void f(){S<int>s;}',
-     'cpp.unsupported.exceptions'),
-    # A member's declared contract says nothing about its default argument or
-    # the arguments of a later call in an owning constructor.
-    ('int unknown();struct M{M(int n=unknown())noexcept{}~M(){}};'
-     'struct O{M first;M second;O():first(1){}~O(){}};', 'cpp.unsupported.destructor-subobjects'),
-    ('int unknown();struct M{M(int)noexcept;~M(){}};'
-     'struct O{M first;M second;O():first(1),second(unknown()){}~O(){}};', 'cpp.unsupported.destructor-subobjects'),
-    ('struct M{M()noexcept;M(int);~M(){}};struct O{M m;O():m(1){}~O(){}};',
-     'cpp.unsupported.destructor-subobjects'),
-    ('struct M{M()noexcept(false);~M(){}};struct O{M m;O(){}~O(){}};',
-     'cpp.unsupported.destructor-subobjects'),
-    # Constructors unlike destructors have no implicit noexcept default.
-    ('struct M{M();~M(){}};struct O{M m;O(){}~O(){}};', 'cpp.unsupported.destructor-subobjects'),
 ))
-def test_unowned_effects_and_invalid_declarations_fail_closed(source, code):
+def test_invalid_declarations_are_errors(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source)
     assert error.value.code == code
+
+
+@pytest.mark.parametrize('source', (
+    'struct S{S()noexcept{throw 1;}};void f(){S s;}',
+    'void unknown();struct S{S()noexcept{unknown();}};void f(){S s;}',
+    'void unknown();struct S{S()noexcept;};S::S()noexcept{unknown();}',
+    'void unknown();template<class T>struct S{S()noexcept{unknown();}};void f(){S<int>s;}',
+), ids=('throw', 'inline', 'outside-the-class', 'template'))
+def test_exception_in_a_nonthrowing_constructor_terminates(source):
+    # The mark of the call site ends the program; the caller needs no cleanup.
+    text = unit_ir(source)
+    assert '@llvm.pcc.unwind.site(i32 -1)' in text
+    assert functions_with_cleanups(source) == set()
+
+
+@pytest.mark.parametrize('source,cleanups', (
+    # The declared promise covers neither its default argument nor the
+    # arguments of a later call in the constructor of the class around it.
+    ('int unknown();struct M{M(int n=unknown())noexcept{}~M(){}};'
+     'struct O{M first;M second;O():first(1){}~O(){}};', {'_ZN1OC1Ev'}),
+    ('int unknown();struct M{M(int)noexcept;~M(){}};'
+     'struct O{M first;M second;O():first(1),second(unknown()){}~O(){}};', {'_ZN1OC1Ev'}),
+    ('struct M{M()noexcept;M(int);~M(){}};struct O{M m;M n;O():m(1){}~O(){}};', set()),
+    ('struct M{M()noexcept;M(int);~M(){}};struct O{M m;M n;O():n(1){}~O(){}};', {'_ZN1OC1Ev'}),
+    ('struct M{M()noexcept(false);~M(){}};struct O{M m;M n;O(){}~O(){}};', {'_ZN1OC1Ev'}),
+    ('struct M{M();~M(){}};struct O{M m;M n;O(){}~O(){}};', {'_ZN1OC1Ev'}),
+    ('struct M{M()noexcept;~M(){}};struct O{M m;M n;O(){}~O(){}};', set()),
+))
+def test_members_are_destroyed_when_a_later_part_may_throw(source, cleanups):
+    assert functions_with_cleanups(source + 'void f(){O o;}') == cleanups
 
 
 HEADER = ('struct Member{int*out;int n;Member(int*,int)noexcept;~Member();};'

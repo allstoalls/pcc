@@ -198,11 +198,10 @@ def test_defaulted_member_body_is_requested_once_with_external_odr():
     assert definitions == [pending.function]
     assert pending.function.decl.definition_linkage == 'external_odr'
     assert pending.declaration.definition_linkage == 'external'
-    assert symbol.closed_destruction_body and not symbol.closed_normal_body
     entries = list(parser.instance_registry.entries.values())
     assert len(entries) == 1 and entries[0].context is pending
     assert entries[0].state is InstanceState.COMPLETE
-    assert parser.lifetimes.frames == [] and parser.lifetimes.cleanup_destructors is None
+    assert parser.lifetimes.frames == []
 
 
 def test_trivial_defaulted_member_needs_access_but_no_cleanup_body():

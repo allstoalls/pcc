@@ -189,15 +189,10 @@ def test_user_provided_default_placement_does_not_invent_zero_initialization():
     ('struct S{int n;};int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.unsupported.placement-implicit-construction'),
     ('struct S;int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.incomplete-class'),
     ('class S{S();};S::S(){}int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.member-access'),
-    ('struct S{int n;S();};int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.unsupported.placement-constructor-effects'),
-    ('int unknown();struct S{int n;S();};S::S():n(unknown()){}'
-     'int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.unsupported.placement-constructor-effects'),
     ('struct S{int n;S();};S::S(){}int f(){const long long raw[4]={};new(raw)S();return 0;}', 'cpp.no-viable-overload'),
     ('void* operator new(size_type,int*) noexcept;struct S{int n;S();};S::S(){}'
      'int f(){int raw[4];new(raw)S();return 0;}', 'cpp.unsupported.placement-allocation-overload'),
     ('struct S{int n;S();};S::S(){}struct T{int n;};int f(S*p){p->~T();return 0;}', 'cpp.destructor-type-mismatch'),
-    ('struct S{int n;~S()noexcept(false);};int f(S*p){p->~S();return 0;}',
-     'cpp.unsupported.placement-constructor-effects'),
     ('class S{~S();public:int n;};S::~S(){}int f(S*p){p->~S();return 0;}', 'cpp.member-access'),
     ('struct S{int n;};int f(S*p){p->~::S();return 0;}', 'cpp.invalid-destructor-name'),
     ('namespace N{struct S{int n;};}int f(N::S*p){p->~N::S();return 0;}', 'cpp.invalid-destructor-name'),
@@ -215,6 +210,15 @@ def test_unimplemented_or_invalid_placement_paths_fail_before_emission(body, cod
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(DECLARATION + body)
     assert error.value.code == code
+
+
+@pytest.mark.parametrize('body', (
+    'struct S{int n;S();};int f(){long long raw[4];new(raw)S();return 0;}',
+    'int unknown();struct S{int n;S();};S::S():n(unknown()){}int f(){long long raw[4];new(raw)S();return 0;}',
+    'struct S{int n;~S()noexcept(false);};int f(S*p){p->~S();return 0;}',
+))
+def test_placement_and_explicit_destruction_may_throw(body):
+    CppParser().parse(DECLARATION + body)
 
 
 @pytest.mark.parametrize('source,code', (

@@ -2,8 +2,8 @@
 
 Sema checks both arms; the ordinary C control-flow projection evaluates only
 the selected arm. Lvalue results select addresses, never copies of objects.
-Class conversions, temporary materialization, bit-fields and throw expressions
-keep their existing explicit capability boundaries. Constant facts are separate
+Class conversions, temporary materialization and bit-fields keep their existing
+explicit capability boundaries. Constant facts are separate
 from runtime AST and do not delete an operand before its static checks.
 """
 
@@ -117,6 +117,11 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
     parser._require_value(consequent, allow_void=True, allow_class=True)
     parser._require_value(alternative, allow_void=True, allow_class=True)
     operands = [condition, consequent, alternative]
+    from pcc.frontends.cpp.exceptions import conditional_operand
+    if consequent.throws and unqualified(alternative.dtype) != 'void':
+        consequent = conditional_operand(parser, consequent, alternative, coord)
+    elif alternative.throws and unqualified(consequent.dtype) != 'void':
+        alternative = conditional_operand(parser, alternative, consequent, coord)
     if dependent(consequent.dtype) or dependent(alternative.dtype):
         return Expression(Pattern('conditional', coord, children=operands), None,
                           consequent.lvalue and alternative.lvalue)

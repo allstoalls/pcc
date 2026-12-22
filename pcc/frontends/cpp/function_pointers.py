@@ -186,8 +186,6 @@ def template_id_designator(parser, group, explicit, coord):
     if origin.bind_signature_type is not None:
         from pcc.frontends.cpp.retained_templates import require_specialization
         require_specialization(parser, selected, coord)
-        if selected.nonthrowing:
-            parser.nonthrowing_definitions.add(selected.c_name)
     if not parser.unevaluated_depth:
         selected = parser.instance_registry.request((origin, selected.template_arguments), selected,
                                                     context=coord).value

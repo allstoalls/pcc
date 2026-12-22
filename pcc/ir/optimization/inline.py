@@ -58,6 +58,9 @@ def inline_module(
     include_definitions: bool = False,
     definition_limit: int = DEFINITION_LIMIT,
 ) -> tuple[str, bool]:
+    if "@llvm.pcc.unwind." in ir_text:
+        # A mark belongs to the call after it (pcc.backend.self_backend_unwind).
+        return ir_text, False
     module = MutableModule.parse(ir_text)
 
     attr_groups = _parse_attr_groups(ir_text)

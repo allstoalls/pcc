@@ -16,7 +16,6 @@ def classify(parser, definition):
     from pcc.frontends.cpp.sema import resolve_overload
     from pcc.frontends.cpp.inheritance import require_member_access
     from pcc.frontends.cpp.default_constructors import DefaultedConstructorDefinition
-    from pcc.frontends.cpp.constructors import closed_construction_body
 
     base = definition.base.dtype.definition
 
@@ -59,8 +58,6 @@ def classify(parser, definition):
             or selected.parameters or not isinstance(context, DefaultedConstructorDefinition)
             or context.symbol is not selected or context.function is None):
         return unsupported('selected base requires an actually synthesized default C1 body')
-    if not closed_construction_body(context.function.body, {}):
-        return unsupported('synthesized base has unqualified initializer effects')
     # Without virtual/further bases or class subobjects, complete C1 has the
     # same actions as base-subobject initialization in this primary layout.
     return BaseDefaultPlan('selected-qualified', selected)

@@ -222,27 +222,33 @@ def end_value(parser, node, dtype, coord):
 
 
 def _objects(parser, constructed, coord):
-    """Declarations for the storage, and the destructor calls in reverse order."""
-    from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
-    storage, cleanup = [], []
+    """Declarations for the storage, and the destructor calls in reverse order.
+
+    An exception destroys the objects that are complete when it is thrown.
+    """
+    from pcc.frontends.cpp.lifetimes import destruction, selected_destructor
+    storage, cleanup, regions = [], [], []
     for construction, symbol, frequency in constructed:
         storage.append(parser._decl(symbol.c_name, symbol.dtype, coord))
-        lifetime = AutomaticLifetimes()
-        lifetime.cleanup_destructors = parser.lifetimes.cleanup_destructors
-        lifetime.enter()
-        try:
-            lifetime.register(parser, symbol)
-            calls = lifetime.current_cleanup(coord)
-        finally:
-            lifetime.leave()
-        if frequency == SOMETIMES and calls:
+        destructor = selected_destructor(parser, symbol)
+        if destructor is None:
+            continue
+
+        def destroy(flag=None):
+            call = destruction(parser, symbol, destructor, coord)
+            return call if flag is None else c_ast.If(c_ast.ID(flag, coord), call, None, coord)
+        flag = None
+        if frequency == SOMETIMES:
             flag = parser._fresh_projection_name("__pcc_cpp_constructed_")
             storage.append(parser._decl(flag, "int", coord, c_ast.Constant("int", "0", coord)))
             construction.block_items.append(c_ast.Assignment(
                 "=", c_ast.ID(flag, coord), c_ast.Constant("int", "1", coord), coord))
-            calls = [c_ast.If(c_ast.ID(flag, coord), c_ast.Compound(calls, coord), None, coord)]
-        cleanup[:0] = calls
-    return storage, cleanup
+        region = c_ast.UnwindRegion(destroy(flag), flag is not None, coord)
+        if flag is None:
+            construction.block_items.append(c_ast.UnwindArm(region, coord))
+        regions.append(region)
+        cleanup.insert(0, c_ast.UnwindLeave(region, destroy(flag), coord))
+    return storage + regions, cleanup
 
 
 def _constructed(parser, root):

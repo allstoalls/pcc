@@ -1,7 +1,6 @@
 """N4659 [except.spec]/1-2,5,8: a D1 contract belongs to its declaration.
 
-Exception specifications are independent of a bound body's effect proof.
-No implementation of C++ throw/catch or exception unwinding is claimed here.
+test_cpp_exceptions.py runs destructors that throw.
 """
 
 import struct
@@ -10,8 +9,8 @@ import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from tests.cpp.owned_execution import (
-    Execution, assert_exact, compile_host_cpp, run_executable,
-    write_host_executable,
+    Execution, assert_exact, compile_host_cpp, functions_with_cleanups,
+    run_executable, write_host_executable,
 )
 from tests.cpp.test_cpp_placement_new import compile_reference_with_new
 
@@ -92,28 +91,16 @@ def test_throwing_base_can_have_a_nonthrowing_overrider():
     assert parser.scope.names['D'].dtype.definition.destructor.nonthrowing
 
 
-@pytest.mark.parametrize('source', (
-    'struct S{~S()noexcept(false);};void f(S*p){p->~S();}',
-    'struct M{~M()noexcept(false);};struct S{~S();M member;};void f(S*p){p->~S();}',
-    'struct B{virtual ~B()noexcept(false){}};void f(B*p){p->~B();}',
+@pytest.mark.parametrize('source,nonthrowing', (
+    ('struct S{~S()noexcept(false);};void f(S*p){S s;p->~S();}', False),
+    ('struct M{~M()noexcept(false);};struct S{~S();M member;};void f(S*p){S s;p->~S();}', False),
+    ('struct S{virtual ~S()noexcept(false){}};void f(S*p){S s;p->~S();}', False),
+    ('struct S{~S()noexcept;};void f(S*p){S s;p->~S();}', True),
+    ('struct S{int n;~S();};void f(S*p){S s;p->~S();}', True),
 ))
-def test_potentially_throwing_explicit_destructor_keeps_cleanup_boundary(source):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
-    assert error.value.code == 'cpp.unsupported.placement-constructor-effects'
-
-
-@pytest.mark.parametrize('source', (
-    'struct S{~S()noexcept;};void f(S*p){p->~S();}',
-    'struct S{int n;~S();};int f(S*p){p->~S();return 0;}',
-))
-def test_declared_nonthrowing_destructor_needs_no_local_body_proof(source):
-    parser = CppParser()
-    parser.parse(source)
-    symbol = parser.scope.names['S'].dtype.definition.destructor
-    assert symbol.nonthrowing and not symbol.defined
-    assert not getattr(symbol, 'closed_destruction_body', False)
-    assert parser.pending_explicit_destruction_members == []
+def test_explicit_destructor_call_may_throw_unless_its_declaration_forbids_it(source, nonthrowing):
+    # `s` must be destroyed if the call throws.
+    assert functions_with_cleanups(source) == (set() if nonthrowing else {'_Z1fP1S'})
 
 
 def test_template_explicit_destructor_requests_the_real_instantiated_body():
@@ -154,9 +141,8 @@ def test_nonthrowing_virtual_d1_crosses_translation_units_with_real_overrides(tm
     ('struct S{~S()noexcept(2);};', 'cpp.narrowing-conversion'),
     ('struct S{~S()throw(int);};', 'cpp.invalid-exception-specification'),
     ('int n;struct S{~S()noexcept(n);};', 'cpp.unsupported.exceptions'),
-    ('struct S{~S()noexcept{throw 1;}};', 'cpp.unsupported.exceptions'),
 ))
-def test_exception_specification_does_not_admit_narrowing_or_unowned_exceptions(source, code):
+def test_invalid_exception_specifications_are_errors(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source)
     assert error.value.code == code
@@ -169,19 +155,19 @@ def test_implicit_destructor_contracts_exist_before_synthesis():
     assert parser.scope.names['T'].dtype.definition.destructor_nonthrowing
 
 
-@pytest.mark.parametrize('suffix', (
-    'void f(){S object;}',
-    'void f(S*p){delete p;}',
+@pytest.mark.parametrize('suffix,cleanups', (
+    ('void f(){S object;}', set()),
+    ('void f(){S first;S second;}', {'_Z1fv'}),
+    # [expr.delete]/7: the storage is freed also when the destructor throws.
+    ('void f(S*p){delete p;}', {'_Z1fP1S'}),
 ))
-def test_potentially_throwing_d1_does_not_admit_unknown_automatic_or_heap_cleanup(suffix):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse('struct S{~S()noexcept(false);};' + suffix)
-    assert error.value.code == 'cpp.unsupported.placement-constructor-effects'
+def test_potentially_throwing_destructor_of_an_object_or_of_a_delete_expression(suffix, cleanups):
+    assert functions_with_cleanups('struct S{~S()noexcept(false);};' + suffix) == cleanups
 
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
-def test_explicit_potentially_throwing_d1_still_accepts_a_proven_direct_body(tmp_path):
+def test_explicit_call_of_a_potentially_throwing_destructor_runs(tmp_path):
     units = (('body.cpp',
               'using size_type=unsigned long;void*operator new(size_type,void*)noexcept;'
               'struct S{S(int*p):out(p){}int*out;~S()noexcept(false){*out=42;}};'

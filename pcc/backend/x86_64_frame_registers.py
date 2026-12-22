@@ -34,6 +34,9 @@ Addressable allocas, mapped roots and returned helper frames are outside
 this narrow contract.
 """
 
+from .self_backend_kernel import get_indexed_function_kernel
+from .self_backend_unwind import ENTRY_PREFIX, has_landing
+
 CALLEE_SAVED_AREA_SIZE = 32
 SAVED_AREA_REGISTERS = ("r12", "r13", "r14", "r15")
 _RETIRE_REGISTER = "  pcc_retire_pointer_register "
@@ -86,6 +89,18 @@ _WIN64_HINTS = _SYSV_HINTS + ("si", "di", "rep", "movs", "stos", "lods", "cmps",
 def saved_area_offset(platform_frame_extra: int) -> int:
     """rsp-relative start of the r12-r15 save area of a frame."""
     return platform_frame_extra - CALLEE_SAVED_AREA_SIZE
+
+
+def saved_area_moves(platform_frame_extra: int) -> tuple[list[str], list[str]]:
+    """The prologue and epilogue lines that save and restore all of r12-r15."""
+    saves: list[str] = []
+    restores: list[str] = []
+    displacement = saved_area_offset(platform_frame_extra)
+    for register in SAVED_AREA_REGISTERS:
+        saves.append(f"  mov QWORD PTR [rsp + {displacement}], {register}")
+        restores.append(f"  mov {register}, QWORD PTR [rsp + {displacement}]")
+        displacement += 8
+    return saves, restores
 
 
 def expand_pointer_retirements(lines: list[str]) -> list[str]:
@@ -454,6 +469,13 @@ def keep_frame_slots_in_registers(
         restore_anchor = f"  mov rbx, QWORD PTR [rsp + {saved_rbx}]"
         frame_lines[save_anchor] = True
         frame_lines[restore_anchor] = True
+    # The unwinder can enter this function without its registers
+    # (self_backend_unwind): the prologue saves them all already.
+    landing = has_landing(get_indexed_function_kernel(func))
+    if landing:
+        for moves in saved_area_moves(func.platform_frame_extra):
+            for move in moves:
+                frame_lines[move] = True
     count = len(lines)
     labels: dict[str, int] = {}
     # Per instruction that ends a block: its line and jump target ("" for
@@ -639,6 +661,12 @@ def keep_frame_slots_in_registers(
         bit_of[ranked[candidate]] = candidate
         candidate += 1
 
+    unwind_blocks: list[int] = []
+    if landing:
+        for target in end_targets:
+            if target.startswith(ENTRY_PREFIX):
+                unwind_blocks.append(block_by_start.get(labels[target], 0))
+
     # These private scan/CFG temporaries are dead before the per-block
     # bitsets grow. Do not retain both representations for large functions.
     overlapped.clear()
@@ -689,7 +717,10 @@ def keep_frame_slots_in_registers(
     else:
         _solve_frame_liveness(successors, uses, kills, live_in, live_out, _observed)
 
+    # The caller of the function or the unwinder leaves these in memory.
     entry_live = live_in[0]
+    for block_id in unwind_blocks:
+        entry_live |= live_in[block_id]
     live_in.clear()
     successors.clear()
     uses.clear()
@@ -773,7 +804,7 @@ def keep_frame_slots_in_registers(
         register_members[register] = register_members.get(register, 0) | (1 << bit_of[offset])
 
     used_saved: list[str] = []
-    for register in SAVED_AREA_REGISTERS:
+    for register in (() if landing else SAVED_AREA_REGISTERS):
         for offset in assigned:
             if assigned[offset] == register:
                 used_saved.append(register)

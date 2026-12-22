@@ -6,9 +6,7 @@ specialization are instantiated with its definition); Itanium C++ ABI 2.4
 and 2.5.2. Each specialization declares its own overriders and owns its own
 table built by virtual_functions.py, so every final overrider is ODR-used.
 A nondependent signature's override rules are checked at the definition, a
-dependent one by each specialization. Construction of a base that needs
-destruction uses the same closed-construction proof as ordinary classes.
-Defaulted and implicit virtual destructors, virtual operators and base
+dependent one by each specialization. Defaulted and implicit virtual destructors, virtual operators and base
 members named inside member bodies stay explicit capability boundaries.
 """
 import os
@@ -20,6 +18,7 @@ import pytest
 
 from pcc.frontends.cpp import CppDiagnostic
 from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.owned_execution import functions_with_cleanups
 
 TARGET = "x86_64-unknown-linux-gnu"
 
@@ -86,10 +85,6 @@ GAPS = {
     "virtual-operator":
         ("template<int N> struct D{D(){} virtual int operator[](int i){return i;}};int main(){D<1> d;return 0;}",
          "cpp.unsupported.virtual-functions"),
-    "unproven-construction-with-base-destructor":
-        ("struct B{B(){} virtual ~B(){}};int g(){return 1;}"
-         "template<int N> struct D:B{int v;D(){v=g();} ~D(){}};int main(){D<1> d;return d.v;}",
-         "cpp.unsupported.destructor-subobjects"),
 }
 
 
@@ -168,3 +163,9 @@ def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],
                             capture_output=True, timeout=30)
     assert (result.returncode != 0) == (name in INVALID), result.stderr
+
+
+def test_constructor_body_destroys_the_base_on_an_exception():
+    source = ("struct B{B(){} virtual ~B(){}};int g();"
+              "template<int N> struct D:B{int v;D(){v=g();} ~D(){}};int main(){D<1> d;return d.v;}")
+    assert functions_with_cleanups(source) == {'_ZN1DILi1EEC1Ev'}

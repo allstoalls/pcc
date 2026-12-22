@@ -442,7 +442,7 @@ def instantiate_body(parser, context):
     from copy import deepcopy
     from pcc.frontends.c.ast import c_ast
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.constructors import lower_member_initializers, finish_construction_body
+    from pcc.frontends.cpp.constructors import lower_member_initializers
     from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
     record, symbol = context.record, context.symbol
     fields = ('return_type', 'member_function', 'this_symbol', 'current_function', 'scope',
@@ -464,7 +464,6 @@ def instantiate_body(parser, context):
     # Replay is a separate function, never part of a requesting function's
     # lifetime stack. Local class/reference/array Patterns remain rejected.
     parser.lifetimes = AutomaticLifetimes()
-    construction_calls = selected_destructors = None
     try:
         stores = []
         if getattr(symbol, 'constructor', False):
@@ -473,17 +472,12 @@ def instantiate_body(parser, context):
                 None if expression is None else parser._instantiate_expression(expression, context.arguments, environment)
                 for member, expression in record.initializers.items()
             }
-            # The same closed-construction owner as bind_constructor_body:
-            # subobjects needing destruction require a finite proven body.
             from pcc.frontends.cpp.destructors import member_destructors
             definition = symbol.class_owner.definition
-            selected_destructors = member_destructors(definition, parser.scope)
-            if selected_destructors and definition.destructor is None:
+            if member_destructors(definition, parser.scope) and definition.destructor is None:
                 raise CppDiagnostic('cpp.unsupported.destructor-subobjects',
                                     'member construction requires a declared enclosing destructor', symbol.coord)
-            construction_calls = {}
-            stores = lower_member_initializers(parser, definition, context.this, initializers,
-                                               construction_calls=construction_calls)
+            stores = lower_member_initializers(parser, definition, context.this, initializers)
         if getattr(symbol, 'destructor', False):
             from pcc.frontends.cpp.destructors import complete_body
             body = complete_body(
@@ -502,10 +496,8 @@ def instantiate_body(parser, context):
     if not symbol.internal_linkage:
         declaration.definition_linkage = 'external_odr'
     symbol.defined = True
-    from pcc.frontends.cpp.construction_state import record_instance_body
-    record_instance_body(parser, symbol, body, context.this, context.parameter_symbols, construction_calls)
-    if getattr(symbol, 'constructor', False):
-        finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, symbol.coord)
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
+    declare_nonthrowing(parser, symbol)
     return c_ast.FuncDef(declaration, None, body, symbol.coord)
 
 

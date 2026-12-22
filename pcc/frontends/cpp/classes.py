@@ -4,13 +4,12 @@ This layer owns class declaration/completeness, non-static data members and
 access. It does not erase class syntax or give a C struct C++ constructor
 semantics. Implicit trivial special members and bounded complete-object
 constructors use this layout; constructors.py owns explicit construction of
-scalar/pointer subobjects and declared C1 members with bounded closed lifetime
-proofs when destruction is nontrivial.
-destructors.py and lifetimes.py own bounded normal exits and explicitly
-declared member destruction. inheritance.py owns single non-virtual bases and
+scalar/pointer subobjects and declared C1 members.
+destructors.py and lifetimes.py own explicitly declared member destruction on
+every exit. inheritance.py owns single non-virtual bases and
 virtual_functions.py the table pointer, overriding and dispatch. Multiple and
-virtual bases, union member functions and non-trivial union members, implicit
-non-trivial special members and exception unwinding remain gaps. A union is a
+virtual bases, union member functions and non-trivial union members, and implicit
+non-trivial special members remain gaps. A union is a
 class whose data members share offset 0 ([class.union]); only trivial members
 are admitted, so its implicit special members are trivial.
 

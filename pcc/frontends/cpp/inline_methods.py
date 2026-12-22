@@ -3,7 +3,7 @@
 N4659 [class.mem], [class.mfct], [class.dtor], [basic.def.odr]. Constructor
 initialization is owned separately; ordinary complete-object destructors share
 this token/ODR owner but retain their own body/return rules. Local static/TLS
-guards and exception unwinding remain boundaries. No source token is rewritten.
+guards remain boundaries. No source token is rewritten.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 

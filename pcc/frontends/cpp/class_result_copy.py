@@ -18,10 +18,9 @@ def copy_into(parser, expression, destination, coord):
     """The statement that copies `expression` into the result storage."""
     from pcc.frontends.cpp.class_result_lifetimes import require_usable_destructor
     from pcc.frontends.cpp.class_result_objects import require_copy
-    from pcc.frontends.cpp.constructors import (
-        convert_constructor_argument, register_pending_construction,
-    )
+    from pcc.frontends.cpp.constructors import convert_constructor_argument
     from pcc.frontends.cpp.default_constructors import request_definition
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
     from pcc.frontends.cpp.default_arguments import expand
     from pcc.frontends.cpp.class_template_members import request_body
     require_usable_destructor(parser, unqualified(expression.dtype), coord)
@@ -29,7 +28,7 @@ def copy_into(parser, expression, destination, coord):
     if selected is None:
         return c_ast.Assignment('=', c_ast.UnaryOp('*', destination.node, coord), expression.node, coord)
     request_body(parser, selected, coord)
-    register_pending_construction(parser, selected)
+    declare_nonthrowing(parser, selected)
     arguments = expand(parser, selected, [expression], coord)
     converted = [convert_constructor_argument(parser, arg, target, coord)
                  for arg, target in zip(arguments, selected.parameters)]

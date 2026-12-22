@@ -2,12 +2,10 @@
 
 N4659 [class.ctor], [class.base.init], [dcl.init], [over.match.ctor].
 Out-of-class bodies and delayed in-class bodies share scalar/pointer member
-initialization and declared C1 calls for class members. Nontrivial member
-lifetimes require explicit D1s and a closed construction proof over all effects.
-Selected non-throwing C1 declarations carry their own exception specification;
-definitions with unowned escaping effects cannot yet enforce termination.
+initialization and declared C1 calls for class members. An exception destroys
+the subobjects that are complete (lifetimes.py).
 In-class definitions additionally require the shared external-ODR
-linkage contract before emission. No base-object C2, unwind, copy, or dynamic
+linkage contract before emission. No base-object C2, copy or dynamic
 initialization semantics are synthesized.
 """
 
@@ -310,14 +308,19 @@ def parse_member_initializers(parser, definition):
     return initializers
 
 
-def lower_member_initializers(parser, definition, this, initializers, *, construction_calls=None):
-    """Initialize concrete fields in declaration order, without zeroing omissions."""
+def lower_member_initializers(parser, definition, this, initializers):
+    """Initialize concrete fields in declaration order, without zeroing omissions.
+
+    An exception after a subobject is complete destroys it ([except.ctor]/3).
+    """
+    from pcc.frontends.cpp.lifetimes import subobject_region
     stores = []
     base = getattr(definition, "base", None)
     if base is not None:
         # [class.base.init]/13: the direct base is initialized before members.
-        stores.extend(lower_base_initializer(parser, definition, this, initializers.get(base),
-                                             construction_calls=construction_calls))
+        from pcc.frontends.cpp.inheritance import base_slot
+        stores.extend(lower_base_initializer(parser, definition, this, initializers.get(base)))
+        stores.extend(subobject_region(parser, base_slot(definition), this))
     if definition.polymorphic:
         # [class.cdtor]/4: after the base subobject, before any member, the
         # class's own table (the base constructor stored the base's).
@@ -347,9 +350,10 @@ def lower_member_initializers(parser, definition, this, initializers, *, constru
             from pcc.frontends.cpp.member_initialization import initialize
             given = (initializers[member] if member in initializers
                      else default_arguments(member, c_ast.ID(this.c_name, member.coord)))
-            store = initialize(parser, member, this, given, construction_calls=construction_calls)
+            store = initialize(parser, member, this, given)
             if store is not None:
                 stores.append(store)
+            stores.extend(subobject_region(parser, member, this))
             continue
         if member not in initializers and getattr(member, 'default_initializer_tokens', None) is not None:
             from pcc.frontends.cpp.default_member_initializers import value as default_value
@@ -369,10 +373,9 @@ def lower_member_initializers(parser, definition, this, initializers, *, constru
     return stores
 
 
-def lower_base_initializer(parser, definition, this, initializer, *, construction_calls=None):
+def lower_base_initializer(parser, definition, this, initializer):
     """Construct the base subobject at its address; never copy or zero it."""
     from pcc.frontends.cpp.inheritance import base_slot
-    from pcc.frontends.cpp.member_initialization import requires_destruction
     slot = base_slot(definition)
     base = slot.dtype
     if not base.definition.constructors.overloads:
@@ -390,13 +393,9 @@ def lower_base_initializer(parser, definition, this, initializer, *, constructio
         from pcc.frontends.cpp.classes import default_initialize
         default_initialize(base, slot.coord)
         return []
-    if requires_destruction(base) and construction_calls is None:
-        raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                            "base construction requires an enclosing closed-construction proof", slot.coord)
     arguments = [] if initializer is None else list(initializer.expressions)
     # [class.base.init]: the base subobject of *this, a `definition` object.
     return [constructor_call(parser, base, arguments, slot.subobject_address(this, slot.coord), slot.coord,
-                             construction_calls=construction_calls,
                              initialization_kind="value" if initializer is not None and not arguments else "default",
                              object_type=base, access_object=definition.dtype)]
 
@@ -461,14 +460,12 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
     if selected_destructors and definition.destructor is None:
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
                             "member construction requires a declared enclosing destructor", coord)
-    construction_calls = {}
     previous_member, previous_this, previous_return = parser.member_function, parser.this_symbol, parser.return_type
     parser.scope = parameter_scope
     parser.member_function, parser.this_symbol, parser.return_type = symbol, this, "void"
     try:
         initializers = parse_member_initializers(parser, definition)
-        stores = lower_member_initializers(parser, definition, this, initializers,
-                                          construction_calls=construction_calls)
+        stores = lower_member_initializers(parser, definition, this, initializers)
         body = parser._block(new_scope=False)
         if symbol.constexpr:
             try:
@@ -481,70 +478,9 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
     finally:
         parser.scope = parent
         parser.member_function, parser.this_symbol, parser.return_type = previous_member, previous_this, previous_return
-    from pcc.frontends.cpp.construction_state import record_body
-    from pcc.frontends.cpp.empty_values import passed_parameters
-    passed = passed_parameters(parser, symbol.parameters, coord)
-    params = tuple((param.name, symbol.parameters[index]) for param, index in zip(
-        declaration.type.args.params[1:], passed))
-    record_body(parser, symbol, body, this, params, construction_calls)
-    finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, coord)
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
+    declare_nonthrowing(parser, symbol)
     return c_ast.FuncDef(declaration, None, body, coord)
-
-
-def _only_base_initialization(symbol, body, construction_calls, selected_destructors):
-    """[except.ctor] A failed first base construction has no live predecessor.
-
-    Only a single direct base invocation qualifies. No subsequent member
-    initialization, local lifetime or constructor-body effects may follow
-    it. The call remains potentially throwing for every caller.
-    """
-    definition = symbol.class_owner.definition
-    base = definition.base
-    if (base is None or definition.members or len(selected_destructors) != 1
-            or len(body.block_items) != 1 or len(construction_calls) != 1):
-        return False
-    call = body.block_items[0]
-    target = construction_calls.get(call)
-    if (not isinstance(call, c_ast.FuncCall) or target is None
-            or target.class_owner is not base.dtype
-            or selected_destructors[0][1] is not base.dtype.definition.destructor):
-        return False
-    # No argument cleanup (in particular no materialized temporary).
-    for value in call.args.exprs[1:]:
-        while isinstance(value, c_ast.Cast):
-            value = value.expr
-        if not isinstance(value, (c_ast.Constant, c_ast.ID)):
-            return False
-    return True
-
-
-def finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, coord):
-    """One effect owner for bound C1 definitions and replayed class Patterns."""
-    closed = closed_construction_body(body, construction_calls, parser.nonthrowing_calls)
-    if (selected_destructors and not closed
-            and not _only_base_initialization(symbol, body, construction_calls, selected_destructors)):
-        from pcc.frontends.cpp.construction_state import defer_candidate
-        if not symbol.nonthrowing and defer_candidate(parser, symbol, body, coord):
-            # The original C1 obligation remains pending until the exact
-            # concrete instance bodies have been emitted and checked.
-            symbol.state_construction_pending = True
-            symbol.closed_construction_required = coord
-            register_pending_construction(parser, symbol)
-            symbol.closed_normal_body = False
-            return
-        raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                            "unknown construction effects require partial member exception cleanup", coord)
-    if symbol.nonthrowing and not closed:
-        # A noexcept declaration is valid even if its definition can throw.
-        # Merely emitting the original call would lose std::terminate on an
-        # escaping exception. Until the shared EH owner exists, keep this
-        # capability boundary rather than certify it from the declaration.
-        raise CppDiagnostic("cpp.unsupported.exceptions",
-                            "non-throwing constructor body needs runtime enforcement of escaping exceptions", coord)
-    require_deferred_construction_proof(symbol, closed)
-    symbol.closed_construction_body = closed
-    symbol.closed_normal_body = call_free_body(body)
-
 
 
 def _function_declaration_ahead(parser):
@@ -698,95 +634,8 @@ def parse_constructor_argument(parser):
     return parser._decay_array(expression)
 
 
-def call_free_body(body):
-    """A bounded proof, not a noexcept inference for arbitrary external calls."""
-    pending = [body]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, c_ast.FuncCall):
-            return False
-        pending.extend(child for _name, child in node.children())
-    return True
-
-
-def pending_construction_body(selected):
-    """A C1 whose body is bound later in this unit, not one already bound."""
-    return (getattr(selected, "state_construction_pending", False)
-            or not hasattr(selected, "closed_construction_body") and not getattr(selected, "defined", False))
-
-
-def register_pending_construction(parser, selected):
-    """Every selected C1 bound later; closed_construction_body may move a
-    caller's proof obligation onto it."""
-    if pending_construction_body(selected):
-        parser.pending_construction_proofs[id(selected)] = selected
-
-
-def defer_construction_proof(parser, selected, coord):
-    """The obligation moves to the body; the unit fails if none is bound."""
-    if getattr(selected, "closed_construction_required", None) is None:
-        selected.closed_construction_required = coord
-    register_pending_construction(parser, selected)
-
-
-def require_deferred_construction_proof(symbol, closed):
-    required = getattr(symbol, "closed_construction_required", None)
-    if required is not None and not closed:
-        raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                            "member-owning constructor call requires a bound closed-construction proof", required)
-
-
-def unbound_construction_proofs(parser):
-    """End of unit: a deferred C1 proof whose body never arrived (another unit
-    or no definition) has no proof of its construction effects."""
-    for symbol in parser.pending_construction_proofs.values():
-        if (getattr(symbol, "closed_construction_required", None) is not None
-                and not hasattr(symbol, "closed_construction_body")):
-            raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                                "member-owning constructor call requires a bound closed-construction proof",
-                                symbol.closed_construction_required)
-
-
-def construction_cannot_escape(selected):
-    """A semantic C1 promise or a separately proved construction body."""
-    return (getattr(selected, "nonthrowing", False)
-            or getattr(selected, "closed_construction_body", False))
-
-
-def closed_construction_body(body, construction_calls, nonthrowing_calls=()):
-    """Prove exact generated member C1 chains, including every argument effect.
-
-    Expanded defaults, scalar stores and the completed body are all visited.
-    An exact selected call with a non-throwing declaration can establish its
-    own invocation edge; an ordinary potentially-throwing declaration alone
-    cannot. Neither hides the address, default or argument descendants.
-    This is shared with reserved placement construction. The older
-    call-free closed_normal_body remains separate metadata, not a chain proof.
-    """
-    pending = [body]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, c_ast.FuncCall) and node not in nonthrowing_calls:
-            selected = construction_calls.get(node)
-            if (selected is not None and not construction_cannot_escape(selected)
-                    and not hasattr(selected, "closed_construction_body")
-                    and getattr(selected, "class_template_instance", None) is not None
-                    and not getattr(selected, "defined", False)):
-                # A pending class template C1 (instantiated after this caller)
-                # takes the obligation; its own instantiation proves the chain
-                # or fails the compilation. A later non-template definition
-                # carries one only when its own call required the proof
-                # (constructor_call, member cleanup).
-                selected.closed_construction_required = node.coord
-            if selected is None or not (construction_cannot_escape(selected)
-                                        or getattr(selected, "closed_construction_required", None) is not None):
-                return False
-        pending.extend(child for _name, child in node.children())
-    return True
-
-
-def constructor_call(parser, dtype, arguments, address, coord, require_closed=False, *,
-                     direct_list=False, copy_initialization=False, construction_calls=None,
+def constructor_call(parser, dtype, arguments, address, coord, *,
+                     direct_list=False, copy_initialization=False,
                      initialization_kind="default", object_type=None, access_object=None,
                      temporaries=False, prvalue=False):
     """Select the existing C1 at an already-evaluated complete-object address.
@@ -836,20 +685,8 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
     require_usable(selected, coord, object_type=object_type, initialization_kind=initialization_kind)
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, coord)
-    from pcc.frontends.cpp.member_initialization import requires_destruction
-    member_cleanup = any(requires_destruction(member.dtype) for member in dtype.definition.members)
-    register_pending_construction(parser, selected)
-    if member_cleanup and not construction_cannot_escape(selected):
-        if pending_construction_body(selected):
-            # Its body (a class template instantiation or a later definition
-            # in this unit) proves or rejects the same chain when it is bound.
-            defer_construction_proof(parser, selected, coord)
-        else:
-            raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                                "member-owning constructor call requires a bound closed-construction proof", coord)
-    if require_closed and not construction_cannot_escape(selected):
-        raise CppDiagnostic('cpp.unsupported.placement-constructor-effects',
-                            'unknown constructor effects need exception/cleanup integration', coord)
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
+    declare_nonthrowing(parser, selected)
     if direct_list:
         # Narrowing is checked only after overload selection, never used to
         # discard a better candidate in favor of a non-narrowing alternative.
@@ -885,11 +722,6 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
     call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList([address] + converted, coord), coord)
     invocation = (c_ast.StmtExpr(c_ast.Compound(preparation + [call], coord), coord)
                   if preparation else call)
-    if member_cleanup and not closed_construction_body(invocation, {call: selected}, parser.nonthrowing_calls):
-        raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                            "member-owning construction requires closed argument and default effects", coord)
-    if construction_calls is not None:
-        construction_calls[call] = selected
     from pcc.frontends.cpp.default_constructors import request_definition
     request_definition(parser, selected)
     return invocation

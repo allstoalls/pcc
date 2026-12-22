@@ -3,7 +3,7 @@
 Original lexer tokens and parameter Symbols survive the delayed parse. The C
 projection retains an explicit external-ODR definition requirement; absent the
 shared definition-linkage contract, no translation unit is returned for emission.
-This does not implement base/delegating constructors or exception unwinding.
+This does not implement delegating constructors.
 """
 from copy import deepcopy
 

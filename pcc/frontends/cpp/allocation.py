@@ -57,6 +57,10 @@ def validate_declaration(parser, name, result, parameters, nonthrowing,
     usual = {('operator new', (size,)), ('operator new[]', (size,)),
              ('operator delete', (PointerType('void'),)), ('operator delete', (PointerType('void'), size)),
              ('operator delete[]', (PointerType('void'),)), ('operator delete[]', (PointerType('void'), size))}
+    if not allocation and nonthrowing is False and (name.value, tuple(unqualified(p) for p in parameters)) in usual:
+        # [basic.stc.dynamic]/2: these are implicitly declared, and do not throw.
+        raise CppDiagnostic('cpp.conflicting-exception-specification',
+                            'function declarations have different exception specifications', name.coord)
     if defining and (variadic or (name.value, tuple(unqualified(p) for p in parameters)) not in usual):
         # [replacement.functions]: the usual unaligned forms are replaceable and
         # called by new/delete-expressions (heap_allocation.py). Aligned and
@@ -312,10 +316,7 @@ def lower_reserved_placement(parser, dtype, placement, arguments, initialization
     # Initialization can write a const complete object; the returned pointer
     # retains const. This internal this conversion does not relax source casts.
     this_address = _cast(parser, address, PointerType(owner), coord) if isinstance(dtype, ConstType) else address
-    # A source-bound complete C1 proof may contain exact generated member C1
-    # calls. The constructor owner checks their complete argument/default
-    # effects and final member addresses; placement adds no automatic cleanup.
-    call = constructor_call(parser, owner, arguments, this_address, coord, require_closed=True,
+    call = constructor_call(parser, owner, arguments, this_address, coord,
                             initialization_kind=initialization_kind, object_type=dtype)
     node = c_ast.StmtExpr(c_ast.Compound([temporary, call, c_ast.ID(name, coord)], coord), coord)
     return Expression(node, pointer_type, constant_fact=not_constant(pointer_type, 'placement construction', coord))
@@ -383,24 +384,9 @@ def explicit_destructor(parser, expression, operator):
     if destructor is not None:
         from pcc.frontends.cpp.destructors import check_usable, request_body
         check_usable(parser.scope, destructor, coord)
-        if destructor.nonthrowing or getattr(destructor, 'destructor_defaulted', False):
-            request_body(parser, destructor, coord)
-        if not destructor.nonthrowing:
-            # A potentially-throwing virtual D1 may dispatch to an overrider
-            # in another TU. A proof of just this body is insufficient.
-            if getattr(destructor, 'method_virtual', False) and not getattr(destructor, 'method_final', False):
-                raise CppDiagnostic('cpp.unsupported.placement-constructor-effects',
-                                    'potentially-throwing virtual destruction needs exception/cleanup integration', coord)
-            if (getattr(destructor, 'class_template_instance', None) is not None
-                    and not getattr(destructor, 'closed_destruction_body', False)):
-                raise CppDiagnostic('cpp.unsupported.dependent-destruction',
-                                    'explicit template D1 requires a bound closed-destruction proof, not a queued body', coord)
-            if (not getattr(destructor, 'closed_destruction_body', False)
-                    and not (parser.unevaluated_depth and getattr(destructor, 'destructor_defaulted', False))):
-                from pcc.frontends.cpp.destructors import queue_explicit_destruction_members
-                if parser.unevaluated_depth or not queue_explicit_destruction_members(parser, destructor, coord):
-                    raise CppDiagnostic('cpp.unsupported.placement-constructor-effects',
-                                        'unknown destruction effects need exception/cleanup integration', coord)
+        request_body(parser, destructor, coord)
+        from pcc.frontends.cpp.exceptions import declare_nonthrowing
+        declare_nonthrowing(parser, destructor)
     saved = parser._fresh_projection_name('__pcc_cpp_destroy_')
     temporary = parser._decl(saved, PointerType(dtype), coord, address)
     pointer = _cast(parser, c_ast.ID(saved, coord), PointerType(owner), coord)

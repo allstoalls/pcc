@@ -1,11 +1,10 @@
-"""Declared C1 construction with bounded, source-proven member lifetimes.
+"""Declared C1 construction of class members.
 
 N4659 [class.base.init]/7,9,13: initialize the actual member subobject in
 declaration order, before the enclosing constructor body. This is neither
 aggregate assignment nor synthesis of an implicit special member. A member
 whose class has only implicit, trivial special members needs no call. Class-element
-arrays, other implicit special members and unknown construction effects remain gaps.
-Members with declared D1s require the enclosing constructor's closed-path proof.
+arrays and other implicit special members remain gaps.
 """
 
 from pcc.frontends.c.ast import c_ast
@@ -73,15 +72,12 @@ def _initialize_trivially(parser, member, field, initializer):
     return c_ast.Assignment("=", field, value, coord)
 
 
-def initialize(parser, member, this, initializer, *, construction_calls=None):
+def initialize(parser, member, this, initializer):
     """Call a selected C1 directly at the member's address; never zero/copy it.
 
     Returns None where the initialization has nothing to do.
     """
     require_declared_constructor(member)
-    if requires_destruction(member.dtype) and construction_calls is None:
-        raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
-                            "member construction requires an enclosing closed-construction proof", member.coord)
     from pcc.frontends.cpp.constructors import constructor_call
     from pcc.frontends.cpp.anonymous_unions import field as member_field
     field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
@@ -93,7 +89,6 @@ def initialize(parser, member, this, initializer, *, construction_calls=None):
     # The selected C1 owns whether value initialization first zeroes storage;
     # this must not be guessed from the mere presence of a declaration.
     return constructor_call(parser, unqualified(member.dtype), arguments, address, member.coord,
-                            construction_calls=construction_calls,
                             direct_list=initializer is not None and initializer.direct_list,
                             initialization_kind="value" if initializer is not None and not arguments else "default",
                             object_type=member.dtype)

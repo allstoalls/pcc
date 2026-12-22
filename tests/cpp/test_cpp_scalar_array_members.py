@@ -97,7 +97,6 @@ def test_default_initialization_has_no_array_stores_and_value_initialization_has
     assert sum(isinstance(node, c_ast.For) for node in nodes) == 2
     assert sum(isinstance(node, c_ast.Assignment) for node in nodes) == 1
     assert not any(isinstance(node, c_ast.FuncCall) for node in nodes)
-    assert default.closed_construction_body and value.closed_construction_body
 
 
 def test_scalar_array_const_deletion_and_destruction_are_element_aware():

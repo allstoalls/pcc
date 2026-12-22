@@ -205,12 +205,12 @@ specialization (`retained_templates.py`) when one of these holds:
 - its signature names `typename T::type`, or has a trailing result type
 - it has a parameter of enumeration type or of function pointer type
 - its body has a dependent cast, a static variable template, a name such as `T::member`, `T{}`, a compiler
-  builtin, a jump, or a call `f<T>(x)` of another such template
+  builtin, a jump, `throw`, `try`, a class template-id, or a call `f<T>(x)` of another such template
 
 A nondependent name is still looked up as of the template's definition; only
 argument-dependent lookup sees later declarations. `if constexpr` leaves the
 discarded statement out of an instantiation, and `static_assert` is checked in
-each one. A `noexcept` body must be proven not to throw (see below). Other templates keep
+each one. Other templates keep
 the `Pattern` lane above, where `static_assert` and class values are still
 diagnosed. External specializations are weak definitions on x86-64 Linux and
 macOS arm64.
@@ -363,13 +363,10 @@ A block may declare a function, as in `int f(int);`
 namespace. Inside a template, with a local type or with a class result it is
 diagnosed.
 
-A call may name a function that is declared `noexcept` or `[[noreturn]]`. The
-definition carries the obligation, and the definitions that pcc cannot prove
-stay diagnosed. At the end of the unit, `nonthrowing.py` follows the calls of
-each `noexcept` function of namespace scope. Every callee must be proven too,
-be declared `noexcept`, or be a C library function that has no callback. Calls
-through a pointer and calls of functions without a definition here are not
-proven. A free function may have a trailing result type, except `decltype`. Comma expressions work in statements, conditions and `return`.
+A call may name a function that is declared `noexcept` or `[[noreturn]]`; the
+definition of a `[[noreturn]]` function is diagnosed. A free function may have a
+trailing result type, except `decltype`. Comma expressions work in statements,
+conditions and `return`.
 
 `new (std::nothrow) T` returns null when the allocation fails, and
 `::operator new(n)` and `::operator delete(p)` work by name with `<new>`.
@@ -377,7 +374,39 @@ On macOS arm64, `pcc.build(..., kind="sharedlib")` supplies the same weak
 allocation defaults as an executable when the C++ objects need them.
 The [shared library tests](../tests/c/test_owned_shared_api.py) check that
 the defaults stay private, user replacements win and an extension can
-export just its entry point. Allocation failure in ordinary `new` aborts.
+export just its entry point. Allocation failure in ordinary `new` throws
+`std::bad_alloc`.
+
+### Exceptions
+
+`throw`, `try`, `catch` and rethrow work on macOS arm64, Linux x86-64 and Linux
+arm64 (`exceptions.py`, `lifetimes.py`, `class_temporaries.py`; N4659
+[except]). An exception destroys the complete automatic objects and temporaries
+of every function it leaves, in the reverse order of construction. It also
+destroys the complete bases and members of an object whose constructor fails,
+and a new-expression frees its storage. Handlers match by type, by base class
+and by pointer conversion. An exception that leaves a `noexcept` function, or a
+destructor that runs because of another exception, ends the program through
+`abort`.
+
+The unwinder has no tables. The instructions at the return address of a call
+tell it what to do there: enter a landing in this function, pass on to the
+caller, or terminate (`pcc/backend/self_backend_unwind.py`). It walks the frame
+pointers and calls no function outside the program's own support unit
+(`exception_runtime.py`), which every executable and shared library contains
+for itself. An exception therefore crosses only functions that pcc compiled
+from C++, and terminates the program at a C function or a function of another
+compiler.
+A function that calls `alloca` with a variable size cannot have a landing.
+
+The [exception tests](../tests/cpp/test_cpp_exceptions.py) compare the order of
+construction, destruction and handling with a reference compiler, on macOS
+arm64 and on Linux x86-64.
+
+These are diagnosed: function-try-blocks, the `noexcept` operator, `throw()` on
+a free function, exception objects aligned to more than 16 bytes, and all
+exceptions on Windows, where `__cpp_exceptions` is not defined.
+`std::exception_ptr` and `std::terminate` handlers do not exist.
 
 The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
@@ -634,13 +663,13 @@ larger expression are diagnosed.
 
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
-arm64. Other targets are an `#error`. A lock that fails ends the program, because
-there are no exceptions. A lock with static storage duration is diagnosed. pcc's
+arm64. Other targets are an `#error`. A lock that fails ends the program; it
+does not throw `std::system_error`. A lock with static storage duration is diagnosed. pcc's
 own Linux C library has no reader-writer locks, so a program that uses
 `std::shared_mutex` must link with the system's.
 
 `std::vector<T>` holds trivially copyable elements other than `bool`. It grows
-through `operator new` and ends the program when that fails. It has the default,
+through `operator new`, which throws `std::bad_alloc` when that fails. It has the default,
 size and size-and-value constructors, iterators as pointers, element access,
 `reserve`, `resize`, `push_back`, `pop_back`, `clear`, copies and construction
 from a `std::initializer_list`. There is no move constructor, so a vector is
@@ -763,7 +792,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, parameter packs, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
-| Exceptions | Throw/catch matching, unwind cleanup, rethrow and noexcept; never erase handlers or destructors |
+| Exceptions | Function-try-blocks, the `noexcept` operator, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |
@@ -783,8 +812,8 @@ header that their error names:
 | Source | Reported | What it needs |
 | --- | --- | --- |
 | Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. |
-| `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes, `throw`, `try` and `catch` |
-| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, array classes with destructors, `try` and `catch` |
+| `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes |
+| `_pocketfft_umath.cpp` | `<memory>` | Smart pointers, moves of array classes with destructors |
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)
@@ -804,16 +833,10 @@ signatures even without a header. The Darwin run checks overlapping
 `memmove`, once-only argument evaluation and the returned destination
 addresses against an independent C++17 build.
 
-In the macOS arm64 replay at `9d3418272`, both pcc0 and pcc1 passed
-`<memory>`, the integral `VLEN` constant and the `std::max` alignment
-expression in `_pocketfft_umath.cpp`. The unchanged source stops at `throw std::bad_alloc()`
-in `pocketfft_hdronly.h:174`. It still produces no object.
-
 Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
 exercise construction from a C string, copy construction, reference assignment,
 virtual `what()` and normal cleanup. The message stays alive after the original
-buffer and exception go out of scope. Allocation failure terminates the program.
-String constructors, throwing and stack unwinding remain open.
+buffer and exception go out of scope. Constructors from `std::string` remain open.
 
 The AArch64 Linux ELF writer preserves weak definitions for functions and
 read-only objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
@@ -824,7 +847,7 @@ outside thread-local storage remain unsupported on this path.
 The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
 ordinary construction, copying, assignment and virtual messages for
 `bad_cast` and `bad_typeid`. A reference or pointer may name `type_info`.
-Its layout, runtime type identification and throwing remain open.
+Its layout and runtime type identification remain open.
 
 The [allocation exception tests](../tests/cpp/test_cpp_stdexcept.py) exercise
 `std::bad_alloc` and its derived class `std::bad_array_new_length` from
@@ -832,7 +855,7 @@ The [allocation exception tests](../tests/cpp/test_cpp_stdexcept.py) exercise
 copying these objects needs an allocator. Binding the argument of a copy
 assignment to a base subobject checks access and constness. The
 `<stdexcept>` classes that accept a caller's message retain their own
-reference-counted storage. Throwing these objects still needs an unwinder.
+reference-counted storage.
 
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.
@@ -867,7 +890,7 @@ The shared and weak pointer templates currently support declarations only.
 The [optional tests](../tests/cpp/test_cpp_optional.py) cover arithmetic
 elements, separate presence and value bits, reference access, emplacement,
 reset, swap and `value_or`. The checked accessor `value()`, `nullopt`,
-non-trivial elements and exception handling still require implementation.
+non-trivial elements still require implementation.
 
 The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
 and wide strings in independent, contiguous, null-terminated buffers.
@@ -1136,9 +1159,8 @@ Completed automatic objects are registered in lexical lifetime scopes, including
 implicit single-statement scopes. Fallthrough, return, break and continue clean
 up in reverse construction order; return-value conversion and capture happen
 before destructor effects. A for-init object survives continue and is destroyed
-once on loop exit. Switch entry cannot bypass initialization. This is normal
-structured exit only, not exception unwinding, noexcept support, delete/D0,
-base/D2, virtual dispatch, temporary materialization or inline/COMDAT ownership.
+once on loop exit. Switch entry cannot bypass initialization. Exceptions
+follow the same scopes (see above). This does not cover delete/D0, base/D2, virtual dispatch, temporary materialization or inline/COMDAT ownership.
 Unsupported lifetime paths fail before emission rather than lose cleanup.
 
 `constructors.py`, `destructors.py` and `lifetimes.py` own these rules and reuse
@@ -1239,25 +1261,6 @@ pointer arrays, dynamic initialization and external-inline sharing remain
 outside this slice.
 
 
-### Bound TU-local leaf calls in explicit destruction
-
-The effect proof for a nonvirtual or final virtual destructor can include
-an exact direct call to an already bound TU-local C++ leaf with no calls.
-It records the selected semantic identity, then still traverses arguments
-and the generated subobject cleanup in the complete body. No unknown,
-external, recursive or open-virtual call is covered. Linux pcc0 and g++
-agree on both native witnesses. This is not exception unwinding support
-or a qualification of TinyXML2's full virtual destruction graph.
-
-
-For explicit destruction only, a same-class direct nonvirtual member can
-have a pending effect obligation checked at the end of its translation
-unit. Every reachable canonical member must have a bound body and a complete
-set of exact recognized direct member calls. Revisited identities permit
-self and mutual recursion, not unbound bodies or unknown outgoing calls.
-This preserves automatic D1 cleanup. It is now needed only for the
-potentially-throwing destruction paths that need an effect proof.
-
 ### Destructor exception specifications
 
 N4659 [except.spec]/1,2,5,8: a destructor without an explicit exception
@@ -1270,16 +1273,11 @@ agree on their effective specification. Concrete class-template
 specializations bind the same rule. A virtual overrider cannot loosen
 a non-throwing base destructor's specification.
 
-Non-throwing explicit D1 calls need no bound-body effect proof. Unqualified
-virtual destruction still selects the actual D1 vtable slot. Access,
-deletion, template definition requests and normal member/base cleanup
-are unchanged. Direct potentially-throwing calls retain the closed-body
-proof gate; open potentially-throwing virtual calls fail explicitly.
-Normal automatic cleanup and non-polymorphic delete also reject an
-unproved potentially-throwing D1. Tests distinguish a genuine
-`noexcept(false)` contract from absence of body proof. General exception
-expression evaluation, constructor/deallocation exception specifications,
-throw/catch, unwinding and the runtime termination path remain separate.
+Unqualified virtual destruction selects the actual D1 vtable slot. An
+explicit call, an automatic object, a member and `delete` accept a
+potentially-throwing destructor. `delete` frees the storage also when the
+destructor throws ([expr.delete]/7). General exception expression evaluation in
+`noexcept(expr)` remains open.
 
 ### Destruction in a derived class
 
@@ -1292,10 +1290,7 @@ Its body is emitted only on use.
 
 Failure in the first direct base call leaves no constructed predecessor
 when it is the entire initialization and has no temporary cleanup.
-This case is supported without assuming the call cannot throw.
-Unproved effects after successful base construction still need partial
-cleanup and remain `explicitly_unimplemented` under
-`cpp.unsupported.destructor-subobjects`.
+An exception after successful base construction destroys the base.
 
 ### Implicit and defaulted virtual destructors
 
@@ -1310,34 +1305,22 @@ the deferred body. It destroys members in reverse order, then the base.
 
 The [inheritance tests](../tests/cpp/test_cpp_polymorphic_inheritance.py)
 check table contents and compare cleanup order with C++17. Polymorphic
-delete, general unwinding and implicit virtual destruction of class template
+delete and implicit virtual destruction of class template
 specializations remain separate capabilities.
 
 ### User-provided constructor exception specifications
 
 The D1 and C1 declaration owners now share the special-member exception
 specifier grammar (N4659 [except.spec]/1–3). A user-provided C1 without a
-specifier is potentially throwing, regardless of its bound body's proof.
+specifier is potentially throwing, whatever its body does.
 The supported `noexcept`, integral constant-expression `noexcept(expr)`
 and `throw()` forms are retained on inline, out-of-class, and instantiated
 class-template constructors. The definition must match the declared effective
 specification; the selected overload carries its own contract.
 
-The existing construction-effect owner may accept an exact generated C1
-invocation from its non-throwing declaration (including a definition in a
-separate TU). It still examines receiver, argument and expanded-default
-expressions; unknown calls there are not protected by the C1 declaration.
-Ordinary bodies and concretely replayed template bodies share the same check.
-A new non-throwing C1 definition whose body can escape through an unowned
-call is explicitly unsupported until runtime termination and unwinding are
-implemented. This is not a new exception propagation ABI, nor a proof that
-an arbitrary potentially-throwing declaration is non-throwing.
-
-More general dependent specifications, `noexcept` definitions with an unproven
-call, throw/catch, partially
-constructed object cleanup on an exceptional edge and actual termination
-remain separate obligations. The unchanged TinyXML2 constructor still has
-an unknown, potentially allocating call after its two class-member C1s.
+The contract covers neither the arguments of the call nor expanded default
+arguments. An exception from the body of a non-throwing constructor terminates
+the program. More general dependent specifications remain open.
 
 ### C++17 platform reference qualification
 

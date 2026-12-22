@@ -1492,6 +1492,8 @@ class ParsedFunction:
     # so positional constructors and ordinary indexed wire bytes are unchanged.
     definition_linkage: str = ""
     x86_dynamic_stack: bool = field(default=False, init=False, repr=False, compare=False)
+    # The mark for the next call (self_backend_unwind).
+    unwind_mark: str = field(default="", init=False, repr=False, compare=False)
     # Private to one emission, never part of an indexed function's wire format.
     aarch64_gc_guards: dict[str, str] | None = field(
         default=None, init=False, repr=False, compare=False,

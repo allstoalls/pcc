@@ -3,8 +3,7 @@
 // Constructors taking std::string require its separate storage owner.
 #ifndef _PCC_CXX_STDEXCEPT
 #define _PCC_CXX_STDEXCEPT
-#include <exception>
-#include <cstdlib>
+#include <new>
 
 namespace std {
 class __pcc_message_exception : public exception {
@@ -17,11 +16,7 @@ class __pcc_message_exception : public exception {
     explicit __pcc_message_exception(const char *__text) {
         size_t __n = 0;
         while (__text[__n]) ++__n;
-        // As in the owned default operator new, allocation failure terminates
-        // until the runtime can throw bad_alloc.
-        if (__n >= static_cast<size_t>(-1) - sizeof(size_t)) ::abort();
-        __refs = static_cast<size_t *>(::malloc(sizeof(size_t) + __n + 1));
-        if (!__refs) ::abort();
+        __refs = static_cast<size_t *>(::operator new(sizeof(size_t) + __n + 1));
         *__refs = 1;
         char *__dest = reinterpret_cast<char *>(__refs + 1);
         for (size_t __i = 0; __i <= __n; ++__i) __dest[__i] = __text[__i];
@@ -36,14 +31,14 @@ class __pcc_message_exception : public exception {
     __pcc_message_exception &operator=(const __pcc_message_exception &__other) {
         if (__other.__refs) __atomic_fetch_add(__other.__refs, 1, __ATOMIC_RELAXED);
         if (__refs && __atomic_fetch_sub(__refs, 1, __ATOMIC_ACQ_REL) == 1)
-            ::free(__refs);
+            ::operator delete(__refs);
         __refs = __other.__refs;
         __message = __other.__message;
         return *this;
     }
     ~__pcc_message_exception() override {
         if (__refs && __atomic_fetch_sub(__refs, 1, __ATOMIC_ACQ_REL) == 1)
-            ::free(__refs);
+            ::operator delete(__refs);
     }
     const char *what() const override { return __message; }
 };

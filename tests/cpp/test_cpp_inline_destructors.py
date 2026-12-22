@@ -99,7 +99,6 @@ DEFERRED = (
     # Original inline virtual destructor moved verbatim to
     # test_cpp_implicit_polymorphic_constructors (implicit constructor).
     "struct S{virtual ~S()=delete;};",
-    "struct S{~S(){throw 1;}};",
     "struct T{~T(){}};struct S{T value;};int f(){S s;return 0;}",
     "struct S{~S(){}};int f(){S array[2];return 0;}",
 )
@@ -120,7 +119,6 @@ def test_inline_destructor_keeps_original_tokens_and_completed_class_context():
     assert all(any(token is original for original in parser.cursor.tokens) for token in pending.tokens)
     assert all(token.coord.file == "original.cpp" for token in pending.tokens)
     assert pending.parameter_scope.parent is definition.scope
-    assert pending.symbol.closed_normal_body
     assert parser.current_function is parser.member_function is parser.this_symbol is None
 
 
@@ -135,7 +133,6 @@ def test_d1_prototype_precedes_all_odr_bodies_without_static_internalization():
     assert all(node.definition_linkage == "external" for node in prototypes)
     assert all(node.decl.definition_linkage == "external_odr" and not node.decl.storage for node in bodies)
     assert prototypes[0].name == bodies[0].decl.name == "_ZN1SD1Ev"
-    assert not definition.destructor.closed_normal_body  # A call is not a noexcept proof.
 
 
 def test_original_inline_destructor_with_exception_specification():
