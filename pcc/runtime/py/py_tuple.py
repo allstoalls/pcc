@@ -519,6 +519,21 @@ def py_tuple_from_splat(seq):
     return out
 
 
+@c_abi_export("py_tuple_loop_source")
+def py_tuple_loop_source(value):
+    """NEW exact tuple holding what a loop over a value typed ``tuple`` visits.
+
+    An exact tuple is retained. An instance of a subclass, such as a
+    namedtuple, has another layout and may define __iter__: it is iterated.
+    """
+    if ptr_is_null(value) != 0:
+        return null()
+    if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
+        py_incref(value)
+        return value
+    return _tuple_from_iterable(value)
+
+
 def _tuple_from_list(seq):
     """tuple(list): a copy of one state of a list other mutators may change.
 
@@ -635,6 +650,9 @@ def py_tuple_getitem(tuple_ptr, i: int):
     # callers. Negative indices normalize.
     if ptr_is_null(tuple_ptr) != 0:
         return null()
+    if load_i32(tuple_ptr, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        # The static type tuple also covers a namedtuple or another subclass.
+        return py_obj_getitem_i64(tuple_ptr, i)
     tuple_len: int = load_i64(tuple_ptr, PYTUPLEOBJECT_LEN_OFFSET)
     if i < 0:
         i = i + tuple_len

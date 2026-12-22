@@ -1145,6 +1145,77 @@ def export_dataclass_factory_default(default, field_bindings=("field",)):
     return None
 
 
+def dataclass_kw_only(cd) -> bool:
+    """Whether the decorator says ``@dataclass(kw_only=True)``."""
+    from pcc.frontends.python.py_ast import BoolLit, Call
+    for dec in _py_ast_field_value(cd, "decorators", ()):
+        if (not _closed_world_is_node(dec, Call)
+                or _decorator_name(dec) not in ("dataclass", "dataclasses.dataclass")):
+            continue
+        for key, value in _py_ast_field_value(dec, "kwargs", ()):
+            if key == "kw_only" and _closed_world_is_node(value, BoolLit):
+                return bool(_py_ast_field_value(value, "value", False))
+    return False
+
+
+def dataclass_field_flags(default, field_bindings, kw_only=False) -> str:
+    """The options of one dataclass field, one letter each.
+
+    ``i`` init=False, ``r`` repr=False, ``c`` compare=False, ``h`` hash=False,
+    ``H`` hash=True, ``k`` keyword only, ``d`` a default and ``f`` a
+    default_factory. A field without options has no letters.
+    """
+    from pcc.frontends.python.py_ast import Attr, BoolLit, Call, Name, NoneLit
+    letters = {"init": ("i", ""), "repr": ("r", ""), "compare": ("c", ""), "hash": ("h", "H"),
+               "kw_only": ("", "k")}
+    keyword = "k" if kw_only else ""
+    if default is None:
+        return keyword
+    called = ""
+    if _closed_world_is_node(default, Call):
+        func = _py_ast_field_value(default, "func", None)
+        if _closed_world_is_node(func, Name):
+            called = _py_ast_field_value(func, "ident", "")
+        elif _closed_world_is_node(func, Attr):
+            owner = _py_ast_field_value(func, "obj", None)
+            if _closed_world_is_node(owner, Name):
+                called = _py_ast_field_value(owner, "ident", "") + "." + _py_ast_field_value(func, "name", "")
+    if not called or called not in field_bindings:
+        return keyword + "d"
+    flags = ""
+    for key, value in _py_ast_field_value(default, "kwargs", ()):
+        if key == "default":
+            flags += "d"
+        elif key == "default_factory":
+            flags += "f"
+        elif key in letters:
+            if key == "hash" and _closed_world_is_node(value, NoneLit):
+                continue
+            if not _closed_world_is_node(value, BoolLit):
+                raise PyPipelineError(
+                    "dataclasses.field(" + key + "=...) needs a literal True or False in compiled code"
+                )
+            chosen = bool(_py_ast_field_value(value, "value", False))
+            if key == "kw_only":
+                keyword = ""
+            flags += letters[key][1 if chosen else 0]
+    return keyword + flags
+
+
+def dataclass_spec_text(fields) -> str:
+    """``(name, flags)`` pairs as the text a class publishes: ``x,line:cd``."""
+    return ",".join([name + ":" + flags if flags else name for name, flags in fields])
+
+
+def dataclass_spec_fields(text) -> tuple:
+    """The ``(name, flags)`` pairs of ``dataclass_spec_text``."""
+    fields = []
+    for item in text.split(",") if text else ():
+        name, _colon, flags = item.partition(":")
+        fields.append((name, flags))
+    return tuple(fields)
+
+
 def export_default_factory_name(default):
     """Name the builtin factory behind ``field(default_factory=F)``.
 

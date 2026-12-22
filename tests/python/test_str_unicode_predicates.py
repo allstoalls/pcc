@@ -307,3 +307,40 @@ def test_str_unicode_predicates_multichar_and_bytes(tmp_path, pcc_runtime_archiv
     )
     assert native.returncode == 0, native.stderr
     assert native.stdout == expected.stdout
+
+
+IDENTIFIER_PROGRAM = r'''
+import sys
+
+buf = bytearray(0x110000)
+for cp in range(0x110000):
+    ch = chr(cp)
+    if ch.isidentifier():
+        buf[cp] = 1
+    if ("a" + ch).isidentifier():
+        buf[cp] = buf[cp] | 2
+with open(sys.argv[1], "wb") as f:
+    f.write(buf)
+for text in ("", "_", "\u53d8\u91cf", "\u53d8 \u91cf", "e\u0301", "\u0301e", "x\u0661", "\ufb01", "a-b"):
+    print(ascii(text), text.isidentifier())
+'''
+
+
+@pytest.mark.integration
+def test_str_isidentifier_full_range(tmp_path, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python
+
+    assert unicodedata.unidata_version == generator.UNIDATA_VERSION
+    source = tmp_path / "identifiers.py"
+    binary = tmp_path / "identifiers"
+    source.write_text(IDENTIFIER_PROGRAM, encoding="utf-8")
+    compile_python(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    results = []
+    for index, command in enumerate(([sys.executable, str(source)], [str(binary)])):
+        output = tmp_path / f"identifiers{index}.bin"
+        run = subprocess.run([*command, str(output)], capture_output=True, text=True, timeout=60)
+        assert run.returncode == 0, run.stderr
+        results.append((run.stdout, output.read_bytes()))
+    assert results[0][0] == results[1][0]
+    different = [hex(cp) for cp in range(0x110000) if results[0][1][cp] != results[1][1][cp]]
+    assert different == []

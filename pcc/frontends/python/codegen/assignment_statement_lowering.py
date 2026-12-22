@@ -379,6 +379,59 @@ def _emit_bounded_tuple_unpack(host, source, items, span, ready):
         host._cpy_operand_cleanup_block = saved_cpy
 
 
+def _emit_rooted_starred_unpack(host, stmt, target, source_root):
+    """``a, *b, c = value`` where the value is already owned by a root.
+
+    The runtime's UNPACK_EX makes one list of the leading items, the list of
+    middle ones and the trailing items; the targets are stored from it.
+    """
+    stars = [i for i, lhs in enumerate(target.elems) if host._is_starred_unpack_expr(lhs)]
+    if len(stars) != 1:
+        raise L1CodegenError("multiple starred expressions in assignment")
+    before = stars[0]
+    after = len(target.elems) - before - 1
+    previous = host._current_try_err_block()
+    error = previous if previous is not None else host._ensure_fn_err_exit()
+    saved_cpy = host._cpy_operand_cleanup_block
+    roots = []
+    try:
+        if source_root is None:
+            source_root = host._emit_slot_call_operand(stmt.value, "unpack.star.source")
+            roots.append(source_root)
+            host._iterator_install_cleanup(roots, error)
+        parts = host._new_slot_call_root("unpack.star.parts")
+        item = host._new_slot_call_root("unpack.star.item")
+        roots.extend((parts, item))
+        host._iterator_install_cleanup(roots, error)
+        host._slot_call_runtime_call(
+            "py_obj_unpack_ex", (source_root,), result_slot=parts,
+            suffix_args=(ir.Constant(_I64, before), ir.Constant(_I64, after)), span=stmt.span,
+        )
+        host.builder.call(
+            host.runtime["pcc_gc_store_root"],
+            [host._as_gc_ptr(source_root), ir.Constant(_CSTR, None)],
+        )
+        for index, lhs in enumerate(target.elems):
+            host._slot_call_runtime_call(
+                "py_list_get", (parts,), result_slot=item,
+                suffix_args=(ir.Constant(_I64, index),), span=stmt.span,
+            )
+            if index == before:
+                host._store_unpack_root_target(
+                    lhs.args[0], item, ListType(name="list", elem=DynType(name="dyn"))
+                )
+            else:
+                host._store_unpack_root_target(lhs, item, DynType(name="dyn"))
+            host.builder.call(
+                host.runtime["pcc_gc_store_root"],
+                [host._as_gc_ptr(item), ir.Constant(_CSTR, None)],
+            )
+        host._release_slot_call_roots(tuple(roots))
+    finally:
+        host._try_err_block = previous
+        host._cpy_operand_cleanup_block = saved_cpy
+
+
 def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
     """Validate one unpack boundary before publishing any of its targets.
 
@@ -387,6 +440,9 @@ def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
     """
     from pcc.frontends.python.codegen.iterator_builtin_lowering import _STOP_ITERATION_TAG
 
+    if any(host._is_starred_unpack_expr(lhs) for lhs in target.elems):
+        _emit_rooted_starred_unpack(host, stmt, target, source_root)
+        return
     previous = host._current_try_err_block()
     error = previous if previous is not None else host._ensure_fn_err_exit()
     saved_cpy = host._cpy_operand_cleanup_block
@@ -1963,6 +2019,9 @@ class AssignmentStatementLoweringMixin:
                     )
                     managed = (
                         (self._is_object(elem.ty) or self._is_valueclass_payload_type(elem.ty) or planned_exact_int
+                         # A nested target iterates its element, so a machine
+                         # number becomes the object that reports the error.
+                         or isinstance(lhs, (TupleExpr, ListExpr))
                          or isinstance(lhs, (Attr, Subscript)) and live_import_expr_binding(self, lhs.obj)
                          or isinstance(lhs, Attr) and rooted_attribute_store(self, lhs))
                         and not getattr(self, "_freestanding_module", False)
@@ -2200,6 +2259,10 @@ class AssignmentStatementLoweringMixin:
                 "Layer 1 starred unpack assignment supports one starred target"
             )
         rhs = stmt.value
+        if (any(isinstance(lhs, (TupleExpr, ListExpr)) for lhs in target.elems)
+                and _assign_uses_owned_unpack(self, rhs)):
+            _emit_rooted_starred_unpack(self, stmt, target, None)
+            return
         rhs_ty = rhs.ty
         star_i = star_indices[0]
         before = star_i

@@ -27,6 +27,7 @@ from pcc.unsafe import (
 
 
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -97,6 +98,9 @@ def _slice_count(lo_v: int, hi_v: int, step_v: int) -> int:
 
 @c_abi_export("py_tuple_slice")
 def py_tuple_slice(tuple_ptr, lo, hi, step):
+    if ptr_is_null(tuple_ptr) == 0 and _ptr_can_have_header(tuple_ptr) and not _ptr_is_tuple(tuple_ptr):
+        # The static type tuple also covers a namedtuple or another subclass.
+        return py_obj_slice(tuple_ptr, lo, hi, step)
     if not _tuple_is_sane(tuple_ptr, -134):
         return null()
     length: int = load_i64(tuple_ptr, 16)

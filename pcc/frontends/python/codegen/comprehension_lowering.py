@@ -865,6 +865,9 @@ class ComprehensionLoweringMixin:
             iter_ty,
         )
         source_owned = self._owned_release_needed(iter_val, generators[idx][1])
+        if isinstance(iter_ty, TupleType) and not isinstance(generators[idx][1], TupleExpr):
+            iter_obj = self._emit_tuple_loop_source(iter_obj, source_owned, generators[idx][1].span)
+            source_owned = True
         source_root = self._enter_container_temp_root(iter_obj, self._fresh("comp.source"))
         outer_error = self._current_try_err_block()
         outer_cpy_error = getattr(self, "_cpy_operand_cleanup_block", None)

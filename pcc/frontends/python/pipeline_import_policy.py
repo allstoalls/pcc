@@ -220,10 +220,13 @@ RUNTIME_IMPORTED_DIRECTIVE_MODULES = frozenset({"__future__"})
 
 TEST_FACADE_IMPORT_MODULES = ("pytest", "pcc.test_runner")
 
-# Only runtime components shared with stdlib providers resolve from the pcc
-# source/install root. Applications use ordinary project or package-site imports.
+# Only runtime components shared with stdlib providers and the proof library
+# resolve from the pcc source/install root. A proved module imports pcc.proof
+# to run, and the checker is itself a program; neither uses the rest of the
+# compiler. Applications use ordinary project or package-site imports.
 PCC_OWNED_COMPONENT_IMPORT_PREFIXES: tuple[str, ...] = (
     "pcc.driver.python_target",
+    "pcc.proof",
     "pcc.stdlib._structseq",
 )
 

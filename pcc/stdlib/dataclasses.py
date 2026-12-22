@@ -213,33 +213,102 @@ def dataclass(
     return cls
 
 
+class _CompiledField:
+    """A field of a compiled dataclass.
+
+    It has no ``type``, ``default``, ``default_factory`` or ``metadata``:
+    reading one raises AttributeError instead of answering wrongly.
+    """
+
+    def __init__(self, name, flags):
+        self.name = name
+        self.init = "i" not in flags
+        self.repr = "r" not in flags
+        self.compare = "c" not in flags
+        self.hash = True if "H" in flags else False if "h" in flags else None
+        self.kw_only = "k" in flags
+
+
+# The text a compiled class publishes -> its fields.
+_COMPILED_FIELDS = {}
+
+
+def _fields_of(cls):
+    """The fields of a dataclass, or None for another class."""
+    spec = getattr(cls, "__pcc_dataclass_fields__", None)
+    if spec is not None:
+        found = _COMPILED_FIELDS.get(spec)
+        if found is None:
+            made = []
+            for item in spec.split(",") if spec else ():
+                name, _colon, flags = item.partition(":")
+                made.append(_CompiledField(name, flags))
+            found = tuple(made)
+            _COMPILED_FIELDS[spec] = found
+        return found
+    raw = getattr(cls, "__dataclass_fields__", None)
+    return None if raw is None else tuple(raw.values())
+
+
 def fields(class_or_instance):
-    raw = getattr(class_or_instance, "__dataclass_fields__", None)
-    if raw is None:
-        raw = getattr(type(class_or_instance), "__dataclass_fields__", None)
-    if raw is None:
-        return ()
-    return tuple(raw.values())
+    cls = class_or_instance if isinstance(class_or_instance, type) else type(class_or_instance)
+    found = _fields_of(cls)
+    if found is None:
+        raise TypeError("must be called with a dataclass type or instance")
+    return found
 
 
 def is_dataclass(obj):
-    if getattr(obj, "__dataclass_fields__", None) is not None:
-        return True
-    return getattr(type(obj), "__dataclass_fields__", None) is not None
+    cls = obj if isinstance(obj, type) else type(obj)
+    return _fields_of(cls) is not None
 
 
-def asdict(obj):
-    out = {}
-    for item in fields(obj):
-        out[item.name] = getattr(obj, item.name)
-    return out
+_ATOMIC_TYPES = (type(None), bool, int, float, str, complex, bytes, type)
 
 
-def astuple(obj):
-    out = []
-    for item in fields(obj):
-        out.append(getattr(obj, item.name))
-    return tuple(out)
+def _convert(obj, factory, as_tuple):
+    """``obj`` with the dataclass instances inside it converted by ``factory``."""
+    if isinstance(obj, _ATOMIC_TYPES):
+        return obj
+    found = _fields_of(type(obj))
+    if found is not None:
+        values = [_convert(getattr(obj, item.name), factory, as_tuple) for item in found]
+        if as_tuple:
+            return factory(values)
+        return factory([(item.name, value) for item, value in zip(found, values)])
+    if isinstance(obj, tuple) and hasattr(obj, "_fields"):
+        return type(obj)(*[_convert(item, factory, as_tuple) for item in obj])
+    if isinstance(obj, (list, tuple)):
+        return type(obj)([_convert(item, factory, as_tuple) for item in obj])
+    if isinstance(obj, dict):
+        pairs = [
+            (_convert(key, factory, as_tuple), _convert(value, factory, as_tuple))
+            for key, value in obj.items()
+        ]
+        if hasattr(type(obj), "default_factory"):
+            result = type(obj)(obj.default_factory)
+            for key, value in pairs:
+                result[key] = value
+            return result
+        return type(obj)(pairs)
+    import copy
+
+    return copy.deepcopy(obj)
+
+
+def _instance_fields(obj, name):
+    if isinstance(obj, type) or _fields_of(type(obj)) is None:
+        raise TypeError(name + "() should be called on dataclass instances")
+
+
+def asdict(obj, *, dict_factory=dict):
+    _instance_fields(obj, "asdict")
+    return _convert(obj, dict_factory, False)
+
+
+def astuple(obj, *, tuple_factory=tuple):
+    _instance_fields(obj, "astuple")
+    return _convert(obj, tuple_factory, True)
 
 
 def replace(obj, **changes):

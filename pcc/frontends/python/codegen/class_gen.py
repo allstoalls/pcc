@@ -154,6 +154,13 @@ from pcc.frontends.python.method_decorators import (
     public_method_name,
 )
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
+from pcc.frontends.python.pipeline_exports import (
+    dataclass_field_flags,
+    dataclass_kw_only,
+    dataclass_spec_fields,
+    dataclass_spec_text,
+)
+from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.exact_int_lowering import (
     allocate_forced_exact_int_locals,
@@ -185,6 +192,11 @@ _NATIVE_DEFAULT_FUNC_SENTINEL = "__pcc_native_default_func_ref__"
 _NATIVE_DEFAULT_GLOBAL_SENTINEL = "__pcc_native_default_global_ref__"
 _DATACLASS_FACTORY_DEFAULT_SENTINEL = "__pcc_dataclass_factory_default__"
 _DATACLASS_PREPARED_DEFAULTS_OWNER = "<dataclass-defaults-owner>"
+
+
+def _dataclass_factory_attribute(field_name: str) -> str:
+    """The class attribute that keeps a field(init=False) default_factory."""
+    return "__pcc_dataclass_factory_" + field_name + "__"
 
 
 def _classgen_dataclass_factory_default(parent, default):
@@ -437,10 +449,13 @@ def _extern_class_decl_plan(
     for mdesc in methods:
         synth_args = _classgen_extern_args(mdesc, span)
         dataclass_args = None
+        dataclass_spec = ""
         if mdesc.get("dataclass_init", False):
             dataclass_args = synth_args
+            dataclass_spec = mdesc["dataclass_spec"]
         elif "dataclass_fields" in mdesc:
             dataclass_args = _classgen_extern_args(mdesc["dataclass_fields"], span)
+            dataclass_spec = mdesc["dataclass_fields"]["dataclass_spec"]
         mname = mdesc["name"]
         return_ty = decode_type(mdesc["return_ty"])
         synth_defs[mname] = _FuncDef(
@@ -477,6 +492,7 @@ def _extern_class_decl_plan(
                 returns_none,
                 bool(mdesc.get("may_park", False)),
                 dataclass_args,
+                dataclass_spec,
             )
         )
     cached = (
@@ -2288,6 +2304,8 @@ class ClassInfo:
         self.struct_sequence = False
         self.dataclass_frozen = False
         self.dataclass_init_args = None
+        # Every field with its options, also those the constructor lacks.
+        self.dataclass_spec = ""
         self.dataclass_generated_init = False
         self.valueclass = False
 
@@ -2321,6 +2339,7 @@ class ClassLowering:
         self._metaclass_declarations: set[str] = set()
         self._class_init_outline_sites: list[tuple[str, str, int, int, int, int, int]] = []
         self._dataclass_init_args = {}
+        self._dataclass_specs = {}
         self._dataclass_generated_init = {}
         self._external_method_overrides = None
         self._external_subclassed = None
@@ -3232,6 +3251,7 @@ class ClassLowering:
         info.metaclass_name = self._resolve_metaclass_name_for_class(cd)
         info.dataclass_frozen = bool(dataclass_options.get("frozen", False))
         info.dataclass_init_args = self._dataclass_init_args.get(cd.name)
+        info.dataclass_spec = self._dataclass_specs.get(cd.name, "")
         info.dataclass_generated_init = self._dataclass_generated_init.get(cd.name, False)
         info.valueclass = valueclass
         if self._reassignment_fields is None:
@@ -3260,6 +3280,13 @@ class ClassLowering:
         # Publishing the initializer after the body must not let earlier
         # methods' self writes reorder the physical instance layout.
         if expanded:
+            if info.dataclass_generated_init and not info.dynamic_layout:
+                # A field(init=False) without a default has a slot but no
+                # assignment in the constructor.
+                for field_name, _flags in dataclass_spec_fields(info.dataclass_spec):
+                    field_name = _mangle_private_name(cd.name, field_name)
+                    if field_name not in info.field_names:
+                        info.field_names.append(field_name)
             for statement in cd.body:
                 if _is_ast_node(statement, FuncDef) and statement.name == "__init__":
                     self._collect_method_instance_fields(cd, statement, info)
@@ -3798,9 +3825,17 @@ class ClassLowering:
             base_args = base_info.dataclass_init_args
             if base_args is None:
                 continue
+            base_arguments = {}
             for default_index, a in enumerate(base_args):
-                if a.name in ("", "self"):
+                if a.name not in ("", "self"):
+                    base_arguments[a.name] = (default_index, a)
+            base_spec = dataclass_spec_fields(base_info.dataclass_spec)
+            for base_field, base_flags in base_spec:
+                if base_field not in base_arguments:
+                    # field(init=False): the class supplies any default.
+                    fields[base_field] = (None, None, base_flags)
                     continue
+                default_index, a = base_arguments[base_field]
                 default = a.default
                 if (
                     _is_ast_node(default, Call)
@@ -3826,9 +3861,11 @@ class ClassLowering:
                         Name(span, DynType("dyn"), "__pcc_dataclass_inherited_default__"),
                         (Name(cd.span, DynType("dyn"), base_expr.ident), IntLit(span, IntType("int"), default_index)), (),
                     )
-                fields[a.name] = (_classgen_annotation_or_none(a), default)
+                fields[a.name] = (_classgen_annotation_or_none(a), default, base_flags)
 
         remaining_body: list = []
+        field_bindings = dataclasses_field_binding_names(self.parent.ast_module)
+        class_kw_only = dataclass_kw_only(cd)
         for stmt in cd.body:
             ann = _classgen_annotation_or_none(stmt)
             is_dataclass_field = (
@@ -3839,6 +3876,9 @@ class ClassLowering:
             )
             if is_dataclass_field:
                 name = stmt.targets[0].ident
+                flags = dataclass_field_flags(
+                    stmt.value if stmt.has_value else None, field_bindings, class_kw_only,
+                )
                 default = (
                     _classgen_dataclass_factory_default(self.parent, stmt.value)
                     if stmt.has_value else None
@@ -3848,6 +3888,21 @@ class ClassLowering:
                         ann, default if default is not None else stmt.value, stmt.has_value,
                     )
                 if (
+                    _is_ast_node(default, Call)
+                    and _is_ast_node(default.func, Name)
+                    and default.func.ident == _DATACLASS_FACTORY_DEFAULT_SENTINEL
+                    and default.span.file == "<pcc-dataclass-factory>"
+                    and "i" in flags
+                ):
+                    # No constructor argument carries the factory: the class
+                    # keeps it, and every construction calls it.
+                    remaining_body.append(Assign(
+                        stmt.span,
+                        (Name(stmt.span, DynType("dyn"), _dataclass_factory_attribute(name)),),
+                        default.args[0], None,
+                    ))
+                    default = None
+                elif (
                     _is_ast_node(default, Call)
                     and _is_ast_node(default.func, Name)
                     and default.func.ident == _DATACLASS_FACTORY_DEFAULT_SENTINEL
@@ -3869,7 +3924,7 @@ class ClassLowering:
                     default = Name(default.span, ann or DynType("dyn"), name)
                 # Required fields have no initializer; explicit None remains
                 # a real default in the generated constructor signature.
-                fields[name] = (ann, default)
+                fields[name] = (ann, default, flags)
                 continue
             remaining_body.append(stmt)
 
@@ -3885,19 +3940,46 @@ class ClassLowering:
             )
         ]
         init_stmts: list = []
-        field_names: list[str] = []
+        positional_names: list[str] = []
+        repr_names: list[str] = []
+        compare_names: list[str] = []
+        hash_names: list[str] = []
+        keyword_args: list = []
+        dynamic = DynType(name="dyn")
         for fname, field in fields.items():
-            ann, default = field
-            field_names.append(fname)
-            init_args.append(
-                Arg(
-                    name=fname,
-                    annotation=ann,
-                    default=default,
-                    kind="pos",
-                    has_default=default is not None,
+            ann, default, flags = field
+            if "r" not in flags:
+                repr_names.append(fname)
+            if "c" not in flags:
+                compare_names.append(fname)
+            if "H" in flags or ("h" not in flags and "c" not in flags):
+                hash_names.append(fname)
+            if "i" in flags:
+                if "d" not in flags and "f" not in flags:
+                    continue
+                attribute = _dataclass_factory_attribute(fname) if "f" in flags else fname
+                initial = Attr(
+                    span, dynamic,
+                    Attr(span, dynamic, Name(span, dynamic, "self"), "__class__"), attribute,
                 )
+                if "f" in flags:
+                    initial = Call(span, dynamic, initial, (), ())
+                init_stmts.append(Assign(
+                    span, (Attr(span, dynamic, Name(span, dynamic, "self"), fname),), initial, None,
+                ))
+                continue
+            argument = Arg(
+                name=fname,
+                annotation=ann,
+                default=default,
+                kind="kw_only" if "k" in flags else "pos",
+                has_default=default is not None,
             )
+            if "k" in flags:
+                keyword_args.append(argument)
+            else:
+                positional_names.append(fname)
+                init_args.append(argument)
             init_stmts.append(
                 Assign(
                     span=span,
@@ -3913,6 +3995,7 @@ class ClassLowering:
                     annotation=None,
                 )
             )
+        init_args.extend(keyword_args)
         user_has_post_init = any(
             _is_ast_node(s, FuncDef) and s.name == "__post_init__"
             for s in remaining_body
@@ -3988,9 +4071,17 @@ class ClassLowering:
         # Field declarations remain separate from the live constructor. A
         # user-defined or later rebound __init__ does not redefine fields.
         self._dataclass_init_args[cd.name] = tuple(init_args)
+        spec = dataclass_spec_text([(fname, field[2]) for fname, field in fields.items()])
+        self._dataclass_specs[cd.name] = spec
         self._dataclass_generated_init[cd.name] = not user_has_init
         new_body = list(remaining_body)
-        new_body.extend(self._dataclass_match_args(cd, options, remaining_body, field_names))
+        new_body.extend(self._dataclass_match_args(cd, options, remaining_body, positional_names))
+        if _class_has_dataclass_decorator(cd):
+            # dataclasses.fields() and is_dataclass() read this text.
+            new_body.append(Assign(
+                span, (Name(span, dynamic, "__pcc_dataclass_fields__"),),
+                StrLit(span, StrType(name="str"), spec), None,
+            ))
         if not user_has_init:
             new_body.append(synthetic_init)
         existing_methods = {s.name for s in new_body if _is_ast_node(s, FuncDef)}
@@ -4006,12 +4097,12 @@ class ClassLowering:
                     if _is_name_node(target) and target.ident == "__hash__":
                         explicit_hash = True
         if bool(options.get("repr", True)) and "__repr__" not in existing_methods:
-            new_body.insert(insert_at, self._dataclass_synthetic_repr(cd, field_names))
+            new_body.insert(insert_at, self._dataclass_synthetic_repr(cd, repr_names))
             insert_at += 1
         if bool(options.get("eq", True)) and "__eq__" not in existing_methods:
             new_body.insert(
                 insert_at,
-                self._dataclass_synthetic_compare(cd, field_names, "__eq__", "=="),
+                self._dataclass_synthetic_compare(cd, compare_names, "__eq__", "=="),
             )
             insert_at += 1
         if not explicit_hash and (
@@ -4022,7 +4113,7 @@ class ClassLowering:
             # than clearing it; see _dataclass_synthetic_hash.
             new_body.insert(
                 insert_at,
-                self._dataclass_synthetic_hash(cd, field_names),
+                self._dataclass_synthetic_hash(cd, hash_names),
             )
             insert_at += 1
         if bool(options.get("order", False)):
@@ -4037,7 +4128,7 @@ class ClassLowering:
                         insert_at,
                         self._dataclass_synthetic_compare(
                             cd,
-                            field_names,
+                            compare_names,
                             method_name,
                             op,
                         ),
@@ -5175,6 +5266,7 @@ class ClassLowering:
             info.method_refs[mname] = ir.Value(fn.type, "@" + sym)
             if mname == "__init__":
                 info.dataclass_init_args = method_plan[8]
+                info.dataclass_spec = method_plan[9]
                 info.init_fn = fn
                 info.init_param_types = list(param_types)
                 info.init_returns_void = _classgen_ir_type_is_void(ret_ir)
@@ -7409,8 +7501,9 @@ class ClassLowering:
         """Own a fresh declaration tuple independently of callable metadata.
 
         This private native representation is not dataclasses.Field metadata.
-        Public __dataclass_fields__ inspection/mutation is not implemented by
-        compile-time expansion; it must not be silently treated as this tuple.
+        dataclasses.fields() reads the names and options that the class
+        publishes as __pcc_dataclass_fields__. __dataclass_fields__ itself is
+        not implemented and raises AttributeError.
         """
         parent = self.parent
         previous = parent._current_try_err_block()

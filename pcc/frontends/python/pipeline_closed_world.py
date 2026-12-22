@@ -221,24 +221,26 @@ def _closed_world_dyn_module_global_export(
 
 def _merge_dataclass_init(init, bases) -> None:
     """Use the same reverse base order and field overrides as class lowering."""
+    from pcc.frontends.python.pipeline_exports import dataclass_spec_fields, dataclass_spec_text
+
     fields = {}
-    for method in reversed(bases):
+    for method in list(reversed(bases)) + [init]:
+        arguments = {}
         for index, arg in enumerate(method["call_sig"]):
             if index:
-                fields[arg["name"]] = (arg, method["param_types"][index])
-    if not fields:
-        return
-    sig = init["call_sig"]
-    types = init["param_types"]
-    for index, arg in enumerate(sig):
-        if index:
-            fields[arg["name"]] = (arg, types[index])
-    args = [sig[0]]
-    params = [types[0]]
-    for arg, ty in fields.values():
-        # Annotation expansion may rewrite a child argument in place.
-        args.append(dict(arg))
-        params.append(ty)
+                arguments[arg["name"]] = (arg, method["param_types"][index])
+        for name, flags in dataclass_spec_fields(method["dataclass_spec"]):
+            # A field(init=False) has flags but no constructor argument.
+            fields[name] = (flags, arguments.get(name))
+    args = [init["call_sig"][0]]
+    params = [init["param_types"][0]]
+    for keyword_only in (False, True):
+        for flags, argument in fields.values():
+            if argument is not None and ("k" in flags) == keyword_only:
+                # Annotation expansion may rewrite a child argument in place.
+                args.append(dict(argument[0]))
+                params.append(argument[1])
+    init["dataclass_spec"] = dataclass_spec_text([(name, entry[0]) for name, entry in fields.items()])
     init["call_sig"] = tuple(args)
     init["param_types"] = tuple(params)
 

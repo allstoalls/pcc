@@ -1250,6 +1250,7 @@ int64_t py_tuple_from_owned_roots(void *sources, int64_t count, void *output);
 PyObject *py_tuple_from_static_items(PyObject *const *items, int64_t count);
 PyObject *py_tuple_from_list(PyObject *lst);         /* new tuple from list elems */
 PyObject *py_tuple_from_splat(PyObject *seq);        /* new tuple from tuple/list/len+getitem seq */
+PyObject *py_tuple_loop_source(PyObject *value);     /* NEW exact tuple of a value typed tuple */
 void      py_tuple_set_item(PyObject *t, int64_t i, PyObject *item); /* during construction only */
 PyObject *py_tuple_get(PyObject *t, int64_t i);      /* new ref */
 PyObject *py_tuple_get_known(PyObject *t, int64_t i); /* new ref */
@@ -1394,7 +1395,7 @@ int64_t   py_str_isalnum(PyObject *s);
 int64_t   py_str_isupper(PyObject *s);
 int64_t   py_str_islower(PyObject *s);
 int64_t   py_str_isascii(PyObject *s);        /* all bytes < 0x80 (empty True) */
-int64_t   py_str_isidentifier(PyObject *s);   /* ASCII [A-Za-z_][A-Za-z0-9_]* */
+int64_t   py_str_isidentifier(PyObject *s);   /* XID_Start or _, then XID_Continue */
 int64_t   py_str_isprintable(PyObject *s);    /* ASCII printable [0x20,0x7E] */
 int64_t   py_str_isnumeric(PyObject *s);
 int64_t   py_str_isdecimal(PyObject *s);

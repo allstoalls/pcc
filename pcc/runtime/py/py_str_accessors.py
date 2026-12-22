@@ -352,6 +352,8 @@ def py_str_forget_interned(value) -> None:
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
 
 _unicode_is_alpha = extern("_PyUnicode_IsAlpha", (c_int32,), c_int32)
+_unicode_is_xid_start = extern("_PyUnicode_IsXidStart", (c_int32,), c_int32)
+_unicode_is_xid_continue = extern("_PyUnicode_IsXidContinue", (c_int32,), c_int32)
 _unicode_is_decimal = extern("_PyUnicode_IsDecimalDigit", (c_int32,), c_int32)
 _unicode_is_digit = extern("_PyUnicode_IsDigit", (c_int32,), c_int32)
 _unicode_is_numeric = extern("_PyUnicode_IsNumeric", (c_int32,), c_int32)
@@ -2044,9 +2046,8 @@ def py_str_isascii(s) -> int:
 
 @c_abi_export("py_str_isidentifier")
 def py_str_isidentifier(s) -> int:
-    # ASCII scope (mirrors py_str_isalpha's ASCII-only rule): empty -> False;
-    # first char [A-Za-z_]; remaining chars [A-Za-z0-9_]. Matches CPython for
-    # ASCII-only input.
+    # An underscore or an XID_Start character, then XID_Continue characters.
+    # The empty string is not an identifier.
     if ptr_is_null(s) != 0:
         return 0
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -2056,23 +2057,25 @@ def py_str_isidentifier(s) -> int:
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
-        alpha: int = 0
-        if c >= 97 and c <= 122:  # a-z
-            alpha = 1
-        if c >= 65 and c <= 90:  # A-Z
-            alpha = 1
-        if c == 95:  # '_'
-            alpha = 1
-        if i == 0:
-            if alpha == 0:
-                return 0
-        else:
-            ok: int = alpha
-            if c >= 48 and c <= 57:  # 0-9
+        if c < 128:
+            ok: int = 0
+            if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95:
+                ok = 1
+            elif c >= 48 and c <= 57 and i != 0:
                 ok = 1
             if ok == 0:
                 return 0
-        i = i + 1
+            i = i + 1
+        else:
+            packed: int = _utf8_decode_non_ascii(data, i, n)
+            if packed == 0:
+                return 0
+            if i == 0:
+                if _unicode_is_xid_start(packed >> 3) == 0:
+                    return 0
+            elif _unicode_is_xid_continue(packed >> 3) == 0:
+                return 0
+            i = i + (packed & 7)
     return 1
 
 

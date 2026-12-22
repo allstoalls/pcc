@@ -2234,9 +2234,11 @@ class GeneratorLoweringMixin:
                 if cur.ident and cur.ident not in names:
                     names.append(cur.ident)
                 continue
-            if isinstance(cur, TupleExpr):
+            if isinstance(cur, (TupleExpr, ListExpr)):
                 for item in cur.elems:
                     stack.append(item)
+            elif isinstance(cur, Call) and self._is_starred_unpack_expr(cur):
+                stack.append(cur.args[0])
 
     def _collect_generator_exact_int_frame_names(
         self,

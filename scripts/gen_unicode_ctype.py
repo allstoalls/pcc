@@ -29,6 +29,8 @@ PROPERTIES = (
     ("uppercase", "_PyUnicode_IsUppercase", str.isupper),
     ("titlecase", "_PyUnicode_IsTitlecase", lambda char: unicodedata.category(char) == "Lt"),
     ("whitespace", "_PyUnicode_IsWhitespace", str.isspace),
+    ("xid_start", "_PyUnicode_IsXidStart", lambda char: char != "_" and char.isidentifier()),
+    ("xid_continue", "_PyUnicode_IsXidContinue", lambda char: ("a" + char).isidentifier()),
 )
 
 # The first character of a full case mapping is the simple mapping that

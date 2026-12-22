@@ -1204,6 +1204,16 @@ class ForLoopLoweringMixin:
         self._try_err_block = previous_error
         self._cpy_operand_cleanup_block = previous_cleanup
 
+    def _emit_tuple_loop_source(self, value, owned: bool, span):
+        """The owned exact tuple that the indexed loop over ``value`` reads."""
+        source = self.builder.call(
+            self.runtime["py_tuple_loop_source"], [value], name=self._fresh("loop.tuple"),
+        )
+        if owned:
+            self._gc_release(value)
+        self._emit_post_call_err_check(span)
+        return source
+
     def _emit_for_list_index(
         self,
         stmt: For,
@@ -1232,7 +1242,9 @@ class ForLoopLoweringMixin:
         )
         if source_owned is None:
             source_owned = self._owned_release_needed(iter_val, stmt.iter)
-        if not source_owned:
+        if isinstance(iter_ty, TupleType) and not isinstance(stmt.iter, TupleExpr):
+            iter_obj = self._emit_tuple_loop_source(iter_obj, source_owned, stmt.iter.span)
+        elif not source_owned:
             iter_obj = self._gc_retain(iter_obj, name=self._fresh("for.lst.retain"))
         # The indexed loop needs the same independent, updateable owner as
         # an iterator. Field reads arrive owned; local reads need a retain so

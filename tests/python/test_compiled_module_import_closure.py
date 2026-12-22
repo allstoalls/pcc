@@ -219,7 +219,8 @@ def test_a_program_cannot_import_a_compiler_module(tmp_path, pcc_runtime_archive
     assert compiled.returncode != 0, output
     assert "PCC-PY-IMPORT-COMPILER-MODULE: 'pcc.kernel_ir' is a module of the pcc compiler" in output, output
     assert (
-        "a program imports only pcc.driver.python_target, pcc.stdlib._structseq from pcc"
+        "a program imports only pcc.driver.python_target, pcc.proof, "
+        "pcc.stdlib._structseq from pcc"
         in output
     ), output
 
