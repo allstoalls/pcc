@@ -1,6 +1,5 @@
 """Verify native binary32 and x87 libm providers against GNU libc."""
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -78,13 +77,11 @@ int main(void) {
 '''
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("gcc") else "requires an independent GNU libm oracle")
 @pytest.mark.integration
 def test_linux_width_math_static(tmp_path, pcc_runtime_archive):
-    if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
-        pytest.skip("requires Linux x86-64's x87 long-double ABI")
     gcc = shutil.which("gcc")
-    if not gcc:
-        pytest.skip("requires an independent GNU libm oracle")
     source = tmp_path / "probe.c"
     source.write_text(PROBE)
     reference = tmp_path / "gcc"

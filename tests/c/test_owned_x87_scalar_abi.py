@@ -1,8 +1,6 @@
 """Linux x86-64 scalar long double interoperates with independent C objects."""
-import platform
 import shutil
 import subprocess
-import sys
 
 import pytest
 
@@ -143,13 +141,11 @@ int main(void) {
 }
 """
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("gcc") else "requires an independent GCC ABI oracle")
 @pytest.mark.parametrize("opt_level", [0, 2])
 def test_linux_fp80_mixed_c_abi(tmp_path, opt_level):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("requires Linux x86-64 execution")
     gcc = shutil.which("gcc")
-    if gcc is None:
-        pytest.skip("requires an independent GCC ABI oracle")
 
     units = CEvaluator(target_triple=TARGET, backend="self").compile_translation_units(
         [TranslationUnit("scalar.c", None, FRONTEND_SOURCE)],

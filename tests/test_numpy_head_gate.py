@@ -228,7 +228,7 @@ def test_cpp_compile_action_gets_fresh_pcc_headers_and_output(
     assert "-fPIC" in command
 
 
-@pytest.mark.skipif(os.name != "posix", reason="native symbol tool required")
+@pytest.mark.pcc_gate(unavailable=None if os.name == "posix" else "native symbol tool required")
 @pytest.mark.parametrize(
     ("symbol_table", "expected"),
     [

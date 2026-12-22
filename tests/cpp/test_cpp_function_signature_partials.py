@@ -1,6 +1,5 @@
 """Function-shaped class arguments and callback fields used by callable wrappers."""
 import os
-import platform
 import subprocess
 import sys
 
@@ -90,10 +89,9 @@ def test_unimplemented_function_patterns_fail_closed(program):
         lower(program)
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_numpy_callback_signature_executes_natively(tmp_path, pcc_runtime_archive):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("the regression checks the owned Linux x86-64 path")
     source = tmp_path / "callable.cpp"
     source.write_text(PROGRAM)
     binary = tmp_path / "callable"

@@ -1,6 +1,5 @@
 """A retained template can own and copy local closure policy subobjects."""
 import os
-import platform
 import subprocess
 import sys
 
@@ -49,10 +48,9 @@ def test_local_closure_policy_rejects_unmodeled_static_methods():
         lower(source)
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_closure_policy_specializations_do_not_coalesce_between_tus(tmp_path, pcc_runtime_archive):
-    if sys.platform != 'linux' or platform.machine() != 'x86_64':
-        pytest.skip('requires owned Linux x86-64 execution')
     one, two, main, binary = [tmp_path / f for f in ('one.cpp', 'two.cpp', 'main.cpp', 'policy')]
     one.write_text(POLICY)
     two.write_text(POLICY.replace('policy_check', 'other_policy_check').replace('b=3', 'b=4'))

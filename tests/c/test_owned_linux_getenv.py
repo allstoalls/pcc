@@ -1,7 +1,6 @@
 """Check the Linux C environment ABI against the owned process environment."""
 
 import os
-import platform
 import subprocess
 import sys
 
@@ -10,10 +9,9 @@ import pytest
 from scripts.verify_nolibpython import check_native_linkage
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_linux_c_getenv_sees_startup_and_mutations(tmp_path, pcc_runtime_archive):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("requires an owned Linux x86-64 executable")
     source = tmp_path / "getenv.c"
     source.write_text(r'''
 #include <stdlib.h>

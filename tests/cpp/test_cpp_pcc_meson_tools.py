@@ -1,6 +1,7 @@
 """The host Meson adapter runs real PCC programs; it is not a package gate."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 
@@ -124,7 +125,6 @@ def test_a_real_c_object_links_to_owned_cpp_archive_and_runs(tmp_path, monkeypat
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
 @pytest.mark.xdist_group(name="pcc-meson-owned-target")
 def test_stock_meson_generates_header_from_real_target_and_reentry_binds_runtime(tmp_path):
-    import shutil
     from tests.owned_runtime_c_fixture import admitted_runtime
     assert (MESON / "mesonbuild/mesonmain.py").is_file(), "tracked upstream Meson fixture is missing"
     # Use a byte-identical private archive view so the mutation control cannot
@@ -181,14 +181,13 @@ configure_file(output:'config.h',configuration:d)
     assert program.read_bytes() == old
 
 
+@pytest.mark.pcc_gate(env="PCC_TEST_CYTHON_GENERATOR")
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
 def test_explicit_cython_generator_does_not_replace_owned_c_and_cpp(tmp_path):
     from tests.owned_runtime_c_fixture import admitted_runtime
 
     launcher = os.environ.get("PCC_TEST_CYTHON_GENERATOR")
-    if not launcher:
-        pytest.skip("requires an explicit Cython source generator")
     src = tmp_path / "source"
     src.mkdir()
     (src / "meson.build").write_text("""project('pcc-cython-probe','c','cpp','cython')
@@ -246,15 +245,13 @@ int answer(void) { return CHOSEN; }
     assert (out.read_bytes(), dep.read_bytes()) == old
 
 
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("ninja") else "needs Ninja")
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
 def test_real_meson_ninja_pic_archive_rebuilds_for_used_header(tmp_path):
-    import shutil
     from tests.owned_runtime_c_fixture import admitted_runtime
 
     ninja = shutil.which("ninja")
-    if not ninja:
-        pytest.skip("needs Ninja")
     src, build = tmp_path / "input", tmp_path / "build"
     src.mkdir()
     (src / "meson.build").write_text("""project('pcc-deps','c','cpp',default_options:['buildtype=plain','warning_level=0'])

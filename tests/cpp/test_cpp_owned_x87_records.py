@@ -1,8 +1,6 @@
 """C++ x87 record uses sret, not the C complex return convention."""
-import platform
 import shutil
 import subprocess
-import sys
 
 import pytest
 
@@ -37,11 +35,11 @@ int main(){
 }
 """
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("g++") else "requires Linux x86-64 C++ oracle")
 @pytest.mark.parametrize("opt_level", [0, 2])
 def test_ordinary_x87_record_matches_gcc(tmp_path, opt_level):
     gxx = shutil.which("g++")
-    if not gxx or platform.machine() != "x86_64" or sys.platform != "linux":
-        pytest.skip("requires Linux x86-64 C++ oracle")
     result = CEvaluator(target_triple=TARGET, backend="self").compile_translation_units(
         [TranslationUnit("owned.cpp", None, SOURCE)],
         use_system_cpp=False, use_compile_cache=False, frontend_opt_level=opt_level,

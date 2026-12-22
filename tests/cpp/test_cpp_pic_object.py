@@ -1,7 +1,6 @@
 """Owned Linux PIC object emission; system tools are only ABI oracles."""
 import os
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 
@@ -14,10 +13,7 @@ from pcc.backend.owned_elf_link import assemble
 from pcc.backend.self_backend_x86_64_linux import _emit_x86_64_module
 from pcc.tools.meson_cc import run
 
-pytestmark = pytest.mark.skipif(
-    platform.system() != "Linux" or platform.machine() != "x86_64",
-    reason="owned PIC objects currently target Linux x86-64",
-)
+pytestmark = pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 
 SOURCE = """extern int offset;
 int counter = 3;
@@ -83,11 +79,10 @@ def test_pic_fails_closed_for_unimplemented_modes(tmp_path):
 ''', pic=True)
 
 
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("ld") and shutil.which("cc") and shutil.which("readelf") else "requires ELF link and runtime oracles")
 @pytest.mark.integration
 def test_pic_archive_links_and_loads_with_elf_interposition(tmp_path, monkeypatch):
     linker, cc, readelf = (shutil.which(tool) for tool in ("ld", "cc", "readelf"))
-    if not (linker and cc and readelf):
-        pytest.skip("requires ELF link and runtime oracles")
     monkeypatch.setenv("CC", "/nonexistent")
     monkeypatch.setenv("CXX", "/nonexistent")
     obj = _compile_pic(tmp_path)

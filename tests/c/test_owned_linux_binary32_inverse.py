@@ -1,7 +1,6 @@
 """Binary32 inverse math respects the owned C ABI and active rounding mode."""
 
 import os
-import platform
 import subprocess
 import sys
 
@@ -41,10 +40,9 @@ probe_set_round:
 '''
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_linux_binary32_inverse_math(tmp_path, pcc_runtime_archive):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("requires the owned Linux x86-64 executable")
     source = tmp_path / "inverse.c"
     source.write_text(r'''
 

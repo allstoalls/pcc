@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import platform
 import subprocess
 import sys
 
@@ -61,10 +60,9 @@ main()
 """
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_linux_linked_pyinit_uses_regular_by_name_import(tmp_path, pcc_runtime_archive):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("checks the owned static Linux x86-64 executable")
     capi = _materialize_pcc_capi_include(tmp_path, execute=True)
     registration = tmp_path / "register.c"
     registration.write_text(REGISTER)

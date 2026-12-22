@@ -1,6 +1,5 @@
 """Owned C++ pointer and basic integer hash behavior, without a host STL."""
 import os
-import platform
 import subprocess
 import sys
 
@@ -50,10 +49,9 @@ def test_non_hashable_types_do_not_get_a_fallback():
         lower("#include <functional>\nstruct X{}; int main(){ std::hash<X> h; }")
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_numpy_pointer_hash_and_integer_specializations_execute(tmp_path, pcc_runtime_archive):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("requires the owned Linux x86-64 build")
     source, output = tmp_path / "hash.cpp", tmp_path / "hash"
     source.write_text(BODY)
     env = dict(os.environ, CC="/nonexistent", CXX="/nonexistent", PCC_NO_AUTO_PCC1="1",

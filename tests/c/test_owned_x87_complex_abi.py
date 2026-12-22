@@ -1,8 +1,6 @@
 """Verify the SysV C complex x87 identity through source, text and indexed IR."""
-import platform
 import shutil
 import subprocess
-import sys
 
 import pytest
 
@@ -61,13 +59,11 @@ int main(void) {
 }
 """
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("gcc") else "requires independent GCC ABI oracle")
 @pytest.mark.parametrize("opt_level", [0, 2])
 def test_complex_extended_sysv_gcc_interop_with_indexed_roundtrip(tmp_path, opt_level):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("requires Linux x86-64 execution")
     gcc = shutil.which("gcc")
-    if gcc is None:
-        pytest.skip("requires independent GCC ABI oracle")
     evaluator = CEvaluator(target_triple=TARGET, backend="self")
     objects = []
     for i, source in enumerate(SOURCES):

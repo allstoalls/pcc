@@ -1,6 +1,5 @@
 """Value capture must survive scalar source mutation, copying and const invocation."""
 import os
-import platform
 import subprocess
 import sys
 
@@ -61,10 +60,9 @@ def test_closure_types_do_not_silently_get_external_template_linkage():
         lower('template<class T> struct W {}; int main(){int x=3;'
               'auto f=[x](int y)->int{return x+y;}; W<decltype(f)> wrapper;}')
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_two_value_captures_keep_distinct_modes_in_native_linux(tmp_path, pcc_runtime_archive):
-    if sys.platform != 'linux' or platform.machine() != 'x86_64':
-        pytest.skip('requires owned Linux x86-64 execution')
     source, binary = tmp_path / 'closure.cpp', tmp_path / 'closure'
     source.write_text(STATEFUL)
     env = dict(os.environ, CC='/nonexistent', CXX='/nonexistent', PCC_NO_AUTO_PCC1='1',

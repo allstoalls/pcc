@@ -1,6 +1,5 @@
 """Check exact x87-width rounding and remainder in the owned static runtime."""
 import os
-import platform
 import subprocess
 import sys
 
@@ -9,10 +8,9 @@ import pytest
 from scripts.verify_nolibpython import check_native_linkage
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_linux_x87_split_static(tmp_path, pcc_runtime_archive):
-    if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
-        pytest.skip("requires Linux x86-64's x87 long-double ABI")
     source = tmp_path / "split.c"
     source.write_text(r'''
 #include <errno.h>

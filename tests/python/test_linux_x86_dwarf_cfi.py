@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import platform
 import shutil
 import signal
 import subprocess
@@ -108,16 +107,14 @@ int main(int argc, char **) {
 """
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("g++") else "requires a hosted C++ unwinder oracle")
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform != "linux" or platform.machine() != "x86_64",
-                    reason="ELF SysV x86-64")
 def test_exceptions_cross_an_owned_compiled_frame_only_if_its_cfi_is_available(tmp_path):
     # The compiler and assembler for the middle frame are PCC. The hosted
     # ends supply a real Itanium ABI oracle, not a PCC runtime dependency.
     import resource
     cxx = shutil.which("g++")
-    if not cxx:
-        pytest.skip("requires a hosted C++ unwinder oracle")
     root = Path(__file__).resolve().parents[2]
     middle = tmp_path / "middle.cpp"
     middle.write_text('using Callback = void (*)();\n'

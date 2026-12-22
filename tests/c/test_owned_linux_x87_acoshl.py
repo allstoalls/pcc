@@ -1,7 +1,6 @@
 """Check extended-width acosh and exception state in an owned static ELF."""
 
 import os
-import platform
 import subprocess
 import sys
 
@@ -10,10 +9,9 @@ import pytest
 from scripts.verify_nolibpython import check_native_linkage
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_linux_x87_acoshl_static(tmp_path, pcc_runtime_archive):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        pytest.skip("requires the owned x86-64 Linux x87 runtime")
     source = tmp_path / "acoshl.c"
     source.write_text(r'''
 #include <errno.h>

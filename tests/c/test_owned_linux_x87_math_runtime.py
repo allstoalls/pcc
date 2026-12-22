@@ -1,8 +1,6 @@
 """The owned runtime, not host libm, provides the x87 operations."""
-import platform
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -56,10 +54,10 @@ def test_x87_runtime_build_selection():
         assert NAME not in runtime_modules(str(ROOT), triple)
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("gcc") else "requires a Linux x86-64 GCC oracle")
 def test_x87_runtime_exports_interoperate_with_gcc(tmp_path):
     gcc = shutil.which("gcc")
-    if not gcc or platform.machine() != "x86_64" or sys.platform != "linux":
-        pytest.skip("requires a Linux x86-64 GCC oracle")
     _build_runtime_module(str(ROOT), NAME, X86, str(tmp_path),
                           runtime_ir_passes(str(ROOT)), runtime_build_config())
     oracle = tmp_path / "oracle.c"

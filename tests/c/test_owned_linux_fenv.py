@@ -1,6 +1,5 @@
 """The Linux x86-64 owned runtime tracks both sources of IEEE exception flags."""
 import os
-import platform
 import subprocess
 import sys
 
@@ -9,10 +8,9 @@ import pytest
 from scripts.verify_nolibpython import check_native_linkage
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration
 def test_linux_fenv_static(tmp_path, pcc_runtime_archive):
-    if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
-        pytest.skip("requires Linux x86-64's x87 and SSE environment")
     source = tmp_path / "fenv.c"
     source.write_text(r'''
 #include <fenv.h>

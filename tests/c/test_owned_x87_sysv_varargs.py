@@ -1,6 +1,5 @@
 """Scalar x87 values use the SysV variadic overflow stack area."""
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -44,11 +43,11 @@ int main(void) {
 """
 
 
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+@pytest.mark.pcc_gate(unavailable=None if shutil.which("gcc") else "needs a Linux x86-64 GNU ABI oracle")
 @pytest.mark.parametrize("opt", ["-O0", "-O2"])
 def test_x87_varargs_interoperate(tmp_path, opt):
     gcc = shutil.which("gcc")
-    if not gcc or not sys.platform.startswith("linux") or platform.machine() != "x86_64":
-        pytest.skip("needs a Linux x86-64 GNU ABI oracle")
     for filename, text in (("caller", CALLER), ("provider", PROVIDER)):
         source = tmp_path / (filename + ".c")
         source.write_text(text)
