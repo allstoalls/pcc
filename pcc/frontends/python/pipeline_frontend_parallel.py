@@ -462,6 +462,20 @@ def _retain_stage2_export_manifest(manifest_path: str, module_names, chunk, work
         return
 
 
+def _contextual_modules_with_host(module_names, native_exports, contextual_host_for_module):
+    """Modules lowered against their host class's exports.
+
+    A program can use a mixin file's plain helpers without containing the
+    host class. That file then compiles as an ordinary module.
+    """
+    selected = []
+    for module_name in module_names:
+        host_class = contextual_host_for_module(module_name)
+        if host_class and host_class[: host_class.rfind(".")] in native_exports:
+            selected.append(module_name)
+    return selected
+
+
 def build_shared_exports(
     tmp: str,
     src_paths,
@@ -801,9 +815,9 @@ def build_shared_exports(
             raise pipeline_error(
                 "indexed native exports require contextual host builders"
             )
-        for module_name in module_names:
-            if contextual_host_for_module(module_name):
-                contextual_modules.append(module_name)
+        contextual_modules = _contextual_modules_with_host(
+            module_names, native_exports, contextual_host_for_module
+        )
         if contextual_modules:
             contextual_host_exports = build_contextual_host_export_surface(
                 native_exports

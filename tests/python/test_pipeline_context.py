@@ -69,6 +69,20 @@ def test_contextual_host_export_surface_contains_only_schema_owners():
     }
 
 
+def test_mixin_file_is_contextual_only_with_its_host_in_the_program():
+    from pcc.frontends.python.codegen.host_contract import contextual_host_for_module
+    from pcc.frontends.python.pipeline_frontend_parallel import _contextual_modules_with_host
+
+    mixin = "pcc.frontends.python.codegen.debug_info_lowering"
+    layer1 = "pcc.frontends.python.codegen.layer1"
+    names = ["app", mixin]
+    assert _contextual_modules_with_host(
+        names, {name: {} for name in names}, contextual_host_for_module) == []
+    names.append(layer1)
+    assert _contextual_modules_with_host(
+        names, {name: {} for name in names}, contextual_host_for_module) == [mixin, layer1]
+
+
 def test_context_fallback_counter_counts_calls_not_declarations():
     from pcc.frontends.python.pipeline_context import count_py_cpy_fallback_calls
 
