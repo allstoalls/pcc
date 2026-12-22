@@ -9,9 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources,
-)
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_string_model import StringSourceConstant
 from pcc.frontends.java.source_types import BootstrapStringType
 from pcc.support.managed_objects import unmet_requirements
@@ -20,6 +18,7 @@ from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_string_local_inference_model import original
 from tests.java.test_source_string_model import original as field_original
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 ROWS = [
@@ -123,9 +122,9 @@ def test_string_conditional_model_does_not_enable_native_string_compilation(api,
     text = 'class ConditionalString{static int run(){var value=true?"answer":"wrong";return 42;}}'
     with pytest.raises(UnsupportedJava) as caught:
         if api == "source":
-            compile_source(text)
+            static_source(text)
         else:
-            compile_sources({"ConditionalString.java": text}, entry_class="ConditionalString")
+            static_sources({"ConditionalString.java": text}, entry_class="ConditionalString")
     assert caught.value.code == "java.unsupported.string-literals"
 
 

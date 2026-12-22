@@ -14,10 +14,11 @@ the sources below are independently authored originals.
 """
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_syntax import SourceParser
 from pcc.frontends.java.source_types import NamedType
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 def created(body):
@@ -64,5 +65,5 @@ def test_unsupplied_generic_classes_keep_the_source_dependency_boundary(text):
 def test_native_domain_keeps_the_generic_boundary(monkeypatch):
     forbid_bytecode_or_external_owner(monkeypatch)
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source('class A{static int run(){new A<>();return 1;}}', filename='A.java')
+        static_source('class A{static int run(){new A<>();return 1;}}', filename='A.java')
     assert caught.value.code == 'java.unsupported.generic-declarations'

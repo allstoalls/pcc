@@ -30,6 +30,7 @@ from pcc.frontends.java.source_class_initialization import (
 )
 from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 def original(members, body="return 42;"):
@@ -218,14 +219,14 @@ def test_native_blank_array_cannot_use_different_extent_proofs_on_two_paths():
     text = original("static final int[] A;static{boolean b=true;"
                     "if(b){A=new int[]{42};}else{A=new int[]{1,2};}}", "return A[0];")
     with pytest.raises(UnsupportedJava, match="common proven extent") as caught:
-        compile_source(text)
+        static_source(text)
     assert caught.value.code == "java.unsupported.static-initialization"
 
 
 @pytest.mark.parametrize("text", [PROGRAMS[2][1], PROGRAMS[6][1], PROGRAMS[8][1]])
 def test_native_static_initializer_keeps_unimplemented_callback_and_early_read_boundary(text):
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(text, filename="ArrayExample.java")
+        static_source(text, filename="ArrayExample.java")
     assert caught.value.code == "java.unsupported.static-initialization"
 
 

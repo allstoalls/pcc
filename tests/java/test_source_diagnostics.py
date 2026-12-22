@@ -23,6 +23,7 @@ import pytest
 
 from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources
 from pcc.frontends.java.source_syntax import SourceParser, Token, tokenize
+from tests.java.static_domain import static_source
 
 
 def original(body):
@@ -124,7 +125,7 @@ def test_source_capability_has_explicit_code(source, suffix, message, monkeypatc
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *args: pytest.fail("capability reached lowering"))
     with pytest.raises(UnsupportedJava, match=message) as caught:
-        compile_source(source, filename="Original.java")
+        static_source(source, filename="Original.java")
     assert caught.value.code == "java.unsupported." + suffix
     assert caught.value.args == (str(caught.value),)
     assert caught.value.code not in str(caught.value)

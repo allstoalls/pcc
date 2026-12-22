@@ -4,6 +4,7 @@ import pytest
 from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source
 from pcc.frontends.java.source_class_model import ReceiverType
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 VALID = [
@@ -220,7 +221,7 @@ def test_original_reference_return_is_invalid_not_a_missing_object_model(monkeyp
     # The native parser's earlier instance-method boundary remains separate
     # from the class model's actual invalid-return diagnosis.
     with pytest.raises(UnsupportedJava) as native:
-        compile_source(text, filename="Record.java")
+        static_source(text, filename="Record.java")
     assert native.value.code == "java.unsupported.instance-methods"
 
 
@@ -245,7 +246,7 @@ def test_model_does_not_grant_native_object_compilation(text, monkeypatch):
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *a: pytest.fail("unqualified runtime-bearing class reached IR"))
     with pytest.raises(UnsupportedJava, match="static source methods"):
-        compile_source(text)
+        static_source(text)
 
 
 def test_original_private_constructor_is_static_native_admission_not_object_execution(monkeypatch):

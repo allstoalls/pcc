@@ -9,9 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources,
-)
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_sema import Binding
 from pcc.frontends.java.source_string_model import StringSourceConstant
 from pcc.frontends.java.source_types import BootstrapStringType
@@ -22,6 +20,7 @@ from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_local_inference import MODEL_STRING_ORIGINAL
 from tests.java.test_source_string_model import literal
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def original(body, expected="answer", *, members=""):
@@ -171,9 +170,9 @@ def test_string_var_model_does_not_enable_native_string_compilation(api, monkeyp
     monkeypatch.setattr(SourceLowerer, "__init__", lambda *args: pytest.fail("native String inference reached IR"))
     with pytest.raises(UnsupportedJava) as caught:
         if api == "source":
-            compile_source(MODEL_STRING_ORIGINAL)
+            static_source(MODEL_STRING_ORIGINAL)
         else:
-            compile_sources({"Inferred.java": MODEL_STRING_ORIGINAL}, entry_class="Inferred")
+            static_sources({"Inferred.java": MODEL_STRING_ORIGINAL}, entry_class="Inferred")
     assert caught.value.code == "java.unsupported.string-literals"
 
 

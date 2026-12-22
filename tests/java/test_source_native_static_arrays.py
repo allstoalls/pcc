@@ -3,6 +3,7 @@ import pytest
 
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source, compile_sources
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 # Supplied ordinary classes share a single compilation. Reading only a
 # constant field is not an active use. Even the unused declaration must not run
@@ -91,7 +92,7 @@ def test_unsupported_class_initialization_never_enters_codegen(body, code, monke
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *_: pytest.fail("unsupported declaration reached IR"))
     with pytest.raises(JavaError) as caught:
-        compile_source("class A{"+body+"static int run(){return 42;}}", filename="A.java")
+        static_source("class A{"+body+"static int run(){return 42;}}", filename="A.java")
     if code is None:
         assert type(caught.value) is JavaError
     else:

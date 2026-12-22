@@ -82,7 +82,50 @@ class ArrayType:
         return self.component + "[]"
 
 
+@dataclass(frozen=True)
+class GenericClassType(ClassType):
+    """A parameterized class type (JLS 4.5); its erasure is the plain ClassType."""
+    arguments: tuple = ()
+
+    def __str__(self):
+        return self.class_name.replace("/", ".") + "<" + ",".join(str(item) for item in self.arguments) + ">"
+
+
+@dataclass(frozen=True)
+class TypeVariable:
+    """A class type parameter (JLS 4.4) bounded by Object, erased to Object."""
+    name: str
+    owner: str
+
+    def __str__(self):
+        return self.name
+
+
+@dataclass(frozen=True)
+class ObjectArrayType:
+    """An array whose component is a reference type, including another array."""
+    component: object
+
+    def __str__(self):
+        return str(self.component) + "[]"
+
+
+def erasure(dtype):
+    """JLS 4.6 for the admitted types: arguments are dropped, a variable is Object."""
+    if isinstance(dtype, TypeVariable):
+        return ClassType("java/lang/Object")
+    if isinstance(dtype, GenericClassType):
+        return ClassType(dtype.class_name)
+    if isinstance(dtype, ObjectArrayType):
+        return ObjectArrayType(erasure(dtype.component))
+    return dtype
+
+
 def descriptor(dtype):
+    if isinstance(dtype, ObjectArrayType):
+        return "[" + descriptor(dtype.component)
+    if isinstance(dtype, TypeVariable):
+        return "Ljava/lang/Object;"
     if isinstance(dtype, (ClassType, BootstrapStringType)):
         return "L" + dtype.class_name + ";"
     return "[" + DESCRIPTORS[dtype.component] if isinstance(dtype, ArrayType) else DESCRIPTORS[dtype]

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_sema import Binding
 from pcc.frontends.java.source_types import ArrayType
 from tests.java.test_source_array_model import check_originals_reference
@@ -17,6 +17,7 @@ from tests.java.test_source_enhanced_for_model import LITERALS, original, walk
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_local_inference import NATIVE_GAPS
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source
 
 
 PROGRAMS = [
@@ -154,7 +155,7 @@ def test_inferred_loop_does_not_supply_iterable_hierarchy_or_native_storage(monk
         checked(text)
     assert caught.value.code == "java.unsupported.enhanced-for-iterable"
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(original("for(var value:new int[]{42}){}return 42;"))
+        static_source(original("for(var value:new int[]{42}){}return 42;"))
     assert caught.value.code == "java.unsupported.local-inference-domain"
 
 

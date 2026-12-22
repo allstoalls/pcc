@@ -15,7 +15,7 @@ import re
 
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source
 from pcc.frontends.java.source_construction_model import (
     CLASS_CREATION_REQUIREMENTS, CLASS_CREATION_STEPS, ClassConstructionObligation,
 )
@@ -26,6 +26,7 @@ from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_raw_reference import JVM_LIMITS, record_process, tool_identity
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def original(members, body):
@@ -213,8 +214,8 @@ def test_even_static_scalar_entry_cannot_advance_creation_into_native_lowering(t
     from pcc.frontends.java.source_lowering import SourceLowerer
     forbid_bytecode_or_external_owner(monkeypatch)
     monkeypatch.setattr(SourceLowerer, '__init__', lambda *args: pytest.fail('construction reached native lowerer'))
-    for invoke in (lambda: compile_source(text, filename='A.java'),
-                   lambda: compile_sources({'A.java': text}, entry_class='A')):
+    for invoke in (lambda: static_source(text, filename='A.java'),
+                   lambda: static_sources({'A.java': text}, entry_class='A')):
         with pytest.raises(UnsupportedJava) as caught:
             invoke()
         assert caught.value.code == 'java.unsupported.object-expressions'
@@ -301,7 +302,7 @@ def test_complete_primes_original_retains_throw_and_generic_result_type():
     # This single-unit native parse retains the signature but cannot replace
     # the original java.util.List import with an erased or invented provider.
     with pytest.raises(UnsupportedJava) as native:
-        compile_source(sources[first], filename=first)
+        static_source(sources[first], filename=first)
     assert native.value.code == 'java.unsupported.source-dependency'
     assert 'requires supplied source for java.util.List' in str(native.value)
     assert sources == before

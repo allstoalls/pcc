@@ -108,6 +108,9 @@ class SourceMethod:
     # JLS 12.1.4 `public static void main(String[] args)`: the startup array
     # is not modeled; its parameter name is reserved and every use rejected.
     startup_arguments: Token | None = None
+    # Object lane only: `throws` types (JLS 8.4.6) and a final `T...` parameter.
+    throws: tuple = ()
+    is_varargs: bool = False
 
     @property
     def descriptor(self):
@@ -151,6 +154,9 @@ class SourceClass:
     interfaces: tuple = ()
     # Checked synthetic native class-initialization body, never an exported method.
     native_initializer: SourceMethod | None = None
+    # Object lane only: an interface declaration and class type parameters.
+    is_interface: bool = False
+    type_parameters: tuple = ()
 
     @property
     def package(self):

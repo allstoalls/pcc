@@ -28,6 +28,7 @@ from tests.java.test_source_raw_reference import (
 )
 from tests.java.test_source_scalars import NATIVE_REASON
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def project(imports, body, providers, *, members="", result="int"):
@@ -248,13 +249,13 @@ def test_imported_model_string_calls_retain_callers_missing_runtime_contract(mon
     # model obligation is evidence for a native bootstrap String definition.
     for inputs in (sources, dict(reversed(tuple(sources.items())))):
         with pytest.raises(UnsupportedJava) as caught:
-            compile_sources(inputs, entry_class="app.Main")
+            static_sources(inputs, entry_class="app.Main")
         assert caught.value.code == "java.unsupported.source-dependency"
         assert str(caught.value).startswith("provider/Values.java:1:" + str(sources["provider/Values.java"].index("String") + 1) + ":")
         assert "supplied source for String" in str(caught.value)
     # The same provider must also fail independently at the same type token.
     with pytest.raises(UnsupportedJava) as provider:
-        compile_source(sources["provider/Values.java"], filename="provider/Values.java")
+        static_source(sources["provider/Values.java"], filename="provider/Values.java")
     assert provider.value.code == "java.unsupported.source-dependency"
     assert str(provider.value).startswith("provider/Values.java:1:" + str(sources["provider/Values.java"].index("String") + 1) + ":")
     assert sources == originals
@@ -304,11 +305,15 @@ def test_inherited_object_names_cannot_be_bypassed_by_imported_overloads(name, m
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "__init__", lambda *args: pytest.fail("inherited lookup reached lowering"))
     assert OBJECT_INHERITED_METHOD_NAMES == frozenset(INHERITED_NAMES)
-    for invoke in (compile_sources, analyze_class_sources):
+    for invoke in (static_sources, analyze_class_sources):
         with pytest.raises(UnsupportedJava) as caught:
-            options = {"entry_class": "app.Main"} if invoke is compile_sources else {}
+            options = {"entry_class": "app.Main"} if invoke is static_sources else {}
             invoke(inherited_name_project(name), **options)
         assert caught.value.code == "java.unsupported.object-inherited-methods"
+    # With the members of Object known, the call is an error (JLS 15.12.2, 15.12.3).
+    with pytest.raises(JavaError, match="cannot find method|static context") as caught:
+        compile_sources(inherited_name_project(name), entry_class="app.Main")
+    assert caught.value.code is None
 
 
 def prepare_reference(sources, directory, request, *, observer=None):

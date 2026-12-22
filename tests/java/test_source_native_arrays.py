@@ -15,6 +15,7 @@ import pytest
 
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source, compile_sources
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 def original(body, helpers=""):
@@ -194,7 +195,7 @@ def test_throwing_or_escaping_array_uses_keep_explicit_codes(name, text, code, m
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *a: pytest.fail("array gap reached native IR"))
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(text, filename="ArrayExample.java")
+        static_source(text, filename="ArrayExample.java")
     assert caught.value.code == code
 
 

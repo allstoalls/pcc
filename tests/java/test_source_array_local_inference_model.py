@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_sema import Binding
 from pcc.frontends.java.source_types import ArrayType
 from pcc.support.managed_objects import unmet_requirements
@@ -18,6 +18,7 @@ from tests.java.test_source_enhanced_for_model import LITERALS, original, walk
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_local_inference import MODEL_ARRAY_ORIGINAL
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 PROGRAMS = [
@@ -141,9 +142,9 @@ def test_array_var_model_does_not_grant_native_compilation(api, monkeypatch):
     monkeypatch.setattr(SourceLowerer, "__init__", lambda *args: pytest.fail("native array inference reached IR"))
     with pytest.raises(UnsupportedJava) as caught:
         if api == "source":
-            compile_source(MODEL_ARRAY_ORIGINAL)
+            static_source(MODEL_ARRAY_ORIGINAL)
         else:
-            compile_sources({"Inferred.java": MODEL_ARRAY_ORIGINAL}, entry_class="Inferred")
+            static_sources({"Inferred.java": MODEL_ARRAY_ORIGINAL}, entry_class="Inferred")
     # Native array creation is the array-storage gap (source_native_arrays).
     assert caught.value.code == "java.unsupported.array-storage"
 

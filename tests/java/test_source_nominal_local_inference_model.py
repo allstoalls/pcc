@@ -9,9 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources,
-)
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.managed_objects import CLASS_REQUIREMENTS, type_identity
 from pcc.frontends.java.source_construction_model import ClassConstructionObligation
 from pcc.frontends.java.source_sema import Binding
@@ -23,6 +21,7 @@ from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_local_inference import MODEL_REFERENCE_ORIGINALS
 from tests.java.test_source_string_local_inference_model import MODEL_NOMINAL_ORIGINAL
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 PROGRAMS = [
@@ -170,9 +169,9 @@ def test_nominal_inference_does_not_enable_native_reference_compilation(api, mon
     text = dict(MODEL_REFERENCE_ORIGINALS)["reference-inference"]
     with pytest.raises(UnsupportedJava) as caught:
         if api == "source":
-            compile_source(text)
+            static_source(text)
         else:
-            compile_sources({"Inferred.java": text}, entry_class="Inferred")
+            static_sources({"Inferred.java": text}, entry_class="Inferred")
     assert caught.value.code == "java.unsupported.object-expressions"
 
 

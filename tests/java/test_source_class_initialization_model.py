@@ -26,6 +26,7 @@ from pcc.frontends.java.source_class_initialization import (
 from pcc.frontends.java.source_types import ArrayType
 from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 def original(members, body="return 42;"):
@@ -235,7 +236,7 @@ def test_zxing_source_reference_initialization_obligations(monkeypatch):
     assert not project.class_initialization_context_complete and not project.class_creation_context_complete
     assert not result.runtime_registered
     with pytest.raises(UnsupportedJava, match="constructor execution requires the shared managed runtime"):
-        compile_source(source, filename="GenericGF.java")
+        static_source(source, filename="GenericGF.java")
 
 
 def test_source_reference_initialization_negative_controls():

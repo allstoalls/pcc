@@ -29,6 +29,7 @@ from tests.java.test_source_static_member_classes import (
     JDK_REASON,
     NESTED_DEMAND_ORIGINAL,
 )
+from tests.java.static_domain import static_sources
 
 
 IMPORT = "import static provider.Values.*;"
@@ -260,7 +261,7 @@ def test_accessible_static_demand_types_are_not_silently_dropped(sources, monkey
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "__init__", lambda *a: pytest.fail("type-import frontier reached lowering"))
     with pytest.raises(UnsupportedJava, match="static on-demand member types") as caught:
-        compile_sources(sources, entry_class="app.Main")
+        static_sources(sources, entry_class="app.Main")
     assert caught.value.code == "java.unsupported.static-imports"
 
 
@@ -278,8 +279,12 @@ def test_static_demand_preserves_missing_and_noncanonical_dependencies(imports, 
 def test_static_demand_does_not_replace_inherited_object_method_lookup():
     sources = project(IMPORT, "return equals(1);", {"provider.Values": "public static int equals(int n){return 42;}"})
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(sources, entry_class="app.Main")
+        static_sources(sources, entry_class="app.Main")
     assert caught.value.code == "java.unsupported.object-inherited-methods"
+    # Object.equals(Object) is found and is an instance method (JLS 15.12.3).
+    with pytest.raises(JavaError, match="static context") as caught:
+        compile_sources(sources, entry_class="app.Main")
+    assert caught.value.code is None
 
 
 def test_model_static_demand_skips_instance_members_without_runtime_admission():

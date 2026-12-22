@@ -16,9 +16,10 @@ below are independently authored originals.
 """
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_syntax import SourceParser
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 def initializer(expression):
@@ -77,4 +78,4 @@ def test_mixed_lambda_parameters_are_an_error():
 def test_native_domain_keeps_its_boundary(monkeypatch):
     forbid_bytecode_or_external_owner(monkeypatch)
     with pytest.raises(UnsupportedJava):
-        compile_source("class A{static int f(){return 1;}static int run(){return f().hashCode();}}", filename="A.java")
+        static_source("class A{static int f(){return 1;}static int run(){return f().hashCode();}}", filename="A.java")

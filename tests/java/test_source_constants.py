@@ -8,6 +8,7 @@ from pcc.frontends.java.source_syntax import SourceParser
 from tests.java.owned_execution import observe_scalar
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def original(fields, body, result="int", helpers=""):
@@ -128,7 +129,7 @@ def test_runtime_or_lexical_boundaries_do_not_drop_original_declarations(text, m
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *args: pytest.fail("runtime-dependent declaration reached IR"))
     with pytest.raises(UnsupportedJava, match=message):
-        compile_source(text)
+        static_source(text)
 
 
 def test_former_blank_field_boundary_is_a_definite_assignment_error():
@@ -181,14 +182,14 @@ def test_cyclic_cross_class_initialization_is_not_constant_folded_to_default_zer
     units = {"A.java": "package p;class A{static final int VALUE=Z.VALUE;static int run(){return 42;}}",
              "Z.java": "package p;class Z{static final int VALUE=A.VALUE;}"}
     with pytest.raises(UnsupportedJava, match="cyclic field initialization"):
-        compile_sources(units, entry_class="p.A")
+        static_sources(units, entry_class="p.A")
 
 
 def test_unused_class_with_nonconstant_initializer_is_not_omitted():
     units = {"Main.java": "class Main{static int run(){return 42;}}",
              "Unused.java": "class Unused{static final int VALUE=f();static int f(){return 7;}}"}
     with pytest.raises(UnsupportedJava, match="nonconstant static initialization"):
-        compile_sources(units, entry_class="Main")
+        static_sources(units, entry_class="Main")
 
 
 def test_local_obscures_constant_field_class_qualifier():
@@ -226,4 +227,4 @@ def test_package_qualified_constant_without_implicit_type_metadata_is_explicitly
     original_units = {"Main.java": "package app;class Main{static int run(){return library.Values.VALUE;}}",
                       "Values.java": "package library;public class Values{public static final int VALUE=42;}"}
     with pytest.raises(UnsupportedJava, match="complete implicit-type metadata"):
-        compile_sources(original_units, entry_class="app.Main")
+        static_sources(original_units, entry_class="app.Main")

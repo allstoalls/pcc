@@ -52,6 +52,7 @@ from tests.java.test_source_raw_reference import (
     tool_identity,
 )
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_sources
 
 
 JDK_REASON = (None if os.environ.get("PCC_JAVA_RAW_REFERENCE") else
@@ -464,7 +465,7 @@ def test_original_unused_nested_static_block_is_emitted_without_false_active_use
 def test_nested_runtime_and_unimplemented_declarations_are_not_silently_discarded(name, members, code, monkeypatch):
     forbid_lowering(monkeypatch)
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(outer("public static int run(){return 42;}" + members), entry_class="p.Outer")
+        static_sources(outer("public static int run(){return 42;}" + members), entry_class="p.Outer")
     assert caught.value.code == "java.unsupported." + code
 
 
@@ -491,7 +492,7 @@ def test_member_support_does_not_guess_binary_import_aliases_or_unknown_package_
     forbid_lowering(monkeypatch)
     sources = app(imports, body, "public static class Inner{public static int f(){return 42;}}")
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(sources, entry_class="app.Main")
+        static_sources(sources, entry_class="app.Main")
     assert caught.value.code == "java.unsupported." + code
 
 
@@ -507,7 +508,7 @@ def test_inherited_object_name_in_nested_scope_blocks_outer_and_import_fallback(
     if origin == "import":
         sources["provider/Values.java"] = unit("provider", "Values", declaration)
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(sources, entry_class="p.Outer")
+        static_sources(sources, entry_class="p.Outer")
     assert caught.value.code == "java.unsupported.object-inherited-methods"
 
 

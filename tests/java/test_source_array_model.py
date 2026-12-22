@@ -20,6 +20,7 @@ from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_types import ArrayType
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_raw_reference import JVM_LIMITS, digest, record_process, tool_identity
+from tests.java.static_domain import static_source
 
 
 def original(body, helpers=""):
@@ -159,12 +160,12 @@ def test_model_does_not_grant_native_array_compilation(name, text, monkeypatch):
     """The model never grants native compilation; only the native domain does."""
     from pcc.frontends.java.source_lowering import SourceLowerer
     if name in NATIVE_ARRAYS:
-        compilation = compile_source(text, filename="ArrayExample.java")
+        compilation = static_source(text, filename="ArrayExample.java")
         assert compilation.managed_runtime and compilation.emit_object().startswith(b"\x7fELF")
         return
     monkeypatch.setattr(SourceLowerer, "lower", lambda *a: pytest.fail("managed array reached scalar IR"))
     with pytest.raises(UnsupportedJava):
-        compile_source(text, filename="ArrayExample.java")
+        static_source(text, filename="ArrayExample.java")
 
 
 @pytest.mark.parametrize("body", ("return values().length+40;", "return values()[0];"))
@@ -173,7 +174,7 @@ def test_native_postfix_arrays_are_capability_failures_before_ir(body, monkeypat
     monkeypatch.setattr(SourceLowerer, "lower", lambda *a: pytest.fail("managed array reached scalar IR"))
     text = original(body, "static int[] values(){return new int[]{42,0};}")
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(text, filename="ArrayExample.java")
+        static_source(text, filename="ArrayExample.java")
     assert caught.value.code == "java.unsupported.array-storage"
 
 

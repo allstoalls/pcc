@@ -13,12 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    UnsupportedJava,
-    analyze_class_sources,
-    compile_source,
-    compile_sources,
-)
+from pcc.frontends.java import UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.managed_objects import type_identity
 from pcc.frontends.java.source_construction_model import CLASS_CREATION_STEPS
 from pcc.frontends.java.source_string_model import StringSourceConstant
@@ -33,6 +28,7 @@ from pcc.support.managed_objects import (
 from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 MIXED_SOURCE = (
@@ -225,8 +221,8 @@ def test_consumed_common_plans_never_admit_native_managed_lowering(text, monkeyp
     analyze_class_sources({"ArrayExample.java": text})
     if text != NATIVE_LOCAL:
         monkeypatch.setattr(SourceLowerer, "__init__", lambda *a: pytest.fail("managed reference reached native lowering"))
-    for invoke in (lambda: compile_source(text, filename="ArrayExample.java"),
-                   lambda: compile_sources({"ArrayExample.java": text}, entry_class="ArrayExample")):
+    for invoke in (lambda: static_source(text, filename="ArrayExample.java"),
+                   lambda: static_sources({"ArrayExample.java": text}, entry_class="ArrayExample")):
         if text == NATIVE_LOCAL:
             # Only the independent local allocation domain grants this object;
             # its array reference must still be rejected as a scalar ABI below.

@@ -11,6 +11,7 @@ from pcc.frontends.java.artifact import method_symbol
 from tests.java.owned_execution import observe_scalar
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source
 
 
 def original(body, helpers="", result="int", parameters=""):
@@ -168,7 +169,13 @@ def test_invalid_switch_do_is_rejected_before_ir(body, message, monkeypatch):
 ])
 def test_switch_runtime_and_expression_dependencies_are_explicit(body, message):
     with pytest.raises(UnsupportedJava, match=message):
-        compile_source(original(body))
+        static_source(original(body))
+
+
+def test_a_case_label_that_divides_by_zero_is_not_a_constant():
+    with pytest.raises(JavaError, match="case label requires a constant expression") as caught:
+        compile_source(original("switch(1){case 1/0:return 42;default:return 7;}"))
+    assert caught.value.code is None
 
 
 def test_null_case_is_not_compatible_with_a_primitive_int_selector(monkeypatch):

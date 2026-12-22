@@ -12,11 +12,12 @@ reference fields, mixed primitive concatenation and nonconstant initializers.
 """
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, compile_source, compile_sources
+from pcc.frontends.java import JavaError, UnsupportedJava, compile_source
 from scripts.ci_java_primes_project import PRODUCTION, load_inputs
 from tests.java.owned_execution import observe_scalar
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 PRIMES_LINE = '    static final String NUMBER_TOO_SMALL = "%d is smaller than the minimum (%d)";'
@@ -98,7 +99,7 @@ def test_string_constant_boundaries_precede_ir(text, code, message, monkeypatch)
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *args: pytest.fail("String boundary reached IR"))
     with pytest.raises(UnsupportedJava, match=message) as caught:
-        compile_source(text)
+        static_source(text)
     assert caught.value.code == code
 
 
@@ -115,5 +116,5 @@ def test_supplied_string_class_shadows_java_lang_string(monkeypatch):
     sources = {"p/String.java": "package p;class String{}",
                "p/Constants.java": "package p;" + original('static final String M="m";')}
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(sources, entry_class="p.Constants", entry="run", descriptor="()I")
+        static_sources(sources, entry_class="p.Constants", entry="run", descriptor="()I")
     assert caught.value.code == "java.unsupported.object-expressions"

@@ -20,13 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    JavaError,
-    UnsupportedJava,
-    analyze_class_sources,
-    compile_source,
-    compile_sources,
-)
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_integral_arithmetic_model import (
     INTEGRAL_ABRUPT_OPERAND_STEPS,
     INTEGRAL_ARITHMETIC_REQUIREMENTS,
@@ -45,6 +39,7 @@ from scripts.ci_java_primes_project import (
 from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def original(body, helpers=""):
@@ -599,8 +594,8 @@ def test_public_native_entries_still_reject_integral_runtime_arithmetic_before_i
     monkeypatch.setattr(SourceLowerer, "__init__",
                         lambda *args: pytest.fail("integral model reached scalar native IR"))
     for invoke in (
-        lambda: compile_source(text, filename="ArrayExample.java"),
-        lambda: compile_sources({"ArrayExample.java": text}, entry_class="ArrayExample"),
+        lambda: static_source(text, filename="ArrayExample.java"),
+        lambda: static_sources({"ArrayExample.java": text}, entry_class="ArrayExample"),
     ):
         with pytest.raises(UnsupportedJava) as caught:
             invoke()
@@ -641,7 +636,7 @@ def test_complete_primes_original_keeps_modulo_site_and_existing_project_boundar
     assert class_error.value.code == "java.unsupported.source-dependency"
     assert "requires supplied source for java.util.List" in str(class_error.value)
     with pytest.raises(UnsupportedJava) as native_error:
-        compile_sources(sources, **ENTRY)
+        static_sources(sources, **ENTRY)
     # Primes now parses in native mode. Do not confuse the real next field
     # initialization boundary with generic collection or whole-project support.
     assert native_error.value.code == "java.unsupported.declared-result-type"

@@ -12,6 +12,7 @@ from pcc.frontends.java.artifact import method_symbol
 from tests.java.owned_execution import observe_scalar
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner, source as initial_source
 from tests.java.test_source_scalars import NATIVE_REASON, source as scalar_source
+from tests.java.static_domain import static_source
 
 
 def original(dtype, body, helpers="", parameter=True):
@@ -135,7 +136,7 @@ def test_zero_and_dynamic_divisors_remain_explicit_before_lowering(body, helpers
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *args: pytest.fail("unsupported divisor reached IR"))
     with pytest.raises(UnsupportedJava, match="ArithmeticException"):
-        compile_source(original("int", body, helpers), descriptor="(I)I")
+        static_source(original("int", body, helpers), descriptor="(I)I")
 
 
 @pytest.mark.parametrize("body", ["return x/true;", "return false%3;", "boolean b=true;b/=3;return x;", "x%=false;return x;"])

@@ -38,6 +38,7 @@ from tests.java.test_source_raw_reference import (
     tool_identity,
 )
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source
 
 
 def original(body, result="int", parameters="", helpers=""):
@@ -162,7 +163,7 @@ def test_grouped_returned_array_alias_does_not_invent_nonnull_length(monkeypatch
                     helpers="static int[] incoming(int[] x){return x;}")
     monkeypatch.setattr(SourceLowerer, "lower", lambda *a: pytest.fail("unproven array dereference reached native IR"))
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(text,descriptor="([I)I")
+        static_source(text,descriptor="([I)I")
     assert caught.value.code == "java.unsupported.array-storage"
     assert "without a non-null length proof" in str(caught.value)
 

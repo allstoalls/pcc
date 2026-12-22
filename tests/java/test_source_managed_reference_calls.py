@@ -8,6 +8,7 @@ import pytest
 
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source, compile_sources
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source, static_sources
 
 
 # Compiled with unchanged bytes by PCC and the selected JDK. Both fresh arrays
@@ -84,7 +85,7 @@ def test_unsupported_reference_lifetimes_and_class_shapes_fail_before_lowering(f
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer,"lower",lambda *_:pytest.fail("unowned reference reached native IR"))
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source("class A{"+fragment+"static int run(){return 42;}}")
+        static_source("class A{"+fragment+"static int run(){return 42;}}")
     assert caught.value.code == "java.unsupported."+code
 
 
@@ -136,10 +137,10 @@ def test_real_generic_declaration_and_expression_selected_static_call_remain_clo
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer,"lower",lambda *_:pytest.fail("unsupported member resolution reached IR"))
     with pytest.raises(UnsupportedJava) as actual_generic:
-        compile_source(GENERIC,filename="GenericBox.java")
+        static_source(GENERIC,filename="GenericBox.java")
     assert actual_generic.value.code=="java.unsupported.class-supertypes-generics"
     with pytest.raises(UnsupportedJava,match="may select a static or instance member") as static:
-        compile_source(STATIC_QUALIFIED,filename="A.java")
+        static_source(STATIC_QUALIFIED,filename="A.java")
     assert static.value.code=="java.unsupported.instance-methods"
 
 
@@ -182,7 +183,7 @@ def test_nominal_static_scope_and_type_controls(monkeypatch):
         "class A{static final A NIL=A.B;static final A B=null;static int run(){return 42;}}",
     ):
         with pytest.raises(UnsupportedJava):
-            compile_source(text)
+            static_source(text)
     for text in (
         "class A{static final A X=1;static int run(){return 42;}}",
         "class A{static final A X=Y;static final A Y=null;static int run(){return 42;}}",
@@ -190,11 +191,11 @@ def test_nominal_static_scope_and_type_controls(monkeypatch):
         "class B{} class A{static final B X=null;static final A Y=X;static int run(){return 42;}}",
     ):
         with pytest.raises(JavaError) as caught:
-            compile_source(text)
+            static_source(text)
         assert not isinstance(caught.value, UnsupportedJava)
     monkeypatch.undo()
     with pytest.raises(UnsupportedJava, match="admitted only for"):
-        compile_sources({"Slots.java": STATIC_NOMINAL}, entry_class="Slots",
+        static_sources({"Slots.java": STATIC_NOMINAL}, entry_class="Slots",
                         target="aarch64-unknown-linux-gnu")
 
 
@@ -270,7 +271,7 @@ def test_empty_constructor_scope_stays_closed_before_ir(source, monkeypatch):
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *_: pytest.fail("unowned constructor reached IR"))
     with pytest.raises(UnsupportedJava):
-        compile_source(source)
+        static_source(source)
 
 
 @pytest.mark.integration
@@ -397,7 +398,7 @@ def test_scalar_constructor_rejects_unowned_source_shapes_before_ir(source, monk
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *_: pytest.fail("unowned constructor reached IR"))
     with pytest.raises(JavaError):
-        compile_source(source)
+        static_source(source)
 
 
 @pytest.mark.integration
@@ -534,7 +535,7 @@ def test_array_field_constructor_rejects_dynamic_or_unowned_shapes_before_ir(fra
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer,"lower",lambda *_:pytest.fail("unowned constructor reached IR"))
     with pytest.raises(JavaError):
-        compile_source("class A{private final int value;"+fragment+"}")
+        static_source("class A{private final int value;"+fragment+"}")
 
 
 @pytest.mark.integration
@@ -704,7 +705,7 @@ def test_zxing_paired_loop_boundary_fails_closed_before_ir(old, new, monkeypatch
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *_: pytest.fail("unproved loops reached IR"))
     with pytest.raises(JavaError):
-        compile_source(TABLE_LOOP_CONSTRUCTOR.replace(old, new, 1), filename="GenericGF.java")
+        static_source(TABLE_LOOP_CONSTRUCTOR.replace(old, new, 1), filename="GenericGF.java")
 
 
 @pytest.mark.parametrize("mutation", ("condition", "index", "mask", "local-binding"))
@@ -847,7 +848,7 @@ def test_nominal_final_fields_reject_unproved_shapes_before_ir(old, new, monkeyp
     sources["Box.java"] = sources["Box.java"].replace(old, new, 1)
     monkeypatch.setattr(SourceLowerer, "lower", lambda *_: pytest.fail("unproved nominal field reached IR"))
     with pytest.raises(JavaError):
-        compile_sources(sources, entry_class="Box")
+        static_sources(sources, entry_class="Box")
 
 
 @pytest.mark.integration
@@ -984,7 +985,7 @@ def test_mixed_managed_fields_keep_incomplete_or_unproved_constructors_closed(ol
     assert old in MIXED_MANAGED_FIELDS
     monkeypatch.setattr(SourceLowerer, "lower", lambda *_: pytest.fail("unproved mixed constructor reached IR"))
     with pytest.raises(JavaError):
-        compile_source(MIXED_MANAGED_FIELDS.replace(old,new,1), filename="Mixed.java")
+        static_source(MIXED_MANAGED_FIELDS.replace(old,new,1), filename="Mixed.java")
 
 
 def test_mixed_managed_fields_revalidates_array_and_nominal_binding():

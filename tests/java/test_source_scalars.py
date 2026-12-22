@@ -8,6 +8,7 @@ import pytest
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source, compile_sources
 from tests.java.owned_execution import observe_scalar
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 
 NATIVE_REASON = None if sys.platform == "linux" and platform.machine() == "x86_64" else "owned scalar observer requires Linux x86_64"
@@ -119,7 +120,7 @@ def test_invalid_scalar_source_never_reaches_lowering(result, body, helpers, mes
 @pytest.mark.parametrize("body", ["return 1L/0L;"])
 def test_long_division_does_not_replace_arithmetic_exception_with_trap(body):
     with pytest.raises(UnsupportedJava, match="ArithmeticException"):
-        compile_source(source("long", body), descriptor="()J")
+        static_source(source("long", body), descriptor="()J")
 
 
 def test_cross_class_overload_identity_contains_actual_parameter_types():

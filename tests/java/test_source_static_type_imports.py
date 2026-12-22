@@ -23,6 +23,7 @@ from tests.java.test_source_raw_reference import JVM_LIMITS, digest, observer_so
 from tests.java.test_source_scalars import NATIVE_REASON
 from tests.java.test_source_static_imports import prepare_reference
 from tests.java.test_source_static_member_classes import JDK_REASON, app
+from tests.java.static_domain import static_sources
 
 
 IMPORT = "import static provider.Outer.Inner;"
@@ -226,7 +227,7 @@ def test_invalid_static_type_originals_fail_before_lowering(name, sources, messa
 ])
 def test_static_type_support_preserves_missing_dependency_and_demand_boundaries(imports, code):
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(project(imports=imports, body="return 42;"), entry_class="app.Main")
+        static_sources(project(imports=imports, body="return 42;"), entry_class="app.Main")
     assert caught.value.code == "java.unsupported." + code
 
 

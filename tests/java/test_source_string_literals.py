@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.java import (
-    JavaError, UnsupportedJava, analyze_class_sources, compile_source, compile_sources,
+    JavaError, UnsupportedJava, analyze_class_sources, compile_source,
 )
 from pcc.frontends.java.source_syntax import SourceParser, tokenize
 from scripts.ci_java_primes_project import ENTRY, PRODUCTION, load_inputs, original_sources
@@ -23,6 +23,7 @@ from scripts.ci_source_frontier_support import sha256
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_raw_reference import JVM_LIMITS, digest, record_process
 from tests.java.test_source_unicode_escapes import JDK_REASON, compile_reference_batch
+from tests.java.static_domain import static_source, static_sources
 
 
 LITERALS = [
@@ -95,7 +96,7 @@ def test_same_valid_original_stops_at_managed_string_semantics(name, owner, text
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer, "lower", lambda *args: pytest.fail("String reached IR lowering"))
     forbid_bytecode_or_external_owner(monkeypatch)
-    for invoke, message in ((lambda: compile_source(text, filename=owner + ".java"), "shared managed String allocation"),
+    for invoke, message in ((lambda: static_source(text, filename=owner + ".java"), "shared managed String allocation"),
                             (lambda: analyze_class_sources({owner + ".java": text}), "String equality requires")):
         with pytest.raises(UnsupportedJava, match=message) as caught:
             invoke()
@@ -164,7 +165,7 @@ def test_original_primes_lexing_preserves_the_next_parser_boundary(monkeypatch):
     monkeypatch.setattr(SourceLowerer, "lower", lambda *args: pytest.fail("original project reached IR"))
     forbid_bytecode_or_external_owner(monkeypatch)
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(sources, **ENTRY)
+        static_sources(sources, **ENTRY)
     # The declarations now parse in the unchanged Primes unit. The complete
     # source map now reaches the blank static generic Entry<Set<Integer>,int[]>.
     assert caught.value.code == "java.unsupported.declared-result-type"

@@ -1,0 +1,151 @@
+"""Owned native execution of a program from the Java object domain.
+
+The program, the C observer (ObjectRuntimeObserve.c) and a startup are
+compiled, assembled and linked by PCC alone for the host: arm64 Mach-O on
+Apple silicon, x86-64 ELF on Linux. The product admits managed Java only for
+Linux, so an arm64 host lifts that check inside the test.
+"""
+import functools
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+
+import pytest
+
+from pcc.frontends.java import compile_sources, source, source_object_lowering
+
+LINUX, DARWIN = "x86_64-unknown-linux-gnu", "arm64-apple-darwin"
+HOST = (DARWIN if sys.platform == "darwin" and platform.machine() == "arm64"
+        else LINUX if sys.platform == "linux" and platform.machine() == "x86_64" else None)
+UNAVAILABLE = None if HOST else "requires an arm64 Darwin or x86-64 Linux host for owned execution"
+OBSERVER = Path(__file__).with_name("ObjectRuntimeObserve.c")
+
+DARWIN_STARTUP = """.section __TEXT,__text,regular,pure_instructions
+.globl _main
+.p2align 2
+_main:
+  stp x29, x30, [sp, #-16]!
+  mov x29, sp
+  bl _observe
+  ldp x29, x30, [sp], #16
+  ret
+.globl _observed_entry
+.p2align 2
+_observed_entry:
+  b _ENTRY
+.globl _observe_write
+.p2align 2
+_observe_write:
+  b _write
+.globl _observe_exit
+.p2align 2
+_observe_exit:
+  b __exit
+"""
+LINUX_STARTUP = """.intel_syntax noprefix
+.text
+.globl _start
+_start:
+  mov edi, dword ptr [rsp]
+  lea rsi, [rsp+8]
+  call observe
+  mov edi, eax
+  mov eax, 60
+  syscall
+.globl observed_entry
+observed_entry:
+  jmp ENTRY
+.globl observe_write
+observe_write:
+  mov eax, 1
+  syscall
+  ret
+.globl observe_exit
+observe_exit:
+  mov eax, 60
+  syscall
+"""
+
+
+def forbidden(*args, **kwargs):
+    raise AssertionError("a Java object program started an external build tool")
+
+
+@functools.lru_cache(maxsize=None)
+def observer_object():
+    """Host object bytes of the observer, compiled once per test process."""
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    evaluator = CEvaluator(backend="self", target_triple=HOST)
+    text = OBSERVER.read_text(encoding="utf-8")
+    units = evaluator.compile_translation_units([TranslationUnit(OBSERVER.name, str(OBSERVER), text)],
+                                                use_system_cpp=False, use_compile_cache=False)
+    with tempfile.TemporaryDirectory(prefix="pcc_java_observer_") as directory:
+        path = Path(directory) / "observer.o"
+        evaluator.emit_compiled_units(units, emit_obj=str(path))
+        return path.read_bytes()
+
+
+def link_program(compilation):
+    """The complete host executable image around `static void run(int selector)`."""
+    assert compilation.managed_runtime and compilation.entry[1] == "(I)V"
+    symbol = compilation.entry_symbol
+    if HOST == DARWIN:
+        from pcc.backend import macho_exec, macho_obj
+        from pcc.backend.arm64_asm_driver import assemble_file
+        sections, undefined = assemble_file(DARWIN_STARTUP.replace("ENTRY", symbol))
+        startup = macho_obj.emit_object(sections, undefined=undefined)
+        return macho_exec.link_executable([compilation.emit_object(), observer_object(), startup])
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+    from pcc.backend.x86_64_asm_driver import assemble_file
+    return link_static_executable([assemble_file(LINUX_STARTUP.replace("ENTRY", symbol)),
+                                   parse_relocatable(observer_object()), parse_relocatable(compilation.emit_object())],
+                                  entry="_start")
+
+
+def compile_for_host(sources, entry_class, descriptor="(I)V"):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(source, "MANAGED_TARGET", HOST)
+        patch.setattr(source_object_lowering, "MANAGED_TARGET", HOST)
+        return compile_sources(sources, entry_class=entry_class, descriptor=descriptor, target=HOST)
+
+
+class Outcome:
+    """What one process did; growth is what the last call kept (handles, objects)."""
+
+    def __init__(self, process):
+        self.status, self.output = process.returncode, process.stdout.decode("utf-8")
+        self.errors, self.growth = process.stderr.decode("utf-8"), None
+        counts = re.search(r"observed allocations \d+ growth (-?\d+) (-?\d+)\n\Z", self.errors)
+        if counts:
+            self.errors, self.growth = self.errors[:counts.start()], (int(counts[1]), int(counts[2]))
+
+
+def compile_and_link(sources, entry_class, directory):
+    """Build `static void run(int selector)` of a class without any external tool."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(subprocess, "Popen", forbidden)
+        image = link_program(compile_for_host(sources, entry_class))
+    executable = Path(directory) / "program"
+    executable.write_bytes(image)
+    executable.chmod(0o755)
+    return executable
+
+
+def build_calls(sources, calls, directory):
+    """One executable for many programs: its selector chooses the call to run.
+
+    CALLS are Java statements. Each names a public class of SOURCES; a program
+    keeps its own package, so the programs share only the owned library.
+    """
+    cases = "".join("case " + str(index) + ": " + call + " break;\n" for index, call in enumerate(calls))
+    driver = ("package driver;\npublic class Select {\npublic static void run(int selector) throws Exception {\n"
+              "switch (selector) {\n" + cases + "}\n}\n}\n")
+    return compile_and_link({**sources, "driver/Select.java": driver}, "driver.Select", directory)
+
+
+def run_call(executable, selector, rounds=1):
+    return Outcome(subprocess.run([str(executable), str(selector), str(rounds)], capture_output=True, timeout=20))

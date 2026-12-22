@@ -8,6 +8,7 @@ from pcc.frontends.java.source_syntax import SourceParser
 from tests.java.owned_execution import observe_scalar
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source
 
 LANES = {"int": "I", "long": "J", "boolean": "Z"}
 
@@ -149,7 +150,7 @@ def test_invalid_conditional_source_is_checked_before_lowering(body, helpers, me
 ])
 def test_conditional_does_not_hide_an_unsupported_operand(body, message):
     with pytest.raises(UnsupportedJava, match=message):
-        compile_source(original("int", body))
+        static_source(original("int", body))
 
 
 def test_condition_is_evaluated_once_and_each_arm_has_its_own_cfg_block():

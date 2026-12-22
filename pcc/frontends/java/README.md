@@ -24,14 +24,90 @@ Input ordering does not affect IR. Existing `admitted_methods` describes the
 selected entry class; `emitted_class_methods` additionally records `(class, name,
 descriptor)` for the entire source closure.
 
-The current scalar domain is one ordinary top-level class and its static member
+## Two native domains
+
+The front door tries two domains and never mixes them in one program.
+
+- The **static domain** (`SourceParser`, `SourceProject`, `SourceLowerer`) needs
+  no runtime. It admits static methods over primitive values, plus the bounded
+  managed arrays described below, and proves that nothing it accepts can throw.
+- The **object domain** (`source_object_*.py`) compiles a program that the static
+  domain does not support. It covers classes, abstract classes and interfaces with
+  default methods, static member types, constructors and instance initializers,
+  dynamic dispatch, `null`, reference and multidimensional arrays, generic classes
+  by erasure, varargs, boxing of the integral types, `boolean` and `char`, lambdas,
+  strings, checked-exception analysis, and class initialization on first active
+  use. It is admitted only for Linux x86-64.
+
+An invalid program is a `JavaError` from either domain and is never retried. When
+neither domain supports a valid program, the object domain's diagnostic is
+reported once it has parsed every unit, and the static domain's otherwise. The
+sections after this one describe the static domain and the class model unless
+they name the object domain.
+
+### Object domain
+
+Every reference is an owning handle of the shared managed runtime ABI. Locals,
+temporaries, static fields and captured lambda values own their handles, and each
+method exit retires those of its frame. The domain adds nothing to the runtime.
+
+Class initialization follows JLS 12.4. A guard function around the runtime's class
+state (`pcc_rt_java_class_enter` and `pcc_rt_java_class_publish`) runs before each
+active use, a constant variable triggers nothing, a superclass comes first and a
+recursive request returns. An exception that leaves an initializer ends the program
+and is reported as `ExceptionInInitializerError`; an `Error` is reported as itself.
+
+There is no exception handling yet. `throw`, a failed run-time check or a failed
+initializer prints the standard report for an uncaught exception, with its causes
+but without stack-trace lines, and ends the program with status 1. For that reason
+`try`, `catch`, `finally` and `synchronized` are rejected. Handling them needs the
+shared unwinder. Running out of memory ends the program and is not an
+`OutOfMemoryError`.
+
+`java.*` types come from an owned library in Java source, held as text in
+`object_library*.py` and compiled by this same domain, so only the bodies that a
+program reaches are emitted. `INTRINSICS` lists the few native methods that the
+lowering supplies. The library is partial. A member it does not define is reported
+as `java.unsupported.implicit-type-metadata` and never bound to a similar one. A
+name that starts with `Pcc` is internal to the library.
+
+These valid constructs still have a stable diagnostic instead of code:
+`try`/`synchronized`/`assert`, generic methods, bounded type parameters, unchecked
+casts, inner, local and anonymous classes, enums, method references, class
+literals, `instanceof` patterns, `switch` expressions and `switch` on strings,
+`volatile`, array `clone`, `float` and `double` arrays, run-time conversion of a
+floating value to text, and on-demand imports.
+`tests/java/test_source_object_diagnostics.py` keeps one program for each.
+
+`pcc FILE.java` does not link the managed runtime, so it still builds only
+programs of the static domain. `compile_source` and `compile_sources` return a
+compilation with `managed_runtime=True` for an object program.
+
+Tests of this domain:
+
+- `test_source_object_domain.py` runs whole programs and compares standard output,
+  the report of an uncaught exception and the exit status with recorded results of
+  OpenJDK 17. It also requires that a repeated call leaves no handle or object.
+- `test_source_object_projects.py` does the same for the unchanged production
+  sources of Commons Numbers Primes and ZXing Reed-Solomon, called by a small
+  driver.
+- `test_source_object_library.py` checks and compiles every library body.
+- `static_domain.py` lets the older tests observe the static domain on its own.
+
+The runs use `ObjectRuntimeObserve.c`, a reference-counting stand-in for the
+managed ABI that checks descriptors and overwrites released memory. A run on the
+shared collector is not covered by these tests.
+
+## Static domain
+
+The scalar part of the static domain is one ordinary top-level class and its static member
 classes per source unit, static boolean/integral/void
 methods with boolean/integral parameters/locals, lexical scopes/definite assignment,
 if/while/for/break/continue/return, recursive calls, int wrap/bitwise/masked shifts,
 and integral/boolean casts. Primitive overload selection uses parameter types,
 not return context or arity alone; numeric widening, int/long binary promotion,
 compound-assignment narrowing and shift masks are explicit. Boolean does not
-convert to or from an integer. Floating point, boxing and varargs remain unsupported.
+convert to or from an integer. Boxing and varargs belong to the object domain.
 The PCC native scalar ABI uses i1/i8/i16/i32/i64 lanes (boolean/byte/short or
 char/int/long); this is not a JVM calling convention. Java byte/short/char
 expressions and local slots instead use canonical i32 values, signed for byte
@@ -44,7 +120,7 @@ originals matched the selected OpenJDK 21.0.12.1 observer's actual stdout, stder
 and exit status; 15 invalid originals were rejected. Independent assembly covers
 B/S/C result widths and an eight-argument register/stack entry. The reference uses
 explicit source/target 21 with the current JDK platform, not cross-release API
-compatibility. Managed objects and arrays remain outside native execution.
+compatibility.
 Single-type imports and resolved static
 class-qualified calls enforce class/member access and name obscuring. Unknown
 roots of package-qualified calls fail explicitly until the shared bootstrap

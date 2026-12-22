@@ -8,6 +8,7 @@ import pytest
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source
 from pcc.frontends.java.artifact import method_symbol
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_source
 
 ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM = ROOT / ("projects/zxing-3.5.4/core/src/main/java/"
@@ -91,7 +92,7 @@ def test_unowned_array_argument_shapes_stay_rejected_before_ir(fragment, monkeyp
     from pcc.frontends.java.source_lowering import SourceLowerer
     monkeypatch.setattr(SourceLowerer,"lower",lambda *_:pytest.fail("unowned argument reached IR"))
     with pytest.raises(JavaError):
-        compile_source("class A{"+fragment+"}")
+        static_source("class A{"+fragment+"}")
 
 
 @pytest.mark.parametrize("mutation", ("literal-value","literal-type","literal-token","marker-type","position","formal-owner","overload"))

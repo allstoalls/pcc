@@ -1,0 +1,26 @@
+{
+ "PrimesDrive": [
+  {
+   "status": 0,
+   "output": "0:false next 2\n1:false next 2\n2:true [2] next 2\n3:true [3] next 3\n4:false [2, 2] next 5\n5:true [5] next 5\n9:false [3, 3] next 11\n25:false [5, 5] next 29\n49:false [7, 7] next 53\n97:true [97] next 97\n3671:true [3671] next 3671\n3673:true [3673] next 3673\n3674:false [2, 11, 167] next 3677\n13469249:false [241, 55889] next 13469257\n13469251:false [3167, 4253] next 13469257\n2147483647:true [2147483647]\n2147483629:true [2147483629] next 2147483629\n2147483646:false [2, 3, 3, 7, 11, 31, 151, 331]\n1073741824:false [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2] next 1073741827\n2147117569:false [46337, 46337] next 2147117617\n2146654199:false [46327, 46337] next 2146654201\n13490929:false [3673, 3673] next 13490947\n13520329:false [3677, 3677] next 13520333\n1000000007:true [1000000007] next 1000000007\n25326001:false [2251, 11251] next 25326023\n7154819:false [7, 1009, 1013] next 7154837\n2262 [2, 3, 3, 5, 3607, 3803] [46327, 46337] truefalse\n",
+   "errors": ""
+  },
+  {
+   "status": 1,
+   "output": "",
+   "errors": "Exception in thread \"main\" java.lang.IllegalArgumentException: 1 is smaller than the minimum (2)\n"
+  }
+ ],
+ "ReedSolomonDrive": [
+  {
+   "status": 0,
+   "output": "GF(0x11d,256) base 0 sum -975453038 corrected 7 true\nGF(0x12d,256) base 1 sum 2139903360 corrected 14 true\nGF(0x1069,4096) base 1 sum -1167042757 corrected 50 true\nGF(0x409,1024) base 1 sum -868192928 corrected 20 true\nGF(0x43,64) base 1 sum 493110169 corrected 10 true\nGF(0x13,16) base 1 sum -939954305 corrected 2 true\nGF(0x43,64) base 1 sum 1021788827 corrected 10 true\na^25x^3 + x^2 + a^223 | 3 | 21 | a^50x^6 + x^4 + a^191 | 0 | a^63\n",
+   "errors": ""
+  },
+  {
+   "status": 1,
+   "output": "",
+   "errors": "Exception in thread \"main\" com.google.zxing.common.reedsolomon.ReedSolomonException: Error locator degree does not match number of roots\n"
+  }
+ ]
+}

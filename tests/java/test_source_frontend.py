@@ -11,6 +11,7 @@ import pytest
 
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source
 from tests.java.owned_execution import observe_i32
+from tests.java.static_domain import static_source
 
 
 NATIVE_REASON = None if sys.platform == "linux" and platform.machine() == "x86_64" else "owned Java source observer requires Linux x86_64"
@@ -128,7 +129,7 @@ def test_source_semantic_errors_are_rejected_before_ir(body, helpers, message, m
 ])
 def test_source_runtime_and_lexical_boundaries_fail_explicitly(original, message):
     with pytest.raises(UnsupportedJava, match=message):
-        compile_source(original)
+        static_source(original)
 
 
 def test_original_escaped_comment_newline_exposes_invalid_java_before_ir(monkeypatch):

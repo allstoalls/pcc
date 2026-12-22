@@ -17,19 +17,14 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    JavaError,
-    UnsupportedJava,
-    analyze_class_sources,
-    compile_source,
-    compile_sources,
-)
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_sema import Binding
 from pcc.frontends.java.source_types import ArrayType
 from pcc.support.managed_objects import unmet_requirements
 from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def original(body, helpers=""):
@@ -330,16 +325,16 @@ def test_checked_array_iteration_never_grants_native_compilation(name, text, mon
 
     forbid_bytecode_or_external_owner(monkeypatch)
     if name in NATIVE_ITERATION:
-        for invoke in (lambda: compile_source(text, filename="ArrayExample.java"),
-                       lambda: compile_sources({"ArrayExample.java": text}, entry_class="ArrayExample")):
+        for invoke in (lambda: static_source(text, filename="ArrayExample.java"),
+                       lambda: static_sources({"ArrayExample.java": text}, entry_class="ArrayExample")):
             compilation = invoke()
             assert compilation.managed_runtime
             assert "@pcc_rt_managed_alloc" in str(compilation.module)
         return
     monkeypatch.setattr(SourceLowerer, "__init__",
                         lambda *args: pytest.fail("managed iteration reached scalar IR"))
-    for invoke in (lambda: compile_source(text, filename="ArrayExample.java"),
-                   lambda: compile_sources({"ArrayExample.java": text}, entry_class="ArrayExample")):
+    for invoke in (lambda: static_source(text, filename="ArrayExample.java"),
+                   lambda: static_sources({"ArrayExample.java": text}, entry_class="ArrayExample")):
         with pytest.raises(UnsupportedJava) as caught:
             invoke()
         assert caught.value.code == "java.unsupported.array-storage"

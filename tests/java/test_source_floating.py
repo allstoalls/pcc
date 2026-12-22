@@ -27,6 +27,7 @@ from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_narrow_primitives import descriptor
 from tests.java.test_source_raw_reference import JVM_LIMITS, digest, record_process, tool_identity
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source
 
 
 WIDTHS = {"Z": 1, "B": 1, "S": 2, "C": 2, "I": 4, "J": 8, "F": 4, "D": 8}
@@ -259,7 +260,7 @@ def test_shared_model_float_fields_do_not_claim_native_heap_support():
     assert [(slot.field.dtype, slot.size, slot.offset) for slot in model.fields] == [("float", 4, 0), ("double", 8, 8)]
     assert model.runtime_registered is False
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(text)
+        static_source(text)
     assert caught.value.code == "java.unsupported.instance-methods"
 
 

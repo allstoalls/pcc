@@ -17,13 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import (
-    JavaError,
-    UnsupportedJava,
-    analyze_class_sources,
-    compile_source,
-    compile_sources,
-)
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_syntax import SourceParser
 from pcc.frontends.java.source_throw_model import (
     THROW_NULL_STEPS,
@@ -36,6 +30,7 @@ from pcc.frontends.java.source_throw_model import (
 from tests.java.test_source_array_model import check_originals_reference
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.java.test_source_unicode_escapes import JDK_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 def original(body, helpers=""):
@@ -515,8 +510,8 @@ def test_native_parser_and_public_entries_reject_throw_before_ir(text, monkeypat
     assert all(n.token.text == "throw" and n.token.filename == "ArrayExample.java" and
                text[n.token.column-1:n.token.column+4] == "throw" and len(n.children) == 1 for n in throws)
     for invoke in (
-        lambda: compile_source(text, filename="ArrayExample.java"),
-        lambda: compile_sources({"ArrayExample.java": text}, entry_class="ArrayExample"),
+        lambda: static_source(text, filename="ArrayExample.java"),
+        lambda: static_sources({"ArrayExample.java": text}, entry_class="ArrayExample"),
     ):
         with pytest.raises(UnsupportedJava) as caught:
             invoke()
@@ -536,8 +531,8 @@ def test_native_throws_clause_keeps_explicit_hierarchy_boundary_before_ir(monkey
     text = dict(DECLARATION_BOUNDARIES)["declared-unchecked-exception"]
     for invoke in (
         lambda: SourceParser(text, "ArrayExample.java").parse(),
-        lambda: compile_source(text, filename="ArrayExample.java"),
-        lambda: compile_sources({"ArrayExample.java": text}, entry_class="ArrayExample"),
+        lambda: static_source(text, filename="ArrayExample.java"),
+        lambda: static_sources({"ArrayExample.java": text}, entry_class="ArrayExample"),
     ):
         with pytest.raises(UnsupportedJava) as caught:
             invoke()

@@ -20,9 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources, compile_source
+from pcc.frontends.java import JavaError, UnsupportedJava, analyze_class_sources
 from pcc.frontends.java.source_syntax import SourceParser
 from tests.java.test_source_array_model import check_originals_reference
+from tests.java.static_domain import static_source
 
 
 def original(header, members=""):
@@ -97,7 +98,7 @@ def test_remaining_supertype_domains_stay_explicit(text, suffix, message):
 
 def test_native_domain_keeps_its_header_boundary():
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(PROGRAMS[0][1], filename="ArrayExample.java")
+        static_source(PROGRAMS[0][1], filename="ArrayExample.java")
     assert caught.value.code == "java.unsupported.class-supertypes-generics"
 
 

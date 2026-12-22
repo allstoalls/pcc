@@ -22,6 +22,7 @@ from tests.java.test_source_frontend import forbid_bytecode_or_external_owner, s
 from tests.java.test_source_narrow_primitives import observer_source
 from tests.java.test_source_raw_reference import JVM_LIMITS, digest, record_process, tool_identity
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source
 
 
 def original(body):
@@ -226,8 +227,14 @@ def test_lexical_errors_retain_raw_source_locations(text, line, column, message)
 ])
 def test_translation_does_not_claim_unimplemented_lexical_domains(text, suffix):
     with pytest.raises(UnsupportedJava) as caught:
-        compile_source(text)
+        static_source(text)
     assert caught.value.code == "java.unsupported." + suffix
+
+
+def test_escaped_quotes_delimit_a_string_literal():
+    with pytest.raises(JavaError, match="java.lang.String cannot be converted to int") as caught:
+        compile_source(original(r"return \u0022text\u0022;"))
+    assert caught.value.code is None
 
 
 def test_raw_size_limit_precedes_escape_contraction():

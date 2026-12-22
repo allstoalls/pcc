@@ -8,6 +8,7 @@ import pytest
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_source, compile_sources, method_symbol
 from tests.java.owned_execution import observe_i32
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
+from tests.java.static_domain import static_sources
 
 
 NATIVE_REASON = None if sys.platform == "linux" and platform.machine() == "x86_64" else "owned Java project observer requires Linux x86_64"
@@ -55,14 +56,14 @@ PROJECTS = [item for index, item in enumerate(PROJECTS) if index not in (0, 4)]
 @pytest.mark.parametrize("original,entry_class,expected", PACKAGE_QUALIFIED_ORIGINALS)
 def test_original_package_qualified_programs_are_explicit_capability_failures(original, entry_class, expected):
     with pytest.raises(UnsupportedJava, match="package-qualified calls require complete implicit-type metadata"):
-        compile_sources(original, entry_class=entry_class)
+        static_sources(original, entry_class=entry_class)
 
 
 def test_missing_standard_implicit_type_cannot_be_reinterpreted_as_a_supplied_package():
     original = {"Main.java": unit("p", "Main", "static int run(){return System.Helper.f();}"),
                 "Helper.java": unit("System", "Helper", "public static int f(){return 42;}")}
     with pytest.raises(UnsupportedJava, match="complete implicit-type metadata"):
-        compile_sources(original, entry_class="p.Main")
+        static_sources(original, entry_class="p.Main")
 
 
 @pytest.mark.parametrize("original,entry_class,expected", PROJECTS)
@@ -128,7 +129,10 @@ def test_project_semantic_errors_precede_lowering(original, entry_class, message
         raise AssertionError("invalid project reached source lowering")
     monkeypatch.setattr(SourceLowerer, "lower", forbidden)
     with pytest.raises(JavaError, match=message):
+        static_sources(original, entry_class=entry_class)
+    with pytest.raises(JavaError) as caught:
         compile_sources(original, entry_class=entry_class)
+    assert caught.value.code is None
 
 
 @pytest.mark.parametrize("imports,message", [

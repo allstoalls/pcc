@@ -39,6 +39,7 @@ from tests.java.test_source_raw_reference import (
     tool_identity,
 )
 from tests.java.test_source_scalars import NATIVE_REASON
+from tests.java.static_domain import static_source, static_sources
 
 
 LANES = {"boolean": "Z", "byte": "B", "short": "S", "char": "C",
@@ -255,7 +256,10 @@ def test_invalid_original_inference_fails_before_ir(api, name, text, monkeypatch
 def test_inference_native_boundaries_remain_explicit(api, name, text, code, monkeypatch):
     forbid_lowering(monkeypatch)
     with pytest.raises(UnsupportedJava) as caught:
-        compile_original(api, text)
+        if api == "source":
+            static_source(text, filename="Inferred.java")
+        else:
+            static_sources({"Inferred.java": text}, entry_class="Inferred")
     assert caught.value.code == code
 
 
