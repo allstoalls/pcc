@@ -162,7 +162,8 @@ not a barrier for other memory.
 
 A freestanding module has no runtime: no objects, strings, lists, exceptions or
 garbage collection. It works with `i64`, `float` and raw pointers. Module
-constants must be integer literals. Mutable globals come from
+constants must be integer literals, or integer arithmetic on literals and on
+constants defined or imported earlier. Mutable globals come from
 `define_global_i64` and its siblings. A call that leaves the module is
 rejected at compile time.
 

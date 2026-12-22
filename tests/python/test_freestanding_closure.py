@@ -19,8 +19,10 @@ from pcc.unsafe import aarch64_hypervisor_call, cstr, int_to_ptr, load_i8, volat
 __pcc_freestanding__ = True
 """
 _CONSOLE = _HEAD + """
+from kernel.steps import STEP
+
 UART = 0x09000000
-OFFSET = -3
+OFFSET = STEP * 2 - 9
 
 
 def same(value: i64) -> i64:
@@ -50,13 +52,16 @@ _STEPS = _HEAD + """
 from kernel.console import OFFSET, UART, same as unchanged
 from kernel.main import advance
 
+STEP = 3
+DEVICE = UART | STEP & 0
+
 
 def same(value: i64) -> i64:
     return advance(value) + OFFSET
 
 
 def device() -> c_ptr:
-    return int_to_ptr(UART)
+    return int_to_ptr(DEVICE)
 """
 _MAIN = _HEAD + """
 from .console import first, put_text as say, scale
@@ -157,6 +162,7 @@ def test_closure_order_and_symbols(tmp_path):
     ("from kernel.missing import name", "freestanding module not found: kernel.missing"),
     ("from kernel import console", "must declare __pcc_freestanding__"),
     ("from kernel.console import absent", "defines no function or integer constant 'absent'"),
+    ("from kernel.loose import CIRCULAR", "defines no function or integer constant 'CIRCULAR'"),
     ("from kernel.console import *", "names each function or constant"),
     ("from kernel.console import same as advance", "'advance' is both imported and defined"),
     ("from kernel.console import UART as same", "'same' is both imported and defined"),
@@ -171,6 +177,9 @@ def test_closure_order_and_symbols(tmp_path):
 ])
 def test_unsupported_import_is_a_located_error(tmp_path, statement, message):
     loose = _HEAD + """
+CIRCULAR = CIRCULAR + 1
+
+
 def untyped(value) -> i64:
     return 0
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pcc.driver.paths import module_root_from_src, module_name_from_src, resolve_module_src
 from pcc.frontends.python import py_ast as pa
-from pcc.frontends.python.freestanding_constants import _literal_expr, _literal_int_value
+from pcc.frontends.python.freestanding_constants import _literal_expr, constant_int_value
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.pipeline_freestanding import source_declares_freestanding_module
 from pcc.frontends.python.pipeline_modes import PyPipelineError
@@ -91,10 +91,37 @@ def _collect_exports(module: FreestandingModule) -> None:
             module.exports[stmt.name] = (
                 "function", _function_symbol(module.tree, stmt), tuple(parameters), result, problem,
             )
-        elif isinstance(stmt, pa.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], pa.Name):
-            constant = _literal_int_value(stmt.value)
-            if constant is not None:
-                module.exports[stmt.targets[0].ident] = ("constant", constant)
+
+
+def _resolve_constants(order, modules) -> None:
+    """Export every module's integer constants.
+
+    A constant may use constants of other modules, whose imports may form a
+    cycle, so each pass adds what the previous one made known.
+    """
+    changed = True
+    while changed:
+        changed = False
+        for module in order:
+            known = {}
+            for stmt in module.tree.body:
+                if isinstance(stmt, pa.ImportFrom):
+                    provider = modules.get(_absolute_module(module, stmt))
+                    if provider is None:
+                        continue
+                    for name, alias in stmt.names:
+                        export = provider.exports.get(name)
+                        if export is not None and export[0] == "constant":
+                            known[alias or name] = export[1]
+                elif isinstance(stmt, pa.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], pa.Name):
+                    name = stmt.targets[0].ident
+                    value = constant_int_value(stmt.value, known)
+                    if value is None:
+                        continue
+                    known[name] = value
+                    if name not in module.exports:
+                        module.exports[name] = ("constant", value)
+                        changed = True
 
 
 def _absolute_module(module: FreestandingModule, stmt) -> str:
@@ -229,6 +256,7 @@ def load_freestanding_closure(entry_path: str) -> list:
                 "modules " + suffixes[suffix] + " and " + module.name + " share one symbol prefix; rename one"
             )
         suffixes[suffix] = module.name
+    _resolve_constants(order, modules)
     for module in order:
         _bind_module(module, modules)
     return order

@@ -9,8 +9,10 @@ not undesirable. ``freestanding_allocator.py`` in particular carries the
 allocator's hottest provenance predicate and cannot afford a load where a
 literal stands today.
 
-This pass admits ``NAME = <integer literal>`` at module scope in a freestanding
-module and substitutes it into every use, before type inference runs. What the
+This pass admits ``NAME = <integer constant>`` at module scope in a freestanding
+module and substitutes it into every use, before type inference runs. A
+constant is an integer literal, an earlier constant, or integer arithmetic on
+constants whose result fits in 64 signed bits. What the
 rest of the pipeline sees is exactly the literal that would otherwise be typed
 out -- the same ``IntLit`` type the parser gives one, and the same
 ``UnaryOp('-', IntLit)`` shape it gives a negative literal -- so naming a
@@ -20,9 +22,9 @@ gated on: re-emitting a renamed module must produce a byte-identical ``.ll``.
 Shadowing is respected conservatively: if a function binds the name at all
 (parameter, assignment, ``for`` target, ``except ... as``, ``with ... as``,
 ``global``/``nonlocal``, a nested ``def``), no use inside that function is
-substituted. A name whose value is not a plain integer literal, or that is
-assigned more than once, is not a constant and is left for the ordinary
-module-scope rejection to report.
+substituted. A name with any other value, or that is assigned more than once,
+is not a constant and is left for the ordinary module-scope rejection to
+report.
 
 A runtime port (``__pcc_runtime_port__ = True``) does have module state: a
 module-scope ``_NAME = 5`` or ``_NAME: i64 = 5`` there is a module variable,
@@ -48,7 +50,7 @@ implementation to reflect over.
 from __future__ import annotations
 
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
-from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, DynType, ExceptHandler, For, FuncDef, Global, IntLit, IntType, ListExpr, Module, Name, Nonlocal, TupleExpr, UnaryOp, With
+from pcc.frontends.python.py_ast import Assign, AugAssign, BinOp, ClassDef, Delete, DynType, ExceptHandler, For, FuncDef, Global, IntLit, IntType, ListExpr, Module, Name, Nonlocal, TupleExpr, UnaryOp, With
 
 _FREESTANDING_MARKER = "__pcc_freestanding__"
 _RUNTIME_PORT_MARKER = "__pcc_runtime_port__"
@@ -83,6 +85,60 @@ def _literal_int_value(expr):
         if expr.op == "~":
             return ~expr.operand.value
     return None
+
+
+def constant_int_value(expr, constants):
+    """The value of integer arithmetic on literals and CONSTANTS, or None.
+
+    A computed value that needs more than 64 signed bits is not a constant:
+    the machine integer it would become could not hold it.
+    """
+    value = _literal_int_value(expr)
+    if value is not None:
+        return value
+    if isinstance(expr, Name):
+        return constants.get(expr.ident)
+    if isinstance(expr, UnaryOp):
+        operand = constant_int_value(expr.operand, constants)
+        if operand is None:
+            return None
+        if expr.op == "-":
+            value = -operand
+        elif expr.op == "+":
+            value = operand
+        elif expr.op == "~":
+            value = ~operand
+    elif isinstance(expr, BinOp):
+        left = constant_int_value(expr.lhs, constants)
+        if left is None:
+            return None
+        right = constant_int_value(expr.rhs, constants)
+        if right is None:
+            return None
+        op = expr.op
+        if op == "+":
+            value = left + right
+        elif op == "-":
+            value = left - right
+        elif op == "*":
+            value = left * right
+        elif op == "//" and right != 0:
+            value = left // right
+        elif op == "%" and right != 0:
+            value = left % right
+        elif op == "&":
+            value = left & right
+        elif op == "|":
+            value = left | right
+        elif op == "^":
+            value = left ^ right
+        elif op == "<<" and 0 <= right <= 63:
+            value = left << right
+        elif op == ">>" and right >= 0:
+            value = left >> right
+    if value is None or not -(1 << 63) <= value < 1 << 63:
+        return None
+    return value
 
 
 def _literal_expr(value: int, at: Name):
@@ -294,7 +350,7 @@ def collect_runtime_port_int_constants(module: Module):
 
 
 def collect_module_int_constants(module: Module):
-    """Module-scope ``NAME = <integer literal>`` bindings, by name."""
+    """Module-scope ``NAME = <integer constant>`` bindings, by name."""
     constants = {}
     disqualified = set()
     for stmt in module.body:
@@ -303,9 +359,9 @@ def collect_module_int_constants(module: Module):
         target = stmt.targets[0]
         if not isinstance(target, Name) or target.ident == _FREESTANDING_MARKER:
             continue
-        value = _literal_int_value(stmt.value)
+        value = constant_int_value(stmt.value, constants)
         if value is None or target.ident in constants:
-            # Not a literal, or rebound: not a compile-time constant. Leave it
+            # Not constant, or rebound: not a compile-time constant. Leave it
             # to the module-scope rejection rather than folding a guess.
             disqualified.add(target.ident)
             continue
