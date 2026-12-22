@@ -16,7 +16,7 @@ from pcc.frontends.c.codegen.c_float_constants import ConstFloatValue
 from pcc.frontends.cpp.types import unqualified
 
 FLOATING = "FLOATING"
-_SUFFIXES = {"float": "f", "double": "", "long double": "L"}
+_SUFFIXES = {"__fp16": "f", "float": "f", "double": "", "long double": "L"}
 
 
 def width(dtype, types):
@@ -26,7 +26,7 @@ def width(dtype, types):
         return None
     if dtype == "long double":
         return long_double_width(types.target_triple)
-    return 32 if dtype == "float" else 64
+    return {"__fp16": 16, "float": 32, "double": 64}[dtype]
 
 
 def finite(value):
@@ -63,4 +63,10 @@ def node(value, dtype, coord):
     spelling = str(value)
     negative = spelling.startswith("-")
     constant = c_ast.Constant("float", spelling.lstrip("-") + _SUFFIXES[unqualified(dtype)], coord)
-    return c_ast.UnaryOp("-", constant, coord) if negative else constant
+    if negative:
+        constant = c_ast.UnaryOp("-", constant, coord)
+    if unqualified(dtype) == "__fp16":
+        # C has no suffix for it; every value is one of float too.
+        half = c_ast.TypeDecl(None, [], c_ast.IdentifierType(["_Float16"], coord), coord)
+        constant = c_ast.Cast(c_ast.Typename(None, [], half, coord), constant, coord)
+    return constant

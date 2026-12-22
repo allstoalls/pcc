@@ -11,20 +11,22 @@ from pcc.frontends.c.c_abi_layout import (
 )
 
 
-TYPE_WORDS = frozenset("void bool char wchar_t char16_t char32_t short int long signed unsigned float double".split())
+TYPE_WORDS = frozenset("void bool char wchar_t char16_t char32_t short int long signed unsigned float double __fp16".split())
 _CODES = {
     "void": "v",
     "bool": "b", "char": "c", "wchar_t": "w", "char16_t": "Ds", "char32_t": "Di", "signed char": "a", "unsigned char": "h",
     "short": "s", "unsigned short": "t", "int": "i", "unsigned int": "j",
     "long": "l", "unsigned long": "m", "long long": "x",
     "unsigned long long": "y", "float": "f", "double": "d", "long double": "e",
+    "__fp16": "Dh",
 }
 _RANKS = {"bool": 0, "char": 1, "signed char": 1, "unsigned char": 1,
           "short": 2, "unsigned short": 2, "char16_t": 2, "int": 3, "unsigned int": 3, "wchar_t": 3, "char32_t": 3,
           "long": 4, "unsigned long": 4, "long long": 5, "unsigned long long": 5}
-# [basic.fundamental]/5: distinct types with the representation of these.
-_CHARACTER_STORAGE = {"char16_t": "unsigned short", "char32_t": "unsigned int"}
-_FLOAT_RANKS = {"float": 1, "double": 2, "long double": 3}
+# [basic.fundamental]/5: distinct types with the representation of these. The
+# Arm C Language Extensions make `__fp16` a storage format, promoted to float.
+_STORAGE = {"char16_t": "unsigned short", "char32_t": "unsigned int", "__fp16": "_Float16"}
+FLOAT_RANKS = {"__fp16": 0, "float": 1, "double": 2, "long double": 3}
 
 
 def _builtin_type_spellings():
@@ -59,7 +61,7 @@ def canonical_type(words):
 def c_type_names(name):
     if is_enum_type(name):
         name = unqualified(name).underlying
-    return ["_Bool"] if name == "bool" else _CHARACTER_STORAGE.get(name, name).split()
+    return ["_Bool"] if name == "bool" else _STORAGE.get(name, name).split()
 
 
 class ConstType:
@@ -594,6 +596,9 @@ class ArithmeticTypes:
 
     def value_lowering_supported(self, name):
         name = unqualified(name)
+        if name == "__fp16":
+            from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+            return is_aarch64_darwin_triple(self.target_triple) or is_aarch64_linux_triple(self.target_triple)
         if name != "long double":
             return True
         from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
@@ -604,6 +609,8 @@ class ArithmeticTypes:
         name = unqualified(name)
         if is_enum_type(name):
             return name.promotion_type(self)
+        if name == "__fp16":
+            return "float"
         if name in ("wchar_t", "char16_t", "char32_t"):
             # [conv.prom]/2: a distinct wide-character type promotes to the
             # first standard integer type covering its entire target range.
@@ -664,7 +671,7 @@ class ArithmeticTypes:
             return 1 if destination in source.promotion_types(self) else 2
         if source not in _CODES or destination not in _CODES:
             return None
-        if (self.integral(source) and self.promote(source) == destination
+        if ((self.integral(source) or source == "__fp16") and self.promote(source) == destination
                 or source == "float" and destination == "double"):
             return 1
         return 2
@@ -720,12 +727,12 @@ class ArithmeticTypes:
     def common(self, lhs, rhs):
         """Usual arithmetic conversions, preserving type rank and signedness."""
         lhs, rhs = unqualified(lhs), unqualified(rhs)
-        if is_enum_type(lhs):
+        if is_enum_type(lhs) or lhs == "__fp16":
             lhs = self.promote(lhs)
-        if is_enum_type(rhs):
+        if is_enum_type(rhs) or rhs == "__fp16":
             rhs = self.promote(rhs)
-        if lhs in _FLOAT_RANKS or rhs in _FLOAT_RANKS:
-            return lhs if _FLOAT_RANKS.get(lhs, 0) >= _FLOAT_RANKS.get(rhs, 0) else rhs
+        if lhs in FLOAT_RANKS or rhs in FLOAT_RANKS:
+            return lhs if FLOAT_RANKS.get(lhs, 0) >= FLOAT_RANKS.get(rhs, 0) else rhs
         lhs, rhs = self.promote(lhs), self.promote(rhs)
         if lhs == rhs:
             return lhs

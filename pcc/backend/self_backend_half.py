@@ -24,10 +24,16 @@ The conversions are integer sequences (the float-to-half rounding follows
 F. Giesen's ``float_to_half_fast3_rtne``), so no compiler-rt helper is
 needed.  Constructs outside this list that touch ``half`` values raise
 ``BackendUnavailable``.
+
+Two forms of the AArch64 procedure call standard have no lowering, so a function
+that another compiler may define or call cannot use them: an aggregate of one to
+four ``half`` members, which passes in as many floating registers, and on macOS
+an argument on the stack, which takes two bytes where a ``float`` takes four.
 """
 
 from . import BackendUnavailable
 from .wide_float import decode_float_bits, encode_float_bits, encode_ratio, infinity_bits, nan_bits
+from .self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
 from .self_backend_wide_int import (
     _derived_local,
     _is_int_literal,
@@ -136,6 +142,9 @@ class _HalfModule:
     def __init__(self, ir_text: str) -> None:
         self.lines: list[str] = ir_text.split("\n")
         self.named_types: dict[str, str] = {}
+        self.internal: list[str] = []
+        self.aarch64 = False
+        self.packed_stack = False
 
     def rewrite(self) -> str:
         for line in self.lines:
@@ -143,6 +152,13 @@ class _HalfModule:
             if stripped.startswith("%") and stripped.find(" = type ") > 0:
                 name_end = _symbol_end(stripped, 0)
                 self.named_types[stripped[:name_end]] = stripped[name_end:].strip()[len("= type "):]
+            elif stripped.startswith("target triple = "):
+                triple = stripped[len("target triple = "):].strip().strip('"')
+                self.packed_stack = is_aarch64_darwin_triple(triple)
+                self.aarch64 = self.packed_stack or is_aarch64_linux_triple(triple)
+            elif stripped.startswith("define internal ") or stripped.startswith("define private "):
+                at = stripped.find("@")
+                self.internal.append(stripped[at:_symbol_end(stripped, at)])
         out: list[str] = []
         index = 0
         while index < len(self.lines):
@@ -157,10 +173,10 @@ class _HalfModule:
                 out.extend(self._rewrite_function(self.lines[index:end + 1]))
                 index = end + 1
                 continue
-            if not _mentions_type_word(stripped, "half"):
+            if stripped.startswith("declare "):
+                out.append(_rewrite_signature(line, "", self)[0])
+            elif not _mentions_type_word(stripped, "half"):
                 out.append(line)
-            elif stripped.startswith("declare "):
-                out.append(_rewrite_signature(line, "")[0])
             elif stripped.startswith("@"):
                 out.append(_rewrite_global(line))
             elif stripped.startswith("%") and stripped.find(" = type ") > 0:
@@ -186,6 +202,45 @@ class _HalfModule:
             index = type_text.find("%", end)
         return False
 
+    def half_members(self, type_text: str, depth: int) -> int:
+        """The number of members of an aggregate with ``half`` ones only, or 0."""
+        text = type_text.strip()
+        if text == "half":
+            return 1
+        if depth > 32:
+            return 0
+        if text.startswith("%"):
+            return self.half_members(self.named_types.get(text, ""), depth + 1)
+        if text.startswith("[") and text.find(" x ") > 0:
+            count, element = text[1:-1].split(" x ", 1)
+            return int(count) * self.half_members(element, depth + 1)
+        if not text.startswith("{"):
+            return 0
+        total = 0
+        for member in _split_top_level(text[1:-1].strip()):
+            count = self.half_members(member, depth + 1)
+            if not count:
+                return 0
+            total += count
+        return total
+
+    def check_signature(self, name: str, result: str, arguments: list[str], line: str) -> None:
+        if not self.aarch64 or name in self.internal:
+            return
+        types = [_split_leading_type(argument)[0] for argument in arguments if argument != "..."]
+        for type_text in [result] + types:
+            if type_text != "half" and 1 <= self.half_members(type_text, 0) <= 4:
+                raise _unavailable("homogeneous aggregate in a call across objects", line)
+        # An aggregate can take up to four of the eight registers.
+        used = 0
+        for type_text in types:
+            if self.packed_stack and type_text == "half" and used >= 8:
+                raise _unavailable("stack argument in a call across objects", line)
+            if type_text in ("half", "float", "double"):
+                used += 1
+            elif type_text[:1] in ("{", "[", "%", "<"):
+                used += 4
+
     def _rewrite_function(self, lines: list[str]) -> list[str]:
         function_text = "\n".join(lines)
         has_half_types = False
@@ -200,7 +255,7 @@ class _HalfModule:
             serial += 1
             marker = ".f16x" + str(serial)
         function = _HalfFunction(self, marker)
-        header, abi_params = _rewrite_signature(lines[0], marker)
+        header, abi_params = _rewrite_signature(lines[0], marker, self)
         out: list[str] = [header]
         index = 1
         last = len(lines) - 1
@@ -224,12 +279,31 @@ class _HalfModule:
         return out
 
 
-def _rewrite_signature(line: str, marker: str) -> tuple[str, list[str]]:
+def _result_type(prefix: str) -> str:
+    """The type before a function's name, without the words before it."""
+    text = prefix.strip()
+    if text.endswith("}") or text.endswith("]"):
+        opening = "{" if text.endswith("}") else "["
+        depth = 0
+        for index in range(len(text) - 1, -1, -1):
+            if text[index] == text[-1]:
+                depth += 1
+            elif text[index] == opening:
+                depth -= 1
+                if depth == 0:
+                    return text[index:]
+    return text.split()[-1] if text else ""
+
+
+def _rewrite_signature(line: str, marker: str, module: _HalfModule) -> tuple[str, list[str]]:
     """Promote half params/returns; return the header and the renamed params."""
-    if not _mentions_type_word(line, "half"):
-        return line, []
     at = line.find("@")
     name_end = _symbol_end(line, at)
+    if name_end < len(line) and line[name_end] == "(":
+        module.check_signature(line[at:name_end], _result_type(line[:at]),
+                               _split_top_level(line[name_end + 1:_matching_close(line, name_end)]), line)
+    if not _mentions_type_word(line, "half"):
+        return line, []
     if name_end >= len(line) or line[name_end] != "(":
         raise _unavailable("signature", line)
     close = _matching_close(line, name_end)
@@ -605,6 +679,10 @@ class _HalfFunction:
         if len(items) < 2:
             raise _unavailable("store", line)
         value_type, value = _split_leading_type(items[0])
+        if value_type != "half" and value.strip() == "zeroinitializer":
+            # An aggregate with zero in every byte of its storage.
+            self.emit(_replace_type_word("store " + args, "half", "i16"))
+            return
         if value_type != "half" or _mentions_type_word(", ".join(items[1:]), "half"):
             raise _unavailable("store", line)
         bits = self.emit_temp("trunc i32 " + self.float_to_bits(_float_operand(value)) + " to i16")
@@ -655,6 +733,7 @@ class _HalfFunction:
         if callee.startswith("@llvm."):
             self.intrinsic(result, callee[1:], return_type, args, line)
             return
+        self.module.check_signature(callee, return_type, args, line)
         fixed = len(params) - (1 if variadic else 0)
         new_args: list[str] = []
         position = 0

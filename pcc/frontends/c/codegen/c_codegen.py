@@ -108,6 +108,12 @@ _logger = logging.getLogger("pcc.frontends.c.codegen")
 
 struct_types = {}
 _LARGE_AGGREGATE_COPY_BYTES = 128
+# The bit-count builtins: the intrinsic and the C type of the operand.
+_BIT_COUNTS = {
+    "__builtin_" + name + suffix: (intrinsic, operand)
+    for name, intrinsic in (("clz", "ctlz"), ("ctz", "cttz"), ("popcount", "ctpop"))
+    for suffix, operand in (("", ("int",)), ("l", ("long",)), ("ll", ("long", "long")))
+}
 
 
 class SemanticError(ValueError):
@@ -5841,14 +5847,10 @@ class CCodeGenerator(
                 return self._codegen_builtin_rotate(node, 32, "right")
             if callee == "__builtin_rotateright64":
                 return self._codegen_builtin_rotate(node, 64, "right")
-            if callee == "__builtin_clz":
-                return self._codegen_builtin_bitcount(node, 32, "ctlz")
-            if callee == "__builtin_clzll":
-                return self._codegen_builtin_bitcount(node, 64, "ctlz")
-            if callee == "__builtin_ctz":
-                return self._codegen_builtin_bitcount(node, 32, "cttz")
-            if callee == "__builtin_ctzll":
-                return self._codegen_builtin_bitcount(node, 64, "cttz")
+            if callee in _BIT_COUNTS:
+                intrinsic, operand = _BIT_COUNTS[callee]
+                width = builtin_scalar_layout(operand, self.module.triple).size * 8
+                return self._codegen_builtin_bitcount(node, width, intrinsic)
             if callee == "__builtin_ffs":
                 return self._codegen_builtin_ffs(node, 32)
             if callee == "__builtin_ffsll":
@@ -6963,16 +6965,14 @@ class CCodeGenerator(
         if not isinstance(getattr(arg, "type", None), ir.IntType) or arg.type != arg_type:
             arg = self._implicit_convert(arg, arg_type)
 
+        # The zero counts take a flag: whether a zero operand is undefined.
+        flags = [] if intrinsic_base == "ctpop" else [ir.Constant(ir.IntType(1), 0)]
         intrinsic = self._get_or_declare_intrinsic(
             f"llvm.{intrinsic_base}.i{width}",
             arg_type,
-            [arg_type, ir.IntType(1)],
+            [arg_type] + [flag.type for flag in flags],
         )
-        result = self.builder.call(
-            intrinsic,
-            [arg, ir.Constant(ir.IntType(1), 0)],
-            name=f"{intrinsic_base}tmp",
-        )
+        result = self.builder.call(intrinsic, [arg] + flags, name=f"{intrinsic_base}tmp")
         if result.type != int32_t:
             result = self.builder.trunc(result, int32_t, name=f"{intrinsic_base}i32")
         self._clear_unsigned(result)

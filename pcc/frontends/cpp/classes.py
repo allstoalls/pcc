@@ -755,6 +755,9 @@ def _parse_class_definition(parser, keyword, dtype):
                 if nested is not None:
                     definition.nested_definitions.append(nested)
                 continue
+            if token.value == "__attribute__" and not _internal_linkage_ahead(parser):
+                parser._leading_member_attributes()
+                continue
             if token.value == "template":
                 parser._template(member_definition=definition)
                 continue
@@ -984,18 +987,24 @@ def _append_member(definition, declaration):
 def _special_member_specifiers(parser, dtype):
     """(explicit, inline, constexpr) of a constructor or conversion function.
 
-    None leaves every token to the owner of ordinary member declarations.
+    GNU attributes may stand among the specifiers. None leaves every token to
+    the owner of ordinary member declarations.
     """
+    from pcc.frontends.cpp.retained_templates import attribute_end
     tokens, start = parser.cursor.tokens, parser.cursor.position
-    index = start
-    while tokens[index].value in ("explicit", "inline", "constexpr"):
-        index += 1
-    words = [token.value for token in tokens[start:index]]
+    index, words, attributes = start, [], []
+    while tokens[index].value in ("explicit", "inline", "constexpr", "__attribute__"):
+        if tokens[index].value == "__attribute__":
+            attributes.append(index)
+            index = attribute_end(tokens, index)
+        else:
+            words.append(tokens[index].value)
+            index += 1
     conversion = tokens[index].value == "operator" and (
         tokens[index + 1].kind == "ID" or tokens[index + 1].value in (
             *TYPE_WORDS, "const", "volatile", ":", "::", "decltype", "typename")) and (
                 tokens[index + 1].value not in ("new", "delete"))
-    if not conversion and not (words and tokens[index].value == dtype.name and tokens[index + 1].value == "("):
+    if not conversion and not (index > start and tokens[index].value == dtype.name and tokens[index + 1].value == "("):
         if "explicit" in words:
             if tokens[index].value == "(":
                 _unsupported(tokens[start], "parenthesized explicit specifiers are not implemented")
@@ -1008,6 +1017,9 @@ def _special_member_specifiers(parser, dtype):
                             "a declaration specifier may occur only once", tokens[start].coord)
     if "constexpr" in words and conversion:
         _unsupported(tokens[start], "constexpr conversion functions are not implemented")
+    for attribute in attributes:
+        parser.cursor.position = attribute
+        parser._inert_attribute()
     parser.cursor.position = index
     return "explicit" in words, "inline" in words, "constexpr" in words
 

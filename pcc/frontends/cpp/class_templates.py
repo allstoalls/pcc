@@ -146,6 +146,7 @@ def parse_nested_class_pattern(parser, owner, access):
                 declaration = DeclaratorParser(parser.cursor, lambda: declaration_name(parser),
                                                parse_array_bound=lambda: parse_array_bound(parser, owner),
                                                parse_functions=False).parse()
+                parser._inert_attributes()
                 member = declaration.name.identifier
                 if declaration.name.global_scope or len(declaration.name.parts) != 1 or member.kind != 'ID':
                     unsupported(declaration.coord, 'member classes of class templates currently hold data members only')
@@ -407,6 +408,9 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                                'friend', 'template', 'explicit',
                                'constexpr'):
                 unsupported(token.coord, 'class template members currently require scalar/pointer data declarations')
+            if token.value == '__attribute__':
+                parser._leading_member_attributes()
+                continue
             from pcc.frontends.cpp.class_template_members import parse_signature
             pattern.method_definition.access = access
             virtual = None
@@ -426,6 +430,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                 parse_signature(parser, pattern, parser._identifier(), 'void', constructor=True)
                 continue
             static = parser._accept('static') is not None
+            parser._inert_attributes()
             mutable = parser._accept('mutable') is not None
             base = member_declaration_type(parser, member_types=True)
             method = False
@@ -435,6 +440,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                 declaration = DeclaratorParser(parser.cursor, lambda: declaration_name(parser),
                                                 parse_array_bound=lambda: parse_array_bound(parser, pattern),
                                                 parse_functions=False).parse()
+                parser._inert_attributes()
                 if declaration.name.global_scope or len(declaration.name.parts) != 1:
                     unsupported(declaration.coord, 'qualified class template member declarators are not implemented')
                 member = declaration.name.identifier

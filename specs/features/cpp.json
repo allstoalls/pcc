@@ -814,6 +814,80 @@
       "evidence": []
     },
     {
+      "id": "cpp.gnu-attributes",
+      "title": "GNU attributes without a C++ meaning",
+      "chapter_ids": [
+        "dcl.dcl",
+        "dcl.decl",
+        "stmt"
+      ],
+      "scope": "Attributes that the C frontend can ignore, before and after the declarators of functions, parameters, variables, data members, constructors and destructors, in classes and class templates, and the fallthrough statement. Not attributes that change layout, alignment or linkage, or attributes after a class-key. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_attributes.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0c0f3c9f11545322d2034f890a3c90d59f7d998fa7b7874ac28c199c1c513bc4",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_templates.py",
+            "sha256": "2bf6abc223f00cc4bef564fd7e61e04a2fcb233318197977c93f0caf8bfa2f95"
+          },
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "f6e6d299aa3d7f51fa37b21f73d79fe4c9f5fd6e98754b726dd6ca796f1e3e4e"
+          },
+          {
+            "path": "pcc/frontends/cpp/exception_specifications.py",
+            "sha256": "08d6a0d9d6e55d9ebf1968cdd09a4abc59747ff386273c9acc5fd339f0eb5101"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "8a1cde294852eafbdf7760f2adbf46d38a38ef7029188894234636b55d440f3a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.half-storage",
+      "title": "The binary16 storage type __fp16 on AArch64",
+      "chapter_ids": [
+        "basic",
+        "conv",
+        "expr"
+      ],
+      "scope": "A distinct type of two bytes that each operation promotes to float, in objects, arrays, classes, templates, constants and up to eight floating arguments. Not a class of one to four such members by value, or an argument on the macOS stack, in a call that can leave the object; both are rejected. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_half_storage.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:90dc1edb42cc002355d5679adeb7916c15dd5997ba204599adacaf0706a467ea",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_half.py",
+            "sha256": "2d1c311243b82b91a7121a931d9daf3f4593a6a51568e8823bd3f465450e74f6"
+          },
+          {
+            "path": "pcc/frontends/cpp/floating_constants.py",
+            "sha256": "7f52ddfbc624590184aad32b409aac18e143c7d4833a9d0197ab104146dca26d"
+          },
+          {
+            "path": "pcc/frontends/cpp/initializers.py",
+            "sha256": "449aa61261039f21d30067b7bf2c727fec8ed238ae02d707b80aaf66a54ab61b"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "f7d80e849b38a7ad2c0ae04fcc4d8067da87870128d257d1af6ef875b320e9c5"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.attributes",
       "title": "Attributes \u2014 remaining capability boundary",
       "chapter_ids": [

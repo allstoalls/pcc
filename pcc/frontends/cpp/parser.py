@@ -46,7 +46,7 @@ from pcc.frontends.cpp.placeholder_types import (
     ahead as placeholder_ahead, class_template_ahead, deduced_class_type, deduced_type,
 )
 from pcc.frontends.cpp.types import (
-    ArithmeticTypes, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
+    FLOAT_RANKS, ArithmeticTypes, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
     composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
     pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
 )
@@ -380,8 +380,7 @@ class CppParser:
         while self._peek().kind != "EOF" and not (namespace_body and self._peek().value == "}"):
             if self._accept(";"):
                 continue
-            while self._peek().value == "__attribute__":
-                self._inert_attribute()
+            self._inert_attributes()
             value = self._peek().value
             first = len(declarations)
             if (value == "extern" and
@@ -465,6 +464,17 @@ class CppParser:
                 _balanced(self, "(")
         self._expect(")")
         return found
+
+    def _inert_attributes(self):
+        while self._peek().value == "__attribute__":
+            self._inert_attribute()
+
+    def _leading_member_attributes(self):
+        """The inert attributes before a member declaration."""
+        self._inert_attributes()
+        token = self._peek()
+        if token.value in ("}", "public", "protected", "private"):
+            raise CppDiagnostic("cpp.expected-declaration", "an attribute requires a member declaration", token.coord)
 
     def _linkage_specification(self):
         keyword = self._expect("extern")
@@ -680,12 +690,14 @@ class CppParser:
             return dtype
         if not self.types.value_lowering_supported(dtype) and not self.unevaluated_depth:
             raise CppDiagnostic("cpp.unsupported.extended-float",
-                                "target long double value/ABI lowering is not implemented",
+                                "target " + unqualified(dtype) + " value/ABI lowering is not implemented",
                                 token.coord)
         return dtype
 
     def _type(self, check_lowering=True, storage_specifiers=None, inline_specifiers=None,
               alias_declarations=None, typedef=False):
+        if storage_specifiers is not None:
+            self._inert_attributes()
         token = self._peek()
         if token.value == "const":
             from pcc.frontends.cpp.placeholder_types import ahead, unsupported
@@ -1009,11 +1021,14 @@ class CppParser:
                 if self.parsing_template:
                     raise CppDiagnostic("cpp.unsupported.function-pointers",
                                         "function pointers in template definitions are not implemented", name.coord)
+                self._inert_attributes()
                 return name.identifier, self._alias_declarator_type(declaration, dtype)
+            self._inert_attributes()
             return self._apply_declarator(declaration, dtype, allow_class_element=allow_class_element)
         declaration = DeclaratorParser(self.cursor, parse_name or self._identifier,
                                        parse_array_bound=self._array_bound,
                                        parse_functions=False).parse(parse_suffixes=parse_arrays)
+        self._inert_attributes()
         return self._apply_declarator(declaration, dtype, allow_class_element=allow_class_element)
 
     def _is_declaration(self, allow_range=False):
@@ -1461,6 +1476,7 @@ class CppParser:
                 if dtype == "void" and self._peek().value == ")" and not params:
                     break
                 param, dtype = self._parameter_declarator(dtype)
+                self._inert_attributes()
                 if function_type(dtype):
                     dtype = PointerType(dtype)
                 if array_type(dtype):
@@ -1732,6 +1748,7 @@ class CppParser:
                                           parse_noexcept=self._declaration_noexcept,
                                           parse_trailing_type=trailing_type if trailing_result else None).parse()
             is_function = declarator is not None and any(chunk.kind == "function" for chunk in declarator.chunks)
+            self._inert_attributes()
             # A class-qualified object declarator names a static data member.
             if declarator is None:
                 name, result_type = self._declarator(result_type)
@@ -2036,7 +2053,7 @@ class CppParser:
             # function's name/identity, not pointee cv/nominal identity or layout.
             # Incomplete object pointees and void are valid: this admission
             # neither completes them nor promises cross-language layout.
-            if any(not self.types.integral(dtype) and unqualified(dtype) not in ("void", "float", "double", "long double")
+            if any(not self.types.integral(dtype) and unqualified(dtype) not in ("void", *FLOAT_RANKS)
                    and not pointer_type(dtype) and not isinstance(dtype, ReferenceType) and not is_class_type(dtype)
                    and not is_enum_type(dtype)
                    for dtype in (result_type,) + new_symbol.parameters):
@@ -2340,6 +2357,14 @@ class CppParser:
         return [*(statement if isinstance(statement, list) else [statement]), *marks]
 
     def _one_statement(self, for_init):
+        if self._peek().value == "__attribute__":
+            names = []
+            while self._peek().value == "__attribute__":
+                names += self._inert_attribute(("fallthrough",))
+            if bool(names) != (self._peek().value == ";"):
+                raise CppDiagnostic("cpp.invalid-attribute",
+                                    "a statement of its own is formed by the attribute 'fallthrough' only",
+                                    self._peek().coord)
         token = self._peek()
         if token.value in ("static", "const", "constexpr"):
             from pcc.frontends.cpp import block_constexpr

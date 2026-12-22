@@ -21,10 +21,10 @@ other counts of a zero bit pattern are undefined, so they have none.
 `__builtin_prefetch` evaluates its address and requires constant options.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.c_abi_layout import c_size_type_name
+from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, c_size_type_name
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, known, not_constant, operands_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ConstType, PointerType, pointer_type, unqualified
+from pcc.frontends.cpp.types import FLOAT_RANKS, ConstType, PointerType, pointer_type, unqualified
 
 CLASSIFICATION = frozenset(("__builtin_isnan", "__builtin_isinf", "__builtin_isfinite"))
 OVERFLOW = frozenset(("__builtin_add_overflow", "__builtin_sub_overflow", "__builtin_mul_overflow"))
@@ -43,9 +43,12 @@ SWAPS = {
     "__builtin_bswap32": ("unsigned int", 32),
     "__builtin_bswap64": ("unsigned long long", 64),
 }
+# The operand's type. The width of long depends on the target.
 COUNTS = {
-    "__builtin_clz": ("unsigned int", 32), "__builtin_clzll": ("unsigned long long", 64),
-    "__builtin_ctz": ("unsigned int", 32), "__builtin_ctzll": ("unsigned long long", 64),
+    "__builtin_clz": "unsigned int", "__builtin_clzl": "unsigned long", "__builtin_clzll": "unsigned long long",
+    "__builtin_ctz": "unsigned int", "__builtin_ctzl": "unsigned long", "__builtin_ctzll": "unsigned long long",
+    "__builtin_popcount": "unsigned int", "__builtin_popcountl": "unsigned long",
+    "__builtin_popcountll": "unsigned long long",
 }
 MEMORY = {
     "__builtin_memcpy": "memcpy",
@@ -57,7 +60,6 @@ FUNCTIONS = (CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
              | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
              | {"__builtin_expect", "__builtin_prefetch"})
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
-_FLOATING = ("float", "double", "long double")
 
 
 def parse(parser, token):
@@ -83,9 +85,10 @@ def parse(parser, token):
         return _call(parser, "__atomic_thread_fence", [order], "void", token.coord)
     if name in CLASSIFICATION:
         dtype, result = unqualified(arguments[0].dtype), "int"
-        if dtype not in _FLOATING:
+        if dtype not in FLOAT_RANKS:
             raise CppDiagnostic("cpp.invalid-conversion",
                                 "'" + name + "' requires a floating-point argument", token.coord)
+        dtype = parser.types.promote(dtype)
     else:
         dtype = result = "long"
     return _call(parser, name, [parser._convert(argument, dtype, token.coord) for argument in arguments],
@@ -101,7 +104,11 @@ def _require_count(token, arguments, expected):
 def _bits(parser, token, argument):
     from pcc.frontends.cpp.parser import Expression
     coord, name = token.coord, token.value
-    dtype, width = SWAPS.get(name) or COUNTS[name]
+    if name in SWAPS:
+        dtype, width = SWAPS[name]
+    else:
+        dtype = COUNTS[name]
+        width = builtin_scalar_layout(dtype.split(), parser.types.target_triple).size * 8
     result = dtype if name in SWAPS else "int"
     call = _call(parser, name, [parser._convert(argument, dtype, coord)], result, coord)
     source = converted_fact(parser._constant_fact(argument), dtype, parser.types, coord)
@@ -109,9 +116,11 @@ def _bits(parser, token, argument):
         fact = operands_fact(result, [source], source.reason, coord)
     elif name in SWAPS:
         fact = known(result, int.from_bytes(source.value.to_bytes(width // 8, "little"), "big"), coord)
+    elif name.startswith("__builtin_popcount"):
+        fact = known(result, bin(source.value).count("1"), coord)
     elif source.value == 0:
         fact = not_constant(result, "the count of a zero bit pattern is undefined", coord)
-    elif name in ("__builtin_clz", "__builtin_clzll"):
+    elif name.startswith("__builtin_clz"):
         fact = known(result, width - source.value.bit_length(), coord)
     else:
         fact = known(result, (source.value & -source.value).bit_length() - 1, coord)

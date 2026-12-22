@@ -882,6 +882,15 @@ Six of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
 requires a compiler that it recognizes. All six compile when the build defines
 the macros of a recognized compiler.
 
+All 27 steps also compile when the build defines the identity macros of Clang 16
+(`__GNUC__`, `__clang__` and their versions) and `HWY_NEON_HAVE_F16C=0`. This
+identity selects other code in NumPy's own headers: attributes after parameters
+and declarators, `__builtin_popcountll` and compiler branches such as the
+`BitScanReverse` one described below. Without the last macro the six Highway
+units stop in `base.h` at `hwy::float16_t`, which needs implicit conversion
+functions, constexpr constructors of floating members and `decltype` in the
+default arguments of templates. pcc does not define these macros itself.
+
 `_pocketfft_umath.cpp` compiles. A program that runs its transforms of 37 lengths
 up to 2310 in each floating type returns the same bits as with another compiler
 on macOS arm64 and Linux x86-64.
@@ -890,6 +899,14 @@ on macOS arm64 and Linux x86-64.
 [container tests](../tests/cpp/test_cpp_unordered_containers.py) run a program with
 its structure: closures in an `unordered_set`, a hash of two floating-point
 parts, and a map of `std::function` at namespace scope.
+
+[GNU attributes](../tests/cpp/test_cpp_gnu_attributes.py) without a C++ meaning,
+such as `unused`, `noinline`, `format` and `fallthrough`, can stand before and
+after declarators. An attribute that changes alignment, layout or linkage is
+rejected. `__fp16` is the [binary16 storage type](../tests/cpp/test_cpp_half_storage.py)
+of AArch64 targets: a distinct type that each operation promotes to `float`. pcc
+rejects two calling forms that can leave the object: a class of one to four such
+members by value, and such an argument on the macOS stack.
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)
@@ -902,9 +919,9 @@ still blocks the unmodified build.
 
 The [GNU memory builtin tests](../tests/cpp/test_cpp_memory_builtins.py)
 cover `__builtin_memcpy`, `__builtin_memmove`, `__builtin_memset` and
-`__builtin_memcmp`. `__builtin_bswap16/32/64`, `__builtin_clz`, `__builtin_ctz`
-and their `ll` forms work in constant expressions and in code, and
-`__builtin_prefetch` evaluates its address. Memory calls use the target's `size_t` and the C library
+`__builtin_memcmp`. `__builtin_bswap16/32/64`, `__builtin_clz`, `__builtin_ctz`,
+`__builtin_popcount` and their `l` and `ll` forms work in constant expressions
+and in code, and `__builtin_prefetch` evaluates its address. Memory calls use the target's `size_t` and the C library
 signatures even without a header. The Darwin run checks overlapping
 `memmove`, once-only argument evaluation and the returned destination
 addresses against an independent C++17 build.

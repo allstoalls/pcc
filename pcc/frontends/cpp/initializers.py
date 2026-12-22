@@ -23,10 +23,12 @@ from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT
 from pcc.frontends.cpp.floating_constants import (
     FLOATING, converted as floating_converted, width as floating_width,
 )
-from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified
+from pcc.frontends.cpp.types import (
+    FLOAT_RANKS, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified,
+)
 
-
-_FLOAT_RANKS = {"float": 1, "double": 2, "long double": 3}
+# The bits of a value's binary significand, with the implicit one.
+_SIGNIFICANDS = {"__fp16": 11, "float": 24, "double": 53}
 
 
 class ListInitializer:
@@ -126,19 +128,19 @@ def check_list_conversion(expression, dtype, types, coord):
         raise CppDiagnostic("cpp.narrowing-conversion", "pointer-to-bool list conversion narrows", coord)
     source_integral = types.integral_operand(source)
     destination_integral = types.integral(destination)
-    if source in _FLOAT_RANKS and destination_integral:
+    if source in FLOAT_RANKS and destination_integral:
         raise CppDiagnostic("cpp.narrowing-conversion", "floating-to-integral list conversion narrows", coord)
     needs_constant = False
     if source_integral and destination_integral:
         source_min, source_max = _integral_range(source, types)
         destination_min, destination_max = _integral_range(destination, types)
         needs_constant = source_min < destination_min or source_max > destination_max
-    elif source_integral and destination in _FLOAT_RANKS:
+    elif source_integral and destination in FLOAT_RANKS:
         # Even short -> double requires the constant-expression exception; the
         # rule is not relaxed merely because every short value is representable.
         needs_constant = True
-    elif source in _FLOAT_RANKS and destination in _FLOAT_RANKS:
-        needs_constant = _FLOAT_RANKS[source] > _FLOAT_RANKS[destination]
+    elif source in FLOAT_RANKS and destination in FLOAT_RANKS:
+        needs_constant = FLOAT_RANKS[source] > FLOAT_RANKS[destination]
     if needs_constant:
         fact = expression.constant_fact
         # Only the typed C++ proof owner may discharge this exception.
@@ -160,14 +162,15 @@ def check_list_conversion(expression, dtype, types, coord):
                     return
                 raise CppDiagnostic("cpp.narrowing-conversion",
                                     "constant value is not in the range of the destination type", coord)
-        if (source_integral and destination in ("float", "double")
+        if (source_integral and destination in _SIGNIFICANDS
                 and fact is not None and fact.dtype == source and fact.status == KNOWN):
             # [dcl.init.list]/7.3: the value must survive the round trip, so
             # its significant bits must fit the binary significand.
             magnitude = abs(fact.value)
             if magnitude:
                 magnitude //= magnitude & -magnitude
-            if magnitude.bit_length() <= (24 if destination == "float" else 53):
+            if (magnitude.bit_length() <= _SIGNIFICANDS[destination]
+                    and floating_converted(fact.value, destination, types) is not None):
                 return
             raise CppDiagnostic("cpp.narrowing-conversion",
                                 "constant value is not representable in the destination type", coord)

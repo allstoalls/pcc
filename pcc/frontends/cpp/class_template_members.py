@@ -161,6 +161,7 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
         from pcc.frontends.cpp.class_templates import unsupported as unsupported_class_template
         unsupported_class_template(name.coord, 'only self-reference copy-assignment declarations are implemented')
     const = parser._accept('const') is not None
+    parser._inert_attributes()
     if constructor and const:
         raise CppDiagnostic('cpp.constructor-cv', 'constructors cannot have cv-qualifiers', name.coord)
     from pcc.frontends.cpp.virtual_functions import parse_member_specifiers

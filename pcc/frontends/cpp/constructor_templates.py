@@ -22,9 +22,10 @@ _SPECIFIERS = ("explicit", "constexpr", "inline")
 
 def ahead(parser, definition):
     """Whether the member template ahead is a constructor."""
+    from pcc.frontends.cpp.retained_templates import attribute_end
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    while tokens[index].value in _SPECIFIERS:
-        index += 1
+    while tokens[index].value in _SPECIFIERS or tokens[index].value == "__attribute__":
+        index = attribute_end(tokens, index) if tokens[index].value == "__attribute__" else index + 1
     return tokens[index].value == definition.dtype.name and tokens[index + 1].value == "("
 
 
@@ -38,8 +39,11 @@ def parse(parser, definition, parameters):
     from pcc.frontends.cpp.member_template_calls import signature_operation
     from pcc.frontends.cpp.retained_member_templates import retain_tokens
     specifiers = set()
-    while parser._peek().value in _SPECIFIERS:
-        specifiers.add(parser.cursor.take().value)
+    while parser._peek().value in _SPECIFIERS or parser._peek().value == "__attribute__":
+        if parser._peek().value == "__attribute__":
+            parser._inert_attribute()
+        else:
+            specifiers.add(parser.cursor.take().value)
     name = parser._identifier()
     parent, params, parameter_symbols, default_arguments = parser.scope, [], [], []
     parser.bodyless_declaration = declaration_ahead(parser)

@@ -21,6 +21,8 @@ PROGRAMS = (
 typedef unsigned int u32; typedef unsigned long long u64;
 int calls; const int *at(const int *p) { ++calls; return p; }
 template <class T> static inline int first(T x) { return sizeof(T) == 8 ? __builtin_ctzll(x) : __builtin_ctz(static_cast<u32>(x)); }
+constexpr int set(u64 x) { return __builtin_popcountll(x); }
+static_assert(set(~0ull) == 64 && __builtin_popcount(0) == 0 && __builtin_popcount(-1) == 32 && __builtin_popcountl(5) == 2, "");
 constexpr int top(u32 x) { return 31 - __builtin_clz(x); }
 static_assert(top(4096) == 12 && __builtin_bswap32(0x01020304u) == 0x04030201u && __builtin_ctzll(1ull << 40) == 40, "");
 static_assert(__builtin_bswap16(0x0102) == 0x0201 && __builtin_bswap64(1) == 0x0100000000000000ull && __builtin_clzll(1) == 63, "");
@@ -30,6 +32,8 @@ int cpp_test_entry() {
     if (calls != 2) return 1;
     if (__builtin_clz(a) != 0 || __builtin_ctz(a) != 0 || __builtin_clzll(b) != 48 || __builtin_ctzll(b) != 12) return 2;
     if (__builtin_bswap32(a) != 0x01000080u || __builtin_bswap64(b) != 0x00F0000000000000ull) return 3;
+    if (__builtin_popcount(a) != 2 || __builtin_popcountll(b) != 4 || __builtin_popcount(c) != 32 || set(b) != 4) return 5;
+    if (__builtin_clzl(1) != 63 || __builtin_ctzl(b) != 12) return 6;
     if (__builtin_bswap16(s) != 0xFF80 || __builtin_clz(c) != 0 || first(b) != 12 || first(a) != 0 || top(a) != 31) return 4;
     return 42;
 }

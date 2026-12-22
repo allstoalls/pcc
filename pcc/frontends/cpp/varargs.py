@@ -47,7 +47,7 @@ def convert_ellipsis_arguments(parser, arguments, coord):
             raise CppDiagnostic("cpp.unsupported.variadic-argument",
                                 "extended floating variadic argument ABI is not implemented", coord)
         destination = (PointerType("void") if source == "nullptr" else
-                       "double" if source == "float" else
+                       "double" if source in ("float", "__fp16") else
                        parser.types.promote(source) if parser.types.integral_operand(source) else source)
         converted.append(parser._convert(argument, destination, coord))
     return converted
@@ -137,7 +137,7 @@ def _last_parameter(parser, expression, coord):
     # prohibition on array/function declaration spelling. An array parameter
     # adjusted to an object pointer retains that type under default promotions.
     plain = unqualified(last.dtype)
-    if (is_enum_type(plain) and not plain.scoped or plain in ('float', 'nullptr')
+    if (is_enum_type(plain) and not plain.scoped or plain in ('float', '__fp16', 'nullptr')
             or parser.types.integral(plain) and parser.types.promote(plain) != plain):
         raise CppDiagnostic('cpp.invalid-va-start', 'va_start final parameter must retain its default-promoted type', coord)
 
@@ -155,8 +155,8 @@ def parse_builtin(parser, token):
     if token.value == '__builtin_va_arg':
         parser._expect(',')
         dtype = unqualified(parser._abstract_pointer_type(parser._type()))
-        if dtype == 'float':
-            raise CppDiagnostic('cpp.invalid-va-arg-type', 'va_arg float is changed by the default argument promotions', token.coord)
+        if dtype in ('float', '__fp16'):
+            raise CppDiagnostic('cpp.invalid-va-arg-type', 'va_arg ' + dtype + ' is changed by the default argument promotions', token.coord)
         if (contains_function(dtype) or is_enum_type(dtype)
                 or not (parser.types.integral(dtype) or dtype == 'double' or pointer_type(dtype))):
             raise CppDiagnostic('cpp.unsupported.va-arg-type', 'va_arg requires an implemented promoted scalar or object pointer', token.coord)

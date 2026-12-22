@@ -40,6 +40,26 @@ def test_struct_rvalue_member_access_from_function_return():
     assert _evaluate(source) == 0
 
 
+def test_bit_count_builtins_take_the_width_of_their_operand_type():
+    source = r"""
+        int main(void) {
+            volatile unsigned a = 0xF0F0F0F1u;
+            volatile unsigned long long b = 0x8000000000000001ULL;
+            volatile signed char c = -2;
+            volatile long d = -1;
+            volatile unsigned short e = 0xff00;
+            if (__builtin_popcount(a) != 17 || __builtin_popcountll(b) != 2) return 1;
+            if (__builtin_popcount(c) != 31 || __builtin_popcount(e) != 8) return 2;
+            if (__builtin_popcountl(d) != (int)sizeof(long) * 8) return 3;
+            if (__builtin_clzl(d) != 0 || __builtin_ctzl(d - 1) != 1) return 4;
+            return __builtin_popcount(0);
+        }
+    """
+
+    assert _evaluate(source) == 0
+    assert _evaluate(source, optimize=False) == 0
+
+
 def test_clang_builtins_and___func___work_with_system_link():
     source = r"""
         int helper(int x) {
@@ -1693,6 +1713,22 @@ def test_float16_keyword_parses_as_floating_scalar():
             return value > 1.0f && value < 2.0f
                 && (float)rounded > 0.333f && (float)rounded < 0.334f
                 ? 0 : 1;
+        }
+    """
+
+    assert _evaluate(source) == 0
+
+
+def test_float16_arrays_clear_the_elements_without_an_initializer():
+    source = r"""
+        struct S { _Float16 a[3]; int b; };
+        int main(void) {
+            volatile float k = 1.5f;
+            _Float16 listed[4] = {1, k}, zero[2] = {0};
+            struct S partial = {{1, 2}, 3}, clear = {0};
+            if ((float)listed[0] != 1.0f || (float)listed[1] != 1.5f || (float)listed[3] != 0.0f) return 1;
+            if ((float)zero[1] != 0.0f || (float)partial.a[1] != 2.0f || partial.b != 3) return 2;
+            return (float)partial.a[2] != 0.0f || (float)clear.a[2] != 0.0f || clear.b;
         }
     """
 
