@@ -51,6 +51,7 @@ typedef struct {
     int nout;
     int identity;
     int check_return;
+    PyMethodDef method;  /* The callable borrows it and owns this record. */
 } PccNpUFunc;
 
 static void pccnp_array_object_dealloc(PyObject *self);
