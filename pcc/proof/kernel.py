@@ -28,7 +28,17 @@ the definition this module states for that operation.
 Pattern matching refines context variables by first-order unification of
 indices.  A solved variable keeps its place in the context and gains a
 definition; :class:`Machine` reads values modulo those definitions.  The rules
-used are deletion (so K holds), solution, injectivity, conflict and cycle.
+are deletion, solution, injectivity, conflict and cycle, restricted so that
+none of them needs uniqueness of identity proofs at an arbitrary type:
+
+* deletion drops an equation ``t = t`` only at a type :meth:`Kernel.is_set`
+  recognizes, where that uniqueness is provable;
+* injectivity of an indexed constructor needs the same of its index types;
+* a solution may not make a variable depend on itself through types;
+* a parameter counts for termination only if its declared type is a data type
+  or a function into one, not if matching reveals that later.
+
+Univalence is therefore neither provable nor refutable by matching.
 """
 
 from __future__ import annotations
@@ -940,67 +950,147 @@ class Kernel:
             new_levels.append(level_here)
             telescope = machine.apply_closure(telescope.closure, var(level_here))
         result = machine.force(telescope)
-        status, current = self._unify_all(current, result.args[data.nparams :], indices)
+        index_types = self._index_types(self.machine(current), data, params, indices)
+        status, current = self._unify_all(
+            current, result.args[data.nparams :], indices, index_types
+        )
         if status == OK:
             built = VCon(cname, params + tuple(var(new) for new in new_levels))
             current = current.define(level, built)
         return status, current, new_levels
 
-    def _unify_all(self, ctx, lefts, rights):
-        for position in range(len(lefts)):
-            status, ctx = self.unify(ctx, lefts[position], rights[position])
-            if status == CLASH:
-                return CLASH, ctx
-            if status == STUCK:
-                machine = self.machine(ctx)
-                for later in range(position + 1, len(lefts)):
-                    if self._conflict(machine, lefts[later], rights[later]):
-                        return CLASH, ctx
-                return STUCK, ctx
+    @staticmethod
+    def _index_types(machine, data, params, indices):
+        """The types of a family's indices, at the given parameters."""
+        telescope = machine.evaluate(data.type, ())
+        for param in params:
+            telescope = machine.apply_closure(machine.force(telescope).closure, param)
+        types = []
+        for index in indices:
+            telescope = machine.force(telescope)
+            types.append(telescope.domain)
+            telescope = machine.apply_closure(telescope.closure, index)
+        return types
+
+    def _argument_types(self, machine, value):
+        """The types of a saturated constructor's arguments after its parameters."""
+        con = self.sig.constructors[value.name]
+        telescope = machine.evaluate(con.type, ())
+        types = []
+        for position, argument in enumerate(value.args):
+            telescope = machine.force(telescope)
+            if position >= con.nparams:
+                types.append(telescope.domain)
+            telescope = machine.apply_closure(telescope.closure, argument)
+        return types
+
+    def is_set(self, ctx, type_value, assumed=()):
+        """Whether equality proofs at ``type_value`` are certainly unique.
+
+        True only for first-order data: a family all of whose constructor
+        arguments and indices have such types again.  Its values are finite
+        trees with decidable equality, so uniqueness is a theorem there.  A
+        variable type, a function type and a universe are never accepted.
+        ``assumed`` holds the families being examined, for recursive ones.
+        """
+        machine = self.machine(ctx)
+        type_value = machine.force(type_value)
+        if not isinstance(type_value, VData):
+            return False
+        data = self.sig.datas[type_value.name]
+        if len(type_value.args) != data.arity:
+            return False
+        params = type_value.args[: data.nparams]
+        for name, known in assumed:
+            if name == data.name and all(
+                machine.conv(mine, theirs, ctx.size) for mine, theirs in zip(params, known)
+            ):
+                return True
+        assumed = assumed + ((data.name, params),)
+        if not self._indices_are_sets(ctx, data, params, assumed):
+            return False
+        for cname in data.constructors:
+            con = self.sig.constructors[cname]
+            inner = ctx
+            telescope = machine.evaluate(con.type, ())
+            for param in params:
+                telescope = machine.apply_closure(machine.force(telescope).closure, param)
+            for _ in range(con.nargs):
+                telescope = machine.force(telescope)
+                if not self.is_set(inner, telescope.domain, assumed):
+                    return False
+                inner = inner.extend(telescope.name, telescope.domain)
+                telescope = machine.apply_closure(telescope.closure, var(inner.size - 1))
+        return True
+
+    def _indices_are_sets(self, ctx, data, params, assumed=()):
+        machine = self.machine(ctx)
+        telescope = machine.evaluate(data.type, ())
+        for param in params:
+            telescope = machine.apply_closure(machine.force(telescope).closure, param)
+        for _ in range(data.nindices):
+            telescope = machine.force(telescope)
+            if not self.is_set(ctx, telescope.domain, assumed):
+                return False
+            ctx = ctx.extend(telescope.name, telescope.domain)
+            telescope = machine.apply_closure(telescope.closure, var(ctx.size - 1))
+        return True
+
+    def _unify_all(self, ctx, lefts, rights, types):
+        """Unify two argument lists; ``types`` are the types of ``lefts``.
+
+        Solving an equation makes the types of the later ones agree, so the
+        first equation that is stuck stops the whole list.
+        """
+        for left, right, type_value in zip(lefts, rights, types):
+            status, ctx = self.unify(ctx, left, right, type_value)
+            if status != OK:
+                return status, ctx
         return OK, ctx
 
-    def unify(self, ctx, left, right):
-        """First-order unification of two values of one type."""
+    def unify(self, ctx, left, right, type_value):
+        """First-order unification of two values of type ``type_value``."""
         machine = self.machine(ctx)
         left = machine.force(left)
         right = machine.force(right)
-        if machine.conv(left, right, ctx.size):
+        same = machine.conv(left, right, ctx.size)
+        if same and self.is_set(ctx, type_value):
             return OK, ctx
-        level = self._flexible(ctx, left)
-        if level is not None:
-            return self._solve(ctx, level, right)
-        level = self._flexible(ctx, right)
-        if level is not None:
-            return self._solve(ctx, level, left)
+        mine = self._flexible(ctx, left)
+        theirs = self._flexible(ctx, right)
+        if mine is not None or theirs is not None:
+            if mine == theirs:
+                return STUCK, ctx
+            status = STUCK
+            if mine is not None:
+                status, solved = self._solve(ctx, mine, right)
+            if status == STUCK and theirs is not None:
+                status, solved = self._solve(ctx, theirs, left)
+            return (status, ctx) if status != OK else (OK, solved)
         if machine.literal(left) is not None and machine.literal(right) is not None:
-            return CLASH, ctx  # two numbers that conversion found different
+            return (OK if same else CLASH), ctx
         if self._saturated(left) and self._saturated(right):
             if left.name != right.name:
                 return CLASH, ctx
-            return self._unify_all(ctx, left.args, right.args)
+            con = self.sig.constructors[left.name]
+            data = self.sig.datas[con.data]
+            params = left.args[: con.nparams]
+            if not all(
+                machine.conv(one, other, ctx.size) for one, other in zip(params, right.args)
+            ):
+                return STUCK, ctx
+            if not self._indices_are_sets(ctx, data, params):
+                return STUCK, ctx
+            return self._unify_all(
+                ctx,
+                left.args[con.nparams :],
+                right.args[con.nparams :],
+                self._argument_types(machine, left),
+            )
         return STUCK, ctx
 
     def _saturated(self, value):
         return isinstance(value, VCon) and len(value.args) == self.sig.constructors[value.name].arity
-
-    def _conflict(self, machine, left, right):
-        """Whether two values certainly differ by a constructor mismatch."""
-        left = machine.force(left)
-        right = machine.force(right)
-        if not (self._saturated(left) and self._saturated(right)):
-            return False
-        if left.name != right.name:
-            return True
-        number = machine.literal(left)
-        if number is not None:
-            other = machine.literal(right)
-            if other is not None:
-                return number != other
-        nparams = self.sig.constructors[left.name].nparams
-        for position in range(nparams, len(left.args)):
-            if self._conflict(machine, left.args[position], right.args[position]):
-                return True
-        return False
 
     @staticmethod
     def _flexible(ctx, value):
@@ -1023,7 +1113,29 @@ class Kernel:
         machine = self.machine(ctx)
         if not machine.conv(self.type_of_value(ctx, value), ctx.types[level], ctx.size):
             raise KernelError(f"ill-typed solution for {ctx.names[level]}")
+        if self._depends(ctx, value, level):
+            return STUCK, ctx
         return OK, ctx.define(level, value)
+
+    def _depends(self, ctx, value, level):
+        """Whether the type of a variable in ``value`` depends on ``level``.
+
+        ``x = g(y)`` with ``y : P(x)`` is such a case.  Defining ``x`` by it
+        would leave a context that cannot be written down in any order.
+        """
+        machine = self.machine(ctx)
+        seen = set()
+        waiting = list(free_levels(machine.quote(value, ctx.size), ctx.size))
+        while waiting:
+            current = waiting.pop()
+            if current == level:
+                return True
+            if current not in seen:
+                seen.add(current)
+                waiting.extend(
+                    free_levels(machine.quote(ctx.types[current], ctx.size), ctx.size)
+                )
+        return False
 
     def _occurs(self, ctx, level, value, rigid):
         """How ``level`` occurs in ``value``: ``no``, ``rigid`` or ``flexible``.
@@ -1126,9 +1238,14 @@ class Kernel:
                 )
             machine = self.machine(ctx)
             values = [machine.evaluate(arg, env) for arg in args[:arity]]
+            from_data = self._data_parameters(caller)
+            to_data = self._data_parameters(head.name)
             rows = tuple(
-                tuple(self._relation(machine, value, param, depth) for value in values)
-                for param in params
+                tuple(
+                    self._relation(machine, value, param, depth) if source and target else 0
+                    for value, target in zip(values, to_data)
+                )
+                for param, source in zip(params, from_data)
             )
             calls.append((caller, head.name, rows))
         elif isinstance(head, (Lam, Pi)):
@@ -1139,6 +1256,29 @@ class Kernel:
             )
         for arg in args:
             self._collect_calls(caller, group, ctx, arg, env, depth, params, calls)
+
+    def _data_parameters(self, name):
+        """For each parameter, whether its declared type is made of data.
+
+        That is a data type or a function into one.  A parameter ``x : X``
+        with ``X`` a variable is not, even where matching has made ``X`` a
+        data type: with univalence, transport along such an equation can
+        return a value that is no smaller.
+        """
+        info = self.sig.functions[name]
+        machine = self.machine(Context())
+        telescope = machine.evaluate(info.type, ())
+        answer = []
+        for level in range(info.arity):
+            telescope = machine.force(telescope)
+            target = machine.force(telescope.domain)
+            depth = level + 1
+            while isinstance(target, VPi):
+                target = machine.force(machine.apply_closure(target.closure, var(depth)))
+                depth += 1
+            answer.append(isinstance(target, VData))
+            telescope = machine.apply_closure(telescope.closure, var(level))
+        return answer
 
     def _relation(self, machine, candidate, parameter, depth):
         if self._smaller(machine, candidate, parameter, depth):

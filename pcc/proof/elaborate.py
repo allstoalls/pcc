@@ -1393,7 +1393,8 @@ class Elaborator:
                 self.fail(
                     line,
                     f"cannot decide whether {local.ctx.names[level]} can be "
-                    f"{self._short(cname)}: its indices do not unify by constructors alone",
+                    f"{self._short(cname)}: its indices do not unify by constructors alone; "
+                    f"an equation between equal things is dropped only at first-order data",
                 )
             fields = self.session.fields[cname]
             field_values = [var(new) for new in new_levels[len(new_levels) - fields :]]
