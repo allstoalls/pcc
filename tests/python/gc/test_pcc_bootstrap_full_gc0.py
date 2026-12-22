@@ -18,8 +18,13 @@ def test_full_three_stage_bootstrap_self_gc0(request) -> None:
     if not _is_macos_arm64():
         from pathlib import Path
         from scripts.bootstrap_platform import run_from_shared
+        from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
         root = Path(__file__).resolve().parents[3]
-        receipt = run_from_shared("0", root / "build" / "platform-bootstrap" / "gc0", run_id=request.getfixturevalue("testrun_uid"))
+        # Stage2 and Stage3 share one limit. A shorter deadline for each stage
+        # would stop Stage2 while the shared limit still has time left.
+        receipt = run_from_shared("0", root / "build" / "platform-bootstrap" / "gc0",
+                                  timeout=INTEGRATION_SECONDS,
+                                  run_id=request.getfixturevalue("testrun_uid"))
         assert receipt["qualified"] and receipt["fixed_point"]
         assert [stage["stage"] for stage in receipt["stages"]] == [1, 2, 3]
         return
