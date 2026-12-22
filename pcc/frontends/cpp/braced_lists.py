@@ -64,10 +64,22 @@ def list_element(dtype):
     return dtype.template_arguments[0]
 
 
+def _decayed(clause):
+    """What an array or a function is as an argument, for ranking only."""
+    from pcc.frontends.cpp.parser import Expression
+    if array_type(clause.dtype):
+        return Expression(clause.node, PointerType(clause.dtype.element))
+    if function_type(clause.dtype):
+        return Expression(clause.node, PointerType(unqualified(clause.dtype)))
+    return clause
+
+
 def _clause_rank(clause, dtype, types, user_conversions=True):
     from pcc.frontends.cpp.references import conversion_rank, value_conversion_rank
     if isinstance(clause, ListInitializer):
         return rank(clause, dtype, types, user_conversions=user_conversions)
+    if not isinstance(dtype, ReferenceType) or not (array_type(dtype.referent) or function_type(dtype.referent)):
+        clause = _decayed(clause)
     convert = conversion_rank if isinstance(dtype, ReferenceType) else value_conversion_rank
     if convert is conversion_rank:
         return conversion_rank(clause.dtype, dtype, clause.lvalue, types, clause.null_pointer,
@@ -120,7 +132,8 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
     if not clauses and any(not candidate.parameters for candidate in dtype.definition.constructors.overloads):
         return USER_CONVERSION
     try:
-        select(dtype, dtype.definition.constructors, arguments_of(initializer), types, initializer.coord)
+        arguments = [_decayed(clause) for clause in arguments_of(initializer)]
+        select(dtype, dtype.definition.constructors, arguments, types, initializer.coord)
     except CppDiagnostic as error:
         if error.code == "cpp.no-viable-overload":
             return None

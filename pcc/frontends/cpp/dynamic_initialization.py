@@ -11,10 +11,16 @@ it.
 An initializer whose constant value has no model here keeps its diagnostic:
 such an object could need its value before any code runs.
 
-Explicit gaps: objects with a destructor or a nontrivial constructor, which
-also need code at exit, character arrays that a string literal initializes
-among such elements, thread storage, and objects of inline variables and of
-variable templates, which have no such order.
+An object of a class with a constructor or a destructor is initialized as the
+same declaration in a block is. After its construction the function registers
+the destruction with `atexit`, so the destructors run in the reverse order
+([basic.start.term]/1).
+
+Explicit gaps: a constexpr constructor, whose call could be a constant
+initializer, arrays of classes with constructors or destructors, character
+arrays that a string literal initializes among such elements, thread storage,
+and objects of inline variables and of variable templates, which have no such
+order.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -88,16 +94,81 @@ def _store(parser, target, dtype, value, coord, statements):
     statements.append(c_ast.Assignment("=", c_ast.UnaryOp("*", address, coord), value, coord))
 
 
-def initialize(parser, name, dtype, value, coord):
-    """Store the lowered initializer `value` in the object `name` before main."""
+def _check_context(parser, coord):
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
         raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
                             "dynamic initialization in a template is not implemented", coord)
+
+
+def initialize(parser, name, dtype, value, coord):
+    """Store the lowered initializer `value` in the object `name` before main."""
+    _check_context(parser, coord)
     _store(parser, c_ast.ID(name, coord), dtype, value, coord, parser.dynamic_initializers)
 
 
-def function(parser):
-    """The constructor function of this unit."""
+def define_object(parser, symbol, dtype):
+    """Construct the namespace object `symbol` before main, from the initializer ahead."""
+    from pcc.frontends.cpp.class_temporaries import FullExpression
+    from pcc.frontends.cpp.sema import Scope
+    coord = symbol.coord
+    _check_context(parser, coord)
+    enclosing = parser.scope, parser.full_expression, parser.temporary_storage
+    parser.scope, parser.full_expression, parser.temporary_storage = Scope(parser.scope), FullExpression(), []
+    parser.lifetimes.enter()
+    try:
+        items = parser._class_object(symbol)
+        parser.lifetimes.take_marks()
+        cleanup = parser.lifetimes.current_cleanup(coord)
+        storage = parser.temporary_storage
+    finally:
+        parser.lifetimes.leave()
+        parser.scope, parser.full_expression, parser.temporary_storage = enclosing
+    symbol.initialization_complete = True
+    statements = []
+    for item in items if isinstance(items, list) else [items]:
+        if not isinstance(item, c_ast.Decl) or item.name != symbol.c_name:
+            statements.append(item)
+        elif item.init is not None:
+            _store(parser, c_ast.ID(symbol.c_name, coord), dtype, item.init, coord, statements)
+    _reject_constant_construction(unqualified(dtype).definition, statements, coord)
+    if cleanup:
+        statements.append(_destroy_at_exit(parser, [entry.stmt for entry in cleanup], coord))
+    parser.dynamic_initializers.append(c_ast.Compound([*storage, *statements], coord))
+
+
+def _reject_constant_construction(definition, statements, coord):
+    """[basic.start.static]/2: a constant initializer takes effect before any code runs."""
+    constant = {constructor.c_name for constructor in definition.constructors.overloads
+                if getattr(constructor, "constexpr", False)}
+    pending = list(statements) if constant else []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID) and node.name.name in constant:
+            raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
+                                "a namespace object with a constexpr constructor is not implemented", coord)
+        pending.extend([child for _name, child in node.children()])
+
+
+def _destroy_at_exit(parser, statements, coord):
+    """The call that registers a function with these statements."""
+    declaration = parser._decl(parser._fresh_projection_name("__pcc_cpp_destroy_object_"), "void", coord)
+    declaration.type = c_ast.FuncDecl(c_ast.ParamList([], coord), declaration.type, coord)
+    declaration.storage = ["static"]
+    parser.destroying_functions.append(
+        c_ast.FuncDef(declaration, None, c_ast.Compound(statements, coord), coord))
+    parser.function_projection_names.add("atexit")
+    return c_ast.FuncCall(c_ast.ID("atexit", coord), c_ast.ExprList([c_ast.ID(declaration.name, coord)], coord), coord)
+
+
+def functions(parser):
+    """The constructor function of this unit and the functions that it registers."""
+    from pcc.frontends.c.parse import make_c_parser
+    registered = parser.destroying_functions
+    prototype = make_c_parser().parse("int atexit(void (*)(void));").ext if registered else []
+    return [*prototype, *registered, _constructor_function(parser)]
+
+
+def _constructor_function(parser):
     statements = parser.dynamic_initializers
     coord = statements[0].coord
     declaration = parser._decl(parser._fresh_projection_name("__pcc_cpp_initialize_objects_"), "void", coord)

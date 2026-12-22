@@ -105,6 +105,37 @@ int cpp_test_entry() {
     return total * 10 + pick(1, at ? list[0] : low) + (named.twice(2) == 4);
 }
 '''),
+    ('assignment', 225742, '''
+struct E { int operator()(int x) const { return x + 1; } };
+struct F : E {};
+struct C { E e; int k; };
+static E make(int &n) { n++; return E(); }
+static E &receiver(E &e, int &n) { n = n * 10 + 2; return e; }
+template <class T> struct H {
+    T t; int k;
+    H(int x) : t(), k(x) {}
+    H(const H &other) : t(other.t), k(other.k) {}
+    ~H() { k = 0; }
+    void set(const H &other) { t = other.t; k = other.k; }
+};
+int cpp_test_entry() {
+    E a, b;
+    F f;
+    int n = 0;
+    a = b;
+    (a = f) = b;
+    a = E();
+    a = make(n);
+    receiver(a, n) = make(n);
+    E *p = &a;
+    *p = b;
+    C c = {{}, 5}, d = {{}, 7};
+    c.e = d.e;
+    H<E> x(3), y(4);
+    x.set(y);
+    return n * 10000 + c.k * 1000 + d.k * 100 + x.k * 10 + x.t(1);
+}
+'''),
 )
 ADMITTED = (
     'struct S{};S f(){S s;return s;}',
@@ -162,7 +193,6 @@ GAPS = (
     ('struct E{};struct H{int f(E,int a){return a;}};int run(){H h;return h.f(E{},3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};struct H{static int f(E,int a){return a;}};int run(){return H::f(E{},3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};int f(int a,E=E{}){return a;}int run(){return f(3);}', 'cpp.unsupported.class-values'),
-    ('struct E{};int run(){E a,b;a=b;return 3;}', 'cpp.unsupported.class-assignment'),
     ('struct B{};struct D:B{int v;};D mk(){D d;d.v=1;return d;}int f(const B&,int a){return a;}int run(){return f(mk(),3);}', 'cpp.unsupported.class-value-abi'),
     ('struct B{};struct D:B{};int run(){const B&b=D{};return 3;}', 'cpp.unsupported.reference-temporaries'),
     ('struct E{};int f(E e,int a){return a;}int run(){return f(E{},3)+f(static_cast<E>(E{}),4);}', 'cpp.unsupported.class-conversions'),

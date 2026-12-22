@@ -142,6 +142,17 @@ int cpp_test_entry() {
 }
 template <class T> int later(T *p) { return (int)*p * 11; }
 '''''),
+    ('static-members-of-a-specialization', 4309, '''
+template <class T, class S> struct Call;
+template <class T> struct Call<T, int(int)> { static int run(int x) { return x + (int)sizeof(T); } };
+template <class T> struct Each { static int f(T *p) { return *p + 1; } };
+int cpp_test_entry() {
+    int (*g)(int *) = Each<int>::f;
+    int (*h)(int) = &Call<char, int(int)>::run;
+    int x = 3;
+    return g(&x) * 1000 + h(300) + Call<double, int(int)>::run(0);
+}
+'''),
     ('two-units', 330564, USE),
 )
 ADMITTED = (
@@ -225,7 +236,6 @@ GAPS = (
     ('template<class T> int f(T p){return p+1;} int run(){int (*g)(int)=f;return g(4);}', 'cpp.unsupported.function-pointers'),
     ('template<class T,class U> int f(T *p,U u){return *p+int(u);} int run(){int (*g)(int*,long)=f<int>;int x=4;return g(&x,3);}', 'cpp.unsupported.template-id-values'),
     ('template<class T> int f(T *p){return *p+1;} template<class T> int f(T *p,int n){return *p+n;} int run(){int (*g)(int*,int)=f<int>;int x=4;return g(&x,7);}', 'cpp.unsupported.template-id-values'),
-    ('template<class T> struct S{static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S<int>::f;int x=3;return g(&x);}', 'cpp.unsupported.class-templates'),
     ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
     ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::template f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),

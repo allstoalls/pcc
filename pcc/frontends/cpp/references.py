@@ -344,7 +344,8 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
         value = None
         if isinstance(target, ReferenceType):
             argument = referred_object(argument, target)
-        if (isinstance(target, ReferenceType) and not argument.materialized and (target.rvalue or binds_temporary(target.referent))
+        if (isinstance(target, ReferenceType) and (target.rvalue or binds_temporary(target.referent))
+                and not (argument.materialized and unqualified(argument.dtype) == unqualified(target.referent))
                 and ordinary_class_result_context(parser) and not argument.assignment_result
                 and not directly_compatible(argument.dtype, target, argument.lvalue)
                 and not base_compatible(argument.dtype, target, argument.lvalue)):

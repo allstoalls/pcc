@@ -510,6 +510,21 @@
       "id": "std.exceptions",
       "title": "Standard exception classes",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/std.exceptions"
+    },
+    {
+      "id": "func.wrap",
+      "title": "23.14.13 Polymorphic function wrappers",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
+      "id": "unord",
+      "title": "26.5 Unordered associative containers",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
+      "id": "cstdlib.syn",
+      "title": "21.2.2 Header <cstdlib> synopsis",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
     }
   ],
   "features": [
@@ -825,20 +840,6 @@
       "tests": [],
       "diagnostics": [
         "cpp.unsupported.block-storage"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "cpp.c-linkage-internal",
-      "title": "C linkage internal \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "basic"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.c-linkage-internal in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.c-linkage-internal"
       ],
       "evidence": []
     },
@@ -1218,15 +1219,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:eb84ced24c0a3ff288a847f8aef8d8ce467540058a13fa3c8afc008ab5e2a2c5",
+        "source_revision": "sha256:7bc394284a4d4add0b6233e8c81f4c51a1cb18798c5ad6a26255c39c044bdd5c",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_values.py",
-            "sha256": "a268698e6f6712e52d327c230aaa145ead7b97d062b8da89e71f1445d5d15ddd"
+            "sha256": "1b8e7c9c8286568ae8deba6ddc626d36dbf20ec9e0993ff8ca5387c51397ea93"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "548129bb8000579de7637700e29bc435e7ed3ce8c133b26e86606635a1cdd80d"
+            "sha256": "e37a8a27b0a2ee8b3dfacb615f516199d6246a8f484783d3c5249c68130b989f"
           },
           {
             "path": "pcc/frontends/cpp/default_constructors.py",
@@ -1395,11 +1396,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ae22a99e35e4eeb7cadcb8d1371a9a524c15c4ab7863e09969b3bc8aa6d755ec",
+        "source_revision": "sha256:1bb418fa727bdb232035828614f04cae7312e094813c5ec64c2116fd2f91a088",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_values.py",
-            "sha256": "a268698e6f6712e52d327c230aaa145ead7b97d062b8da89e71f1445d5d15ddd"
+            "sha256": "1b8e7c9c8286568ae8deba6ddc626d36dbf20ec9e0993ff8ca5387c51397ea93"
           },
           {
             "path": "pcc/frontends/cpp/implicit_members.py",
@@ -1438,6 +1439,155 @@
           {
             "path": "pcc/frontends/cpp/include/vector",
             "sha256": "9aa4f7b9d11e31acd038c1bb6e58860e80ff04ba5b2df11353635524db947008"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.namespace-class-objects",
+      "title": "Namespace objects of classes with constructors or destructors",
+      "chapter_ids": [
+        "basic",
+        "dcl.init"
+      ],
+      "scope": "Construction before main in the order of the unit, destruction at exit in the reverse order together with atexit functions, temporaries that end with each initializer, and parenthesized initializers told from function declarators. Not arrays of such classes, constexpr constructors without a constant value, reference objects, or an object declared after the class body in one declaration. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_namespace_class_objects.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ae0140a3d1613886df59ecf162c0f65d3baf9c364d9d7edbe3b374a871ff73c0",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/dynamic_initialization.py",
+            "sha256": "be748adccbb7fee8a2ca9c5fe9f926ffe0a804af0d6e5a3c1f717deddbbe151b"
+          },
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "e8d945f4313165523bf41e220712db4c66476fa2a86de5813d2ab88ad3fb1d46"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.constructor-templates",
+      "title": "Constructor templates defined in their class",
+      "chapter_ids": [
+        "temp",
+        "special"
+      ],
+      "scope": "Deduction from each kind of initialization, conversion and base or member initializer, also from function names and closures, deleted and explicit templates, and the rule that a template is never a copy constructor. Not definitions outside the class. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_constructor_templates.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fe6d297b6980fa931c68834a536bc62d3f54ee38cc0cc955057a01d9eae6ad6b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_temporaries.py",
+            "sha256": "c079115c545d67f40ae263bc73eb3f03bbc00e2b758a9866073f31a6dd831a1b"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructor_templates.py",
+            "sha256": "a64331c883c94d175890826102ad40e29069a9d3635d088fdfb2ed85857185c5"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "e37a8a27b0a2ee8b3dfacb615f516199d6246a8f484783d3c5249c68130b989f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.function",
+      "title": "Owned std::function",
+      "chapter_ids": [
+        "func.wrap"
+      ],
+      "scope": "Zero to five parameters, copies, moves, swap, comparison with nullptr and bad_function_call, for functions, closures and classes with a call operator. Not constraints on the constructor, target, target_type, allocators or deduction guides. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_std_function.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e60d55cf1b975bd14cccee75eddd3d71a694ff79289a863aaa2c983c4043450d",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_function.h",
+            "sha256": "293f50bbbb3285e9c94468e63085264219c994e699c3a3fe38ad7e6377b76eb4"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_function_arity.h",
+            "sha256": "960f31e26d8d94c5edc32c2252b6d5dfb2e4e983d96a0e4f40d31800411aa410"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/functional",
+            "sha256": "bb28f6a35f40b19159ddd0bceb20f9642c1de0628319c5ced28fea12f620759d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.unordered-containers",
+      "title": "Owned std::unordered_map and std::unordered_set",
+      "chapter_ids": [
+        "unord"
+      ],
+      "scope": "One hash table with a node per element. Constructors, assignment, insertion, erasure, lookup, comparison and rehashing with any copyable hash and comparison. Not emplace, allocators, node handles, the bucket interface or the multi-containers. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_unordered_containers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d7427fe8487e83f72e77614fd8a084b212f0f254d6e606765853a22733ebd640",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_hash_table.h",
+            "sha256": "a4966a67f3a07d044bf1874963d5876ee0efc03436d76a128fc8e28d940e4a4a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/unordered_map",
+            "sha256": "e8f434951dcd93f8f11a34a355ab95b3d531e71f0b31d62685af23c37bf687ff"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/unordered_set",
+            "sha256": "efd512ca657708bd5b0d8dcca68f2b077bdd10f571bd2ea97b91e8f89d0eb6ba"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.cstdlib-callbacks",
+      "title": "Callbacks and overloads of the owned <cstdlib>",
+      "chapter_ids": [
+        "cstdlib.syn"
+      ],
+      "scope": "qsort, bsearch, atexit and at_quick_exit with callbacks of C or C++ linkage, and every overload of std::abs and std::div. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_cstdlib_callbacks.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ee1367735f9d186a63a25cbe1785cb9570a005a8bebb2708294f92257bb5f402",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_abs.h",
+            "sha256": "7d53f517928c6512f17928f0c0a6f90318f2350000f8805fa6d80e51c5e72945"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/cstdlib",
+            "sha256": "97ed072d665f269cfabdf7629638b11bca664dffe15c4bd15ca82883bf3a1938"
           }
         ]
       }
@@ -5624,14 +5774,6 @@
       {
         "code": "cpp.unsupported.block-storage",
         "feature_id": "cpp.block-storage",
-        "source": {
-          "path": "pcc/frontends/cpp/sema.py",
-          "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
-        }
-      },
-      {
-        "code": "cpp.unsupported.c-linkage-internal",
-        "feature_id": "cpp.c-linkage-internal",
         "source": {
           "path": "pcc/frontends/cpp/sema.py",
           "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"

@@ -152,12 +152,35 @@ def _extended_scalar(parser, expression, reference, coord):
 def bound_argument(parser, argument, referent, coord):
     """The object and construction of an argument that a reference to `referent` binds, or None."""
     from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.references import xvalue
+    source = None
     if pending_node(argument.node):
-        return materialize(parser, argument, coord)
-    if not converts(argument.dtype, referent, argument.lvalue, parser.types, argument.null_pointer):
+        convertible = converts(argument.dtype, referent, False, parser.types)
+        held, source = materialize(parser, argument, coord)
+        if not convertible:
+            return held, source
+        argument = xvalue(held, coord)
+    elif not converts(argument.dtype, referent, argument.lvalue, parser.types, argument.null_pointer):
         return None
-    return materialize(parser, converted(parser, referent, [parser._decay_array(argument)], coord,
-                                         copy_initialization=True), coord)
+    held, construction = materialize(parser, converted(parser, referent, [parser._decay_array(argument)], coord,
+                                                       copy_initialization=True), coord)
+    return held, construction if source is None else c_ast.Compound([source, construction], coord)
+
+
+def _deduced(template, source, lvalue, types):
+    """The specialization of a constructor template for one argument of type `source`, or None."""
+    from pcc.frontends.cpp.sema import function_specialization
+    from pcc.frontends.cpp.templates import deduce, names_member_types
+    try:
+        bindings = deduce(template, [source], None, types, lvalues=[lvalue],
+                          omitted_arguments=len(template.parameters) > 1)
+        if bindings is None or not names_member_types(template, bindings):
+            return None
+        return function_specialization(template, bindings)
+    except CppDiagnostic as error:
+        if error.code.startswith("cpp.unsupported."):
+            raise
+        return None  # [temp.deduct]/8
 
 
 def converts(source, destination, lvalue, types, null_pointer=False):
@@ -179,12 +202,16 @@ def converts(source, destination, lvalue, types, null_pointer=False):
         return False
     for constructor in destination.definition.constructors.overloads:
         if (getattr(constructor, "constructor_explicit", False) or not constructor.parameters
-                or constructor.template_parameters or is_copy_constructor(constructor, destination)):
+                or is_copy_constructor(constructor, destination)):
             continue
         defaults = getattr(constructor, "default_arguments", ())
         if len(constructor.parameters) > 1 and (len(defaults) != len(constructor.parameters)
                                                 or any(value is None for value in defaults[1:])):
             continue
+        if constructor.template_parameters:
+            constructor = _deduced(constructor, source, lvalue, types)
+            if constructor is None:
+                continue
         first = constructor.parameters[0]
         if isinstance(first, ReferenceType):
             rank = conversion_rank(source, first, lvalue, types, null_pointer, user_conversions=False)

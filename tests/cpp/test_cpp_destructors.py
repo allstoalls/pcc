@@ -131,7 +131,6 @@ UNSUPPORTED_DESTRUCTORS = (
     # Original virtual-destructor declaration moved verbatim to
     # test_cpp_implicit_polymorphic_constructors (implicit constructor).
     'struct S{~S();};int f(){S a[2];return 0;}',
-    'struct S{~S();};S global;',
 )
 
 

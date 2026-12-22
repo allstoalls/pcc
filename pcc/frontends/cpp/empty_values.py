@@ -121,6 +121,42 @@ def accepts(parser, argument, target, coord):
     return True
 
 
+def assign(parser, lhs, rhs, coord):
+    """`lhs = rhs` where the class of `lhs` is empty, or None. Only the operands are evaluated."""
+    from pcc.frontends.cpp.assignment_results import lvalue
+    from pcc.frontends.cpp.class_values import assigned_trivially
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.constants import not_constant
+    from pcc.frontends.cpp.inheritance import derived_to_base, require_accessible_base
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.types import ConstType
+    if (not is_class_type(lhs.dtype) or not is_class_type(rhs.dtype) or not ordinary_class_result_context(parser)
+            or not empty_value(lhs.dtype) or not assigned_trivially(lhs.dtype)):
+        return None
+    if unqualified(rhs.dtype) is not unqualified(lhs.dtype):
+        if not derived_to_base(rhs.dtype, lhs.dtype):
+            return None
+        require_accessible_base(parser.scope, unqualified(rhs.dtype), unqualified(lhs.dtype), coord)
+    lhs = lvalue(parser, lhs, coord)
+    if not lhs.lvalue:
+        raise CppDiagnostic("cpp.unsupported.class-temporaries",
+                            "assignment to a class temporary is not implemented", coord)
+    if isinstance(lhs.dtype, ConstType):
+        raise CppDiagnostic("cpp.const-assignment", "assignment requires a modifiable lvalue", coord)
+    node = lhs.node
+    effects = None
+    if not isinstance(node, c_ast.ID) or evaluation(rhs, coord) is not None:
+        # [expr.ass]/1 sequences the right operand first.
+        address = node.expr if isinstance(node, c_ast.UnaryOp) and node.op == "*" else c_ast.UnaryOp("&", node, coord)
+        evaluated = evaluation(rhs, coord)
+        effects = c_ast.StmtExpr(c_ast.Compound(
+            [address] if evaluated is None else [evaluated, address], coord), coord)
+        node = c_ast.UnaryOp("*", effects, coord)
+    return Expression(node, lhs.dtype, True, discarded_known=True, discarded_node=effects,
+                      constant_fact=not_constant(unqualified(lhs.dtype), "modification of a runtime object", coord))
+
+
 def evaluation(argument, coord):
     """The statement that evaluates an argument whose value is not passed."""
     if isinstance(argument.node, c_ast.ID):

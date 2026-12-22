@@ -15,6 +15,7 @@ def mangle_member_instance(origin, arguments, substitutions=None):
     from pcc.frontends.cpp.template_abi import has_private_name, mangle_function_arguments, mangle_template_type
     private = has_private_name(origin, arguments)
     owner = origin.class_owner
+    constructor = getattr(origin, 'constructor', False)
     operator = encoded_operator(origin.name, len(origin.parameters) + 1)
     if operator is None and not origin.name.isidentifier():
         raise CppDiagnostic('cpp.unsupported.member-templates',
@@ -30,11 +31,12 @@ def mangle_member_instance(origin, arguments, substitutions=None):
         prefix = _mangle_type(owner, substitutions)
         if prefix.startswith('N') and prefix.endswith('E'):
             prefix = prefix[1:-1]
-        name = operator or str(len(origin.name)) + origin.name
+        name = 'C1' if constructor else operator or str(len(origin.name)) + origin.name
         substitutions.append(key)
     args = mangle_function_arguments(origin.template_parameters, arguments, substitutions, private)
     result = '_ZN' + ('K' if origin.method_const else '') + prefix + name + 'I' + args + 'EE'
-    result += mangle_template_type(origin.dtype, substitutions, private)
+    if not constructor:  # 5.1.5.1: a constructor's return type is not encoded.
+        result += mangle_template_type(origin.dtype, substitutions, private)
     result += ''.join(mangle_template_type(t, substitutions, private) for t in origin.parameters) or 'v'
     if origin.variadic:
         result += 'z'

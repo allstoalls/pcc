@@ -45,8 +45,6 @@ UNSUPPORTED = (
      'cpp.unsupported.static-class-lifetime'),
     ('extern_copy_initializer', 'struct S{int x;};extern S origin;extern S target=origin;',
      'cpp.unsupported.static-class-lifetime'),
-    ('definition', 'struct S{S();};S value;', 'cpp.unsupported.static-class-lifetime'),
-    ('later_definition', 'struct S{~S();};extern S value;S value;', 'cpp.unsupported.static-class-lifetime'),
     ('internal_namespace', 'struct S{};namespace{extern S value;}', 'cpp.unsupported.static-class-lifetime'),
     ('volatile', 'struct S{};extern volatile S value;', 'cpp.unsupported.volatile'),
 )

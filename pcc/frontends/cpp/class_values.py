@@ -24,7 +24,7 @@ from pcc.frontends.cpp.classes import ClassType, is_class_type
 from pcc.frontends.cpp.constants import not_constant, operands_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, ReferenceType, array_type, pointer_type, unqualified,
+    ConstType, ReferenceType, array_type, function_type, pointer_type, unqualified,
 )
 
 
@@ -486,6 +486,8 @@ def assign(parser, lhs, rhs, coord):
     from pcc.frontends.cpp.parser import Expression
     if pending_node(rhs.node):
         return _assign_prvalue(parser, lhs, rhs, coord)
+    if is_class_type(lhs.dtype) and (array_type(rhs.dtype) or function_type(rhs.dtype)):
+        rhs = parser._decay_array(rhs)
     explicit = _user_assignment(parser, lhs, rhs, coord)
     if explicit is not None:
         return explicit
@@ -496,12 +498,13 @@ def assign(parser, lhs, rhs, coord):
     value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
     if value is None and is_class_type(lhs.dtype) and is_class_type(rhs.dtype):
         value = _memory_operand(parser, rhs, unqualified(lhs.dtype), coord)
-    if value is None and is_class_type(lhs.dtype) and not is_class_type(rhs.dtype):
+    if value is None and is_class_type(lhs.dtype):
         from pcc.frontends.cpp.class_temporaries import converts
         if converts(rhs.dtype, lhs.dtype, rhs.lvalue, parser.types, rhs.null_pointer):
             return _assign_prvalue(parser, lhs, rhs, coord)
     if value is None or not assigned_trivially(lhs.dtype):
-        return None
+        from pcc.frontends.cpp.empty_values import assign as assign_empty
+        return assign_empty(parser, lhs, rhs, coord)
     from pcc.frontends.cpp.assignment_results import lvalue, record
     lhs = lvalue(parser, lhs, coord)
     if not lhs.lvalue:

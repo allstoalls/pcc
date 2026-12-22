@@ -66,6 +66,7 @@ int cpp_test_entry() {
 )
 ADMITTED = (
     '#include <atomic>\nint f(){static std::atomic<int> g; return g.load();}',
+    '#include <atomic>\nstd::atomic<int> g; int f(){return g.load();}',
     'int f(const int *p){return __atomic_load_n(p,5);}',
     'int f(int a,int b,int *r){return __builtin_mul_overflow(a,b,r);}',
 )
@@ -94,8 +95,7 @@ GAPS = (
     ('#include <atomic>\nint f(std::atomic<int> *p){return *p;}', 'cpp.unsupported.class-values'),
     ('#include <atomic>\nint f(std::atomic<int> *p){return *p=3;}', 'cpp.member-access'),
     ('#include <atomic>\nint f(std::atomic<int> *p){return ++*p;}', 'cpp.unsupported.class-operators'),
-    ('#include <atomic>\nstd::atomic<int> g; int f(){return g.load();}', 'cpp.unsupported.static-class-lifetime'),
-    ('#include <atomic>\nstd::atomic<int> g(3); int f(){return g.load();}', 'cpp.unsupported.syntax'),
+    ('#include <atomic>\nstd::atomic<int> g(3); int f(){return g.load();}', 'cpp.unsupported.dynamic-initialization'),
     ('#include <atomic>\nstruct P{int a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.unsupported.atomic-objects'),
     ('int f(int a,long b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
     ('int f(short a,short b,short *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),

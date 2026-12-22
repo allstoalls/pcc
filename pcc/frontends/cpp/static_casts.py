@@ -19,7 +19,7 @@ from pcc.frontends.cpp.types import (
     ReferenceType,
     const_qualified,
     contains_array,
-    contains_function,
+    function_type,
     pointer_type,
     unqualified,
 )
@@ -62,7 +62,7 @@ def _convert_void_pointer(parser, dtype, expression, coord):
         raise CppDiagnostic('cpp.unsupported.static-cast',
                             'pointer static_cast in template patterns/replay is not implemented', coord)
     target, source = unqualified(dtype), unqualified(expression.dtype)
-    if contains_function(target) or contains_function(source):
+    if function_type(target.pointee) or function_type(source.pointee):
         raise CppDiagnostic('cpp.unsupported.function-pointers',
                             'function-pointer static_cast requires its own conversion rules', coord)
     if (not pointer_type(target) or not pointer_type(source)

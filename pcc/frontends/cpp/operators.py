@@ -80,7 +80,7 @@ def callable_object(dtype):
     from pcc.frontends.cpp.function_pointers import callable_value
     from pcc.frontends.cpp.types import ReferenceType
     referent = dtype.referent if isinstance(dtype, ReferenceType) else dtype
-    return callable_value(dtype) or is_class_type(referent)
+    return callable_value(referent) or is_class_type(referent)
 
 
 def name_end(tokens, index):

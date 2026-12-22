@@ -96,6 +96,10 @@ def class_expression(parser, owner, coord):
             parser._expect("(")
             return call_named_member(parser, group, parser._call_arguments(), member.coord, virtual_dispatch=False)
         parser._implicit_object(owner, member.coord)
+    if (group.kind == "function" and is_static_group(group) and parser._peek().value != "("
+            and ordinary_class_result_context(parser)):
+        from pcc.frontends.cpp.function_pointers import designator
+        return designator(parser, group, member.coord)
     if group.kind != "function" or not is_static_group(group) or parser._peek().value != "(":
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "only static member calls through a class template-id are implemented", member.coord)

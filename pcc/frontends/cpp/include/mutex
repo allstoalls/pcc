@@ -1,8 +1,7 @@
 /* PCC-owned C++17 mutex and lock_guard ([thread.mutex]).
  *
  * A lock that fails, which the standard reports as a system_error exception,
- * ends the program. The constructor is not constexpr, so a mutex with static
- * storage duration is diagnosed. adopt_lock, recursive_mutex, the timed
+ * ends the program. adopt_lock, recursive_mutex, the timed
  * mutexes, unique_lock, scoped_lock, lock, try_lock and call_once are not
  * provided.
  */
@@ -20,26 +19,25 @@ class mutex {
  public:
   typedef pthread_mutex_t *native_handle_type;
 
-  mutex() {
-    __lock.__sig = _PCC_MUTEX_SIGNATURE;
-    for (unsigned __i = 0; __i < sizeof(__lock.__opaque); ++__i)
-      __lock.__opaque[__i] = 0;
-  }
-  ~mutex() { ::pthread_mutex_destroy(&__lock); }
+  constexpr mutex() noexcept
+      : __signature(_PCC_MUTEX_SIGNATURE), __word1(0), __word2(0), __word3(0), __word4(0) _PCC_MUTEX_MORE_ZEROS {}
   mutex(const mutex &) = delete;
   mutex &operator=(const mutex &) = delete;
 
   void lock() {
-    if (::pthread_mutex_lock(&__lock))
+    if (::pthread_mutex_lock(native_handle()))
       ::abort();
   }
-  bool try_lock() { return ::pthread_mutex_trylock(&__lock) == 0; }
-  void unlock() { ::pthread_mutex_unlock(&__lock); }
-  native_handle_type native_handle() { return &__lock; }
+  bool try_lock() { return ::pthread_mutex_trylock(native_handle()) == 0; }
+  void unlock() { ::pthread_mutex_unlock(native_handle()); }
+  native_handle_type native_handle() { return reinterpret_cast<pthread_mutex_t *>(&__signature); }
 
  private:
-  pthread_mutex_t __lock;
+  // The words of a pthread_mutex_t, which a constexpr constructor can set. None
+  // of these systems keeps anything that pthread_mutex_destroy would release.
+  long __signature, __word1, __word2, __word3, __word4 _PCC_MUTEX_MORE_WORDS;
 };
+static_assert(sizeof(mutex) == sizeof(pthread_mutex_t), "std::mutex has the size of the platform's lock");
 
 template<class _Mutex>
 class lock_guard {

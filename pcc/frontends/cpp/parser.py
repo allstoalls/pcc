@@ -261,6 +261,7 @@ class CppParser:
         self.inline_constant_objects = []
         # The stores of the constructor function of this unit.
         self.dynamic_initializers = []
+        self.destroying_functions = []
         self.function_names = {}
         self.function_name_objects = []
         # The C names of external inline functions defined at namespace scope.
@@ -328,8 +329,8 @@ class CppParser:
         if self.variadic_virtual_obligations is not None:
             self.variadic_virtual_obligations.finish()
         if self.dynamic_initializers:
-            from pcc.frontends.cpp.dynamic_initialization import function as initializer_function
-            declarations.append(initializer_function(self))
+            from pcc.frontends.cpp.dynamic_initialization import functions as initializer_functions
+            declarations += initializer_functions(self)
         declarations = self.class_template_declarations + declarations
         if self.retained_class_records:
             declarations = order_records(declarations)
@@ -1376,6 +1377,10 @@ class CppParser:
                                     keyword.coord)
             if member_definition is None and redeclare_constant(self, tuple(parameters), parent):
                 return
+            from pcc.frontends.cpp import constructor_templates
+            if member_definition is not None and constructor_templates.ahead(self, member_definition):
+                constructor_templates.parse(self, member_definition, tuple(parameters))
+                return
             if self._peek().value == "using":
                 from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias_template
                 parse_alias_template(self, parameters, parent, member_definition)
@@ -1717,8 +1722,10 @@ class CppParser:
         from pcc.frontends.cpp.allocation import declaration_name, validate_declaration
         from pcc.frontends.cpp.deleted_functions import declaration_ahead as bodyless_ahead
         bodyless_declaration = not template_parameters and bodyless_ahead(self)
+        from pcc.frontends.cpp.objects import parenthesized_ahead
         function_pointer_object = (constexpr is None and not retained and not template_parameters
-                                   and member_definition is None and self._function_pointer_declarator_ahead())
+                                   and member_definition is None and not trailing_result
+                                   and (self._function_pointer_declarator_ahead() or parenthesized_ahead(self)))
         try:
             declarator = None if function_pointer_object else DeclaratorParser(self.cursor, lambda: declaration_name(self), parameter_clause, self._array_bound,
                                           on_name=declarator_name,
@@ -2583,62 +2590,7 @@ class CppParser:
         if is_class_type(dtype):
             if self.template_function is not None:
                 raise CppDiagnostic("cpp.unsupported.class-templates", "class objects in templates are not implemented", name.coord)
-            definition = unqualified(dtype).definition
-            following = self.cursor.tokens[self.cursor.position + 1].value
-            if definition.dtype.closure is not None and (
-                    self._peek().value in (";", ",") or self._peek().value == "{" and following == "}"):
-                raise CppDiagnostic("cpp.deleted-function",
-                                    "the class of a lambda-expression has no default constructor", name.coord)
-            aggregate_list = definition.aggregate and (
-                self._peek().value == "{"
-                or self._peek().value == "="
-                and self.cursor.tokens[self.cursor.position + 1].value == "{"
-            )
-            if aggregate_list and definition.constructors.overloads:
-                from pcc.frontends.cpp.implicit_members import value_initializes
-                opening = self.cursor.position + (self._peek().value == "=")
-                if self.cursor.tokens[opening + 1].value == "}" and value_initializes(definition):
-                    aggregate_list = False
-            if definition.constructors.overloads and not aggregate_list:
-                from pcc.frontends.cpp.constructors import construct_local
-                statements = construct_local(self, symbol)
-                self.lifetimes.register(self, symbol)
-                return statements
-            from pcc.frontends.cpp.default_member_initializers import has_initializers, initialize_local, unsupported
-            copied = self._peek().value in ("=", "(") and self.cursor.tokens[self.cursor.position + 1].value != "{"
-            # A copy of another object does not use the initializers.
-            if has_initializers(unqualified(dtype).definition) and not copied:
-                if self._peek().value != ";":
-                    unsupported(self._peek().coord)
-                statements = initialize_local(self, symbol)
-                self.lifetimes.register(self, symbol)
-                return statements
-            equals = self._accept("=")
-            aggregate_initialization = False
-            if self._peek().value == "{":
-                initializer_list = parse_initializer_list(self)
-                init = lower_aggregate_initializer(
-                    dtype, initializer_list, self.types, self._convert, scope=self.scope,
-                )
-                aggregate_initialization = unqualified(dtype).definition.aggregate
-            elif equals is not None or self._peek().value == "(":
-                from pcc.frontends.cpp.class_values import copy_initialize_local
-                init = copy_initialize_local(self, symbol, equals)
-                if isinstance(init, list):
-                    self.lifetimes.register(self, symbol)
-                    return init
-            else:
-                from pcc.frontends.cpp import implicit_construction
-                if implicit_construction.needed(dtype):
-                    statements = implicit_construction.initialize_local(self, symbol)
-                    self.lifetimes.register(self, symbol)
-                    return statements
-                init = default_initialize(dtype, name.coord)
-            self._end_init_declarator()
-            symbol.jump_entry = "class-default" if init is None else "initialized"
-            declaration = self._decl(symbol.c_name, dtype, name.coord, init)
-            self.lifetimes.register(self, symbol, init, aggregate_initialization=aggregate_initialization)
-            return declaration
+            return self._class_object(symbol)
         from pcc.frontends.cpp.function_pointers import select
         equals = self._accept("=")
         if is_enum_type(dtype) and self._peek().value == "{":
@@ -2683,6 +2635,66 @@ class CppParser:
             )
         symbol.initialization_complete = True
         return self._decl(symbol.c_name, dtype, name.coord, init)
+
+    def _class_object(self, symbol):
+        """The declaration of the class object `symbol` and the statements that initialize it."""
+        dtype = symbol.dtype
+        definition = unqualified(dtype).definition
+        following = self.cursor.tokens[self.cursor.position + 1].value
+        if definition.dtype.closure is not None and (
+                self._peek().value in (";", ",") or self._peek().value == "{" and following == "}"):
+            raise CppDiagnostic("cpp.deleted-function",
+                                "the class of a lambda-expression has no default constructor", symbol.coord)
+        aggregate_list = definition.aggregate and (
+            self._peek().value == "{"
+            or self._peek().value == "="
+            and self.cursor.tokens[self.cursor.position + 1].value == "{"
+        )
+        if aggregate_list and definition.constructors.overloads:
+            from pcc.frontends.cpp.implicit_members import value_initializes
+            opening = self.cursor.position + (self._peek().value == "=")
+            if self.cursor.tokens[opening + 1].value == "}" and value_initializes(definition):
+                aggregate_list = False
+        if definition.constructors.overloads and not aggregate_list:
+            from pcc.frontends.cpp.constructors import construct_local
+            statements = construct_local(self, symbol)
+            self.lifetimes.register(self, symbol)
+            return statements
+        from pcc.frontends.cpp.default_member_initializers import has_initializers, initialize_local, unsupported
+        copied = self._peek().value in ("=", "(") and self.cursor.tokens[self.cursor.position + 1].value != "{"
+        # A copy of another object does not use the initializers.
+        if has_initializers(unqualified(dtype).definition) and not copied:
+            if self._peek().value != ";":
+                unsupported(self._peek().coord)
+            statements = initialize_local(self, symbol)
+            self.lifetimes.register(self, symbol)
+            return statements
+        equals = self._accept("=")
+        aggregate_initialization = False
+        if self._peek().value == "{":
+            initializer_list = parse_initializer_list(self)
+            init = lower_aggregate_initializer(
+                dtype, initializer_list, self.types, self._convert, scope=self.scope,
+            )
+            aggregate_initialization = unqualified(dtype).definition.aggregate
+        elif equals is not None or self._peek().value == "(":
+            from pcc.frontends.cpp.class_values import copy_initialize_local
+            init = copy_initialize_local(self, symbol, equals)
+            if isinstance(init, list):
+                self.lifetimes.register(self, symbol)
+                return init
+        else:
+            from pcc.frontends.cpp import implicit_construction
+            if implicit_construction.needed(dtype):
+                statements = implicit_construction.initialize_local(self, symbol)
+                self.lifetimes.register(self, symbol)
+                return statements
+            init = default_initialize(dtype, symbol.coord)
+        self._end_init_declarator()
+        symbol.jump_entry = "class-default" if init is None else "initialized"
+        declaration = self._decl(symbol.c_name, dtype, symbol.coord, init)
+        self.lifetimes.register(self, symbol, init, aggregate_initialization=aggregate_initialization)
+        return declaration
 
     def _discarded_expression_sequence(self):
         from pcc.frontends.cpp.class_temporaries import end_discarded

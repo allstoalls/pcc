@@ -8,6 +8,7 @@
 // No host libm, errno policy or float ABI is implied.
 #ifndef _PCC_CXX_CMATH
 #define _PCC_CXX_CMATH
+#include "__pcc_abs.h"
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) type name(type);
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) type name(type, second);

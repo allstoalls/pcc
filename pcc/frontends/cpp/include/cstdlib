@@ -12,6 +12,7 @@ using div_t = __pcc_div_result;
 using ldiv_t = __pcc_ldiv_result;
 using lldiv_t = __pcc_lldiv_result;
 #include "__pcc_null.h"
+#include "__pcc_abs.h"
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 struct __pcc_random_range_unimplemented;
@@ -113,12 +114,22 @@ int atexit(__pcc_cpp_exit_handler*) noexcept;
 int at_quick_exit(__pcc_cpp_exit_handler*) noexcept;
 void* bsearch(const void*, const void*, size_t, size_t, __pcc_cpp_compare_predicate*);
 void qsort(void*, size_t, size_t, __pcc_cpp_compare_predicate*);
-long abs(long);
-long long abs(long long);
-float abs(float);
-double abs(double);
-long double abs(long double);
 ldiv_t div(long, long);
 lldiv_t div(long long, long long);
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+// The C library has one function for both linkages of the callback.
+inline int atexit(__pcc_cpp_exit_handler* f) noexcept { return ::atexit(reinterpret_cast<__pcc_c_exit_handler*>(f)); }
+inline int at_quick_exit(__pcc_cpp_exit_handler* f) noexcept {
+    return ::at_quick_exit(reinterpret_cast<__pcc_c_exit_handler*>(f));
+}
+inline void* bsearch(const void* key, const void* base, size_t count, size_t size, __pcc_cpp_compare_predicate* f) {
+    return ::bsearch(key, base, count, size, reinterpret_cast<__pcc_c_compare_predicate*>(f));
+}
+inline void qsort(void* base, size_t count, size_t size, __pcc_cpp_compare_predicate* f) {
+    ::qsort(base, count, size, reinterpret_cast<__pcc_c_compare_predicate*>(f));
+}
+inline ldiv_t div(long a, long b) { return ::ldiv(a, b); }
+inline lldiv_t div(long long a, long long b) { return ::lldiv(a, b); }
+#endif
 }
 #endif

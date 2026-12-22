@@ -152,7 +152,7 @@ INVALID = (
     ('#include <vector>\nint f(std::vector<int*> *v){v->push_back(3);return 0;}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}', 'cpp.unsupported.static-class-lifetime'),
+    ('#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}', 'cpp.unsupported.dynamic-initialization'),
     ('#include <mutex>\nint f(){static std::mutex m;m.lock();return 0;}', 'cpp.unsupported.static-initialization-analysis'),
     ('#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g(m);return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::mutex m;std::lock_guard g(m);return 0;}', 'cpp.unsupported.class-templates'),
@@ -165,7 +165,6 @@ GAPS = (
     ('#include <vector>\nint f(){std::vector<int> v;v.emplace_back(1);return v[0];}', 'cpp.no-member'),
     ('#include <vector>\nint f(){std::vector<int> v(3);v.insert(v.begin(),1);return v[0];}', 'cpp.no-member'),
     ('#include <vector>\nint f(){std::vector<int> v(3);return v.at(1);}', 'cpp.no-member'),
-    ('#include <vector>\nstd::vector<int> v;int f(){return v.size();}', 'cpp.unsupported.static-class-lifetime'),
 )
 
 

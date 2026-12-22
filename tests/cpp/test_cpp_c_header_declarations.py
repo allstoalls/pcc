@@ -9,7 +9,6 @@ the programs below are original.
 """
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic, CppParser
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
 )
@@ -32,12 +31,18 @@ int cpp_test_entry(){Col2 c=paint(red);return (int)c+(int)sizeof(Big);}'''),
     ('function-pointer-members-and-parameters', 16, r'''
 struct S{int k;};using F=int(S*,int);using G=int(F*,S*);struct Table{F*call;G*apply;};
 int cpp_test_entry(){return (int)sizeof(Table);}'''),
-)
-# Valid C++17 that must stay diagnosed, never miscompiled.
-GAPS = (
-    ('static-then-c-linkage-redeclaration',
-     'extern "C"{static int f(){return 1;}}extern "C" int f();',
-     'cpp.unsupported.c-linkage-internal'),
+    ('static-functions-declared-again-without-static', 7613, r'''
+extern "C"{
+static int one(int); static double one(double x){return x*2;}
+int one(int x){static int calls; return x+calls++;}
+static inline int two(int x){return x*2;}
+}
+extern "C" int two(int);
+static int three(int); extern "C"{int three(int x){return x*3;}}
+extern "C"{static int four(int);} int four(int x){return x*4;}
+namespace n{extern "C" int one(int);}
+typedef int (*P)(int);
+int cpp_test_entry(){P p=one; int first=p(1); return first*1000+one(5)*1000+two(three(four(20)))+(int)one(66.5);}'''),
 )
 
 
@@ -63,10 +68,3 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
     assert run_reference_cpp(units(source), tmp_path) == expected
-
-
-@pytest.mark.parametrize('name,source,code', GAPS, ids=[row[0] for row in GAPS])
-def test_unimplemented_forms_stay_diagnosed(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code

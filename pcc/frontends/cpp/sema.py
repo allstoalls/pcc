@@ -626,12 +626,10 @@ class Scope:
                                  and candidate.language_linkage == "C")):
                     raise CppDiagnostic("cpp.using-declaration-conflict",
                                         "declaration conflicts with an imported function", symbol.coord)
-                if (symbol.requested_language_linkage is not None
+                # [dcl.link]/1: only a name with external linkage has a language
+                # linkage. A function declared static keeps its internal linkage.
+                if (symbol.requested_language_linkage is not None and not candidate.internal_linkage
                         and symbol.requested_language_linkage != candidate.language_linkage):
-                    if getattr(candidate, "internal_linkage", False):
-                        raise CppDiagnostic("cpp.unsupported.c-linkage-internal",
-                                            "redeclaring a static function with C linkage is not implemented",
-                                            symbol.coord)
                     raise CppDiagnostic("cpp.conflicting-language-linkage",
                                         "function redeclared with different language linkage", symbol.coord)
                 self._check_function_contract(candidate, symbol)
@@ -764,6 +762,9 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     specialization = origin.instances.get(bindings)
     if specialization is not None:
         return specialization
+    if getattr(origin, "constructor", False):
+        from pcc.frontends.cpp.constructor_templates import specialize
+        return specialize(origin, bindings)
     bind = origin.bind_signature_type or substitute
     specialization = Symbol(origin.name, "function", origin.coord,
                             c_name=mangle_instance(origin, bindings),
@@ -966,11 +967,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             if selected.template_origin is not None or any(
                     ranks != [0] * len(ranks) for candidate, ranks in viable if candidate is selected):
                 raise error
-    if selected.template_origin is not None and selected.template_origin.deleted_template:
-        # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
-        # only *after* normal overload resolution has selected the function.
-        raise CppDiagnostic("cpp.use-of-deleted-function",
-                            f"use of deleted function '{selected.name}'", coord)
     from pcc.frontends.cpp.deleted_functions import require_usable
+    # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
+    # only *after* normal overload resolution has selected the function.
     require_usable(selected, coord)
     return selected

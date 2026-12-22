@@ -65,6 +65,25 @@ def _declaration(parser, symbol, params, parameter_symbols, defining):
     return declaration, this
 
 
+def declare_constructor(definition, signature, coord, *, explicit, constexpr, exception_specification):
+    """The Symbol of a user-provided constructor, or of a constructor template."""
+    owner = definition.dtype
+    symbol = Symbol(owner.name, "function", coord, dtype="void", parameters=signature)
+    symbol.class_owner, symbol.access = owner, definition.access
+    symbol.owner = definition.scope
+    symbol.constructor = True
+    symbol.constructor_explicit = explicit
+    symbol.constexpr = constexpr
+    symbol.constructor_user_provided = True
+    symbol.constructor_defaulted = symbol.constructor_defaulted_on_first_declaration = False
+    symbol.constructor_exception_specification = exception_specification
+    symbol.nonthrowing = bool(exception_specification)
+    symbol.constructor_trivial = symbol.constructor_deleted = False
+    symbol.method_static = symbol.method_const = False
+    symbol.internal_linkage = owner.internal_linkage
+    return symbol
+
+
 def parse_constructor(parser, definition=None, *, explicit=False, constexpr=False):
     parent = parser.scope
     outside = definition is None
@@ -175,22 +194,11 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     else:
         if previous is not None:
             raise CppDiagnostic("cpp.redeclaration", "constructor cannot be redeclared within its class", name.coord)
-        symbol = Symbol(owner.name, "function", name.coord, dtype="void", parameters=signature)
-        symbol.class_owner, symbol.access = owner, definition.access
-        symbol.owner = definition.scope
-        symbol.constructor = True
-        symbol.constructor_explicit = explicit
-        symbol.constexpr = constexpr
+        symbol = declare_constructor(definition, signature, name.coord, explicit=explicit, constexpr=constexpr,
+                                     exception_specification=exception_specification)
         symbol.constructor_user_provided = not defaulted and not deleted
         symbol.constructor_defaulted = defaulted
         symbol.constructor_defaulted_on_first_declaration = defaulted
-        symbol.constructor_exception_specification = exception_specification
-        symbol.nonthrowing = bool(exception_specification)
-        symbol.constructor_trivial = False
-        symbol.constructor_deleted = False
-        symbol.method_static = False
-        symbol.method_const = False
-        symbol.internal_linkage = owner.internal_linkage
         symbol.c_name = _complete_name(owner, signature)
         group.overloads.append(symbol)
     from pcc.frontends.cpp.default_arguments import merge
@@ -553,6 +561,7 @@ def _function_declaration_ahead(parser):
     """
     if parser._peek().value != ")" and not parser._is_type(parser._peek()):
         return False
+    from pcc.frontends.cpp.member_pointers import OwnerReader
 
     def array_bound_tokens():
         # Tentative declaration syntax retains the bound tokens; it does not
@@ -576,11 +585,14 @@ def _function_declaration_ahead(parser):
         if parser._peek().value == ")":
             return ()
         while True:
+            if parser._accept("..."):
+                return ()
             parser._type(check_lowering=False)
             start = parser.cursor.position
             syntax = DeclaratorParser(parser.cursor, parser._identifier,
                                       parse_parameters=parameter_clause,
-                                      parse_array_bound=array_bound_tokens)
+                                      parse_array_bound=array_bound_tokens,
+                                      member_owner=OwnerReader(parser))
             try:
                 syntax.parse()
                 if parser._peek().value not in (",", ")", "="):
@@ -822,8 +834,8 @@ def convert_constructor_argument(parser, expression, dtype, coord):
 
 
 def is_copy_constructor(symbol, owner):
-    """N4659 [class.copy.ctor]/1: a same-class reference plus only defaults."""
-    if not symbol.parameters:
+    """N4659 [class.copy.ctor]/1: a same-class reference plus only defaults, and no template."""
+    if not symbol.parameters or symbol.template_parameters or symbol.template_origin is not None:
         return False
     first = symbol.parameters[0]
     if not isinstance(first, ReferenceType) or unqualified(first.referent) is not owner:

@@ -525,6 +525,20 @@ keeps the temporary that it binds for its block. A constructor that is not
 `explicit` also converts an argument, an initializer, a returned value or an
 assigned value to its class ([over.match.copy]).
 
+A constructor can be a template that its class defines
+(`constructor_templates.py`). Initialization deduces its arguments, also from a
+function name or a closure, and it is never a copy constructor. A definition
+outside the class is diagnosed
+([tests](../tests/cpp/test_cpp_constructor_templates.py)).
+
+A namespace object of a class with constructors or a destructor is constructed
+before `main`, in the order of the unit, and destroyed at exit in the reverse
+order, together with the functions given to `atexit`
+(`dynamic_initialization.py`). `T a(1);` is an object unless the clause can be a
+parameter list. Arrays of such classes, `constexpr` constructors that do not give
+a constant, references, and an object declared right after the class body are
+diagnosed ([tests](../tests/cpp/test_cpp_namespace_class_objects.py)).
+
 Function templates, members of class templates and member templates can return
 such a class too. The result of a specialization is classified after
 substitution ([tests](../tests/cpp/test_cpp_template_class_results.py)).
@@ -541,9 +555,8 @@ the next one starts. Rvalue reference members, references to functions and
 default member initializers of references are diagnosed
 ([tests](../tests/cpp/test_cpp_reference_members.py)).
 
-These uses are diagnosed: temporaries in default arguments and at namespace
-scope, `c ? S(1) : S(2)`, implicit conversion functions, and passing such a
-class by value. The
+These uses are diagnosed: temporaries in default arguments, `c ? S(1) : S(2)`,
+implicit conversion functions, and passing such a class by value. The
 [temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
 [result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
 construction and destruction with a C++17 reference.
@@ -579,8 +592,8 @@ An empty class whose special members are all implicit can be a tag: `T{}`,
 `S<1>{}` and by-value parameters of free functions work (`empty_values.py`). On
 macOS arm64 and x86-64 Linux such an argument occupies no register and no stack,
 so the C function has no parameter for it. AArch64 Linux and Windows pass a
-byte, which stays diagnosed, as do assignment and by-value parameters of member
-functions. Functions return an empty class by value and a local object can be
+byte, which stays diagnosed, as do by-value parameters of member functions.
+Assignment evaluates its operands and copies nothing. Functions return an empty class by value and a local object can be
 copied from one. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
 
@@ -660,9 +673,34 @@ eight bytes, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
 functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
 least as strong as the order the caller names. The operators of `std::atomic`,
-`atomic_flag`, floating-point and class types, and objects with static storage
-duration are diagnosed. `<array>` and `<functional>` provide the parts that the
+`atomic_flag`, floating-point and class types are diagnosed. `<array>` and `<functional>` provide the parts that the
 comments at the top of each header list.
+
+`std::function` takes up to five parameters (`__pcc_function.h`). It holds a copy
+of its target on the heap. An empty one throws `std::bad_function_call`. Its
+constructor accepts every type, so overloads that differ only in the signature
+of a `std::function` parameter are ambiguous. `target` and `target_type` are not
+provided ([tests](../tests/cpp/test_cpp_std_function.py)).
+
+`<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
+`at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
+`std::abs` and `std::div`
+([tests](../tests/cpp/test_cpp_cstdlib_callbacks.py)).
+
+### `<unordered_map>` and `<unordered_set>`
+
+Both containers use one table (`__pcc_hash_table.h`). Each element has its own
+node, so references stay valid until it is erased, and iteration follows the
+order of insertion. The hash and the comparison can be closures. The containers
+have the default, size, list, range, copy and move constructors, assignment,
+`insert`, `erase`, `find`, `count`, `clear`, `swap`, `rehash`, `reserve` and
+comparisons, and the map also `operator[]` and `at`. `emplace`, allocators, node
+handles, the bucket interface and the multi-containers are not provided
+([tests](../tests/cpp/test_cpp_unordered_containers.py)).
+
+The layouts of these containers and of `std::function` differ from those of
+other standard libraries, so they live in an inline namespace, as
+`std::shared_ptr` does.
 
 ### Class results in the caller's storage
 
@@ -682,8 +720,10 @@ objects are destroyed.
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
 arm64. Other targets are an `#error`. A lock that fails ends the program; it
-does not throw `std::system_error`. A lock with static storage duration is diagnosed. pcc's
-own Linux C library has no reader-writer locks, so a program that uses
+does not throw `std::system_error`. A static `std::mutex` is diagnosed, as are
+static smart pointers and a static `std::atomic` with a value: the standard gives
+them their value before any code runs, which needs constant evaluation of their
+constructors. pcc's own Linux C library has no reader-writer locks, so a program that uses
 `std::shared_mutex` must link with the system's.
 
 `std::vector<T>` holds trivially copyable elements other than `bool`. It grows
@@ -735,8 +775,8 @@ may take its initial value from an integral template parameter or a known
 integral constant. The [template tests](../tests/cpp/test_cpp_class_template_static_constants.py)
 check that separate specializations own distinct objects on ELF and that
 `sizeof` does not instantiate their storage. One declaration may hold
-several declarators. Static functions inside `extern "C"`, `typedef enum`,
-elaborated types, local classes of data members, declarations of class objects
+several declarators. Static functions inside `extern "C"`, also when they are declared again without
+`static`, `typedef enum`, elaborated types, local classes of data members, declarations of class objects
 defined elsewhere, and `<sys/types.h>` on macOS arm64 are accepted.
 
 A class in an unnamed namespace can define its member functions, constructors
@@ -759,9 +799,8 @@ Static members of explicit specializations and of class type can be defined at
 namespace scope. `float` and `double` constants are folded in their own format
 and serve as `constexpr` members and static initializers. An initializer that is
 proven not to be constant, such as a call, runs before `main`, in the order of
-the definitions; one that pcc only fails to fold stays diagnosed. Static class
-objects with constructors and dynamically initialized members of class templates
-are diagnosed.
+the definitions; one that pcc only fails to fold stays diagnosed. Dynamically
+initialized members of class templates are diagnosed.
 
 `return {...};` initializes an arithmetic, pointer or aggregate result.
 `__func__` is one array per function and per template instance. `$` may appear in
@@ -836,19 +875,21 @@ tokens or borrowing Python garbage collection semantics.
 
 ### NumPy sources that do not compile
 
-Seven of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
-([census](../scripts/numpy_compile_census.py)). For the first six the one
-remaining cause is the compiler check. The last one needs more than the header
-that its error names:
-
-| Source | Reported | What it needs |
-| --- | --- | --- |
-| Five `dispatch.cpp` steps that use Highway, and its own `abort.cc` | `#error "Unsupported compiler"` | Highway requires a compiler it recognizes in `detect_compiler_arch.h`. |
-| `unique.cpp` | `<unordered_map>` | Hash tables including `<unordered_set>`, `std::function`, vectors of classes |
+Six of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
+([census](../scripts/numpy_compile_census.py)), all for one reason: the five
+`dispatch.cpp` steps that use Highway, and its own `abort.cc`, stop at
+`#error "Unsupported compiler"` in `detect_compiler_arch.h`, because Highway
+requires a compiler that it recognizes. All six compile when the build defines
+the macros of a recognized compiler.
 
 `_pocketfft_umath.cpp` compiles. A program that runs its transforms of 37 lengths
 up to 2310 in each floating type returns the same bits as with another compiler
 on macOS arm64 and Linux x86-64.
+
+`unique.cpp` compiles. The
+[container tests](../tests/cpp/test_cpp_unordered_containers.py) run a program with
+its structure: closures in an `unordered_set`, a hash of two floating-point
+parts, and a map of `std::function` at namespace scope.
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)
