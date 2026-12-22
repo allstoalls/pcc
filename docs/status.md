@@ -32,7 +32,9 @@ contract lane and the downstream installs in
 [#209](https://github.com/allstoalls/pcc/issues/209). These requirements move to
 0.1.9 and stay open in the release notes: Stage2 and Stage3 within the shared
 1,800 s, both complete pytest selections, and the Go, Java and Rust project
-tests in the source-language integration lanes.
+tests in the source-language integration lanes. The shared ordinary lane, the
+other integration lanes and the NumPy and orjson source probes also failed at
+`b3eb80c0f`. They are outside the bar; the release notes list them as open.
 
 The [validation at `b3eb80c0f`](https://github.com/allstoalls/pcc/actions/runs/50995554003)
 built, installed and ran the wheel on all four platforms. Its worker-prior and
