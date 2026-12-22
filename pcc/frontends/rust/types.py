@@ -95,6 +95,43 @@ class TypeParameter:
         return self.name
 
 
+@dataclass(frozen=True)
+class ProjectedParameter(TypeParameter):
+    """`<base as trait>::member` that the current environment cannot reduce.
+
+    An opaque type like any other type parameter. Substituting its base asks
+    the declaring checker's solver again, so a concrete base yields the
+    selected implementation's associated type.
+    """
+    base: object = None
+    trait: object = None
+    member: str = ""
+    solver: object = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class QualifiedType:
+    """A written `<owner as trait>::member` type, before normalization."""
+    owner: object
+    trait: object
+    member: str
+
+    def __str__(self) -> str:
+        return f"<{self.owner} as {self.trait}>::{self.member}"
+
+
+@dataclass(frozen=True)
+class ClosureType:
+    """The unique anonymous type of one closure expression in one checked body.
+
+    Captures and the call signature belong to the checker's closure table.
+    """
+    identity: str
+
+    def __str__(self) -> str:
+        return "{closure " + self.identity + "}"
+
+
 # Unspellable semantic identity. A user's type or generic parameter named
 # char can shadow the primitive spelling, but never a literal’s intrinsic type.
 RUST_CHAR = "<primitive char>"

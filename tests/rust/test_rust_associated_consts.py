@@ -72,7 +72,7 @@ INVALID = (
     ("trait T{const N:usize;} struct R{marker:u8} impl T for R{const N:usize=1;} fn f(){<R as T>::N=2;}", "assignment target"),
     ("trait T{const N:u64;}", "associated types"),
     ("struct R{marker:u8} impl R{const N:usize=1;}", "associated constants in impls"),
-    ("trait T{const N:usize;} struct R<X>{x:X} impl<X> T for R<X>{const N:usize=1;}", "blanket/generic"),
+    ("trait T{const N:usize;} struct R<X>{x:X} impl<X> T for R<X>{const N:usize=1;}", "concrete local non-generic owner"),
     ("trait T{const N:usize;} trait Child:T{}", "supertrait"),
     ("mod m{pub trait T{const N:usize;}}", "module-scoped"),
     ("trait T{fn f();} struct R{marker:u8} impl T for R{fn f(){}} fn g(){let x=<R as T>::f;}", "qualified trait items"),

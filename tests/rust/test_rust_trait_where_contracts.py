@@ -209,6 +209,7 @@ def test_invalid_contracts_and_unused_bodies_fail_in_noncertifying_model(name, t
         analyze_source(text)
 
 
+FORMER_GENERIC_IMPL = 'trait Ops{fn f<U>(u:U)->U where U:Copy;}struct H<T>{x:T}impl<T>Ops for H<T>{fn f<V>(v:V)->V where V:Copy{v}}'
 CAPABILITY = (
     ('self', 'trait Ops{fn f(&self)where Self:Copy;}', 'where Self'),
     ('compound', 'trait Ops{fn f<U>(u:U)where (U,):Copy;}', 'subjects must be declared'),
@@ -216,7 +217,6 @@ CAPABILITY = (
     ('lifetime', "trait Ops{fn f<'a,U>(u:&'a U)where U:'a;}", 'lifetime bounds'),
     # Exact default-body original is retained as a noncertifying model and
     # an actual-checked positive in test_rust_default_methods.
-    ('generic-impl', 'trait Ops{fn f<U>(u:U)->U where U:Copy;}struct H<T>{x:T}impl<T>Ops for H<T>{fn f<V>(v:V)->V where V:Copy{v}}', 'generic trait impls'),
 )
 
 
@@ -224,6 +224,12 @@ CAPABILITY = (
 def test_other_trait_predicate_contexts_remain_explicit(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text)
+
+
+def test_former_generic_impl_gap_keeps_its_where_contract():
+    assert not compile_rust(FORMER_GENERIC_IMPL).externally_checked
+    with pytest.raises(RustError, match=r'rustc E0276'):
+        compile_rust(FORMER_GENERIC_IMPL.replace('where U:Copy', ''))
 
 
 @pytest.mark.xdist_group(name='rust-native-reference')

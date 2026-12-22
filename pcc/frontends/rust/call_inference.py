@@ -8,7 +8,10 @@ concrete type. Unresolved variables fail before any instance is registered.
 from dataclasses import replace
 
 from .generics import children, substitute
-from .types import STATIC_STR, is_borrowed_str, FixedArrayType, SharedReference, TupleType, TypeApplication, TypeParameter
+from .types import (
+    STATIC_STR, is_borrowed_str, FixedArrayType, ProjectedParameter, SharedReference, TupleType, TypeApplication,
+    TypeParameter,
+)
 
 
 def partial(ty):
@@ -22,6 +25,11 @@ def partial(ty):
         return TypeApplication(ty.name, tuple(partial(t) for t in ty.arguments))
     if isinstance(ty, SharedReference):
         return SharedReference(partial(ty.referent), ty.mutable, ty.lifetime)
+    if isinstance(ty, ProjectedParameter):
+        # A projection waits for its base; ask again once that is known.
+        base, trait = partial(ty.base), partial(ty.trait)
+        if base != ty.base or trait != ty.trait:
+            return ty.solver.project(base, trait, ty.member)
     return ty
 
 
@@ -36,7 +44,13 @@ def pending_integer(ty):
     return False
 
 
-def infer(checker, function, arguments, token, *, fixed_arguments=()):
+def infer(checker, function, arguments, token, *, fixed_arguments=(), closures=None):
+    """Call signature and type arguments from the operands' types.
+
+    `closures` maps an operand's index to its unchecked closure expression
+    (its type is None): the other operands and the parameter's Fn-family
+    bound determine the closure's parameter types first.
+    """
     from .semantics import InferredType, NEVER, unify
     parameters = checker.function_generics.parameters[function.declaration_name]
     # Keep each call's unknowns shared with its substituted result/parameters.
@@ -75,7 +89,21 @@ def infer(checker, function, arguments, token, *, fixed_arguments=()):
             unify(substitute(pattern, bindings), actual, token)
 
     for (_, pattern, _), actual in zip(function.params, arguments):
-        constrain(pattern, actual)
+        if actual is not None:
+            constrain(pattern, actual)
+    solver = checker.traits.solver
+    declared = checker.traits.signature_bindings(function)
+    solver.propagate(parameters, bindings, token, declared)
+    for index, expression in (closures or {}).items():
+        from .closures import check_closure
+        pattern = function.params[index][1]
+        _, fact = solver.facts(pattern) if isinstance(pattern, TypeParameter) else ((), None)
+        if fact is not None:
+            fact = solver.substitute_callable(fact, {**declared, **bindings})
+        closure = checker.expression_type(expression, check_closure(checker, expression, fact))
+        constrain(pattern, closure)
+    if closures:
+        solver.propagate(parameters, bindings, token, declared)
     types = tuple(bindings[p] for p in parameters)
     signature = replace(function,
                         params=[(name, substitute(ty, bindings), mutable) for name, ty, mutable in function.params],
@@ -88,4 +116,5 @@ def finish(checker, requests):
     from .semantics import resolve
     for expression, declaration, arguments, token in requests:
         concrete = tuple(resolve(argument) for argument in arguments)
+        checker.function_generics.remember_implementation(expression, declaration, concrete)
         expression.binding = checker.function_generics.select(declaration, concrete, token, normalized=True)

@@ -86,17 +86,25 @@ class StandardMarkers:
         else:
             raise bound.token.error('standard marker path is unavailable; external trait loading is not implemented')
         if bound.callable is not None:
-            # Fn/FnMut/FnOnce sugar names a standard closure trait. Calls, closure
-            # types, function items and capture modes all need that model.
-            raise bound.token.error('standard Fn-family closure-trait obligations require closure traits, which are not implemented')
+            return name
         if name not in {'Copy', 'Sized'}:
             raise bound.token.error('only canonical standard Copy and Sized bounds are implemented; arbitrary traits/Clone methods are not')
         return COPY if name == 'Copy' else SIZED
 
-    def prepare(self, function, scope):
+    def callable_kind(self, bound, scope):
+        """Fn, FnMut or FnOnce, for parenthesized closure-trait sugar."""
+        kind = self.resolve(bound, scope)
+        if not self.checker.externally_checked:
+            # A closure's captures are loans of the enclosing locals.
+            raise bound.token.error('standard Fn-family closure-trait obligations need closure captures as owned '
+                                    'loans, which are not implemented; a matching external rustc check admits them')
+        return kind
+
+    def prepare(self, parameter_bounds, scope, inherited=()):
         for parameter in scope.values():
-            self.constraints[parameter] = frozenset({SIZED})
-        for name, bounds in function.effective_parameter_bounds:
+            if parameter not in inherited:
+                self.constraints[parameter] = frozenset({SIZED})
+        for name, bounds in parameter_bounds:
             parameter = scope[name.text]
             explicit, relaxed = set(), False
             for bound in bounds:
@@ -110,6 +118,10 @@ class StandardMarkers:
                 if self.first_explicit_bound is None:
                     self.first_explicit_bound = bound.token
             obligations = set() if relaxed else {SIZED}
+            if parameter in inherited:
+                # A where clause adds to the enclosing impl's markers; it is
+                # not a second declaration with its own implicit Sized.
+                obligations = set(self.constraints[parameter])
             obligations.update(explicit)
             if COPY in obligations:
                 # Rust Copy: Clone and Clone: Sized. ?Sized only removes the

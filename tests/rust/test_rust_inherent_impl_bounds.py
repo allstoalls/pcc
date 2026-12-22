@@ -141,8 +141,8 @@ REFERENCE_INVALID = (
     ('immutable-impl-receiver', 'trait Step{fn step(&mut self);}struct H<T>{x:T}impl<T:Step>H<T>{fn bad(&self){self.x.step();}}', '', 'E0596'),
     ('moved-impl-field', 'trait Read{fn read(&self)->u64;}struct H<T>{x:T}impl<T:Read>H<T>{fn bad(self){let moved=self.x;self.x.read();}}', '', 'E0382'),
 )
+FORMER_GENERIC_TRAIT_IMPL = 'trait A{}trait Ops{}struct H<T>{x:T}impl<T:A>Ops for H<T>{}'
 CAPABILITY = (
-    ('generic-trait-impl', 'trait A{}trait Ops{}struct H<T>{x:T}impl<T:A>Ops for H<T>{}', 'blanket/generic'),
     ('specialized-owner', 'struct H<T>{x:T}impl H<u64>{fn f(self)->u64{self.x}}', 'coherence'),
     ('repeated-owner', 'struct H<X,Y>{x:X,y:Y}impl<T:Copy>H<T,T>{fn f(self)->T{self.x}}', 'coherence'),
     ('self-predicate', 'struct H{x:u64}impl H where Self:Sized{}', 'where Self predicates'),
@@ -153,6 +153,10 @@ CAPABILITY = (
 def test_remaining_impl_and_coherence_capabilities_are_explicit(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text)
+
+
+def test_former_bounded_generic_trait_impl_gap_compiles():
+    assert not compile_rust(FORMER_GENERIC_TRAIT_IMPL).externally_checked
 
 
 @pytest.mark.xdist_group(name='rust-native-reference')

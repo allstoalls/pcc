@@ -157,9 +157,10 @@ CAPABILITY = (
     # test_rust_inherent_local_bounds and test_rust_trait_local_contracts.
     ('relaxed-layout', 'trait A{fn read(&self)->u64;}fn unused<T:?Sized+A>(x:&T)->u64{x.read()}', 'relaxed local-trait parameter layouts'),
     # Exact free-function where control retained as an actual-certified
-    # positive in test_rust_where_bounds; this table contains remaining gaps.
-    ('blanket-impl', 'trait A{}struct R<T>{x:T}impl<T> A for R<T>{}', 'blanket/generic'),
+    # positive in test_rust_where_bounds; this table contains owned gaps, which
+    # a matching check admits.
 )
+FORMER_BLANKET = 'trait A{}struct R<T>{x:T}impl<T> A for R<T>{}'
 
 
 @pytest.mark.parametrize('name,text,message', CAPABILITY)
@@ -168,13 +169,15 @@ def test_remaining_solver_and_layout_capabilities_are_explicit(name, text, messa
         analyze_source(text)
 
 
+def test_former_generic_impl_gap_compiles():
+    assert not compile_rust(FORMER_BLANKET).externally_checked
+
+
 @pytest.mark.xdist_group(name='rust-native-reference')
 @pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
 @pytest.mark.parametrize('name,text,message', CAPABILITY)
-def test_valid_unsupported_bound_forms_are_not_rustc_negative_claims(name, text, message, tmp_path):
-    checked = certify_source(text, tmp_path / name)
-    with pytest.raises(RustError, match=message):
-        compile_rust(text, rustc_check=checked)
+def test_a_matching_check_admits_owned_bound_gaps(name, text, message, tmp_path, monkeypatch):
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 @pytest.mark.integration

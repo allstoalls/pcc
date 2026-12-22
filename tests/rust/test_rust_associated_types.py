@@ -55,7 +55,13 @@ def source(name):
     return Path(__file__).with_name('programs').joinpath(name + '.rs').read_text()
 
 
-POSITIVE_ORIGINALS = (FORMER_CAPABILITY, *(text for _, text in DIRECT_REQUIRED),
+# Former projection gaps: a bound on a trait with an associated type, and a
+# qualified projection of a concrete implementation.
+FORMER_PROJECTIONS = (
+    'trait T{type Item;}fn f<U:T>(x:U)->U{x}',
+    'trait T{type Item;}struct R{x:u64}impl T for R{type Item=u64;}fn f(x:<R as T>::Item)->u64{x}',
+)
+POSITIVE_ORIGINALS = (FORMER_CAPABILITY, *FORMER_PROJECTIONS, *(text for _, text in DIRECT_REQUIRED),
                       *(source(name) for name in PROGRAMS))
 
 
@@ -219,16 +225,17 @@ def test_invalid_associated_obligations_reject_in_owned_semantic_model(name, tex
 
 
 CAPABILITY = (
-    ('generic-projection', 'trait T{type Item;}fn f<U:T>(x:U)->U{x}', 'projection normalization'),
     ('generic-associated', 'trait T{type Item<U>;}', 'generic associated types'),
     ('alias-projection', 'trait T{type A;type B;}struct R{x:u64}impl T for R{type A=u64;type B=Self::A;}', 'alias-to-alias'),
-    ('qualified-projection', 'trait T{type Item;}struct R{x:u64}impl T for R{type Item=u64;}fn f(x:<R as T>::Item)->u64{x}', 'unsupported Rust type'),
-    ('reference-return', 'trait T{type Item;fn get(&self)->&Self::Item;}', 'reference returns'),
     ('concrete-dst', 'trait T{type Item:?Sized;}struct R{x:u64}impl T for R{type Item=str;}', 'unsupported Rust type'),
+)
+# Owned admission has no region for the result; a matching check admits it.
+OWNED_CAPABILITY = (
+    ('reference-return', 'trait T{type Item;fn get(&self)->&Self::Item;}', 'reference returns'),
 )
 
 
-@pytest.mark.parametrize('name,text,message', CAPABILITY)
+@pytest.mark.parametrize('name,text,message', CAPABILITY + OWNED_CAPABILITY)
 def test_remaining_projection_and_layout_domains_are_explicit(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text, moves=False)
@@ -268,6 +275,14 @@ def test_valid_unsupported_associated_forms_remain_capability_gaps(name, text, m
     checked = certify_source(text, tmp_path / name)
     with pytest.raises(RustError, match=message):
         compile_rust(text, rustc_check=checked)
+
+
+@pytest.mark.xdist_group(name='rust-native-reference')
+@pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
+@pytest.mark.parametrize('name,text,message', OWNED_CAPABILITY)
+def test_a_matching_check_admits_reference_results(name, text, message, tmp_path, monkeypatch):
+    from tests.rust.test_rust_local_trait_bounds import checked_owned
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 @pytest.mark.integration

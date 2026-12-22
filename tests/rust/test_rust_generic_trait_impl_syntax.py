@@ -1,11 +1,10 @@
-"""Generic and blanket trait impls are parsed; their instantiation is a gap.
+"""Generic and blanket trait impls keep their written header.
 
 https://doc.rust-lang.org/reference/items/implementations.html#trait-implementations
 `impl<T: Copy> Tr for S<T>`, `impl<'a, I: ?Sized> Tr for &'a mut I where I: Tr`
 are retained with their type/lifetime parameters, self type and where
-predicates (as fallible-streaming-iterator's blanket impls are). Instantiating
-them needs impl selection with coherence checking, which is not implemented:
-that is reported at the `impl`, never silently skipped.
+predicates (as fallible-streaming-iterator's blanket impls are). Coherence,
+selection and instantiation are in test_rust_generic_traits.
 """
 import pytest
 
@@ -31,9 +30,12 @@ def test_generic_and_blanket_trait_impls_are_retained():
     "trait Tr{fn f(self)->u64;} struct S<T>{x:T} impl<T: Copy> Tr for S<T> { fn f(self)->u64{1} } pub fn g(){}",
     "trait Tr{fn f(self)->u64;} struct S<T>{x:T} impl<T> Tr for S<T> where T: Copy { fn f(self)->u64{1} } pub fn g(){}",
 ])
-def test_their_instantiation_is_an_explicit_semantic_gap(source):
-    with pytest.raises(RustError, match='blanket/generic trait impls require impl instantiation and coherence'):
-        compile_rust(source, experimental_rustc_checked=True)
+def test_their_methods_are_instantiated_on_use(source):
+    called = source.replace('pub fn g(){}', 'pub fn g()->u64{S{x:3u64}.f()}')
+    assert 'define' in compile_rust(called, experimental_rustc_checked=True).ir_text
+    unmet = 'struct N{v:u64} ' + source.replace('pub fn g(){}', 'pub fn g()->u64{S{x:N{v:3}}.f()}')
+    with pytest.raises(RustError, match=r'rustc E0599'):
+        compile_rust(unmet, experimental_rustc_checked=True)
 
 
 def test_concrete_trait_impls_still_compile():

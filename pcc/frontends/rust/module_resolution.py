@@ -501,6 +501,11 @@ class ModuleResolution(ModuleNamespaces):
             for trait in module.body.traits:
                 trait.supertraits = tuple((token, self.trait_name(path, module.identity, token))
                                           for token, path in trait.supertraits)
+                trait.module = module.identity
+                trait.parameter_bounds = tuple((token, self.bounds(bounds, module.identity))
+                                               for token, bounds in trait.parameter_bounds)
+                trait.where_predicates = tuple(replace(predicate, bounds=self.bounds(predicate.bounds, module.identity))
+                                               for predicate in trait.where_predicates)
                 trait.associated_types = [replace(associated, bounds=self.bounds(associated.bounds, module.identity))
                                           for associated in trait.associated_types]
                 for function in trait.methods:
@@ -557,12 +562,18 @@ class ModuleResolution(ModuleNamespaces):
         """The crate trait a written trait path denotes from `module`, by its
         (crate-unique) name. A path naming no item stays as written: a
         standard trait, or an unknown one the checker rejects."""
+        if isinstance(path, TypeApplication):
+            return replace(path, name=self.trait_name(path.name, module, token))
         if not isinstance(path, str):
             return path
         if path.lstrip(':').split('::', 1)[0] in {'std', 'core', 'alloc'}:
             return path  # a standard library trait path: the checker's standard markers own it
         declaration = self.resolve(path, 'type', module, token, _optional_final=True)
         if declaration is None:
+            if path in self.trait_declarations:
+                # Its spelling is this crate's identity for another module's
+                # trait, which is not what the path denotes here.
+                raise token.error(f"trait `{path}` is not in scope in this module (rustc E0405)")
             return path
         if not isinstance(declaration.syntax, Trait):
             raise token.error(f"expected trait, found `{path}` (rustc E0404)")

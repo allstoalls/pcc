@@ -162,9 +162,13 @@ def test_actual_rustc_rejects_exact_invalid_placeholder_originals(tmp_path, monk
 
 CAPABILITIES = (
     ('owner', 'struct R<T>{x:T}impl<T>R<T>{fn take(self)->T{self.x}}fn f()->u64{R::<_>::take(R::<u64>{x:1})}', 'only in function/method call type arguments'),
-    ('reference-argument', 'fn id<T>(x:T)->T{x}fn f(p:&u64){id::<_>(p);}', 'generic function reference arguments'),
-    ('reference-pattern', 'fn id<T>(x:T)->T{x}fn f(p:&u64){id::<&_>(p);}', 'generic function reference arguments'),
     ('standard-drop', 'struct R{x:u64}impl Drop for R{fn drop(&mut self){}}fn id<T>(x:T)->T{x}fn f(){id::<_>(R{x:1});}', 'external traits/lang items are not implemented'),
+)
+# A reference instance needs its loans tracked through the callee; only a
+# matching check admits it.
+OWNED_CAPABILITIES = (
+    ('reference-argument', 'fn id<T>(x:T)->T{x}fn f(p:&u64){id::<_>(p);}'),
+    ('reference-pattern', 'fn id<T>(x:T)->T{x}fn f(p:&u64){id::<&_>(p);}'),
 )
 
 
@@ -178,6 +182,20 @@ def test_valid_out_of_scope_placeholders_remain_capabilities_not_rust_rejections
     monkeypatch.setattr(Lowerer, 'lower', lambda *args: pytest.fail('unsupported placeholder reached IR'))
     with pytest.raises(RustError, match=message):
         compile_rust(text, rustc_check=checked)
+
+
+@pytest.mark.parametrize('name,text', OWNED_CAPABILITIES)
+def test_reference_instances_are_an_owned_gap(name, text):
+    with pytest.raises(RustError, match='generic function reference arguments'):
+        compile_rust(text, experimental_rustc_checked=True)
+
+
+@pytest.mark.xdist_group(name='rust-native-reference')
+@pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
+@pytest.mark.parametrize('name,text', OWNED_CAPABILITIES)
+def test_a_matching_check_admits_reference_instances(name, text, tmp_path, monkeypatch):
+    from tests.rust.test_rust_local_trait_bounds import checked_owned
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 @pytest.mark.parametrize('name', REFERENCE_PROGRAMS)

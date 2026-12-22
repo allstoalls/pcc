@@ -171,9 +171,9 @@ def test_guard_borrow_rules_are_decided_without_rustc(name, source, owned, _, mo
 
 
 def test_closures_in_guards_stay_inside_the_closure_boundary():
-    # Closure captures in a guard would need guard-aware capture rules; every
-    # closure is still rejected before the move checker runs.
-    with pytest.raises(RustError, match='closure expressions require closure types, captures'):
+    # Closure captures in a guard need guard-aware owned loans; without a
+    # matching check every closure is rejected before the move checker runs.
+    with pytest.raises(RustError, match='closure captures need owned loans of the enclosing locals'):
         compile_rust('pub fn f(v: u64) -> u64 { match v { x if { let c = |y: u64| y > 1; c(x) } => 1, _ => 0 } }',
                      experimental_rustc_checked=True)
 

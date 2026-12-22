@@ -91,7 +91,6 @@ def test_invalid_trait_originals_reject_before_ir(name, text, message, code, mon
 
 
 @pytest.mark.parametrize('text,message', [
-    ('trait T<U>{}', 'generic traits'),
     ('trait T{fn f()->[Self;1];}', 'Sized/bound'),
     ('struct R<X>{x:X} trait T{fn f()->R<Self>;}', 'Sized/bound'),
     ('trait T:Copy{}', 'supertraits'),
@@ -101,8 +100,6 @@ def test_invalid_trait_originals_reject_before_ir(name, text, message, code, mon
     ('trait T{const N:u64;}', 'associated types'),
     ('unsafe trait T{}', "expected 'fn'"),
     ('trait T{unsafe fn f(self);}', 'safe required'),
-    ('trait T{} struct R<U>{x:U} impl<U> T for R<U>{}', 'blanket/generic'),
-    ('trait T{} impl T for u64{}', 'local nominal'),
     # This exact prior capability control now lives among actual-certified
     # positives in test_rust_local_trait_bounds, not among unsupported syntax.
     ('trait T{} fn f(x:&dyn T){}', 'reference-bearing|unsupported|expected'),
@@ -112,6 +109,14 @@ def test_trait_capability_frontiers_are_not_silent_fallbacks(text, message, monk
     monkeypatch.setattr(Lowerer, 'lower', lambda *args: pytest.fail('unsupported trait reached IR'))
     with pytest.raises(RustError, match=message):
         compile_source(text)
+
+
+@pytest.mark.parametrize('text', [
+    'trait T<U>{}', 'trait T{} struct R<U>{x:U} impl<U> T for R<U>{}', 'trait T{} impl T for u64{}',
+])
+def test_former_generic_and_primitive_frontiers_compile(text):
+    # Execution, overlap and selection are in test_rust_generic_traits.
+    assert 'define' in compile_source(text + 'fn answer()->u64{42}').ir_text
 
 
 @pytest.mark.parametrize('name', REFERENCE_PROGRAMS)

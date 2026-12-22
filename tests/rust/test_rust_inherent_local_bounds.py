@@ -130,11 +130,14 @@ CAPABILITY = (
     # Exact required local-trait method control moved to test_rust_trait_local_contracts.
     # Exact trait-method where originals now checked in test_rust_trait_where_contracts.
     ('method-lifetime', "struct H{x:u64}impl H{fn f<'a,'b>(&self,u:&'a u64)where 'a:'b{}}", 'lifetime and higher-ranked where'),
+)
+# Owned gaps, which a matching check admits.
+OWNED_CAPABILITY = (
     ('relaxed-local', 'trait A{fn n(&self)->u64;}struct H{x:u64}impl H{fn f<U:?Sized+A>(&self,u:&U)->u64{u.n()}}', 'relaxed local-trait parameter layouts'),
 )
 
 
-@pytest.mark.parametrize('name,text,message', CAPABILITY)
+@pytest.mark.parametrize('name,text,message', CAPABILITY + OWNED_CAPABILITY)
 def test_remaining_conditional_and_trait_contract_domains_are_explicit(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text)
@@ -147,6 +150,14 @@ def test_actual_valid_unsupported_forms_are_not_rust_rejections(name, text, mess
     checked = certify_source(text, tmp_path / name)
     with pytest.raises(RustError, match=message):
         compile_rust(text, rustc_check=checked)
+
+
+@pytest.mark.xdist_group(name='rust-native-reference')
+@pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
+@pytest.mark.parametrize('name,text,message', OWNED_CAPABILITY)
+def test_a_matching_check_admits_owned_bound_gaps(name, text, message, tmp_path, monkeypatch):
+    from tests.rust.test_rust_local_trait_bounds import checked_owned
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 @pytest.mark.integration

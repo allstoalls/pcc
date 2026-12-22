@@ -246,10 +246,21 @@ def test_rustc_builds_give_the_same_verdicts(tmp_path):
 
 @pytest.mark.parametrize('source,boundary', [
     (S + A + 'impl Area for S { fn area(&self) -> u64 { self.a } } pub fn f() -> u64 { let s = S { a: 5 }; Area::area(&s) + <S as Area>::area(&s) }', 'needs Self inferred from the arguments, which is not implemented'),
-    (S + 'pub trait Get { type Out; fn get(&self) -> Self::Out; } impl Get for S { type Out = u64; fn get(&self) -> u64 { self.a } } pub fn g<X: Get>(x: &X) -> X::Out { x.get() } pub fn f() -> u64 { let s = S { a: 9 }; g(&s) }', 'require projection normalization, which is not implemented'),
-    ('pub struct Box1<T> { pub v: T } pub trait Val { fn val(&self) -> u64; } impl Val for u64 { fn val(&self) -> u64 { *self } } impl<T: Val> Box1<T> { pub fn get(&self) -> u64 { self.v.val() } } pub fn f() -> u64 { Box1 { v: 3u64 }.get() }', 'trait impl requires a concrete local nominal struct or enum'),
-    ('pub trait Half { fn half(&self) -> u64; } impl Half for u64 { fn half(&self) -> u64 { *self / 2 } } pub fn f() -> u64 { 8u64.half() }', 'trait impl requires a concrete local nominal struct or enum'),
+    ('pub struct Box1<T> { pub v: T } pub trait Val { fn val(&self) -> u64; } impl Val for u64 { fn val(&self) -> u64 { *self } } impl<T: Val> Box1<T> { pub fn get(&self) -> u64 { self.v.val() } } pub fn f() -> u64 { Box1 { v: 3u64 }.get() }', 'shared receiver borrowing of temporaries requires lifetime extension, which is not implemented'),
+    ('pub trait Half { fn half(&self) -> u64; } impl Half for u64 { fn half(&self) -> u64 { *self / 2 } } pub fn f() -> u64 { 8u64.half() }', 'shared receiver borrowing of temporaries requires lifetime extension, which is not implemented'),
 ])
 def test_trait_shapes_beyond_owned_admission_keep_explicit_boundaries(source, boundary):
     with pytest.raises(RustError, match=boundary):
         compile_rust(source)
+
+
+@pytest.mark.xdist_group(name='rust-native-reference')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+@pytest.mark.parametrize('source,expected', [
+    # A projection of a bound, and implementations for a primitive type.
+    (S + 'pub trait Get { type Out; fn get(&self) -> Self::Out; } impl Get for S { type Out = u64; fn get(&self) -> u64 { self.a } } pub fn g<X: Get>(x: &X) -> X::Out { x.get() } pub fn f() -> u64 { let s = S { a: 9 }; g(&s) }', 9),
+    ('pub struct Box1<T> { pub v: T } pub trait Val { fn val(&self) -> u64; } impl Val for u64 { fn val(&self) -> u64 { *self } } impl<T: Val> Box1<T> { pub fn get(&self) -> u64 { self.v.val() } } pub fn f() -> u64 { let b = Box1 { v: 3u64 }; b.get() }', 3),
+    ('pub trait Half { fn half(&self) -> u64; } impl Half for u64 { fn half(&self) -> u64 { *self / 2 } } pub fn f() -> u64 { let x = 8u64; x.half() }', 4),
+])
+def test_former_boundaries_run_with_owned_admission(source, expected, tmp_path, monkeypatch):
+    assert run_owned_u64_function(source, 'f', tmp_path, monkeypatch, experimental_rustc_checked=False) == expected

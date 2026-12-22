@@ -68,8 +68,9 @@ CAPABILITIES=(
     ('struct S<T>{x:T} fn f(){S::<>{x:1};}','empty/inferred'),
     ('struct R<T>{x:T}impl<T>R<T>{fn new(x:T)->Self{Self{x:x}}}fn f()->R<u64>{R::<>::new(1)}','empty/inferred'),
     ('enum E<T>{Some(T)}fn f()->E<u64>{E::Some::<>(1)}','constructor segments'),
-    (ID+'fn f(x:&u64){id::<>(x);}','generic function reference arguments'),
 )
+# Only a matching check admits a reference instance.
+REFERENCE_INSTANCE=ID+'fn f(x:&u64){id::<>(x);}'
 
 
 def source(name):
@@ -127,7 +128,7 @@ def test_invalid_empty_calls_fail_before_lowering(name,text,message,code,monkeyp
         compile_rust(text,experimental_rustc_checked=True)
 
 
-@pytest.mark.parametrize('text,message',CAPABILITIES)
+@pytest.mark.parametrize('text,message',CAPABILITIES+((REFERENCE_INSTANCE,'generic function reference arguments'),))
 def test_empty_lists_do_not_expand_owner_constructor_or_reference_substitution(text,message):
     from tests.rust.analysis_only import analyze_source
     with pytest.raises(RustError,match=message):
@@ -174,6 +175,8 @@ def test_actual_rustc_accepts_exact_empty_call_originals(tmp_path):
     checked=certify_source(source(PROGRAMS[-1]),tmp_path/'reference')
     compiled=checked.compile_owned()
     assert compiled.externally_checked and not compiled.borrow_checked_by_pcc
+    checked=certify_source(REFERENCE_INSTANCE,tmp_path/'reference-instance')
+    assert checked.compile_owned().emit_object().startswith(b'\x7fELF')
     for index,(text,message) in enumerate(CAPABILITIES):
         checked=certify_source(text,tmp_path/('capability-'+str(index)))
         with pytest.raises(RustError,match=message):

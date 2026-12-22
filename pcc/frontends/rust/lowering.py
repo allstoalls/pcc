@@ -10,7 +10,7 @@ from .semantics import Binding, Checker, NEVER
 from .syntax import Expr, Function
 from .targets import RustTarget
 from .types import RUST_CHAR, RUST_U8
-from .types import STATIC_STR, DynTrait, is_borrowed_str, FixedArrayType, SharedReference, TupleType, integer_bits
+from .types import STATIC_STR, ClosureType, DynTrait, is_borrowed_str, FixedArrayType, SharedReference, TupleType, integer_bits
 
 
 def ir_type(ty: str, pointer_bits=None):
@@ -57,6 +57,8 @@ class Lowerer:
         self.iteration_scopes: list[ArrayIterationScope] = []
         self.builder = None
         self.function = None
+        self.closure_functions: dict[str, object] = {}
+        self.pending_closures: list[object] = []
 
     def type(self, ty):
         if ty == STATIC_STR or is_borrowed_str(ty):
@@ -71,6 +73,9 @@ class Lowerer:
                 from .trait_objects import fat_type
                 return fat_type(self, ty.referent)
             return self.type(ty.referent).as_pointer()
+        if isinstance(ty, ClosureType):
+            from .closures import storage_type
+            return storage_type(self, ty)
         if self.checker.aggregate(ty):
             # An implementation-private Rust storage choice, not rustc layout
             # or a promise that repr(Rust) has the C ABI. Foreign aggregates
@@ -182,31 +187,49 @@ class Lowerer:
         for fn in self.functions:
             if fn.body is None:
                 continue
-            self.function = self.declarations[fn.identity]
-            self.builder = ir.IRBuilder(self.function.append_basic_block("entry"))
-            self.slots = {}
-            self.temps = {}
-            self.loops = []
-            self.iteration_scopes = []
+            self.enter(self.declarations[fn.identity])
             args = iter(self.function.args)
             for binding in self.checker.parameters[fn.identity]:
                 self.allocate(binding)
                 if binding.ty != "()":
                     self.builder.store(next(args), self.slots[binding.serial])
-            self.allocate_locals(fn.body)
-            value = self.expression(fn.body)
-            if not self.builder.block.is_terminated:
-                if fn.result == "()":
-                    self.builder.ret_void()
-                else:
-                    self.builder.ret(value)
+            self.finish_body(fn.body, fn.result)
+            # A closure is lowered after the function that creates or calls
+            # it, in its own function state; its body may use further ones.
+            while self.pending_closures:
+                from .closures import lower_body
+                lower_body(self, self.pending_closures.pop(0))
         return self.module
+
+    def enter(self, function):
+        self.function = function
+        self.builder = ir.IRBuilder(function.append_basic_block("entry"))
+        self.slots = {}
+        self.temps = {}
+        self.loops = []
+        self.iteration_scopes = []
+
+    def finish_body(self, body, result):
+        self.allocate_locals(body)
+        value = self.expression(body)
+        if not self.builder.block.is_terminated:
+            if result == "()":
+                self.builder.ret_void()
+            else:
+                self.builder.ret(value)
 
     def allocate(self, binding: Binding) -> None:
         if binding.ty != "()":
             self.slots[binding.serial] = self.builder.alloca(self.type(binding.ty), name=binding.name)
 
     def allocate_locals(self, expr: Expr) -> None:
+        if expr.kind == "closure":
+            self.temps[id(expr)] = self.builder.alloca(self.type(expr.ty), name="closure")
+            return  # Its body has a function of its own.
+        if (expr.kind == "enum_as_ref" or expr.kind == "call_value" and isinstance(expr.children[0].ty, ClosureType)
+                and self.checker.place(expr.children[0]) is None):
+            stored = expr if expr.kind == "enum_as_ref" else expr.children[0]
+            self.temps[id(expr)] = self.builder.alloca(self.type(stored.ty), name="operand")
         if expr.kind == "let":
             self.allocate(expr.binding)
         if expr.kind == "for":
@@ -533,6 +556,16 @@ class Lowerer:
             if self.builder.block.is_terminated:
                 return None
             return self.builder.neg(value) if expr.value == "-" else self.builder.not_(value)
+        if kind == "closure":
+            from .closures import lower_closure
+            return lower_closure(self, expr)
+        if kind == "call_value":
+            from .closures import lower_call
+            return lower_call(self, expr)
+        if kind == "enum_as_ref":
+            return self.payload_references(expr)
+        if kind == "saturating":
+            return self.saturating(expr)
         if kind == "core_primitive_min":
             # Rust call operands are evaluated once, left to right. The
             # primitive Ord comparison is signed exactly for signed integers.
@@ -663,6 +696,52 @@ class Lowerer:
             self.builder.branch(target.break_block if kind == "break" else target.continue_block)
             return None
         raise expr.token.error(f"unsupported lowering node {kind}")
+
+    def payload_references(self, expr):
+        """Option/Result as_ref: the same variant holding a pointer to its
+        payload in place. An inactive payload's pointer stays zero."""
+        source = self.expression(expr.children[0])
+        if self.builder.block.is_terminated:
+            return None
+        zero = ir.Constant(ir.IntType(32), 0)
+        owner = expr.children[0].ty.referent
+        enum = self.checker.enums[owner]
+        storage = self.temps[id(expr)]
+        self.builder.store(ir.Constant(self.type(expr.ty), None), storage)
+        tag = self.builder.load(self.builder.gep(source, [zero, zero]))
+        self.builder.store(tag, self.builder.gep(storage, [zero, zero]))
+        for index, variant in enumerate(enum.payloads, start=1):
+            path = [zero, ir.Constant(ir.IntType(32), index), zero]
+            payload = self.builder.gep(source, path)
+            active = self.builder.icmp_unsigned("==", tag, ir.Constant(tag.type, enum.discriminants[variant]))
+            self.builder.store(self.builder.select(active, payload, ir.Constant(payload.type, None)),
+                               self.builder.gep(storage, path))
+        return self.builder.load(storage)
+
+    def saturating(self, expr):
+        """saturating_add/saturating_sub: the wrapped result, or the bound
+        the exact result lies beyond."""
+        from .semantics import bounds
+        left = self.expression(expr.children[0])
+        if self.builder.block.is_terminated:
+            return None
+        right = self.expression(expr.children[1])
+        if self.builder.block.is_terminated:
+            return None
+        b, ty = self.builder, expr.ty
+        low, high = (ir.Constant(left.type, bound) for bound in bounds(ty, self.target.pointer_bits))
+        subtract = expr.value == "saturating_sub"
+        wrapped = b.sub(left, right) if subtract else b.add(left, right)
+        if not ty.startswith("i"):
+            return (b.select(b.icmp_unsigned("<", left, right), low, wrapped) if subtract else
+                    b.select(b.icmp_unsigned("<", wrapped, left), high, wrapped))
+        zero = ir.Constant(left.type, 0)
+        # Signed overflow happened exactly when the wrapped result moved
+        # against the right operand's sign.
+        negative = b.icmp_signed("<", right, zero)
+        moved_down = b.icmp_signed("<", wrapped, left)
+        overflow = b.xor(b.icmp_signed(">", right, zero) if subtract else negative, moved_down)
+        return b.select(overflow, b.select(b.icmp_signed("<", left, zero), low, high), wrapped)
 
     def finish_iteration_scopes(self, depth):
         """Retire only the scopes actually crossed by this control-flow edge.

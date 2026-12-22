@@ -249,15 +249,22 @@ def test_no_implementation_is_required_for_an_independently_checked_default(text
 
 # The former self-sized row is a checked positive in test_rust_self_sized_predicates.
 CAPABILITY = (
+    # Owned admission has no region for the result; a matching check admits it.
     ('reference-return', 'trait T{fn value(&self)->&Self{self}}', 'reference returns'),
-    ('generic-trait', 'trait T<U>{fn value(&self,x:U)->U{x}}', 'generic traits'),
 )
+FORMER_GENERIC_TRAIT = 'trait T<U>{fn value(&self,x:U)->U{x}}'
 
 
 @pytest.mark.parametrize('name,text,message', CAPABILITY)
 def test_unimplemented_default_body_contracts_still_fail_explicitly(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text, moves=False)
+
+
+def test_former_generic_trait_gap_checks_its_default_body():
+    assert not compile_rust(FORMER_GENERIC_TRAIT).externally_checked
+    with pytest.raises(RustError, match='type mismatch'):
+        compile_rust(FORMER_GENERIC_TRAIT.replace('{x}', '{true}'))
 
 
 @pytest.mark.xdist_group(name='rust-native-reference')
@@ -322,10 +329,9 @@ def test_default_token_cannot_authorize_changed_original_or_options(tmp_path, mo
 @pytest.mark.xdist_group(name='rust-native-reference')
 @pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
 @pytest.mark.parametrize('name,text,message', CAPABILITY)
-def test_valid_unsupported_default_contracts_remain_certified_gaps(name, text, message, tmp_path):
-    checked = certify_source(text, tmp_path / name)
-    with pytest.raises(RustError, match=message):
-        compile_rust(text, rustc_check=checked)
+def test_a_matching_check_admits_owned_default_gaps(name, text, message, tmp_path, monkeypatch):
+    from tests.rust.test_rust_local_trait_bounds import checked_owned
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 @pytest.mark.integration

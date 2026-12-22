@@ -38,11 +38,10 @@ GAPS = (
      'where Self predicates naming local traits'),
     ('inherent-method-self-predicate', 'pub struct R{pub v:u64}impl R{pub fn value(&self)->u64 where Self:Sized{self.v}}',
      'where Self predicates on implementation methods'),
-    # The unchanged project predicate `F: FnMut(&Self::Item) -> bool` parses;
-    # its closure-trait obligation remains explicit.
-    ('fn-trait-bound-sugar', 'pub fn f<F>(f:F)->u64 where F:FnMut(u64)->bool{0}',
-     'standard Fn-family closure-trait obligations require closure traits'),
 )
+# A closure trait beside the predicate, as in the project; only a matching
+# check admits closures.
+FN_BOUND = 'pub fn f<F>(f:F)->u64 where F:FnMut(u64)->bool{0}'
 
 
 def source(name):
@@ -108,6 +107,18 @@ def test_actual_same_input_check_precedes_owned_object(name, tmp_path):
     checked = certify_source(text, tmp_path / 'certifier')
     result = compile_rust(text, rustc_check=checked)
     assert result.emit_object().startswith(b'\x7fELF')
+
+
+def test_fn_bounds_beside_self_predicates_are_an_owned_gap():
+    with pytest.raises(RustError, match='standard Fn-family closure-trait obligations need closure captures'):
+        analyze_source(FN_BOUND, moves=False)
+
+
+@pytest.mark.xdist_group(name='rust-native-reference')
+@pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
+def test_a_matching_check_admits_fn_bounds(tmp_path):
+    checked = certify_source(FN_BOUND, tmp_path / 'fn-bound')
+    assert compile_rust(FN_BOUND, rustc_check=checked).emit_object().startswith(b'\x7fELF')
 
 
 @pytest.mark.xdist_group(name='rust-native-reference')

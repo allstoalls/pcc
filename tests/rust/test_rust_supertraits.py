@@ -135,7 +135,7 @@ def test_context_supertraits_preserve_privacy_target_and_lexical_scope(text,mess
     ('trait B:?Sized{}','relaxed'),
     ("trait B:'static{}",'lifetime'),
     ('trait A{}trait B:A<u64>{}','generic supertraits'),
-    ('trait B where Self:Copy{}','where constraints'),
+    ('trait B where Self:Copy{}','external/builtin trait loading'),
     ('trait B:Copy{}','external/builtin trait loading'),
 ])
 def test_remaining_supertrait_and_builtin_dependencies_are_explicit(text,message):

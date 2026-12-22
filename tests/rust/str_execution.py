@@ -151,6 +151,8 @@ def _link_u64_observer(result, symbol, target):
 
 def _run_u64_image(image, tmp_path):
     binary = tmp_path / 'owned-u64'
+    # macOS caches a signature per file: a second image needs a new file.
+    binary.unlink(missing_ok=True)
     binary.write_bytes(image)
     binary.chmod(0o700)
     run = subprocess.run([str(binary)], capture_output=True, timeout=10)

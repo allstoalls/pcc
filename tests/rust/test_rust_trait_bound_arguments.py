@@ -4,9 +4,10 @@ https://doc.rust-lang.org/reference/trait-bounds.html
 https://doc.rust-lang.org/reference/paths.html#paths-in-expressions (GenericArgs)
 `I: Iterator<Item = Result<&'a T, E>>` (fallible-streaming-iterator's
 `convert`) parses: lifetimes, type arguments and `Name = Type` constraints
-are retained in source order on the bound. No trait or projection solving
-consumes them, so every semantic use is an explicit boundary. Each verdict
-below was compared with local rustc 1.92.0.
+are retained in source order on the bound. Bounds on generic traits and on
+the core Iterator traits are solved (test_rust_generic_traits); arguments on
+other standard traits stay an explicit boundary. Each verdict below was
+compared with local rustc 1.92.0.
 """
 import shutil
 import subprocess
@@ -57,9 +58,10 @@ def test_misordered_bound_arguments_are_parse_errors(source, message):
 
 
 @pytest.mark.parametrize('source,message', [
-    ('pub fn f<I: Iterator<Item = u64>>(i: I) {}', GAP),
-    ('pub fn f<T>(t: T) where T: Iterator<Item = u64> {}', GAP),
     ('pub fn f<T: Copy<u8>>(t: T) {}', GAP),
+    ('pub fn f<T: Into<u8>>(t: T) {}', GAP),
+    ('pub fn f<T: Iterator<u8>>(t: T) {}', r'rustc E0107'),
+    ('pub fn f<T: Iterator<Items = u8>>(t: T) {}', r'rustc E0220'),
     # Valid since Rust 1.79 (associated type bounds), but not modeled here.
     ('pub fn f<T: Iterator<Item: Copy>>(t: T) {}', 'associated type bounds are not implemented'),
     ('pub fn f<T: Fn(u8)<u8>>(t: T) {}', 'Fn-family sugar takes no further generic arguments'),
@@ -67,6 +69,14 @@ def test_misordered_bound_arguments_are_parse_errors(source, message):
 def test_semantic_uses_stay_explicit(source, message):
     with pytest.raises(RustError, match=message):
         compile_rust(source, experimental_rustc_checked=True)
+
+
+@pytest.mark.parametrize('source', [
+    'pub fn f<I: Iterator<Item = u64>>(i: I) {}',
+    'pub fn f<T>(t: T) where T: Iterator<Item = u64> {}',
+])
+def test_former_iterator_constraint_gaps_compile(source):
+    assert not compile_rust(source).externally_checked
 
 
 @pytest.mark.xdist_group(name='rust-native-reference')

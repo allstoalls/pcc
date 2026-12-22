@@ -4086,15 +4086,34 @@
     },
     {
       "id": "rust.capability.5b94bfcc10f1",
-      "title": "trait impls and impl constraints are not implemented",
+      "title": "Generic and blanket trait implementations and impl constraints",
       "chapter_ids": [
         "rust.ref.6.14"
       ],
-      "scope": "Remaining generic/blanket trait implementations and impl constraints are explicitly unimplemented. Concrete local static trait implementations are separately qualified under rust.traits.static-local-impls; this row no longer means all trait impls are absent.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
+      "scope": "Implemented in pcc/frontends/rust/trait_solver.py for owners and arguments without references; the gaps are listed in pcc/frontends/rust/README.md under Trait selection, coherence and instantiation. No retained reference run qualifies this row yet. Concrete local static trait implementations are separately qualified under rust.traits.static-local-impls.",
+      "tests": [
+        "tests/rust/test_rust_generic_traits.py"
+      ],
       "diagnostics": [],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c27824d70e495f23f4c59a87cbb2479cfffbf5068bed009923e28f5aab98ed08",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/core_library.py",
+            "sha256": "e2861f3e13d1e69102dae7e96fc4e2315e4babe7c1cb2c246d6aab9b3c89302f"
+          },
+          {
+            "path": "pcc/frontends/rust/trait_solver.py",
+            "sha256": "322f9ab7a5e4cec7992153492eb28f10b1cfb0dd67947e889e2194f11321a08a"
+          },
+          {
+            "path": "pcc/frontends/rust/traits.py",
+            "sha256": "141dad98eb780b429aea9ca599d12855f47816c9fee947f1574bfc15e9b08505"
+          }
+        ]
+      }
     },
     {
       "id": "rust.capability.f49193c1c2ca",
@@ -4984,15 +5003,6 @@
       {
         "message": "visibility and attributes on impl blocks are not implemented",
         "feature_id": "rust.capability.a8ca231e8795",
-        "source": {
-          "path": "pcc/frontends/rust/syntax.py",
-          "sha256": "4c95eedfc1e73347a4d0101c32fe03470d2799b05ff1cd0dc4915d5c393a0216"
-        },
-        "reason": "Current source-bound message-only boundary; no stable diagnostic code is claimed."
-      },
-      {
-        "message": "generic traits and blanket/generic trait impls are not implemented",
-        "feature_id": "rust.capability.5b94bfcc10f1",
         "source": {
           "path": "pcc/frontends/rust/syntax.py",
           "sha256": "4c95eedfc1e73347a4d0101c32fe03470d2799b05ff1cd0dc4915d5c393a0216"

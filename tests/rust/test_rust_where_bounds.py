@@ -193,11 +193,14 @@ CAPABILITY = (
     ('generic-trait', 'fn f<T>()where T:Into<u64>{}', 'generic arguments and associated item constraints on trait bounds'),
     ('parenthesized-bound', 'fn f<T>(x:T)where T:(Copy){}', 'parenthesized trait bounds'),
     ('dst', 'fn f<T>(x:&T)where T:?Sized{}fn g(x:&[u64]){f(x)}', 'slice types'),
+)
+# Owned gaps, which a matching check admits.
+OWNED_CAPABILITY = (
     ('local-relaxed', 'trait A{fn n(&self)->u64;}fn f<T>(x:&T)->u64 where T:?Sized+A{x.n()}', 'relaxed local-trait parameter layouts'),
 )
 
 
-@pytest.mark.parametrize('name,text,message', CAPABILITY)
+@pytest.mark.parametrize('name,text,message', CAPABILITY + OWNED_CAPABILITY)
 def test_unimplemented_predicate_domains_remain_explicit(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text)
@@ -210,6 +213,14 @@ def test_valid_unsupported_predicates_are_not_rust_rejection_claims(name, text, 
     checked = certify_source(text, tmp_path / name)
     with pytest.raises(RustError, match=message):
         compile_rust(text, rustc_check=checked)
+
+
+@pytest.mark.xdist_group(name='rust-native-reference')
+@pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
+@pytest.mark.parametrize('name,text,message', OWNED_CAPABILITY)
+def test_a_matching_check_admits_owned_bound_gaps(name, text, message, tmp_path, monkeypatch):
+    from tests.rust.test_rust_local_trait_bounds import checked_owned
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 def test_predicate_and_combined_bound_limits_remain_bounded():

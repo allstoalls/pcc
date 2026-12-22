@@ -33,7 +33,7 @@ from .semantics import INTEGERS, SHIFTS, bounds, cast_constant, shift_overflows,
 from .types import TupleType
 
 UNKNOWN = object()
-BOUNDARY_KINDS = frozenset({"call", "method_call", "index"})
+BOUNDARY_KINDS = frozenset({"call", "method_call", "index", "call_value", "saturating", "enum_as_ref"})
 
 
 def borrowed_locals(checker, body):
@@ -48,6 +48,9 @@ def borrowed_locals(checker, body):
         elif expr.kind == "match" and any(arm.kind == "match_guard" for arm in expr.children[1:]):
             if not checker.through_reference(expr.children[0]):
                 place = checker.place(expr.children[0])  # guards fake-borrow the scrutinee
+        elif expr.kind == "closure":
+            from .closures import MOVE
+            borrowed.update(binding.serial for binding, mode in expr.binding.captures if mode != MOVE)
         if place is not None:
             borrowed.add(place[0].serial)
         pending.extend(expr.children)
@@ -84,8 +87,10 @@ class KnownPanics:
         self.pointer_bits = checker.pointer_bits
 
     def check(self, functions):
-        for function in functions:
-            if function.body is None:
+        # A default body is linted where it is declared: a generic
+        # implementation's inherited copy is only an unchecked template.
+        for function in [*functions, *self.checker.traits.defaults.checked]:
+            if function.body is None or function.inherited_template:
                 continue
             self.once = {serial for serial, count in assignment_counts(function.body).items() if count == 1}
             self.borrowed = borrowed_locals(self.checker, function.body)
@@ -223,6 +228,12 @@ class KnownPanics:
                 self.boundary()
                 if matched is True and arm.kind != "match_guard":
                     break
+            return UNKNOWN
+        if kind == "closure":
+            # A body of its own: the enclosing locals are captures there.
+            enclosing, self.env = self.env, {}
+            self.value(children[0])
+            self.env = enclosing
             return UNKNOWN
         if kind == "match_guard":
             self.value(children[0])

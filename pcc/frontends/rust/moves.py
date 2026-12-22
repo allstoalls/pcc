@@ -495,7 +495,7 @@ class MoveChecker:
             self.check_function(function)
 
     def check_function(self, function) -> None:
-        if function.body is None:
+        if function.body is None or function.inherited_template:
             return
         from .regions import signature_regions
         regions, self.out_regions = signature_regions(function, self.checker)

@@ -4,7 +4,7 @@ https://doc.rust-lang.org/reference/items/associated-items.html#associated-funct
 https://doc.rust-lang.org/error_codes/E0276.html
 https://doc.rust-lang.org/reference/trait-bounds.html#sized
 Required canonical call contracts remain separate from impl body assumptions;
-Generic impls and DST remain gaps; default bodies and where contracts have
+DST remains a gap; default bodies, where contracts and generic impls have
 separate tests.
 The analysis helper produces facts only. Every public marker/reference positive
 needs a genuine source/options-bound rustc token before owned code generation.
@@ -186,13 +186,13 @@ def test_exact_old_local_signature_controls_are_actual_checked_positives(name, t
     checked_owned(text, tmp_path / name, monkeypatch)
 
 
+FORMER_GENERIC_IMPL = 'struct R<X>{x:X}trait T{fn f<U:Copy>(u:U)->U;}impl<X>T for R<X>{fn f<U:Copy>(u:U)->U{u}}'
 CAPABILITY = (
     # Exact local Copy/Sized inputs are certified positives below.
     ('clone', 'trait T{fn f<U:Clone>(u:U)->U;}', 'only canonical'),
     # Exact trait-method where originals now checked in test_rust_trait_where_contracts.
     # Exact default-body original is retained as a noncertifying model and
     # an actual-checked positive in test_rust_default_methods.
-    ('generic-impl', 'struct R<X>{x:X}trait T{fn f<U:Copy>(u:U)->U;}impl<X>T for R<X>{fn f<U:Copy>(u:U)->U{u}}', 'blanket/generic'),
     ('dst', 'struct R{x:u64}trait T{fn f<U:?Sized>(&self,u:&U);}impl T for R{fn f<U:?Sized>(&self,u:&U){}}fn f(s:&[u64]){R{x:0}.f(s)}', 'slice types'),
 )
 
@@ -201,6 +201,12 @@ CAPABILITY = (
 def test_excluded_trait_contexts_fail_in_analysis_without_lowering(name, text, message):
     with pytest.raises(RustError, match=message):
         analyze_source(text)
+
+
+def test_former_generic_impl_gap_keeps_its_method_bound():
+    assert not compile_rust(FORMER_GENERIC_IMPL).externally_checked
+    with pytest.raises(RustError, match=r'rustc E0276'):
+        compile_rust(FORMER_GENERIC_IMPL.replace('trait T{fn f<U:Copy>', 'trait T{fn f<U>'))
 
 
 @pytest.mark.xdist_group(name='rust-native-reference')

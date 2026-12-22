@@ -60,7 +60,7 @@ def compile_source(source):
     ('struct R{x:i64} impl R{fn f(self){}} fn g(){R::f();}', 'expects 1 arguments'),
     ('struct R{x:i64} impl R{fn f(self){}} fn g(r:R){r.nope();}', 'unknown inherent'),
     ('struct R{x:i64} impl R{unsafe fn f(self){}} fn g(r:R){r.f();}', 'unsafe context'),
-    ('#[repr(C)] struct R{x:i64} impl R{fn f(self){}} fn g(r:&R){r.f();}', 'autoderef'),
+    ('#[repr(C)] struct R{x:i64} impl R{fn f(self){}} fn g(r:&R){r.f();}', 'cannot move a value receiver out of a shared reference'),
 ])
 def test_invalid_or_unimplemented_impls_and_methods_fail_before_ir(source, message, monkeypatch):
     from pcc.frontends.rust.lowering import Lowerer

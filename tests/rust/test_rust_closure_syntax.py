@@ -1,4 +1,4 @@
-"""Closure-family syntax parses; its semantics remain explicit gaps.
+"""Closure-family syntax, and the gap it leaves without a rustc check.
 
 Rust Reference:
 https://doc.rust-lang.org/reference/trait-bounds.html (parenthesized Fn sugar)
@@ -8,9 +8,10 @@ https://doc.rust-lang.org/error_codes/E0658.html, E0531.html
 `Fn(A) -> R` sugar names a standard closure trait; a closure expression has a
 unique anonymous type implementing those traits from its captures; and an
 unqualified `Some(e)` pattern resolves through the value namespace to a prelude
-variant. Finite owned Option/Result constructors and patterns are implemented;
-closure types, captures and Fn-family trait obligations remain explicit gaps. The unchanged fallible-streaming-iterator crate uses all
-three before its next parser boundary.
+variant. Captures are loans that PCC does not check itself, so closures and
+Fn-family obligations are explicit gaps in owned admission and compile under a
+matching rustc check (test_rust_closures). The unchanged
+fallible-streaming-iterator crate uses all three.
 """
 from pathlib import Path
 import re
@@ -22,8 +23,8 @@ from pcc.frontends.rust.syntax import CallableSignature, Parser, Pattern
 from pcc.frontends.rust.types import SharedReference, TupleType
 from tests.rust.certification_support import actual_check_prerequisite, certify_source
 
-BOUND_GAP = 'standard Fn-family closure-trait obligations require closure traits, which are not implemented'
-CLOSURE_GAP = 'closure expressions require closure types, captures and Fn-family closure traits, which are not implemented'
+BOUND_GAP = 'standard Fn-family closure-trait obligations need closure captures as owned loans, which are not implemented'
+CLOSURE_GAP = 'closure captures need owned loans of the enclosing locals, which are not implemented'
 PRELUDE_GAP = 'standard enum variant pattern does not match the scrutinee type'
 UNQUALIFIED_GAP = 'unqualified tuple-struct/variant patterns require value-namespace pattern resolution'
 SUGAR_ONLY = 'parenthesized arguments are only Fn, FnMut and FnOnce trait sugar'
@@ -50,7 +51,8 @@ PATTERNS = (
     ('fn f(){match g(){Ok(x)=>x,Err(_)=>0};}', 'Ok', 1),
     ('fn f(){if let Local(a,b,)=g(){}}', 'Local', 2),
 )
-# Valid Rust: rustc accepts each unchanged original; PCC keeps an explicit gap.
+# Valid Rust: rustc accepts each unchanged original. The message is PCC's gap
+# without that check, or None.
 VALID = (
     ('where-fn-mut', 'pub fn f<F>(f:F)->u64 where F:FnMut(u64)->bool{0}', BOUND_GAP),
     ('inline-ops-path', 'pub fn f<F:core::ops::Fn(u64,u8,)->(u64,u8)>(f:F)->u64{0}', BOUND_GAP),
@@ -205,14 +207,19 @@ def test_original_project_lines_are_unchanged():
 @pytest.mark.integration
 @pytest.mark.xdist_group(name='rust-native-reference')
 @pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
-def test_actual_rustc_accepts_closure_family_originals_with_explicit_owned_gap(tmp_path):
-    for name, text, message in VALID:
+def test_actual_rustc_check_admits_closure_family_originals(tmp_path):
+    for name, text, _ in VALID:
         checked = certify_source(text, tmp_path / name)
-        if message is None:
-            assert checked.compile_owned().emit_object().startswith(b'\x7fELF')
-        else:
-            with pytest.raises(RustError, match=message if '|' in message else re.escape(message)):
-                checked.compile_owned()
+        assert checked.compile_owned().emit_object().startswith(b'\x7fELF')
+
+
+@pytest.mark.parametrize('name,text,message', VALID, ids=[row[0] for row in VALID])
+def test_closure_family_originals_without_a_check(name, text, message):
+    if message is None:
+        assert not compile_rust(text).externally_checked
+    else:
+        with pytest.raises(RustError, match=re.escape(message)):
+            compile_rust(text)
 
 
 @pytest.mark.integration

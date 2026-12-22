@@ -13,7 +13,8 @@ from dataclasses import replace
 from pcc.support.instantiation import InstanceRegistry
 from .generics import PRIMITIVES, bounded_type, children, substitute
 from .moves import MoveChecker
-from .types import FixedArrayType, SharedReference, TupleType, TypeApplication, TypeParameter
+from .trait_solver import trait_arguments, trait_name
+from .types import ClosureType, FixedArrayType, SharedReference, TupleType, TypeApplication, TypeParameter
 
 MAX_FUNCTION_INSTANCES = 128
 
@@ -26,7 +27,11 @@ def type_code(ty):
         return ['tuple', [type_code(item) for item in ty.elements]]
     if isinstance(ty, TypeApplication):
         return ['data', ty.name, [type_code(item) for item in ty.arguments]]
-    if isinstance(ty, (TypeParameter, SharedReference)):
+    if isinstance(ty, SharedReference):
+        return ['reference', ty.mutable, type_code(ty.referent)]
+    if isinstance(ty, ClosureType):
+        return ['closure', ty.identity]
+    if isinstance(ty, TypeParameter):
         raise AssertionError('non-concrete value type reached function symbol encoding')
     return ['name', ty]
 
@@ -48,30 +53,53 @@ class GenericFunctions:
                 raise parameter.error('generic parameters shadowing primitive names are not implemented')
             scope[parameter.text] = TypeParameter('function ' + function.declaration_name,
                                                   index, parameter.text)
-        marker_bounds = self.checker.traits.prepare_function_bounds(function, scope)
-        self.checker.standard_markers.prepare(replace(function, parameter_bounds=marker_bounds,
-                                                      where_predicates=()), scope)
-        self.checker.methods.inherit_contract(function, scope)
+        traits, own = self.checker.traits, dict(scope)
+        implementation = function.implementation
+        # The impl's contract is known before Self and Self::Item are, and
+        # those before the function's own bounds, which may mention them.
+        inherited = tuple(scope.values())[:function.owner_parameter_count]
+        for parameter in scope.values():
+            traits.solver.forget(parameter)
+        if implementation is not None:
+            traits.solver.inherit(self.owner_parameters(implementation), inherited)
+            scope.update(self.owner_scope(function, inherited))
+        traits.prepare_function_bounds(function, own, scope, inherited=inherited)
         self.bound_calls[function.declaration_name] = {}
-        self.parameters[function.declaration_name] = tuple(scope.values())
+        self.parameters[function.declaration_name] = tuple(own.values())
         if function.type_parameters:
             self.raw_bodies[function.declaration_name] = deepcopy(function.body)
-        if function.implementation is not None:
-            owner_scope = {p.text: scope[p.text] for p in function.implementation.type_parameters}
-            scope['Self'] = self.checker.generics.normalize_owner(function.implementation, function.token, owner_scope)
-            if function.implementation.trait is not None:
-                scope.update(self.checker.traits.associated.scope(function.implementation.trait, scope['Self']))
         return scope
+
+    def owner_parameters(self, implementation):
+        """The parameters an implementation's own bounds were declared on."""
+        if implementation.trait is None:
+            return self.checker.methods.parameters[implementation]
+        return self.checker.traits.solver.by_implementation[id(implementation)].parameters
+
+    def owner_scope(self, function, arguments):
+        """Self, and Self::Item in a trait implementation, for the
+        implementation's own type arguments (its leading parameters)."""
+        implementation = function.implementation
+        if implementation is None:
+            return {}
+        if implementation.trait is None:
+            written = {parameter.text: argument for parameter, argument in
+                       zip(implementation.type_parameters, arguments)}
+            return {'Self': self.checker.generics.normalize_owner(implementation, function.token, written)}
+        traits = self.checker.traits
+        template = traits.solver.by_implementation[id(implementation)]
+        bindings = template.bindings(arguments)
+        owner, trait = substitute(template.owner, bindings), substitute(template.trait, bindings)
+        # A default body names the parameters of its own trait instead.
+        declared = traits.trait_parameters[trait_name(trait)] if function.default_source is not None else ()
+        return {**{parameter.name: argument for parameter, argument in zip(declared, trait_arguments(trait))},
+                'Self': owner, **traits.associated.scope(trait, owner)}
 
     def scope(self, function, arguments=None):
         parameters = self.parameters[function.declaration_name]
-        scope = {parameter.name: value for parameter, value in
-                 zip(parameters, parameters if arguments is None else arguments)}
-        if function.implementation is not None:
-            owner_scope = {p.text: scope[p.text] for p in function.implementation.type_parameters}
-            scope['Self'] = self.checker.generics.normalize_owner(function.implementation, function.token, owner_scope)
-            if function.implementation.trait is not None:
-                scope.update(self.checker.traits.associated.scope(function.implementation.trait, scope['Self']))
+        arguments = parameters if arguments is None else arguments
+        scope = {parameter.name: value for parameter, value in zip(parameters, arguments)}
+        scope.update(self.owner_scope(function, arguments))
         return scope
 
     def select(self, function, arguments, token, *, normalized=False):
@@ -95,12 +123,14 @@ class GenericFunctions:
             pending = [argument]
             while pending:
                 ty = pending.pop()
-                if isinstance(ty, SharedReference):
+                if isinstance(ty, SharedReference) and not self.checker.externally_checked:
                     raise token.error('generic function reference arguments require lifetime/escape analysis, which is not implemented')
                 pending.extend(children(ty))
-            self.checker.valid_type(argument, token, allow_reference=False, require_sized=False)
+            self.checker.valid_type(argument, token, allow_reference=self.checker.externally_checked,
+                                    require_sized=False)
         self.checker.standard_markers.check_call(self.parameters[function.declaration_name], arguments, token)
-        self.checker.traits.check_function_call(self.parameters[function.declaration_name], arguments, token)
+        self.checker.traits.check_function_call(self.parameters[function.declaration_name], arguments, token,
+                                                self.checker.traits.signature_bindings(function))
         bindings = dict(zip(self.parameters[function.declaration_name], arguments))
         params = [(name, substitute(ty, bindings), mutable) for name, ty, mutable in function.params]
         result = substitute(function.result, bindings)
@@ -127,15 +157,35 @@ class GenericFunctions:
             self.checker.valid_type(ty, name)
         return self.instances.request(key, instance, token).value
 
-    def remember_bound_call(self, expression, function):
-        if function.bound_trait is None:
-            return
+    def remember_bound_call(self, expression, function, arguments=()):
+        """Pin the trait item an abstract body selected at one source call."""
         current = self.checker.current_function
+        if function.bound_trait is None:
+            from .call_inference import pending_integer
+            if not any(pending_integer(argument) for argument in arguments):
+                self.remember_implementation(expression, function, arguments)
+            return  # Otherwise remembered when its arguments are inferred.
         if not self.checker.abstract_function or current is None or expression.source_call_id is None:
             raise expression.token.error('abstract trait dispatch has no stable source-call identity')
         trait, owner = function.bound_trait
-        selection = trait, owner, function.token.text
-        calls = self.bound_calls[current.declaration_name]
+        self.remember(expression, (trait, owner, function.token.text))
+
+    def remember_implementation(self, expression, function, arguments):
+        """An implementation selected for an abstract owner stays selected:
+        an instance's concrete owner may have an inherent method, or another
+        implementation, that lookup would now prefer."""
+        implementation = function.implementation
+        if (not self.checker.abstract_function or function.bound_trait is not None or implementation is None
+                or implementation.trait is None or self.checker.current_function is None
+                or expression.source_call_id is None):
+            return
+        template = self.checker.traits.solver.by_implementation[id(implementation)]
+        bindings = template.bindings(arguments)
+        self.remember(expression, (substitute(template.trait, bindings), substitute(template.owner, bindings),
+                                   function.token.text))
+
+    def remember(self, expression, selection):
+        calls = self.bound_calls[self.checker.current_function.declaration_name]
         previous = calls.setdefault(expression.source_call_id, selection)
         if previous != selection:
             raise expression.token.error('inconsistent abstract trait selection at one source call')
@@ -153,8 +203,8 @@ class GenericFunctions:
         trait, owner, method = selected
         parameters = self.parameters[current.declaration_name]
         bindings = dict(zip(parameters, current.instance_arguments or ()))
-        concrete = substitute(owner, bindings)
-        return self.checker.traits.qualified_canonical(concrete, trait, method, token)
+        return self.checker.traits.qualified_canonical(substitute(owner, bindings), substitute(trait, bindings),
+                                                       method, token)
 
     def materialize(self):
         def build(entry):

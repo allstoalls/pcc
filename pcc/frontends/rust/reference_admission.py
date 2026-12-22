@@ -14,7 +14,7 @@ applications and implicit method autoref declarations, never token text.
 from dataclasses import fields, is_dataclass
 
 from .syntax import ConstItem, Expr, RustError, StaticItem
-from .types import SLICE_GAP, SharedReference, SliceType, is_static_str
+from .types import SLICE_GAP, ProjectedParameter, SharedReference, SliceType, is_static_str
 
 
 REFERENCE_CHECK_REQUIRED = (
@@ -30,8 +30,8 @@ def contains_references(*roots):
     seen = set()
     while pending:
         value = pending.pop()
-        if value is None or isinstance(value, (str, bytes, int, bool)):
-            continue
+        if value is None or isinstance(value, (str, bytes, int, bool)) or isinstance(value, ProjectedParameter):
+            continue  # A projection's solver field is not source structure.
         identity = id(value)
         if identity in seen:
             continue
@@ -46,8 +46,8 @@ def contains_references(*roots):
             continue
         if isinstance(value, SharedReference):
             return True
-        if isinstance(value, Expr) and value.kind in {"borrow", "deref"}:
-            return True
+        if isinstance(value, Expr) and value.kind in {"borrow", "deref", "closure", "call_value"}:
+            return True  # A closure's captures and calls are loans.
         if isinstance(value, dict):
             pending.extend(value.keys())
             pending.extend(value.values())

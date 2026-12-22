@@ -1,9 +1,10 @@
-"""Declaration-owned associated types for concrete local trait implementations.
+"""Declaration-owned associated types of trait implementations.
 
-Each required type has its own abstract identity. Concrete aliases are checked
-before method signatures, then substituted through the existing signature and
-body pipeline. There is no new layout, runtime, solver or instantiation owner.
-Generic projections, alias-to-alias projections and concrete DSTs remain gaps.
+Each required type has its own abstract identity. An implementation's aliases
+are checked before method signatures, then substituted through the existing
+signature and body pipeline (trait_solver.py projects them). There is no new
+layout, runtime or instantiation owner. Alias-to-alias projections and concrete
+DSTs remain gaps.
 """
 from dataclasses import replace
 
@@ -16,10 +17,8 @@ class AssociatedTypes:
         self.traits = traits
         self.declarations = {}
         self.parameters = {}
-        self.values = {}
 
-    def prepare(self):
-        markers = self.traits.checker.standard_markers
+    def declare(self):
         for trait in self.traits.declarations:
             name = trait.token.text
             items = {}
@@ -30,14 +29,19 @@ class AssociatedTypes:
                 if member in items:
                     raise item.token.error('duplicate trait associated type')
                 items[member] = item
-                parameter = TypeParameter('associated type ' + name, index, 'Self::' + member)
-                self.parameters[name, member] = parameter
-                # Associated types are not unqualified lexical type variables.
-                # In `type Copy: Copy`, the bound must still resolve the standard
-                # trait, rather than mistaking the item name for a shadowing T.
-                bound_item = replace(item, token=replace(item.token, text=parameter.name))
-                markers.prepare(bound_item, {parameter.name: parameter})
+                self.parameters[name, member] = TypeParameter('associated type ' + name, index, 'Self::' + member)
             self.declarations[name] = items
+
+    def prepare_bounds(self, trait):
+        """Every trait is declared by now: a bound may name any of them."""
+        name = trait.token.text
+        for member, item in self.declarations[name].items():
+            parameter = self.parameters[name, member]
+            # Associated types are not unqualified lexical type variables.
+            # In `type Copy: Copy`, the bound must still resolve the standard
+            # trait, rather than mistaking the item name for a shadowing T.
+            item = replace(item, token=replace(item.token, text=parameter.name))
+            self.traits.prepare_function_bounds(item, {parameter.name: parameter}, self.traits.trait_scope(name))
 
     def owners(self, trait):
         return (trait, *sorted(self.traits.hierarchy.ancestors[trait]))
@@ -47,8 +51,10 @@ class AssociatedTypes:
 
     def scope(self, trait, owner=None):
         """Resolve only unambiguous Self::X in the trait's declared hierarchy."""
+        from .trait_solver import trait_name
+        name = trait_name(trait)
         candidates = {}
-        for declared in self.owners(trait):
+        for declared in self.owners(name):
             for member in self.declarations[declared]:
                 candidates.setdefault(member, []).append(declared)
         result = {}
@@ -60,12 +66,16 @@ class AssociatedTypes:
             declared = declarations[0]
             parameter = self.parameters[declared, member]
             result['Self::' + member] = (parameter if owner is None else
-                                          self.values[declared, owner][parameter])
+                                          self.traits.solver.project(owner, trait if declared == name else declared, member))
         return result
 
-    def register(self, implementation):
+    def register(self, implementation, template):
+        """The implementation's aliases, by the trait's abstract identity."""
+        from .trait_solver import trait_name
         checker = self.traits.checker
-        trait, owner = implementation.trait, implementation.owner
+        trait, owner = trait_name(implementation.trait), implementation.owner
+        scope = {parameter.name: parameter for parameter in template.parameters}
+        scope['Self'] = owner
         required = self.declarations[trait]
         aliases = {}
         for item in implementation.associated_types:
@@ -88,17 +98,36 @@ class AssociatedTypes:
                 if isinstance(path, str) and path.startswith('Self::'):
                     raise item.token.error('associated alias-to-alias projections and cycles are not implemented')
                 pending.extend(children(raw))
-            value = checker.generics.normalize(item.value, item.token, {'Self': owner})
-            checker.valid_type(value, item.token, allow_reference=False)
+            value = checker.generics.normalize(item.value, item.token, scope)
+            previous = checker.type_scope, checker.abstract_function
+            checker.type_scope, checker.abstract_function = scope, bool(template.parameters)
+            try:
+                checker.valid_type(value, item.token, allow_reference=checker.externally_checked, require_sized=False)
+            finally:
+                checker.type_scope, checker.abstract_function = previous
             parameter = self.parameters[trait, name]
             obligations = checker.standard_markers.constraints[parameter]
             if not checker.standard_markers.satisfies(obligations, value):
                 raise item.token.error('associated type does not satisfy its canonical marker bounds')
             values[parameter] = value
-        self.values[trait, owner] = values
+        return values
+
+    def require_bounds(self, template):
+        """The trait's bounds on each associated type, once every
+        implementation is declared."""
+        traits = self.traits
+        from .trait_solver import trait_name
+        for item in template.implementation.associated_types:
+            parameter = self.parameters[trait_name(template.trait), item.token.text]
+            bindings = traits.trait_bindings(template.trait, template.owner)
+            unmet = traits.solver.unsatisfied((parameter,), (template.values[parameter],), bindings)
+            if unmet is not None:
+                raise item.token.error(f'associated type does not satisfy its bounds: {unmet} (rustc E0277/E0271)')
 
     def bindings(self, trait, owner):
-        result = {}
-        for declared in self.owners(trait):
-            result.update(self.values[declared, owner])
-        return result
+        """Every associated type `owner: trait` has, supertraits included."""
+        from .trait_solver import trait_name
+        name = trait_name(trait)
+        return {self.parameters[declared, member]:
+                self.traits.solver.project(owner, trait if declared == name else declared, member)
+                for declared in self.owners(name) for member in self.declarations[declared]}

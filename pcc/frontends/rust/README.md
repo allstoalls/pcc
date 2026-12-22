@@ -90,7 +90,9 @@ in the named modules; locate them with
 | Reference results, function lifetime parameters and elision, reference parameter reassignment | `regions.py`, `moves.py`, `semantics.py` | E0106, E0515, E0597, "lifetime may not live long enough" | **owned** (stage 6, first part) |
 | One lifetime parameter on a struct/enum and `impl<'a> W<'a>`; references and such data types in their fields | `regions.py` (slots), `moves.py` (inner slot, writes through `&mut`), `generics.py`, `semantics.py` | E0106, E0107, E0261, E0392, E0597, E0621, implied bounds | **owned** (stage 6, second part) |
 | Several lifetime parameters or lifetimes beside type parameters, outlives bounds (`'a: 'b`), references in tuples/arrays, regions nested beyond `&'s W<'a>`, explicit lifetimes in bodies, generic reference arguments | `generics.py`, `semantics.py`, `function_generics.py` | region inference across type arguments and outlives constraints | open |
-| Default trait methods, standard marker bounds, local trait bounds and where clauses, supertraits, associated types | `default_methods.py`, `standard_markers.py`, `traits.py`, `associated_types.py` | trait well-formedness, marker solving, E0034/E0046/E0053/E0119/E0201/E0276/E0277/E0404/E0407/E0428/E0437/E0599 | **owned** (stage 7); projections through generic bounds, `Trait::method(x)` without a Self type, impls on primitives or generic types stay explicit gaps |
+| Default trait methods, standard marker bounds, local trait bounds and where clauses, supertraits, associated types | `default_methods.py`, `standard_markers.py`, `traits.py`, `associated_types.py` | trait well-formedness, marker solving, E0034/E0046/E0053/E0119/E0201/E0276/E0277/E0404/E0407/E0428/E0437/E0599 | **owned** (stage 7); `Trait::method(x)` without a Self type stays an explicit gap |
+| Generic traits, generic and blanket impls, impls on primitive types, projections through bounds, `Iterator`/`DoubleEndedIterator` impls and bounds | `trait_solver.py`, `traits.py`, `core_library.py` | coherence, impl selection, normalization, E0107/E0117/E0119/E0207/E0210/E0220/E0221/E0271/E0275/E0277/E0403/E0576 | **owned** for owners and arguments without references; see [Trait selection](#trait-selection-coherence-and-instantiation) for the gaps |
+| Closures, `Fn`/`FnMut`/`FnOnce` bounds, `Option`/`Result` `map`, `map_err`, `as_ref`, `as_mut`, trait impls on reference types | `closures.py`, `core_library.py`, `semantics.py` | loans held by captures and by payload references | open; a matching external check admits them, see [Closures](#closures-under-an-external-check) |
 | Crate `missing_docs` level, `#[inline]` attributes, explicit receiver types | `missing_docs.py`, `inline_attributes.py`, `semantics.py` | rustc's MissingDoc pass (exports, re-exports, `#[doc(hidden)]`, E0453), E0539/E0805, receivers | **owned** (stage 8, first part) |
 | Item-level lint attributes, other lints and groups, `cfg` without explicit `CfgOptions` | `syntax.py`, `attribute_metadata.py`, `configuration.py` | rustc lint passes and the build's cfg | open; owned cfg exists via `CfgOptions` |
 
@@ -437,7 +439,7 @@ cross-compiler ABI is claimed; no native Rust standard-library objects are linke
 
 This is not C-level language/ecosystem parity. General references/lifetimes/borrowing,
 Drop analysis, user-defined Copy, zero-field structs, tuple structs, slices/dynamic array bounds, general patterns/match ergonomics, modules/imports, never-typed tuple operands,
-full generics/traits/impls, closures, macros, pointer operations, heap allocation,
+full generics/traits/impls, closures without an external check, macros, pointer operations, heap allocation,
 `core`/`alloc`/`std`, panic/unwind, and the shared public driver are unfinished.
 Unsupported syntax fails closed. Accepted no_std arithmetic does **not** mean
 `core` or `alloc` have been compiled. No original input program is rewritten.
@@ -1325,7 +1327,7 @@ ignored current-file mismatch substitutes for those checks.
 | `rust.capability.75978ad8986b` | explicitly_unimplemented | unverified | Exact message-only fail-closed boundary in pcc/frontends/rust/syntax.py. Not a stable diagnostic code; broad fallback diagnostics do not establish a complete invalid-vs-unimplemented taxonomy. |
 | `rust.capability.a0caa359be53` | explicitly_unimplemented | unverified | Exact message-only fail-closed boundary in pcc/frontends/rust/syntax.py. Not a stable diagnostic code; broad fallback diagnostics do not establish a complete invalid-vs-unimplemented taxonomy. |
 | `rust.capability.a8ca231e8795` | explicitly_unimplemented | unverified | Exact message-only fail-closed boundary in pcc/frontends/rust/syntax.py. Not a stable diagnostic code; broad fallback diagnostics do not establish a complete invalid-vs-unimplemented taxonomy. |
-| `rust.capability.5b94bfcc10f1` | explicitly_unimplemented | unverified | Remaining generic/blanket trait implementations and impl constraints are explicitly unimplemented. Concrete local static trait implementations are separately qualified under rust.traits.static-local-impls; this row no longer means all trait impls are absent. |
+| `rust.capability.5b94bfcc10f1` | implemented | unverified | Generic and blanket trait implementations and impl constraints are implemented; their gaps are listed under "Trait selection, coherence and instantiation". Qualification missing, not implementation missing. Concrete local static trait implementations are separately qualified under rust.traits.static-local-impls. |
 | `rust.capability.f49193c1c2ca` | explicitly_unimplemented | unverified | Exact message-only fail-closed boundary in pcc/frontends/rust/syntax.py. Not a stable diagnostic code; broad fallback diagnostics do not establish a complete invalid-vs-unimplemented taxonomy. |
 | `rust.capability.cb3e74dcd215` | explicitly_unimplemented | unverified | Exact message-only fail-closed boundary in pcc/frontends/rust/syntax.py. Not a stable diagnostic code; broad fallback diagnostics do not establish a complete invalid-vs-unimplemented taxonomy. |
 | `rust.capability.cc0819c68f78` | explicitly_unimplemented | unverified | Exact message-only fail-closed boundary in pcc/frontends/rust/syntax.py. Not a stable diagnostic code; broad fallback diagnostics do not establish a complete invalid-vs-unimplemented taxonomy. |
@@ -1539,11 +1541,11 @@ Reference-bearing trait signatures, implementations and calls require genuine
 same-input external rustc checking before owned lowering, including unused trait
 signatures. Trait signatures themselves emit no function or vtable.
 
-Generic/blanket impls, bounds, generic traits, supertraits, defaults, associated
-types/constants, unsafe traits/methods, explicit trait lifetime parameters,
-trait objects, arbitrary autoderef and built-in trait/lang-item semantics remain
-explicit gaps. A local trait named `Drop` is just that local trait, not a hidden
-destructor or permission to implement the standard `Drop` contract. The pinned
+This qualification covers none of the later forms: bounds, supertraits, defaults
+and associated types (stage 7 above), or generic traits and generic impls (next
+section). Unsafe traits/methods, explicit trait lifetime parameters, arbitrary
+autoderef and other built-in trait/lang-item semantics remain explicit gaps. A
+local trait named `Drop` is just that local trait, not a hidden destructor or permission to implement the standard `Drop` contract. The pinned
 core/array source remains an unchanged upstream frontier, not a successful build.
 
 | Feature | Implementation | Acceptance | Boundary |
@@ -1571,6 +1573,54 @@ Implementation proof: `pcc/frontends/rust/traits.py::StaticTraits.prepare` and
 `StaticTraits.validate_signatures`, with
 `pcc/frontends/rust/methods.py::InherentMethods.lookup`, at the exact tested
 `45118c1e` source revision. The generic registry, runtime and backend are unchanged.
+
+### Trait selection, coherence and instantiation
+
+`trait_solver.py` decides which implementation proves `Type: Trait<..>`. It
+matches an impl header against the type, binds the impl's parameters, and then
+proves the impl's bounds and item equalities for those arguments. The selected
+impl's methods are instantiated by substitution in the shared generic function
+registry; default bodies are copied per impl with Self, the trait's parameters
+and the associated types replaced.
+
+- Overlap is rejected at the declaration (E0119): two headers that unify, and
+  whose bounds this crate cannot show to be disjoint, conflict. No program is
+  resolved by declaration order.
+- The orphan rules (E0117, E0210) apply to the core traits an impl can name.
+  An impl parameter must appear in the header or be fixed by an equality (E0207).
+- Projections (`X::Item`, `<X as Trait<A>>::Item`) normalize through the
+  declared bounds of a parameter or the selected impl. Two bounds with the same
+  item are ambiguous (E0221).
+- A call infers unknown trait arguments only when exactly one bound or impl
+  header can apply. A search that does not terminate reports E0275.
+- `core_library.py` declares the owned `Iterator` (`Item`, `next`, `size_hint`)
+  and `DoubleEndedIterator` (`next_back`) contracts as Rust source checked like
+  user code. Other methods of those traits are diagnosed by name.
+
+Programs, their executed values and the verdicts compared with rustc are in
+`tests/rust/test_rust_generic_traits.py`. Explicit gaps: lifetime parameters
+and default arguments on traits, generic supertraits, trait objects of generic
+traits, associated constants on generic owners, a `where` clause on something
+other than the item's own parameters, choosing between several `T<..>` impls by
+the call's operands (write `<O as T<..>>::f(..)`), and temporaries as `&self`
+receivers.
+
+### Closures under an external check
+
+`closures.py` gives each closure expression its own type. Uses in the body
+decide the captures: a shared or mutable borrow, a reborrow through a captured
+reference, or a move. A closure is lowered to a struct of its captures and one
+function per checked body. PCC proves the argument and result types of an
+`Fn`-family bound; the external check proves the kind (`Fn`, `FnMut` or
+`FnOnce`) with the capture modes.
+
+The captures are loans of the enclosing locals, and the owned borrow checker
+does not track loans inside closure values. Owned admission therefore rejects
+closures and `Fn`-family bounds; a matching `CheckedRustSource` admits them. The
+same holds for `Option`/`Result` `as_ref` and `as_mut`, whose results borrow the
+receiver's payload, and for `map` and `map_err`, which take a closure. A capture
+behind a reference that a local aggregate holds needs place captures and stays a
+gap in both modes. Evidence is in `tests/rust/test_rust_closures.py`.
 
 ### Omitted enum constructor arguments
 

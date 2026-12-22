@@ -3,7 +3,8 @@
 Keys are the existing caller's declaration identities. This is graph validation,
 not a trait solver, an automatic implementation, or a substitute for Sized/Copy
 builtin semantics. The core-context caller uses canonical ItemIds; normal static
-Sema uses its existing root trait declaration names and concrete impl registry.
+Sema uses its existing root trait declaration names, and requires each parent's
+own implementation itself (traits.py).
 """
 from types import MappingProxyType
 
@@ -59,11 +60,3 @@ class TraitHierarchy:
                     pending.append((parent, False))
         self.direct = MappingProxyType(direct)
         self.ancestors = MappingProxyType(closure)
-
-    def require_concrete_impls(self, implementations, tokens):
-        # Never infer an impl from a subtrait or merge inherited members into a
-        # different trait's namespace. Every required trait has its own impl.
-        for trait, owner in implementations:
-            for parent in self.ancestors[trait]:
-                if (parent, owner) not in implementations:
-                    raise tokens[trait, owner].error('missing required supertrait implementation (rustc E0277)')

@@ -148,6 +148,7 @@ REFERENCE_INVALID = (
     ('immutable-argument', 'trait Step{fn step(&mut self);}trait Ops{fn f<U:Step>(u:&U);}struct R{x:u64}impl Ops for R{fn f<V:Step>(v:&V){v.step();}}', '', 'E0596'),
     ('moved-argument', 'trait Read{fn read(&self)->u64;}trait Ops{fn f<U:Read>(u:U);}struct R{x:u64}impl Ops for R{fn f<V:Read>(v:V){let moved=v;v.read();}}', '', 'E0382'),
 )
+# Owned gaps, which a matching check admits.
 CAPABILITY = (
     # Exact trait-method where originals now checked in test_rust_trait_where_contracts.
     ('relaxed-local-layout', 'trait A{}trait Ops{fn f<U:?Sized+A>(u:&U);}', 'relaxed local-trait parameter layouts'),
@@ -163,10 +164,9 @@ def test_unimplemented_trait_contract_contexts_stay_explicit(name, text, message
 @pytest.mark.xdist_group(name='rust-native-reference')
 @pytest.mark.pcc_gate(unavailable=actual_check_prerequisite())
 @pytest.mark.parametrize('name,text,message', CAPABILITY)
-def test_actual_valid_unsupported_contract_contexts_are_separate(name, text, message, tmp_path):
-    checked = certify_source(text, tmp_path / name)
-    with pytest.raises(RustError, match=message):
-        compile_rust(text, rustc_check=checked)
+def test_a_matching_check_admits_owned_contract_gaps(name, text, message, tmp_path, monkeypatch):
+    from tests.rust.test_rust_local_trait_bounds import checked_owned
+    checked_owned(text, tmp_path / name, monkeypatch)
 
 
 @pytest.mark.integration

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 
 from .crate_policy import CratePolicy
 from .visibility import parse_visibility, restriction_components
-from .types import ArrayLength, DynTrait, FixedArrayType, SharedReference, SliceType, TupleType, TypeApplication
+from .types import ArrayLength, DynTrait, FixedArrayType, QualifiedType, SharedReference, SliceType, TupleType, TypeApplication
 
 
 class RustError(ValueError):
@@ -219,7 +219,7 @@ class Implementation:
     token: Token
     owner: object
     type_parameters: tuple[Token, ...] = ()
-    trait: str | None = None
+    trait: object = None  # A trait path, or a TypeApplication of one.
     documentation: tuple[Documentation, ...] = ()
     parameter_bounds: tuple[tuple[Token, tuple[TypeBound, ...]], ...] = ()
     where_predicates: tuple[WherePredicate, ...] = ()
@@ -247,6 +247,14 @@ class Trait:
     supertraits: tuple = ()
     associated_types: list[AssociatedType] = field(default_factory=list)
     associated_consts: list[AssociatedConst] = field(default_factory=list)
+    parameter_bounds: tuple[tuple[Token, tuple[TypeBound, ...]], ...] = ()
+    where_predicates: tuple[WherePredicate, ...] = ()
+    # In a resolved module crate: the ModuleId the trait is declared in.
+    module: object = None
+
+    @property
+    def effective_parameter_bounds(self):
+        return merge_parameter_bounds(self.parameter_bounds, self.where_predicates)
 
 
 @dataclass(frozen=True)
@@ -305,8 +313,7 @@ class TypeBound:
     path: str
     relaxed: bool = False
     callable: CallableSignature | None = None
-    # `Trait<'a, T, Name = U>`: retained as written; no trait or projection
-    # solving consumes them (each semantic owner rejects a non-empty list).
+    # `Trait<'a, T, Name = U>`, retained as written.
     lifetimes: tuple[str, ...] = ()
     arguments: tuple[object, ...] = ()
     constraints: tuple[AssociatedConstraint, ...] = ()
@@ -385,6 +392,13 @@ class Function:
         return merge_parameter_bounds(self.parameter_bounds, self.where_predicates)
 
     @property
+    def inherited_template(self):
+        """A default inherited by a generic implementation: it was checked
+        where it is declared, and only its instances are checked again."""
+        return (self.default_source is not None and bool(self.type_parameters)
+                and bool(self.implementation.type_parameters))
+
+    @property
     def owner_parameter_count(self):
         return len(self.implementation.type_parameters) if self.implementation else 0
 
@@ -394,7 +408,7 @@ class Function:
             return self.item_identity.binding_key if self.item_identity is not None else self.token.text
         owner = self.implementation.owner
         if self.implementation.trait is not None:
-            return "<" + str(owner) + " as " + self.implementation.trait + ">::" + self.token.text
+            return "<" + str(owner) + " as " + str(self.implementation.trait) + ">::" + self.token.text
         return (owner.name if isinstance(owner, TypeApplication) else str(owner)) + "::" + self.token.text
 
     @property
@@ -708,6 +722,7 @@ class Parser:
         self.implementations: list[Implementation] = []
         self.traits: list[Trait] = []
         self.type_argument_depth = 0
+        self.last_split_shift = None  # (token position, `<<` token) most recently taken apart
         self.modules: list[Module] = []
         self.module_depth = 0
         # macro_rules! definitions in textual scope, and the crate's expansion
@@ -794,12 +809,39 @@ class Parser:
                 if segment.kind != "name" and segment.text != "super":
                     raise segment.error("expected a type path segment")
                 text += "::" + segment.text
-            if self.token.text == "<":
+            if self.token.text in {"<", "<<"}:
                 lifetimes = []
                 arguments = self.type_arguments(lifetimes=lifetimes)
                 return TypeApplication(text, arguments, tuple(lifetimes))
             return text
+        if text == "<":
+            return QualifiedType(*self.qualified_path())
         raise token.error(f"unsupported Rust type {text!r}; references and traits are not implemented")
+
+    def qualified_path(self):
+        """The rest of `<Owner as Trait<..>>::name`, after its `<`."""
+        owner = self.type()
+        self.expect("as")
+        start = self.token
+        trait = self.type()
+        if not isinstance(trait, (str, TypeApplication)) or trait in {"()", "_"}:
+            raise start.error("expected a trait path")
+        if isinstance(trait, TypeApplication) and trait.lifetimes:
+            raise start.error("lifetime arguments of traits are not implemented")
+        self.expect(">")
+        self.expect("::")
+        return owner, trait, self.name().text
+
+    def split_shift(self):
+        """Take `<<` apart where a type's arguments start with `<T as Trait>`."""
+        token = self.token
+        if token.text == "<<":
+            self.last_split_shift = self.pos, token
+            start = token.source_start
+            self.tokens[self.pos] = replace(token, text="<", column=token.column + 1,
+                                            source_start=None if start is None else start + 1)
+            return replace(token, text="<", source_end=None if start is None else start + 1)
+        return self.expect("<")
 
     def generic_close(self) -> bool:
         # Rust punctuation is split only in a type-argument context. Keep the
@@ -818,7 +860,7 @@ class Parser:
         """Generic type arguments. With a `lifetimes` list, leading lifetime
         arguments (`'a`, `'_`, `'static`) are collected into it (Rust
         Reference paths.html#paths-in-expressions, GenericArgs)."""
-        start = self.expect("<")
+        start = self.split_shift()
         self.type_argument_depth += 1
         if self.type_argument_depth > 16:
             raise start.error("generic argument nesting exceeds implementation limit (16)")
@@ -925,9 +967,9 @@ class Parser:
             if self.token.text == '(':
                 raise self.token.error('parenthesized trait bounds are not implemented')
             relaxed = self.accept('?')
-            path = self.name().text
+            path = self.take().text if self.token.text in {'crate', 'self', 'super'} else self.name().text
             while self.accept('::'):
-                path += '::' + self.name().text
+                path += '::' + (self.take().text if self.token.text == 'super' else self.name().text)
             callable = None
             if self.token.text == '(':
                 if path.rsplit('::', 1)[-1] not in CALLABLE_TRAITS:
@@ -1611,9 +1653,12 @@ class Parser:
                     if repr_c or enum_repr or no_mangle:
                         raise self.token.error("attributes on traits are not implemented")
                     name = self.name()
-                    parameters = self.generic_parameters(allow_lifetimes=True) if language_item is not None else ()
+                    parameters = self.generic_parameters(allow_lifetimes=True, allow_bounds=language_item is None)
+                    parameter_bounds = tuple(self.last_parameter_bounds)
                     if language_item is not None and (parameters or self.last_lifetime_parameters):
                         raise language_item.token.error("language item trait requires exactly zero generic parameters")
+                    if self.last_lifetime_parameters:
+                        raise self.last_lifetime_parameters[0].error("lifetime parameters on traits are not implemented")
                     supertraits = []
                     if self.accept(":"):
                         while self.token.text != "{":
@@ -1628,12 +1673,18 @@ class Parser:
                                 raise bound.error("supertrait list exceeds implementation limit (128)")
                             if not self.accept("+"):
                                 break
-                    if self.token.text != "{":
-                        raise self.token.error("generic traits and where constraints are not implemented")
+                    where_predicates = ()
+                    if language_item is None and self.accept("where"):
+                        where_predicates = self.function_where_clause(parameters, owner_parameters=(), declaration=True)
+                        for bound in self.last_self_bounds:  # `where Self: Super` declares a supertrait.
+                            if bound.relaxed or bound.generic or bound.callable is not None:
+                                raise bound.token.error("generic, relaxed and callable supertraits are not implemented")
+                            supertraits.append((bound.token, bound.path))
                     self.expect("{")
                     trait = Trait(name, documentation=tuple(docs), public=public,
                                   language_item=language_item, type_parameters=parameters,
-                                  supertraits=tuple(supertraits))
+                                  supertraits=tuple(supertraits), parameter_bounds=parameter_bounds,
+                                  where_predicates=where_predicates)
                     while not self.accept("}"):
                         from .inline_attributes import function_attributes
                         method_docs, method_inline = function_attributes(self)
@@ -1667,9 +1718,6 @@ class Parser:
                     owner = self.type()
                     trait_name = None
                     if self.accept("for"):
-                        # Generic and blanket trait impls (`impl<T> Tr for S<T>`,
-                        # `impl<'a, I: ?Sized> Tr for &'a mut I where I: Tr`) are
-                        # parsed and retained; their instantiation is a semantic gap.
                         trait_name, owner = owner, self.type()
                     where_predicates = ()
                     if self.token.text == "where":
@@ -2540,13 +2588,7 @@ class Parser:
             expr = Expr("borrow" if text == "&" else "deref", token, mutable,
                         children=[self.expression(12, allow_struct=allow_struct)])
         elif text == "<":
-            owner = self.type()
-            self.expect("as")
-            trait = self.name()
-            self.expect(">")
-            self.expect("::")
-            method = self.name()
-            expr = Expr("trait_path", token, (owner, trait.text, method.text))
+            expr = Expr("trait_path", token, self.qualified_path())
         elif text in {"|", "||"} or (text == "move" and self.token.text in {"|", "||"}):
             expr = self.closure_expression(token)
         elif token.kind == "name" and self.token.text == "!":
@@ -2637,12 +2679,17 @@ class Parser:
                 break
             operator = self.take()
             if op == "as":
-                target = self.type()
-                if self.token.text == "<<":
+                self.last_split_shift = None
+                try:
+                    target = self.type()
+                except RustError:
+                    if self.last_split_shift is None:
+                        raise
                     # rustc's parser reads `<<` after a cast type as generic
                     # arguments and rejects it; the operand needs parentheses.
-                    raise self.token.error(f"`<<` is interpreted as a start of generic arguments for "
-                                           f"`{self.tokens[self.pos - 1].text}`, not a shift")
+                    position, shift = self.last_split_shift
+                    raise shift.error(f"`<<` is interpreted as a start of generic arguments for "
+                                      f"`{self.tokens[position - 1].text}`, not a shift") from None
                 expr = Expr("cast", operator, target, [expr])
                 continue
             if op in _COMPARISONS and expr.kind == "binary" and expr.value in _COMPARISONS:

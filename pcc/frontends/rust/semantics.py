@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .syntax import ConstItem, Enumeration, Expr, Function, Record, RustError, StaticItem, Token
 from .standard_enums import RESULT, STANDARD_ENUM_IDS, STANDARD_ENUM_TYPES
 from .types import (
-    CORE_PHANTOM_DATA, INTEGER_TYPES, RUST_CHAR, RUST_U8, STATIC_STR, STR_POINTEE, DynTrait, FixedArrayType, SharedReference, TupleType, TypeApplication, TypeParameter, integer_bits,
+    CORE_PHANTOM_DATA, INTEGER_TYPES, RUST_CHAR, RUST_U8, STATIC_STR, STR_POINTEE, ClosureType, DynTrait, FixedArrayType, ProjectedParameter, SharedReference, TupleType, TypeApplication, TypeParameter, integer_bits,
     is_borrowed_str, is_static_str,
 )
 
@@ -54,7 +54,10 @@ def resolve(ty: object) -> object:
         return SharedReference(resolve(ty.referent), ty.mutable, ty.lifetime)
     if isinstance(ty, TypeApplication):
         return TypeApplication(ty.name, tuple(resolve(item) for item in ty.arguments))
-    if isinstance(ty, (TypeParameter, DynTrait)):
+    if isinstance(ty, ProjectedParameter):
+        base, trait = resolve(ty.base), resolve(ty.trait)
+        return ty if base == ty.base and trait == ty.trait else ty.solver.project(base, trait, ty.member)
+    if isinstance(ty, (TypeParameter, DynTrait, ClosureType)):
         return ty
     if isinstance(ty, TupleType):
         return TupleType(tuple(resolve(item) for item in ty.elements))
@@ -72,8 +75,20 @@ def _root(ty: object) -> object:
     return ty
 
 
+def _projected(ty: object, token: Token) -> object:
+    """A type as unification sees it: a projection reduced now, or opaque."""
+    ty = _root(ty)
+    if isinstance(ty, ProjectedParameter):
+        from .call_inference import partial, pending_integer
+        ty = _root(partial(ty))
+        if isinstance(ty, ProjectedParameter) and pending_integer(ty):
+            raise token.error(f"associated type {ty} is needed before its owner is inferred; provide a type "
+                              "annotation (rustc E0282)")
+    return ty
+
+
 def unify(left: object, right: object, token: Token) -> object:
-    left, right = _root(left), _root(right)
+    left, right = _projected(left, token), _projected(right, token)
     if left == NEVER:
         return right
     if right == NEVER:
@@ -257,6 +272,7 @@ class Checker:
         self.abstract_function = False
         self.inferred_calls = []
         self.current_function = None
+        self.closures = {}
         from .generics import GenericDeclarations
         from .function_generics import GenericFunctions
         self.generics = GenericDeclarations(self)
@@ -437,7 +453,7 @@ class Checker:
                 or isinstance(ty, (InferredInteger, InferredType))):
             return False
         base = ty
-        if (base, "clone") in self.methods.declarations or self.traits.candidates(ty, "clone"):
+        if (base, "clone") in self.methods.declarations or any(self.traits.candidates(ty, "clone")):
             return False
         return implements(self, ty, "Clone")
 
@@ -499,13 +515,13 @@ class Checker:
             if len(seen) > MAX_LAYOUT_STEPS:
                 raise token.error("question-mark value graph exceeds implementation limit")
             if isinstance(item, SharedReference):
-                if allow_shared and not item.mutable:
+                if self.externally_checked or allow_shared and not item.mutable:
                     continue  # Qualified shared success loan, not a residual.
                 raise token.error("question-mark borrowed payloads require owned lifetime and destruction analysis")
             name = item.name if isinstance(item, TypeApplication) else item
             declaration = self.generics.definitions.get(name)
             if declaration is not None:
-                if declaration.lifetime_parameters:
+                if declaration.lifetime_parameters and not self.externally_checked:
                     raise token.error("question-mark borrowed payloads require owned lifetime and destruction analysis")
                 pending.extend(self.generics.specialized_fields(item))
             else:
@@ -717,6 +733,9 @@ class Checker:
                     ty.name in STANDARD_ENUM_IDS and all(self.copy_type(item) for item in ty.arguments))
         if isinstance(ty, SharedReference):
             return not ty.mutable
+        if isinstance(ty, ClosureType):
+            from .closures import closure_is_copy
+            return closure_is_copy(self, ty)
         if isinstance(ty, FixedArrayType):
             return self.copy_type(ty.element)
         if isinstance(ty, TupleType):
@@ -733,12 +752,19 @@ class Checker:
         # lifetime declarations; the move checker owns their actual origins.
         if isinstance(ty, (InferredInteger, InferredType)):
             return  # Local borrow inference resolves after all call constraints.
+        # A matching actual check proved every region, wherever it is stored;
+        # a stored reference is a pointer in every admitted layout.
+        allow_reference = allow_reference or self.externally_checked
         if isinstance(ty, TypeParameter):
-            if self.abstract_function and ty in self.type_scope.values():
+            if isinstance(ty, ProjectedParameter):
+                self.valid_type(ty.base, token, stack, require_sized=False)
+            if self.abstract_function and (isinstance(ty, ProjectedParameter) or ty in self.type_scope.values()):
                 if require_sized:
                     self.standard_markers.require_sized(ty, token)
                 return
             raise token.error("unbound generic type parameter")
+        if isinstance(ty, ClosureType):
+            return  # Sized; its captures were checked with the enclosing body.
         borrowed_sum = False
         if isinstance(ty, TypeApplication):
             from .call_inference import partial, pending_integer
@@ -747,7 +773,7 @@ class Checker:
                 from .reference_admission import has_regions
                 from .regions import supported_borrowed_sum
                 borrowed_sum = supported_borrowed_sum(ty, self)
-                if has_regions(ty, self):
+                if has_regions(ty, self) and not self.externally_checked:
                     if (not borrowed_sum or not allow_reference or
                             any(not isinstance(outer, TypeApplication) or outer.name not in STANDARD_ENUM_IDS
                                 for outer in stack)):
@@ -782,7 +808,7 @@ class Checker:
                 return
             if is_borrowed_str(ty):
                 return  # Sized descriptor; the pointee never has standalone storage.
-            if ty.referent == "()" or isinstance(ty.referent, SharedReference):
+            if ty.referent == "()" or isinstance(ty.referent, SharedReference) and not self.externally_checked:
                 raise token.error("unit and nested references require additional reference layout/lifetime support")
             self.valid_type(ty.referent, token, stack, allow_reference=False, require_sized=False)
             return
@@ -880,6 +906,44 @@ class Checker:
             unify(target.referent, ty.referent, token)
             return True
         return False
+
+    def method_receiver(self, receiver, receiver_type, fn, fixed_arguments):
+        """Dereference or borrow a receiver into the selected method's self
+        type, as method probing found it (methods.py)."""
+        from .call_inference import partial
+        from .generics import substitute
+        parameters = self.function_generics.parameters[fn.declaration_name]
+        expected = partial(substitute(fn.params[0][1], dict(zip(parameters, fixed_arguments))))
+        while expected != receiver_type:
+            if isinstance(expected, SharedReference):
+                if expected.referent == receiver_type:
+                    return self.method_borrow(receiver, receiver_type, expected.mutable)
+                if isinstance(receiver_type, SharedReference) and expected.referent == receiver_type.referent:
+                    return receiver  # An ordinary argument from here: reborrowed, or coerced to `&T`.
+            if not isinstance(receiver_type, SharedReference):
+                return receiver  # Argument checking reports the mismatch.
+            receiver_type = receiver_type.referent
+            if expected == receiver_type and not self.copy_type(receiver_type) and not isinstance(receiver_type, SharedReference):
+                raise receiver.token.error("cannot move a value receiver out of a shared reference")
+            receiver = Expr("deref", receiver.token, children=[receiver], ty=receiver_type)
+        if isinstance(receiver_type, SharedReference) and receiver_type.mutable and self.mutable_place(receiver):
+            return receiver  # Reborrowed, not moved.
+        if self.through_array_index(receiver) and not self.copy_type(receiver_type):
+            raise receiver.token.error("cannot move a non-Copy value receiver out of an array index")
+        if self.through_reference(receiver) and not self.copy_type(receiver_type):
+            raise receiver.token.error("cannot move a value receiver out of a shared reference")
+        return receiver
+
+    def method_borrow(self, receiver, receiver_type, mutable):
+        """A method call's implicit `&` or `&mut` of its receiver."""
+        if self.place(receiver) is None:
+            raise receiver.token.error("shared receiver borrowing of temporaries requires lifetime extension, which is not implemented")
+        if mutable and not self.mutable_place(receiver):
+            raise receiver.token.error("cannot borrow an immutable receiver as mutable")
+        # A mutable autoref is a two-phase borrow: reserved while the
+        # arguments are evaluated, activated by the call.
+        return Expr("borrow", receiver.token, TWO_PHASE if mutable else False,
+                    children=[receiver], ty=SharedReference(receiver_type, mutable))
 
     def result_coercion(self, body, body_ty):
         """Coerce a block's `&mut T` tail to the `&T` result it returns."""
@@ -1061,6 +1125,8 @@ class Checker:
         # happens to substitute a primitive Copy type.
         from .moves import MoveChecker
         for fn in declarations:
+            if fn.inherited_template:
+                continue  # Its body was checked in the declaring trait.
             if fn.type_parameters:
                 self.check_body(fn, self.function_generics.scope(fn), abstract=True)
                 from .reference_admission import contains_references
@@ -1283,7 +1349,7 @@ class Checker:
             elements = tuple(self.expression(child) for child in children)
             if NEVER in elements:
                 raise expr.token.error("diverging tuple operands require never-type layout support, which is not implemented")
-            if any(isinstance(item, SharedReference) for item in elements):
+            if any(isinstance(item, SharedReference) for item in elements) and not self.externally_checked:
                 raise expr.token.error("aggregate reference storage requires lifetime analysis, which is not implemented")
             ty = TupleType(elements)
         elif kind == "construct" and self.struct_variant(expr.binding, expr.token) is not None:
@@ -1405,6 +1471,8 @@ class Checker:
             self.unsafe_depth += 1
             ty = self.expression(children[0])
             self.unsafe_depth -= 1
+        elif kind == "call" and self.callable_value(children[0]):
+            ty = self.call_value(expr, children[0], children[1:])
         elif kind == "call":
             callee = children[0]
             while callee.kind == "group":
@@ -1449,20 +1517,11 @@ class Checker:
                         raise callee.token.error("array len expects no arguments")
                     expr.kind, expr.value, expr.children, expr.ty = "array_len", array_type.length, [receiver], "usize"
                     return "usize"
+                builtin = self.builtin_method(expr, callee, receiver, receiver_type, children[1:])
+                if builtin is not None:
+                    return builtin
                 fn, fixed_arguments = pinned_method or self.methods.lookup(receiver_type, callee.value, callee.token, receiver=True)
-                if isinstance(fn.params[0][1], SharedReference) and not isinstance(receiver_type, SharedReference):
-                    if self.place(receiver) is None:
-                        raise receiver.token.error("shared receiver borrowing of temporaries requires lifetime extension, which is not implemented")
-                    if fn.params[0][1].mutable and not self.mutable_place(receiver):
-                        raise receiver.token.error("cannot borrow an immutable receiver as mutable")
-                    # A mutable autoref is a two-phase borrow: reserved while
-                    # the arguments are evaluated, activated by the call.
-                    receiver = Expr("borrow", receiver.token, TWO_PHASE if fn.params[0][1].mutable else False,
-                                    children=[receiver], ty=SharedReference(receiver_type, fn.params[0][1].mutable))
-                elif self.through_array_index(receiver) and not self.copy_type(receiver_type):
-                    raise receiver.token.error("cannot move a non-Copy value receiver out of an array index")
-                elif self.through_reference(receiver) and not self.copy_type(receiver_type):
-                    raise receiver.token.error("cannot move a value receiver out of a shared reference")
+                receiver = self.method_receiver(receiver, receiver_type, fn, fixed_arguments)
                 # Canonical typed direct-call operands: receiver is first and
                 # appears once. Its already-checked AST must not be rechecked.
                 expr.children = children = [callee, receiver] + children[1:]
@@ -1550,7 +1609,7 @@ class Checker:
             # omitted-argument path handles inference and nongeneric calls.
             if explicit_arguments == ():
                 explicit_arguments = None
-            self.function_generics.remember_bound_call(expr, fn)
+            self.function_generics.remember_bound_call(expr, fn, fixed_arguments)
             self.source_type_access(fn.result, callee.token)
             for _, parameter_type, _ in fn.params:
                 self.source_type_access(parameter_type, callee.token)
@@ -1582,12 +1641,13 @@ class Checker:
                 # by operands/results or later body context. Do not register an
                 # unresolved instance or default its integer variables before
                 # those constraints land.
-                types = [arg.ty if receiver_checked and index == 0 else
+                closures = {index: arg for index, arg in enumerate(children[1:]) if arg.kind == "closure"}
+                types = [arg.ty if receiver_checked and index == 0 else None if index in closures else
                          self.expression(arg, allow_borrow=isinstance(param_ty, SharedReference))
                          for index, (arg, (_, param_ty, _)) in enumerate(zip(children[1:], fn.params))]
                 declaration = fn
                 fn, arguments = infer(self, declaration, types, callee.token,
-                                      fixed_arguments=fixed)
+                                      fixed_arguments=fixed, closures=closures)
                 self.inferred_calls.append((expr, declaration, arguments, callee.token))
                 arguments_checked = True
             else:
@@ -1813,14 +1873,84 @@ class Checker:
         elif kind in STANDARD_MACRO_NODES:
             ty = self.standard_macro(expr)
         elif kind == "closure":
-            # A closure has a unique anonymous type implementing Fn/FnMut/FnOnce
-            # from its captures and body; none of that model exists yet.
-            raise expr.token.error("closure expressions require closure types, captures and Fn-family "
-                                   "closure traits, which are not implemented")
+            from .closures import check_closure
+            ty = check_closure(self, expr)
         else:
             raise expr.token.error(f"unsupported semantic node {kind}")
         expr.ty = ty
         return ty
+
+    def builtin_method(self, expr, callee, receiver, receiver_type, arguments):
+        """core methods lowered in place: Option/Result as_ref and as_mut, and
+        the integers' saturating_add and saturating_sub."""
+        name = callee.value
+        if name in {"saturating_add", "saturating_sub"} and (
+                receiver_type in INTEGERS or isinstance(receiver_type, InferredInteger)):
+            if self.traits.has_associated(receiver_type, name) or callee.type_arguments:
+                return None
+            if len(arguments) != 1:
+                raise callee.token.error(f"{name} expects one argument (rustc E0061)")
+            result = unify(receiver_type, self.expression(arguments[0]), callee.token)
+            expr.kind, expr.value, expr.children, expr.ty = "saturating", name, [receiver, *arguments], result
+            return result
+        owner = receiver_type.referent if isinstance(receiver_type, SharedReference) else receiver_type
+        if (name not in {"as_ref", "as_mut"} or not isinstance(owner, TypeApplication)
+                or owner.name not in STANDARD_ENUM_IDS or self.traits.has_associated(owner, name)):
+            return None
+        mutable = name == "as_mut"
+        if not self.externally_checked:
+            raise callee.token.error(f"{name} returns a loan of its receiver's payload, which needs owned regions "
+                                     "for payload places; a matching external rustc check admits it")
+        if arguments or callee.type_arguments:
+            raise callee.token.error(f"{name} expects no arguments (rustc E0061)")
+        if not isinstance(receiver_type, SharedReference):
+            receiver = self.method_borrow(receiver, receiver_type, mutable)
+        elif mutable and not receiver_type.mutable:
+            raise callee.token.error("cannot borrow data behind a shared reference as mutable (rustc E0596)")
+        result = TypeApplication(owner.name, tuple(SharedReference(item, mutable) for item in owner.arguments))
+        self.valid_type(result, expr.token)
+        expr.kind, expr.value, expr.children, expr.ty = "enum_as_ref", None, [receiver], result
+        return result
+
+    @staticmethod
+    def expression_type(expr, ty):
+        """Record the type of a node checked outside expression()."""
+        expr.ty = ty
+        return ty
+
+    def callable_value(self, callee) -> bool:
+        """Whether a call's callee is a value rather than a function path."""
+        inner = callee
+        while inner.kind == "group":
+            inner = inner.children[0]
+        if inner.kind == "name":
+            path = inner.value
+            return not isinstance(path, TypeApplication) and self.local(str(path), inner.token) is not None
+        # `(s.f)(x)` calls a field's value; `s.f(x)` is a method call.
+        return callee.kind == "group" and inner.kind not in {"variant", "trait_path"}
+
+    def call_value(self, expr, callee, arguments):
+        """`f(x)` for a value f: a closure, or a type whose bound is Fn-family."""
+        from .call_inference import partial
+        callee_ty = partial(self.expression(callee, place_context=self.place(callee) is not None
+                                            or callee.kind in {"group", "name"}))
+        fact = self.traits.solver.callable_of(callee_ty)
+        if fact is None:
+            raise callee.token.error(f"only unshadowed direct function calls are supported; a value of type {callee_ty} "
+                                     "has no Fn, FnMut or FnOnce bound (rustc E0618)")
+        if len(arguments) != len(fact.inputs):
+            raise expr.token.error(f"this callable takes {len(fact.inputs)} arguments but {len(arguments)} were "
+                                   "supplied (rustc E0057)")
+        for index, (argument, wanted) in enumerate(zip(arguments, fact.inputs)):
+            found = self.expression(argument)
+            if self.coercible(found, wanted, argument.token):
+                arguments[index] = self.implicit_reborrow(argument, wanted) or Expr(
+                    "reference_coerce", argument.token, children=[argument], ty=wanted)
+            else:
+                unify(wanted, found, argument.token)
+                arguments[index] = self.implicit_reborrow(argument, wanted) or argument
+        expr.kind, expr.value, expr.children = "call_value", fact.kind, [callee, *arguments]
+        return fact.output
 
     def constant_evaluation(self):
         """Evaluate a value rustc's const evaluator must produce."""
@@ -1946,7 +2076,7 @@ class Checker:
             self.valid_type(expr.ty, expr.token, semantic_regions=True)
         if isinstance(expr.ty, TupleType):
             from .reference_admission import has_regions, REFERENCE_RETURN_GAP
-            if has_regions(expr.ty, self):
+            if has_regions(expr.ty, self) and not self.externally_checked:
                 raise expr.token.error(REFERENCE_RETURN_GAP)
         values = [self.validate(child) for child in expr.children if not (expr.kind == "call" and child is expr.children[0])]
         if isinstance(expr.binding, Binding):
@@ -1957,6 +2087,9 @@ class Checker:
             from .patterns import validate_pattern
             validate_pattern(self, expr.value[0])
         kind, op = expr.kind, expr.value
+        if kind == "closure":
+            from .closures import finish_closure
+            finish_closure(self, expr.binding)
         if kind == "call":
             # Bodyless required signatures may mention unsized Self or an
             # associated projection by value. An actual call still needs

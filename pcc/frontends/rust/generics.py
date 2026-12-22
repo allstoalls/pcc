@@ -11,7 +11,8 @@ from pcc.support.instantiation import InstanceRegistry
 
 from .syntax import CrateSelfAlias, Enumeration, Module
 from .types import (
-    CORE_PHANTOM_DATA, INTEGER_TYPES, RUST_CHAR, RUST_U8, SLICE_GAP, STATIC_STR, STR_POINTEE, DynTrait, FixedArrayType, SharedReference, SliceType, TupleType, TypeApplication,
+    CORE_PHANTOM_DATA, INTEGER_TYPES, RUST_CHAR, RUST_U8, SLICE_GAP, STATIC_STR, STR_POINTEE, ClosureType, DynTrait, FixedArrayType, ProjectedParameter,
+    QualifiedType, SharedReference, SliceType, TupleType, TypeApplication,
     TypeParameter, is_borrowed_str, is_static_str,
 )
 
@@ -21,6 +22,9 @@ PRIMITIVES = (INTEGER_TYPES - {RUST_U8}) | {"bool", "()"}
 MAX_TYPE_NODES = 128
 MAX_LAYOUT_STEPS = 4096
 MAX_INSTANCES = 128
+# Types over abstract parameters, which checking a generic body may name; they
+# have no layout and are never lowered.
+MAX_ABSTRACT_INSTANCES = 4096
 
 
 def children(ty):
@@ -34,6 +38,10 @@ def children(ty):
         return (ty.referent,)
     if isinstance(ty, SliceType):
         return (ty.element,)
+    if isinstance(ty, ProjectedParameter):
+        return (ty.base, ty.trait) if isinstance(ty.trait, TypeApplication) else (ty.base,)
+    if isinstance(ty, QualifiedType):
+        return (ty.owner, ty.trait) if isinstance(ty.trait, TypeApplication) else (ty.owner,)
     return ()
 
 
@@ -50,9 +58,25 @@ def bounded_type(ty, token):
         pending.extend(children(item))
 
 
+def abstract_type(ty):
+    """Whether a type mentions a type parameter."""
+    pending = [ty]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, TypeParameter):
+            return True
+        pending.extend(children(item))
+    return False
+
+
 def substitute(ty, bindings):
     if isinstance(ty, FixedArrayType):
         return FixedArrayType(substitute(ty.element, bindings), ty.length)
+    if isinstance(ty, ProjectedParameter) and ty not in bindings:
+        base, trait = substitute(ty.base, bindings), substitute(ty.trait, bindings)
+        if base == ty.base and trait == ty.trait:
+            return ty
+        return ty.solver.project(base, trait, ty.member)
     if isinstance(ty, TypeParameter):
         return bindings.get(ty, ty)
     if isinstance(ty, TupleType):
@@ -80,6 +104,8 @@ def written_lifetimes(types):
             pending.extend(ty.elements)
         elif isinstance(ty, FixedArrayType):
             pending.append(ty.element)
+        elif isinstance(ty, QualifiedType):
+            pending.extend(children(ty))
     return found
 
 
@@ -90,6 +116,7 @@ class GenericDeclarations:
         self.enum_definitions = tuple(checker.enums.values())
         self.parameters = {}
         self.instances = InstanceRegistry()
+        self.abstract_instances = 0
 
     def ensure_standard_enum(self, name):
         from .standard_enums import STANDARD_ENUM_IDS, enum_declaration
@@ -174,6 +201,9 @@ class GenericDeclarations:
             return DynTrait(trait, True)
         if isinstance(ty, SliceType):
             raise (ty.token or token).error(SLICE_GAP)
+        if isinstance(ty, QualifiedType):
+            owner = self.normalize(ty.owner, token, scope, placeholder_context=placeholder_context)
+            return self.checker.traits.qualified_type(owner, ty.trait, ty.member, token, scope)
         if isinstance(ty, SharedReference):
             return SharedReference(self.normalize(ty.referent, token, scope, placeholder_context=placeholder_context),
                                    ty.mutable, ty.lifetime)
@@ -221,6 +251,12 @@ class GenericDeclarations:
             return ty
         if ty in scope:
             return scope[ty]
+        if isinstance(ty, ClosureType):
+            return ty
+        if isinstance(ty, str) and ty.count('::') == 1:
+            base, member = ty.split('::')
+            if isinstance(scope.get(base), TypeParameter):
+                return self.checker.traits.solver.path(scope[base], member, token)
         if ty in PRIMITIVES or ty in (RUST_CHAR, RUST_U8):
             return ty
         if ty == 'u8' and self.unshadowed_primitive('u8', token, scope, allow_module=True):
@@ -440,7 +476,11 @@ class GenericDeclarations:
         key = (id(declaration), ty.arguments)
         entry = self.instances.get(key)
         if entry is None:
-            if len(self.instances) >= MAX_INSTANCES:
+            if abstract_type(ty):
+                self.abstract_instances += 1
+                if self.abstract_instances > MAX_ABSTRACT_INSTANCES:
+                    raise token.error("generic data types over type parameters exceed implementation limit (4096)")
+            elif len(self.instances) - self.abstract_instances >= MAX_INSTANCES:
                 raise token.error("generic data instances exceed implementation limit (128)")
             entry = self.instances.request(key, ty, token)
         # Data declarations are needed immediately for field/move checking.
