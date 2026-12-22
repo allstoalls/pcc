@@ -399,11 +399,12 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         'GIT_CONFIG_VALUE_1': 'lf',
     }
     assert 'contents: read' in job and 'actions: read' in job
-    assert 'matrix.marker' in job and 'fromJSON(needs.ci-plan.outputs.markers)' in job
+    assert 'matrix.tests.marker' in job and 'fromJSON(needs.ci-plan.outputs.tests)' in job
     include = re.search(r"include: \$\{\{ inputs.full_chain && fromJSON\('(.+?)'\)", job)
     assert include is not None
     extra = json.loads(include.group(1))
-    assert extra == [{'platform': {'id': 'macos-arm64', 'runner': 'macos-15'}, 'marker': 'integration'}]
+    assert extra == [{'platform': {'id': 'macos-arm64', 'runner': 'macos-15'},
+                      'tests': {'marker': 'integration', 'shard': '', 'id': 'all'}}]
     assert "|| fromJSON('[]')" in include.string.splitlines()[include.string[:include.start()].count('\n')]
     for platform_id, runner in (
         ('macos-arm64', 'macos-15'), ('linux-x86_64', 'ubuntu-24.04'),
@@ -434,12 +435,14 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         'shared-source-validation', 'numpy-source-frontier', 'orjson-source-frontier', 'cpp17',
         'source-platform-validation', 'source-platform-native-validation', 'source-platform-coverage',
     }
+    # The coverage job reads finished reports, so no A/B job waits for it.
+    report_jobs = {'numpy-private-config-frontier', 'pytest-coverage'}
 
     def assert_job_inventory(text):
         job_ids = re.findall(r'^  ([a-z][a-z0-9-]*):$', text.split('jobs:\n', 1)[1], re.M)
         ab_jobs = {'pcc-ab-qualification', 'pcc-compile-ab'}
         assert len(job_ids) == len(set(job_ids))
-        assert set(job_ids) == original_jobs | ab_jobs | {'numpy-private-config-frontier'}
+        assert set(job_ids) == original_jobs | ab_jobs | report_jobs
         dispatch = _workflow_job(text.split('\nconcurrency:\n', 1)[0], 'workflow_dispatch')
         options = re.findall(r'(?ms)^      performance_ab:\n(.*?)(?=^      [A-Za-z0-9_-]+:|\Z)', dispatch)
         assert len(options) == 1
@@ -527,12 +530,13 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         monkeypatch.setenv('FULL_CHAIN', full_chain)
         monkeypatch.setenv('PYTEST_SELECTION', selection)
         exec(compile(plan, '<workflow plan>', 'exec'), {})
-        assert json.loads(output.read_text().split('=', 1)[1]) == expected
+        rows = json.loads(output.read_text().split('=', 1)[1])
+        assert list(dict.fromkeys(row['marker'] for row in rows)) == expected
         platforms = re.findall(r'- \{ id: ([a-z0-9_-]+), runner: ([a-z0-9.-]+) \}', job)
         assert len(platforms) == 4
         expanded = [(platform_id, marker) for platform_id, _ in platforms for marker in expected]
         if full_chain == 'true':
-            expanded += [(row['platform']['id'], row['marker']) for row in extra]
+            expanded += [(row['platform']['id'], row['tests']['marker']) for row in extra]
             assert len(expanded) == len(set(expanded)) == 5
             assert [platform_id for platform_id, marker in expanded if marker == 'integration'] == ['macos-arm64']
         elif selection == 'both':
@@ -883,7 +887,7 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
         assert env['PCC_TEST_NO_NATIVE_PROVISIONING'] == env['PCC_NO_AUTO_PCC1'] == '1'
         executions.append(env)
     monkeypatch.setattr(gate, 'run_guarded', guarded)
-    monkeypatch.setattr(gate, 'summarize', lambda *a: {'status': 'PASS'})
+    monkeypatch.setattr(gate, 'summarize', lambda *a, **kw: {'status': 'PASS'})
     args = SimpleNamespace(marker='integration', partition='bootstrap', in_place=True,
                            platform='linux-x86_64', bundle=bundle, out=tmp_path / 'report',
                            research_source=None)

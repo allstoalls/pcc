@@ -283,11 +283,14 @@ on:
       - "tests/python/test_user_ordering_exhaustion.py"
       - "scripts/ci_stage1_artifact_export.py"
       - "scripts/ci_pytest_markers.py"
+      - "scripts/ci_pytest_shards.py"
+      - "scripts/ci_pytest_coverage.py"
       - "scripts/ci_weakset_owners.py"
       - "tests/python/test_pcc_bootstrap_full.py"
       - "tests/test_ci_stage1_bundle.py"
       - "scripts/ci_stage1_bundle.py"
       - "tests/test_ci_pytest_markers.py"
+      - "tests/test_ci_pytest_coverage.py"
       - "docs/pytest-markers.md"
       - "tests/test_ci_stage1_artifact_export.py"
       - "tests/fixtures/native/worker_resource_admission.py"
@@ -562,11 +565,14 @@ on:
       - "tests/python/test_user_ordering_exhaustion.py"
       - "scripts/ci_stage1_artifact_export.py"
       - "scripts/ci_pytest_markers.py"
+      - "scripts/ci_pytest_shards.py"
+      - "scripts/ci_pytest_coverage.py"
       - "scripts/ci_weakset_owners.py"
       - "tests/python/test_pcc_bootstrap_full.py"
       - "tests/test_ci_stage1_bundle.py"
       - "scripts/ci_stage1_bundle.py"
       - "tests/test_ci_pytest_markers.py"
+      - "tests/test_ci_pytest_coverage.py"
       - "docs/pytest-markers.md"
       - "tests/test_ci_stage1_artifact_export.py"
       - "tests/fixtures/native/worker_resource_admission.py"
@@ -1208,7 +1214,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      markers: ${{ steps.plan.outputs.markers }}
+      tests: ${{ steps.plan.outputs.tests }}
     steps:
       - name: Reject duplicate fixed-point ownership before any build
         id: plan
@@ -1227,11 +1233,14 @@ jobs:
                                'Use full_chain=false (default) for both complete pytest groups; '
                                'platform-local owners run the real later stages without a second Stage1 build.')
           markers = ['not integration', 'integration'] if selection == 'both' else [selection]
+          tests = [{'marker': 'not integration', 'shard': f'{i}/6', 'id': f'{i}-of-6'} for i in range(1, 7)
+                   if 'not integration' in markers]
+          tests += [{'marker': 'integration', 'shard': '', 'id': 'all'}] * ('integration' in markers)
           if os.environ['FULL_CHAIN'] == 'true':
               print('Fixed-point owners: Linux/Windows producers; mandatory macOS local owner and integration remainder. '
                     'The explicit non-integration selection prevents duplicate Linux/Windows chains only.')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write('markers=' + json.dumps(markers) + '\n')
+              output.write('tests=' + json.dumps(tests) + '\n')
 
   macos-pcc0-regressions:
     needs: validation-plan
@@ -2194,7 +2203,7 @@ jobs:
             tests/python/test_package_array_core.py
 
   pytest-markers:
-    name: Complete pytest / ${{ matrix.platform.id }} / ${{ matrix.marker }}
+    name: Complete pytest / ${{ matrix.platform.id }} / ${{ matrix.tests.marker }}${{ matrix.tests.shard && format(' / {0}', matrix.tests.shard) || '' }}
     needs: [ci-plan, other-platform-native-wheel, pcc1-package-parity]
     # A later prior/wheel failure does not invalidate a completed Stage1 export.
     # Missing/failed exports fail download/admission; they are never a test pass.
@@ -2208,10 +2217,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        marker: ${{ fromJSON(needs.ci-plan.outputs.markers) }}
+        # One entry per marker group, and one per shard of the ordinary tests.
+        tests: ${{ fromJSON(needs.ci-plan.outputs.tests) }}
         # Legacy full_chain belongs to non-Mac producers only. Keep the Mac
         # integration remainder even in its explicit non-integration subset mode.
-        include: ${{ inputs.full_chain && fromJSON('[{"platform":{"id":"macos-arm64","runner":"macos-15"},"marker":"integration"}]') || fromJSON('[]') }}
+        include: ${{ inputs.full_chain && fromJSON('[{"platform":{"id":"macos-arm64","runner":"macos-15"},"tests":{"marker":"integration","shard":"","id":"all"}}]') || fromJSON('[]') }}
         platform:
           - { id: macos-arm64, runner: macos-15 }
           - { id: linux-x86_64, runner: ubuntu-24.04 }
@@ -2230,7 +2240,7 @@ jobs:
           path: build/pytest-marker-input
 
       - name: Download this platform's original integration owner receipt
-        if: ${{ matrix.marker == 'integration' }}
+        if: ${{ matrix.tests.marker == 'integration' }}
         uses: actions/download-artifact@v7
         with:
           name: bootstrap-owner-${{ matrix.platform.id }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -2276,25 +2286,27 @@ jobs:
         run: uv sync --frozen --dev --no-install-project
 
       - name: Select the same Clang 19 template reference on Linux
-        if: ${{ runner.os == 'Linux' && matrix.marker == 'not integration' }}
+        if: ${{ runner.os == 'Linux' && matrix.tests.marker == 'not integration' }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19
+          sudo apt-get install -y --no-install-recommends clang-19 libclang1-19
           /usr/bin/clang++-19 --version
           echo "PCC_CPP_REFERENCE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
+          test -f /usr/lib/llvm-19/lib/libclang.so.1
+          echo "PCC_CPP_INVENTORY_LIBCLANG=/usr/lib/llvm-19/lib/libclang.so.1" >> "$GITHUB_ENV"
 
       - name: Execute the complete marker selection with default six workers
         env:
           PCC_BUILD_BACKEND: self
           PCC_RUNTIME_CC: pcc
           PCC_RUNTIME_HIGH: py
-        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker "${{ matrix.marker }}" ${{ matrix.marker == 'integration' && '--partition remainder --owner-report build/pytest-bootstrap-owner' || '' }} --platform ${{ matrix.platform.id }} --bundle build/pytest-marker-input --research-source build/pytest-marker-baseline --out "build/pytest-markers/${{ matrix.marker }}"
+        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker "${{ matrix.tests.marker }}" ${{ matrix.tests.marker == 'integration' && '--partition remainder --owner-report build/pytest-bootstrap-owner' || '' }} ${{ matrix.tests.shard && format('--shard {0}', matrix.tests.shard) || '' }} --platform ${{ matrix.platform.id }} --bundle build/pytest-marker-input --research-source build/pytest-marker-baseline --out "build/pytest-markers/${{ matrix.tests.marker }}"
 
       - name: Preserve executed node reports, gaps and failures
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: pytest-marker-${{ matrix.platform.id }}-${{ matrix.marker }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: pytest-marker-${{ matrix.platform.id }}-${{ matrix.tests.marker }}-${{ matrix.tests.id }}-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: warn
           path: |
@@ -2312,6 +2324,48 @@ jobs:
             build/pytest-markers/**/inventory-*.json
             build/pytest-markers/**/configuration.json
             build/pytest-markers/**/weakset-owners/**
+
+  pytest-coverage:
+    name: Every ordinary test passed on some platform
+    needs: [ci-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, pytest-markers]
+    if: ${{ always() && needs.ci-plan.result == 'success' && inputs.pytest_selection != 'integration' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Download the ordinary pytest reports
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: pytest-marker-*-not integration-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: false
+          path: ${{ runner.temp }}/pytest-coverage
+      - name: Download the source lane reports
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-*-${{ github.sha }}-${{ github.run_attempt }}
+          merge-multiple: false
+          path: ${{ runner.temp }}/pytest-coverage
+      - name: Require a real pass for every ordinary test
+        run: python scripts/ci_pytest_coverage.py --artifacts "$RUNNER_TEMP/pytest-coverage" --out "$RUNNER_TEMP/pytest-coverage.json"
+      - name: Keep the coverage result
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pytest-coverage-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pytest-coverage.json
+          if-no-files-found: error
+          retention-days: 7
 
   cpp17:
     needs: validation-plan

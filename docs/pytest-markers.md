@@ -10,13 +10,31 @@ checks, and **both complete pytest marker groups on all four native platforms**:
 | Linux ARM64 | `ubuntu-24.04-arm` | ELF64 AArch64 |
 | Windows x86-64 | `windows-2022` | PE32+ AMD64 |
 
-On push and pull request, `pytest-markers` has eight jobs: each platform runs
-`-m 'not integration' tests` and `-m integration tests` independently. Both
-are actual pytest execution, using the unchanged `pyproject.toml` default
+On push and pull request, each platform runs `-m 'not integration' tests` in
+six jobs and `-m integration tests` in one, so `pytest-markers` has 28 jobs.
+All are actual pytest execution, using the unchanged `pyproject.toml` default
 `-n 6 --dist=loadgroup`. There is no separate `workflow_run` consumer, no
 second dispatch, and no latest-master condition that discards an older run
 when a peer advances the branch. Changes anywhere under `tests/` also trigger
 this unified workflow.
+
+## Six jobs for the ordinary tests
+
+The whole tree has about 84,000 ordinary tests. Collecting it takes about
+800 MiB in each of the six workers, which alone exceeds the 4 GiB macOS limit,
+and one 2,400 s job finished about 3,100 of them. `scripts/ci_pytest_shards.py`
+therefore gives every test file to one of six jobs. The division depends only
+on the checkout. Measured times of the slowest files balance the jobs; a stale
+time cannot drop a test. A job collects only its own files, keeps running after
+a failure, and has the 2,400 s limit to itself.
+
+No host can run every test. A job passes when all tests that its host can run
+pass, and it records the others. The `pytest-coverage` job then reads the raw
+reports of all 24 jobs and of the source lanes. It requires every ordinary test
+to pass on at least one platform or in one source lane. A test that passed
+nowhere fails the check unless `NOT_RUN_IN_CI` in `scripts/ci_pytest_coverage.py`
+names it with a reason, such as a physical Metal GPU. Skips and expected
+failures do not count as passes.
 
 ## One Stage1 build, source-bound artifacts
 
@@ -99,8 +117,8 @@ logs and host implementation identity are retained under `weakset-owners/`.
 This supplemental coverage is execution-pending until CI runs it; source
 review and harness unit tests are not native semantic acceptance.
 
-Each marker retains its existing watchdog allowance: 2400 seconds for
-non-integration and 3600 seconds for integration. Linux/Windows retain the
+Each job has its own watchdog allowance: 2400 seconds for each of the six
+ordinary jobs and 3600 seconds for integration. Linux/Windows retain the
 16 GiB tree ceiling. macOS uses the existing observed-memory admission with a
 4 GiB ceiling, 2 GiB floor and 512 MiB reserve, never rounding a low observation
 up. Windows uses the real Job Object watchdog; POSIX uses the existing sampled
@@ -117,7 +135,8 @@ as explicit inventory gaps, not universal coverage.
 All six workers record their full matching inventory and actual selection.
 Live phase reports, JUnit, guard logs and terminal receipts distinguish actual
 passes, failures, unexecuted fail-fast tails, deselections, skips and xfails.
-`PASS_WITH_GAPS` is not a whole-suite or all-hardware pass. A local contract test
+`PASS_WITH_GAPS` is not a whole-suite or all-hardware pass; for the ordinary
+tests `pytest-coverage` decides whether the gaps are covered. A local contract test
 or miniature six-worker test is not native four-platform qualification.
 
 The frozen `85b0e08c` research comparison source remains checked out separately

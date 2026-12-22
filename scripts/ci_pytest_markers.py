@@ -33,6 +33,7 @@ from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, PARTITIONS, partition_inventory, remaining_seconds, verify_union,
     PRESSURE_MODULE, RUNTIME_PHASES, runtime_phase_inventory, combine_runtime_inventory,
 )
+from scripts.ci_pytest_shards import ShardCollection, parse_shard, shard_files
 
 TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}
 FROZEN_SOURCE = "pcc/ir/optimization/integer_fold_contract.py"
@@ -95,7 +96,9 @@ def marker_command(directory, marker, partition="all", runtime_phase="all"):
     if runtime_phase == "pressure":
         require(partition == "all", "pressure phase must not collect bootstrap owners")
         paths = [PRESSURE_MODULE]
-    return [sys.executable, "-m", "pytest", "-x", "-vv", "--tb=short",
+    # The ordinary selection reports every failure of its job in one run.
+    stop = [] if marker == "not integration" else ["-x"]
+    return [sys.executable, "-m", "pytest", *stop, "-vv", "--tb=short",
             "-p", "scripts.pytest_live_report", "--pcc-live-report", str(directory / "live.jsonl"),
             "-p", "scripts.ci_pytest_markers", "--junitxml", str(directory / "junit.xml"),
             "--basetemp", str(directory / "tmp"), "-m", marker, *paths]
@@ -245,7 +248,12 @@ def pytest_configure(config):
             "invalid marker partition")
     require(phase in RUNTIME_PHASES and (phase == "all" or config.getoption("markexpr") == "integration"),
             "invalid runtime phase")
+    shard = os.environ.get("PCC_MARKER_SHARD", "")
+    if shard:
+        require(config.getoption("markexpr") == "not integration", "only the ordinary selection has shards")
+        config.pluginmanager.register(ShardCollection(config.rootpath, shard), "pcc-marker-shard")
     if hasattr(config, "workerinput"):
+        os.environ.pop("PCC_MARKER_SHARD", None)  # not for a pytest that a test starts
         cache = _marker_go_reference_cache(directory, config.workerinput.get("workerid"))
         os.environ["PCC_GO_REFERENCE_CACHE"] = str(cache)
     else:
@@ -254,6 +262,7 @@ def pytest_configure(config):
             "dist": config.getoption("dist"),
             **({"partition": partition} if partition != "all" else {}),
             **({"runtime_phase": phase} if phase != "all" else {}),
+            **({"shard": shard} if shard else {}),
         })
 
     class Inventory:
@@ -284,13 +293,14 @@ def pytest_configure(config):
                    if partition != "all" else {}),
                 **({"runtime_phase": phase, "original_expected": original_expected,
                     "pressure_transferred": pressure_transferred} if phase != "all" else {}),
+                **({"shard": shard, "files": shard_files(config.rootpath, shard)} if shard else {}),
             })
             return result
 
     config.pluginmanager.register(Inventory(), "pcc-complete-marker-inventory")
 
 
-def summarize(directory, marker, partition="all", runtime_phase="all"):
+def summarize(directory, marker, partition="all", runtime_phase="all", shard=""):
     inventories = [json.loads(path.read_text()) for path in sorted(directory.glob("inventory-gw*.json"))]
     require(len(inventories) == 6, "all six worker inventories are required")
     first = inventories[0]
@@ -308,7 +318,9 @@ def summarize(directory, marker, partition="all", runtime_phase="all"):
     configuration = json.loads((directory / "configuration.json").read_text())
     require(configuration == {"marker": marker, "workers": 6, "dist": "loadgroup",
                               **({"partition": partition} if partition != "all" else {}),
-                              **({"runtime_phase": runtime_phase} if runtime_phase != "all" else {})}
+                              **({"runtime_phase": runtime_phase} if runtime_phase != "all" else {}),
+                              **({"shard": shard} if shard else {})}
+            and first.get("shard", "") == shard
             and first["marker"] == marker and not first["unexpected"], "marker/default scheduling changed")
     events = [json.loads(line) for line in (directory / "live.jsonl").read_text().splitlines()]
     start = next(row for row in events if row["event"] == "start")
@@ -672,11 +684,15 @@ def run(args):
     require(partition in PARTITIONS and (partition == "all" or args.marker == "integration"), "invalid marker partition")
     require(bool(getattr(args, "in_place", False)) == (partition == "bootstrap"), "only bootstrap owner admits in place")
     require(bool(getattr(args, "owner_report", None)) == (partition == "remainder"), "remainder requires its owner report")
+    shard = getattr(args, "shard", None) or ""
+    if shard:
+        parse_shard(shard)
+        require(args.marker == "not integration", "only the ordinary selection has shards")
     out = args.out.resolve()
     require(not out.exists(), "refuse stale marker receipts")
     out.mkdir(parents=True)
     receipt = {"status": "RUNNING", "marker": args.marker, "platform": args.platform,
-               "partition": partition,
+               "partition": partition, **({"shard": shard} if shard else {}),
                "timeout_s": TIMEOUTS[args.marker], "outer_performance_lock": False,
                "memory_policy": "Darwin: auto 2-4 GiB, 512 MiB reserve; Linux/Windows: 16 GiB",
                "lock_owner": "selected tests retain their existing bootstrap/build locks"}
@@ -686,6 +702,7 @@ def run(args):
         require(not os.environ.get("PCC_GC_PRESSURE_NATIVE")
                 and os.environ.get("PCC_RUNTIME_GC_STRESS_EVERY", "0") in ("", "0")
                 and not os.environ.get("PCC_MARKER_RUNTIME_PHASE")
+                and not os.environ.get("PCC_MARKER_SHARD")
                 and not os.environ.get("PCC_TEST_COMPILER_HASH_INPUTS"),
                 "refuse inherited pressure configuration for the ordinary Stage1 runtime")
         require(args.platform == host_platform(), "runner platform differs from matrix")
@@ -713,6 +730,10 @@ def run(args):
                    PCC_CI_STAGE1_MANIFEST=str((args.bundle / "manifest.json").resolve()),
                    PCC_CI_STAGE1_MANIFEST_SHA256=digest(args.bundle / "manifest.json"),
                    PCC_MARKER_REPORT_DIR=str(out / "pytest"), PCC_MARKER_PARTITION=partition)
+        if shard:
+            # Turn on the tests that wait for an explicit pcc1 or stress run.
+            env.update(PCC_MARKER_SHARD=shard, PCC1=str(compiler), PCC_ACQUIRE_TEST_PCC1=str(compiler),
+                       PCC_PCC1_THREADED_GC_STRESS_RUNS="3", PCC_JAVA_REFERENCE="1")
         if args.research_source is not None:
             env.update(PCC_RESEARCH_SOURCE=str(args.research_source.resolve()), PCC_RESEARCH_BASELINE_SOURCE=str(ROOT))
         os.environ.update(env)
@@ -751,8 +772,11 @@ def run(args):
         receipt.update(summarize_completed_runtime_phases(
                            directory, source=source, producer=manifest["producer"], platform=args.platform,
                            manifest_sha256=receipt["manifest_sha256"]) if partition == "remainder"
-                       else summarize(directory, args.marker, partition))
-        require(receipt["status"] == "PASS", "strict selection has missing, gated, skipped or xfailed cases")
+                       else summarize(directory, args.marker, partition, shard=shard))
+        # A shard may record tests that this host cannot run. The coverage job
+        # (ci_pytest_coverage.py) then requires each of them to pass elsewhere.
+        require(receipt["status"] == "PASS" or shard and receipt["status"] == "PASS_WITH_GAPS",
+                "strict selection has missing, gated, skipped or xfailed cases")
         if partition == "remainder":
             # Recompute strict summaries from immutable same-run artifacts; do
             # not trust a PASS label or a count in place of actual phase reports.
@@ -792,6 +816,7 @@ def main(argv=None):
     parser.add_argument("--platform", choices=tuple(PLATFORMS), required=True)
     parser.add_argument("--research-source", type=Path)
     parser.add_argument("--partition", choices=PARTITIONS, default="all")
+    parser.add_argument("--shard", help="run job I of N of the ordinary selection, as I/N")
     parser.add_argument("--in-place", action="store_true")
     parser.add_argument("--owner-report", type=Path)
     parser.add_argument("--out", type=Path, required=True)

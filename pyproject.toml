@@ -168,6 +168,9 @@ files = [
     "tests/cpp/test_cpp_static_member_execution.py",
     "tests/cpp/test_cpp_stdint_header.py",
     "tests/cpp/test_cpp_stdio_header.py",
+    # Run 51160011679 batch 021 started three string lifetime references
+    # beside six pytest workers and reached 1,109,295,104 bytes.
+    "tests/cpp/test_cpp_string_storage.py",
     "tests/cpp/test_cpp_switch.py",
     "tests/cpp/test_cpp_template_array_bound_execution.py",
     "tests/cpp/test_cpp_template_copy_declaration_execution.py",
@@ -227,9 +230,12 @@ files = [
 # original-source compiler pairs under the same existing width.
 # Run 50495016057 also launched all five ostream and stdexcept C++17
 # references together in batch 000, reaching 1,117,945,856 bytes.
+# Run 50995554003 started five bit-field and thread-storage references
+# together in batch 000, reaching 1,275,121,664 bytes.
 [tool.pcc-ci.cpp_integration_worker_batches]
 files = [
     "tests/cpp/test_cpp_algorithm_copy.py",
+    "tests/cpp/test_cpp_boolean_bit_fields.py",
     "tests/cpp/test_cpp_character_literals_execution.py",
     "tests/cpp/test_cpp_class_reference_arguments_execution.py",
     "tests/cpp/test_cpp_class_reference_results_execution.py",
@@ -245,6 +251,7 @@ files = [
     "tests/cpp/test_cpp_conditional_expression_execution.py",
     "tests/cpp/test_cpp_const_casts_execution.py",
     "tests/cpp/test_cpp_constexpr_variable_templates.py",
+    "tests/cpp/test_cpp_constinit_thread_local.py",
     "tests/cpp/test_cpp_constructor_class_reference_execution.py",
     "tests/cpp/test_cpp_constructor_default_execution.py",
     "tests/cpp/test_cpp_constructor_direct_list_execution.py",

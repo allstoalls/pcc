@@ -17,7 +17,7 @@ fixed global and returns it, without touching x0 (the ``expr`` arg) or
 calling ``py_obj_getattr``.
 
 This test runs an end-to-end probe that fails only when the codegen bug
-is present. It needs ``pcc1`` in repo root (built by
+is present. It needs ``PCC_CURRENT_PCC1`` or a ``pcc1`` in repo root (built by
 ``scripts/bootstrap.py`` or by ``uv run pcc --backend self
 --python-libpython=off --ir-scaffold=on pcc/__main__.py -o pcc1``).
 """
@@ -32,7 +32,7 @@ import pytest
 
 
 REPO = Path(__file__).absolute().parents[2]
-PCC1 = REPO / "pcc1"
+PCC1 = Path(os.environ.get("PCC_CURRENT_PCC1") or REPO / "pcc1")
 pytestmark = pytest.mark.pcc_gate(
     unavailable=None
     if PCC1.exists() and os.access(PCC1, os.X_OK)
