@@ -105,6 +105,43 @@ def test_functions_and_constants_cross_modules(tmp_path):
     assert (result.returncode, result.stdout) == (0, "modules A ok")
 
 
+_COPY = _HEAD.replace("load_i8,", "load_i8, memcpy, memmove, memset, strlen, volatile_load_i8,") + """
+from pcc.unsafe import ptr_add, store_i64
+
+
+@c_abi_export("kernel_trap")
+def kernel_trap(frame: c_ptr, vector: i64) -> c_ptr:
+    return frame
+
+
+@c_abi_export("kernel_main")
+def kernel_main(boot_argument: c_ptr, image_end: i64) -> None:
+    text = int_to_ptr((image_end + 15) & -16)
+    memset(text, 46, 32)
+    store_i64(text, 0, 0x67666564636261)
+    memcpy(ptr_add(text, 24), text, 8)
+    memmove(ptr_add(text, 8), text, 16)
+    volatile_store_i32(int_to_ptr(0x09000000), 0, 48 + strlen(text))
+    index: i64 = 0
+    while index < 32:
+        volatile_store_i32(int_to_ptr(0x09000000), 0, volatile_load_i8(text, index) | 32)
+        index = index + 1
+    aarch64_hypervisor_call(0x84000008, 0, 0, 0)
+"""
+
+
+@pytest.mark.pcc_gate(unavailable=None if QEMU else "needs qemu-system-aarch64")
+def test_memory_operations_are_linked_in(tmp_path):
+    image = tmp_path / "kernel.elf"
+    image.write_bytes(build_kernel_image(_package(tmp_path, main=_COPY)))
+    result = subprocess.run(
+        [QEMU, "-M", "virt", "-cpu", "cortex-a72", "-display", "none", "-serial", "stdio",
+         "-monitor", "none", "-kernel", str(image)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+    )
+    assert (result.returncode, result.stdout) == (0, "7abcdefg abcdefg ........abcdefg ")
+
+
 def test_closure_order_and_symbols(tmp_path):
     main, console, steps = load_freestanding_closure(_package(tmp_path))
     assert [main.name, console.name, steps.name] == ["kernel.main", "kernel.console", "kernel.steps"]

@@ -218,7 +218,8 @@ def _stack_object(stack_size: int) -> ElfObject:
     )
 
 
-def _symbol_references(objects) -> tuple[set[str], set[str]]:
+def symbol_references(objects) -> tuple[set[str], set[str]]:
+    """The global symbols OBJECTS define, and those they need from elsewhere."""
     defined = set()
     undefined = set()
     for obj in objects:
@@ -242,7 +243,7 @@ def link_kernel_image(objects, *, load_address: int,
     objects = list(objects)
     if any(obj.machine != EM_AARCH64 for obj in objects):
         raise ElfError("kernel images require AArch64 objects")
-    defined, undefined = _symbol_references(objects)
+    defined, undefined = symbol_references(objects)
     for symbol in (KERNEL_MAIN, KERNEL_TRAP):
         if symbol not in defined:
             raise ElfError("kernel image does not define " + symbol)

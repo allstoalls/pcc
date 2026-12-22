@@ -91,7 +91,8 @@ function returns, the core sleeps.
 
 Until the kernel turns on paging, AArch64 treats all memory as device memory.
 Every access must be naturally aligned, and the `atomic_*` intrinsics are not
-usable.
+usable. `memset`, `memcpy` and `memmove` copy whole words, so before paging use
+them only with addresses and sizes that are multiples of 8.
 
 `kernel_trap(frame: c_ptr, vector: i64) -> c_ptr` handles every exception with
 interrupts masked. `vector` is the architectural vector index:
