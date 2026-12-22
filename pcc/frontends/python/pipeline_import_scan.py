@@ -122,6 +122,72 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     return _iter_source_import_specs_with_scope_state(source, top_level_only=top_level_only)
 
 
+def _identifier_end(text: str, start: int) -> int:
+    end = start
+    while end < len(text) and (text[end] == "_" or text[end].isalnum()):
+        end += 1
+    return end
+
+
+def _source_imported_module_names(masked_source: str) -> dict[str, str]:
+    """Map each name that an ``import`` statement binds to its module.
+
+    ``import a.b`` binds ``a``. A name bound in any scope counts for the
+    whole source, since discovery only looks for candidates.
+    """
+    bound: dict[str, str] = {}
+    for raw_line in masked_source.replace(";", "\n").splitlines():
+        line = raw_line.strip()
+        if not line.startswith("import "):
+            continue
+        for item in line[len("import "):].split(","):
+            words = item.split()
+            if len(words) == 3 and words[1] == "as":
+                bound[words[2]] = words[0]
+            elif len(words) == 1:
+                root = words[0].split(".")[0]
+                bound[root] = root
+    return bound
+
+
+def _source_module_attribute_names(masked_source: str) -> list[str]:
+    """The dotted names that a source reads through its imported modules:
+    ``np.ma.array`` after ``import numpy as np`` gives ``numpy.ma.array``."""
+    names: list[str] = []
+    for bound, module in _source_imported_module_names(masked_source).items():
+        start = masked_source.find(bound + ".")
+        while start >= 0:
+            end = start + len(bound)
+            before = masked_source[start - 1] if start > 0 else " "
+            if not (before.isalnum() or before == "_" or before == "."):
+                while end < len(masked_source) and masked_source[end] == ".":
+                    stop = _identifier_end(masked_source, end + 1)
+                    if stop == end + 1:
+                        break
+                    end = stop
+                name = module + masked_source[start + len(bound):end].rstrip(".")
+                if name != module and name not in names:
+                    names.append(name)
+            start = masked_source.find(bound + ".", end)
+    return names
+
+
+def _source_defines_module_getattr(source: str) -> bool:
+    """Whether a module has its own ``__getattr__(name)`` (PEP 562).
+
+    A class's method also takes ``self``. The definition can be nested in a
+    module-level ``if`` or ``try``.
+    """
+    start = source.find("def __getattr__(")
+    while start >= 0:
+        opening = start + len("def __getattr__(")
+        closing = source.find(")", opening)
+        if closing >= 0 and "," not in source[opening:closing].rstrip().rstrip(","):
+            return True
+        start = source.find("def __getattr__(", opening)
+    return False
+
+
 def _source_uses_builtin_generic_alias(source: str) -> bool:
     """Whether ``source`` subscripts a builtin generic type (``tuple[...]``).
 

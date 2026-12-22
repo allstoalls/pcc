@@ -1430,6 +1430,8 @@ _ATTR_RES_DATA_DESCRIPTOR = 5
 # Uncached, every such read walked the MRO's dicts: 9% of a native Stage2
 # codegen worker, with dataclass defaults read from instance dicts.
 _ATTR_RES_CLASS_ATTR = 6
+# ABSENT for a module object: after its own dict, its `__getattr__` answers.
+_ATTR_RES_MODULE_ABSENT = 7
 
 
 def _attr_res_slot(table, cls, name):
@@ -1646,7 +1648,7 @@ def _attr_res_store_dict_only(cls, name, epoch: int) -> None:
     # object's namespace answers an instance whose dict lacks the name.
     if _object_member_name(name) != 0:
         return
-    _attr_res_store(cls, name, _ATTR_RES_ABSENT, 0, epoch)
+    _attr_res_store(cls, name, _ATTR_RES_MODULE_ABSENT if _class_is_module(cls) != 0 else _ATTR_RES_ABSENT, 0, epoch)
 
 
 def _attr_res_store_class_outcome(cls, name, class_attr, epoch: int) -> None:
@@ -4389,6 +4391,11 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 return class_value
         if kind == _ATTR_RES_ABSENT:
             return _instance_dict_attr(inst, cls, name)
+        if kind == _ATTR_RES_MODULE_ABSENT:
+            module_value = _instance_dict_attr(inst, cls, name)
+            if ptr_is_null(module_value) == 0 or py_err_occurred() != 0:
+                return module_value
+            return _module_getattr(inst, name)
         if kind == _ATTR_RES_DATA_DESCRIPTOR:
             hit_descriptor = _attr_res_hold(entry)
             if ptr_is_null(hit_descriptor) == 0:
@@ -4580,10 +4587,14 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
     if py_err_occurred() != 0:
         return null()
     if ptr_is_null(getattr_method) != 0:
+        is_module: int = _class_is_module(cls)
         if (ds_flags & PY_FLAG_CLASS_DICT_SUBCLASS) == 0 and idx < 0:
             # No class attribute, field or method answered and the instance
             # dict (checked above) did not either.
-            _attr_res_store(cls, name, _ATTR_RES_ABSENT, 0, outcome_epoch)
+            _attr_res_store(cls, name, _ATTR_RES_MODULE_ABSENT if is_module != 0 else _ATTR_RES_ABSENT,
+                            0, outcome_epoch)
+        if is_module != 0:
+            return _module_getattr(inst, name)
         return null()
     key = _instance_lookup_hold(slots, owned, 5, py_str_new(name, strlen(name)), 0)
     if ptr_is_null(key) != 0:
@@ -12355,33 +12366,107 @@ def _dir_adopt(slots, tokens, index: int) -> int:
     return status
 
 
-def _dir_is_module(receiver) -> int:
+def _class_is_module_locked(cls) -> int:
     # A runtime module is identified by its canonical class, never by its
     # name, package, or attribute spelling. Module subclasses share this path.
-    if not _special_native_instance(receiver):
-        return 0
-    # Lock acquisition can park, so load the canonical class afterward and
-    # through its authoritative global root. The receiver is already leased.
-    pcc_py_gc_minor_graph_lock()
+    # Lock acquisition can park, so the caller loads both classes afterward
+    # and through their authoritative roots.
     module_cls = pcc_gc_load_ptr(
         null(), global_addr("pcc_runtime_module_class_cache")
     )
     if ptr_is_null(module_cls) != 0:
-        pcc_py_gc_minor_graph_unlock()
         return 0
-    cls = pcc_gc_load_ptr(receiver, ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET))
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
-    found: int = 0
     index: int = 0
     while index < count:
         base = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
         if ptr_eq(base, module_cls) != 0:
-            found = 1
-            break
+            return 1
         index = index + 1
+    return 0
+
+
+def _class_is_module(cls) -> int:
+    if ptr_is_null(global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+        return 0
+    pcc_py_gc_minor_graph_lock()
+    found: int = _class_is_module_locked(cls)
     pcc_py_gc_minor_graph_unlock()
     return found
+
+
+def _dir_is_module(receiver) -> int:
+    if not _special_native_instance(receiver):
+        return 0
+    # The receiver is already leased.
+    pcc_py_gc_minor_graph_lock()
+    found: int = _class_is_module_locked(
+        pcc_gc_load_ptr(receiver, ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET)))
+    pcc_py_gc_minor_graph_unlock()
+    return found
+
+
+_MODULE_GETATTR_MODULE = 1
+_MODULE_GETATTR_HOOK = 2
+_MODULE_GETATTR_NAME = 3
+_MODULE_GETATTR_ARGS = 4
+
+define_global_i32("pcc_module_getattr_borrowed_map", -1)
+define_global_i32("pcc_module_getattr_result_map", 1)
+
+
+def _module_getattr_body(slots, tokens, name, output) -> int:
+    module = load_ptr(slots, _MODULE_GETATTR_MODULE * C_POINTER_SIZE)
+    cls = pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET))
+    hook = ptr_add(slots, _MODULE_GETATTR_HOOK * C_POINTER_SIZE)
+    store_ptr(hook, 0, _instance_dict_attr(module, cls, cstr("__getattr__")))
+    if _special_adopt(slots, tokens, _MODULE_GETATTR_HOOK) != 0 or py_err_occurred() != 0:
+        return -1
+    if ptr_is_null(load_ptr(hook, 0)) != 0:
+        return 0
+    key = ptr_add(slots, _MODULE_GETATTR_NAME * C_POINTER_SIZE)
+    store_ptr(key, 0, py_str_new(name, strlen(name)))
+    if _dir_adopt(slots, tokens, _MODULE_GETATTR_NAME) != 0:
+        return -1
+    if _special_tuple_new(slots, tokens, _MODULE_GETATTR_ARGS, 1) != 0:
+        return -1
+    args = ptr_add(slots, _MODULE_GETATTR_ARGS * C_POINTER_SIZE)
+    py_tuple_set_item(load_ptr(args, 0), 0, load_ptr(key, 0))
+    if py_err_occurred() != 0:
+        return -1
+    return py_obj_call_slots(hook, args, null(), output)
+
+
+def _module_getattr(module, name):
+    """The result of the module's own ``__getattr__(name)`` (PEP 562), NEW.
+
+    NULL without an exception when its namespace has no such function. The
+    function belongs to the namespace, so it does not receive the module."""
+    borrowed = stack_alloc(C_POINTER_SIZE)
+    store_ptr(borrowed, 0, module)
+    pcc_gc_frame_enter(global_addr("pcc_module_getattr_borrowed_map"), borrowed)
+    output = stack_alloc(C_POINTER_SIZE)
+    store_ptr(output, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_module_getattr_result_map"), output)
+    slots = stack_alloc(14 * C_POINTER_SIZE)
+    tokens = stack_alloc(14 * C_POINTER_SIZE)
+    handles = stack_alloc(14 * C_POINTER_SIZE)
+    count: int = _special_open(slots, tokens, handles)
+    status: int = -1
+    suspended: int = 0
+    if count == 14:
+        py_tls_exc_swap_slot(slots)
+        suspended = 1
+        status = _special_copy(slots, tokens, _MODULE_GETATTR_MODULE, borrowed, 1)
+        if status == 0:
+            status = _module_getattr_body(slots, tokens, name, output)
+    if status != 0:
+        _special_error(cstr("module __getattr__ failed without an exception"))
+    _special_close(slots, tokens, handles, count, suspended)
+    pcc_gc_frame_leave(output)
+    pcc_gc_frame_leave(borrowed)
+    return pcc_gc_take_slot(output)
 
 
 def _dir_module_names(slots, tokens) -> int:

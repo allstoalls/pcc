@@ -42,6 +42,8 @@ _INIT_IMPORT_SPECS = _iter_source_import_specs
 _INIT_IMPORT_FROM_SPECS = _iter_source_import_from_specs
 _without_attribute_error_handler_imports = _pipeline_import_scan._without_attribute_error_handler_imports
 _source_import_discovery_text = _pipeline_import_scan._source_import_discovery_text
+_source_module_attribute_names = _pipeline_import_scan._source_module_attribute_names
+_source_defines_module_getattr = _pipeline_import_scan._source_defines_module_getattr
 _without_type_checking_imports = _pipeline_import_scan._without_type_checking_imports
 _without_inactive_runtime_imports = _pipeline_import_scan._without_inactive_runtime_imports
 _OWNED_IMPORT_SCAN_MODULE = _pipeline_import_scan
@@ -346,6 +348,21 @@ def _top_level_import_targets(
         for imported_name in imported_names:
             if imported_name and imported_name != "*":
                 add_candidate(module_spec + "." + imported_name)
+    # ``np.ma`` runs the ``__getattr__`` of the package ``numpy``, which
+    # imports ``numpy.ma`` on the first use. No import statement at module
+    # scope names that submodule, so the attribute that reads it does.
+    lazy_packages: dict[str, bool] = {}
+    for attribute_name in _source_module_attribute_names(masked_source):
+        parts = attribute_name.split(".")
+        for index in range(1, len(parts)):
+            package = ".".join(parts[:index])
+            if package not in lazy_packages:
+                lazy_packages[package] = _package_defines_getattr(resolve(package))
+            submodule = package + "." + parts[index]
+            if lazy_packages[package]:
+                add_candidate(submodule)
+            if submodule not in seen:
+                break
     # An absolute reference to a direct sibling needs the same source as
     # its relative spelling, even in a method body. Only admit immediate
     # children here. Imported packages outside the current package and
@@ -403,6 +420,15 @@ def _is_foreign_extern_import(src: str, importer_src: str) -> bool:
         if os.path.realpath(candidate) == package:
             return True
     return False
+
+
+def _package_defines_getattr(path: Optional[str]) -> bool:
+    if path is None or os.path.basename(path) != "__init__.py":
+        return False
+    with open(path, "r", encoding="utf-8") as stream:
+        source = stream.read()
+    return ("__getattr__" in source
+            and _source_defines_module_getattr(_source_import_discovery_text(source)))
 
 
 def _resolves_owned_unsafe_provider(root_dir: str) -> bool:

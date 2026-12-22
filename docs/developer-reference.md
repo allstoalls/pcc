@@ -319,6 +319,16 @@ project root (`pcc-package.json`, `pyproject.toml`, `setup.py`, or `.git`).
 locations. Every imported package still has to fit the implemented semantics
 and ABI; discovery of a package is not compatibility proof.
 
+The executable holds the entry, every module that the entry imports anywhere,
+and every module that those modules import at module scope. Inside a function of
+a dependency, relative imports count and most absolute ones do not. One case has
+no such statement to follow: a package can define its own `__getattr__`
+([PEP 562](https://peps.python.org/pep-0562/)) and import a submodule on the
+first read of `package.name`. When a compiled module binds such a package with
+`import` and reads `package.name`, the submodule of that name is included if
+its source exists. A submodule that no compiled module names this way is left
+out, and importing it at run time raises `ModuleNotFoundError`.
+
 For a program that imports source modules named only in templates or other
 data, set `PCC_PYTHON_INCLUDE_MODULES` at build time to a comma-separated
 list of absolute dotted module names. For example,
