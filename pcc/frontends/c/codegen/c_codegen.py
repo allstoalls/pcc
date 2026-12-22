@@ -3618,6 +3618,14 @@ class CCodeGenerator(
             return self._apply_integer_target_signedness(val, target_unsigned)
         # int -> pointer (e.g., NULL assignment, p = 0)
         if isinstance(val.type, ir.IntType) and isinstance(target_type, ir.PointerType):
+            # `inttoptr` zero-extends. A narrower signed value keeps its sign
+            # first, so that `(void *)-1` is the address with every bit set.
+            if val.type.width < int64_t.width and not self._is_unsigned_val(val):
+                constant = getattr(val, "constant", None) if isinstance(val, ir.Constant) else None
+                if constant is None:
+                    val = self.builder.sext(val, int64_t)
+                elif isinstance(constant, int) and constant < 0:
+                    val = ir.Constant(int64_t, constant)
             # inttoptr only works for simple pointer types, not function pointers
             raw_ptr = self.builder.inttoptr(val, voidptr_t)
             if target_type == voidptr_t:
