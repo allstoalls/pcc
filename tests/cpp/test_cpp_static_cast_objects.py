@@ -109,9 +109,7 @@ INVALID = [
 ]
 GAPS = [
     ('int main(){const long&r=static_cast<const long&>(1);return r-1;}', 'cpp.unsupported.static-cast'),
-    ('int main(){int x=3;int&&r=static_cast<int&&>(x);return r;}', 'cpp.unsupported.references'),
     ('int main(){int x=3,y=4;return (x,static_cast<int&&>(y));}', 'cpp.unsupported.references'),
-    ('struct S{int v;S(int a):v(a){}S(const S&o):v(o.v+1){}};int main(){S a(1);S b=static_cast<S&&>(a);return b.v;}', 'cpp.unsupported.static-cast'),
     ('constexpr const char*s=static_cast<const char*>("ab");', 'cpp.unsupported.constexpr-objects'),
 ]
 

@@ -1,4 +1,4 @@
-"""Direct lvalue-reference binding, N4659 [dcl.ref], [dcl.init.ref].
+"""Reference binding, N4659 [dcl.ref], [dcl.init.ref].
 
 Reference identity survives overload selection and declaration matching. Only
 projection to C uses an address parameter; source names denote the referent.
@@ -6,8 +6,10 @@ Selected constructor parameters, ordinary call parameters and local aliases
 may borrow class lvalues. Free class-argument calls require explicit qualification
 until their separate unqualified-call capability is admitted.
 Ordinary reference results borrow existing scalar/pointer/class lvalues.
+A result of type `T &&` and `static_cast<T &&>` give an xvalue: an expression
+that is no lvalue, with the object that it denotes in `xvalue_object`.
 A `const T &` parameter of a free function, or of the constructor of a declared
-local object, can bind to a temporary object. Arithmetic arguments of a
+local object, and a local reference can bind to a temporary object. Arithmetic arguments of a
 reference-returning call have storage for the enclosing full-expression.
 class_temporaries.py owns the temporaries of classes that are not copied
 trivially, and the implicit conversions by constructor that make them.
@@ -36,9 +38,14 @@ def substitute_reference(pattern, referent, coord):
     is an rvalue reference only if both are.
     """
     if isinstance(referent, ReferenceType):
-        return referent if not pattern.rvalue or not referent.rvalue else rvalue_reference(referent.referent, coord)
+        return collapsed(referent, pattern.rvalue)
     make_reference = rvalue_reference if pattern.rvalue else lvalue_reference
     return make_reference(referent, coord)
+
+
+def collapsed(dtype, rvalue):
+    """[dcl.ref]/6: a reference declarator applied to a name that denotes a reference type."""
+    return dtype if rvalue else ReferenceType(dtype.referent)
 
 
 def lvalue_reference(referent, coord):
@@ -82,9 +89,10 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
     if isinstance(dtype, ReferenceType):
         check_result(dtype, coord, allow_class=allow_class)
         no_fetch = is_class_type(dtype.referent) or unqualified(dtype.referent) == 'nullptr'
-        return Expression(c_ast.UnaryOp('*', node, coord), dtype.referent, True,
-                          discarded_known=no_fetch, discarded_node=node if no_fetch else None,
-                          constant_fact=not_constant(unqualified(dtype.referent), 'reference call', coord))
+        denoted = Expression(c_ast.UnaryOp('*', node, coord), dtype.referent, True,
+                             discarded_known=no_fetch, discarded_node=node if no_fetch else None,
+                             constant_fact=not_constant(unqualified(dtype.referent), 'reference call', coord))
+        return xvalue(denoted, coord) if dtype.rvalue else denoted
     dtype = unqualified(dtype)
     if constant_fact is not None:
         return Expression(node, dtype, constant_fact=constant_fact)
@@ -94,6 +102,20 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
     else:
         fact = not_constant(dtype, 'call to a non-constexpr function', coord)
     return Expression(node, dtype, constant_fact=fact)
+
+
+def xvalue(denoted, coord):
+    """[expr.call]/11, [expr.static.cast]/3: the xvalue that refers to the object of this lvalue.
+
+    Its node is that object, which a scalar use reads. A class value is copied
+    only by the owners that check for a trivial copy.
+    """
+    if unqualified(denoted.dtype) == 'nullptr':
+        raise CppDiagnostic('cpp.unsupported.references', 'an xvalue of type nullptr_t is not implemented', coord)
+    result = type(denoted)(denoted.node, denoted.dtype, constant_fact=denoted.constant_fact,
+                           discarded_known=denoted.discarded_known, discarded_node=denoted.discarded_node)
+    result.xvalue_object = denoted
+    return result
 
 
 def directly_compatible(source, destination, lvalue):
@@ -135,11 +157,13 @@ def base_compatible(source, destination, lvalue):
 
 def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, user_conversions=True):
     if destination.rvalue:
-        # [over.ics.ref]/3: an rvalue reference does not bind to an lvalue of
-        # its type. It binds to the temporary that any other conversion gives.
+        # [over.ics.ref]/3, [dcl.init.ref]/5.4: an rvalue reference does not
+        # bind to an lvalue of its type or remove a const. It binds to the
+        # temporary that any other conversion gives.
         from pcc.frontends.cpp.inheritance import derived_to_base
         referent = destination.referent
-        if lvalue and (unqualified(source) == unqualified(referent) or derived_to_base(source, referent)):
+        if (unqualified(source) == unqualified(referent) or derived_to_base(source, referent)) and (
+                lvalue or not retains_qualifiers(source, referent)):
             return None
         return value_conversion_rank(source, referent, types, null_pointer,
                                      lvalue=lvalue, user_conversions=user_conversions)
@@ -206,6 +230,9 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
     expression = referred_object(expression, destination)
     if destination.rvalue:
         if not expression.lvalue:
+            if conversion_rank(expression.dtype, destination, False, parser.types, expression.null_pointer) is None:
+                raise CppDiagnostic('cpp.invalid-reference-binding',
+                                    'this value does not convert to the type of the reference', coord)
             raise CppDiagnostic('cpp.unsupported.references',
                                 'binding an rvalue reference needs temporary lifetime tracking', coord)
         if not expression.materialized:
@@ -283,7 +310,9 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
     short-circuit paths. Initializing these arguments first is one of the
     orders that [expr.call]/5 permits for the arguments of a call.
     """
-    from pcc.frontends.cpp.class_values import same_class_value
+    from pcc.frontends.cpp.class_values import (
+        full_expression_storage, may_refer_to_object, same_class_value, trivially_copied,
+    )
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.empty_values import accepts, empty_value, evaluation
     from pcc.frontends.cpp.inheritance import derived_to_base
@@ -326,13 +355,13 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             continue
         name = parser._fresh_projection_name("__pcc_cpp_bound_")
         storage = None
-        if isinstance(result_type, ReferenceType) and parser.types.arithmetic_operand(referent):
-            from pcc.frontends.cpp.class_values import full_expression_storage
+        if result_type is not None and may_refer_to_object(result_type) and (
+                not is_class_type(referent) or trivially_copied(referent)):
             storage = full_expression_storage(parser)
         if storage is None:
             declarations.append(parser._decl(name, referent, coord, value))
         else:
-            # Scalars need no cleanup. Each site owns a distinct cell so
+            # These objects need no cleanup. Each site owns a distinct cell so
             # two live references can be compared in the same expression.
             storage.append(parser._decl(name, referent, coord))
             declarations.append(c_ast.Assignment("=", c_ast.ID(name, coord), value, coord))
@@ -385,7 +414,7 @@ def declare_local(parser, name, dtype):
     statements = []
     if binds_temporary(dtype.referent) or dtype.rvalue:
         # [class.temporary]/6: the object lives as long as the reference.
-        expression, statements = extended(parser, expression, dtype.referent, name.coord)
+        expression, statements = extended(parser, expression, dtype, name.coord)
     initializer = end_value(parser, bind(parser, expression, dtype, name.coord, allow_class=True),
                             dtype, name.coord)
     parser._end_init_declarator()

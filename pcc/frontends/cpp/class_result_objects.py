@@ -7,13 +7,13 @@ copy is made, and this function does not destroy it. A usable copy constructor
 is still required.
 
 Any other object is copied into the result storage before the local objects
-are destroyed. A constructor that takes `T &&` has no lowering yet, so a move
-never competes with the copy.
+are destroyed. [class.copy.elision]/3: a local object that the statement names
+is moved, when overload resolution selects a constructor that takes `T &&`.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import array_type, unqualified
+from pcc.frontends.cpp.types import ReferenceType, array_type, unqualified
 
 
 class ResultObject:
@@ -67,29 +67,59 @@ def declared(parser, symbol):
         owner.declared(parser, symbol)
 
 
-def require_copy(parser, expression, coord, *, emitted=True):
-    """The constructor that copies this object, or None for an implicit copy.
+def _names_local_object(expression):
+    """Whether this id-expression names an automatic object, which `return` can move."""
+    symbol = expression.symbol
+    return (expression.lvalue and symbol is not None and symbol.kind == "value"
+            and not isinstance(symbol.dtype, ReferenceType) and not getattr(symbol, "namespace_object", False)
+            and getattr(symbol, "class_owner", None) is None and getattr(symbol, "jump_entry", None) != "static")
 
-    An `emitted` implicit copy is a C structure assignment, so every member
-    must have a trivial copy. The class itself can have a destructor.
+
+def _selected_copy(parser, candidates, expression, coord):
+    """The selected constructor, and the operand with its value category."""
+    from pcc.frontends.cpp.references import xvalue
+    from pcc.frontends.cpp.sema import resolve_overload
+
+    def select(lvalue):
+        return resolve_overload(candidates, [expression.dtype], parser.types, coord,
+                                [expression.null_pointer], [lvalue])
+
+    if expression.xvalue_object is not None:
+        return select(False), expression
+    if _names_local_object(expression) and any(
+            candidate.parameters and isinstance(candidate.parameters[0], ReferenceType)
+            and candidate.parameters[0].rvalue for candidate in candidates.overloads):
+        try:
+            selected = select(False)
+        except CppDiagnostic:
+            selected = None
+        if selected is not None and isinstance(selected.parameters[0], ReferenceType) and selected.parameters[0].rvalue:
+            return selected, xvalue(expression, coord)
+    return select(True), expression
+
+
+def require_copy(parser, expression, coord, *, emitted=True):
+    """The constructor that copies or moves this object, and its operand.
+
+    The constructor is None for an implicit copy. An `emitted` one is a C
+    structure assignment, so every member must have a trivial copy. The class
+    itself can have a destructor.
     """
     from pcc.frontends.cpp.class_values import trivially_copied
     from pcc.frontends.cpp.constructor_lists import converting_candidates
     from pcc.frontends.cpp.constructors import is_copy_constructor
     from pcc.frontends.cpp.default_constructors import require_usable
-    from pcc.frontends.cpp.sema import resolve_overload
     dtype = unqualified(expression.dtype)
     definition = dtype.definition
     if any(is_copy_constructor(candidate, dtype) for candidate in definition.constructors.overloads):
         candidates = converting_candidates(definition.constructors)
-        selected = resolve_overload(candidates, [expression.dtype], parser.types,
-                                    coord, [expression.null_pointer], [True])
+        selected, expression = _selected_copy(parser, candidates, expression, coord)
         if not is_copy_constructor(selected, dtype):
             raise CppDiagnostic("cpp.unsupported.class-result-prvalue",
                                 "selected non-copy conversion needs a separate result owner", coord)
         parser.scope.check_member_access(selected, coord)
         require_usable(selected, coord, object_type=dtype)
-        return selected
+        return selected, expression
     if _implicit_copy_deleted(definition, coord):
         raise CppDiagnostic("cpp.deleted-function",
                             "the implicit copy constructor of '" + dtype.name + "' is deleted", coord)
@@ -97,7 +127,7 @@ def require_copy(parser, expression, coord, *, emitted=True):
             _copied_with_its_class(member.dtype, trivially_copied) for member in definition.members)):
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "the implicit copy constructor of '" + dtype.name + "' needs a definition", coord)
-    return None
+    return None, expression
 
 
 def _implicit_copy_deleted(definition, coord):

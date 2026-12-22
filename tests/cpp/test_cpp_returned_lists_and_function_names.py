@@ -190,7 +190,6 @@ GAPS = (
     ('void f(){static_assert(__func__[0]==\'f\',"");}', 'cpp.unsupported.static-assert'),
     ('struct S{const char*p=__func__;};', 'cpp.unsupported.function-names'),
     ('void f(const char*p=__func__){}', 'cpp.unsupported.function-names'),
-    ('void f(){const char*const&r=__func__;}', 'cpp.unsupported.reference-temporaries'),
     ('void f(){struct L{const char*g(){return __func__;}};L l;l.g();}', 'cpp.unsupported.class-linkage'),
     ('struct S{operator int(){return sizeof __func__;}};', 'cpp.unsupported.classes'),
     ('float f(){float a{1.5};float b={0.1};float c[2]={0.1,2};return a+b+c[0];}', 'cpp.unsupported.syntax'),

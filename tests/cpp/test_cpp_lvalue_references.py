@@ -113,7 +113,6 @@ def test_copy_declarations_have_real_identity_without_copy_execution(access):
     ('int n;int&r=n;','cpp.unsupported.references'),
     ('struct S{int&r;};','cpp.unsupported.references'),
     ('void f(int&,...);','cpp.unsupported.references'),
-    ('void f(int&&);','cpp.unsupported.references'),
     ('void f(void&);','cpp.invalid-reference-type'),
     ('void f(int&*);','cpp.invalid-reference-type'),
     ('using A=int&[2];','cpp.invalid-array-element'),

@@ -93,19 +93,20 @@ def after(parser, statement, result, coord):
                       discarded_node=body if no_fetch else None, constant_fact=fact)
 
 
-def extended(parser, expression, referent, coord):
-    """The object of a class prvalue that a local reference binds, and its statements.
+def extended(parser, expression, reference, coord):
+    """The temporary object that a local reference binds, and its statements.
 
-    The enclosing block destroys it. Another expression stays as it is.
+    The enclosing block destroys it. An expression that the reference binds
+    directly stays as it is.
     """
     from pcc.frontends.cpp.class_result_lifetimes import initialize_local
     from pcc.frontends.cpp.class_result_prvalues import converted
     from pcc.frontends.cpp.inheritance import derived_to_base
     from pcc.frontends.cpp.parser import Expression
-    dtype, referent = unqualified(expression.dtype), unqualified(referent)
+    dtype, referent = unqualified(expression.dtype), unqualified(reference.referent)
     if not pending_node(expression.node):
         if not converts(dtype, referent, expression.lvalue, parser.types, expression.null_pointer):
-            return expression, []
+            return _extended_scalar(parser, expression, reference, coord)
         expression = converted(parser, referent, [parser._decay_array(expression)], coord, copy_initialization=True)
         dtype = referent
     elif not (dtype is referent or derived_to_base(dtype, referent)):
@@ -117,6 +118,24 @@ def extended(parser, expression, referent, coord):
     held = Expression(c_ast.ID(symbol.c_name, coord), dtype, True, discarded_known=True)
     held.materialized = True
     return held, statements
+
+
+def _extended_scalar(parser, expression, reference, coord):
+    """[dcl.init.ref]/5.2.2: a scalar that is no lvalue of the referent's type gets an object."""
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import conversion_rank, direct_binding, referred_object
+    referent = unqualified(reference.referent)
+    if (is_class_type(referent) or is_class_type(expression.dtype) or expression.assignment_result
+            or referred_object(expression, reference) is not expression
+            or direct_binding(expression, ReferenceType(reference.referent))
+            or conversion_rank(expression.dtype, reference, expression.lvalue, parser.types,
+                               expression.null_pointer) is None):
+        return expression, []
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    value = end_value(parser, parser._convert(expression, referent, coord), referent, coord)
+    held = Expression(c_ast.ID(name, coord), referent, True)
+    held.materialized = True
+    return held, [parser._decl(name, referent, coord, value)]
 
 
 def bound_argument(parser, argument, referent, coord):

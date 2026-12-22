@@ -476,7 +476,12 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
                                           construction_calls=construction_calls)
         body = parser._block(new_scope=False)
         if symbol.constexpr:
-            _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body, initializers)
+            try:
+                _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body, initializers)
+            except CppDiagnostic:
+                if getattr(owner, "instantiation", None) is None:
+                    raise
+                symbol.constexpr = False  # [dcl.constexpr]/6: this specialization is still valid.
         body.block_items = list(symbol.parameter_objects) + stores + body.block_items
     finally:
         parser.scope = parent
@@ -854,7 +859,8 @@ def constructor_call(parser, dtype, arguments, address, coord, require_closed=Fa
         # above. Defaults were copy-initialized at their declaration, and are
         # not source-list clauses. Evaluating them after the supplied clauses
         # is a permitted implementation order, not a C++ ordering guarantee.
-        preparation, converted = sequence_arguments(parser, arguments, selected.parameters)
+        preparation, converted = sequence_arguments(parser, arguments, selected.parameters,
+                                                    result_type=dtype if prvalue else None)
     else:
         if temporaries:
             from pcc.frontends.cpp.references import materialize_arguments

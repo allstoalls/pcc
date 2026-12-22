@@ -75,22 +75,31 @@ def require_simple_candidates(group, coord, arguments, owner):
 
 def check_arguments(parser, arguments, parameters):
     """Apply narrowing after overload resolution, before parameter lowering."""
+    from pcc.frontends.cpp.references import direct_binding
     for expression, dtype in zip(arguments, parameters):
-        if not isinstance(dtype, ReferenceType):
+        if isinstance(dtype, ReferenceType):
+            if direct_binding(expression, dtype) or expression.xvalue_object is not None:
+                continue
+            dtype = unqualified(dtype.referent)  # The temporary that the reference binds.
+        if not is_class_type(dtype):
             check_list_conversion(expression, dtype, parser.types, expression.node.coord)
 
 
-def sequence_arguments(parser, arguments, parameters):
+def sequence_arguments(parser, arguments, parameters, *, result_type=None):
     """Evaluate each original clause/conversion once, in brace order.
 
     The caller already checked scalar copy-initialization/list conversions
-    (including no implicit nullptr-to-bool conversion). References
-    retain the existing direct-binding/temporary-lifetime rules. Saving the
+    (including no implicit nullptr-to-bool conversion). A reference that
+    cannot bind directly gets a temporary, as in an ordinary call. Saving the
     bound address, not the referent value, preserves aliasing across clauses.
     """
+    from pcc.frontends.cpp.references import materialize_arguments
     declarations, values = [], []
     for expression, dtype in zip(arguments, parameters):
         coord = expression.node.coord
+        if isinstance(dtype, ReferenceType):
+            bound, (expression,) = materialize_arguments(parser, [expression], [dtype], coord, result_type=result_type)
+            declarations.extend(bound)
         converted = parser._convert(expression, dtype, coord)
         name = parser._fresh_projection_name("__pcc_cpp_constructor_arg_")
         declarations.append(parser._decl(name, dtype, coord, converted))

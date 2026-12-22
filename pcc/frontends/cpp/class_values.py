@@ -174,7 +174,7 @@ def temporary(parser, dtype, coord):
         address = c_ast.UnaryOp("&", c_ast.ID(name, coord), coord)
         statements = [constructor_call(parser, owner, arguments, address, coord, direct_list=braced,
                                        initialization_kind="default" if arguments else "value",
-                                       object_type=owner)]
+                                       object_type=owner, temporaries=not braced, prvalue=True)]
     elif braced:
         from pcc.frontends.cpp.initializers import lower_aggregate_initializer, parse_initializer_list
         clauses = parse_initializer_list(parser)
@@ -210,7 +210,7 @@ def converted_value(parser, expression, dtype, coord):
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     call = constructor_call(parser, owner, [parser._decay_array(expression)],
                             c_ast.UnaryOp("&", c_ast.ID(name, coord), coord), coord,
-                            copy_initialization=True, object_type=owner)
+                            copy_initialization=True, object_type=owner, temporaries=True, prvalue=True)
     return c_ast.StmtExpr(c_ast.Compound([parser._decl(name, owner, coord), call, c_ast.ID(name, coord)], coord), coord)
 
 
@@ -316,16 +316,17 @@ def _user_assignment(parser, lhs, rhs, coord):
     from pcc.frontends.cpp.inheritance import derived_to_base
     from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.references import bind, call_result, ordinary_class_result_context
+    from pcc.frontends.cpp.references import bind, call_result, ordinary_class_result_context, xvalue
     from pcc.frontends.cpp.types import PointerType
 
     owner = unqualified(lhs.dtype)
     if (not isinstance(owner, ClassType) or owner.definition is None or
             not ordinary_class_result_context(parser) or not lhs.lvalue):
         return None
-    # Bind the selected copy operator's parameter to the original lvalue.
-    # bind() checks access and cv before projecting the base subobject.
-    copied = rhs.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
+    # Bind the parameter of the selected copy or move operator to the original
+    # object. bind() checks access and cv before projecting the base subobject.
+    denoted = rhs if rhs.xvalue_object is None else rhs.xvalue_object
+    copied = denoted.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
     if not copied:
         if not array_type(rhs.dtype) and not pointer_type(rhs.dtype):
             return None
@@ -349,13 +350,14 @@ def _user_assignment(parser, lhs, rhs, coord):
     parameter, = method.parameters
     name = parser._fresh_projection_name("__pcc_cpp_rhs_address_")
     if copied:
-        if (not isinstance(parameter, ReferenceType) or parameter.rvalue
-                or unqualified(parameter.referent) is not owner):
+        if not isinstance(parameter, ReferenceType) or unqualified(parameter.referent) is not owner:
             return None
         # The receiver can change the object bound to the reference.
         source = bind(parser, rhs, parameter, coord, allow_class=True)
         capture = parser._decl(name, PointerType(parameter.referent), coord, source)
         argument = Expression(c_ast.UnaryOp('*', c_ast.ID(name, coord), coord), parameter.referent, True)
+        if denoted is not rhs:
+            argument = xvalue(argument, coord)
     elif pointer_type(parameter):
         # An ordinary pointer argument captures the pointer value itself.
         capture = parser._decl(name, rhs.dtype, coord, rhs.node)

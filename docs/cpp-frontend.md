@@ -294,8 +294,7 @@ specialization are diagnosed.
 can deduce a type through `const`, pointer and reference layers and compare
 repeated parameters by identity. For example, `const T*` wins over `T*`
 for a pointer to const. A class template distinguishes `T&` from `T&&`
-in deduction, member aliases and mangled names. Binding an rvalue
-reference to a temporary still requires lifetime support.
+in deduction, member aliases and mangled names.
 The frontend deduces the type patterns in both directions and
 diagnoses incomparable matches. Ordering overlapping parameter packs or
 dependent value patterns remains unimplemented.
@@ -356,9 +355,8 @@ Overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
 
 `= delete` works for functions, members, constructors and destructors
 (`deleted_functions.py`). A deleted function takes part in overload resolution,
-and only a use of it is an error. It may have rvalue reference parameters; no
-other declaration may. Deleted function templates work only at namespace scope,
-and deleted virtual functions are diagnosed.
+and only a use of it is an error. Deleted function templates work only at
+namespace scope, and deleted virtual functions are diagnosed.
 
 A block may declare a function, as in `int f(int);`
 (`block_functions.py`). The declaration names a function of the enclosing
@@ -486,13 +484,13 @@ assigns an aggregate.
 
 A class with a destructor or copy constructor is returned in storage that the
 caller provides (`class_result_objects.py`). A local object that every `return`
-names is built there, so nothing is copied. On AArch64 the address belongs in
+names is built there, so nothing is copied or moved. On AArch64 the address belongs in
 `x8`, which the C backend does not set. Only functions with internal linkage and
 unused inline functions can return such a class there, and others are diagnosed.
 
 A temporary of such a class lives until its full-expression ends
 (`class_temporaries.py`). It is destroyed in reverse order, and only if the
-expression constructed it, which matters for `&&`, `||` and `?:`. A local `const T &`
+expression constructed it, which matters for `&&`, `||` and `?:`. A local reference
 keeps the temporary that it binds for its block. A constructor that is not
 `explicit` also converts an argument, an initializer, a returned value or an
 assigned value to its class ([over.match.copy]).
@@ -540,9 +538,19 @@ written that way over `__is_base_of(Base, Derived)`.
 `static_cast` converts pointers and lvalues along a chain of base classes in
 both directions, `void *` to an object pointer, and a class value to `void`
 (`static_casts.py`). `static_cast<T &&>` of an lvalue is an xvalue. References
-and parameters bind to its object, and `decltype` gives `T &&`. An rvalue
-reference to a class that is not trivially copied, or to a temporary, is
-diagnosed ([cast tests](../tests/cpp/test_cpp_static_cast_objects.py)).
+and parameters bind to its object, and `decltype` gives `T &&`
+([cast tests](../tests/cpp/test_cpp_static_cast_objects.py)).
+
+Parameters, results and locals can be rvalue references (`references.py`). They
+bind to an xvalue or to a temporary, which a local reference keeps for its
+block. Move constructors and move assignments take part in overload resolution,
+and `return` moves an automatic object when such a constructor exists. The
+reference declarators of a name that denotes a reference collapse. Implicit
+moves that must call the constructor of a member, array members of an xvalue,
+and `c ? std::move(a) : std::move(b)` are diagnosed. The owned `<utility>` has
+`move`, `forward`, `swap` and `pair`
+([reference tests](../tests/cpp/test_cpp_rvalue_references.py),
+[header tests](../tests/cpp/test_cpp_utility_header.py)).
 
 A class may have anonymous unions of trivial members (`anonymous_unions.py`).
 Their members belong to the scope of the class. Copy and move members that are

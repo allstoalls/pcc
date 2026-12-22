@@ -161,6 +161,19 @@ class Declarator:
         self.coord = coord
 
 
+def check_reference_chunks(chunks):
+    """[dcl.ref]/5: no declarator forms a pointer or reference to a reference.
+
+    A name that denotes a reference type is not part of the declarator:
+    references.collapsed applies the first reference operator to it.
+    """
+    for applied, chunk in zip(chunks[1:], chunks):
+        if applied.kind in ("lvalue-reference", "rvalue-reference") and chunk.kind in (
+                "pointer", "lvalue-reference", "rvalue-reference"):
+            raise CppDiagnostic("cpp.invalid-reference-type",
+                                "a declarator cannot form a pointer or reference to a reference", chunk.coord)
+
+
 class DeclaratorParser:
     """Recursive named/abstract declarator syntax on the buffered cursor.
 

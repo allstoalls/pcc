@@ -1,6 +1,6 @@
-"""`return x;` that copies an object into the caller's result storage.
+"""`return x;` that copies or moves an object into the caller's result storage.
 
-N4659 [stmt.return], [dcl.init], [over.match.copy]. The operand is any lvalue
+N4659 [stmt.return], [dcl.init], [over.match.copy]. The operand is any glvalue
 of the result's class. An object that already is the result is not copied
 (class_result_objects).
 """
@@ -10,7 +10,8 @@ from pcc.frontends.cpp.types import unqualified
 
 
 def eligible(expression):
-    return expression.lvalue and is_class_type(expression.dtype) and not expression.assignment_result
+    return ((expression.lvalue or expression.xvalue_object is not None)
+            and is_class_type(expression.dtype) and not expression.assignment_result)
 
 
 def copy_into(parser, expression, destination, coord):
@@ -24,7 +25,7 @@ def copy_into(parser, expression, destination, coord):
     from pcc.frontends.cpp.default_arguments import expand
     from pcc.frontends.cpp.class_template_members import request_body
     require_usable_destructor(parser, unqualified(expression.dtype), coord)
-    selected = require_copy(parser, expression, coord)
+    selected, expression = require_copy(parser, expression, coord)
     if selected is None:
         return c_ast.Assignment('=', c_ast.UnaryOp('*', destination.node, coord), expression.node, coord)
     request_body(parser, selected, coord)

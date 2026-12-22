@@ -102,11 +102,7 @@ def parse(parser, token):
         parse_parameters=parser._sizeof_parameter_syntax,
         parse_array_bound=parser._array_bound,
     ).parse_abstract()
-    parser.cast_type_id = True
-    try:
-        dtype = parser._alias_declarator_type(declaration, dtype)
-    finally:
-        parser.cast_type_id = False
+    dtype = parser._alias_declarator_type(declaration, dtype)
     parser._check_value_type(dtype, token)
     parser._expect('>')
     parser._expect('(')
@@ -126,10 +122,8 @@ def parse(parser, token):
 
 def _convert_reference(parser, dtype, expression, coord):
     """/1, /2 and /4: an lvalue for `T &`, an xvalue for `T &&`. Neither makes an object."""
-    from pcc.frontends.cpp.class_values import available
-    from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.references import bind, direct_binding
+    from pcc.frontends.cpp.references import bind, direct_binding, xvalue
     referent = dtype.referent
     source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
     if not source.lvalue or source.bit_field:
@@ -156,13 +150,8 @@ def _convert_reference(parser, dtype, expression, coord):
     result.by_value = source.by_value
     if not dtype.rvalue:
         return result
-    if is_class_type(referent) and not available(parser, unqualified(referent)):
-        raise CppDiagnostic('cpp.unsupported.static-cast',
-                            'an rvalue reference to a class with its own copy or move operations is not implemented',
-                            coord)
+    if unqualified(referent) != 'nullptr':
+        return xvalue(result, coord)
     value = parser._nullptr_rvalue(result)
-    value = Expression(value.node, unqualified(referent) if not is_class_type(referent) else referent,
-                       null_pointer=value.null_pointer, constant_fact=value.constant_fact,
-                       discarded_known=value.discarded_known)
     value.xvalue_object = result
     return value

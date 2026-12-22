@@ -1074,8 +1074,31 @@ def project_class_declarations(declaration, definition):
     return declarations
 
 
+def _member_of_xvalue(parser, result, member):
+    """[expr.ref]/4.2: a nonstatic data member of an xvalue is an xvalue.
+
+    A static or reference member stays an lvalue, and a member function keeps
+    its object. A reference to a bit-field binds a copy of its value.
+    """
+    if not result.lvalue or not isinstance(result.node, c_ast.StructRef):
+        return result
+    if array_type(result.dtype):
+        raise CppDiagnostic("cpp.unsupported.references", "an array member of an xvalue is not implemented", member.coord)
+    if result.bit_field:
+        value = parser._nullptr_rvalue(result)
+        value.lvalue = False
+        return value
+    from pcc.frontends.cpp.references import xvalue
+    entity = result.decltype_entity
+    result = xvalue(result, member.coord)
+    result.decltype_entity = entity
+    return result
+
+
 def member_access(parser, expression, operator, member):
     """Resolve a data member, check access, then emit the shared C StructRef."""
+    if operator == '.' and expression.xvalue_object is not None:
+        return _member_of_xvalue(parser, member_access(parser, expression.xvalue_object, operator, member), member)
     if operator == '.' and pending_node(expression.node):
         from pcc.frontends.cpp.class_temporaries import through_object
         return through_object(parser, expression, member.coord,

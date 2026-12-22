@@ -16,7 +16,7 @@ from pcc.frontends.c.parse.plyparser import Coord
 from pcc.support.instantiation import InstanceRegistry
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.declarators import (
-    DeclaratorParser, parse_cv_qualifiers, parse_qualified_name,
+    DeclaratorParser, check_reference_chunks, parse_cv_qualifiers, parse_qualified_name,
 )
 from pcc.frontends.cpp.sema import (
     Scope, Symbol, argument_dependent_lookup, resolve_overload,
@@ -192,7 +192,8 @@ class Expression:
 
 def _class_glvalue(expression):
     """[expr.prop]/12: discarding a class glvalue does not read the object."""
-    return expression.lvalue and expression.discarded_known and is_class_type(expression.dtype)
+    return ((expression.lvalue or expression.xvalue_object is not None)
+            and expression.discarded_known and is_class_type(expression.dtype))
 
 
 class CppParser:
@@ -271,7 +272,6 @@ class CppParser:
         self.signature_parameters = None
         # Whether expression_abi.py reads a signature again for its symbol name.
         self.encoding_signature = False
-        self.cast_type_id = False  # In the type of a static_cast.
         self.nonthrowing_definitions = set()
         # The (C name, coord) of noexcept definitions that nonthrowing.py proves.
         self.nonthrowing_obligations = []
@@ -851,6 +851,7 @@ class CppParser:
                                 parse_array_bound=self._array_bound, member_owner=OwnerReader(self))
 
     def _alias_declarator_type(self, declaration, dtype):
+        check_reference_chunks(declaration.chunks)
         chunks = tuple(reversed(declaration.chunks))
         for index, chunk in enumerate(chunks):
             if chunk.kind == "function":
@@ -899,11 +900,13 @@ class CppParser:
         return qualify_const(result) if "const" in qualifiers else result
 
     def _reference(self, dtype, token):
-        if token.value == '&&' and getattr(self, 'bodyless_declaration', False):
-            from pcc.frontends.cpp.references import rvalue_reference
-            return rvalue_reference(dtype, token.coord)
-        if token.value == '&&' and (self.signature_parameters is not None or self.cast_type_id
-                                    and not self.parsing_template and self.template_function is None):
+        if isinstance(dtype, ReferenceType) and not self.parsing_template and self.template_function is None:
+            from pcc.frontends.cpp.references import collapsed
+            return collapsed(dtype, token.value == '&&')
+        if token.value == '&&' and (
+                getattr(self, 'bodyless_declaration', False) or self.signature_parameters is not None
+                or getattr(self, 'function_template_type_patterns', False)
+                or not self.parsing_template and self.template_function is None):
             from pcc.frontends.cpp.references import rvalue_reference
             return rvalue_reference(dtype, token.coord)
         if (token.value != '&'
@@ -922,7 +925,11 @@ class CppParser:
             if token.value == '*':
                 dtype = self._pointer(dtype, token, parse_cv_qualifiers(self.cursor, pointer=True),
                                       allow_template_type_id=partial_pattern)
-            elif class_argument:
+                continue
+            if self._peek().value in ("*", "&", "&&"):
+                raise CppDiagnostic("cpp.invalid-reference-type",
+                                    "a type-id cannot form a pointer or reference to a reference", self._peek().coord)
+            if class_argument:
                 from pcc.frontends.cpp.references import lvalue_reference, rvalue_reference
                 make_reference = rvalue_reference if token.value == "&&" else lvalue_reference
                 dtype = make_reference(dtype, token.coord)
@@ -937,6 +944,7 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported.qualified-names",
                                 "out-of-namespace member declarations are not implemented", name.coord)
         chunks = list(declaration.chunks)
+        check_reference_chunks(chunks)
         if function:
             if not chunks or chunks[0].kind != "function":
                 feature = "references" if chunks and "reference" in chunks[0].kind else "function-pointers"
@@ -3484,6 +3492,7 @@ class CppParser:
             if chunks[0].kind == "function":
                 raise CppDiagnostic("cpp.invalid-sizeof", "sizeof cannot apply to a function type", declaration.coord)
             raise CppDiagnostic("cpp.unsupported.function-pointers", "function pointer sizeof requires a function-type model", declaration.coord)
+        check_reference_chunks(chunks)
         for chunk in reversed(chunks):
             if chunk.kind == "array":
                 dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord)

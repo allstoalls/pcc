@@ -111,8 +111,6 @@ DEFERRED = (
      "cpp.unsupported.constructor-list-initialization"),
     ("class-reference-candidate-set", "struct Values{};struct S{S(int);S(const Values&);};"
      "int f(){S s{42};return 0;}", "cpp.unsupported.constructor-list-initialization"),
-    ("reference-temporary", "struct S{S(const int&);};int f(){S s{42};return 0;}",
-     "cpp.unsupported.reference-temporaries"),
 )
 
 

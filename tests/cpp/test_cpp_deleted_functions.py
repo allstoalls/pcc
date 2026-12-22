@@ -182,12 +182,7 @@ GAPS = (
     ('struct R{~R()=delete;int x;};int main(){R*p=new R;return p==nullptr;}', 'cpp.unsupported.destructor-subobjects'),
     ('struct R{~R()=delete;int x;};void f(R){}int main(){return 0;}', 'cpp.unsupported.class-value-abi'),
     ('struct R{int x;R()=default;R(const R&)=delete;};int main(){return __is_trivially_copyable(R);}', 'cpp.unsupported.trivially-copyable-query'),
-    ('int f(int&&x){return x;}int main(){return f(0);}', 'cpp.unsupported.references'),
-    ('int f(int&&);int main(){return 0;}', 'cpp.unsupported.references'),
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
-    ('int f(int&)=delete;int f(int&&);int main(){return 0;}', 'cpp.unsupported.references'),
-    ('template<class T>struct Box{T v;Box(T x):v(x){}Box(Box&&o):v(o.v){}};int main(){Box<int>b(1);return b.v-1;}', 'cpp.unsupported.references'),
-    ('template<class T>struct Box{T v;Box(T x):v(x){}void f(T&&o){v=o;}};int main(){Box<int>b(1);return b.v-1;}', 'cpp.unsupported.references'),
 )
 
 

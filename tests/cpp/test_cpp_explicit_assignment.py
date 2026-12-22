@@ -135,7 +135,6 @@ DEFERRED = (
      'void f(S<int>*p,S<int>*q){p->operator=(*q);}', 'cpp.unsupported.class-operators'),
     ('class-by-value-assignment-parameter', 'struct S{void operator=(S);};', 'cpp.unsupported.class-value-abi'),
     ('class-value-assignment-result', 'struct S{S operator=(const S&);};', 'cpp.unsupported.class-value-abi'),
-    ('temporary-materialization', COPY_CLASS+'void f(S*a){S&r=a->operator=(S{42});}', 'cpp.unsupported.reference-temporaries'),
 )
 
 
