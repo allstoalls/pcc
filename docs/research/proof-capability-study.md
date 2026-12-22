@@ -1,0 +1,124 @@
+# Proof capability study: what pcc.proof needs next
+
+Study date: 2026-12-22. It covers the sources and documentation of four
+established systems: their kernels, trusted code, automation and methods for
+verifying programs and compilers. This note records only what follows for pcc.
+Costs in lines are estimates, not measurements. "Kernel" below means
+`terms`, `machine` and `kernel` in `pcc/proof/`, about 1,800 lines.
+
+The [route](agda-class-proof-checker-exploration.md#recommendation-staged-route)
+owns the milestones. The two choices at the end belong to the maintainer.
+
+## Defects the study found, now fixed
+
+The logical rules survived about 40 attempts to prove a falsehood. That is a
+manual search, not a soundness proof. The code around them did not survive:
+
+| Defect | Effect | Fix |
+| --- | --- | --- |
+| A module was identified by its dotted name only | A second file with the same name was skipped and reported as success | A name stands for one real path; a second file or an ambiguous import is an error |
+| A project's `pcc/proof/prelude.py` took precedence over pcc's | A file could "prove" `Empty` or `0 = 1` | `pcc.proof.*` is reserved for pcc's own files |
+| The kernel read a caller's iterable several times | A generator left a function declared but unchecked, that is, an axiom | The kernel copies every declaration into its own immutable terms first |
+| A universe level could be `inf` | `Type : Type` | Levels must be exact integers |
+| An interrupt while a family was declared could leave it without constructors | The family would look empty | The declaration is undone on every exit |
+
+The first two were reachable from the command line. The next two needed a
+direct call of the kernel. The last was found by reading and has not been
+exploited.
+
+The lesson for a mandatory proof system is that most danger lies outside the
+logic: what a name refers to, what a statement means, and what a cache claims.
+
+## What each capability is for
+
+| # | Capability | Serves | Kernel change | Cost |
+| --- | --- | --- | --- | --- |
+| 1 | Statement report: the resolved statement, its dependencies and their hashes | Every claim | no | 200-500 |
+| 2 | Integers and linear arithmetic: untrusted search, certificate checked in the kernel | Overflow, bounds and reference counts, in pcc and in user code | no; native division helps | 1,000-1,500 |
+| 3 | Exported certificates and a second checker with a different algorithm and no shared code | Trust in the kernel | export only | 1,500-3,000 |
+| 4 | Accessibility library for recursion on any well-founded order | Worklists, passes, collectors, user loops | no, already checks | 150-300 |
+| 5 | Universe levels as declaration parameters | Libraries, equality between types | yes | 200-400 |
+| 6 | Mutual families, record eta, finer descent | IR syntax trees, runtime state | yes | 400-600 |
+| 7 | Rewriting and congruence automation | All proofs | no | 800-1,200 |
+| 8 | Holes, named goals, machine-readable errors, step limits | Proofs written by agents | small | 1,000-2,000 |
+| 9 | Validators for stack maps and register allocation | Native backends | no | 4,000-8,000 |
+| 10 | Executable IR semantics and a simulation library | Every IR pass | no | 5,000-10,000 |
+| 11 | Contracts, invariants and obligations on Python source | User programs | no | 3,000-6,000 |
+| 12 | Heap logic with ownership and reachability | Runtime, collector, mutable objects | probably none | 5,000-25,000 |
+
+An impredicative sort of propositions should not simply be added. By reading,
+it would combine with the current descent rule, which counts `f(x)` as smaller
+than the constructor holding `f`, into a proof of `Empty`.
+
+## How each part of pcc would be proved
+
+| Part | Method |
+| --- | --- |
+| Algebraic IR rewrites (`instcombine`, `instsimplify`) | One lemma per rule and one proof about the rewriting engine |
+| Structural passes (`mem2reg`, `simplifycfg`, `jump_thread`, `dce`, `inline`) | The pass emits a witness; a small proved validator checks every run |
+| Register allocation | Proved validator |
+| Precise stack maps | Proved validator: at each safepoint the live managed references are exactly those in the map. Take this first: the specification is small and an error corrupts memory |
+| Instruction encoding | Decode after encoding and compare |
+| Object files and linking | Validate the final binary |
+| Reference counts and cycle collection | Heap logic with reachability; sequential first, then concurrent |
+| Python frontend | Executable semantics compared with CPython, then proofs for a growing subset |
+
+Validators fit pcc because its passes change often: a proved validator
+survives a rewrite of the heuristic it checks. A bootstrap fixed point shows
+reproducibility, not correctness, and replaces none of this.
+
+## Where pcc can go further
+
+These are targets. None is achieved yet.
+
+- A proof about the source the user reads. Verified systems commonly start
+  after the front end, whose errors then escape the theorem.
+- A second checker written independently of the first.
+- One file that is both the running program and the proof, with the agreement
+  of the two readings proved instead of tested.
+- Run-time guards where unverified callers enter verified code, so that a
+  precondition is not merely assumed.
+- A mechanized proof of a reference-counting collector with concurrent cycle
+  collection. One literature search found none.
+
+## Choice 1: equality
+
+Measured on 2026-12-22 by recording every unification step over the prelude,
+the lambda-calculus edition and the collector examples: of 214 checked
+functions, 2 use a step that depends on uniqueness of identity proofs. Both
+compare a natural number with itself, where uniqueness is provable.
+
+| Option | What it allows | Cost |
+| --- | --- | --- |
+| A. Keep strict equality everywhere | All set-level mathematics and program proofs. Univalence is refuted once equality of types can be stated | none |
+| B. Allow the deletion step only at first-order data such as `Nat`, `Bool` and syntax trees | Existing proofs keep checking, by the measurement above. A theorem may take univalence as a hypothesis; it would not compute | about 300 kernel lines; index injectivity, descent and solution order must change together; needs capability 5 |
+| C. B, and later a separate kernel whose equality is a path | Univalence that computes, and quotients | 10,000-17,000 further lines and a second theory to keep sound |
+
+Recommendation: B before P3 fixes a native kernel, with C open as a separate
+kernel. B is the only step that keeps every later choice available.
+
+## Choice 2: what "required" means
+
+Python semantics hold in every option.
+
+| Option | Must be proved | Code without a proof |
+| --- | --- | --- |
+| A. Every claim | Each contract written in source, and each optimization that removes a check, a box or a barrier | Runs with full dynamic semantics and all checks |
+| B. A, and checked modules | Also, in a module that opts in: no uncaught exception, bounds, declared effects | A module that opts in fails to build; others follow A |
+| C. Every program | The properties of B for all code | Does not build. Most existing packages, NumPy included, would stop working |
+
+Recommendation: B for user code, with pcc's own modules opted in one component
+at a time and the unproved ones listed. C can be reached later by making the
+opt-in the default.
+
+Today neither holds: the range proof for raw integers asks the kernel only
+when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
+
+## Not checked
+
+- No other system was run. Claims about their size and speed were read, not
+  reproduced; for two of them only documentation or a partial source tree was
+  available.
+- Option B's kernel rules are not implemented; the measurement shows which
+  steps existing proofs use, not that the new rules are sound.
+- Nothing here has run under native pcc1.

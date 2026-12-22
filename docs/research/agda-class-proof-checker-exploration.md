@@ -362,7 +362,8 @@ The order of work that follows from it:
 2. Study the kernels, trusted bases, automation and program-verification
    methods of those systems from their sources. For each capability record
    which part of pcc it serves, what property of pcc or of a Python program it
-   proves, and whether the kernel must change.
+   proves, and whether the kernel must change. Done:
+   [capability study](proof-capability-study.md).
 3. Decide the foundation (decisions 6 and 7) before P3 fixes a native kernel.
 
 Stop signals:
@@ -396,11 +397,12 @@ checker accepts wrong proofs, so the negative corpus has to exist from P1.
 6. Equality: matching uses the deletion rule, so uniqueness of identity proofs
    holds, which contradicts univalence. The options are a second equality
    beside the strict one, a mode chosen per module that forbids deletion, or
-   strict equality only. The first two need new kernel rules and keep the
-   existing proofs valid only on the strict side.
+   strict equality only. The [study](proof-capability-study.md#choice-1-equality)
+   measures what each would cost the existing proofs.
 7. What "required" means for Python outside the checked fragment: which
    properties a program must prove, and what happens to code that has no
-   proof. The compiler contract keeps Python semantics either way.
+   proof. The compiler contract keeps Python semantics either way. The
+   [study](proof-capability-study.md#choice-2-what-required-means) lists options.
 
 ## Evidence boundary
 
@@ -469,8 +471,8 @@ functions may call each other; while a group is being checked none of its
 members computes, and none may occur in a member's type.
 
 Known limits: no universe polymorphism, no mutually defined families, no
-definitional eta for records, no recursion through a projection or a
-well-founded order, no higher-order inference of type parameters, no holes and
+definitional eta for records, no recursion through a projection (recursion
+on an accessibility proof does check), no higher-order inference of type parameters, no holes and
 no automation. Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
