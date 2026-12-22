@@ -260,16 +260,25 @@ def test_complex_values_emit_objects(target, source):
     assert _object(source, target, 2)
 
 
-@pytest.mark.parametrize("use,dropped", (("", True), ("double g(void) { return creal(1.0); }", False)))
-def test_unreferenced_complex_prototypes_keep_the_ordinary_passes(use, dropped):
-    """<Python.h> includes <complex.h>; its prototypes alone are not a use."""
+@pytest.mark.parametrize("use,reduced", (("", False), ("double g(void) { return creal(1.0); }", True)))
+def test_complex_values_select_the_reduced_passes(use, reduced, monkeypatch):
+    """<Python.h> includes <complex.h>; its prototypes alone are not a use.
+
+    Both pipelines drop an unused static function, which may name a symbol that no unit defines.
+    """
+    from pcc.frontends.c.passes import PassPipeline
+
+    selected, minimal = [], PassPipeline.minimal
+    monkeypatch.setattr(PassPipeline, "minimal", lambda: selected.append(True) or minimal())
     source = ("#include <complex.h>\nint missing(void);\n"
               "static inline int unused(void) { return missing(); }\n"
-              "int main(void) { return 0; }\n" + use)
+              "static int used(void) { return 0; }\n"
+              "int main(void) { return used(); }\n" + use)
     units = CEvaluator(target_triple="arm64-apple-darwin", backend="self").compile_translation_units(
         [TranslationUnit("prototypes.c", None, source)], use_system_cpp=False, use_compile_cache=False)
-    defined = any(line.startswith("define") and "unused" in line for line in units[0][1].splitlines())
-    assert defined is not dropped
+    defined = [line for line in units[0][1].splitlines() if line.startswith("define")]
+    assert bool(selected) is reduced
+    assert not any("unused" in line for line in defined) and any("used" in line for line in defined)
 
 
 @pytest.mark.parametrize("source", (

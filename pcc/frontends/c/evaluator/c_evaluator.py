@@ -907,7 +907,11 @@ def _compile_preprocessed_translation_unit_artifact(
                 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
                 raise CodegenError("C complex values require the analysis-only AST pipeline")
             # The scalar SSA rewrites do not model complex source values.
+            # Unused static functions must still go: they may name symbols
+            # that no other unit defines.
+            from pcc.frontends.c.passes.global_dce import GlobalDCEPass
             pass_pipeline = PassPipeline.minimal()
+            pass_pipeline.add_high(GlobalDCEPass())
         # Empty-template asm becomes the C it means before any AST pass.
         from pcc.frontends.c.codegen.c_asm import rewrite_empty_templates
         rewrite_empty_templates(ast)
