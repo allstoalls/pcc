@@ -337,6 +337,41 @@ exit:
     _reject(execute, _FOLD, (1,), 32)
 
 
+def _control_flow(lower):
+    signature = "import pcc\ndef f(x: pcc.i64, n: pcc.i64) -> pcc.i64:\n"
+    function = lower(signature + """    total: pcc.i64 = 1
+    while n > 0:
+        if x < 0:
+            total = total - x
+        else:
+            total = total * x
+        n = n - 1
+        if total == 81:
+            return total + n
+    return total
+""")
+    verify(function)
+    for x, n in ((3, 0), (3, 3), (3, 9), (-2, 5), (1 << 40, 2), (7, -1)):
+        total, left, early = 1, n, None
+        while left > 0:
+            total = total - x if x < 0 else total * x
+            left -= 1
+            if total == 81:
+                early = total + left
+                break
+        expected = (total if early is None else early) % (1 << 64)
+        assert execute(function, (x, n)) == expected, f"f({x}, {n})"
+        assert execute_ir(str(lower_cpu(function, "arm64-apple-darwin")), (x, n)) == expected
+    assert len(uses(function)) == len(function.operations)
+    optimized, _ = run(function, ("identities", "fold-constants"))
+    assert execute(optimized, (3, 9)) == execute(function, (3, 9))
+    _check_cpu_paths(function)
+    _reject(execute, function, (0, 1 << 40))
+    _reject(lower, signature + "    while n > 0:\n        y = x\n        n = n - 1\n    return y\n")
+    _reject(lower, signature + "    if x > 0:\n        return n\n")
+    _reject(lower, signature + "    while n > 0:\n        print(n)\n        n = n - 1\n    return x\n")
+
+
 def _kernel_reference(execute):
     out = BufferParam("out", ScalarType.I32, rank=2, shape=(2, 3))
     fill = KernelOp("fill", ("out",), {"value": -7})
@@ -419,6 +454,8 @@ CASES = (
          requires=("scalar-schedule", "text-rewrite")),
     Case("interpret", _interpret, _reference_execution, owner="pcc/ir/structured/interpreter.py",
          requires=("ssa", "scalar-execution")),
+    Case("control-flow", _control_flow, owner="pcc/ir/structured",
+         requires=("constraints", "ssa", "scalar-execution", "python-input")),
     Case("indexed-dce", _indexed_dce, owner="pcc/ir/direct_indexed_kernel.py",
          requires=("effects", "indexed-uses")),
 )
