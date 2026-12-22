@@ -753,8 +753,33 @@ def py_threading_lock_new():
     return o
 
 
+def _lock_take_free(lock, attempts: int) -> int:
+    """Take a Lock that is free, or that its holder releases within
+    ``attempts`` looks at it: 1 taken, 0 still held, -1 failure."""
+    m = load_ptr(lock, 16)
+    while attempts > 0:
+        if atomic_load_i64(lock, 32, "relaxed") == 0:
+            if pcc_mutex_lock(m) != 0:
+                return -1
+            taken: int = 1 if load_i64(lock, 32) == 0 else 0
+            if taken != 0:
+                store_i64(lock, 32, 1)
+            if pcc_mutex_unlock(m) != 0:
+                return -1
+            if taken != 0:
+                return 1
+        attempts = attempts - 1
+    return 0
+
+
 def _lock_acquire_until(lock, deadline: int) -> int:
     """Take a Lock: 0 acquired, 1 when ``deadline`` passed first, -1 failure."""
+    # Most critical sections are shorter than a kernel wait and its wakeup.
+    # Taking the lock without that wait does not block a virtual thread's
+    # carrier either, so only the wait below pins (two scheduler locks).
+    taken: int = _lock_take_free(lock, 1 if deadline == 0 else 4096)
+    if taken != 0:
+        return 0 if taken > 0 else -1
     m = load_ptr(lock, 16)
     c = load_ptr(lock, 24)
     vthread = _pin_current_vthread(cstr("threading.Lock.acquire"))

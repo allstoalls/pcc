@@ -185,10 +185,17 @@ def test_virtual_thread_typed_resume_and_persistent_pool_pin_blocking(tmp_path):
             py_decref(saved);
             if (overflow || raw != 41) return -4;
 
+            /* Only a wait blocks the carrier: a free lock is taken without a
+               pin, and waiting for a held one pins. */
             int64_t pin_before = py_virtual_thread_pin_event_count();
             if (py_threading_lock_acquire(global_lock) != 0) return -5;
-            if (py_threading_lock_release(global_lock) != 0) return -6;
-            if (py_virtual_thread_pin_event_count() <= pin_before) return -7;
+            if (py_virtual_thread_pin_event_count() != pin_before) return -6;
+            PyObject *timeout = py_float_from_f64(0.01);
+            int64_t waited = py_threading_lock_acquire_args(global_lock, 0, timeout);
+            py_decref(timeout);
+            if (waited != 1) return -7;
+            if (py_virtual_thread_pin_event_count() <= pin_before) return -8;
+            if (py_threading_lock_release(global_lock) != 0) return -9;
 
             PyObject *result = py_int_from_i64(raw + 1);
             int64_t rc = py_virtual_thread_complete(vthread, result);
