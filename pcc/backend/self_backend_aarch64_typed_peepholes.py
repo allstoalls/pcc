@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 
+from pcc import i64
 from pcc.unsafe import int_to_ptr, load_i64
 
 from . import self_backend_aarch64_semantics as sem
@@ -320,6 +321,9 @@ def _native_next_peephole_candidate(ids: CompilerIntArena, headers: CompilerIntA
     addresses after a matcher may append new provenance. The scalar bounds
     check precedes every header load; a denied scan resumes the original
     matcher at the original requested start.
+
+    After the bounds check every scanned value is a 64-bit arena word or an
+    index below the arena length, so the loop uses machine integers.
     """
     n: int = ids._length
     header_words: int = headers._length
@@ -331,67 +335,84 @@ def _native_next_peephole_candidate(ids: CompilerIntArena, headers: CompilerIntA
             or ids._closed or headers._closed
             or ids._address == 0 or headers._address == 0):
         return -1
-    count: int = header_words // 4
+    count: i64 = i64(header_words // 4)
     id_base = int_to_ptr(ids._address)
     header_base = int_to_ptr(headers._address)
     width: int = 4 if mode == 12 else (3 if mode == 2 else 2)
-    stop: int = n - width + 1
+    stop: i64 = i64(n - width + 1)
+    op_add: i64 = i64(_NATIVE_ADD)
+    op_and: i64 = i64(_NATIVE_AND)
+    op_cbnz: i64 = i64(_NATIVE_CBNZ)
+    op_cbz: i64 = i64(_NATIVE_CBZ)
+    op_cmp: i64 = i64(_NATIVE_CMP)
+    op_cset: i64 = i64(_NATIVE_CSET)
+    op_ldur: i64 = i64(_NATIVE_LDUR)
+    op_ldurb: i64 = i64(_NATIVE_LDURB)
+    op_mov: i64 = i64(_NATIVE_MOV)
+    op_movz: i64 = i64(_NATIVE_MOVZ)
+    op_str: i64 = i64(_NATIVE_STR)
+    op_strb: i64 = i64(_NATIVE_STRB)
+    op_stur: i64 = i64(_NATIVE_STUR)
+    op_sturb: i64 = i64(_NATIVE_STURB)
+    op_sub: i64 = i64(_NATIVE_SUB)
     # A scan has one fixed mode. Resolve its leading opcode once, before
     # visiting the live IDs. Only the two stack modes admit a second lead.
-    lead: int = _NATIVE_MOV
+    lead: i64 = op_mov
     stack: bool = mode == 1 or mode == 2
     if stack:
-        lead = _NATIVE_STUR
+        lead = op_stur
     elif mode == 3 or mode == 5 or mode == 11:
-        lead = _NATIVE_MOVZ
+        lead = op_movz
     elif mode == 12:
-        lead = _NATIVE_CSET
-    index: int = start
+        lead = op_cset
+    selected: i64 = i64(mode)
+    index: i64 = i64(start)
     while index < stop:
-        a: int = load_i64(id_base, index * 8)
+        a: i64 = i64(load_i64(id_base, index * 8))
         if a < 0 or a >= count:
             return -1
-        first: int = load_i64(header_base, a * 32)
-        if first == lead or (stack and first == _NATIVE_STURB):
-            b: int = load_i64(id_base, (index + 1) * 8)
+        first: i64 = i64(load_i64(header_base, a * 32))
+        if first == lead or (stack and first == op_sturb):
+            b: i64 = i64(load_i64(id_base, (index + 1) * 8))
             if b < 0 or b >= count:
                 return -1
-            second: int = load_i64(header_base, b * 32)
-            if mode == 1:
-                if ((first == _NATIVE_STUR and second == _NATIVE_LDUR)
-                        or (first == _NATIVE_STURB and second == _NATIVE_LDURB)):
-                    return index
-            elif mode == 3 or mode == 4:
-                if (second == _NATIVE_STUR or second == _NATIVE_STR
-                        or second == _NATIVE_STURB or second == _NATIVE_STRB):
-                    return index
-            elif (mode == 5 or mode == 6) and second == _NATIVE_CMP:
-                return index
-            elif (mode == 7 or mode == 11) and (second == _NATIVE_CBZ or second == _NATIVE_CBNZ):
-                return index
-            elif mode == 8 and (second == _NATIVE_ADD or second == _NATIVE_SUB):
-                return index
-            elif mode == 10 and second == _NATIVE_MOV:
-                return index
-            elif mode == 2 and (second == _NATIVE_LDUR or second == _NATIVE_LDURB):
-                c: int = load_i64(id_base, (index + 2) * 8)
+            second: i64 = i64(load_i64(header_base, b * 32))
+            if selected == 1:
+                if ((first == op_stur and second == op_ldur)
+                        or (first == op_sturb and second == op_ldurb)):
+                    return int(index)
+            elif selected == 3 or selected == 4:
+                if (second == op_stur or second == op_str
+                        or second == op_sturb or second == op_strb):
+                    return int(index)
+            elif (selected == 5 or selected == 6) and second == op_cmp:
+                return int(index)
+            elif (selected == 7 or selected == 11) and (second == op_cbz or second == op_cbnz):
+                return int(index)
+            elif selected == 8 and (second == op_add or second == op_sub):
+                return int(index)
+            elif selected == 10 and second == op_mov:
+                return int(index)
+            elif selected == 2 and (second == op_ldur or second == op_ldurb):
+                c: i64 = i64(load_i64(id_base, (index + 2) * 8))
                 if c < 0 or c >= count:
                     return -1
-                third: int = load_i64(header_base, c * 32)
-                if ((first == _NATIVE_STUR and third == _NATIVE_LDUR)
-                        or (first == _NATIVE_STURB and third == _NATIVE_LDURB)):
-                    return index
-            elif mode == 12 and second == _NATIVE_STURB:
-                c: int = load_i64(id_base, (index + 2) * 8)
+                third: i64 = i64(load_i64(header_base, c * 32))
+                if ((first == op_stur and third == op_ldur)
+                        or (first == op_sturb and third == op_ldurb)):
+                    return int(index)
+            elif selected == 12 and second == op_sturb:
+                c: i64 = i64(load_i64(id_base, (index + 2) * 8))
                 if c < 0 or c >= count:
                     return -1
-                if load_i64(header_base, c * 32) == _NATIVE_AND:
-                    d: int = load_i64(id_base, (index + 3) * 8)
+                third: i64 = i64(load_i64(header_base, c * 32))
+                if third == op_and:
+                    d: i64 = i64(load_i64(id_base, (index + 3) * 8))
                     if d < 0 or d >= count:
                         return -1
-                    fourth: int = load_i64(header_base, d * 32)
-                    if fourth == _NATIVE_CBZ or fourth == _NATIVE_CBNZ:
-                        return index
+                    fourth: i64 = i64(load_i64(header_base, d * 32))
+                    if fourth == op_cbz or fourth == op_cbnz:
+                        return int(index)
         index += 1
     return n
 

@@ -1065,6 +1065,87 @@ def test_packed_relocation_scalar_arena_matches_codec_layout() -> None:
     records.close()
 
 
+_RELOCATION_ROWS = (
+    (0, 0, 0, 0, 0, 0, 0, 0, 0),
+    (24, 0xFFFFFFFF, spec.ARM64_RELOC_PAGE21, 1, 2, -17, 3, 0xFFFFFFFF, -1),
+    (2**63 - 1, 0x80000000, 0xFFFFFFFF, 255, 255, -(2**63), 0xFFFFFFFF, 0x7FFFFFFF, 2**63 - 1),
+    (2**62, 1, 2, 1, 3, 2**63 - 1, 0xFFFFFFFF, 5, -(2**63)),
+)
+
+
+def _native_relocation_pack_source() -> str:
+    """The real packing function and its constants as one native program."""
+    import ast
+
+    source = Path(native_object_module.__file__).read_text(encoding="utf-8")
+    lines = source.splitlines()
+    names = {"_RELOCATION", "_RELOCATION_SCALAR_COUNT", "_py_bytes_new"}
+    body = []
+    for node in ast.parse(source).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        if (isinstance(node, ast.FunctionDef) and node.name == "_pack_native_relocation_records"
+                or isinstance(node, ast.ClassDef) and node.name == "NativeObjectError"
+                or any(isinstance(item, ast.Name) and item.id in names for item in targets)):
+            body.append("\n".join(lines[node.lineno - 1:node.end_lineno]))
+    assert len(body) == 5
+    return """from __future__ import annotations
+import struct
+from pcc import i64
+from pcc.backend.self_backend_value_arena import CompilerIntArena
+from pcc.extern import c_int64, c_obj, c_ptr, extern
+from pcc.unsafe import (
+    free, int_to_ptr, load_i64, malloc, memset, ptr_is_null, store_i8, store_i32, store_i64,
+)
+
+""" + "\n\n\n".join(body) + f"""
+
+
+ROWS: list = {[list(row) for row in _RELOCATION_ROWS]!r}
+
+
+def main() -> int:
+    records = CompilerIntArena(1)
+    try:
+        if not records.uses_native_storage:
+            return 10
+        print(_pack_native_relocation_records(records).hex())
+        for row in ROWS:
+            for value in row:
+                records.append(value)
+        print(_pack_native_relocation_records(records).hex())
+        records.append(0)
+        try:
+            _pack_native_relocation_records(records)
+        except NativeObjectError:
+            print("malformed")
+    finally:
+        records.close()
+    return 0
+
+
+raise SystemExit(main())
+"""
+
+
+@pytest.mark.integration
+def test_native_relocation_packing_matches_the_codec(tmp_path, threaded_pcc_runtime_archive) -> None:
+    from pcc.backend import self_backend_value_arena as arena
+    from pcc.frontends.python.pipeline import compile_python_multi
+
+    source = tmp_path / "native_pack.py"
+    source.write_text(_native_relocation_pack_source(), encoding="utf-8")
+    binary = tmp_path / ("native_pack.exe" if sys.platform == "win32" else "native_pack")
+    compile_python_multi(
+        [str(arena.__file__), str(source)], str(binary),
+        module_names=["pcc.backend.self_backend_value_arena", "native_pack"], entry_module="native_pack",
+        backend="self", ir_scaffold_mode="on", recursive_stdlib=True,
+        runtime_archive=str(threaded_pcc_runtime_archive),
+    )
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+    expected = b"".join(native_object_module._RELOCATION.pack(*row) for row in _RELOCATION_ROWS)
+    assert (run.returncode, run.stdout.split("\n")) == (0, ["", expected.hex(), "malformed", ""]), run.stderr
+
+
 def test_direct_section_codec_preserves_canonical_symbol_order() -> None:
     sections = [Section(
         sectname="__text",

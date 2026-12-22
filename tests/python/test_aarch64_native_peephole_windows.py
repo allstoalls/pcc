@@ -354,6 +354,7 @@ def _native_raw_helper_source():
             body.append("\n".join(lines[node.lineno-1:node.end_lineno]))
     return '''from __future__ import annotations
 import sys
+from pcc import i64
 from pcc.backend import self_backend_aarch64_semantics as sem
 from pcc.backend.self_backend_value_arena import CompilerIntArena, CompilerInt4
 from pcc.unsafe import int_to_ptr, load_i64

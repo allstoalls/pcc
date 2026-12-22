@@ -22,6 +22,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+from pcc import i64
 from pcc.extern import c_int64, c_ptr, extern, c_obj
 from pcc.unsafe import (
     abi_constant,
@@ -1298,20 +1299,29 @@ def _pack_native_relocation_records(records: CompilerIntArena) -> bytes:
         raise MemoryError("packed relocation allocation failed")
     # The codec has two explicit pad bytes after its byte-width fields.
     memset(allocation, 0, total)
-    record_index = 0
-    while record_index < record_count:
-        source = record_index * _RELOCATION_SCALAR_COUNT
-        destination = record_index * _RELOCATION.size
-        store_i64(allocation, destination, records.get_unchecked(source))
-        store_i32(allocation, destination + 8, records.get_unchecked(source + 1))
-        store_i32(allocation, destination + 12, records.get_unchecked(source + 2))
-        store_i8(allocation, destination + 16, records.get_unchecked(source + 3))
-        store_i8(allocation, destination + 17, records.get_unchecked(source + 4))
-        store_i64(allocation, destination + 20, records.get_unchecked(source + 5))
-        store_i32(allocation, destination + 28, records.get_unchecked(source + 6))
-        store_i32(allocation, destination + 32, records.get_unchecked(source + 7))
-        store_i64(allocation, destination + 36, records.get_unchecked(source + 8))
-        record_index += 1
+    # Nothing in this loop appends, closes or allocates, so one borrowed
+    # address covers it. A method call on an annotated parameter would look
+    # the accessor up by name for each of the nine scalars. Machine-integer
+    # counters keep the loop free of runtime integer calls.
+    scalars = int_to_ptr(records._address)
+    source_stride: i64 = i64(_RELOCATION_SCALAR_COUNT * 8)
+    destination_stride: i64 = i64(_RELOCATION.size)
+    remaining: i64 = i64(record_count)
+    source: i64 = 0
+    destination: i64 = 0
+    while remaining > 0:
+        store_i64(allocation, destination, load_i64(scalars, source))
+        store_i32(allocation, destination + 8, load_i64(scalars, source + 8))
+        store_i32(allocation, destination + 12, load_i64(scalars, source + 16))
+        store_i8(allocation, destination + 16, load_i64(scalars, source + 24))
+        store_i8(allocation, destination + 17, load_i64(scalars, source + 32))
+        store_i64(allocation, destination + 20, load_i64(scalars, source + 40))
+        store_i32(allocation, destination + 28, load_i64(scalars, source + 48))
+        store_i32(allocation, destination + 32, load_i64(scalars, source + 56))
+        store_i64(allocation, destination + 36, load_i64(scalars, source + 64))
+        source += source_stride
+        destination += destination_stride
+        remaining -= 1
     result = _py_bytes_new(allocation, total)
     free(allocation)
     if ptr_is_null(result):
