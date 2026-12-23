@@ -102,17 +102,35 @@ def _has_linux_epoll() -> i64:
     return _name_matches(machine, cstr("arm64"))
 
 
+# A slot is 40 bytes: fd@0, interest@8, deadline@16, ready@24, edge@32 (i8),
+# live@33 (i8), generation@36 (i32). One allocation holds `capacity` slots and,
+# after them, an index of 2 * capacity i32 entries: a slot number plus one, or
+# 0 when empty, placed by the low bits of the fd. A slot keeps its fd when the
+# registration ends, so every fd has at most one slot, and the next wait on that
+# fd takes it back without moving anything.
+@c_abi_export("pcc_io_waitset_index_entry")
+def _index_entry(ws, fd: i64):
+    """The index entry of ``fd``, or the empty one where it belongs."""
+    slots = load_ptr(ws, 8)
+    capacity: i64 = load_i64(ws, 24)
+    index = ptr_add(slots, capacity * 40)
+    mask: i64 = capacity * 2 - 1
+    position: i64 = fd & mask
+    number: i64 = load_i32(index, position * 4)
+    while number != 0 and load_i64(slots, (number - 1) * 40) != fd:
+        position = (position + 1) & mask
+        number = load_i32(index, position * 4)
+    return ptr_add(index, position * 4)
+
+
 @c_abi_export("pcc_io_waitset_find_slot")
 def _find_slot(ws, fd: i64) -> i64:
-    slots = load_ptr(ws, 8)
-    length: i64 = load_i64(ws, 16)
-    index: i64 = 0
-    while index < length:
-        slot = ptr_add(slots, index * 40)
-        if load_i8(slot, 33) == 1 and load_i64(slot, 0) == fd:
-            return index
-        index = index + 1
-    return -1
+    if load_i64(ws, 24) == 0:
+        return -1
+    index: i64 = load_i32(_index_entry(ws, fd), 0) - 1
+    if index < 0 or load_i8(load_ptr(ws, 8), index * 40 + 33) != 1:
+        return -1
+    return index
 
 
 @c_abi_export("pcc_io_waitset_find_slot_generation")
@@ -160,18 +178,22 @@ def _epoll_update(ws, slot, operation: i64) -> i64:
 
 @c_abi_export("pcc_io_waitset_reserve_slot")
 def _reserve_slot(ws) -> i64:
+    """Make room for one more fd. Ended registrations go first: a pass over
+    the slots happens only after at least capacity / 2 new ones."""
     length: i64 = load_i64(ws, 16)
     capacity: i64 = load_i64(ws, 24)
     if length < capacity:
         return 0
-    new_capacity: i64 = 8
-    if capacity > 0:
-        new_capacity = capacity * 2
-    grown = realloc(load_ptr(ws, 8), new_capacity * 40)
-    if ptr_is_null(grown) != 0:
-        return -1
-    store_ptr(ws, 8, grown)
-    store_i64(ws, 24, new_capacity)
+    if capacity == 0 or load_i64(ws, 32) > unsigned_div_i64(capacity, 2):
+        new_capacity: i64 = 8
+        if capacity > 0:
+            new_capacity = capacity * 2
+        grown = realloc(load_ptr(ws, 8), new_capacity * 48)
+        if ptr_is_null(grown) != 0:
+            return -1
+        store_ptr(ws, 8, grown)
+        store_i64(ws, 24, new_capacity)
+    _compact(ws)
     return 0
 
 
@@ -179,23 +201,34 @@ def _reserve_slot(ws) -> i64:
 def _reserve_output(ws, need: i64) -> i64:
     if need < 1:
         need: i64 = 1
-    if load_i64(ws, 48) < need:
-        ready = realloc(load_ptr(ws, 40), need * 16)
+    # Grow by doubling: a server that gains connections one at a time must not
+    # copy both arrays on every wait.
+    size: i64 = load_i64(ws, 48)
+    if size < need:
+        size = size * 2
+        if size < need:
+            size = need
+        ready = realloc(load_ptr(ws, 40), size * 16)
         if ptr_is_null(ready) != 0:
             return -1
         store_ptr(ws, 40, ready)
-        store_i64(ws, 48, need)
-    if load_i64(ws, 64) < need:
-        timed_out = realloc(load_ptr(ws, 56), need * 8)
+        store_i64(ws, 48, size)
+    size = load_i64(ws, 64)
+    if size < need:
+        size = size * 2
+        if size < need:
+            size = need
+        timed_out = realloc(load_ptr(ws, 56), size * 8)
         if ptr_is_null(timed_out) != 0:
             return -1
         store_ptr(ws, 56, timed_out)
-        store_i64(ws, 64, need)
+        store_i64(ws, 64, size)
     return 0
 
 
 @c_abi_export("pcc_io_waitset_compact")
 def _compact(ws) -> None:
+    """Drop the slots of ended registrations and rebuild the index."""
     slots = load_ptr(ws, 8)
     length: i64 = load_i64(ws, 16)
     read_index: i64 = 0
@@ -205,14 +238,53 @@ def _compact(ws) -> None:
         if load_i8(source, 33) == 1:
             if write_index != read_index:
                 destination = ptr_add(slots, write_index * 40)
-                memcpy_size: i64 = 40
-                byte_index: i64 = 0
-                while byte_index < memcpy_size:
-                    store_i8(destination, byte_index, load_i8(source, byte_index))
-                    byte_index = byte_index + 1
+                store_i64(destination, 0, load_i64(source, 0))
+                store_i64(destination, 8, load_i64(source, 8))
+                store_i64(destination, 16, load_i64(source, 16))
+                store_i64(destination, 24, load_i64(source, 24))
+                store_i64(destination, 32, load_i64(source, 32))
             write_index = write_index + 1
         read_index = read_index + 1
     store_i64(ws, 16, write_index)
+    capacity: i64 = load_i64(ws, 24)
+    memset(ptr_add(slots, capacity * 40), 0, capacity * 8)
+    index: i64 = 0
+    while index < write_index:
+        store_i32(_index_entry(ws, load_i64(slots, index * 40)), 0, index + 1)
+        index = index + 1
+
+
+# The waitset counts its slots with a deadline (@4, i32) and with undelivered
+# readiness (@84, i32). While both are 0, a wait has nothing to look for among
+# the slots and handles only the kernel's events, however many fds are idle.
+@c_abi_export("pcc_io_waitset_set_deadline")
+def _set_deadline(ws, slot, deadline: i64) -> None:
+    count: i64 = load_i32(ws, 4)
+    if load_i64(slot, 16) >= 0:
+        count = count - 1
+    if deadline >= 0:
+        count = count + 1
+    store_i32(ws, 4, count)
+    store_i64(slot, 16, deadline)
+
+
+@c_abi_export("pcc_io_waitset_set_ready_mask")
+def _set_ready_mask(ws, slot, ready: i64) -> None:
+    count: i64 = load_i32(ws, 84)
+    if load_i64(slot, 24) != 0:
+        count = count - 1
+    if ready != 0:
+        count = count + 1
+    store_i32(ws, 84, count)
+    store_i64(slot, 24, ready)
+
+
+@c_abi_export("pcc_io_waitset_end_slot")
+def _end_slot(ws, slot) -> None:
+    _set_deadline(ws, slot, -1)
+    _set_ready_mask(ws, slot, 0)
+    store_i8(slot, 33, 0)
+    store_i64(ws, 32, load_i64(ws, 32) - 1)
 
 
 @c_abi_export("pcc_io_waitset_write_kevent")
@@ -331,7 +403,9 @@ def pcc_io_waitset_dispose(ws) -> None:
     store_i32(ws, 72, -1)
     store_i32(ws, 76, 0)
     store_i32(ws, 80, -1)
+    store_i32(ws, 84, 0)
     store_i32(ws, 0, 0)
+    store_i32(ws, 4, 0)
 
 
 @c_abi_export("pcc_io_waitset_interrupt")
@@ -374,16 +448,21 @@ def pcc_io_waitset_add(
     is_new: i64 = 0
     old_interest: i64 = 0
     old_deadline: i64 = -1
-    old_ready: i64 = 0
     old_edge: i64 = 0
     old_generation: i64 = 0
     if index < 0:
-        if _reserve_slot(ws) != 0:
-            return -1
-        index = load_i64(ws, 16)
-        store_i64(ws, 16, index + 1)
+        if load_i64(ws, 24) != 0:
+            index = load_i32(_index_entry(ws, fd), 0) - 1
+        if index < 0:
+            if _reserve_slot(ws) != 0:
+                return -1
+            index = load_i64(ws, 16)
+            store_i64(ws, 16, index + 1)
+            store_i32(_index_entry(ws, fd), 0, index + 1)
+            slot = ptr_add(load_ptr(ws, 8), index * 40)
+            store_i64(slot, 16, -1)
+            store_i64(slot, 24, 0)
         slot = ptr_add(load_ptr(ws, 8), index * 40)
-        store_i64(slot, 24, 0)
         store_i8(slot, 33, 1)
         store_i64(ws, 32, load_i64(ws, 32) + 1)
         is_new: i64 = 1
@@ -391,14 +470,13 @@ def pcc_io_waitset_add(
         slot = ptr_add(load_ptr(ws, 8), index * 40)
         old_interest = load_i64(slot, 8)
         old_deadline = load_i64(slot, 16)
-        old_ready = load_i64(slot, 24)
         old_edge = load_i8(slot, 32)
         old_generation = load_i32(slot, 36)
         if load_i32(ws, 0) == 1:
             _kqueue_update(ws, fd, load_i64(slot, 8), old_generation, 0)
     store_i64(slot, 0, fd)
     store_i64(slot, 8, interest)
-    store_i64(slot, 16, deadline)
+    _set_deadline(ws, slot, deadline)
     if edge != 0:
         store_i8(slot, 32, 1)
     else:
@@ -409,13 +487,10 @@ def pcc_io_waitset_add(
         ws, fd, interest, load_i32(slot, 36), 1
     ) != 0:
         if is_new != 0:
-            store_i8(slot, 33, 0)
-            store_i64(ws, 32, load_i64(ws, 32) - 1)
-            _compact(ws)
+            _end_slot(ws, slot)
         else:
             store_i64(slot, 8, old_interest)
-            store_i64(slot, 16, old_deadline)
-            store_i64(slot, 24, old_ready)
+            _set_deadline(ws, slot, old_deadline)
             store_i8(slot, 32, old_edge)
             store_i32(slot, 36, old_generation)
             _kqueue_update(
@@ -428,18 +503,13 @@ def pcc_io_waitset_add(
             operation: i64 = 3
         if _epoll_update(ws, slot, operation) != 0:
             if is_new != 0:
-                store_i8(slot, 33, 0)
-                store_i64(ws, 32, load_i64(ws, 32) - 1)
-                _compact(ws)
+                _end_slot(ws, slot)
             else:
                 store_i64(slot, 8, old_interest)
-                store_i64(slot, 16, old_deadline)
-                store_i64(slot, 24, old_ready)
+                _set_deadline(ws, slot, old_deadline)
                 store_i8(slot, 32, old_edge)
                 store_i32(slot, 36, old_generation)
             return -1
-    if is_new == 0:
-        store_i8(slot, 33, 1)
     return 0
 
 
@@ -457,9 +527,7 @@ def pcc_io_waitset_remove(ws, fd: i64) -> i64:
         )
     elif load_i32(ws, 0) == 2:
         _epoll_update(ws, slot, 2)
-    store_i8(slot, 33, 0)
-    store_i64(ws, 32, load_i64(ws, 32) - 1)
-    _compact(ws)
+    _end_slot(ws, slot)
     return 1
 
 
@@ -477,7 +545,7 @@ def pcc_io_waitset_set_ready(ws, fd: i64, events: i64) -> None:
     index: i64 = _find_slot(ws, fd)
     if index >= 0:
         slot = ptr_add(load_ptr(ws, 8), index * 40)
-        store_i64(slot, 24, load_i64(slot, 24) | events)
+        _set_ready_mask(ws, slot, load_i64(slot, 24) | events)
 
 
 @c_abi_export("pcc_io_waitset_clear_ready")
@@ -486,7 +554,7 @@ def pcc_io_waitset_clear_ready(ws, fd: i64) -> None:
         return
     index: i64 = _find_slot(ws, fd)
     if index >= 0:
-        store_i64(ptr_add(load_ptr(ws, 8), index * 40), 24, 0)
+        _set_ready_mask(ws, ptr_add(load_ptr(ws, 8), index * 40), 0)
 
 
 @c_abi_export("pcc_io_waitset_monotonic_ms")
@@ -503,6 +571,8 @@ def _monotonic_ms() -> i64:
 def _effective_deadline(ws, wait_deadline: i64, now: i64) -> i64:
     if load_i64(ws, 32) <= 0:
         return now
+    if load_i32(ws, 4) == 0 and load_i32(ws, 84) == 0:
+        return wait_deadline
     deadline: i64 = wait_deadline
     slots = load_ptr(ws, 8)
     index: i64 = 0
@@ -555,15 +625,12 @@ def _wait_poll(ws, now: i64, out) -> i64:
                 store_i64(event, 0, load_i64(slot, 0))
                 store_i64(event, 8, hit)
                 ready_count = ready_count + 1
-                store_i8(slot, 33, 0)
-                store_i64(ws, 32, load_i64(ws, 32) - 1)
+                _end_slot(ws, slot)
             elif deadline >= 0 and deadline <= now:
                 store_i64(load_ptr(ws, 56), timeout_count * 8, load_i64(slot, 0))
                 timeout_count = timeout_count + 1
-                store_i8(slot, 33, 0)
-                store_i64(ws, 32, load_i64(ws, 32) - 1)
+                _end_slot(ws, slot)
         index = index + 1
-    _compact(ws)
     store_ptr(out, 0, load_ptr(ws, 40))
     store_i64(out, 8, ready_count)
     store_ptr(out, 16, load_ptr(ws, 56))
@@ -603,7 +670,7 @@ def pcc_io_waitset_wait_windows_sockets(ws, now: i64, deadline: i64, out) -> i64
         slot = ptr_add(slots, index * 40)
         if load_i8(slot, 33) == 1:
             bits: i64 = load_i64(records, live * 16 + 8)
-            store_i64(slot, 24, load_i64(slot, 24) | bits)
+            _set_ready_mask(ws, slot, load_i64(slot, 24) | bits)
             live = live + 1
         index = index + 1
     return _wait_poll(ws, _monotonic_ms(), out)
@@ -751,6 +818,36 @@ def _unregister_slot(ws, slot) -> None:
         _epoll_update(ws, slot, 2)
 
 
+@c_abi_export("pcc_io_waitset_note_event")
+def _note_event(
+    ws, fd: i64, generation: i64, bits: i64, touched, count: i64
+) -> i64:
+    """Add a kernel event to its slot and list the slot in ``touched``.
+    Returns the new length of that list."""
+    index: i64 = _find_slot_generation(ws, fd, generation)
+    if index < 0 or bits == 0:
+        return count
+    slot = ptr_add(load_ptr(ws, 8), index * 40)
+    _set_ready_mask(ws, slot, load_i64(slot, 24) | bits)
+    store_i64(touched, count * 8, index)
+    return count + 1
+
+
+@c_abi_export("pcc_io_waitset_deliver_slot")
+def _deliver_slot(ws, slot, ready_count: i64) -> i64:
+    """Report a live slot whose readiness was asked for, and end its
+    registration. Returns the new number of reported fds."""
+    hit: i64 = load_i64(slot, 24) & (load_i64(slot, 8) | 56)
+    if load_i8(slot, 33) != 1 or hit == 0 or ready_count >= load_i64(ws, 48):
+        return ready_count
+    event = ptr_add(load_ptr(ws, 40), ready_count * 16)
+    store_i64(event, 0, load_i64(slot, 0))
+    store_i64(event, 8, hit)
+    _unregister_slot(ws, slot)
+    _end_slot(ws, slot)
+    return ready_count + 1
+
+
 @c_abi_export("pcc_io_waitset_wait_finish")
 def pcc_io_waitset_wait_finish(ws, batch, out) -> i64:
     if (
@@ -774,6 +871,10 @@ def pcc_io_waitset_wait_finish(ws, batch, out) -> i64:
     events = load_ptr(batch, 0)
     event_count: i64 = load_i64(batch, 16)
     event_index: i64 = 0
+    # The slots that got readiness are listed over the event records already
+    # read: 8 bytes each, against 12 or 32 for a record. A slot listed twice,
+    # for reading and writing, is delivered once: that ends it.
+    touched_count: i64 = 0
     if backend == 1:
         while event_index < event_count:
             event = ptr_add(events, event_index * 32)
@@ -783,23 +884,22 @@ def pcc_io_waitset_wait_finish(ws, batch, out) -> i64:
                 generation: i64 = (
                     logical_shift_right_i64(token, 32) & 2147483647
                 )
-                slot_index: i64 = _find_slot_generation(ws, fd, generation)
-                if slot_index >= 0:
-                    bits: i64 = 0
-                    filter_bits: i64 = load_i32(event, 8) & 65535
-                    if filter_bits == 65535:
-                        bits = bits | 1
-                    elif filter_bits == 65534:
-                        bits = bits | 4
-                    flags: i64 = (load_i8(event, 10) & 255) | (
-                        (load_i8(event, 11) & 255) * 256
-                    )
-                    if (flags & 32768) != 0:
-                        bits = bits | 16
-                    if (flags & 16384) != 0:
-                        bits = bits | 8
-                    slot = ptr_add(load_ptr(ws, 8), slot_index * 40)
-                    store_i64(slot, 24, load_i64(slot, 24) | bits)
+                bits: i64 = 0
+                filter_bits: i64 = load_i32(event, 8) & 65535
+                if filter_bits == 65535:
+                    bits = bits | 1
+                elif filter_bits == 65534:
+                    bits = bits | 4
+                flags: i64 = (load_i8(event, 10) & 255) | (
+                    (load_i8(event, 11) & 255) * 256
+                )
+                if (flags & 32768) != 0:
+                    bits = bits | 16
+                if (flags & 16384) != 0:
+                    bits = bits | 8
+                touched_count = _note_event(
+                    ws, fd, generation, bits, events, touched_count
+                )
             event_index = event_index + 1
     elif backend == 2:
         while event_index < event_count:
@@ -808,47 +908,40 @@ def pcc_io_waitset_wait_finish(ws, batch, out) -> i64:
             fd = load_i32(event, 4) & 4294967295
             generation = load_i32(event, 8) & 2147483647
             if generation != 0:
-                slot_index = _find_slot_generation(ws, fd, generation)
-                if slot_index >= 0:
-                    bits = kernel_events & 29
-                    if (kernel_events & 8192) != 0:
-                        bits = bits | 16
-                    slot = ptr_add(load_ptr(ws, 8), slot_index * 40)
-                    store_i64(slot, 24, load_i64(slot, 24) | bits)
+                bits = kernel_events & 29
+                if (kernel_events & 8192) != 0:
+                    bits = bits | 16
+                touched_count = _note_event(
+                    ws, fd, generation, bits, events, touched_count
+                )
             event_index = event_index + 1
         _drain_epoll_interrupt(ws)
     else:
         pcc_io_waitset_wait_discard(batch)
         return -1
 
+    ready_count: i64 = 0
+    slots = load_ptr(ws, 8)
+    index: i64 = 0
+    while index < touched_count:
+        slot = ptr_add(slots, load_i64(events, index * 8) * 40)
+        ready_count = _deliver_slot(ws, slot, ready_count)
+        index = index + 1
     current_now: i64 = load_i64(batch, 24)
     pcc_io_waitset_wait_discard(batch)
     finish_now: i64 = _monotonic_ms()
     if finish_now >= 0:
         current_now = finish_now
-    ready_count: i64 = 0
-    slots = load_ptr(ws, 8)
+    # Readiness that did not come from these events: fed by set_ready, or
+    # observed before the caller asked for it.
     index: i64 = 0
-    while index < load_i64(ws, 16):
-        slot = ptr_add(slots, index * 40)
-        if load_i8(slot, 33) == 1:
-            hit: i64 = load_i64(slot, 24) & (load_i64(slot, 8) | 56)
-            if hit != 0:
-                if ready_count >= load_i64(ws, 48):
-                    index = index + 1
-                    continue
-                output_event = ptr_add(load_ptr(ws, 40), ready_count * 16)
-                store_i64(output_event, 0, load_i64(slot, 0))
-                store_i64(output_event, 8, hit)
-                ready_count = ready_count + 1
-                _unregister_slot(ws, slot)
-                store_i8(slot, 33, 0)
-                store_i64(ws, 32, load_i64(ws, 32) - 1)
+    while load_i32(ws, 84) != 0 and index < load_i64(ws, 16):
+        ready_count = _deliver_slot(ws, ptr_add(slots, index * 40), ready_count)
         index = index + 1
 
     timeout_count: i64 = 0
     index: i64 = 0
-    while index < load_i64(ws, 16):
+    while load_i32(ws, 4) != 0 and index < load_i64(ws, 16):
         slot = ptr_add(slots, index * 40)
         if load_i8(slot, 33) == 1:
             deadline: i64 = load_i64(slot, 16)
@@ -861,10 +954,8 @@ def pcc_io_waitset_wait_finish(ws, batch, out) -> i64:
                 )
                 timeout_count = timeout_count + 1
                 _unregister_slot(ws, slot)
-                store_i8(slot, 33, 0)
-                store_i64(ws, 32, load_i64(ws, 32) - 1)
+                _end_slot(ws, slot)
         index = index + 1
-    _compact(ws)
     store_ptr(out, 0, load_ptr(ws, 40))
     store_i64(out, 8, ready_count)
     store_ptr(out, 16, load_ptr(ws, 56))

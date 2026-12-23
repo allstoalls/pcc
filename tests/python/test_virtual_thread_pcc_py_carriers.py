@@ -38,7 +38,7 @@ def test_pcc_python_runtime_owns_bounded_carrier_policy() -> None:
     assert "pcc_io_waitset_wait_finish(" in source
     assert "pcc_io_waitset_dispose(" in source
     assert "def _waitset_dispose_locked() -> int:" in source
-    assert "_io_refresh_registered(load_i64(node, 8))" in source
+    assert "_io_refresh_registered(fd) != 0" in source
     assert 'pcc_platform_getenv(cstr("PCC_VTHREAD_IO_BACKEND"))' in source
     assert '_cstr_equals(requested, cstr("poll"))' in source
     assert '_cstr_equals(requested, cstr("kqueue"))' in source

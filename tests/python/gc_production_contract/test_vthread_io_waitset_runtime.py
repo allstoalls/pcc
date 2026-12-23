@@ -432,8 +432,9 @@ def test_carrier_stop_disposes_after_join_and_restart_rehydrates_roots() -> None
     assert py_stop.count("_waitset_dispose_locked") == 1
     assert "if join_failed != 0:" in py_stop
     assert "pcc_vthread_persistent_cleanup_active_py" in py_stop
-    assert 'global_store_ptr("pcc_vthread_io_head_py", null())' not in py_stop
-    assert "_io_refresh_registered(load_i64(node, 8))" in py_source
+    assert "pcc_vthread_io_waits_py" not in py_stop
+    py_init = py_source.split("def _waitset_init", 1)[1].split("\n\n\n", 1)[0]
+    assert py_init.index("pcc_io_waitset_init(") < py_init.index("_io_refresh_registered(fd)")
     py_start = py_source.split(
         '@c_abi_export("py_virtual_thread_carrier_pool_start")', 1
     )[1].split(

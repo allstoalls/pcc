@@ -86,7 +86,8 @@ typedef struct PccIoReadyEvent {
     int64_t events; /* requested bits that are ready (+ always-reported bits) */
 } PccIoReadyEvent;
 
-/* Registration of one fd. deadline < 0 means infinite (C: -1). */
+/* Registration of one fd. deadline < 0 means infinite (C: -1). A slot whose
+ * registration ended keeps its fd, so the next one for that fd reuses it. */
 typedef struct PccIoWaitSlot {
     int64_t fd;
     int64_t interest;   /* requested event mask */
@@ -100,9 +101,10 @@ typedef struct PccIoWaitSlot {
 
 typedef struct PccIoWaitSet {
     PccIoWaitSetBackend backend;
+    int32_t deadline_count; /* live slots with a deadline */
 
-    PccIoWaitSlot *slots; /* dense array of live/empty registrations */
-    int64_t len;
+    PccIoWaitSlot *slots; /* cap slots, then an index by fd (2 * cap int32_t) */
+    int64_t len;          /* slots in use, live or ended */
     int64_t cap;
     int64_t live_count;
 
@@ -119,7 +121,7 @@ typedef struct PccIoWaitSet {
     /* epoll's compiler-owned eventfd interrupt channel. kqueue uses an
      * EVFILT_USER registration on kq_fd instead, so wake_fd stays -1 there. */
     int wake_fd;
-    uint32_t _wake_padding;
+    int32_t ready_count; /* live slots with undelivered readiness */
 } PccIoWaitSet;
 
 /* Result of one wait() drain. The arrays alias the waitset's reusable scratch

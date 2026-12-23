@@ -83,9 +83,12 @@ define_global_ptr_null("pcc_vthread_join_free_py")
 define_global_i64("pcc_vthread_join_free_count_py", 0)
 define_global_ptr_null("pcc_vthread_channel_free_py")
 define_global_i64("pcc_vthread_channel_free_count_py", 0)
-define_global_ptr_null("pcc_vthread_io_head_py")
+# Waits for descriptors and open TCP descriptors, both found by fd (see
+# _fd_bucket), and the earliest deadline among the waits (see _timer_meld).
+define_global_null_ptr_array("pcc_vthread_io_waits_py", 67)
+define_global_null_ptr_array("pcc_vthread_io_resources_py", 67)
+define_global_ptr_null("pcc_vthread_io_deadline_head_py")
 define_global_ptr_null("pcc_vthread_io_free_py")
-define_global_ptr_null("pcc_vthread_io_resource_head_py")
 define_global_i64("pcc_vthread_io_resource_generation_py", 0)
 define_global_i64("pcc_vthread_ready_count_py", 0)
 define_global_i64("pcc_vthread_injection_pending_py", 0)
@@ -2399,7 +2402,8 @@ def _timer_meld(left, right):
     """Join two heaps under the earlier root and return it.
 
     All pending timers form one pairing heap, linked through their nodes and
-    changed only under the scheduler lock. A sorted list made each sleeping
+    changed only under the scheduler lock; the deadlines of waits for
+    descriptors form another. A sorted list made each sleeping
     thread walk past every earlier timer with that lock held: 50 million
     steps for 10,000 threads, while every carrier waited. Adding a timer to
     the heap takes one comparison, and removing one takes O(log n) amortized.
@@ -2458,6 +2462,31 @@ def _timer_take_children(node):
     return root
 
 
+def _timer_heap_add(head, node):
+    """Add a node that holds its deadline and return the new root."""
+    sequence_slot = global_addr("pcc_vthread_timer_sequence_py")
+    sequence = load_i64(sequence_slot, 0) + 1
+    store_i64(sequence_slot, 0, sequence)
+    store_i64(node, TIMER_SEQUENCE_OFFSET, sequence)
+    return _timer_meld(head, node)
+
+
+def _timer_heap_remove(head, node):
+    """Take a node out, wherever it is in the heap, and return the new root."""
+    rest = _timer_take_children(node)
+    if ptr_eq(node, head):
+        return rest
+    previous = load_ptr(node, TIMER_PREVIOUS_OFFSET)
+    after = load_ptr(node, TIMER_NEXT_OFFSET)
+    if ptr_eq(load_ptr(previous, TIMER_CHILD_OFFSET), node):
+        store_ptr(previous, TIMER_CHILD_OFFSET, after)
+    else:
+        store_ptr(previous, TIMER_NEXT_OFFSET, after)
+    if ptr_is_null(after) == 0:
+        store_ptr(after, TIMER_PREVIOUS_OFFSET, previous)
+    return _timer_meld(head, rest)
+
+
 def _timer_set_head(node) -> None:
     global_store_ptr("pcc_vthread_timer_head_py", node)
     deadline = READY_NODE_NO_DEADLINE
@@ -2468,29 +2497,12 @@ def _timer_set_head(node) -> None:
 
 def _timer_link(node) -> None:
     """Queue a node that holds its thread, deadline and root."""
-    sequence_slot = global_addr("pcc_vthread_timer_sequence_py")
-    sequence = load_i64(sequence_slot, 0) + 1
-    store_i64(sequence_slot, 0, sequence)
-    store_i64(node, TIMER_SEQUENCE_OFFSET, sequence)
-    _timer_set_head(_timer_meld(global_load_ptr("pcc_vthread_timer_head_py"), node))
+    _timer_set_head(_timer_heap_add(global_load_ptr("pcc_vthread_timer_head_py"), node))
     _counter_add(global_addr("pcc_vthread_timer_count_py"), 1)
 
 
 def _timer_unlink(node) -> None:
-    """Remove a queued node, wherever it is in the heap."""
-    head = global_load_ptr("pcc_vthread_timer_head_py")
-    rest = _timer_take_children(node)
-    if ptr_eq(node, head) == 0:
-        previous = load_ptr(node, TIMER_PREVIOUS_OFFSET)
-        after = load_ptr(node, TIMER_NEXT_OFFSET)
-        if ptr_eq(load_ptr(previous, TIMER_CHILD_OFFSET), node):
-            store_ptr(previous, TIMER_CHILD_OFFSET, after)
-        else:
-            store_ptr(previous, TIMER_NEXT_OFFSET, after)
-        if ptr_is_null(after) == 0:
-            store_ptr(after, TIMER_PREVIOUS_OFFSET, previous)
-        rest = _timer_meld(head, rest)
-    _timer_set_head(rest)
+    _timer_set_head(_timer_heap_remove(global_load_ptr("pcc_vthread_timer_head_py"), node))
     _counter_add(global_addr("pcc_vthread_timer_count_py"), -1)
 
 
@@ -2556,49 +2568,216 @@ def _timer_add(vthread, deadline: int) -> int:
 
 
 def _scheduler_wait_deadline_locked(now: int, timeout_ms: int) -> int:
-    """Bound an IO wait by the earliest ordinary sleep timer as well."""
+    """Bound a kernel wait by the earliest sleep timer and I/O deadline."""
     deadline = -1
     if timeout_ms >= 0:
         deadline = now + timeout_ms
     timer = global_load_ptr("pcc_vthread_timer_head_py")
-    if ptr_is_null(timer) == 0:
-        timer_deadline = load_i64(timer, 8)
-        if deadline < 0 or timer_deadline < deadline:
-            deadline = timer_deadline
+    if ptr_is_null(timer) == 0 and (deadline < 0 or load_i64(timer, 8) < deadline):
+        deadline = load_i64(timer, 8)
+    wait = global_load_ptr("pcc_vthread_io_deadline_head_py")
+    if ptr_is_null(wait) == 0 and (deadline < 0 or load_i64(wait, 8) < deadline):
+        deadline = load_i64(wait, 8)
     return deadline
 
 
-# IO node: thread@0, fd@8, events@16, deadline@24, next@32, root@40.
+# Records found by fd: the waits for descriptors and the open TCP descriptors.
+# A record holds a link of three words: fd@0, next@8, and the address of the
+# pointer that leads to it@16, so it can be unlinked without a search. A table
+# is 67 words: larger buckets@0 and their number@8 once it has outgrown the 64
+# at its end, then the number of records@16. The scheduler lock guards both.
+FD_NEXT_OFFSET = 8
+FD_SLOT_OFFSET = 16
+
+
+def _fd_mask(table) -> int:
+    size = load_i64(table, 8)
+    if size == 0:
+        return 63
+    return size - 1
+
+
+def _fd_bucket(table, index: int):
+    larger = load_ptr(table, 0)
+    if ptr_is_null(larger):
+        return ptr_add(table, 24 + index * 8)
+    return ptr_add(larger, index * 8)
+
+
+def _fd_match(link, fd: int):
+    while ptr_is_null(link) == 0 and load_i64(link, 0) != fd:
+        link = load_ptr(link, FD_NEXT_OFFSET)
+    return link
+
+
+def _fd_first(table, fd: int):
+    """The newest link for ``fd``, or null. Older ones follow it, reached by
+    _fd_match(next, fd)."""
+    return _fd_match(load_ptr(_fd_bucket(table, fd & _fd_mask(table)), 0), fd)
+
+
+def _fd_place(slot, link) -> None:
+    """Put ``link`` where the pointer at ``slot`` leads."""
+    after = load_ptr(slot, 0)
+    store_ptr(link, FD_NEXT_OFFSET, after)
+    store_ptr(link, FD_SLOT_OFFSET, slot)
+    if ptr_is_null(after) == 0:
+        store_ptr(after, FD_SLOT_OFFSET, ptr_add(link, FD_NEXT_OFFSET))
+    store_ptr(slot, 0, link)
+
+
+def _fd_grow(table) -> None:
+    """Double the buckets. Without memory the chains only get longer."""
+    size = _fd_mask(table) + 1
+    grown = calloc(size * 2, 8)
+    if ptr_is_null(grown):
+        return
+    index = 0
+    while index < size:
+        # Each chain splits in two and keeps its order.
+        low = ptr_add(grown, index * 8)
+        high = ptr_add(grown, (index + size) * 8)
+        link = load_ptr(_fd_bucket(table, index), 0)
+        while ptr_is_null(link) == 0:
+            after = load_ptr(link, FD_NEXT_OFFSET)
+            if load_i64(link, 0) & size != 0:
+                _fd_place(high, link)
+                high = ptr_add(link, FD_NEXT_OFFSET)
+            else:
+                _fd_place(low, link)
+                low = ptr_add(link, FD_NEXT_OFFSET)
+            link = after
+        index = index + 1
+    free(load_ptr(table, 0))
+    store_ptr(table, 0, grown)
+    store_i64(table, 8, size * 2)
+
+
+def _fd_link(table, link, fd: int) -> None:
+    count = load_i64(table, 16) + 1
+    store_i64(table, 16, count)
+    if count > _fd_mask(table) + 1:
+        _fd_grow(table)
+    store_i64(link, 0, fd)
+    _fd_place(_fd_bucket(table, fd & _fd_mask(table)), link)
+
+
+def _fd_unlink(table, link) -> None:
+    slot = load_ptr(link, FD_SLOT_OFFSET)
+    after = load_ptr(link, FD_NEXT_OFFSET)
+    store_ptr(slot, 0, after)
+    if ptr_is_null(after) == 0:
+        store_ptr(after, FD_SLOT_OFFSET, slot)
+    store_i64(table, 16, load_i64(table, 16) - 1)
+
+
+def _fd_after(table, link):
+    """The link after ``link`` in a walk over the whole table, which starts
+    and ends with null."""
+    bucket = 0
+    mask = _fd_mask(table)
+    if ptr_is_null(link) == 0:
+        after = load_ptr(link, FD_NEXT_OFFSET)
+        if ptr_is_null(after) == 0:
+            return after
+        bucket = (load_i64(link, 0) & mask) + 1
+    while bucket <= mask:
+        after = load_ptr(_fd_bucket(table, bucket), 0)
+        if ptr_is_null(after) == 0:
+            return after
+        bucket = bucket + 1
+    return null()
+
+
+# IO node: the seven words of a timer node, which put a wait with a deadline
+# into the heap of I/O deadlines, then its fd link@56 and events@80.
+# The deadline@8 is -1 for a wait without one.
+IO_NODE_SIZE = 88
+IO_LINK_OFFSET = 56
+IO_EVENTS_OFFSET = 80
+
+
 def _io_alloc():
     node = global_load_ptr("pcc_vthread_io_free_py")
     if ptr_is_null(node) == 0:
-        global_store_ptr("pcc_vthread_io_free_py", load_ptr(node, 32))
+        global_store_ptr("pcc_vthread_io_free_py", load_ptr(node, TIMER_NEXT_OFFSET))
         _counter_add(global_addr("pcc_vthread_io_cached_py"), -1)
         _counter_add(global_addr("pcc_vthread_io_reuse_py"), 1)
     else:
-        node = malloc(48)
+        node = malloc(IO_NODE_SIZE)
         if ptr_is_null(node) == 0:
             _counter_add(global_addr("pcc_vthread_io_alloc_py"), 1)
     if ptr_is_null(node) == 0:
         store_ptr(node, 0, null())
         store_i64(node, 8, -1)
-        store_i64(node, 16, 0)
-        store_i64(node, 24, -1)
-        store_ptr(node, 32, null())
-        store_ptr(node, 40, null())
+        store_ptr(node, TIMER_NEXT_OFFSET, null())
+        store_ptr(node, 24, null())
+        store_ptr(node, TIMER_CHILD_OFFSET, null())
+        store_ptr(node, TIMER_PREVIOUS_OFFSET, null())
     return node
 
 
 def _io_release(node) -> None:
-    handle = load_ptr(node, 40)
+    handle = load_ptr(node, 24)
     if ptr_is_null(handle) == 0:
         pcc_gc_scheduler_root_unregister_handle(handle)
         _effect(2, 3, -1, -1)
     pcc_gc_store_root(node, null())
-    store_ptr(node, 32, global_load_ptr("pcc_vthread_io_free_py"))
-    store_ptr(node, 40, null())
+    store_ptr(node, TIMER_NEXT_OFFSET, global_load_ptr("pcc_vthread_io_free_py"))
+    store_ptr(node, 24, null())
     global_store_ptr("pcc_vthread_io_free_py", node)
     _counter_add(global_addr("pcc_vthread_io_cached_py"), 1)
+
+
+def _io_link(node, fd: int) -> None:
+    """Queue a node that holds its thread, root, events and deadline."""
+    _fd_link(global_addr("pcc_vthread_io_waits_py"), ptr_add(node, IO_LINK_OFFSET), fd)
+    if load_i64(node, 8) >= 0:
+        global_store_ptr(
+            "pcc_vthread_io_deadline_head_py",
+            _timer_heap_add(global_load_ptr("pcc_vthread_io_deadline_head_py"), node),
+        )
+    _counter_add(global_addr("pcc_vthread_io_count_py"), 1)
+
+
+def _io_unlink(node) -> None:
+    _fd_unlink(global_addr("pcc_vthread_io_waits_py"), ptr_add(node, IO_LINK_OFFSET))
+    if load_i64(node, 8) >= 0:
+        global_store_ptr(
+            "pcc_vthread_io_deadline_head_py",
+            _timer_heap_remove(global_load_ptr("pcc_vthread_io_deadline_head_py"), node),
+        )
+    _counter_add(global_addr("pcc_vthread_io_count_py"), -1)
+
+
+def _io_owner(node):
+    """The thread that waits through ``node``, or null for a stale node."""
+    thread = pcc_gc_load_ptr(null(), node)
+    if (
+        ptr_is_null(thread)
+        or is_tagged_int(thread)
+        or load_i32(thread, 8) != PY_TYPE_VIRTUAL_THREAD
+        or ptr_eq(load_ptr(thread, 64), node) == 0
+    ):
+        return null()
+    return thread
+
+
+def _io_forget(thread) -> None:
+    """Clear what a thread records about its wait for a descriptor."""
+    store_ptr(thread, 64, null())
+    wait_kind = load_i64(thread, 120)
+    if wait_kind == 2 or wait_kind == 3:
+        store_i64(thread, 120, 0)
+
+
+def _io_is_parked(thread) -> int:
+    if ptr_is_null(thread) or atomic_load_i64(thread, 32, "acquire") != 3:
+        return 0
+    wait_kind = load_i64(thread, 120)
+    if wait_kind == 2 or wait_kind == 3:
+        return 1
+    return 0
 
 
 def _waitset_dispose_locked() -> int:
@@ -2646,14 +2825,17 @@ def _waitset_init() -> int:
     store_i32(global_addr("pcc_vthread_waitset_backend_py"), 0, backend)
     store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 0)
     store_i32(global_addr("pcc_vthread_waitset_ready_py"), 0, 1)
-    # The scheduler's GC-rooted IO list survives a carrier-pool stop.  Rebuild
+    # The scheduler's GC-rooted IO waits survive a carrier-pool stop.  Rebuild
     # the disposed kernel registrations before the restarted pool can run.
-    node = global_load_ptr("pcc_vthread_io_head_py")
-    while ptr_is_null(node) == 0:
-        if _io_refresh_registered(load_i64(node, 8)) != 0:
+    waits = global_addr("pcc_vthread_io_waits_py")
+    link = _fd_after(waits, null())
+    while ptr_is_null(link) == 0:
+        fd = load_i64(link, 0)
+        # One registration serves all waits for an fd.
+        if ptr_eq(link, _fd_first(waits, fd)) and _io_refresh_registered(fd) != 0:
             _waitset_dispose_locked()
             return -1
-        node = load_ptr(node, 32)
+        link = _fd_after(waits, link)
     return 0
 
 
@@ -2681,26 +2863,20 @@ def _io_interrupt_locked() -> int:
 
 
 def _io_refresh_registered(fd: int) -> int:
+    """Register the union of what the waits for ``fd`` ask for.
+
+    The scheduler keeps the deadlines, so the waitset gets none.
+    """
     interest = 0
-    deadline = -1
-    node = global_load_ptr("pcc_vthread_io_head_py")
-    while ptr_is_null(node) == 0:
-        if load_i64(node, 8) == fd:
-            events = load_i64(node, 16)
-            if events == 0:
-                events = 1
-            interest = interest | events
-            candidate = load_i64(node, 24)
-            if candidate >= 0 and (deadline < 0 or candidate < deadline):
-                deadline = candidate
-        node = load_ptr(node, 32)
+    link = _fd_first(global_addr("pcc_vthread_io_waits_py"), fd)
+    while ptr_is_null(link) == 0:
+        interest = interest | load_i64(link, IO_EVENTS_OFFSET - IO_LINK_OFFSET)
+        link = _fd_match(load_ptr(link, FD_NEXT_OFFSET), fd)
     ws = global_addr("pcc_vthread_waitset_py")
     pcc_io_waitset_remove(ws, fd)
     result = 0
-    if interest == 0:
-        result = 0
-    else:
-        result = pcc_io_waitset_add(ws, fd, interest, deadline, 0)
+    if interest != 0:
+        result = pcc_io_waitset_add(ws, fd, interest, -1, 0)
     if _io_interrupt_locked() != 0:
         result = -1
     return result
@@ -2713,68 +2889,92 @@ def _io_refresh(fd: int) -> int:
 
 
 def _io_cancel(vthread) -> int:
-    target = load_ptr(vthread, 64)
-    if ptr_is_null(target):
-        wait_kind = load_i64(vthread, 120)
-        if wait_kind == 2 or wait_kind == 3:
-            store_i64(vthread, 120, 0)
+    # A thread names its node exactly while the node is queued: both change
+    # in the same critical section.
+    node = load_ptr(vthread, 64)
+    _io_forget(vthread)
+    if ptr_is_null(node):
         return 0
-    fd = load_i64(target, 8)
-    previous = null()
-    node = global_load_ptr("pcc_vthread_io_head_py")
-    while ptr_is_null(node) == 0:
-        if ptr_eq(node, target):
-            after = load_ptr(node, 32)
-            if ptr_is_null(previous):
-                global_store_ptr("pcc_vthread_io_head_py", after)
+    fd = load_i64(node, IO_LINK_OFFSET)
+    _io_unlink(node)
+    _io_release(node)
+    refresh_result = _io_refresh(fd)
+    _effect(13, 3, 0, atomic_load_i64(vthread, 32, "acquire"))
+    if refresh_result != 0:
+        return -1
+    return 1
+
+
+def _io_wake_locked(node, events: int) -> int:
+    """End a wait whose descriptor reported ``events`` or whose time is up.
+
+    Returns 1 when its thread became ready, 0 for a stale node, and -1 when
+    there was no memory for the ready entry; the wait then stays as it is.
+    """
+    thread = _io_owner(node)
+    parked = _io_is_parked(thread)
+    ready_node = null()
+    if parked != 0:
+        # Reserve allocation and root ownership before unlinking the node.
+        ready_node = _ready_reserve(thread)
+        if ptr_is_null(ready_node):
+            return -1
+    _io_unlink(node)
+    if ptr_is_null(thread) == 0:
+        _io_forget(thread)
+    if parked != 0:
+        deadline = load_i64(node, 8)
+        if deadline >= 0:
+            store_i64(ready_node, READY_NODE_DEADLINE_OFFSET, deadline)
+        # A disconnect cohort still needs cleanup, but must
+        # not fill the priority lane ahead of new read/write events.
+        # Ordinary service remains bounded by the I/O dispatch budget.
+        # Keep timeout wakeups prompt: they may drive a listener's
+        # periodic accept check as well as request deadline handling.
+        io_ready: int = 1
+        if (events & 56) != 0:
+            io_ready = 0
+        _ready_commit(thread, ready_node, io_ready)
+        _effect(11, 3, 0, 1)
+    _io_release(node)
+    return parked
+
+
+def _io_wake_fd_locked(fd: int, events: int, now: int) -> int:
+    """End the waits for ``fd`` that ``events`` satisfy or whose deadline has
+    passed, and register ``fd`` again for the rest.
+
+    Returns the number of threads made ready, or -1 when memory or the
+    registration failed; a wait that could not end is then still queued.
+    """
+    woken = 0
+    failed = 0
+    link = _fd_first(global_addr("pcc_vthread_io_waits_py"), fd)
+    while ptr_is_null(link) == 0:
+        node = ptr_add(link, -IO_LINK_OFFSET)
+        link = _fd_match(load_ptr(link, FD_NEXT_OFFSET), fd)
+        deadline = load_i64(node, 8)
+        if (events & (load_i64(node, IO_EVENTS_OFFSET) | 56) != 0
+                or (deadline >= 0 and deadline <= now)):
+            outcome = _io_wake_locked(node, events)
+            if outcome < 0:
+                failed = 1
             else:
-                store_ptr(previous, 32, after)
-            store_ptr(vthread, 64, null())
-            wait_kind = load_i64(vthread, 120)
-            if wait_kind == 2 or wait_kind == 3:
-                store_i64(vthread, 120, 0)
-            _counter_add(global_addr("pcc_vthread_io_count_py"), -1)
-            _io_release(node)
-            refresh_result = _io_refresh(fd)
-            _effect(13, 3, 0, atomic_load_i64(vthread, 32, "acquire"))
-            if refresh_result != 0:
-                return -1
-            return 1
-        previous = node
-        node = load_ptr(node, 32)
-    store_ptr(vthread, 64, null())
-    wait_kind = load_i64(vthread, 120)
-    if wait_kind == 2 or wait_kind == 3:
-        store_i64(vthread, 120, 0)
-    return 0
-
-
-def _io_resource_find(fd: int):
-    node = global_load_ptr("pcc_vthread_io_resource_head_py")
-    while ptr_is_null(node) == 0:
-        if load_i64(node, 0) == fd:
-            return node
-        node = load_ptr(node, 16)
-    return null()
+                woken = woken + outcome
+    if _io_refresh(fd) != 0 or failed != 0:
+        return -1
+    return woken
 
 
 def _io_close_waiters_locked(fd: int) -> int:
     """Reserve every ready root before retiring waiters for a closing fd."""
+    waits = global_addr("pcc_vthread_io_waits_py")
     reserved = null()
     reserved_tail = null()
-    node = global_load_ptr("pcc_vthread_io_head_py")
-    while ptr_is_null(node) == 0:
-        thread = pcc_gc_load_ptr(null(), node)
-        valid = (
-            load_i64(node, 8) == fd
-            and ptr_is_null(thread) == 0
-            and is_tagged_int(thread) == 0
-            and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
-            and ptr_eq(load_ptr(thread, 64), node) != 0
-            and atomic_load_i64(thread, 32, "acquire") == 3
-            and (load_i64(thread, 120) == 2 or load_i64(thread, 120) == 3)
-        )
-        if valid:
+    link = _fd_first(waits, fd)
+    while ptr_is_null(link) == 0:
+        thread = _io_owner(ptr_add(link, -IO_LINK_OFFSET))
+        if _io_is_parked(thread) != 0:
             ready = _ready_reserve(thread)
             if ptr_is_null(ready):
                 while ptr_is_null(reserved) == 0:
@@ -2788,54 +2988,24 @@ def _io_close_waiters_locked(fd: int) -> int:
             else:
                 store_ptr(reserved_tail, 8, ready)
             reserved_tail = ready
-        node = load_ptr(node, 32)
+        link = _fd_match(load_ptr(link, FD_NEXT_OFFSET), fd)
 
-    previous = null()
-    node = global_load_ptr("pcc_vthread_io_head_py")
-    while ptr_is_null(node) == 0:
-        after = load_ptr(node, 32)
-        if load_i64(node, 8) != fd:
-            previous = node
-            node = after
-            continue
-        thread = pcc_gc_load_ptr(null(), node)
-        valid = (
-            ptr_is_null(thread) == 0
-            and is_tagged_int(thread) == 0
-            and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
-            and ptr_eq(load_ptr(thread, 64), node) != 0
-            and atomic_load_i64(thread, 32, "acquire") == 3
-            and (load_i64(thread, 120) == 2 or load_i64(thread, 120) == 3)
-        )
-        if ptr_is_null(previous):
-            global_store_ptr("pcc_vthread_io_head_py", after)
-        else:
-            store_ptr(previous, 32, after)
-        _counter_add(global_addr("pcc_vthread_io_count_py"), -1)
-        if valid:
+    link = _fd_first(waits, fd)
+    while ptr_is_null(link) == 0:
+        node = ptr_add(link, -IO_LINK_OFFSET)
+        link = _fd_match(load_ptr(link, FD_NEXT_OFFSET), fd)
+        thread = _io_owner(node)
+        parked = _io_is_parked(thread)
+        _io_unlink(node)
+        if ptr_is_null(thread) == 0:
+            _io_forget(thread)
+        if parked != 0:
             ready = reserved
             reserved = load_ptr(ready, 8)
             store_ptr(ready, 8, null())
-            store_ptr(thread, 64, null())
-            store_i64(thread, 120, 0)
             _ready_commit(thread, ready)
             _effect(11, 3, 0, 1)
-        elif (
-            ptr_is_null(thread) == 0
-            and is_tagged_int(thread) == 0
-            and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
-            and ptr_eq(load_ptr(thread, 64), node) != 0
-        ):
-            store_ptr(thread, 64, null())
-            wait_kind = load_i64(thread, 120)
-            if wait_kind == 2 or wait_kind == 3:
-                store_i64(thread, 120, 0)
         _io_release(node)
-        node = after
-    while ptr_is_null(reserved) == 0:
-        after = load_ptr(reserved, 8)
-        _ready_release(reserved)
-        reserved = after
     if load_i32(global_addr("pcc_vthread_waitset_ready_py"), 0) != 0:
         pcc_io_waitset_remove(global_addr("pcc_vthread_waitset_py"), fd)
         _io_interrupt_locked()
@@ -2850,19 +3020,16 @@ def _io_add(vthread, fd: int, events: int, deadline: int) -> int:
     if ptr_is_null(handle):
         free(node)
         return -1
-    store_ptr(node, 40, handle)
+    store_ptr(node, 24, handle)
     pcc_gc_store_root(node, vthread)
-    store_i64(node, 8, fd)
-    store_i64(node, 16, events)
-    store_i64(node, 24, deadline)
-    store_ptr(node, 32, global_load_ptr("pcc_vthread_io_head_py"))
-    global_store_ptr("pcc_vthread_io_head_py", node)
+    store_i64(node, 8, deadline)
+    store_i64(node, IO_EVENTS_OFFSET, events)
+    _io_link(node, fd)
     store_ptr(vthread, 64, node)
     if events & 4 != 0:
         store_i64(vthread, 120, 3)
     else:
         store_i64(vthread, 120, 2)
-    _counter_add(global_addr("pcc_vthread_io_count_py"), 1)
     if _io_refresh(fd) != 0:
         _io_cancel(vthread)
         return -1
@@ -3145,11 +3312,16 @@ def py_virtual_thread_timer_count() -> int:
     return count
 
 
+# Open TCP descriptor: fd link@0, generation@24.
+RESOURCE_GENERATION_OFFSET = 24
+
+
 @c_abi_export("py_virtual_thread_io_resource_register")
 def py_virtual_thread_io_resource_register(fd: int) -> int:
     if fd < 0 or _scheduler_lock() != 0:
         return -1
-    if ptr_is_null(_io_resource_find(fd)) == 0:
+    resources = global_addr("pcc_vthread_io_resources_py")
+    if ptr_is_null(_fd_first(resources, fd)) == 0:
         _scheduler_unlock()
         return -1
     generation = _counter(
@@ -3159,14 +3331,12 @@ def py_virtual_thread_io_resource_register(fd: int) -> int:
         _scheduler_unlock()
         return -1
     generation = generation + 1
-    node = malloc(24)
+    node = malloc(32)
     if ptr_is_null(node):
         _scheduler_unlock()
         return -1
-    store_i64(node, 0, fd)
-    store_i64(node, 8, generation)
-    store_ptr(node, 16, global_load_ptr("pcc_vthread_io_resource_head_py"))
-    global_store_ptr("pcc_vthread_io_resource_head_py", node)
+    store_i64(node, RESOURCE_GENERATION_OFFSET, generation)
+    _fd_link(resources, node, fd)
     _counter_set(
         global_addr("pcc_vthread_io_resource_generation_py"), generation
     )
@@ -3179,10 +3349,10 @@ def py_virtual_thread_io_resource_generation(fd: int) -> int:
     if fd < 0 or _scheduler_lock() != 0:
         py_raise_owned(py_exc_new(14, cstr("TCP descriptor is not open")))
         return -1
-    node = _io_resource_find(fd)
+    node = _fd_first(global_addr("pcc_vthread_io_resources_py"), fd)
     generation = -1
     if ptr_is_null(node) == 0:
-        generation = load_i64(node, 8)
+        generation = load_i64(node, RESOURCE_GENERATION_OFFSET)
     _scheduler_unlock()
     if generation < 0:
         py_raise_owned(py_exc_new(14, cstr("TCP descriptor is not open")))
@@ -3196,8 +3366,8 @@ def py_virtual_thread_io_resource_operation_begin(
     if fd < 0 or generation <= 0 or _scheduler_lock() != 0:
         py_raise_owned(py_exc_new(14, cstr("TCP descriptor was closed")))
         return -1
-    node = _io_resource_find(fd)
-    if ptr_is_null(node) or load_i64(node, 8) != generation:
+    node = _fd_first(global_addr("pcc_vthread_io_resources_py"), fd)
+    if ptr_is_null(node) or load_i64(node, RESOURCE_GENERATION_OFFSET) != generation:
         _scheduler_unlock()
         py_raise_owned(py_exc_new(14, cstr("TCP descriptor was closed")))
         return -1
@@ -3215,22 +3385,15 @@ def py_virtual_thread_io_resource_operation_end() -> None:
 def py_virtual_thread_io_resource_close_begin(fd: int) -> int:
     if fd < 0 or _scheduler_lock() != 0:
         return -1
-    previous = null()
-    node = global_load_ptr("pcc_vthread_io_resource_head_py")
-    while ptr_is_null(node) == 0 and load_i64(node, 0) != fd:
-        previous = node
-        node = load_ptr(node, 16)
+    resources = global_addr("pcc_vthread_io_resources_py")
+    node = _fd_first(resources, fd)
     if ptr_is_null(node):
         _scheduler_unlock()
         return -1
     if _io_close_waiters_locked(fd) != 0:
         _scheduler_unlock()
         return -1
-    after = load_ptr(node, 16)
-    if ptr_is_null(previous):
-        global_store_ptr("pcc_vthread_io_resource_head_py", after)
-    else:
-        store_ptr(previous, 16, after)
+    _fd_unlink(resources, node)
     free(node)
     # Success deliberately retains the scheduler mutex until close completes.
     return 0
@@ -3254,8 +3417,9 @@ def _block_on_fd_common(
     if _scheduler_lock() != 0:
         return -1
     if check_generation != 0:
-        resource = _io_resource_find(fd)
-        if ptr_is_null(resource) or load_i64(resource, 8) != generation:
+        resource = _fd_first(global_addr("pcc_vthread_io_resources_py"), fd)
+        if (ptr_is_null(resource)
+                or load_i64(resource, RESOURCE_GENERATION_OFFSET) != generation):
             _scheduler_unlock()
             py_raise_owned(py_exc_new(14, cstr("TCP descriptor was closed")))
             return -1
@@ -3316,19 +3480,6 @@ def py_virtual_thread_wait_on_fd(
     return _block_on_fd_common(vthread, fd, events, timeout_ms, 0, 0, 0)
 
 
-def _result_bits(result, fd: int) -> int:
-    ready = load_ptr(result, 0)
-    length = load_i64(result, 8)
-    bits = 0
-    index = 0
-    while index < length:
-        entry = ptr_add(ready, index * 16)
-        if load_i64(entry, 0) == fd:
-            bits = bits | load_i64(entry, 8)
-        index = index + 1
-    return bits
-
-
 @c_abi_export("py_virtual_thread_poll_io")
 def py_virtual_thread_poll_io(timeout_ms: int) -> int:
     # Ready-only work has no fd state to observe. A registration that this
@@ -3339,7 +3490,7 @@ def py_virtual_thread_poll_io(timeout_ms: int) -> int:
         return 0
     if _scheduler_lock() != 0:
         return -1
-    if timeout_ms == 0 and ptr_is_null(global_load_ptr("pcc_vthread_io_head_py")):
+    if timeout_ms == 0 and _counter(global_addr("pcc_vthread_io_count_py")) == 0:
         _scheduler_unlock()
         return 0
     if _waitset_init() != 0:
@@ -3349,27 +3500,31 @@ def py_virtual_thread_poll_io(timeout_ms: int) -> int:
     result = stack_alloc(32)
     now = _now_ms()
     # A quiet fd and a pending sleep timer must not turn an outer stepping
-    # driver into an infinite kernel wait. Preparation and timer insertion
-    # share this lock; _timer_add wakes a prepared later wait before commit.
+    # driver into an infinite kernel wait. Preparation shares this lock with
+    # new timers and I/O waits, which wake a prepared later wait.
     wait_deadline = _scheduler_wait_deadline_locked(now, timeout_ms)
     if backend == 0:
-        node = global_load_ptr("pcc_vthread_io_head_py")
+        waits = global_addr("pcc_vthread_io_waits_py")
+        link = _fd_after(waits, null())
         used_timeout = 0
-        while ptr_is_null(node) == 0:
+        while ptr_is_null(link) == 0:
             wait = 0
             if used_timeout == 0 and timeout_ms > 0:
                 wait = wait_deadline - now
                 if wait < 0:
                     wait = 0
                 used_timeout = 1
-            revents = poll_fd(load_i64(node, 8), load_i64(node, 16), wait)
+            fd = load_i64(link, 0)
+            revents = poll_fd(
+                fd, load_i64(link, IO_EVENTS_OFFSET - IO_LINK_OFFSET), wait
+            )
             if revents < 0:
                 _scheduler_unlock()
                 return -1
             pcc_io_waitset_set_ready(
-                global_addr("pcc_vthread_waitset_py"), load_i64(node, 8), revents
+                global_addr("pcc_vthread_waitset_py"), fd, revents
             )
-            node = load_ptr(node, 32)
+            link = _fd_after(waits, link)
         if pcc_io_waitset_wait_until(
             global_addr("pcc_vthread_waitset_py"), now, now, result
         ) != 0:
@@ -3407,96 +3562,36 @@ def py_virtual_thread_poll_io(timeout_ms: int) -> int:
             return -1
     now = _now_ms()
     woken = 0
-    refresh_failed = 0
-    allocation_failed = 0
-    previous = null()
-    node = global_load_ptr("pcc_vthread_io_head_py")
-    while ptr_is_null(node) == 0:
-        after = load_ptr(node, 32)
-        bits = _result_bits(result, load_i64(node, 8))
-        interest = load_i64(node, 16)
-        if interest == 0:
-            interest = 1
-        hit = bits & (interest | 56)
-        expired = load_i64(node, 24) >= 0 and load_i64(node, 24) <= now
-        if hit != 0 or expired:
-            thread = pcc_gc_load_ptr(null(), node)
-            valid = (
-                ptr_is_null(thread) == 0
-                and is_tagged_int(thread) == 0
-                and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
-                and ptr_eq(load_ptr(thread, 64), node) != 0
-                and atomic_load_i64(thread, 32, "acquire") == 3
-                and (
-                    load_i64(thread, 120) == 2
-                    or load_i64(thread, 120) == 3
-                )
-            )
-            ready_node = null()
-            if valid:
-                # Reserve allocation and root ownership before unlinking this
-                # IO node. If reservation fails, re-arm the still-live wait.
-                ready_node = _ready_reserve(thread)
-                if ptr_is_null(ready_node):
-                    allocation_failed = 1
-                    previous = node
-                    node = after
-                    continue
-            if ptr_is_null(previous):
-                global_store_ptr("pcc_vthread_io_head_py", after)
-            else:
-                store_ptr(previous, 32, after)
-            _counter_add(global_addr("pcc_vthread_io_count_py"), -1)
-            if valid:
-                store_ptr(thread, 64, null())
-                store_i64(thread, 120, 0)
-                deadline = load_i64(node, 24)
-                if deadline >= 0:
-                    store_i64(ready_node, READY_NODE_DEADLINE_OFFSET, deadline)
-                # A disconnect cohort still needs cleanup, but must
-                # not fill the priority lane ahead of new read/write events.
-                # Ordinary service remains bounded by the I/O dispatch budget.
-                # Keep timeout wakeups prompt: they may drive a listener's
-                # periodic accept check as well as request deadline handling.
-                io_ready: int = 1
-                if (bits & 56) != 0:
-                    io_ready = 0
-                _ready_commit(thread, ready_node, io_ready)
-                woken = woken + 1
-                _effect(11, 3, 0, 1)
-            elif (
-                ptr_is_null(thread) == 0
-                and is_tagged_int(thread) == 0
-                and load_i32(thread, 8) == PY_TYPE_VIRTUAL_THREAD
-                and ptr_eq(load_ptr(thread, 64), node) != 0
-            ):
-                store_ptr(thread, 64, null())
-                wait_kind = load_i64(thread, 120)
-                if wait_kind == 2 or wait_kind == 3:
-                    store_i64(thread, 120, 0)
-            _io_release(node)
-        else:
-            previous = node
-        node = after
-    # wait_finish consumes aggregate one-shot registrations. Re-arm every fd
-    # only after the result scratch has been fully read; refresh may grow or
-    # compact waitset storage and must not invalidate the arrays mid-walk.
+    failed = 0
+    # Only the reported descriptors and the expired waits are looked at. The
+    # waitset dropped each descriptor it reported, and the arrays stay valid
+    # while those are registered again: only the next wait reuses them.
     ready_events = load_ptr(result, 0)
     ready_length = load_i64(result, 8)
     index = 0
     while index < ready_length:
-        if _io_refresh(load_i64(ready_events, index * 16)) != 0:
-            refresh_failed = 1
+        outcome = _io_wake_fd_locked(
+            load_i64(ready_events, index * 16),
+            load_i64(ready_events, index * 16 + 8),
+            now,
+        )
+        if outcome < 0:
+            failed = 1
+        else:
+            woken = woken + outcome
         index = index + 1
-    timed_out = load_ptr(result, 16)
-    timeout_length = load_i64(result, 24)
-    index = 0
-    while index < timeout_length:
-        if _io_refresh(load_i64(timed_out, index * 8)) != 0:
-            refresh_failed = 1
-        index = index + 1
+    # After a failure the expired waits stay, and the next poll starts with them.
+    while failed == 0:
+        node = global_load_ptr("pcc_vthread_io_deadline_head_py")
+        if ptr_is_null(node) or load_i64(node, 8) > now:
+            break
+        outcome = _io_wake_fd_locked(load_i64(node, IO_LINK_OFFSET), 0, now)
+        if outcome < 0:
+            failed = 1
+        else:
+            woken = woken + outcome
     _scheduler_unlock()
-    if refresh_failed != 0 or allocation_failed != 0:
+    if failed != 0:
         return -1
     return woken
 

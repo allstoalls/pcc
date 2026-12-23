@@ -11,8 +11,8 @@ import random
 import pytest
 
 SOURCE = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_virtual_thread_runtime.py"
-NAMES = {"_timer_meld", "_timer_take_children", "_timer_set_head", "_timer_link", "_timer_unlink",
-         "_timer_cancel", "_scheduler_wait_deadline_locked", "py_virtual_thread_poll_timers"}
+NAMES = {"_timer_meld", "_timer_take_children", "_timer_heap_add", "_timer_heap_remove",
+         "_timer_set_head", "_timer_link", "_timer_unlink", "_timer_cancel", "_scheduler_wait_deadline_locked", "py_virtual_thread_poll_timers"}
 HEAD = "pcc_vthread_timer_head_py"
 COUNT = "pcc_vthread_timer_count_py"
 DEADLINE = "pcc_vthread_timer_deadline_py"
@@ -21,7 +21,8 @@ NEXT, CHILD, PREVIOUS = 16, 32, 40
 
 class Timers:
     def __init__(self):
-        self.slots = {HEAD: None, COUNT: 0, "pcc_vthread_timer_sequence_py": 0}
+        self.slots = {HEAD: None, COUNT: 0, "pcc_vthread_timer_sequence_py": 0,
+                      "pcc_vthread_io_deadline_head_py": None}
         self.reads = 0
         self.locks = 0
         self.now = 0

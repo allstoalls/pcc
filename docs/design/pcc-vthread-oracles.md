@@ -1,8 +1,8 @@
 # pcc virtual-thread scheduling oracles and production timer route
 
-Status: CPU-only oracles landed; the timer heap, Darwin-kqueue/portable-poll
+Status: CPU-only oracles landed; the timer heap, the kqueue/epoll/poll
 waitset, and bounded runtime-effect/root-lifecycle event gate are integrated
-into the production scheduler. Linux epoll remains future work.
+into the production scheduler.
 
 ## Purpose
 
@@ -19,10 +19,23 @@ to ~1M parked virtual threads:
    sorted singly-linked insertion walk is gone. The binary heap with a live map
    that the oracle models (`pcc/runtime/py/freestanding_timer_heap.py`) is a
    separate module that the scheduler does not use.
-2. **IO wait route (replaced)** — stable per-vthread nodes still own roots, but
-   one `PccIoWaitSet` aggregates unique fds. Darwin/BSD use kqueue; the explicit
-   fallback issues one `poll(2)` over unique fds and feeds the common waitset.
-   The former one-poll-syscall-per-vthread loop is absent.
+2. **IO wait route (replaced)** — stable per-vthread nodes still own roots, and
+   one `PccIoWaitSet` holds one kernel registration per fd: kqueue on Darwin,
+   epoll on Linux. An idle descriptor costs nothing after its registration:
+   - The scheduler finds the waits for an fd in a hash table whose links lie in
+     the nodes, so cancelling a wait unlinks it without a search. Waits with a
+     deadline are also in a pairing heap, the same code as the timers. A poll
+     handles the fds that the kernel reported and the deadlines that passed.
+   - The waitset finds the slot of an fd through an index stored behind its
+     slots. A slot stays with its fd after the registration ends, and the next
+     wait on that fd reuses it. Slots are looked through only when a caller
+     keeps deadlines in the waitset or feeds it readiness, which the scheduler
+     does not do on kqueue and epoll.
+   - Larger tables are optional: without memory for them the hash chains get
+     longer and nothing fails.
+
+   The fallback for other platforms and `PCC_VTHREAD_IO_BACKEND=poll` still
+   calls `poll(2)` once per wait on every poll.
 
 The Python oracles were deliberately landed before the production route. They
 remain the deterministic executable specification used to diff the C helper;
@@ -39,6 +52,7 @@ retention, and done-thread skip under GC0..4.
 | `pcc/runtime/py/freestanding_timer_heap.py` | Binary heap with lazy cancellation, not used by the scheduler |
 | `pcc/runtime/py/py_virtual_thread_runtime.py` | Production timer heap, ownership, roots, pooling, wake/cancel route |
 | `tests/python/test_vthread_timer_heap.py` | The production heap functions against a sorted-list reference |
+| `tests/python/test_vthread_io_wait_index.py` | The production I/O wait and waitset functions over kernel models, against a dictionary |
 | `pcc/diagnostics/contracts/runtime_effects.py` | Shared production-event vocabulary and root/state contract checker |
 | `tests/python/test_vthread_timer_heap_scheduler.py` | Production C + pcc-Python archive ordering gate |
 | `tests/python/gc_production_contract/test_vthread_timer_cancel.py` | Production GC0..4 cancel/root/done-skip gate |
@@ -134,10 +148,11 @@ poller. Ready wins over timeout at the same tick (C treats an expired entry as
 ### Real kqueue path
 
 The CPU-only oracle still returns a `SkippedReason` because it issues no live-fd
-syscalls. Separately, the production C scheduler owns the real `kevent(2)` path
-on Darwin/BSD. `PCC_VTHREAD_IO_BACKEND=poll` forces the fallback for parity
+syscalls. Separately, `pcc/runtime/py/freestanding_io_waitset.py` owns the real
+`kevent(2)` path on Darwin and the `epoll_wait(2)` path on Linux x86_64 and
+arm64. `PCC_VTHREAD_IO_BACKEND=poll` forces the fallback for parity
 tests; the selected mode is observable through
-`py_virtual_thread_io_backend()`. Linux epoll is not implemented.
+`py_virtual_thread_io_backend()`.
 
 ## Production state and remaining plan
 
@@ -147,13 +162,13 @@ tests; the selected mode is observable through
    ready-queue root, while cancellation/complete/unpark unregister and recycle
    the timer node immediately. Lazy stale heap tuples contain only opaque ids,
    never unregistered `PyObject *` roots.
-2. **IO waitset — DONE for kqueue + poll fallback.** Production aggregates
-   same-fd waiters into one kernel registration without merging their GC-root
-   nodes or per-wait deadlines. Darwin/BSD select kqueue automatically; other
-   platforms and the forced test mode select one-call live poll. Pipe, Unix
-   socketpair, deadline timeout, same-fd multi-waiter, early completion, and
-   root transfer pass under GC0..4. Linux epoll remains a separate future
-   backend, not an implied claim.
+2. **IO waitset — DONE for kqueue, epoll and the poll fallback.** Production
+   aggregates same-fd waiters into one kernel registration without merging their
+   GC-root nodes or per-wait deadlines. Darwin selects kqueue and Linux epoll
+   automatically; other platforms and the forced test mode use live poll. Pipe,
+   Unix socketpair, deadline timeout, same-fd multi-waiter, early completion, and
+   root transfer pass under GC0..4 on Darwin. This document records no Linux run
+   of those gates.
 3. **Mirror discipline** — the pcc-Python timer structure mirrors the C helper,
    while both C-runtime and pcc-Python archives use the same C scheduler seam
    and the same slot-based root/update contract. The pure pcc-Python IO class
@@ -191,6 +206,7 @@ not to the tested Darwin C scheduler route.
 env -u LC_ALL uv run pytest tests/vthread -q -n0
 env -u LC_ALL uv run pytest -q -n0 \
   tests/python/test_vthread_timer_heap_scheduler.py \
+  tests/python/test_vthread_io_wait_index.py \
   tests/python/gc_production_contract/test_vthread_timer_cancel.py \
   tests/python/gc_production_contract/test_vthread_io_waitset_runtime.py \
   tests/python/gc_production_contract/test_vthread_runtime_effect_events.py

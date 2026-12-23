@@ -36,9 +36,14 @@ def timer_layout():
     (-1, None, -1), (-1, 105, 105), (0, None, 100), (0, 105, 100),
     (20, 105, 105), (2, 105, 102), (20, 95, 95), (-1, 95, 95),
 ])
-def test_io_wait_deadline_includes_sleep_timer(timeout, timer, expected):
+@pytest.mark.parametrize("source", ["timer", "io_deadline", "later timer"])
+def test_io_wait_deadline_includes_sleep_timer_and_io_deadline(timeout, timer, expected, source):
     head = None if timer is None else {8: timer}
-    namespace = {"global_load_ptr": lambda name: head,
+    other = {8: 110} if source == "later timer" and timer is not None else None
+    heads = {"pcc_vthread_timer_head_py": head, "pcc_vthread_io_deadline_head_py": other}
+    if source != "timer":
+        heads = {"pcc_vthread_timer_head_py": other, "pcc_vthread_io_deadline_head_py": head}
+    namespace = {"global_load_ptr": heads.__getitem__,
                  "ptr_is_null": lambda value: int(value is None),
                  "load_i64": lambda node, offset: node[offset]}
     deadline = production_function("_scheduler_wait_deadline_locked", namespace)
@@ -108,8 +113,8 @@ def timer_model(existing_deadline=None, interrupt_status=0, previous_timer=False
     namespace.update(timer_layout(),
         _counter_add=lambda name, value: slots.__setitem__(name, slots.get(name, 0) + value),
         _counter_set=lambda name, value: slots.__setitem__(name, value))
-    for name in ("_io_interrupt_locked", "_timer_meld", "_timer_take_children", "_timer_set_head",
-                 "_timer_link", "_timer_unlink", "_timer_cancel"):
+    for name in ("_io_interrupt_locked", "_timer_meld", "_timer_take_children", "_timer_heap_add",
+                 "_timer_heap_remove", "_timer_set_head", "_timer_link", "_timer_unlink", "_timer_cancel"):
         production_function(name, namespace)
     add = production_function("_timer_add", namespace)
     sleep = production_function("py_virtual_thread_sleep", namespace)
