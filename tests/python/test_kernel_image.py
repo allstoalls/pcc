@@ -14,6 +14,9 @@ from pcc.driver.cli_bootstrap import bootstrap_cli_main
 from pcc.driver.cli_kernel_image import KernelImageError, build_kernel_image
 from pcc.frontends.python.pipeline import PyPipelineError, compile_python
 
+# A kernel image is linked from freestanding units held in this process.
+pytestmark = pytest.mark.usefixtures("host_compiler")
+
 KERNEL = Path(__file__).parent / "fixtures" / "kernel_image" / "kernel.py"
 AARCH64 = "aarch64-unknown-linux-gnu"
 X86_64 = "x86_64-unknown-linux-gnu"

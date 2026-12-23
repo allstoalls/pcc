@@ -15,6 +15,7 @@ unused = extern("identity_unused_external", (), c_int64)
 def values():
     first = (1 << 120) + 19
     keep = [first]
+    keep.append(keep)
     return keep[0] ''' + operator + ''' first
 def main():
     print(values())

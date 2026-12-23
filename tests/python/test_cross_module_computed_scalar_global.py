@@ -119,8 +119,9 @@ def test_provider_inference_keeps_published_object_slot(tmp_path):
     unpublished = _top_level_binding_types(infer_module(parsed))
     published = _top_level_binding_types(infer_module(parsed, own_exports=own))
     for name in _COMPUTED_SCALARS + _UNPACKED_SCALARS:
-        # Without its own entry, inference picks an unboxed bool/float slot.
-        assert not isinstance(unpublished[name], DynType), name
+        # Without its own entry, inference picks an unboxed bool/float slot,
+        # except for a comparison with a value of the platform module.
+        assert isinstance(unpublished[name], DynType) == name.endswith("_CPYTHON"), name
         assert isinstance(published[name], DynType), name
     assert isinstance(published["COUNT"], IntType)
 

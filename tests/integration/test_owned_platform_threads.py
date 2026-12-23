@@ -1,6 +1,6 @@
 """Execute real kernel threads and per-thread TLS through the owned ports.
 
-PCC_PLATFORM_THREADED_RUNTIME must name a WITH_THREADS=1 archive built from
+PCC_RUNTIME_ARCHIVE must name a WITH_THREADS=1 archive built from
 the same source with pcc.frontends.python.owned_runtime_build. No pthread library
 or C compiler is permitted by this test.
 """
@@ -17,9 +17,9 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.parametrize("gc", ["0", "1", "2", "3", "4"])
 def test_owned_threads_tls_condition_and_join(native_compiler, tmp_path, gc):
-    runtime = os.environ.get("PCC_PLATFORM_THREADED_RUNTIME", "")
+    runtime = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     if not runtime or not Path(runtime).is_file():
-        pytest.fail("set PCC_PLATFORM_THREADED_RUNTIME to the owned threaded archive")
+        pytest.fail("set PCC_RUNTIME_ARCHIVE to the owned threaded archive")
     compile_run(native_compiler, tmp_path, r"""
         #include <pthread.h>
         #include <time.h>

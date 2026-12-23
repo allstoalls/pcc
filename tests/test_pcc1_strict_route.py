@@ -64,6 +64,7 @@ def bound_route(tmp_path, monkeypatch):
                         c_evaluator._compile_translation_unit_artifact_job)
     monkeypatch.setattr(route, "_HOST_C_ARTIFACT", route._HOST_C_ARTIFACT)
     monkeypatch.setattr(route, "_run_compiler", run)
+    monkeypatch.setattr(route, "_SESSION", {})
     route.install()
     state.single = pipeline.compile_python
     state.multiple = pipeline.compile_python_multi
@@ -80,6 +81,16 @@ def test_a_ban_on_build_processes_does_not_stop_the_routed_compiler(monkeypatch)
     with pytest.raises(subprocess.TimeoutExpired):
         route._run_compiler([sys.executable, "-c", "import time; time.sleep(60)"],
                             env=dict(os.environ), timeout=0.2)
+
+
+def test_a_test_that_clears_the_environment_stays_on_the_route(bound_route, monkeypatch):
+    for name in (route.LOG_ENV, route.STRICT_ENV):
+        monkeypatch.delenv(name)
+    bound_route.single("input.py", "output")
+    with pytest.raises(pipeline.PyPipelineError, match="strict pcc1 route unsupported"):
+        bound_route.single("input.py", "output", backend="llvm")
+    assert [row["route"] for row in _rows(bound_route)] == ["native", "native", "unsupported"]
+    assert not bound_route.host
 
 
 def _rows(state):
@@ -160,7 +171,7 @@ def test_single_native_argv_preserves_target_output_and_identity(bound_route, ta
 
 UNSUPPORTED = (
     {"backend": "llvm"},
-    {"recursive_stdlib": True}, {"profile": {}}, {"gpu_backend": "metal"},
+    {"recursive_stdlib": True, "python_library": True}, {"profile": {}}, {"gpu_backend": "metal"},
     {"link_args": ("raw.o",)}, {"link_args": ("raw.obj",)},
 )
 
@@ -172,6 +183,46 @@ def test_strict_unsupported_never_compiles_on_host(bound_route, options):
         s.single("input.py", "output", **options)
     assert not s.host and not s.multi and not s.native
     assert len(_rows(s)) == 1 and _rows(s)[0]["route"] == "unsupported"
+
+
+def test_a_standard_library_closure_uses_the_multi_module_entry(bound_route, monkeypatch):
+    s = bound_route
+    output = s.compiler.parent / "closure.ll"
+    requests = []
+
+    def run(argv, **options):
+        request = Path(argv[2]).read_bytes()
+        requests.append(json.loads(request))
+        output.write_text("; output of the process seam")
+        Path(argv[3]).write_text(json.dumps({
+            "schema": "pcc.python-multi-response.v2",
+            "request_sha256": route.hashlib.sha256(request).hexdigest(), "outcome": "passed"}))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(route, "_run_compiler", run)
+    s.single("some/probe.py", str(output), recursive_stdlib=True, emit_llvm_only=True)
+    assert len(requests) == 1 and not s.host and not s.multi
+    assert requests[0]["src_paths"] == ["some/probe.py"] and requests[0]["recursive_stdlib"] is True
+    assert requests[0]["module_names"] == ["probe"] and requests[0]["entry_module"] == "probe"
+
+
+@pytest.mark.parametrize("report,kind,text", [
+    ("error: PCC-PY-COMPILE-001: [python-frontend] a/b.py:7:12: error: no such type\nhint: use i64\n"
+     "  note: exception_type=Exception; backend=self; ir_scaffold=on\n",
+     "PyFrontendError", "a/b.py:7:12: error: no such type\nhint: use i64"),
+    ("Error: b.py:0:0: error: PCC-PY-COMPILE-001: [python-frontend] needs an AArch64 image\n"
+     "  note: exception_type=NotImplementedError\n", "NotImplementedError", "needs an AArch64 image"),
+    ("error: PCC-PY-COMPILE-001: [python-frontend] input file not found: x.py\n"
+     "  note: exception_type=Exception; backend=self; ir_scaffold=on\n",
+     "PyPipelineError", "input file not found: x.py"),
+    ("Killed\n", "PyPipelineError", "Killed"),
+])
+def test_a_native_diagnostic_raises_the_host_exception(bound_route, report, kind, text):
+    s = bound_route
+    s.response = SimpleNamespace(returncode=1, stdout="", stderr=report)
+    with pytest.raises(Exception) as error:
+        s.single("input.py", "output")
+    assert type(error.value).__name__ == kind and text in str(error.value)
 
 
 def test_strict_multi_preserves_explicit_order_and_names(bound_route, monkeypatch, capsys):

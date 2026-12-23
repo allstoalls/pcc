@@ -15,6 +15,7 @@ class ListdirModel(BufferModel):
         self.source[0].length = 1
         self.alias = alias
         self.closed, self.opened, self.next_entry, self.new_items = 0, 0, 0, 0
+        self.errno = 1
         self.entries = ('.', '..', 'alpha', 'beta')
         self.ns.update(
             _LISTDIR_PATH=0, _LISTDIR_TEXT=1, _LISTDIR_RESULT=2,
@@ -25,6 +26,8 @@ class ListdirModel(BufferModel):
             directory_error=self.directory_error, directory_close=self.close,
             py_list_new=self.list_new, py_str_new=self.string_new,
             py_list_append=self.append, strlen=self.strlen,
+            pcc_errno_set=self.set_errno, pcc_errno_get=lambda: self.errno,
+            py_os_raise_path_errno=self.raise_path_errno,
         )
         _functions(RUNTIME, {
             '_listdir_error', '_listdir_drop', '_listdir_adopt',
@@ -53,11 +56,22 @@ class ListdirModel(BufferModel):
             return None
         return self.add(value, 24)
 
+    def set_errno(self, number):
+        self.errno = number
+
+    def raise_path_errno(self, number, path):
+        self.boundary()
+        self.check(path)
+        self.pending = self.error(number, 'errno with the original path')
+
     def open(self, path):
         self.boundary()
         self.check(path)
-        assert self.load(path, 0) == ord('.')
+        assert self.load(path, 0) == ord('.') and self.errno == 0
         if self.failure == 'open':
+            self.errno = 2
+            return None
+        if self.failure == 'open-without-errno':
             return None
         self.opened += 1
         return 42
@@ -76,7 +90,7 @@ class ListdirModel(BufferModel):
     def directory_error(self, stream):
         self.boundary()
         assert stream == 42
-        return -1 if self.failure == 'read' else 0
+        return -5 if self.failure == 'read' else 0
 
     def close(self, stream):
         self.boundary()
@@ -154,11 +168,12 @@ def test_listdir_owns_path_utf8_and_result_through_all_cleanup(relocate, alias):
     ('copy', 19, 'cannot retain path'),
     ('stringify', 71, 'path conversion failed'),
     ('utf8', 72, 'UTF-8 conversion failed'),
-    ('open', 14, 'could not open directory'),
+    ('open', 2, 'errno with the original path'),
+    ('open-without-errno', 14, 'could not open directory'),
     ('list-allocation', 19, 'out of memory'),
     ('item-allocation', 19, 'out of memory'),
     ('append', 73, 'append callback failed'),
-    ('read', 14, 'could not read directory'),
+    ('read', 5, 'errno with the original path'),
 ))
 def test_listdir_failure_disposes_partial_owners_preserving_primary_error(relocate, failure, kind, message):
     model = ListdirModel(relocate=relocate, failure=failure)

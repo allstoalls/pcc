@@ -24,13 +24,14 @@ def _port_externs(name: str) -> set[str]:
     }
 
 
-def _compile_platform_ir(tmp_path: Path) -> Path:
+def _compile_platform_ir(tmp_path: Path, target: str | None = None) -> Path:
     out = tmp_path / "freestanding_platform_process.ll"
     pipeline.compile_python(
         str(PLATFORM_SOURCE),
         str(out),
         emit_llvm_only=True,
         python_library=True,
+        target_triple=target,
     )
     return out
 
@@ -201,19 +202,11 @@ def test_platform_process_object_has_only_named_darwin_boundary(tmp_path):
         assert set(undefined.stdout.split()) == {"free", "malloc"}
 
 
-def test_linux_platform_process_uses_raw_wait4_and_kill_syscalls(
-    tmp_path, monkeypatch
-):
+def test_linux_platform_process_uses_raw_wait4_and_kill_syscalls(tmp_path):
     from pcc.backend.self_backend_dispatch import emit_self_asm
-    from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
 
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin, "_target_sys_platform_text", lambda self: "linux"
-    )
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin, "_target_machine_text", lambda self: "x86_64"
-    )
-    ir_text = _compile_platform_ir(tmp_path).read_text(encoding="utf-8")
+    target = "x86_64-unknown-linux-gnu"
+    ir_text = _compile_platform_ir(tmp_path, target).read_text(encoding="utf-8")
     declarations = [line for line in ir_text.splitlines() if line.startswith("declare ")]
     for symbol in (
         "__error",
@@ -230,13 +223,7 @@ def test_linux_platform_process_uses_raw_wait4_and_kill_syscalls(
         "wait4",
     ):
         assert all("@" + symbol + "(" not in line for line in declarations)
-    linux_ir = "\n".join(
-        'target triple = "x86_64-unknown-linux-gnu"'
-        if line.startswith("target triple = ")
-        else line
-        for line in ir_text.splitlines()
-    )
-    assembly = emit_self_asm(linux_ir, "x86_64-unknown-linux-gnu")
+    assembly = emit_self_asm(ir_text, target)
     assert assembly.count("syscall") >= 2
 
 

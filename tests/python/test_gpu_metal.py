@@ -243,7 +243,7 @@ def test_prepare_gpu_kernel_embeds_source_and_keeps_inspectable_metal(tmp_path):
     assert not list(tmp_path.glob("*.metallib"))
 
 
-def test_pcc_emit_llvm_with_gpu_kernel_embeds_source_without_metal_toolchain(tmp_path):
+def test_pcc_emit_llvm_with_gpu_kernel_embeds_source_without_metal_toolchain(tmp_path, host_compiler):
     src = tmp_path / "kernel_host.py"
     ll = tmp_path / "kernel_host.ll"
     src.write_text(PCC_GPU_VECTOR_ADD_LAUNCH, encoding="utf-8")
@@ -277,7 +277,7 @@ def test_pcc_emit_llvm_with_gpu_kernel_embeds_source_without_metal_toolchain(tmp
     else "needs Darwin arm64 Metal"
 )
 def test_pcc_metal_gpu_kernel_binary_launches_embedded_source(
-    tmp_path, pcc_runtime_archive,
+    tmp_path, pcc_runtime_archive, host_compiler,
 ):
     src = tmp_path / "kernel_host.py"
     exe = tmp_path / "kernel_host"
@@ -314,7 +314,7 @@ def test_pcc_metal_gpu_kernel_binary_launches_embedded_source(
     else "needs Darwin arm64 Metal"
 )
 def test_pcc_metal_gpu_kernel_launches_with_self_backend(
-    tmp_path, pcc_runtime_archive,
+    tmp_path, pcc_runtime_archive, host_compiler,
 ):
     src = tmp_path / "kernel_host.py"
     exe = tmp_path / "kernel_host_self"

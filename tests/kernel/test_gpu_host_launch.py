@@ -294,7 +294,7 @@ def test_malformed_launch_calls_are_compile_errors(call, message):
         rewrite_gpu_host_launch_calls(host, [_launch(ADD_KERNEL)])
 
 
-def test_compiler_reports_a_malformed_launch_before_linking(tmp_path):
+def test_compiler_reports_a_malformed_launch_before_linking(tmp_path, host_compiler):
     source = tmp_path / "bad_launch.py"
     source.write_text(
         "from pcc import gpu\n\n" + ADD_KERNEL

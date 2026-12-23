@@ -1585,7 +1585,7 @@ def test_cli_rejects_invalid_arguments_then_accepts_readonly_aliases(
 
 
 def test_owned_compile_and_link_do_not_invoke_external_tools(
-    tmp_path, pcc_runtime_archive, monkeypatch,
+    tmp_path, pcc_runtime_archive, monkeypatch, host_compiler,
 ):
     from pcc.frontends.python import pipeline
 

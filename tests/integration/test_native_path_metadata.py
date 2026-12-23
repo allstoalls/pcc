@@ -1,6 +1,6 @@
 """Execute real metadata shapes with an explicitly supplied native compiler.
 
-PCC_PATH_METADATA_COMPILER must identify the candidate pcc1/pcc2, and
+PCC_CURRENT_PCC1 must identify the candidate pcc1/pcc2, and
 PCC_RUNTIME_ARCHIVE its matching runtime. Run under the ordinary test-tree
 watchdog/RSS cap; this gate never bootstraps or selects a host compiler.
 """
@@ -15,9 +15,9 @@ pytestmark = pytest.mark.integration
 
 
 def _compile(tmp_path, source):
-    compiler = os.environ.get("PCC_PATH_METADATA_COMPILER", "")
+    compiler = os.environ.get("PCC_CURRENT_PCC1", "")
     runtime = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
-    assert compiler and Path(compiler).is_file(), "set PCC_PATH_METADATA_COMPILER"
+    assert compiler and Path(compiler).is_file(), "set PCC_CURRENT_PCC1"
     assert runtime and Path(runtime).is_file(), "set matching PCC_RUNTIME_ARCHIVE"
     program = tmp_path / "metadata.py"
     program.write_text(source, encoding="utf-8")

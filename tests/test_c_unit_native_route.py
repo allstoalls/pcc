@@ -309,6 +309,7 @@ def bound(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=rc, stdout="", stderr="")
 
     monkeypatch.setattr(route, "_run_compiler", run)
+    monkeypatch.setattr(route, "_SESSION", {})
     route.install()
     state.job = c_evaluator._compile_translation_unit_artifact_job
     return state

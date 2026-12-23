@@ -144,9 +144,9 @@ main()
 @pytest.mark.integration
 def test_native_compiler_distinguishes_user_builder_and_ir_provider(tmp_path):
     """No implicit bootstrap or host-compiler substitute qualifies this gate."""
-    requested = os.environ.get("PCC_SCAFFOLD_NATIVE_COMPILER", "")
+    requested = os.environ.get("PCC_CURRENT_PCC1", "")
     if not requested:
-        pytest.fail("set PCC_SCAFFOLD_NATIVE_COMPILER to the qualified pcc1 or pcc3 executable")
+        pytest.fail("set PCC_CURRENT_PCC1 to the qualified pcc1 or pcc3 executable")
     compiler = Path(requested).resolve(strict=True)
     source = tmp_path / "builder_owner.py"
     binary = tmp_path / ("builder_owner.exe" if os.name == "nt" else "builder_owner")

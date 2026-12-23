@@ -6,8 +6,8 @@ instead of host CPython pcc, and ``pcc.driver.cli_launcher`` (``uv run pcc``,
 ``.venv/bin/pcc``) exec it.  The whole suite then checks the native compiler
 the same way it checks the host one.
 
-A call the native CLI cannot express (the LLVM backend,
-``recursive_stdlib``, ``profile=`` or unsupported multi-module options) is rejected before
+A call the native CLI cannot express (the LLVM backend, ``gpu_backend=``,
+``profile=`` or unsupported multi-module options) is rejected before
 host compilation in strict mode. Non-strict use retains the host fallback.
 Every compile -- routed or not -- is appended to
 ``PCC_TEST_COMPILER_LOG`` (a per-session default is created when it is unset),
@@ -38,6 +38,8 @@ STRICT_ENV = "PCC_TEST_COMPILER_STRICT"
 # compiler's own functions. An environment variable reaches pool workers too.
 HOST_UNIT_ENV = "PCC_TEST_COMPILER_HOST_UNIT"
 _CALL_IDS = itertools.count()
+# The session's log and strictness, which outlive a test that clears PCC_*.
+_SESSION = {}
 _HOST_C_ARTIFACT = None
 # Bound before any test replaces subprocess.Popen to forbid external build
 # tools: the routed compiler is the compiler under test, not one of those.
@@ -72,8 +74,12 @@ def _compile_inputs(compiler, runtime, source, objects):
             "source": _file_identity(source), "objects": [_file_identity(path) for path in objects]}
 
 
+def _session(name):
+    return os.environ.get(name) or _SESSION.get(name, "")
+
+
 def _record(route: str, kind: str, detail: str, **identity) -> None:
-    path = os.environ.get(LOG_ENV, "")
+    path = _session(LOG_ENV)
     if not path:
         raise RuntimeError(f"{LOG_ENV} is unset; pcc1_route.install() sets it")
     record = {
@@ -216,7 +222,7 @@ def compile_c_artifact(
         request_bytes = json.dumps(request, ensure_ascii=True, sort_keys=True).encode("utf-8")
     except (TypeError, ValueError) as error:
         reason = "C artifact API value has no JSON representation: " + str(error)
-        if os.environ.get(STRICT_ENV) == "1":
+        if _session(STRICT_ENV) == "1":
             from pcc.frontends.python import pipeline
 
             _record("unsupported", "compile_c_artifact", reason)
@@ -356,6 +362,33 @@ def _frontend_error(kind, message):
     return None
 
 
+def _python_failure(compiler, completed):
+    """The exception host pcc raises for the diagnostic a native compile printed.
+
+    A located diagnostic is a ``PyFrontendError``; the command also names a
+    builtin class it did not expect. Everything else is a pipeline failure.
+    """
+    import builtins
+    import re
+    from pcc.frontends.python.pipeline_modes import PyPipelineError
+    from pcc.frontends.python.types import PyFrontendError, SourceSpan
+
+    report = (f"{compiler} exited {completed.returncode}:\n"
+              + completed.stdout[-4000:] + completed.stderr[-8000:])
+    found = re.search(r"error: PCC-PY-COMPILE-001: \[python-frontend\] (.*?)\n  note: exception_type=(\w+)",
+                      completed.stderr, re.DOTALL)
+    if found is None:
+        return PyPipelineError(report)
+    located = re.fullmatch(r"([^\n]*?):(\d+):(\d+): error: (.*?)(?:\nhint: (.*))?", found[1], re.DOTALL)
+    if located:
+        line, column = int(located[2]), int(located[3])
+        return PyFrontendError(SourceSpan(located[1], line, column, line, column), located[4], located[5])
+    kind = getattr(builtins, found[2], None)
+    if kind in (NotImplementedError, TypeError, ValueError, RuntimeError, SyntaxError):
+        return kind(report)
+    return PyPipelineError(report)
+
+
 def install() -> None:
     compiler = os.environ["PCC_TEST_COMPILER"]
     if not os.path.isfile(compiler):
@@ -370,6 +403,9 @@ def install() -> None:
         os.environ[LOG_ENV] = os.path.join(
             tempfile.gettempdir(), f"pcc-test-compiler-{os.getpid()}.jsonl"
         )
+
+    _SESSION.clear()
+    _SESSION.update({name: os.environ.get(name, "") for name in (LOG_ENV, STRICT_ENV)})
 
     from pcc.frontends.python import pipeline
     from pcc.frontends.c.evaluator import c_evaluator
@@ -400,12 +436,21 @@ def install() -> None:
     ):
         host_unit = os.environ.get(HOST_UNIT_ENV) == "1"
         reason = "host unit" if host_unit else ""
+        if recursive_stdlib and not (host_unit or python_library) and freestanding_unit is None and gpu_backend is None:
+            # The compiler itself compiles this through the multi-module entry.
+            module = pipeline._entry_module_name_from_src(os.fspath(src_path))
+            return compile_python_multi(
+                [src_path], out_path, verbose=verbose, emit_llvm_only=emit_llvm_only,
+                entry_module=module, module_names=[module], ir_scaffold_mode=ir_scaffold_mode,
+                backend=backend, target_triple=target_triple, recursive_stdlib=True,
+                runtime_archive=runtime_archive, link_args=link_args,
+                object_inputs=object_inputs, profile=profile)
         if reason:
             pass
         elif backend not in (None, "self"):
             reason = "backend=" + str(backend)
-        elif recursive_stdlib:
-            reason = "recursive_stdlib"
+        elif recursive_stdlib and python_library:
+            reason = "recursive_stdlib with python_library"
         elif freestanding_unit is not None:
             reason = "freestanding_unit is an in-memory unit the native CLI cannot receive"
         elif profile is not None:
@@ -435,7 +480,7 @@ def install() -> None:
                     native_objects.append(path)
         if reason:
             if not host_unit:
-                if os.environ.get(STRICT_ENV) == "1":
+                if _session(STRICT_ENV) == "1":
                     _record("unsupported", "compile_python", reason)
                     raise pipeline.PyPipelineError("strict pcc1 route unsupported: " + reason)
                 log_unrouted("compile_python", reason)
@@ -507,11 +552,7 @@ def install() -> None:
         if verbose:
             sys.stderr.write(completed.stderr)
         if completed.returncode != 0:
-            raise pipeline.PyPipelineError(
-                f"{compiler} exited {completed.returncode}:\n"
-                + completed.stdout[-4000:]
-                + completed.stderr[-8000:]
-            )
+            raise _python_failure(compiler, completed)
         return None
 
     def compile_python_multi(*args, **kwargs):
@@ -524,7 +565,7 @@ def install() -> None:
             request = _multi_request(*args, **kwargs)
         except (TypeError, ValueError) as error:
             reason = str(error)
-            if os.environ.get(STRICT_ENV) == "1":
+            if _session(STRICT_ENV) == "1":
                 _record("unsupported", "compile_python_multi", reason)
                 raise pipeline.PyPipelineError("strict pcc1 route unsupported: " + reason)
             log_unrouted("compile_python_multi", reason)
@@ -555,8 +596,7 @@ def install() -> None:
             if completed.returncode != 0:
                 _record("native", "compile_python_multi", "", event="complete",
                         outcome="failed", returncode=completed.returncode, **identity)
-                raise pipeline.PyPipelineError(f"{compiler} exited {completed.returncode}:\n"
-                                              + completed.stdout[-4000:] + completed.stderr[-8000:])
+                raise _python_failure(compiler, completed)
             try:
                 with open(response_path, encoding="utf-8") as stream:
                     response = json.load(stream)

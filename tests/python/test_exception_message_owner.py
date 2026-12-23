@@ -113,7 +113,7 @@ def test_direct_constructor_oracle_rejects_valid_ir_mutations(tmp_path, monkeypa
         assert len(lines) == 1
         before = lines[0]
         after = "  call void (ptr) @pcc_gc_unpin(ptr %" + value + ")\n" + before
-        diagnostic = "direct argument protection ended before consumer"
+        diagnostic = "direct argument must not be pinned"
     elif mutation == "duplicate-input-release":
         consumer = _calls(roots, "user_exception_owner_consume")[0]
         value = roots.args(consumer[2])[0]
@@ -128,7 +128,7 @@ def test_direct_constructor_oracle_rejects_valid_ir_mutations(tmp_path, monkeypa
         call = "call void (ptr) @pcc_gc_release_known(ptr %" + value + ")"
         assert before.count(call) == 1
         after = before.replace(call, call + "\n  " + call, 1)
-        diagnostic = "direct argument owner must be released exactly once after unpin"
+        diagnostic = "direct argument owner must be released exactly once"
     else:
         take = [row for row in _calls(roots, "pcc_gc_take_slot")
                 if roots.slot(roots.args(row[2])[0]) == output][0]

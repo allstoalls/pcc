@@ -1,6 +1,6 @@
 """Native C multi-unit .o production, native owned linking, then execution.
 
-PCC_PLATFORM_TEST_RUNTIME names the matching owned runtime archive. The
+PCC_RUNTIME_ARCHIVE names the matching owned runtime archive. The
 linker driver itself is compiled by the supplied pcc1; host Python only
 orchestrates commands and reads their artifacts.
 """
@@ -17,9 +17,9 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.parametrize("gc", ["0", "1", "2", "3", "4"])
 def test_native_multi_unit_object_link_and_run(native_compiler, tmp_path, gc):
-    archive = os.environ.get("PCC_PLATFORM_TEST_RUNTIME", os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
+    archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     if not archive or not Path(archive).is_file():
-        pytest.fail("set PCC_PLATFORM_TEST_RUNTIME to the matching owned runtime archive")
+        pytest.fail("set PCC_RUNTIME_ARCHIVE to the matching owned runtime archive")
     archive = str(Path(archive).resolve())
     sources = tmp_path / "sources"
     sources.mkdir()
@@ -75,9 +75,9 @@ def _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive, t
 
 @pytest.mark.parametrize("gc", ["0", "1", "2", "3", "4"])
 def test_native_external_tls_across_units_and_threads(native_compiler, tmp_path, gc):
-    archive = os.environ.get("PCC_PLATFORM_THREADED_RUNTIME", "")
+    archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     if not archive or not Path(archive).is_file():
-        pytest.fail("set PCC_PLATFORM_THREADED_RUNTIME to the matching owned threaded archive")
+        pytest.fail("set PCC_RUNTIME_ARCHIVE to the matching owned threaded archive")
     sources = tmp_path / "sources"
     sources.mkdir()
     (sources / "definition.c").write_text(r'''

@@ -146,9 +146,9 @@ main()
 
 @pytest.fixture
 def executable(tmp_path):
-    compiler = os.environ.get("PCC_FILE_LOCKING_COMPILER", "")
+    compiler = os.environ.get("PCC_CURRENT_PCC1", "")
     runtime = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
-    assert compiler and Path(compiler).is_file(), "set PCC_FILE_LOCKING_COMPILER"
+    assert compiler and Path(compiler).is_file(), "set PCC_CURRENT_PCC1"
     assert runtime and Path(runtime).is_file(), "set matching PCC_RUNTIME_ARCHIVE"
     source = tmp_path / "lock.py"
     source.write_text(PROGRAM)
@@ -337,8 +337,8 @@ def test_blocked_file_lock_participates_in_threaded_gc(tmp_path, request):
     # archive; the test must never implicitly build a threaded runtime.
     assert os.environ.get("PCC_THREADED_RUNTIME_ARCHIVE"), "set prebuilt PCC_THREADED_RUNTIME_ARCHIVE"
     runtime = request.getfixturevalue("threaded_pcc_runtime_archive")
-    compiler = os.environ.get("PCC_FILE_LOCKING_COMPILER", "")
-    assert compiler and Path(compiler).is_file(), "set PCC_FILE_LOCKING_COMPILER"
+    compiler = os.environ.get("PCC_CURRENT_PCC1", "")
+    assert compiler and Path(compiler).is_file(), "set PCC_CURRENT_PCC1"
     path = tmp_path / "thread-lockfile"
     path.write_bytes(b"a")
     started, collected = tmp_path / "started", tmp_path / "collected"

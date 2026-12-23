@@ -78,12 +78,13 @@ def test_conversion_errors_are_checked_before_raw_addresses_and_foreign_call(
     tmp_path, monkeypatch, threads,
 ):
     from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.python.pipeline_modes import PyPipelineError
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     if threads == "0":
         # The single-thread runtime was removed: asking for it fails
         # explicitly instead of compiling a runtime that no longer exists.
-        with pytest.raises(ValueError, match="single-thread runtime was removed"):
+        with pytest.raises((ValueError, PyPipelineError), match="single-thread runtime was removed"):
             _compile_ir(tmp_path, monkeypatch, EDGE_SOURCE, threads)
         return
     text = _compile_ir(tmp_path, monkeypatch, EDGE_SOURCE, threads)

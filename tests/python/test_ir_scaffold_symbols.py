@@ -272,6 +272,7 @@ def test_function_ctor_with_positional_name():
 
 def test_function_ctor_rejects_name_given_twice():
     from pcc.frontends.python.codegen.ir_scaffold_lowering import ScaffoldUnsupportedError
+    from pcc.frontends.python.pipeline_modes import PyPipelineError
 
     program = textwrap.dedent(
         """
@@ -281,7 +282,8 @@ def test_function_ctor_rejects_name_given_twice():
             return ir.Function(module, fn_ty, name, name=name)
         """
     )
-    with pytest.raises(ScaffoldUnsupportedError, match="multiple values for argument 'name'"):
+    # A native compiler's report names only a general failure.
+    with pytest.raises((ScaffoldUnsupportedError, PyPipelineError), match="multiple values for argument 'name'"):
         _compile_to_ll(program, "sym_function_name_twice", mode="on")
 
 

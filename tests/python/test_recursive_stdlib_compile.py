@@ -112,7 +112,7 @@ def test_recursive_stdlib_does_not_expand_native_textwrap(tmp_path):
     assert Path(sources["textwrap"]).resolve() == provider, sources
 
 
-def test_plain_emit_only_does_not_auto_expand_stdlib_closure(tmp_path):
+def test_plain_emit_only_does_not_auto_expand_stdlib_closure(tmp_path, host_compiler):
     """A module IR probe stays single-file unless closure output is requested."""
     from pcc.frontends.python.pipeline import compile_python
 
