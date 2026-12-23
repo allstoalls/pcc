@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, UNUSED, Context, KernelError, uses_last
+from pcc.proof import equal_search
 from pcc.proof.linear_search import INTEGER, LINEAR, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
@@ -195,6 +196,7 @@ BUILTIN_SCOPE = {
     "impossible": Global("special", special="impossible"),
     "rewrite": Global("special", special="rewrite"),
     "linear": Global("special", special="linear"),
+    "follows": Global("special", special="follows"),
 }
 
 
@@ -1099,6 +1101,8 @@ class Elaborator:
             return self.rewrite(local, e, expected)
         if self._is_special(local, e, "linear"):
             return self.linear(local, e, expected)
+        if self._is_special(local, e, "follows"):
+            return self.follows(local, e, expected)
         if isinstance(e, (SCall, SIndex)):
             term, type_value = self.application(local, e, expected)
             self.constrain(local, type_value, expected, e.line)
@@ -1388,7 +1392,7 @@ class Elaborator:
             return Pi(parameter, domain, codomain), VSort(level_max(domain_level, codomain_level))
         if entry.special == "impossible":
             self.fail(e.line, "impossible(...) is written as a whole statement: return impossible(x)")
-        if entry.special in ("rewrite", "linear"):
+        if entry.special in ("rewrite", "linear", "follows"):
             self.fail(
                 e.line,
                 f"the type {entry.special}(...) must have is not known here; return it directly",
@@ -1433,6 +1437,43 @@ class Elaborator:
         return apps(
             Const(f"{prelude}.subst", universes), [carrier, right, left, motive, backwards, value_term]
         )
+
+    def follows(self, local, e, expected):
+        """``follows(e1, e2, lemma)`` proves an equation from others.
+
+        A fact is an equation or a function that proves one, by its name.
+        """
+        goal = self.settle(local, expected, e.line)
+        proof = equal_search.EqualProof(self.kernel, local.ctx)
+        facts = []
+        for argument in e.args:
+            term = self.lemma(local, argument)
+            if term is None:
+                term, type_value = self.infer(local, argument)
+                type_value = self.settle(local, type_value, e.line)
+                term = self.zonk(local, term)
+            else:
+                type_value = self.const_type(term.name, term.levels)
+            facts.append((term, type_value))
+        try:
+            for term, type_value in facts:
+                if not proof.add_fact(term, type_value):
+                    self.fail(e.line, f"{self.show_value(local, type_value)} is not an equation")
+            return proof.prove(goal)
+        except equal_search.NoProof as reason:
+            self.fail(
+                e.line, f"these equations do not prove {self.show_value(local, goal)}: {reason}"
+            )
+
+    def lemma(self, local, e):
+        """The function that ``e`` names, for use at any arguments, or ``None``."""
+        if not isinstance(e, SName) or e.name in local.scope or e.name in self.assigned:
+            return None
+        entry = self.lookup(e)
+        if entry.kind != "function":
+            return None
+        info = self.sig.info(entry.name)
+        return Const(entry.name, (0,) * info.nlevels if info.complete else own_levels(info.nlevels))
 
     def linear(self, local, e, expected):
         """``linear(h1, h2)`` proves a goal that follows by linear arithmetic.

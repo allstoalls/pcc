@@ -40,7 +40,7 @@ logic: what a name refers to, what a statement means, and what a cache claims.
 | 4 | Accessibility library for recursion on any well-founded order | Worklists, passes, collectors, user loops | no, already checks | 150-300 |
 | 5 | Universe levels as declaration parameters | Libraries, equality between types | yes | 200-400 |
 | 6 | Mutual families, record eta, descent through fields (done) | IR syntax trees, runtime state | yes | 400-600 |
-| 7 | Rewriting and congruence automation | All proofs | no | 800-1,200 |
+| 7 | Rewriting and congruence automation (`follows`; not under binders) | All proofs | no | 800-1,200 |
 | 8 | Holes, named goals, machine-readable errors, step limits | Proofs written by agents | small | 1,000-2,000 |
 | 9 | Validators for stack maps and register allocation | Native backends | no | 4,000-8,000 |
 | 10 | Executable IR semantics and a simulation library | Every IR pass | no | 5,000-10,000 |

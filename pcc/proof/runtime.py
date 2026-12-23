@@ -28,6 +28,8 @@ name            in the logic                when the module runs
                 an equation in the goal
 ``linear``      a proof found by linear     the proof ``Refl()``
                 arithmetic from its facts
+``follows``     an equation that follows    the proof ``Refl()``
+                from the given ones
 ==============  ==========================  =================================
 
 ``...`` may stand for a value that is still to be written.  The checker then
@@ -135,6 +137,12 @@ def rewrite(equation, value):
 
 
 def linear(*facts):
+    from pcc.proof.prelude import Refl
+
+    return Refl()
+
+
+def follows(*facts):
     from pcc.proof.prelude import Refl
 
     return Refl()

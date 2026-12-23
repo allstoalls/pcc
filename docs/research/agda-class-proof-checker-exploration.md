@@ -487,8 +487,15 @@ A value may be written `...`. The checker then refuses the declaration and
 reports, for every such place in it, the type needed, the names known there and
 which of them would do. `check --json` gives the same as data.
 
+`follows(e1, e2, lemma)` proves an equation from others: it chains them, turns
+them around, replaces equals inside calls, computes again when an equation tells
+which constructor an argument is, and applies a named lemma wherever one side of
+it occurs, proving equations the lemma asks for. It does not rewrite under a
+binder or inside an argument that a type depends on. The search is untrusted;
+its result is a term over `sym`, `trans` and `cong` that both checkers check.
+
 Known limits: no cumulative universes, no higher-order inference of type parameters, and
-no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
+no automation beyond equations and [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
 machine integers once the kernel has found each definition identical to its
