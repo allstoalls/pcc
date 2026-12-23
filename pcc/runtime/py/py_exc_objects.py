@@ -15,7 +15,9 @@ PyExceptionObject layout (from py_internal.h):
     offset 56   n_frames          (i32)
     offset 60   cap_frames        (i32)
     offset 64   dict              (ptr, NULL until first used)
-    offset 72   members           (ptr, NULL until a keyword member is set)
+    offset 72   members           (ptr, NULL until a keyword member is set;
+                                   StopIteration's value and SystemExit's
+                                   code, their only members, are here themselves)
     offset 80   tb_head           (ptr, the traceback chain built from the
                                    materialized records, NULL until read)
     total size: 88 bytes
@@ -535,6 +537,20 @@ def py_exc_get_message(exc):
     return _exc_primary_argument(exc)
 
 
+@c_abi_export("py_stop_iteration_value")
+def py_stop_iteration_value(exc):
+    """``exc.value`` of a StopIteration, BORROWED from it; NULL reads as None.
+    It never allocates, so a caller may use it under the graph lock."""
+    state = py_exc_state(exc)
+    if ptr_is_null(state):
+        return null()
+    value = pcc_gc_load_ptr(state, ptr_add(state, 72))
+    if ptr_is_null(value) and ptr_eq(state, exc):
+        # A builtin exception object: its __init__ takes the first argument.
+        return _exc_primary_argument(exc)
+    return value
+
+
 @c_abi_export("py_exc_get_cause")
 def py_exc_get_cause(exc):
     if ptr_is_null(exc):
@@ -652,28 +668,77 @@ define_global_i32("pcc_unicode_borrowed_map", -2)
 define_global_i32("pcc_unicode_owned_map", 8)
 
 
+def _next_exc_family(family: int) -> int:
+    if family == 0:
+        return 14  # PY_EXC_OSERROR
+    if family == 14:
+        return 20  # PY_EXC_IMPORTERROR
+    if family == 20:
+        return 6  # PY_EXC_ATTRIBUTEERROR
+    if family == 6:
+        return 10  # PY_EXC_NAMEERROR
+    if family == 10:
+        return 49  # PY_EXC_SYNTAXERROR
+    if family == 49:
+        return 8  # PY_EXC_STOPITERATION
+    if family == 8:
+        return 53  # PY_EXC_SYSTEMEXIT
+    return 0
+
+
 @c_abi_export("py_exc_member_family")
 def py_exc_member_family(exc) -> int:
     """The builtin exception family with members of its own that ``exc`` (an
     exception object, a user exception instance or an exception class)
-    belongs to: 20 for ImportError (ModuleNotFoundError included), 6 for
-    AttributeError, 10 for NameError (UnboundLocalError included), 49 for
-    SyntaxError (IndentationError and TabError included); 0 for any other. A
-    class that was never made has no instances, so the probe never builds one."""
-    family: int = 20  # PY_EXC_IMPORTERROR
+    belongs to: 14 for OSError and its subclasses, 20 for ImportError
+    (ModuleNotFoundError included), 6 for AttributeError, 10 for NameError
+    (UnboundLocalError included), 49 for SyntaxError (IndentationError and
+    TabError included), 8 for StopIteration, 53 for SystemExit; 0 for any
+    other. A class that was never made has no instances, so the probe never
+    builds one."""
+    family: int = _next_exc_family(0)
     while family != 0:
         cls = py_exc_builtin_class_if_made(family)
         if ptr_is_null(cls) == 0 and py_exc_matches(exc, cls) != 0:
             return family
-        if family == 20:
-            family = 6  # PY_EXC_ATTRIBUTEERROR
-        elif family == 6:
-            family = 10  # PY_EXC_NAMEERROR
-        elif family == 10:
-            family = 49  # PY_EXC_SYNTAXERROR
-        else:
-            family = 0
+        family = _next_exc_family(family)
     return 0
+
+
+@c_abi_export("py_exc_layout_count")
+def py_exc_layout_count(cls) -> int:
+    """How many builtin exception classes with members of their own ``cls``
+    derives from. Each lays out its instances differently, so two conflict."""
+    count: int = 0
+    family: int = _next_exc_family(0)
+    while family != 0:
+        base = py_exc_builtin_class_if_made(family)
+        if ptr_is_null(base) == 0 and py_exc_matches(cls, base) != 0:
+            count = count + 1
+        family = _next_exc_family(family)
+    family = 58  # PY_EXC_UNICODEDECODEERROR, then the encode and translate errors
+    while family <= 60:
+        base = py_exc_builtin_class_if_made(family)
+        if ptr_is_null(base) == 0 and py_exc_matches(cls, base) != 0:
+            count = count + 1
+        family = family + 1
+    return count
+
+
+@c_abi_export("py_os_error_member")
+def py_os_error_member(name) -> int:
+    """The payload field of OSError's member ``name``, or -1."""
+    if strcmp(name, cstr("errno")) == 0:
+        return 1
+    if strcmp(name, cstr("strerror")) == 0:
+        return 2
+    if strcmp(name, cstr("filename")) == 0:
+        return 3
+    if strcmp(name, cstr("filename2")) == 0:
+        return 4
+    if strcmp(name, cstr("characters_written")) == 0:
+        return 5
+    return -1
 
 
 def _syntax_error_member(name) -> int:
@@ -734,20 +799,30 @@ def py_exc_has_member(exc, name) -> int:
     """1 when ``name`` (a C string) is a member of the builtin exception
     family of ``exc`` (as py_exc_member_family takes it): ImportError's
     name, path, name_from and msg, AttributeError's name and obj,
-    NameError's name, SyntaxError's msg, filename, lineno, offset, text,
-    end_lineno, end_offset and print_file_and_line. CPython keeps them
-    outside the instance dict."""
+    NameError's name, StopIteration's value, SystemExit's code, OSError's
+    errno, strerror, filename, filename2 and characters_written,
+    SyntaxError's msg, filename, lineno, offset, text, end_lineno,
+    end_offset and print_file_and_line. CPython keeps them outside the
+    instance dict."""
     first: int = load_i8(name, 0)
     # n(ame, name_from), p(ath, print_file_and_line), o(bj, offset), m(sg),
-    # e(nd_lineno, end_offset), f(ilename), l(ineno), t(ext)
+    # e(rrno, end_lineno, end_offset), f(ilename, filename2), l(ineno),
+    # t(ext), c(ode, characters_written), s(trerror), v(alue)
     if (first != 110 and first != 112 and first != 111 and first != 109
-            and first != 101 and first != 102 and first != 108 and first != 116):
+            and first != 101 and first != 102 and first != 108 and first != 116
+            and first != 99 and first != 115 and first != 118):
         return 0
     family: int = py_exc_member_family(exc)
     if family == 0:
         return 0
     if family == 49:
         return 1 if _syntax_error_member(name) >= 0 else 0
+    if family == 14:
+        return 1 if py_os_error_member(name) >= 0 else 0
+    if family == 8:
+        return 1 if strcmp(name, cstr("value")) == 0 else 0
+    if family == 53:
+        return 1 if strcmp(name, cstr("code")) == 0 else 0
     if strcmp(name, cstr("name")) == 0:
         return 1
     if family == 20:
@@ -1340,14 +1415,18 @@ def _os_error_prepare_payload(borrowed, owned) -> int:
         return 1
     pcc_py_gc_minor_graph_lock()
     error = pcc_gc_load_ptr(null(), borrowed)
-    pcc_gc_store_root(ptr_add(owned, 24), pcc_gc_load_ptr(error, ptr_add(error, 24)))
+    # Two or more arguments are in the slot as their tuple; fewer become one.
+    args_tuple: int = load_i32(error, 12) & PY_FLAG_EXC_ARGS_TUPLE
+    destination: int = 16 if args_tuple != 0 else 24
+    pcc_gc_store_root(ptr_add(owned, destination), pcc_gc_load_ptr(error, ptr_add(error, 24)))
     pcc_py_gc_minor_graph_unlock()
-    count: int = 0 if ptr_is_null(pcc_gc_load_ptr(null(), ptr_add(owned, 24))) else 1
-    store_ptr(owned, 16, py_tuple_new(count))
-    if ptr_is_null(load_ptr(owned, 16)):
-        return 0
-    if count != 0:
-        _unicode_tuple_put(owned, 16, 0, 24)
+    if args_tuple == 0:
+        count: int = 0 if ptr_is_null(pcc_gc_load_ptr(null(), ptr_add(owned, 24))) else 1
+        store_ptr(owned, 16, py_tuple_new(count))
+        if ptr_is_null(load_ptr(owned, 16)):
+            return 0
+        if count != 0:
+            _unicode_tuple_put(owned, 16, 0, 24)
     store_ptr(owned, 8, py_tuple_new(_OS_PAYLOAD_FIELDS))
     if ptr_is_null(load_ptr(owned, 8)):
         return 0
@@ -1364,6 +1443,7 @@ def _os_error_prepare_payload(borrowed, owned) -> int:
     if (load_i32(error, 12) & PY_FLAG_EXC_OS_PAYLOAD) == 0:
         payload = pcc_gc_load_ptr(null(), ptr_add(owned, 8))
         pcc_gc_store_ptr_plan_commit_locked(plan, error, ptr_add(error, 24), payload)
+        atomic_rmw_i32("and", error, 12, ~PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
         atomic_rmw_i32("or", error, 12, PY_FLAG_EXC_OS_PAYLOAD, "relaxed")
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr_plan_finish(plan)
@@ -1435,6 +1515,33 @@ def py_os_error_set_field(error, index: int, value) -> int:
         pcc_gc_store_ptr_plan_finish(plan)
     _unicode_finish(borrowed, owned, 0)
     return 0 if ok != 0 else -1
+
+
+@c_abi_export("py_os_error_init")
+def py_os_error_init(error, args) -> int:
+    """Set the fields of ``error``, a native exception object, from the
+    argument tuple as OSError does: errno and strerror are what the arguments
+    give, a filename only replaces an earlier one when they have one. 0, or
+    -1 with the exception set."""
+    # FileNotFoundError's constructor reads the arguments without mapping the
+    # errno to a class or taking a number for BlockingIOError's count.
+    parsed = py_os_error_new(34, args)
+    if ptr_is_null(parsed):
+        return -1
+    present: int = py_os_error_fields_present(parsed)
+    status: int = 0
+    index: int = 0
+    while index < _OS_FIELD_WRITTEN and status == 0:
+        given: int = 1 if index == 0 else (present >> index) & 1
+        if given != 0:
+            value = py_os_error_get_field(parsed, index)
+            status = py_os_error_set_field(error, index, value)
+            py_decref(value)
+        elif index < 3:
+            status = py_os_error_set_field(error, index, null())
+        index = index + 1
+    py_decref(parsed)
+    return status
 
 
 @c_abi_export("py_os_error_fields_present")

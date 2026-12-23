@@ -121,7 +121,7 @@ def emit_resumable_delegation(host, expr, start):
         host.builder.position_at_end(completed)
         host.builder.call(host.runtime["pcc_py_gc_minor_graph_lock"], [])
         current_error = host.builder.load(exception)
-        value = host.builder.call(host.runtime["py_exc_get_message"], [current_error], name=host._fresh("await.result.borrowed"))
+        value = host.builder.call(host.runtime["py_stop_iteration_value"], [current_error], name=host._fresh("await.result.borrowed"))
         value = host.builder.select(host.builder.icmp_unsigned("==", value, null), host._emit_none_literal(), value)
         owned = host._gc_retain(value, name=host._fresh("await.result.owner"))
         # Retain and first publication are under one graph lock. The borrowed

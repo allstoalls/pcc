@@ -1343,6 +1343,7 @@ def _runtime_signatures_part_31():
     "py_exc_traceback_print_current": (_VOID, [], False),
     "py_exc_traceback_print_exc": (_VOID, [_PYOBJ], False),
     "py_exc_get_message": (_PYOBJ, [_PYOBJ], False),
+    "py_stop_iteration_value": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_cause": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_context": (_PYOBJ, [_PYOBJ], False),
     "py_exc_traceback_len": (_I64, [_PYOBJ], False),

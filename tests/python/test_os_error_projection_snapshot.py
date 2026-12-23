@@ -78,7 +78,8 @@ def read_primary_during_flag_transition(memory, view, field='errno'):
     if view == 'message':
         result = memory.namespace['py_exc_get_message'](memory.handled.fields[0])
     else:
-        result = memory.dispatch['py_obj_getattr'](memory.handled.fields[0], 'value')
+        # What reads StopIteration's value; an OSError has no such attribute.
+        result = memory.namespace['py_exc_get_legacy_value'](memory.handled.fields[0])
     assert 'published' in events
     memory.store_root(replacement_root, None)
     del memory.frames['replacement']

@@ -186,6 +186,13 @@ define_global_ptr_null("pcc_keyerror_namespace")
 define_global_ptr_null("pcc_dict_namespace")
 define_global_ptr_null("pcc_list_namespace")
 define_global_ptr_null("pcc_set_namespace")
+define_global_ptr_null("pcc_oserror_namespace")
+define_global_ptr_null("pcc_importerror_namespace")
+define_global_ptr_null("pcc_attributeerror_namespace")
+define_global_ptr_null("pcc_nameerror_namespace")
+define_global_ptr_null("pcc_syntaxerror_namespace")
+define_global_ptr_null("pcc_stopiteration_namespace")
+define_global_ptr_null("pcc_systemexit_namespace")
 define_global_i32("pcc_builtin_namespaces_registered", 0)
 define_global_i32("pcc_class_construct_owned_frame_map", 5)
 define_global_i32("pcc_class_construct_borrowed_frame_map", -2)
@@ -327,7 +334,9 @@ py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
 py_exc_has_member = extern("py_exc_has_member", (c_ptr, c_ptr), c_int64)
-py_exc_bind_keywords = extern("py_exc_bind_keywords", (c_ptr, c_ptr, c_ptr), c_int64)
+py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
+py_exc_layout_count = extern("py_exc_layout_count", (c_ptr,), c_int64)
+py_exc_family_str = extern("py_exc_family_str", (c_ptr, c_int64), c_ptr)
 py_exc_state_attr = extern("py_exc_state_attr", (c_ptr, c_ptr), c_ptr)
 py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
 py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -702,6 +711,26 @@ def _dict_defines(name) -> int:
     return _names_contain(_builtin_namespace_names(2), name)
 
 
+def _exception_defines(cls, name) -> int:
+    """Whether BaseException's native namespace has ``name`` and ``cls`` is an
+    exception class of the program. As for dict, a search for such a name ends
+    at the first builtin exception class that has it: a mixin after it in the
+    MRO does not replace its __init__ or __str__."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) == 0:
+        return 0
+    return _names_contain(_builtin_namespace_names(0), name)
+
+
+def _exception_answers(m, name) -> int:
+    """Whether MRO entry ``m`` is a builtin exception class with ``name``."""
+    if ptr_is_null(m) != 0 or (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        return 0
+    index: int = _builtin_namespace_index(m)
+    if _exception_namespace_tag(index) < 0:
+        return 0
+    return _names_contain(_builtin_namespace_names(index), name)
+
+
 def _class_lookup_in_mro(cls, name):
     signature = stack_alloc(8)
     _method_name_signature(name, signature)
@@ -713,10 +742,13 @@ def _class_lookup_in_mro(cls, name):
     # native namespace, after every class before it.
     container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
     dict_base = _class_dict_base(cls)
+    exception: int = _exception_defines(cls, name)
     i: int = 0
     while i < n_mro_i32:
         m = pcc_gc_load_ptr(cls, ptr_add(mro, i * 8))
         if ptr_is_null(dict_base) == 0 and ptr_eq(m, dict_base) != 0 and _dict_defines(name) != 0:
+            return null()
+        if exception != 0 and _exception_answers(m, name) != 0:
             return null()
         if ptr_is_null(m) == 0 and container != 0 and _container_namespace_index(m) >= 0:
             member = _builtin_namespace_get(_container_namespace_index(m), name)
@@ -1998,8 +2030,8 @@ def _class_has_exception_base(cls) -> int:
 def _instance_exc_member(cls, name) -> int:
     """1 when ``name`` is one of BaseException's args, __cause__,
     __context__, __suppress_context__ and __traceback__, or a member of the
-    ImportError, AttributeError, NameError or SyntaxError family ``cls``
-    derives from (py_exc_has_member), ``cls`` derives from BaseException and
+    builtin exception with members of its own that ``cls`` derives from
+    (py_exc_has_member), ``cls`` derives from BaseException and
     none of its classes defines ``name``: the member then reads and writes
     the instance's exception state, as CPython's getset and member
     descriptors do, ahead of the instance dict."""
@@ -2007,6 +2039,8 @@ def _instance_exc_member(cls, name) -> int:
         if _strs_eq(name, cstr("args")) == 0:
             return 0
     elif load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) == 0:
+            return 0
         if py_exc_has_member(cls, name) == 0:
             return 0
     elif (_strs_eq(name, cstr("__cause__")) == 0 and _strs_eq(name, cstr("__context__")) == 0
@@ -2586,7 +2620,7 @@ py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr),
 py_obj_generic_delattr = extern("py_obj_generic_delattr", (c_ptr, c_ptr), c_int64)
 py_obj_default_repr = extern("py_obj_default_repr", (c_ptr,), c_ptr)
 py_exc_base_str = extern("py_exc_base_str", (c_ptr, c_int64), c_ptr)
-py_exc_base_repr = extern("py_exc_base_repr", (c_ptr,), c_ptr)
+py_exc_family_repr = extern("py_exc_family_repr", (c_ptr, c_int64), c_ptr)
 py_dict_subclass_storage = extern("py_dict_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_dict_subclass_getitem = extern("py_dict_subclass_getitem", (c_ptr, c_ptr), c_ptr)
 py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
@@ -2621,11 +2655,14 @@ def _class_attr_lookup_in_mro(cls, name):
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     dict_base = _class_dict_base(cls)
+    exception: int = _exception_defines(cls, name)
     found = null()
     i: int = 0
     while ptr_is_null(found) != 0 and i < n_mro:
         m = pcc_gc_load_ptr(cls, ptr_add(mro, i * 8))
         if ptr_is_null(dict_base) == 0 and ptr_eq(m, dict_base) != 0 and _dict_defines(name) != 0:
+            i = n_mro
+        elif exception != 0 and _exception_answers(m, name) != 0:
             i = n_mro
         elif ptr_is_null(m) == 0:
             attrs = py_class_attrs_dict(m, 0)
@@ -7252,8 +7289,10 @@ def _object_member_value(member, receiver, cls, name):
 # namespace (vars(T)) at its MRO position. Like object's, these namespaces
 # live beside the class objects: internal dispatch (py_obj_str's exception
 # branch, the dict-subclass storage hooks) must not take their members for
-# user overrides. Index 0 is BaseException, 1 KeyError, 2 dict. A name the
-# CPython namespace defines and these lack stays an explicit gap.
+# user overrides. Index 0 is BaseException, 1 KeyError, 2 dict, 3 list, 4 set;
+# 5 to 11 are the exceptions with members of their own
+# (_exception_namespace_tag). A name the CPython namespace defines and these
+# lack stays an explicit gap.
 
 
 def _builtin_namespace_names(index: int):
@@ -7264,6 +7303,20 @@ def _builtin_namespace_names(index: int):
         return cstr(' __str__ ')
     if index == 3:
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __getitem__ __setitem__ __delitem__ __add__ __mul__ __rmul__ __contains__ __iadd__ __imul__ __reversed__ append clear copy count extend index insert pop remove reverse sort ')
+    if index == 5:
+        return cstr(' __init__ __str__ ')
+    if index == 6:
+        return cstr(' __init__ __str__ __repr__ ')
+    if index == 7:
+        return cstr(' __init__ ')
+    if index == 8:
+        return cstr(' __init__ ')
+    if index == 9:
+        return cstr(' __init__ __str__ ')
+    if index == 10:
+        return cstr(' __init__ ')
+    if index == 11:
+        return cstr(' __init__ ')
     if index == 4:
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy ')
@@ -7278,18 +7331,97 @@ def _builtin_namespace_slot(index: int):
         return global_addr("pcc_list_namespace")
     if index == 4:
         return global_addr("pcc_set_namespace")
+    if index == 5:
+        return global_addr("pcc_oserror_namespace")
+    if index == 6:
+        return global_addr("pcc_importerror_namespace")
+    if index == 7:
+        return global_addr("pcc_attributeerror_namespace")
+    if index == 8:
+        return global_addr("pcc_nameerror_namespace")
+    if index == 9:
+        return global_addr("pcc_syntaxerror_namespace")
+    if index == 10:
+        return global_addr("pcc_stopiteration_namespace")
+    if index == 11:
+        return global_addr("pcc_systemexit_namespace")
     return global_addr("pcc_dict_namespace")
+
+
+def _exception_namespace_tag(index: int) -> int:
+    """The tag of the builtin exception class with native namespace ``index``,
+    which is its member family (py_exc_member_family) for one with members of
+    its own; -1 when the namespace is no exception's."""
+    if index == 0:
+        return 0  # PY_EXC_BASE
+    if index == 1:
+        return 4  # PY_EXC_KEYERROR
+    if index == 5:
+        return 14  # PY_EXC_OSERROR
+    if index == 6:
+        return 20  # PY_EXC_IMPORTERROR
+    if index == 7:
+        return 6  # PY_EXC_ATTRIBUTEERROR
+    if index == 8:
+        return 10  # PY_EXC_NAMEERROR
+    if index == 9:
+        return 49  # PY_EXC_SYNTAXERROR
+    if index == 10:
+        return 8  # PY_EXC_STOPITERATION
+    if index == 11:
+        return 53  # PY_EXC_SYSTEMEXIT
+    return -1
 
 
 def _builtin_namespace_index(m) -> int:
     """Native namespace of builtin MRO entry ``m``, or -1."""
-    if ptr_eq(m, py_exc_builtin_class(0)) != 0:  # PY_EXC_BASE
-        return 0
-    if ptr_eq(m, py_exc_builtin_class(4)) != 0:  # PY_EXC_KEYERROR
-        return 1
+    if ptr_is_null(m) != 0:
+        return -1
+    index: int = 0
+    while index < 12:
+        exception_tag: int = _exception_namespace_tag(index)
+        # A class never made is no entry of any MRO.
+        if exception_tag >= 0 and ptr_eq(m, py_exc_builtin_class_if_made(exception_tag)) != 0:
+            return index
+        index = index + 1
     if ptr_eq(m, global_load_ptr("pcc_type_cls_dict")) != 0:
         return 2
     return _container_namespace_index(m)
+
+
+@c_abi_export("py_class_builtin_definer")
+def py_class_builtin_definer(cls, from_class, name) -> int:
+    """Who answers ``name`` along the MRO of ``cls``, a subclass of dict or of
+    an exception, after ``from_class`` unless that is NULL: -1 for a class of
+    the program, the tag of a builtin exception class, 0 for dict."""
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    if ptr_is_null(from_class) == 0:
+        index = _super_mro_index(cls, from_class) + 1
+    while index < n_mro:
+        m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if _exception_answers(m, name) != 0:
+            return _exception_namespace_tag(_builtin_namespace_index(m))
+        if ptr_eq(m, global_load_ptr("pcc_type_cls_dict")) != 0 and _dict_defines(name) != 0:
+            return 0
+        if (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0 and _class_own_member(m, name) != 0:
+            return -1
+        index = index + 1
+    return 0
+
+
+@c_abi_export("py_class_exception_override")
+def py_class_exception_override(cls, name) -> int:
+    """Whether a class of the program defines ``name`` for exception class
+    ``cls``, ahead of the builtin exception classes that have it."""
+    if ptr_is_null(_class_lookup_in_mro(cls, name)) == 0:
+        return 1
+    attribute = _class_attr_lookup_in_mro(cls, name)
+    if ptr_is_null(attribute) != 0:
+        return 0
+    py_decref(attribute)
+    return 1
 
 
 def _container_namespace_index(m) -> int:
@@ -7478,80 +7610,117 @@ def _member_tag(value) -> int:
 
 def _exception_member_receiver(slots, kind: int, name) -> int:
     """1 when slots[0] is an exception; else CPython's descriptor TypeError."""
+    return _exception_receiver(slots, kind, 0, name)
+
+
+def _exception_receiver(slots, kind: int, tag: int, name) -> int:
+    """1 when slots[0] is an instance of builtin exception class ``tag``; else
+    CPython's descriptor TypeError."""
     receiver = load_ptr(slots, 0)
-    if _member_tag(receiver) == PY_TYPE_EXC:
-        return 1
-    exc_base = py_exc_builtin_class(0)  # PY_EXC_BASE
-    if ptr_is_null(exc_base) == 0 and _ptr_is_instance(receiver):
-        if py_isinstance(receiver, exc_base) != 0:
+    owner = py_exc_builtin_class(tag)
+    if ptr_is_null(owner) != 0:
+        return 0
+    if _member_tag(receiver) == PY_TYPE_EXC or _ptr_is_instance(receiver):
+        if py_isinstance(receiver, owner) != 0:
             return 1
     if py_err_occurred() == 0:
-        _member_receiver_error(kind, cstr("BaseException"), name, receiver)
+        _member_receiver_error(kind, load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), name, receiver)
     return 0
 
 
-def _exception_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # BaseException_init: the positional arguments replace ``args``. Keywords
-    # are the members of the receiver's ImportError, AttributeError or
-    # NameError family (those classes' __init__); any other is a TypeError
-    # naming type(self). The builtin exception classes share this one
-    # native __init__, so Exception.__init__ called explicitly on an
-    # ImportError takes its members too, where CPython's refuses them.
+def _exception_init_call(args, tag: int):
+    """``E.__init__(self, *args, **kwargs)`` of the builtin exception class E
+    with ``tag``: it replaces ``args`` and sets E's members."""
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
     result = null()
-    if _exception_member_receiver(slots, 0, cstr("__init__")) != 0:
-        receiver = load_ptr(slots, 0)
-        bound: int = 0
-        if _member_call_keywords(slots) != 0:
-            bound = py_exc_bind_keywords(receiver, receiver, load_ptr(slots, 2 * C_POINTER_SIZE))
-        if bound != 0:
-            result = null()
-        elif _ptr_is_instance(receiver):
-            if py_instance_setattr(receiver, cstr("args"), load_ptr(slots, C_POINTER_SIZE)) == 0:
-                result = _object_new_ref(global_load_ptr("py_None"))
-        elif py_exc_state_setattr(receiver, cstr("args"), load_ptr(slots, C_POINTER_SIZE)) == 0:
+    if _exception_receiver(slots, 0, tag, cstr("__init__")) != 0:
+        status: int = py_exc_init(load_ptr(slots, 0), tag, load_ptr(slots, C_POINTER_SIZE),
+                                  load_ptr(slots, 2 * C_POINTER_SIZE))
+        if status == 0:
             result = _object_new_ref(global_load_ptr("py_None"))
+        elif py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(3, cstr("BaseException.__init__ requires an exception")))
     _object_call_release(slots)
     return result
+
+
+def _exception_text_call(args, tag: int, repr_mode: int):
+    """``E.__str__(self)``, or with ``repr_mode`` ``E.__repr__(self)``, of the
+    builtin exception class E with ``tag``."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    name = cstr("__repr__") if repr_mode != 0 else cstr("__str__")
+    if _exception_receiver(slots, 0, tag, name) != 0:
+        owner = load_ptr(py_exc_builtin_class(tag), PYCLASSOBJECT_NAME_OFFSET)
+        if _member_call_check(slots, owner, name, 0, 0) == 0:
+            if repr_mode != 0:
+                result = py_exc_family_repr(load_ptr(slots, 0), tag)
+            else:
+                result = py_exc_family_str(load_ptr(slots, 0), tag)
+    _object_call_release(slots)
+    return result
+
+
+def _exception_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 0)
 
 
 def _exception_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    slots = stack_alloc(3 * C_POINTER_SIZE)
-    _object_call_args(args, slots)
-    result = null()
-    if _exception_member_receiver(slots, 0, cstr("__str__")) != 0:
-        if _member_call_check(slots, cstr("BaseException"), cstr("__str__"), 0, 0) == 0:
-            result = py_exc_base_str(load_ptr(slots, 0), 0)
-    _object_call_release(slots)
-    return result
-
-
-def _keyerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # KeyError.__str__: one argument shows as its repr.
-    slots = stack_alloc(3 * C_POINTER_SIZE)
-    _object_call_args(args, slots)
-    result = null()
-    receiver = load_ptr(slots, 0)
-    keyerror = py_exc_builtin_class(4)  # PY_EXC_KEYERROR
-    if ptr_is_null(keyerror) == 0 and py_isinstance(receiver, keyerror) == 0:
-        if py_err_occurred() == 0:
-            _member_receiver_error(0, cstr("KeyError"), cstr("__str__"), receiver)
-    elif _member_call_check(slots, cstr("KeyError"), cstr("__str__"), 0, 0) == 0:
-        result = py_exc_base_str(receiver, 1)
-    _object_call_release(slots)
-    return result
+    return _exception_text_call(args, 0, 0)
 
 
 def _exception_repr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    slots = stack_alloc(3 * C_POINTER_SIZE)
-    _object_call_args(args, slots)
-    result = null()
-    if _exception_member_receiver(slots, 0, cstr("__repr__")) != 0:
-        if _member_call_check(slots, cstr("BaseException"), cstr("__repr__"), 0, 0) == 0:
-            result = py_exc_base_repr(load_ptr(slots, 0))
-    _object_call_release(slots)
-    return result
+    return _exception_text_call(args, 0, 1)
+
+
+def _keyerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 4, 0)
+
+
+def _oserror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 14)
+
+
+def _oserror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 14, 0)
+
+
+def _importerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 20)
+
+
+def _importerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 20, 0)
+
+
+def _importerror_repr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 20, 1)
+
+
+def _attributeerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 6)
+
+
+def _nameerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 10)
+
+
+def _syntaxerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 49)
+
+
+def _syntaxerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 49, 0)
+
+
+def _stopiteration_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 8)
+
+
+def _systemexit_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 53)
 
 
 def _exception_add_note_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -8073,6 +8242,27 @@ def _dict_copy_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 # ---- construction and lookup ----------------------------------------------------
 
 
+def _exception_namespace_fill(namespace, index: int, captures) -> int:
+    """Add the members of the exceptions with members of their own."""
+    if index == 5:
+        return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_oserror_init_entry, captures, cstr("__init__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_oserror_str_entry, captures, cstr("__str__"), null()), 0))
+    if index == 6:
+        return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_importerror_init_entry, captures, cstr("__init__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_importerror_str_entry, captures, cstr("__str__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_importerror_repr_entry, captures, cstr("__repr__"), null()), 0))
+    if index == 7:
+        return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_attributeerror_init_entry, captures, cstr("__init__"), null()), 0)
+    if index == 8:
+        return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_nameerror_init_entry, captures, cstr("__init__"), null()), 0)
+    if index == 9:
+        return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_syntaxerror_init_entry, captures, cstr("__init__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_syntaxerror_str_entry, captures, cstr("__str__"), null()), 0))
+    if index == 10:
+        return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_stopiteration_init_entry, captures, cstr("__init__"), null()), 0)
+    return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_systemexit_init_entry, captures, cstr("__init__"), null()), 0)
+
+
 def _builtin_namespace_build(index: int):
     """A NEW dict of native namespace ``index``'s members."""
     namespace = py_dict_new()
@@ -8096,6 +8286,8 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_keyerror_str_entry, captures, cstr("__str__"), null()), 0)
         elif index == 3 or index == 4:
             status = status | _container_namespace_fill(namespace, index, captures)
+        elif _exception_namespace_tag(index) >= 0:
+            status = status | _exception_namespace_fill(namespace, index, captures)
         else:
             status = status | _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_dict_init_entry, captures, cstr("__init__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__getitem__"), py_func_new_bound(_dict_getitem_entry, captures, cstr("__getitem__"), null()), 0)
@@ -8146,15 +8338,7 @@ def _builtin_namespace(index: int):
     if ptr_is_null(published) == 0:
         pcc_mutex_unlock(mutex)
         return published
-    bit: int = 1
-    if index == 1:
-        bit = 2
-    elif index == 2:
-        bit = 4
-    elif index == 3:
-        bit = 8
-    elif index == 4:
-        bit = 16
+    bit: int = 1 << index
     registered: int = load_i32(global_addr("pcc_builtin_namespaces_registered"), 0)
     if (registered & bit) == 0:
         handle = pcc_gc_scheduler_root_register_handle(slot)
@@ -8223,7 +8407,7 @@ def _builtin_mro_member(cls, name, include_type: int):
         m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
         if ptr_is_null(m) == 0:
             namespace_index: int = _builtin_namespace_index(m)
-            if namespace_index == 0 or namespace_index == 1:
+            if _exception_namespace_tag(namespace_index) >= 0:
                 found = _builtin_namespace_get(namespace_index, name)
         index = index + 1
     return found
@@ -9635,8 +9819,11 @@ def py_class_new_runtime_layout(name, bases, n_bases: int):
     if _runtime_native_base_count(bases, n_bases) != 0:
         return _runtime_class_over_native_bases(name, bases, n_bases, load_ptr(out, 0), layout_n)
     cls = py_class_new(name, bases, n_bases, load_ptr(out, 0), layout_n)
-    if ptr_is_null(cls) == 0 and layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
+    if ptr_is_null(cls) != 0:
+        return cls
+    if layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
+    _class_mark_builtin_roles(cls)
     return cls
 
 
@@ -9690,6 +9877,7 @@ def py_class_new_runtime_slots_layout(name, bases, n_bases: int, slot_names, n_s
         return cls
     if _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
+    _class_mark_builtin_roles(cls)
     if keep_dict != 0:
         return cls
     index = 0
@@ -10111,7 +10299,13 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     store_i32(c, PYCLASSOBJECT_N_MRO_OFFSET, mro_len)
     pcc_py_gc_minor_graph_unlock()
     c = pcc_gc_load_ptr(null(), roots)
-    payload_bases: int = _class_payload_bases(c) + _class_has_exception_base(c)
+    exception_base: int = _class_has_exception_base(c)
+    payload_bases: int = _class_payload_bases(c) + exception_base
+    if exception_base != 0:
+        # OSError, ImportError and the others with members of their own.
+        own_layouts: int = py_exc_layout_count(c)
+        if own_layouts > 1:
+            payload_bases = payload_bases + own_layouts
     if payload_bases > 1:
         py_raise_owned(py_exc_new(3, cstr("multiple bases have instance lay-out conflict")))
         return _class_construct_finish(roots, borrowed, 0)

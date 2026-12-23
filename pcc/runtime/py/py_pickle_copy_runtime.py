@@ -111,6 +111,8 @@ pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_in
 pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
 py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
 py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+py_os_error_get_field = extern("py_os_error_get_field", (c_ptr, c_int64), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
@@ -530,12 +532,45 @@ def _is_exception_instance(obj) -> int:
     return 1 if py_isinstance(obj, base) != 0 else 0
 
 
+def _exception_reduction_args(obj, args):
+    """``args`` (consumed) as __reduce__ passes them to the class: OSError
+    puts the filenames back that its constructor took out of them."""
+    if ptr_is_null(args) != 0 or _is_tuple(args) == 0 or py_tuple_len(args) != 2:
+        return args
+    state = py_exc_state(obj)
+    if ptr_is_null(state) != 0 or py_exc_member_family(obj) != 14:  # PY_EXC_OSERROR
+        return args
+    filename = py_os_error_get_field(state, 3)
+    filename2 = py_os_error_get_field(state, 4)
+    result = args
+    if ptr_is_null(filename) == 0 and _is_none(filename) == 0:
+        count: int = 3 if ptr_is_null(filename2) != 0 or _is_none(filename2) != 0 else 5
+        result = py_tuple_new(count)
+        if ptr_is_null(result) == 0:
+            index: int = 0
+            while index < 2:
+                item = py_tuple_get(args, index)
+                py_tuple_set_item(result, index, item)
+                py_decref(item)
+                index = index + 1
+            py_tuple_set_item(result, 2, filename)
+            if count == 5:
+                py_tuple_set_item(result, 3, global_load_ptr("py_None"))
+                py_tuple_set_item(result, 4, filename2)
+        py_decref(args)
+    if ptr_is_null(filename) == 0:
+        py_decref(filename)
+    if ptr_is_null(filename2) == 0:
+        py_decref(filename2)
+    return result
+
+
 def _copy_exception_new(obj, cls, memo, deep: int):
     """``cls(*args)``, a NEW reference. CPython copies an exception through
     BaseException's (type, args, __dict__) reduction: __new__ and __init__
     run again on its args, deep-copied for a deep copy, and the copy has no
     cause, context or traceback."""
-    args = py_obj_getattr(obj, cstr("args"))
+    args = _exception_reduction_args(obj, py_obj_getattr(obj, cstr("args")))
     if ptr_is_null(args) != 0:
         return null()
     if deep != 0:

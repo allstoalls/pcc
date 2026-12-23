@@ -67,7 +67,7 @@ py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_clear_exception   = extern("py_clear_exception",   (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches       = extern("py_exc_matches",       (c_ptr, c_ptr), c_int64)
-py_exc_get_message   = extern("py_exc_get_message",   (c_ptr,),       c_ptr)
+py_stop_iteration_value   = extern("py_stop_iteration_value",   (c_ptr,),       c_ptr)
 py_gc_track          = extern("py_gc_track",          (c_ptr,),         c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
@@ -806,7 +806,7 @@ def _gen_sync_build(slots) -> None:
     stop_type = py_exc_builtin_class(8)
     if py_exc_matches(load_ptr(slots, 16), stop_type) == 0:
         return
-    value = py_exc_get_message(load_ptr(slots, 16))
+    value = py_stop_iteration_value(load_ptr(slots, 16))
     if ptr_is_null(value):
         value = global_load_ptr("py_None")
     py_incref(value)
@@ -1108,7 +1108,7 @@ def _gen_close_claimed(gen):
             # Python 3.13+: close() returns the generator's return value.
             # Reuse the registered injected-exception slot for that owner
             # before clearing the StopIteration that lends its field.
-            value = py_exc_get_message(py_current_exception())
+            value = py_stop_iteration_value(py_current_exception())
             if ptr_is_null(value):
                 value = global_load_ptr("py_None")
             pcc_gc_store_root(exc_slot, value)

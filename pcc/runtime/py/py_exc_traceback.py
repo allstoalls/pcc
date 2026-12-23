@@ -1764,22 +1764,18 @@ def py_exc_handle_uncaught(exc) -> int:
     system_exit = py_exc_builtin_class(53)  # PY_EXC_SYSTEMEXIT
     if ptr_is_null(exc) == 0 and ptr_is_null(system_exit) == 0:
         if py_exc_matches(exc, system_exit) != 0:
-            code = null()
-            if _is_exception(exc) != 0:
-                code = pcc_gc_load_ptr(exc, ptr_add(exc, 24))
-            else:
-                args = py_instance_getattr(exc, cstr("code"))
-                if ptr_is_null(args) != 0:
-                    py_clear_exception()
-                else:
-                    code = args
-                    py_decref(args)
-            none = global_load_ptr("py_None")
-            if ptr_is_null(code) != 0 or ptr_eq(code, none) != 0:
+            code = py_obj_getattr(exc, cstr("code"))
+            if ptr_is_null(code) != 0:
+                py_clear_exception()
+                return 0
+            if ptr_eq(code, global_load_ptr("py_None")) != 0:
                 return 0
             if is_tagged_int(code) or _type_of(code) == PY_TYPE_INT:
-                return py_int_value_i64(code)
+                exit_status: int = py_int_value_i64(code)
+                py_decref(code)
+                return exit_status
             text = py_obj_str(code)
+            py_decref(code)
             if ptr_is_null(text) == 0:
                 raw = py_str_utf8(text)
                 if ptr_is_null(raw) == 0:

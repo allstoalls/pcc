@@ -793,11 +793,50 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
 # self write of one keeps no fixed slot: it goes through the runtime.
 _EXCEPTION_STATE_MEMBERS = ("args", "__cause__", "__context__", "__suppress_context__", "__traceback__")
 
+# The members that some builtin exceptions add (py_exc_has_member). They are in
+# the exception state of a subclass instance as well.
+_OS_ERROR_MEMBERS = ("errno", "strerror", "filename", "filename2", "characters_written")
+_IMPORT_ERROR_MEMBERS = ("name", "path", "name_from", "msg")
+_SYNTAX_ERROR_MEMBERS = ("msg", "filename", "lineno", "offset", "text", "end_lineno", "end_offset",
+                         "print_file_and_line")
+
+
+def _builtin_exception_own_members(tag: int):
+    if tag == 14 or 34 <= tag <= 48:  # OSError and its subclasses
+        return _OS_ERROR_MEMBERS
+    if tag == 20 or tag == 21:  # ImportError, ModuleNotFoundError
+        return _IMPORT_ERROR_MEMBERS
+    if tag == 6:  # AttributeError
+        return ("name", "obj")
+    if tag == 10 or tag == 63:  # NameError, UnboundLocalError
+        return ("name",)
+    if 49 <= tag <= 51:  # SyntaxError, IndentationError, TabError
+        return _SYNTAX_ERROR_MEMBERS
+    if tag == 8:  # StopIteration
+        return ("value",)
+    if tag == 53:  # SystemExit
+        return ("code",)
+    return ()
+
+
+def _is_exception_state_member(classgen, info, name: str) -> bool:
+    """Whether an instance of ``info`` keeps ``name`` in its exception state."""
+    if name in _EXCEPTION_STATE_MEMBERS:
+        return classgen._class_subclasses_exception(info)
+    if (name not in _OS_ERROR_MEMBERS and name not in _IMPORT_ERROR_MEMBERS
+            and name not in _SYNTAX_ERROR_MEMBERS and name not in ("obj", "value", "code")):
+        return False
+    for ancestor in classgen._class_ancestor_names(info):
+        tag = _builtin_exception_tag_for_base_name(ancestor)
+        if tag is not None and name in _builtin_exception_own_members(tag):
+            return True
+    return False
+
 
 def _classgen_direct_field_index(classgen, info, name: str):
     if info is None or name is None:
         return None
-    if name in _EXCEPTION_STATE_MEMBERS and classgen._class_subclasses_exception(info):
+    if _is_exception_state_member(classgen, info, name):
         return None
     if _classgen_has_dynamic_field_layout(classgen, info):
         return None
@@ -9372,7 +9411,7 @@ class ClassLowering:
 
     def declared_field_index(self, info: ClassInfo, name: str) -> Optional[int]:
         """The slot of ``name`` in the class's own layout, or None."""
-        if name in _EXCEPTION_STATE_MEMBERS and self._class_subclasses_exception(info):
+        if _is_exception_state_member(self, info, name):
             return None
         if _classgen_has_dynamic_field_layout(self, info):
             return None

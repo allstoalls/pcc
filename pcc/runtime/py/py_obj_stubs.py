@@ -111,6 +111,9 @@ py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_exc_repr_members = extern("py_exc_repr_members", (c_ptr, c_ptr), c_ptr)
+py_exc_plain_repr = extern("py_exc_plain_repr", (c_ptr,), c_ptr)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
@@ -5487,14 +5490,38 @@ def py_exc_base_str(o, key_error: int):
     return text
 
 
-@c_abi_export("py_exc_base_repr")
-def py_exc_base_repr(o):
-    """BaseException.__repr__: no user __repr__ is consulted."""
+@c_abi_export("py_exc_family_str")
+def py_exc_family_str(o, exception_family: int):
+    """``E.__str__(o)`` of the builtin exception class with tag ``exception_family`` that
+    defines one: 0 BaseException, 4 KeyError, 14 OSError, 20 ImportError or
+    49 SyntaxError. No __str__ of the program is consulted."""
+    if exception_family == 14:
+        state = py_exc_state(o)
+        if ptr_is_null(state) == 0 and (load_i32(state, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
+            return py_os_error_format(state, 0)
+    elif exception_family == 20:
+        message = py_exc_member_value(o, cstr("msg"), 20)
+        if ptr_is_null(message) == 0:
+            if _type_of(message) == PY_TYPE_STR:
+                return message
+            py_decref(message)
+    elif exception_family == 49:
+        return _syntax_error_str(o)
+    return py_exc_base_str(o, 1 if exception_family == 4 else 0)
+
+
+@c_abi_export("py_exc_family_repr")
+def py_exc_family_repr(o, exception_family: int):
+    """``E.__repr__(o)`` of the builtin exception class with tag ``exception_family``:
+    ImportError's (20) shows its name and path, BaseException's (0) does
+    not. No __repr__ of the program is consulted."""
     if ptr_is_null(o):
         return null()
     if _type_of(o) == PY_TYPE_EXC:
-        return py_exc_repr(o)
-    return _exception_instance_repr(o)
+        return py_exc_repr(o) if exception_family == 20 else py_exc_plain_repr(o)
+    if exception_family == 20:
+        return _exception_instance_repr(o)
+    return _exception_instance_base_repr(o)
 
 
 def _exception_instance_repr(o):
@@ -5725,9 +5752,7 @@ def py_obj_str(o):
     exc_base = py_exc_builtin_class(0)  # PY_EXC_BASE
     if not ptr_is_null(exc_base):
         if py_isinstance(o, exc_base) != 0:
-            if _is_syntax_error(o) != 0:
-                return _syntax_error_str(o)
-            # KeyError.__str__ shows one key as repr(key).
-            return py_exc_base_str(o, py_isinstance(o, py_exc_builtin_class(4)))  # PY_EXC_KEYERROR
+            cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+            return py_exc_family_str(o, py_class_builtin_definer(cls, null(), cstr("__str__")))
     # No user __str__: object.__str__ falls back to __repr__.
     return py_obj_repr(o)

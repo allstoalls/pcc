@@ -1343,6 +1343,12 @@ def py_exc_repr(value):
     return py_exc_repr_members(value, _exc_base_repr(value))
 
 
+@c_abi_export("py_exc_plain_repr")
+def py_exc_plain_repr(value):
+    """BaseException.__repr__ of builtin exception object ``value``."""
+    return _exc_base_repr(value)
+
+
 @c_abi_export("py_exc_repr_members")
 def py_exc_repr_members(value, base):
     """ImportError.__repr__ from BaseException's repr ``base`` (consumed) of

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
 
 from pcc.frontends.python.py_ast import (
@@ -200,8 +201,6 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
     "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | NATIVE_BYTES_SPECIAL_MEMBERS,
     "bytearray": (NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS
                   | NATIVE_BYTEARRAY_SPECIAL_MEMBERS | NATIVE_BYTEARRAY_BOUND_MEMBERS),
-    "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
-    "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "object": NATIVE_OBJECT_NAMESPACE_MEMBERS,
     "type": frozenset(("__call__", "__init__")),
 }
@@ -1222,6 +1221,10 @@ class UnaryCallLoweringMixin:
             # runtime call's error path.
             return self._emit_owned_operand_runtime_call(expr, "py_float_fromhex", 1)
         native_members = _NATIVE_BUILTIN_TYPE_MEMBERS.get(builtin_name, frozenset())
+        if builtin_exc_tag_or_missing(builtin_name) >= 0:
+            # Every builtin exception has BaseException's members: its own
+            # __init__ or __str__, or the one it inherits.
+            native_members = NATIVE_EXCEPTION_NAMESPACE_MEMBERS
         if ((attr.name in native_members or attr.name in _NATIVE_METACLASS_TYPE_MEMBERS
                 # frozenset is native throughout: its type object answers a
                 # missing member with CPython's AttributeError.

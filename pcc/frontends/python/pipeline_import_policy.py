@@ -331,7 +331,11 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # string constants use direct lowering. Template and capwords need
     # the module's Python definitions in both import modes.
     # Dynamic lookups on builtins read the shared module namespace.
-    {"builtins", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    # ``copy``: builtin dispatch owns the calls ``copy.copy(x)`` and
+    # ``copy.deepcopy(x)``. The functions as values, as in
+    # ``for f in (copy.copy, copy.deepcopy)``, ``copy.replace`` and
+    # ``copy.Error`` are the provider's.
+    {"builtins", "copy", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
      "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect", "sys"}
 )
 

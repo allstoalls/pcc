@@ -102,8 +102,10 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
-py_exc_bind_keywords = extern("py_exc_bind_keywords", (c_ptr, c_ptr, c_ptr), c_int64)
+py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
+py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr, c_ptr), c_int64)
+py_super_getattr = extern("py_super_getattr", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -1943,23 +1945,32 @@ def _builtin_init_dict(slots, tokens) -> int:
     return 0
 
 
-def _builtin_init_exception(slots, tokens) -> int:
-    # Keywords: the members of the ImportError, AttributeError or NameError
-    # family the initializing class belongs to; any other is CPython's
-    # TypeError, named after the receiver's type.
-    if py_exc_bind_keywords(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE),
-                            load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE),
-                            load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)) != 0:
-        return -1
-    # args is BaseException's data member: it lives in the instance's
-    # exception state, never in a field or the instance dict.
-    rc: int = py_exc_state_setattr(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE),
-                                   cstr("args"), load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE))
+def _builtin_init_exception(slots, family: int) -> int:
+    rc: int = py_exc_init(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), family,
+                          load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE),
+                          load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE))
     if rc == 0:
         return 0
     if py_err_occurred() == 0:
         py_raise_owned(py_exc_new(3, cstr("BaseException.__init__ requires an exception")))
     return -1
+
+
+def _builtin_init_next(slots) -> int:
+    """Call the __init__ that super() finds in a class of the program."""
+    method = py_super_getattr(null(), load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE),
+                              load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), cstr("__init__"))
+    if ptr_is_null(method) != 0:
+        return -1
+    kwargs = load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)
+    if ptr_is_null(kwargs) == 0 and _type_of(kwargs) == PY_TYPE_NONE:
+        kwargs = null()
+    result = py_obj_call(method, load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE), kwargs)
+    py_decref(method)
+    if ptr_is_null(result) != 0:
+        return -1
+    py_decref(result)
+    return 0
 
 
 def _builtin_init_validate(slots, tokens) -> int:
@@ -2028,7 +2039,17 @@ def _builtin_init_dispatch(receiver_slot, from_slot, args_slot, kwargs_slot, kin
             elif ptr_is_null(kwargs) == 0 and _type_of(kwargs) != PY_TYPE_NONE and _type_of(kwargs) != PY_TYPE_DICT:
                 status = _builtin_init_error(cstr("initializer keywords must be a dict"))
         if status == 0:
-            status = _builtin_init_dict(slots, tokens) if kind == 1 else _builtin_init_exception(slots, tokens)
+            # The next __init__ in the receiver's MRO: a subclass with more
+            # bases can put one ahead of the builtin this class derives from.
+            definer: int = py_class_builtin_definer(
+                load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE),
+                load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE), cstr("__init__"))
+            if definer < 0:
+                status = _builtin_init_next(slots)
+            elif kind == 1:
+                status = _builtin_init_dict(slots, tokens)
+            else:
+                status = _builtin_init_exception(slots, definer)
     if status != 0:
         _builtin_init_error(cstr("builtin-base initialization failed without an exception"))
     _builtin_init_close(slots, tokens, handles, count, suspended)

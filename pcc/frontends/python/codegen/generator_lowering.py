@@ -895,7 +895,7 @@ def emit_generator_may_park_child(
 
     host.builder.position_at_end(completed_bb)
     result_obj = host.builder.call(
-        host.runtime["py_exc_get_message"],
+        host.runtime["py_stop_iteration_value"],
         [current_exc],
         name=host._fresh("vthread.delegate.result.borrowed"),
     )

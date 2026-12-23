@@ -80,8 +80,8 @@ class DictMemory(Memory):
             "store_i8": self.write,
             "unsigned_div_i64": lambda value, divisor: (value & ((1 << 64) - 1)) // divisor,
             "py_exc_new": self.exception,
-            "py_exc_bind_keywords": self.bind_exception_keywords,
-            "py_exc_state_setattr": self.set_exception_state,
+            "py_class_builtin_definer": self.builtin_definer,
+            "py_exc_init": self.init_exception,
             "py_hash_key_error": self.hash_key_error,
             "py_obj_issubclass": lambda cls, base: int(cls is base),
             "py_obj_getattr": self.getattr, "py_obj_getitem": self.getitem,
@@ -109,22 +109,21 @@ class DictMemory(Memory):
                 node.decorator_list = []
             exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), self.ns)
 
-    def bind_exception_keywords(self, receiver, cls, kwargs):
+    def builtin_definer(self, cls, origin, name):
+        # No class of the program comes between the receiver's class and the
+        # builtin base here.
+        assert all(obj.alive and obj.leases > 0 for obj in (cls, origin)) and name == "__init__"
+        return 0
+
+    def init_exception(self, receiver, family, args, kwargs):
         self.collect("callback")
-        assert all(obj.alive and obj.leases > 0 for obj in (receiver, cls, kwargs))
-        assert self.read(receiver, abi.PYINSTANCEOBJECT_CLS_OFFSET) is cls
+        assert all(obj.alive and obj.leases > 0 for obj in (receiver, args, kwargs))
+        assert family == 0 and args.tag == abi.PY_TYPE_TUPLE
         try:
-            Exception.__init__(self.exception_state, **self.unwrap(kwargs))
+            Exception.__init__(self.exception_state, *self.unwrap(args), **self.unwrap(kwargs))
         except TypeError as exc:
             self.error = (3, str(exc))
             return -1
-        return 0
-
-    def set_exception_state(self, receiver, name, value):
-        self.collect("callback")
-        assert receiver.alive and receiver.leases > 0 and value.alive and value.leases > 0
-        assert name == "args" and value.tag == abi.PY_TYPE_TUPLE
-        self.exception_state.args = self.unwrap(value)
         return 0
 
     def read_byte(self, value, offset):
