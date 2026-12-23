@@ -11,6 +11,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListExpr, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
+from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step
 from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import (
@@ -1216,6 +1217,7 @@ class ForLoopLoweringMixin:
             kind, container, generators, tuple_unpacks, level, element_expr, key_expr, value_expr = comprehension
             self._emit_comprehension_after_bind(kind, container, generators, tuple_unpacks, level,
                                                 element_expr, key_expr, value_expr)
+            emit_loop_step(self, step, done)
         if not self._builder_block_is_terminated():
             self.builder.branch(step)
         self.builder.position_at_end(step)
@@ -3229,8 +3231,7 @@ class ForLoopLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
 
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(alloca, name=self._fresh(target_name))
@@ -3303,8 +3304,7 @@ class ForLoopLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(latch_bb)
+        emit_loop_step(self, latch_bb, end_bb)
         self.builder.position_at_end(latch_bb)
         self._emit_thread_safepoint()
         self.builder.branch(cond_bb)

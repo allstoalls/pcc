@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.class_body_scope import (
     enter_class_nested_scope,
     leave_class_nested_scope,
 )
+from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step, new_stop_flag
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_begin_dict_watch,
@@ -317,6 +318,10 @@ class ComprehensionLoweringMixin:
                 generators[first] = (tgt0, iter0_safe, ifs0, async0)
 
         class_scope = enter_class_nested_scope(self)
+        outer_stop = self._comprehension_stop
+        self._comprehension_stop = None
+        if kind in ("any", "all") or self._first_item_source is expr:
+            self._comprehension_stop = new_stop_flag(self)
         try:
             return self._emit_comprehension_scope(
                 expr, kind, generators, tuple_unpacks, comp_bound_names,
@@ -325,6 +330,7 @@ class ComprehensionLoweringMixin:
                 val_expr if kind == "dict" else None,
             )
         finally:
+            self._comprehension_stop = outer_stop
             leave_class_nested_scope(self, class_scope)
 
     def _emit_comprehension_scope(
@@ -400,10 +406,12 @@ class ComprehensionLoweringMixin:
                 [],
                 name=self._fresh("dictcomp"),
             )
+        elif kind in ("any", "all"):
+            container = None  # the answer is the stop flag
         else:
             raise NotImplementedError(f"comprehension kind {kind!r} not supported")
 
-        output_slot = self._slot_call_result_sink(expr)
+        output_slot = None if container is None else self._slot_call_result_sink(expr)
         output_lease = None
         if output_slot is not None:
             self._publish_slot_call_owned(output_slot, container, label="comprehension result")
@@ -415,7 +423,9 @@ class ComprehensionLoweringMixin:
         outer_cpy_error = getattr(self, "_cpy_operand_cleanup_block", None)
         error_target = outer_error if outer_error is not None else self._ensure_fn_err_exit()
         scope_error = self.current_function.append_basic_block(self._fresh("comp.scope.error"))
-        if output_slot is not None:
+        if container is None:
+            self._try_err_block = scope_error
+        elif output_slot is not None:
             self._try_err_block = self._slot_call_cleanup_block(
                 (), scope_error, ((output_slot, output_lease),),
             )
@@ -508,6 +518,9 @@ class ComprehensionLoweringMixin:
                     exact_flags.pop(nm, None)
                 else:
                     exact_flags[nm] = prior_exact
+        if container is None:
+            decided = self.builder.load(self._comprehension_stop, name=self._fresh(kind + ".result"))
+            return decided if kind == "any" else self.builder.not_(decided, name=self._fresh("all.result"))
         if output_slot is not None:
             # One collector: an address lease is token 0 and its release answers 0.
             released = ir.Constant(_I64, 0)
@@ -829,8 +842,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
 
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(idx_slot, name=self._fresh("enum.idx2"))
@@ -998,8 +1010,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(idx_slot, name=self._fresh("comp.idx2"))
         nxt = self.builder.add(
@@ -1095,8 +1106,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(idx_slot, name=self._fresh("comp.obj.idx2"))
         nxt = self.builder.add(
@@ -1206,8 +1216,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(header_bb)
+        emit_loop_step(self, header_bb, end_bb)
 
         self.builder.position_at_end(maybe_end_bb)
         current_exc = self.builder.call(
@@ -1562,8 +1571,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
 
         self.builder.position_at_end(step_bb)
         self.builder.branch(cond_bb)

@@ -24,6 +24,7 @@ from pcc.frontends.python.py_ast import (
     TupleType,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.comprehension_stop import is_generator_loop
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_FLOAT, PY_TYPE_STR
 
 
@@ -589,6 +590,8 @@ class NumericBuiltinLoweringMixin:
         with CPython's short circuit, so generators, sets, strings, map
         objects and user iterables stop exactly where CPython stops.
         """
+        if is_generator_loop(expr.args[0]) and not expr.kwargs:
+            return self._emit_comprehension(expr.args[0], name)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block

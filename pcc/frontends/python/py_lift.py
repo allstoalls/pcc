@@ -1185,7 +1185,7 @@ class _Lifter:
         args: list[pa.Expr] = []
         kwargs: list[tuple[str, pa.Expr]] = []
         operand_order: list[tuple[str, int]] = []
-        consumed = _consumes_its_iterable(e.func)
+        consumed = self._consumes_its_iterable(e.func)
         for a in e.args:
             if isinstance(a, tuple) and len(a) == 4 and a[0] == "__pcc_kwarg__":
                 kwargs.append((a[1], self.lift_expr(a[2])))
@@ -1315,6 +1315,20 @@ class _Lifter:
         body = self.lift_expr(e.body)
         self.generator_functions = enclosing_functions
         return pa.Lambda(self._espan(e), _DYN, args, body)
+
+    def _consumes_its_iterable(self, func) -> bool:
+        if isinstance(func, pp._Name):
+            name = _node_ident(func)
+            if name not in _CONSUMING_BUILTINS:
+                return False
+            # A function of the program under the same name sees the generator.
+            for scope in self.marker_scopes:
+                if name in scope[1]:
+                    return False
+            return True
+        if isinstance(func, pp._Attr):
+            return _node_attr_name(func) in _CONSUMING_METHODS
+        return False
 
     def _e_Comp(self, e: pp._Comp, consumed: bool = False) -> pa.Call:
         # No first-class comprehension node — lower to a sentinel Call
@@ -1490,21 +1504,13 @@ class _Lifter:
         )
 
 
-# Callables that read an iterable argument to its end, or for all, any and next
-# as far as they need, and never let the program see it.
+# Callables that read an iterable argument to its end and never let the program
+# see it. The loops made for all, any and next stop at the deciding item.
 _CONSUMING_BUILTINS = frozenset((
     "all", "any", "bytearray", "bytes", "dict", "frozenset", "list", "max", "min", "next", "set",
     "sorted", "sum", "tuple",
 ))
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
-
-
-def _consumes_its_iterable(func) -> bool:
-    if isinstance(func, pp._Name):
-        return _node_ident(func) in _CONSUMING_BUILTINS
-    if isinstance(func, pp._Attr):
-        return _node_attr_name(func) in _CONSUMING_METHODS
-    return False
 
 
 # Map a lifted type-expression AST node to a pcc ``Type``. Best effort;
