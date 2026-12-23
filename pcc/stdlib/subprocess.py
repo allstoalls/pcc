@@ -182,9 +182,31 @@ def _run_redirected(args, check, stdout, stderr, timeout, text, encoding,
     return result
 
 
+def _run_shell(command, check, options) -> CompletedProcess:
+    import sys
+    if sys.platform == "win32":
+        raise NotImplementedError("subprocess shell= is not implemented on Windows")
+    args = ["/bin/sh", "-c"]
+    if isinstance(command, (str, bytes)):
+        args.append(command)
+    else:
+        args.extend(command)
+    try:
+        result = run(args, **options)
+    except TimeoutExpired as error:
+        error.cmd = command
+        raise
+    # The caller sees its own command, not the shell invocation.
+    result.args = command
+    if check:
+        result.check_returncode()
+    return result
+
+
 def run(
     args,
     *,
+    shell=False,
     check=False,
     capture_output=False,
     text=False,
@@ -203,6 +225,12 @@ def run(
         raise NotImplementedError("subprocess input= is not implemented")
     if kwargs:
         raise NotImplementedError("subprocess advanced options are not implemented")
+    if shell:
+        return _run_shell(args, check, dict(
+            capture_output=capture_output, text=text, stdout=stdout, stderr=stderr,
+            timeout=timeout, encoding=encoding, errors=errors,
+            universal_newlines=universal_newlines, env=env, cwd=cwd,
+        ))
     if capture_output:
         if stdout is not None or stderr is not None:
             raise ValueError(

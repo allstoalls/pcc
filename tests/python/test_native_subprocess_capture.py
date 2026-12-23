@@ -14,6 +14,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 
 PROGRAM = r'''
 import os
@@ -136,3 +138,39 @@ def test_native_subprocess_run_captures_like_cpython(tmp_path):
         )
         assert native.returncode == 0, f"GC{backend}: {native.stderr}"
         assert native.stdout == ref.stdout, f"GC{backend}"
+
+
+SHELL_PROGRAM = r"""
+import os
+import subprocess
+
+result = subprocess.run("printf 'a b' | tr a-z A-Z; exit 4", shell=True, capture_output=True, text=True)
+print(result.returncode, repr(result.stdout), repr(result.stderr), result.args)
+result = subprocess.run(["printf '%s-' $0 $1", "x", "y z"], shell=True, capture_output=True, text=True)
+print(result.returncode, repr(result.stdout), result.args)
+environment = dict(os.environ, PCC_SHELL_PROBE="kept")
+result = subprocess.run('echo "$PCC_SHELL_PROBE" >&2', shell=True, env=environment, stderr=subprocess.PIPE)
+print(result.returncode, result.stdout, repr(result.stderr))
+print(repr(subprocess.check_output("echo out", shell=True, text=True)))
+try:
+    subprocess.run("exit 7", shell=True, check=True)
+except subprocess.CalledProcessError as error:
+    print(error.returncode, error.cmd)
+try:
+    subprocess.run("sleep 5", shell=True, capture_output=True, timeout=0.2)
+except subprocess.TimeoutExpired as error:
+    print(error.cmd, error.timeout)
+"""
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_native_shell_commands_match_cpython(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source, program = tmp_path / "shell.py", tmp_path / "shell.out"
+    source.write_text(SHELL_PROGRAM)
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert expected.returncode == 0, expected.stderr
+    compile_python(str(source), str(program), ir_scaffold_mode="on")
+    native = subprocess.run([str(program)], capture_output=True, text=True, timeout=60)
+    assert (native.returncode, native.stdout, native.stderr) == (0, expected.stdout, "")
