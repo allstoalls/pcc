@@ -836,11 +836,52 @@ is not freed there but by its last release, so a class that a dead list or
 closure cell named was never freed. A cleared reference to a class now gives its
 count back.
 
+#### Threads, locks and counts
+
+`python -m pcc.proof.extract_world` translates how the runtime stops the world:
+registering a thread, the poll, asking for a stop and waiting for the others,
+the resume, a blocking region and leaving for good. Each part under the world's
+lock is one step of [a protocol](../../pcc/proof/world_stop.py) with any number
+of threads. For every run of the protocol, of any length:
+
+| Theorem | What it says |
+| --- | --- |
+| [`nobody_else`](../../pcc/proof/world_runs.py) | While a stop is held, no thread but its owner runs |
+| [`collector_sees`](../../pcc/proof/world_runs.py) | The owner has then seen every write that any thread made before |
+| [`others_see`](../../pcc/proof/world_runs.py) | A thread that runs after the stop has seen every write made during it |
+| [`ask_follows`, `poll_follows`, ...](../../pcc/proof/world_conforms.py) | Each translated part takes only steps of the protocol |
+
+[The proofs about orders](../../pcc/proof/orders.py) assume nothing of a relaxed
+atomic. `holder_sees` says that who takes a spin lock has seen all that was done
+under it. `last_sees` says that the thread that drops the last reference to an
+object has seen every use of it, so the free races with none.
+`python -m pcc.proof.extract_orders` lists the order of every lock and of every
+decrement in the runtime, and those are the orders that the theorems ask for.
+
+The proof of the protocol found an error. A native extension may call
+`PyGILState_Ensure` between `Py_BEGIN_ALLOW_THREADS` and its end. On a thread
+that the runtime knew already this did nothing, so the thread used objects while
+it was still counted as blocked, and a collection could run beside it. The call
+now attaches the thread and the matching release detaches it. A thread in a
+blocking region that asks for a stop, or would park, aborts: it would be
+counted twice.
+
+[The tests](../../tests/proof/test_world_stop.py) repeat both translations and
+refuse fourteen wrong edits. They also refuse a function outside these parts
+that writes one of the protocol's words.
+
+Assumed here: the platform's mutex excludes other threads and publishes what was
+done under it, and each part is called by a thread in the state that its theorem
+names. The epoch is unbounded. The generated file lists the statements that the
+translation leaves out, which are signals, traces and root snapshots. Not proved:
+that a stop is reached in the end, that the runtime reads and writes a container
+only under its lock, and that a borrowed reference is covered by a counted one.
+
 Not proved yet about the source: that the state after the selection, the holds,
 the finalizers and the weak references meets the premises of the disposal, and
-steps 4 to 6 above. The world resumes after the freeing loop, but the theorem
+steps 4 and 6 above. The world resumes after the freeing loop, but the theorem
 lets nothing run between the four loops. That the draining and the release may
-run beside other threads is part of step 6. The translation leaves out weak
+run beside other threads is the open part of step 5. The translation leaves out weak
 references, the list and the index of nodes during the disposal, an object's own
 tracking bits, and the lengths and hash words that a container keeps beside its
 slots. A release that reaches zero starts an ordinary deallocation, which is

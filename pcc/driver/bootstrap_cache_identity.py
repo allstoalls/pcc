@@ -74,10 +74,12 @@ _FRONTEND_IRRELEVANT_PREFIXES = (
 _FRONTEND_IRRELEVANT_FILES = frozenset(MACHO_LINK_SOURCE_PATHS)
 
 
-# Theorems about the runtime's collector, the model of memory that they use and
-# the translator that reads its source. The compiler loads ``pcc.proof`` to
+# Theorems about the runtime's collector and its threads, the models that they
+# use and the translators that read its source. The compiler loads ``pcc.proof`` to
 # check a loop's certificate, and that proof imports none of them.
-_COLLECTOR_THEOREMS = ("pcc/proof/collector_", "pcc/proof/memory.py", "pcc/proof/extract.py")
+_COLLECTOR_THEOREMS = (
+    "pcc/proof/collector_", "pcc/proof/memory.py", "pcc/proof/extract", "pcc/proof/world_", "pcc/proof/order",
+)
 
 
 def _is_frontend_relevant(relative: str) -> bool:

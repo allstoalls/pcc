@@ -29,7 +29,7 @@ def proof_modules():
     library = sorted(PROOF.glob("*.py"))
     checked = [
         path for path in library
-        if "from pcc.proof.runtime import" in path.read_text("utf-8") and path.name != "extract.py"
+        if "from pcc.proof.runtime import" in path.read_text("utf-8") and not path.name.startswith("extract")
     ]
     checked += sorted((EDITIONS / "church_turing").glob("[a-z]*.py"))
     # A certificate holds what a module imports as well, so the modules that no other one imports cover all of them.
