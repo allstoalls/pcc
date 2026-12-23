@@ -46,6 +46,8 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
+    logical_shift_right_i64,
     malloc,
     memset,
     null,
@@ -58,6 +60,7 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_ptr,
+    wrapping_mul_i64,
 )
 
 py_incref            = extern("py_incref",            (c_ptr,),                     c_void)
@@ -651,11 +654,10 @@ def py_frozenset_from_iterable(src):
 
 
 def _frozenset_shuffle(h: int) -> int:
-    return ((h ^ 89869747) ^ (h << 16)) * 3644798167
-
-
-def _shift_right_logical(value: int, count: int) -> int:
-    return (value >> count) & ((1 << (64 - count)) - 1)
+    # 64-bit arithmetic that wraps. ``<<`` and ``*`` on an int widen to a heap
+    # integer past 64 bits, which cannot be made under the graph lock.
+    mixed: int = h ^ 89869747 ^ logical_shift_left_i64(h, 16)
+    return wrapping_mul_i64(mixed, 3644798167)
 
 
 @c_abi_export("py_frozenset_hash")
@@ -678,8 +680,8 @@ def py_frozenset_hash(s) -> int:
         slot = slot + 1
     _set_read_unlock(s)
     hash_value = hash_value ^ ((size + 1) * 1927868237)
-    hash_value = hash_value ^ _shift_right_logical(hash_value, 11) ^ _shift_right_logical(hash_value, 25)
-    hash_value = hash_value * 69069 + 907133923
+    hash_value = hash_value ^ logical_shift_right_i64(hash_value, 11) ^ logical_shift_right_i64(hash_value, 25)
+    hash_value = wrapping_mul_i64(hash_value, 69069) + 907133923
     if hash_value == -1:
         return 590923713
     return hash_value
