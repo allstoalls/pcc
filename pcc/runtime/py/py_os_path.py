@@ -1282,6 +1282,20 @@ def py_os_path_abspath(path):
     return pcc_gc_take_slot(ptr_add(slots, 16))
 
 
+def _windows_join_owned(head, tail):
+    """Join two strings and release the caller's references to them."""
+    joined = null()
+    parts = py_tuple_new(2)
+    if not ptr_is_null(parts):
+        py_tuple_set_item(parts, 0, head)
+        py_tuple_set_item(parts, 1, tail)
+        joined = _windows_join(parts)
+        py_decref(parts)
+    py_decref(head)
+    py_decref(tail)
+    return joined
+
+
 def _windows_expanduser(item):
     data = ptr_add(item, 40)
     size: int = load_i64(item, 16)
@@ -1299,13 +1313,10 @@ def _windows_expanduser(item):
         if ptr_is_null(homepath):
             return py_str_new(data, size)
         drive = getenv(cstr("HOMEDRIVE"))
-        parts = py_tuple_new(2)
-        if ptr_is_null(parts):
-            return null()
-        py_tuple_set_item(parts, 0, py_str_new(drive, 0 if ptr_is_null(drive) else _path_cstr_len(drive)))
-        py_tuple_set_item(parts, 1, py_str_new(homepath, _path_cstr_len(homepath)))
-        home = _windows_join(parts)
-        py_decref(parts)
+        home = _windows_join_owned(
+            py_str_new(drive, 0 if ptr_is_null(drive) else _path_cstr_len(drive)),
+            py_str_new(homepath, _path_cstr_len(homepath)),
+        )
     if ptr_is_null(home):
         return null()
     if end > 1:
@@ -1326,14 +1337,9 @@ def _windows_expanduser(item):
             if not valid:
                 py_decref(home)
                 return py_str_new(data, size)
-            parts = py_tuple_new(2)
-            if ptr_is_null(parts):
-                py_decref(home)
-                return null()
-            py_tuple_set_item(parts, 0, py_os_path_dirname(home))
-            py_tuple_set_item(parts, 1, py_str_new(ptr_add(data, 1), target_len))
-            replacement = _windows_join(parts)
-            py_decref(parts)
+            replacement = _windows_join_owned(
+                py_os_path_dirname(home), py_str_new(ptr_add(data, 1), target_len)
+            )
             py_decref(home)
             home = replacement
             if ptr_is_null(home):
