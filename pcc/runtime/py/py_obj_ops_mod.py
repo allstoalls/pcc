@@ -47,6 +47,8 @@ fmod_c = extern("fmod", (c_double, c_double), c_double)
 pcc_numeric_float_from_bits = extern("pcc_numeric_float_from_bits", (c_int64,), c_double)
 py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
 py_bytes_mod = extern("py_bytes_mod", (c_ptr, c_ptr), c_ptr)
+pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+pcc_capi_cext_binary_number = extern("pcc_capi_cext_binary_number", (c_ptr, c_ptr, c_int64), c_ptr)
 py_user_binop_dispatch = extern("py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 
@@ -97,6 +99,8 @@ def py_obj_mod(a, b):
                 py_raise_owned(py_exc_new(19, cstr("float modulo result allocation failed")))
             return null()
         return result
+    if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
+        return pcc_capi_cext_binary_number(a, b, 3)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START

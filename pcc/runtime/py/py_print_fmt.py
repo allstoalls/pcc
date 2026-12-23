@@ -65,6 +65,7 @@ py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 fflush = extern("fflush", (c_ptr,), c_int32)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -91,8 +92,6 @@ py_format_try_cpy_object_into_fd = extern(
 )
 # Render a numpy / C-extension scalar by driving its own tp_repr slot (NOT
 # PyObject_Repr, which routes back to pcc and raises for a foreign object).
-pcc_capi_cext_object_repr = extern("pcc_capi_cext_object_repr", (c_ptr,), c_ptr)
-pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 
 
 def _type_of(obj) -> int:
@@ -431,16 +430,14 @@ def _format(o) -> None:
         # "<object tag=N>".
         held = _print_buffer_release()
         s = py_obj_str(o)
-        if ptr_is_null(s) != 0:
-            # numpy / C-extension scalar (e.g. an ndarray element): py_obj_str
-            # has no pcc dispatch for it, so drive its own tp_repr slot rather
-            # than printing the opaque <object tag=N>.
-            if pcc_capi_is_cext_type_tag(tag) != 0:
-                s = pcc_capi_cext_object_repr(o)
         # The CPython-object renderer writes to fd 1 itself.
         rendered: int = 0
         if ptr_is_null(s) != 0:
-            rendered = py_format_try_cpy_object_into_fd(1, o, tag)
+            if py_err_occurred() != 0:
+                # __str__ raised: print writes nothing for this argument.
+                rendered = 1
+            else:
+                rendered = py_format_try_cpy_object_into_fd(1, o, tag)
         _print_buffer_reacquire(held)
         if ptr_is_null(s) == 0:
             _format_str(s)

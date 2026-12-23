@@ -33,7 +33,7 @@ from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
 from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYMEMORYVIEWOBJECT_BASE_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
-from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
 from pcc.unsafe import (
     atomic_load_i32,
     cstr,
@@ -102,6 +102,9 @@ py_dict_contains     = extern("py_dict_contains",     (c_ptr, c_ptr),           
 py_dict_get          = extern("py_dict_get",          (c_ptr, c_ptr),              c_ptr)
 py_set_contains      = extern("py_set_contains",      (c_ptr, c_ptr),              c_int64)
 py_set_tables_equal = extern("py_set_tables_equal", (c_ptr, c_ptr), c_int64)
+py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
+py_bound_method_self = extern("py_bound_method_self", (c_ptr,), c_ptr)
+py_obj_identity_hash = extern("py_obj_identity_hash", (c_ptr,), c_int64)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_frozenset_hash = extern("py_frozenset_hash", (c_ptr,), c_int64)
 
@@ -143,7 +146,7 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_user_abs_dispatch = extern("py_user_abs_dispatch", (c_ptr,),                    c_ptr)
 py_complex_abs = extern("py_complex_abs", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,),       c_int64)
-pcc_capi_cext_absolute = extern("pcc_capi_cext_absolute", (c_ptr,),               c_ptr)
+pcc_capi_cext_unary_number = extern("pcc_capi_cext_unary_number", (c_ptr, c_int64), c_ptr)
 pcc_capi_cext_object_hash = extern("pcc_capi_cext_object_hash", (c_ptr, c_ptr), c_int64)
 pcc_capi_cext_object_contains = extern(
     "pcc_capi_cext_object_contains", (c_ptr, c_ptr), c_int64
@@ -645,7 +648,9 @@ def py_obj_abs(o):
     if tag == PY_TYPE_COMPLEX:
         return py_complex_abs(o)
     if pcc_capi_is_cext_type_tag(tag) != 0:
-        return pcc_capi_cext_absolute(o)
+        magnitude = pcc_capi_cext_unary_number(o, 64)
+        if ptr_is_null(magnitude) == 0 or py_err_occurred() != 0:
+            return magnitude
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
         r = py_user_abs_dispatch(o)
         if ptr_is_null(r) == 0:
@@ -713,6 +718,27 @@ def _complex_numeric_equal(z, other, tag: int) -> int:
         # Converting a wide integer to double can lose low bits or overflow.
         return 1 if imag == 0.0 and py_int_f64_cmp(other, real) == 0 else 0
     return -1
+
+
+def _bound_methods_equal(a, b) -> int:
+    """method_richcompare: the same function bound to the same object."""
+    a_function = py_bound_method_function(a)
+    b_function = py_bound_method_function(b)
+    equal: int = 0
+    if ptr_is_null(a_function) == 0 and ptr_is_null(b_function) == 0 and ptr_eq(a_function, b_function) != 0:
+        a_self = py_bound_method_self(a)
+        b_self = py_bound_method_self(b)
+        if ptr_eq(a_self, b_self) != 0:
+            equal = 1
+        if ptr_is_null(a_self) == 0:
+            py_decref(a_self)
+        if ptr_is_null(b_self) == 0:
+            py_decref(b_self)
+    if ptr_is_null(a_function) == 0:
+        py_decref(a_function)
+    if ptr_is_null(b_function) == 0:
+        py_decref(b_function)
+    return equal
 
 
 @c_abi_export("py_obj_eq_value")
@@ -884,6 +910,9 @@ def py_obj_eq_value(a, b) -> int:
     if ta == PY_TYPE_SET and tb == PY_TYPE_SET:
         return py_set_tables_equal(a, b)
 
+    if ta == PY_TYPE_FUNC and tb == PY_TYPE_FUNC:
+        return _bound_methods_equal(a, b)
+
     if ta == PY_TYPE_VALUEBOX:                     # VALUEBOX
         if tb == PY_TYPE_VALUEBOX:
             cls_a = pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET))
@@ -997,6 +1026,18 @@ def py_obj_hash(o) -> int:
         if h == -1:
             return -2
         return h
+    if tag == PY_TYPE_FUNC:
+        # method_hash: a bound method is made anew by every lookup.
+        function = py_bound_method_function(o)
+        if ptr_is_null(function) == 0:
+            bound_hash: int = py_obj_identity_hash(function)
+            py_decref(function)
+            receiver = py_bound_method_self(o)
+            if ptr_is_null(receiver) == 0:
+                if is_tagged_int(receiver) == 0:
+                    bound_hash = bound_hash ^ py_obj_identity_hash(receiver)
+                py_decref(receiver)
+            return -2 if bound_hash == -1 else bound_hash
     if tag == PY_TYPE_INT:                      # INT
         return _hash_bigint(o)
     if tag == PY_TYPE_FLOAT:                      # FLOAT
@@ -1183,6 +1224,7 @@ def _order_message_type(message, length: int, obj) -> int:
     return length
 
 
+@c_abi_export("py_raise_order_type_error")
 def _order_type_error(a, b, op: int) -> None:
     # CPython: "'<' not supported between instances of 'int' and 'str'".
     message = stack_alloc(320)

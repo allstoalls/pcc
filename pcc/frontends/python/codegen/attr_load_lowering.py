@@ -599,121 +599,20 @@ class AttrLoadLoweringMixin:
 
     def _emit_bound_class_method_value(
         self,
-        owner_info,
+        info,
         method_name: str,
-        method_fn: ir.Function,
         receiver_cls: ir.Value,
     ) -> ir.Value:
-        ast_fd = self.class_lowering._find_method_def(owner_info.name, method_name)
-        runtime_args = tuple(a for a in ast_fd.args if a.name != "") if ast_fd else ()
-        user_args = runtime_args[1:] if runtime_args else ()
-        adapter_name = (
-            f"user_{self._module_symbol_suffix(self.ast_module.name or 'mod')}"
-            f"_{owner_info.name}_{method_name}_classmethod_attr_adapter"
+        """``Class.method`` of a classmethod: the bound method the class gives,
+        whose ``__func__`` is the function in the class namespace."""
+        value = self.builder.call(
+            self.runtime[self.class_lowering.class_accessor(info, "py_class_getattr")],
+            [receiver_cls, self._attr_name_ptr(method_name)],
+            name=self._fresh("bound." + method_name + ".classmethod"),
         )
-        existing = self.module.globals.get(adapter_name)
-        if isinstance(existing, ir.Function):
-            adapter = existing
-        else:
-            adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
-            adapter = ir.Function(self.module, adapter_ty, name=adapter_name)
-            adapter.linkage = "internal"
-            saved_builder = self.builder
-            entry = adapter.append_basic_block(name="entry")
-            self.builder = ir.IRBuilder(entry)
-
-            bound_cls = self.builder.call(
-                self.runtime["py_tuple_get"],
-                [adapter.args[0], ir.Constant(_I64, 0)],
-                name="bound.cls",
-            )
-            forwarded: list[ir.Value] = [bound_cls]
-            for i, ast_arg in enumerate(user_args):
-                arg_obj = self.builder.call(
-                    self.runtime["py_tuple_get"],
-                    [adapter.args[1], ir.Constant(_I64, i)],
-                    name=f"arg.{i}",
-                )
-                param_idx = i + 1
-                param_ir_ty = method_fn.args[param_idx].type
-                target_ty = ast_arg.annotation or DynType(name="dyn")
-                if isinstance(param_ir_ty, ir.PointerType):
-                    forwarded.append(arg_obj)
-                else:
-                    forwarded.append(
-                        marshal.marshal_from_object(
-                            self.builder,
-                            self.module,
-                            self.runtime,
-                            arg_obj,
-                            target_ty,
-                        )
-                    )
-
-            ret_ty = method_fn.function_type.return_type
-            if isinstance(ret_ty, ir.VoidType):
-                self.builder.call(method_fn, forwarded)
-                marshal.emit_null_return_if_raised(self.builder, self.runtime, adapter)
-                none_gv = declare_runtime_global(self.module, "py_None")
-                self.builder.ret(self.builder.load(none_gv, name="none"))
-            else:
-                result = self.builder.call(method_fn, forwarded, name="result")
-                if isinstance(ret_ty, ir.PointerType):
-                    self.builder.ret(result)
-                else:
-                    marshal.emit_null_return_if_raised(self.builder, self.runtime, adapter)
-                    boxed = marshal.marshal_to_object(
-                        self.builder,
-                        self.module,
-                        self.runtime,
-                        result,
-                        ast_fd.return_ty if ast_fd is not None else DynType(name="dyn"),
-                    )
-                    self.builder.ret(boxed)
-            self.builder = saved_builder
-
-        captures = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, 1)],
-            name=self._fresh("bound.classmethod.captures"),
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [captures, ir.Constant(_I64, 0), receiver_cls],
-        )
-        signature = self._emit_cached_native_func_signature(
-            user_args,
-            f"{self.ast_module.name or 'mod'}.{owner_info.name}.{method_name}.classmethod",
-        )
-        wrapped_captures = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, 2)],
-            name=self._fresh(f"bound.{method_name}.classmethod.signature.wrapper"),
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [wrapped_captures, ir.Constant(_I64, 0), captures],
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [wrapped_captures, ir.Constant(_I64, 1), signature],
-        )
-        fn_obj = self.builder.call(
-            self.runtime["py_func_new_bound"],
-            [
-                adapter,
-                wrapped_captures,
-                self._attr_name_ptr(method_name),
-                receiver_cls,
-            ],
-            name=self._fresh(f"bound.{method_name}.classmethod.func"),
-        )
-        if ast_fd is not None:
-            emit_function_auto_park_role(self, ast_fd, fn_obj)
-        self._gc_release(captures)
-        self._gc_release(signature)
-        self._gc_release(wrapped_captures)
-        return fn_obj
+        self._emit_post_call_err_check(None)
+        self._note_owned_object_value(value)
+        return value
 
     def _emit_static_method_value(
         self,
@@ -729,7 +628,8 @@ class AttrLoadLoweringMixin:
             owner_info, self._fresh("staticmethod.class")
         )
         value = self.builder.call(
-            self.runtime["py_class_getattr"], [cls, self._attr_name_ptr(method_name)],
+            self.runtime[self.class_lowering.class_accessor(owner_info, "py_class_getattr")],
+            [cls, self._attr_name_ptr(method_name)],
             name=self._fresh("staticmethod.value"),
         )
         self._emit_post_call_err_check(None)
@@ -754,7 +654,8 @@ class AttrLoadLoweringMixin:
             owner_info, self._fresh("unbound.method.class")
         )
         value = self.builder.call(
-            self.runtime["py_class_getattr"], [cls, self._attr_name_ptr(method_name)],
+            self.runtime[self.class_lowering.class_accessor(owner_info, "py_class_getattr")],
+            [cls, self._attr_name_ptr(method_name)],
             name=self._fresh("unbound." + method_name + ".value"),
         )
         self._emit_post_call_err_check(None)
@@ -944,7 +845,9 @@ class AttrLoadLoweringMixin:
                 expr.name,
             )
         if isinstance(expr.obj, Name) and hasattr(self, "class_lowering"):
-            info = self.class_lowering.classes.get(expr.obj.ident)
+            info = None
+            if self._names_class(expr.obj.ident):
+                info = self.class_lowering.classes[expr.obj.ident]
             class_receiver = info is not None
             if info is None:
                 hint = self._class_hint_for_expr(expr.obj)
@@ -1178,9 +1081,6 @@ class AttrLoadLoweringMixin:
             )
             self._gc_release(captures)
             return fn_obj
-        inspect_alias_attr = self._maybe_emit_inspect_alias_attr(expr)
-        if inspect_alias_attr is not None:
-            return inspect_alias_attr
         typing_alias_name = self._maybe_emit_typing_alias_name_attr(expr)
         if typing_alias_name is not None:
             return typing_alias_name
@@ -1554,7 +1454,7 @@ class AttrLoadLoweringMixin:
                 )
             if (
                 hasattr(self, "class_lowering")
-                and expr.obj.ident in self.class_lowering.classes
+                and self._names_class(expr.obj.ident)
             ):
                 info = self.class_lowering.classes[expr.obj.ident]
                 metaclass_descr = self._emit_metaclass_data_descriptor_get(
@@ -1602,10 +1502,7 @@ class AttrLoadLoweringMixin:
                                 info, f"cls.{expr.obj.ident}.method.recv",
                             )
                             static_fallback = self._emit_bound_class_method_value(
-                                method_owner,
-                                expr.name,
-                                method_fn,
-                                receiver_cls,
+                                info, expr.name, receiver_cls,
                             )
                         else:
                             static_fallback = self._emit_unbound_instance_method_value(
@@ -1664,10 +1561,7 @@ class AttrLoadLoweringMixin:
                             info, f"cls.{expr.obj.ident}.method.recv",
                         )
                         return self._emit_bound_class_method_value(
-                            method_owner,
-                            expr.name,
-                            method_fn,
-                            receiver_cls,
+                            info, expr.name, receiver_cls,
                         )
                     else:
                         return self._emit_unbound_instance_method_value(

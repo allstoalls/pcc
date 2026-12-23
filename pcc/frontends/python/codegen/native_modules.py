@@ -2930,110 +2930,6 @@ class NativeModuleAliasMixin:
         except Exception:
             return None
 
-    def _inspect_default_repr(self, expr: Optional[Expr]) -> Optional[str]:
-        if expr is None:
-            return None
-        if isinstance(expr, IntLit):
-            return str(expr.value)
-        if isinstance(expr, StrLit):
-            return repr(expr.value)
-        if isinstance(expr, NoneLit):
-            return "None"
-        return "..."
-
-    def _inspect_signature_metadata_for_funcdef(self, fd: FuncDef) -> dict:
-        display_parts: list[str] = []
-        params: list[str] = []
-        varargs = None
-        varkw = None
-        for arg in fd.args:
-            if not arg.name:
-                continue
-            if arg.kind == "**kwargs":
-                varkw = arg.name
-                display_parts.append("**" + arg.name)
-                continue
-            if arg.kind == "*args":
-                varargs = arg.name
-                display_parts.append("*" + arg.name)
-                continue
-            params.append(arg.name)
-            part = arg.name
-            default_repr = self._inspect_default_repr(arg.default)
-            if default_repr is not None:
-                part += "=" + default_repr
-            display_parts.append(part)
-        return {
-            "params": params,
-            "varargs": varargs,
-            "varkw": varkw,
-            "signature": "(" + ", ".join(display_parts) + ")",
-        }
-
-    def _inspect_signature_metadata_for_call(self, expr: Expr) -> Optional[dict]:
-        if not isinstance(expr, Call):
-            return None
-        if self._inspect_module_call_name(expr) != "signature":
-            return None
-        if len(expr.args) != 1:
-            return None
-        fd = self._inspect_funcdef_for_expr(expr.args[0])
-        if fd is None:
-            return None
-        return self._inspect_signature_metadata_for_funcdef(fd)
-
-    def _inspect_fullargspec_metadata_for_call(self, expr: Expr) -> Optional[dict]:
-        if not isinstance(expr, Call):
-            return None
-        if self._inspect_module_call_name(expr) != "getfullargspec":
-            return None
-        if len(expr.args) != 1:
-            return None
-        fd = self._inspect_funcdef_for_expr(expr.args[0])
-        if fd is None:
-            return None
-        return self._inspect_signature_metadata_for_funcdef(fd)
-
-    def _emit_string_list(self, values: list[str], name: str) -> ir.Value:
-        out = self.builder.call(
-            self.runtime["py_list_new"],
-            [ir.Constant(_I64, 0)],
-            name=self._fresh(name),
-        )
-        for value in values:
-            item = self._emit_str_literal(value)
-            self.builder.call(self.runtime["py_list_append"], [out, item])
-        return out
-
-    def _emit_optional_string(self, value: Optional[str]) -> ir.Value:
-        if value is None:
-            return self._emit_none_literal()
-        return self._emit_str_literal(value)
-
-    def _maybe_emit_inspect_alias_attr(self, expr: Attr) -> Optional[ir.Value]:
-        if not isinstance(expr.obj, Name):
-            return None
-        signature = getattr(self, "_inspect_signature_aliases", {}).get(expr.obj.ident)
-        if signature is not None and expr.name == "parameters":
-            return self._emit_string_list(
-                list(signature.get("params", ())),
-                "inspect.signature.parameters",
-            )
-        fullargspec = getattr(self, "_inspect_fullargspec_aliases", {}).get(
-            expr.obj.ident
-        )
-        if fullargspec is not None:
-            if expr.name == "args":
-                return self._emit_string_list(
-                    list(fullargspec.get("params", ())),
-                    "inspect.fullargspec.args",
-                )
-            if expr.name == "varargs":
-                return self._emit_optional_string(fullargspec.get("varargs"))
-            if expr.name == "varkw":
-                return self._emit_optional_string(fullargspec.get("varkw"))
-        return None
-
     def _emit_inspect_getsource(self, expr: Call) -> Optional[ir.Value]:
         if len(expr.args) != 1:
             return None
@@ -3056,9 +2952,9 @@ class NativeModuleAliasMixin:
         target = expr.args[0]
         if not isinstance(target, Name):
             return None
-        info = self.class_lowering.classes.get(target.ident)
-        if info is None:
+        if not self._names_class(target.ident):
             return None
+        info = self.class_lowering.classes[target.ident]
         cls_obj = self.builder.load(
             info.global_var,
             name=self._fresh(f"inspect.mro.{target.ident}"),
@@ -3075,16 +2971,6 @@ class NativeModuleAliasMixin:
         attr_name = self._inspect_module_call_name(expr)
         if attr_name is None:
             return None
-        if attr_name == "signature":
-            metadata = self._inspect_signature_metadata_for_call(expr)
-            if metadata is None:
-                return None
-            return self._emit_str_literal(str(metadata.get("signature", "()")))
-        if attr_name == "getfullargspec":
-            metadata = self._inspect_fullargspec_metadata_for_call(expr)
-            if metadata is None:
-                return None
-            return self._emit_none_literal()
         if attr_name == "getsource":
             return self._emit_inspect_getsource(expr)
         if attr_name == "getmro":
@@ -3108,7 +2994,7 @@ class NativeModuleAliasMixin:
                     if export is not None:
                         known = export[1].get("kind") == "function"
             elif attr_name == "isclass" and target is not None:
-                if isinstance(target, Name) and target.ident in self.class_lowering.classes:
+                if isinstance(target, Name) and self._names_class(target.ident):
                     known = True
             if known is None:
                 return None

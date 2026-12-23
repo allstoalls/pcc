@@ -206,6 +206,7 @@ PyNumber_Check = extern("PyNumber_Check", (c_ptr,), c_int32)
 pcc_capi_cext_inplace_number = extern(
     "pcc_capi_cext_inplace_number", (c_ptr, c_ptr, c_int64), c_ptr
 )
+pcc_capi_cext_unary_number = extern("pcc_capi_cext_unary_number", (c_ptr, c_int64), c_ptr)
 
 
 define_thread_local_i32("pcc_py_protocol_eq_depth", 0)
@@ -1118,26 +1119,8 @@ def py_user_getitem_dispatch(obj, key):
 
 @c_abi_export("py_user_matmul_dispatch")
 def py_user_matmul_dispatch(a, b):
-    left_ext: int = pcc_capi_is_cext_type_tag(_type_of(a))
-    right_ext: int = pcc_capi_is_cext_type_tag(_type_of(b))
-    if left_ext != 0 or right_ext != 0:
-        # The named protocol owns Python methods, while C types publish
-        # nb_matrix_multiply in tp_as_number. Keep the left operand first.
-        if left_ext == 0 and _is_user_instance(a) != 0:
-            selected = stack_alloc(8)
-            value = py_user_special_dispatch(a, cstr("__matmul__"), b, null(), 1, 7, null(), selected)
-            if load_i64(selected, 0) != 0:
-                return value
-        result = pcc_capi_cext_binary_number(a, b, 13)
-        if not ptr_eq(result, global_load_ptr("py_NotImplemented")):
-            return result
-        py_decref(result)
-        if right_ext == 0 and _is_user_instance(b) != 0:
-            reflected = stack_alloc(8)
-            value = py_user_special_dispatch(b, cstr("__rmatmul__"), a, null(), 1, 7, null(), reflected)
-            if load_i64(reflected, 0) != 0:
-                return value
-        return py_raise_binary_type_error(cstr("unsupported operand type(s) for @"), a, b)
+    if pcc_capi_is_cext_type_tag(_type_of(a)) != 0 or pcc_capi_is_cext_type_tag(_type_of(b)) != 0:
+        return pcc_capi_cext_binary_number(a, b, 13)
     return py_user_binop_dispatch(a, b, cstr("__matmul__"), cstr("__rmatmul__"), cstr("unsupported operand type(s) for @"))
 
 
@@ -1211,6 +1194,15 @@ def _py_obj_unary(value, op: int):
             return py_complex_neg(value)
         py_incref(value)
         return value
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        offset: int = 48  # nb_negative
+        if op == 43:
+            offset = 56  # nb_positive
+        elif op == 126:
+            offset = 80  # nb_invert
+        result = pcc_capi_cext_unary_number(value, offset)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
     if _is_user_instance(value) != 0:
         name = cstr("__invert__")
         if op == 45:
@@ -1277,6 +1269,8 @@ def py_obj_floordiv(a, b):
         quotient = stack_alloc(16)
         _float_div_mod(py_float_to_f64(a), divisor, quotient)
         return py_float_from_f64(load_f64(quotient, 0))
+    if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
+        return pcc_capi_cext_binary_number(a, b, 11)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START
@@ -1372,10 +1366,7 @@ def _divmod_impl(a, b) -> c_ptr:
     if a_numeric != 0 and b_numeric != 0:
         return _divmod_numeric(a, b, at, bt)
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
-        result = pcc_capi_cext_binary_number(a, b, 4)
-        if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
-            return result
-        py_decref(result)
+        return pcc_capi_cext_binary_number(a, b, 4)
     return py_user_binop_dispatch(
         a, b, cstr("__divmod__"), cstr("__rdivmod__"),
         cstr("unsupported operand type(s) for divmod()"),
@@ -1644,13 +1635,12 @@ def py_obj_inplace_op(a, b, op_code: int):
     if ptr_is_null(a) == 0 and is_tagged_int(a) == 0:
         at: int = _type_of(a)
         if pcc_capi_is_cext_type_tag(at) != 0:
-            if op_code < 6:
-                result = pcc_capi_cext_inplace_number(a, b, op_code)
-                if ptr_is_null(result) != 0:
-                    return null()
-                if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
-                    return result
-                py_decref(result)
+            result = pcc_capi_cext_inplace_number(a, b, op_code)
+            if ptr_is_null(result) != 0:
+                return null()
+            if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+                return result
+            py_decref(result)
         elif _is_user_instance(a) != 0:
             selected = stack_alloc(8)
             result = py_user_special_dispatch(a, _inplace_dunder(op_code), b, null(), 1, 7, null(), selected)

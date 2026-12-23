@@ -91,7 +91,13 @@ py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
-PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
+PyNumber_Check = extern("PyNumber_Check", (c_ptr,), c_int32)
+PyNumber_Index = extern("PyNumber_Index", (c_ptr,), c_ptr)
+PyNumber_Long = extern("PyNumber_Long", (c_ptr,), c_ptr)
+PyNumber_Float = extern("PyNumber_Float", (c_ptr,), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_user_special_dispatch = extern(
     "py_user_special_dispatch",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
@@ -114,6 +120,10 @@ py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
+py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
@@ -352,55 +362,119 @@ def _float_text_without_underscores(text):
     return copy
 
 
+def _raise_float_text(value) -> None:
+    """ValueError ``could not convert string to float: <repr>``."""
+    shown = py_obj_repr(value)
+    if ptr_is_null(shown) != 0:
+        return
+    prefix = py_str_new(cstr("could not convert string to float: "), 35)
+    message = py_str_concat(prefix, shown)
+    py_decref(prefix)
+    py_decref(shown)
+    if ptr_is_null(message) != 0:
+        return
+    py_raise_owned(py_exc_new(2, py_str_utf8(message)))
+    py_decref(message)
+
+
+def _float_from_text(value, source) -> float:
+    """Parse the str ``source``; ``value`` is the object an error names."""
+    text = py_str_utf8(source)
+    limit = ptr_add(text, py_str_byte_len(source))
+    while (
+        load_i8(text, 0) == 32
+        or load_i8(text, 0) == 9
+        or load_i8(text, 0) == 10
+        or load_i8(text, 0) == 13
+        or load_i8(text, 0) == 11
+        or load_i8(text, 0) == 12
+    ):
+        text = ptr_add(text, 1)
+    # PEP 515: one underscore between two digits. Parse a copy
+    # without them; any other underscore is a ValueError.
+    scratch = null()
+    if _float_text_has_underscore(text) != 0:
+        scratch = _float_text_without_underscores(text)
+        if ptr_is_null(scratch) != 0:
+            if py_err_occurred() == 0:
+                _raise_float_text(value)
+            return 0.0
+        text = scratch
+    # C's strtod also reads hexadecimal, which float() does not.
+    digits: int = 0
+    if load_i8(text, 0) == 43 or load_i8(text, 0) == 45:
+        digits = 1
+    if load_i8(text, digits) == 48 and (load_i8(text, digits + 1) | 32) == 120:
+        if ptr_is_null(scratch) == 0:
+            free(scratch)
+        _raise_float_text(value)
+        return 0.0
+    end_slot = stack_alloc(8)
+    store_ptr(end_slot, 0, null())
+    parsed: float = strtod_c(text, end_slot)
+    end = load_ptr(end_slot, 0)
+    if ptr_eq(end, text) != 0:
+        if ptr_is_null(scratch) == 0:
+            free(scratch)
+        _raise_float_text(value)
+        return 0.0
+    while (
+        load_i8(end, 0) == 32
+        or load_i8(end, 0) == 9
+        or load_i8(end, 0) == 10
+        or load_i8(end, 0) == 13
+        or load_i8(end, 0) == 11
+        or load_i8(end, 0) == 12
+    ):
+        end = ptr_add(end, 1)
+    # A NUL inside the text is no digit.
+    trailing: int = load_i8(end, 0)
+    if ptr_is_null(scratch) == 0:
+        free(scratch)
+    elif trailing == 0 and ptr_eq(end, limit) == 0:
+        trailing = 1
+    if trailing != 0:
+        _raise_float_text(value)
+        return 0.0
+    return parsed
+
+
+@c_abi_export("py_float_text_value")
+def py_float_text_value(value, handled) -> float:
+    """float() of text: a str, a bytes-like object or an instance of a str or
+    bytes subclass. Clears ``*handled`` for any other object."""
+    store_i64(handled, 0, 1)
+    text = py_str_payload(value)
+    if ptr_is_null(text) == 0:
+        return _float_from_text(value, text)
+    tag: int = _type_of(value)
+    data = py_bytes_payload(value)
+    if tag == PY_TYPE_BYTES:
+        data = value
+    copy = null()
+    if ptr_is_null(data) == 0:
+        copy = py_str_new(py_bytes_data_ptr(data), py_bytes_len(data))
+    elif tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+        exact = py_bytes_from_obj(value)
+        if ptr_is_null(exact) != 0:
+            return 0.0
+        copy = py_str_new(py_bytes_data_ptr(exact), py_bytes_len(exact))
+        py_decref(exact)
+    else:
+        store_i64(handled, 0, 0)
+        return 0.0
+    if ptr_is_null(copy) != 0:
+        return 0.0
+    parsed: float = _float_from_text(value, copy)
+    py_decref(copy)
+    return parsed
+
+
 @c_abi_export("py_float_value_of")
 def py_float_value_of(value) -> float:
     if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
         if load_i32(value, 8) == PY_TYPE_STR:
-            text = py_str_utf8(value)
-            while (
-                load_i8(text, 0) == 32
-                or load_i8(text, 0) == 9
-                or load_i8(text, 0) == 10
-                or load_i8(text, 0) == 13
-                or load_i8(text, 0) == 11
-                or load_i8(text, 0) == 12
-            ):
-                text = ptr_add(text, 1)
-            # PEP 515: one underscore between two digits. Parse a copy
-            # without them; any other underscore is a ValueError.
-            scratch = null()
-            if _float_text_has_underscore(text) != 0:
-                scratch = _float_text_without_underscores(text)
-                if ptr_is_null(scratch) != 0:
-                    if py_err_occurred() == 0:
-                        py_raise_owned(py_exc_new(2, cstr("could not convert string to float")))
-                    return 0.0
-                text = scratch
-            end_slot = stack_alloc(8)
-            store_ptr(end_slot, 0, null())
-            parsed: float = strtod_c(text, end_slot)
-            end = load_ptr(end_slot, 0)
-            if ptr_eq(end, text) != 0:
-                if ptr_is_null(scratch) == 0:
-                    free(scratch)
-                py_raise_owned(py_exc_new(2, cstr("could not convert string to float")))
-                return 0.0
-            while (
-                load_i8(end, 0) == 32
-                or load_i8(end, 0) == 9
-                or load_i8(end, 0) == 10
-                or load_i8(end, 0) == 13
-                or load_i8(end, 0) == 11
-                or load_i8(end, 0) == 12
-            ):
-                end = ptr_add(end, 1)
-            trailing: int = load_i8(end, 0)
-            if ptr_is_null(scratch) == 0:
-                free(scratch)
-            if trailing != 0:
-                py_raise_owned(py_exc_new(2, cstr("could not convert string to float")))
-                return 0.0
-            return parsed
+            return _float_from_text(value, value)
     tag: int = _type_of(value)
     if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
         # float(10**400) raises OverflowError, as PyLong_AsDouble does.
@@ -408,7 +482,12 @@ def py_float_value_of(value) -> float:
     if tag == PY_TYPE_FLOAT:
         return py_float_to_f64(value)
     if pcc_capi_is_cext_type_tag(tag) != 0:
-        return PyFloat_AsDouble(value)
+        number = PyNumber_Float(value)
+        if ptr_is_null(number) != 0:
+            return 0.0
+        converted: float = py_float_to_f64(number)
+        py_decref(number)
+        return converted
     scalar = stack_alloc(8)
     handled = stack_alloc(8)
     store_i64(scalar, 0, 0)
@@ -419,7 +498,12 @@ def py_float_value_of(value) -> float:
     if py_err_occurred() != 0:
         return 0.0
     if load_i64(handled, 0) == 0:
-        py_raise_owned(py_exc_new(3, cstr("float() argument must be a string or a real number")))
+        parsed: float = py_float_text_value(value, handled)
+        if load_i64(handled, 0) != 0:
+            return parsed
+        py_raise_type_named_error(
+            cstr("float() argument must be a string or a real number, not '"), value, cstr("'"),
+        )
         return 0.0
     return load_f64(scalar, 0)
 
@@ -758,10 +842,11 @@ def _complex_text_error(value, malformed: int) -> None:
     free(message)
 
 
-def _complex_from_text(value):
-    """complex(str): a NEW complex, or NULL with ValueError raised."""
-    text = py_str_utf8(value)
-    if strlen(text) != py_str_byte_len(value):
+def _complex_from_text(value, source):
+    """complex() of the str ``source``: a NEW complex, or NULL with ValueError
+    raised; ``value`` is the object an error names."""
+    text = py_str_utf8(source)
+    if strlen(text) != py_str_byte_len(source):
         _complex_text_error(value, 1)
         return null()
     scratch = null()
@@ -782,7 +867,11 @@ def _complex_from_text(value):
     return py_complex_new(load_f64(parts, _COMPLEX_REAL_RE), load_f64(parts, _COMPLEX_IMAG_RE))
 
 
-def _complex_special(value):
+pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
+
+
+@c_abi_export("py_complex_special")
+def py_complex_special(value):
     """``value.__complex__()``: a NEW complex, or NULL -- with the exception
     set on failure, without one when the type defines no __complex__."""
     scalar = stack_alloc(8)
@@ -858,10 +947,10 @@ def _complex_part(value, parts, offset: int, special: int) -> int:
         store_f64(parts, offset, load_f64(value, 16))
         store_f64(parts, offset + 8, load_f64(value, 24))
         return _COMPLEX_PART_COMPLEX
-    if tag == PY_TYPE_STR:
+    if ptr_is_null(py_str_payload(value)) == 0:
         return 0
     if special != 0:
-        converted = _complex_special(value)
+        converted = py_complex_special(value)
         if ptr_is_null(converted) == 0:
             store_f64(parts, offset, load_f64(converted, 16))
             store_f64(parts, offset + 8, load_f64(converted, 24))
@@ -869,6 +958,15 @@ def _complex_part(value, parts, offset: int, special: int) -> int:
             return _COMPLEX_PART_COMPLEX
         if py_err_occurred() != 0:
             return -1
+    # An instance of a C type below float or complex.
+    held = pcc_capi_builtin_value(value)
+    if ptr_eq(held, value) == 0:
+        kind: int = _complex_part(held, parts, offset, 0)
+        if is_tagged_int(held) == 0:
+            py_decref(held)
+        return kind
+    if is_tagged_int(held) == 0:
+        py_decref(held)
     scalar = stack_alloc(8)
     handled = stack_alloc(8)
     store_i64(scalar, 0, 0)
@@ -893,8 +991,9 @@ def py_complex_from_object(value):
     if tag == PY_TYPE_COMPLEX:
         py_incref(value)
         return value
-    if tag == PY_TYPE_STR:
-        return _complex_from_text(value)
+    text = py_str_payload(value)
+    if ptr_is_null(text) == 0:
+        return _complex_from_text(value, text)
     parts = stack_alloc(_COMPLEX_PARTS_BYTES)
     status: int = _complex_part(value, parts, _COMPLEX_REAL_RE, 1)
     if status < 0:
@@ -2740,10 +2839,40 @@ def _percent_type_error(data, cursor, conversion: int, requirement, value) -> in
     return _percent_arg_error(3, data, cursor, message)
 
 
+_PERCENT_AS_INDEX = 0
+_PERCENT_AS_INT = 1
+_PERCENT_AS_FLOAT = 2
 
 
+def _percent_converted(slots: c_ptr, kind: int) -> int:
+    """Convert the input through its class's number methods into the TEMP slot.
+
+    1 when converted. 0 when the object is no such number, or its conversion
+    raised TypeError: the caller then names what the format requires. -1 when
+    the conversion raised anything else."""
+    argument = load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE)
+    if PyNumber_Check(argument) == 0:
+        return 0
+    if kind == _PERCENT_AS_INDEX:
+        store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE, PyNumber_Index(argument))
+    elif kind == _PERCENT_AS_INT:
+        store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE, PyNumber_Long(argument))
+    else:
+        store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE, PyNumber_Float(argument))
+    if ptr_is_null(load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE)) == 0:
+        return 1
+    if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) == 0:  # TypeError
+        return -1
+    py_clear_exception()
+    return 0
 
 
+def _percent_converted_value(slots: c_ptr) -> c_ptr:
+    value = load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE)
+    number = py_number_payload(value)
+    if ptr_is_null(number) == 0:
+        return number
+    return value
 
 
 def _percent_star(arguments, cursor: c_ptr, data, spec, slot: int) -> int:
@@ -2766,6 +2895,9 @@ def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c
     if _percent_next_argument_slots(slots, cursor) != 0:
         return -1
     argument = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
+    number = py_number_payload(argument)
+    if ptr_is_null(number) == 0 and _type_of(number) != PY_TYPE_FLOAT:
+        argument = number
     tag: int = _type_of(argument)
     if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
         message = _buffer_new(64)
@@ -2912,9 +3044,20 @@ def _percent_integer_body(output, argument, data, cursor, conversion: int, flags
             return -1
         owned = 1
     elif tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
+        converted: int = 0
         if hexish != 0:
-            return _percent_type_error(data, cursor, conversion, cstr("an integer"), argument)
-        return _percent_type_error(data, cursor, conversion, cstr("a real number"), argument)
+            converted = _percent_converted(slots, _PERCENT_AS_INDEX)
+        else:
+            converted = _percent_converted(slots, _PERCENT_AS_INT)
+        if converted < 0:
+            return -1
+        if converted == 0:
+            argument = load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE)
+            if hexish != 0:
+                return _percent_type_error(data, cursor, conversion, cstr("an integer"), argument)
+            return _percent_type_error(data, cursor, conversion, cstr("a real number"), argument)
+        value = _percent_converted_value(slots)
+        owned = 1
     base: int = 10
     if conversion == 120 or conversion == 88:
         base = 16
@@ -2953,6 +3096,30 @@ def _percent_integer_body(output, argument, data, cursor, conversion: int, flags
     return 0
 
 
+def _percent_float_of_object(argument, data, cursor, conversion: int, target) -> int:
+    borrowed = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(borrowed, 0, argument)
+    store_ptr(borrowed, C_POINTER_SIZE, null())
+    pcc_gc_frame_enter(global_addr("pcc_percent_borrowed_map"), borrowed)
+    slots = stack_alloc(_PERCENT_SLOT_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _PERCENT_SLOT_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_percent_owned_map"), slots)
+    status: int = _percent_frame_copy_inputs(slots, borrowed)
+    if status == 0:
+        converted: int = _percent_converted(slots, _PERCENT_AS_FLOAT)
+        if converted > 0:
+            store_f64(target, 0, py_float_to_f64(_percent_converted_value(slots)))
+        elif converted < 0:
+            status = -1
+        else:
+            status = _percent_type_error(
+                data, cursor, conversion, cstr("a real number"),
+                load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE),
+            )
+    _percent_frame_finish(slots, borrowed, -1)
+    return status
+
+
 def _percent_float(output, argument, data, cursor, conversion: int, flags: int, width: int, precision: int) -> int:
     # formatfloat: PyOS_double_to_string(x, conversion, precision, alt).
     number = py_number_payload(argument)
@@ -2967,7 +3134,10 @@ def _percent_float(output, argument, data, cursor, conversion: int, flags: int, 
         if py_err_occurred() != 0:
             return -1
     else:
-        return _percent_type_error(data, cursor, conversion, cstr("a real number"), argument)
+        converted = stack_alloc(8)
+        if _percent_float_of_object(argument, data, cursor, conversion, converted) != 0:
+            return -1
+        value = load_f64(converted, 0)
     if precision < 0:
         precision = 6
     body = _buffer_new(precision + 64)
@@ -3019,9 +3189,15 @@ def _percent_char_body(output, argument, data, cursor, flags: int, width: int, b
                 return _percent_arg_error(3, data, cursor, message)
             return _percent_output_text(output, payload, 1, flags, width, -1, 0)
         if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
-            return _percent_type_error(
-                data, cursor, 99, cstr("an integer in range(256) or a single byte"), argument
-            )
+            byte_converted: int = _percent_converted(slots, _PERCENT_AS_INDEX)
+            if byte_converted < 0:
+                return -1
+            if byte_converted == 0:
+                return _percent_type_error(
+                    data, cursor, 99, cstr("an integer in range(256) or a single byte"),
+                    load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE),
+                )
+            argument = _percent_converted_value(slots)
         overflow = stack_alloc(8)
         store_i64(overflow, 0, 0)
         byte_value: int = py_int_to_i64(argument, overflow)
@@ -3046,7 +3222,15 @@ def _percent_char_body(output, argument, data, cursor, flags: int, width: int, b
             return _percent_arg_error(3, data, cursor, message)
         return _percent_output_text(output, text, byte_len, flags, width, -1, 1)
     if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
-        return _percent_type_error(data, cursor, 99, cstr("an integer or a unicode character"), argument)
+        converted: int = _percent_converted(slots, _PERCENT_AS_INDEX)
+        if converted < 0:
+            return -1
+        if converted == 0:
+            return _percent_type_error(
+                data, cursor, 99, cstr("an integer or a unicode character"),
+                load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE),
+            )
+        argument = _percent_converted_value(slots)
     overflow2 = stack_alloc(8)
     store_i64(overflow2, 0, 0)
     point: int = py_int_to_i64(argument, overflow2)

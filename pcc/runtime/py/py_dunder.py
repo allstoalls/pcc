@@ -466,7 +466,8 @@ def py_builtin_callable(o):
         if ptr_is_null(method):
             return py_bool_from_bit(0)
         return py_bool_from_bit(1)
-    return py_bool_from_bit(0)
+    # A type object of an extension carries no tag of its own.
+    return py_bool_from_bit(PyCallable_Check(o))
 
 
 def _user_text_dispatch(o, which: int, name):
