@@ -1131,8 +1131,14 @@ def install(args):
     run("compile", [str(launcher), str(smoke), "-o", str(output)], timeout=90)
     if run("execute", [str(output)]).strip() != "42":
         raise ValueError("installed native canary returned the wrong value")
-    linkage = run("linkage", ["otool", "-L", str(output)])
-    if "libpython" in linkage.lower() or "libllvm" in linkage.lower():
+    linkage = run(
+        "linkage", [str(launcher), "inspect", str(output), "--json"], timeout=300
+    )
+    dependencies = [
+        dependency["name"].lower()
+        for dependency in json.loads(linkage)["declared_dependencies"]
+    ]
+    if any("libpython" in name or "libllvm" in name for name in dependencies):
         raise ValueError("installed canary links a forbidden runtime")
     receipt = {
         "schema": "pcc.installed-baseline.v1",

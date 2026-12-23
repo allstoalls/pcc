@@ -281,6 +281,14 @@ def main() -> None:
                 stdout = _run([str(output)], cwd=root, env=environment, timeout=30)
                 if stdout != expected:
                     raise RuntimeError(f"native {program.name} printed {stdout!r}, expected {expected!r}")
+        if os.name != "nt":
+            # The compiler's own tools compile on first use, from its package.
+            report = json.loads(_run([str(native), "inspect", str(output), "--json"], cwd=root,
+                                     env=environment, timeout=600))
+            if report["kind"] != "executable" or any(
+                "libpython" in dependency["name"] for dependency in report["declared_dependencies"]
+            ):
+                raise RuntimeError(f"unexpected inspection of a native program: {report!r}")
     print("installed pcc and pcc1: native compile and execution passed", flush=True)
 
 

@@ -135,8 +135,9 @@ def _process_resolve(argv, envp):
                 store_i8(candidate, position, load_i8(search, cursor))
                 cursor = cursor + 1
                 position = position + 1
-        if position == 0 or load_i8(candidate, position - 1) != 47:
-            store_i8(candidate, position, 47)
+        last = load_i8(candidate, position - 1)
+        if last != 47 and not (windows and last == 92):
+            store_i8(candidate, position, 92 if windows else 47)
             position = position + 1
         name_offset: i64 = 0
         while name_offset <= name_len:

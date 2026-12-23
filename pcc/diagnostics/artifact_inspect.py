@@ -124,7 +124,7 @@ def _inspect_elf(data: bytes) -> dict:
 
     if len(data) < 64:
         raise ArtifactInspectionError("truncated ELF header")
-    file_type = struct.unpack_from("<H", data, 16)[0]
+    file_type, machine = struct.unpack_from("<HH", data, 16)
     try:
         if file_type == elf.ET_REL:
             elf.parse_relocatable(data)
@@ -134,7 +134,7 @@ def _inspect_elf(data: bytes) -> dict:
             kind = "executable"
         else:
             raise ArtifactInspectionError(
-                "ELF inspection currently supports pcc ELF64 x86_64 objects and "
+                "ELF inspection currently supports pcc ELF64 objects and "
                 "static executables; dynamic ELF/PIE is not yet supported"
             )
     except elf.ElfError as exc:
@@ -143,7 +143,7 @@ def _inspect_elf(data: bytes) -> dict:
         "format": "elf",
         "bits": 64,
         "endianness": "little",
-        "architecture": "x86_64",
+        "architecture": "aarch64" if machine == elf.EM_AARCH64 else "x86_64",
         "kind": kind,
         "declared_dependencies": [],
         "rpaths": [],
@@ -168,7 +168,7 @@ def inspect_artifact(path: str | Path) -> dict:
         else:
             raise ArtifactInspectionError(
                 "unsupported artifact: expected thin little-endian Mach-O64 "
-                "or a pcc ELF64 x86_64 artifact"
+                "or a pcc ELF64 artifact"
             )
     except (struct.error, UnicodeError) as exc:
         raise ArtifactInspectionError("malformed artifact: " + str(exc)) from exc

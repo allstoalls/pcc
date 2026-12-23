@@ -952,12 +952,25 @@ def _locate_program(name):
     platform_env_snapshot_free(envp)
     if ptr_is_null(found):
         return null()
-    windows: int = 1 if load_i8(target_sys_platform(), 0) == 119 else 0
+    windows: int = _is_windows()
+    if windows and access(found, 1) != 0:
+        # The system starts "dir\\program" from program.exe.
+        written: int = strlen(found)
+        named = malloc(written + 5)
+        if ptr_is_null(named):
+            free(found)
+            return null()
+        memcpy(named, found, written)
+        memcpy(ptr_add(named, written), cstr(".exe"), 5)
+        free(found)
+        found = named
     first: int = load_i8(found, 0)
     if first == 47 or (windows and (first == 92 or load_i8(found, 1) == 58)):
         return found
     start: int = 0
-    while load_i8(found, start) == 46 and load_i8(found, start + 1) == 47:
+    while load_i8(found, start) == 46 and (
+        load_i8(found, start + 1) == 47 or (windows and load_i8(found, start + 1) == 92)
+    ):
         start += 2
     size: int = strlen(ptr_add(found, start)) + 1
     path = malloc(8193 + size)
@@ -1217,20 +1230,96 @@ def py_os_listdir(path):
 def _has_path_separator(s) -> int:
     if ptr_is_null(s):
         return 0
+    windows: int = _is_windows()
     i: int = 0
     while load_i8(s, i) != 0:
-        if load_i8(s, i) == 47:
+        if load_i8(s, i) == 47 or (windows and load_i8(s, i) == 92):
             return 1
         i = i + 1
     return 0
 
 
-def _which_direct(cmd):
-    if ptr_is_null(cmd) or load_i8(cmd, 0) == 0:
+def _is_windows() -> int:
+    return 1 if load_i8(target_sys_platform(), 0) == 119 else 0
+
+
+def _is_command(path) -> int:
+    return 1 if access(path, 1) == 0 and stat_kind(path) != 2 else 0
+
+
+def _upper(c: int) -> int:
+    return c - 32 if c >= 97 and c <= 122 else c
+
+
+def _which_file(directory, dir_len: int, cmd):
+    """``directory/cmd`` when it is a command, else NULL. The caller frees it.
+
+    On Windows a command is a file with a suffix in PATHEXT: one that ``cmd``
+    already has, or one appended to it.
+    """
+    windows: int = _is_windows()
+    suffixes = cstr("")
+    if windows:
+        suffixes = getenv(cstr("PATHEXT"))
+        if ptr_is_null(suffixes) or load_i8(suffixes, 0) == 0:
+            suffixes = cstr(".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC")
+    cmd_len: int = strlen(cmd)
+    candidate = malloc(dir_len + cmd_len + strlen(suffixes) + 2)
+    if ptr_is_null(candidate):
+        return candidate
+    memcpy(candidate, directory, dir_len)
+    pos: int = dir_len
+    if pos > 0:
+        last: int = load_i8(candidate, pos - 1)
+        if last != 47 and not (windows and (last == 92 or last == 58)):
+            store_i8(candidate, pos, 92 if windows else 47)
+            pos += 1
+    memcpy(ptr_add(candidate, pos), cmd, cmd_len)
+    pos += cmd_len
+    store_i8(candidate, pos, 0)
+    if not windows:
+        if _is_command(candidate):
+            return candidate
+        free(candidate)
+        return null()
+    # The name as written goes first, but only when it has a listed suffix.
+    appending: int = 0
+    while appending < 2:
+        start: int = 0
+        while load_i8(suffixes, start) != 0:
+            end: int = start
+            while load_i8(suffixes, end) != 0 and load_i8(suffixes, end) != 59:
+                end += 1
+            size: int = end - start
+            while size > 0 and load_i8(suffixes, start + size - 1) == 46:
+                size -= 1
+            matched: int = 1 if appending or (size > 0 and size <= cmd_len) else 0
+            i: int = 0
+            while matched and i < size:
+                c: int = load_i8(suffixes, start + i)
+                if appending:
+                    store_i8(candidate, pos + i, c)
+                elif _upper(load_i8(cmd, cmd_len - size + i)) != _upper(c):
+                    matched = 0
+                i += 1
+            if appending:
+                store_i8(candidate, pos + size, 0)
+            if matched and end > start and _is_command(candidate):
+                return candidate
+            start = end
+            if load_i8(suffixes, start) == 59:
+                start += 1
+        appending += 1
+    free(candidate)
+    return null()
+
+
+def _which_result(found):
+    if ptr_is_null(found):
         return _none()
-    if access(cmd, 1) != 0:
-        return _none()
-    return py_str_new(cmd, strlen(cmd))
+    result = py_str_new(found, strlen(found))
+    free(found)
+    return result
 
 
 def _shell_is_space(c: int) -> int:
@@ -1339,48 +1428,27 @@ def py_shutil_which(name):
 
 
 def _which_search(cmd, path_env):
-    # First executable ``<dir>/<cmd>`` along the ':'-separated directories;
-    # an empty entry is the current directory, as in CPython.
+    # The first command among the PATH directories. An empty entry is the
+    # current directory, which Windows also searches before any entry.
     if ptr_is_null(path_env) or load_i8(path_env, 0) == 0:
-        return _none()
-    cmd_len: int = strlen(cmd)
+        return null()
+    windows: int = _is_windows()
+    if windows:
+        found = _which_file(cstr("."), 1, cmd)
+        if not ptr_is_null(found):
+            return found
+    delimiter: int = 59 if windows else 58
     path_len: int = strlen(path_env)
     seg: int = 0
-    while True:
+    while seg <= path_len:
         end: int = seg
-        while end < path_len and load_i8(path_env, end) != 58:
+        while end < path_len and load_i8(path_env, end) != delimiter:
             end = end + 1
-        dir_len: int = end - seg
-        dir_ptr = ptr_add(path_env, seg)
-        if dir_len == 0:
-            dir_ptr = cstr(".")
-            dir_len = 1
-        need_slash: int = 0
-        if dir_len > 0:
-            if load_i8(dir_ptr, dir_len - 1) != 47:
-                need_slash = 1
-        total: int = dir_len + need_slash + cmd_len
-        candidate = malloc(total + 1)
-        if ptr_is_null(candidate):
-            return _none()
-        pos: int = 0
-        memcpy(candidate, dir_ptr, dir_len)
-        pos = pos + dir_len
-        if need_slash != 0:
-            store_i8(candidate, pos, 47)
-            pos = pos + 1
-        memcpy(ptr_add(candidate, pos), cmd, cmd_len)
-        pos = pos + cmd_len
-        store_i8(candidate, pos, 0)
-        if access(candidate, 1) == 0:
-            out = py_str_new(candidate, pos)
-            free(candidate)
-            return out
-        free(candidate)
-        if end >= path_len:
-            break
+        found = _which_file(ptr_add(path_env, seg), end - seg, cmd)
+        if not ptr_is_null(found):
+            return found
         seg = end + 1
-    return _none()
+    return null()
 
 
 @c_abi_export("py_shutil_which_path")
@@ -1394,7 +1462,7 @@ def py_shutil_which_path(name, path):
         py_decref(name_str)
         return _none()
     if _has_path_separator(cmd) != 0:
-        direct = _which_direct(cmd)
+        direct = _which_result(_which_file(null(), 0, cmd))
         py_decref(name_str)
         return direct
     path_str = null()
@@ -1407,7 +1475,7 @@ def py_shutil_which_path(name, path):
             py_decref(name_str)
             return null()
         path_env = py_str_utf8(path_str)
-    found = _which_search(cmd, path_env)
+    found = _which_result(_which_search(cmd, path_env))
     if ptr_is_null(path_str) == 0:
         py_decref(path_str)
     py_decref(name_str)

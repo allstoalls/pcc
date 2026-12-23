@@ -9578,6 +9578,9 @@ def _find_module_entry_source(module_name: str):
     if len(parts) == 0:
         return (None, "invalid module name: " + module_name)
     roots = _module_search_roots()
+    if parts[0] == "pcc":
+        # The compiler's own tools come with it.
+        roots.append(os.path.dirname(resolve_pcc_dir_from_environment(__file__)))
     saw_package = False
     i = 0
     while i < len(roots):

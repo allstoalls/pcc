@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -130,3 +131,28 @@ def test_native_shutil_which_path_keyword_matches_cpython(tmp_path):
     assert ref.returncode == 0, ref.stderr
     assert native.stdout == ref.stdout == "True\nTrue\nNone\nNone\nNone\nTrue\n"
     assert shutil.which("sh") is not None
+def test_which_skips_directories_and_reads_empty_entries_as_the_current_one(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    (first / "tool").mkdir(parents=True)
+    second.mkdir()
+    for name in (second / "tool", tmp_path / "here"):
+        name.write_text("", encoding="utf-8")
+        name.chmod(0o755)
+    src = tmp_path / "prog.py"
+    exe = tmp_path / "prog.out"
+    src.write_text(
+        "import shutil\n"
+        "import sys\n"
+        "for name in ('tool', 'here', 'second/tool', 'first/tool', 'second/none'):\n"
+        "    print(shutil.which(name, path=sys.argv[1]))\n",
+        encoding="utf-8",
+    )
+    compile_python(str(src), str(exe), ir_scaffold_mode="on")
+    for path in (f"{first}:{second}", f"{first}/:", ":", ""):
+        run = subprocess.run([str(exe), path], capture_output=True, text=True, timeout=20,
+                             cwd=tmp_path)
+        expected = subprocess.run([sys.executable, str(src), path], capture_output=True, text=True,
+                                  timeout=20, cwd=tmp_path)
+        assert (run.returncode, run.stdout) == (0, expected.stdout), (path, run.stderr)

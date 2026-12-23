@@ -97,15 +97,10 @@ def test_an_installed_native_compiler_finds_its_own_package(tmp_path, monkeypatc
     monkeypatch.chdir(tmp_path)
     built_elsewhere = "/builder/pcc/frontends/python/pipeline.py"
 
-    monkeypatch.setattr(sys, "argv", ["pcc1"])
     assert pipeline_paths.native_executable_paths() == []
     monkeypatch.setattr(sys, "implementation", SimpleNamespace(name="pcc"))
-    for path, launched in (
-        (executable.parent, "pcc1"), (links, "pcc1"), ("/nowhere", str(links / "pcc1")),
-        ("/nowhere", "links/pcc1"), ("/nowhere", str(executable)),
-    ):
-        monkeypatch.setenv("PATH", str(path))
-        monkeypatch.setattr(sys, "argv", [launched])
+    for launched in (executable, links / "pcc1"):
+        monkeypatch.setattr(sys, "executable", str(launched))
         assert pipeline_paths.resolve_pcc_dir_from_environment(built_elsewhere) == str(package)
 
 

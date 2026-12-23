@@ -90,17 +90,18 @@ def test_python_public_api_and_host_cli(tmp_path, capsys):
     assert "PCC-INSPECT-001" in capsys.readouterr().err
 
 
-def test_reads_owned_static_elf(tmp_path):
+@pytest.mark.parametrize("machine, architecture", [(62, "x86_64"), (183, "aarch64")])
+def test_reads_owned_static_elf(tmp_path, machine, architecture):
     ident = b"\x7fELF\x02\x01\x01" + b"\0" * 9
     header = struct.pack(
-        "<16sHHIQQQIHHHHHH", ident, 2, 62, 1, 0x400080, 64, 0, 0, 64, 56, 1, 64, 0, 0
+        "<16sHHIQQQIHHHHHH", ident, 2, machine, 1, 0x400080, 64, 0, 0, 64, 56, 1, 64, 0, 0
     )
     segment = struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, 120, 120, 4096)
     artifact = tmp_path / "elf"
     artifact.write_bytes(header + segment)
     report = inspect_artifact(artifact)
     assert report["format"] == "elf"
-    assert report["architecture"] == "x86_64"
+    assert report["architecture"] == architecture
     assert report["declared_dependencies"] == []
 
 

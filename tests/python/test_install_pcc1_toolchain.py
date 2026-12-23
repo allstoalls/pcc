@@ -844,10 +844,11 @@ def test_staging_candidate_never_touches_existing_stable_command(tmp_path, monke
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "pcc1").write_text("user-owned stable command")
+    outputs = {"execute": "42\n", "linkage": '{"declared_dependencies": []}'}
     monkeypatch.setattr(
         installer,
         "run_logged",
-        lambda _evidence, name, *_args: "42\n" if name == "execute" else "",
+        lambda _evidence, name, *_args: outputs.get(name, ""),
     )
 
     def unexpected_activation(*_args):
