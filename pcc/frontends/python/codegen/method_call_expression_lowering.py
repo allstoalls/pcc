@@ -2350,10 +2350,11 @@ class MethodCallExpressionLoweringMixin:
                     )
 
         # Case 1b: ``cls.method(...)`` inside a ``@classmethod`` body.
-        # ``cls`` is the class itself, so dispatch exactly like
-        # ``ClassName.method`` — respect the target method's kind and
-        # pass the class pointer as the receiver for classmethods /
-        # drop it for staticmethods.
+        # ``cls`` is the class the caller used, which can be a subclass of
+        # this one: a classmethod gets that value, a staticmethod drops it.
+        # In a metaclass's ordinary method ``cls`` is a class made by the
+        # metaclass, whose own attributes come before the metaclass's: only
+        # the run-time lookup finds the right one.
         if (
             current_class is not None
             and _method_is_name(attr.obj)
@@ -2361,8 +2362,11 @@ class MethodCallExpressionLoweringMixin:
         ):
             method_info = self._resolve_method_mro(current_class.name, attr.name)
             if method_info is not None:
-                if self.class_lowering.method_overridden_by_subclass(
-                    current_class, attr.name
+                if (
+                    (getattr(self, "current_method_kind", None) or "instance") == "instance"
+                    or self.class_lowering.method_overridden_by_subclass(
+                        current_class, attr.name
+                    )
                 ):
                     return self._emit_callable_attribute_call(
                         attr.obj,
@@ -2373,34 +2377,6 @@ class MethodCallExpressionLoweringMixin:
                         call_expr=expr,
                     )
                 kind = method_info.method_kinds.get(attr.name, "instance")
-                if kind == "instance":
-                    cls_ptr = self.builder.load(
-                        method_info.global_var,
-                        name=self._fresh(".cls.recv"),
-                    )
-                    self._note_global_backed_value(cls_ptr, method_info.global_var)
-                    method_fn = method_info.methods[attr.name]
-                    try:
-                        return self._emit_direct_method_call(
-                            method_fn,
-                            cls_ptr,
-                            method_info,
-                            attr.name,
-                            expr.args,
-                            kwargs=expr.kwargs,
-                            park_expr=expr,
-                        )
-                    except L1CodegenError as e:
-                        if "too many positional args" not in str(e):
-                            raise
-                        return self._emit_static_method_call(
-                            method_fn,
-                            method_info,
-                            attr.name,
-                            expr.args,
-                            kwargs=expr.kwargs,
-                            park_expr=expr,
-                        )
                 if kind == "static":
                     method_fn = method_info.methods[attr.name]
                     return self._emit_static_method_call(
@@ -2412,27 +2388,18 @@ class MethodCallExpressionLoweringMixin:
                         park_expr=expr,
                     )
                 if kind == "classmethod":
-                    cls_ptr = self.builder.load(
-                        method_info.global_var,
-                        name=self._fresh(".cls.recv"),
-                    )
-                    self._note_global_backed_value(cls_ptr, method_info.global_var)
                     method_fn = method_info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
-                        cls_ptr,
+                        self._emit_expr(attr.obj),
                         method_info,
                         attr.name,
                         expr.args,
                         kwargs=expr.kwargs,
                         park_expr=expr,
                     )
-                # Instance method called via ``cls`` — pcc can't
-                # construct a bound instance, so treat as a static
-                # dispatch on the class. Matches CPython's
-                # ``ClassName.instance_method(instance, …)`` when the
-                # user reaches for it this way; the first arg is then
-                # the real ``self``.
+                # An instance method read through the class is the plain
+                # function: the first argument is its ``self``.
                 method_fn = method_info.methods[attr.name]
                 return self._emit_static_method_call(
                     method_fn,

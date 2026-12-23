@@ -10,6 +10,7 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.bytes.data_offset': 24,
     'object.class.attrs_offset': 104,
     'object.class.bases_offset': 32,
+    'object.class.check_serial_offset': 76,
     'object.class.del_method_offset': 96,
     'object.class.field_names_offset': 80,
     'object.class.instance_size_offset': 88,

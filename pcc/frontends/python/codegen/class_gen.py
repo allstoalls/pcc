@@ -161,6 +161,8 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.pipeline_exports import (
+    TYPING_COLLECTIONS_ABC_BASES,
+    module_import_origins,
     dataclass_field_flags,
     dataclass_kw_only,
     dataclass_marker,
@@ -2039,23 +2041,6 @@ _CONTAINER_SUBCLASS_RUNTIME_MEMBERS = {
 }
 
 
-# typing's aliases of collections.abc classes: as a base, ``typing.X[...]``
-# (and bare ``typing.X``) contributes the collections.abc class its
-# __mro_entries__ returns.  Only classes pcc's collections.abc provides.
-_TYPING_COLLECTIONS_ABC_BASES = {
-    "typing.Hashable": "Hashable",
-    "typing.Iterable": "Iterable",
-    "typing.Iterator": "Iterator",
-    "typing.Sized": "Sized",
-    "typing.Container": "Container",
-    "typing.Collection": "Collection",
-    "typing.Sequence": "Sequence",
-    "typing.MutableSequence": "MutableSequence",
-    "typing.Mapping": "Mapping",
-    "typing.MutableMapping": "MutableMapping",
-}
-
-
 def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
     return ClassLoweringError(
         "PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class " + repr(class_name)
@@ -2090,41 +2075,6 @@ def _classgen_builtin_type_is_unsubscriptable(ident: str) -> bool:
     if ident in _CLASSGEN_UNSUBSCRIPTABLE_BUILTIN_TYPES:
         return True
     return _builtin_exception_tag_for_base_name(ident) is not None
-
-
-def _classgen_module_import_origins(body) -> dict:
-    """Local name -> (module, attribute) for the imports a module body binds.
-
-    ``attribute`` is "" for ``import module`` bindings. Imports guarded by
-    ``if`` or ``try`` count; a later binding replaces an earlier one.
-    """
-    from pcc.frontends.python.py_ast import Import, ImportFrom
-
-    origins = {}
-    pending = list(body)
-    while pending:
-        stmt = pending.pop(0)
-        if _is_ast_node(stmt, ImportFrom):
-            if stmt.level == 0 and stmt.module:
-                for imported, alias in stmt.names:
-                    origins[alias or imported] = (stmt.module, imported)
-        elif _is_ast_node(stmt, Import):
-            for module_name, alias in stmt.names:
-                if alias:
-                    origins[alias] = (module_name, "")
-                else:
-                    first = module_name.split(".")[0]
-                    origins[first] = (first, "")
-        elif _is_ast_node(stmt, If):
-            pending.extend(stmt.body)
-            pending.extend(stmt.else_body)
-        elif _is_ast_node(stmt, Try):
-            pending.extend(stmt.body)
-            for handler in stmt.handlers:
-                pending.extend(handler.body)
-            pending.extend(stmt.else_body)
-            pending.extend(stmt.finally_body)
-    return origins
 
 
 class ClassLoweringError(Exception):
@@ -2338,6 +2288,8 @@ class ClassLowering:
         # variable names.
         self._base_arr_pool: dict[tuple[str, ...], ir.GlobalVariable] = {}
         self._metaclass_declarations: set[str] = set()
+        # Classes whose own statement gives isinstance() a metaclass to ask.
+        self._asking_declarations: set[str] = set()
         self._class_init_outline_sites: list[tuple[str, str, int, int, int, int, int]] = []
         self._dataclass_init_args = {}
         self._dataclass_specs = {}
@@ -2499,7 +2451,7 @@ class ClassLowering:
         """
         origins = self._module_import_origins
         if origins is None:
-            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            origins = module_import_origins(self.parent.ast_module.body)
             self._module_import_origins = origins
         qualified = ""
         if _is_ast_node(target, Name):
@@ -2629,7 +2581,7 @@ class ClassLowering:
         """
         origins = self._module_import_origins
         if origins is None:
-            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            origins = module_import_origins(self.parent.ast_module.body)
             self._module_import_origins = origins
         ident = ""
         exported = ""
@@ -2675,7 +2627,7 @@ class ClassLowering:
         typing export through a typing import, else ("", "")."""
         origins = self._module_import_origins
         if origins is None:
-            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            origins = module_import_origins(self.parent.ast_module.body)
             self._module_import_origins = origins
         if _is_ast_node(expr, Name):
             origin = origins.get(expr.ident)
@@ -2801,6 +2753,41 @@ class ClassLowering:
             return expr
         return None
 
+    def _metaclass_is_abcmeta(self, value) -> bool:
+        """Whether a ``metaclass=`` value is abc.ABCMeta itself, through an
+        import that nothing rebinds. ABCMeta keeps the instance layout and
+        what calling the class returns."""
+        return (self._abc_marker(value) == "abc.ABCMeta"
+                and not (_is_ast_node(value, Name) and value.ident in self.module_value_names()))
+
+    def class_asks_metaclass(self, info: ClassInfo) -> bool:
+        """Whether isinstance() with the class may have to ask a metaclass:
+        its own statement or that of a class above it names one or derives
+        from abc.ABC, or only the run-time bases can tell."""
+        pending = [info]
+        seen = set()
+        module_name = self.parent.ast_module.name
+        native_table = self.parent._native_module_exports
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            if (current.metaclass_name is not None or current.dynamic_layout
+                    or current.name in self._asking_declarations):
+                return True
+            owner = current.owning_module or module_name
+            exports = native_table.get(owner) if native_table else None
+            export = exports.get(current.export_class_name or current.name) if exports else None
+            if export and export.get("asks_metaclass", False):
+                return True
+            for base in current.bases_ast:
+                if _is_ast_node(base, Name):
+                    parent = self.classes.get(base.ident)
+                    if parent is not None:
+                        pending.append(parent)
+        return False
+
     def _class_may_be_abc_managed(self, cd: ClassDef, info: ClassInfo) -> bool:
         """Whether the class statement must run the runtime abc hook.
 
@@ -2907,8 +2894,7 @@ class ClassLowering:
         builder = self.parent.builder
         root = 0
         value = self._runtime_metaclass_value(cd, info)
-        if (value is not None and self._abc_marker(value) == "abc.ABCMeta"
-                and not (_is_ast_node(value, Name) and value.ident in self.module_value_names())):
+        if value is not None and self._metaclass_is_abcmeta(value):
             root = 1
         names = info.abstract_methods
         current_class = builder.load(class_root, name=self._fresh("abc.class.current"))
@@ -3048,7 +3034,7 @@ class ClassLowering:
         """
         if not (_is_ast_node(target, Name) or _is_ast_node(target, Attr)):
             return None
-        leaf = _TYPING_COLLECTIONS_ABC_BASES.get(self._base_import_qualified(target))
+        leaf = TYPING_COLLECTIONS_ABC_BASES.get(self._base_import_qualified(target))
         if leaf is None:
             return None
         from pcc.frontends.python.py_ast import Import, ImportFrom
@@ -3272,10 +3258,15 @@ class ClassLowering:
         # A later declaration of the same name cannot undo an earlier
         # explicit metaclass. Keep the conservative union, even when the
         # expression could not be resolved to a known metaclass name.
-        for keyword, _value in cd.keywords:
+        for keyword, value in cd.keywords:
             if keyword == "metaclass":
-                self._metaclass_declarations.add(cd.name)
+                self._asking_declarations.add(cd.name)
+                if not self._metaclass_is_abcmeta(value):
+                    self._metaclass_declarations.add(cd.name)
                 break
+        for base in cd.bases:
+            if self._abc_marker(base) == "abc.ABC":
+                self._asking_declarations.add(cd.name)
 
         # Expanded dataclasses own declaration-order constructor fields.
         # Publishing the initializer after the body must not let earlier
@@ -7386,7 +7377,7 @@ class ClassLowering:
         hash_attr = info.class_attr_values.get("__hash__")
         hash_is_none = _is_ast_node(hash_attr, NoneLit)
         eq_clears_hash = (
-            "__eq__" in info.methods
+            ("__eq__" in info.methods or "__eq__" in info.class_attr_values)
             and "__hash__" not in info.methods
             and "__hash__" not in info.class_attr_values
         )
@@ -7397,6 +7388,12 @@ class ClassLowering:
                 runtime["py_class_add_method"],
                 [cls_ptr, self._cname_ptr("__hash__"), none_obj],
             )
+            if eq_clears_hash:
+                # The namespace holds it too, as vars() and Hashable see it.
+                builder.call(
+                    runtime["py_class_setattr_raw"],
+                    [cls_ptr, self._cname_ptr("__hash__"), none_obj],
+                )
         if info.struct_sequence:
             seal = self.parent.module.globals.get("py_class_mark_structseq")
             if seal is None:
@@ -10020,7 +10017,12 @@ class ClassLowering:
     # ------------------------------------------------------ isinstance
 
     def emit_isinstance(self, obj_val: ir.Value, class_name: str) -> ir.Value:
-        """Emit ``py_isinstance(obj, class_global)`` returning i1."""
+        """Emit ``isinstance(obj, class_global)`` returning i1.
+
+        py_isinstance looks at the object's MRO only. A class whose metaclass
+        may answer (abc.ABCMeta does) goes through the full check, which can
+        run Python code and raise.
+        """
         builder = self.parent.builder
         runtime = self.parent.runtime
         info = self.classes.get(class_name)
@@ -10029,11 +10031,14 @@ class ClassLowering:
                 f"isinstance: class {class_name!r} not found in module"
             )
         cls_ptr = self._load_class_object(info, f".cls.{class_name}")
+        asks_metaclass = self.class_asks_metaclass(info)
         res_i64 = builder.call(
-            runtime["py_isinstance"],
+            runtime["py_obj_isinstance" if asks_metaclass else "py_isinstance"],
             [obj_val, cls_ptr],
             name=self._fresh(f"isinstance.{class_name}"),
         )
+        if asks_metaclass:
+            self.parent._emit_post_call_err_check(None)
         return builder.icmp_signed(
             "!=", res_i64, ir.Constant(_I64, 0), name=self._fresh("isinstance.i1")
         )

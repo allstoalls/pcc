@@ -253,6 +253,8 @@ pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,)
 pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
+py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
+py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_tailmatch_range = extern(
@@ -912,12 +914,33 @@ def _bound_signature_prepared_projection(slots, tokens, count: int) -> int:
     return 1
 
 
+def _bound_signature_of_callable(slots, tokens) -> int:
+    """(*args, **kwargs), for a method that is no function: a class, or an
+    instance with __call__. Its own call checks the arguments."""
+    store_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE, py_member_signature_new(2))
+    if _special_adopt(slots, tokens, _BOUND_SIGNATURE_OUTPUT) != 0:
+        return -1
+    if ptr_is_null(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("bound signature allocation failed"))
+    if py_member_formal(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE),
+            0, cstr("args"), 3, null()) != 0:
+        return -1
+    if py_member_formal(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE),
+            1, cstr("kwargs"), 4, null()) != 0:
+        return -1
+    if _bound_signature_finish(slots, tokens) != 0:
+        return -1
+    return _BOUND_SIGNATURE_VARARGS
+
+
 def _bound_signature_wrap_body(slots, tokens) -> int:
     method = load_ptr(slots, _BOUND_SIGNATURE_METHOD * C_POINTER_SIZE)
+    if is_tagged_int(method) != 0:
+        return _bound_signature_of_callable(slots, tokens)
     if not _ptr_can_have_header(method):
         return _bound_signature_original_captures(slots, tokens)
     if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        return _bound_signature_original_captures(slots, tokens)
+        return _bound_signature_of_callable(slots, tokens)
     if _special_copy(slots, tokens, _BOUND_SIGNATURE_FUNCTION_CAPTURES,
             ptr_add(method, 64), 0) != 0:
         return -1
@@ -1093,6 +1116,14 @@ def _bound_varargs_build(slots) -> None:
         _bound_clear_root(slots, 72)
         i = i + 1
     _bound_clear_root(slots, 56)
+    func = load_ptr(slots, 24)
+    if is_tagged_int(func) != 0 or load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        # _bound_signature_of_callable: the other argument is the keywords.
+        store_ptr(slots, 56, py_tuple_get(load_ptr(slots, 16), 1))
+        if ptr_is_null(load_ptr(slots, 56)):
+            return
+        store_ptr(slots, 0, py_obj_call(load_ptr(slots, 24), load_ptr(slots, 64), load_ptr(slots, 56)))
+        return
     store_ptr(slots, 48, py_tuple_new(n_args))
     if ptr_is_null(load_ptr(slots, 48)):
         return
@@ -3135,6 +3166,13 @@ def py_class_getattr(cls, name):
     if ptr_is_null(metaclass) == 0:
         meta_attr = _class_attr_lookup_in_mro(metaclass, name)
         if ptr_is_null(meta_attr) == 0:
+            if is_tagged_int(meta_attr) == 0:
+                if (load_i32(meta_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+                        and _function_binds_instance(meta_attr) != 0):
+                    # A method of the metaclass, whose instance is the class.
+                    bound = py_instance_bind_method(meta_attr, cls, name)
+                    py_decref(meta_attr)
+                    return bound
             out = _descriptor_call_get(meta_attr, cls, metaclass)
             if ptr_is_null(out) == 0 or py_err_occurred() != 0:
                 py_decref(meta_attr)
@@ -3235,6 +3273,9 @@ def _class_method_alias_sync(cls, name, value) -> None:
     function: int = 0
     if (ptr_is_null(value) == 0 and is_tagged_int(value) == 0 and _ptr_can_have_header(value)
             and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
+        function = 1
+    elif ptr_eq(value, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__hash__")) != 0:
+        # py_user_hash_dispatch finds an unhashable class by this alias.
         function = 1
     index: int = _class_method_alias_index(cls, name)
     if index >= 0:
@@ -9184,6 +9225,15 @@ def _class_new_default_module(slots: c_ptr, tokens: c_ptr) -> int:
     return py_class_write_namespace_slots(cls, cstr("__module__"), module, 0)
 
 
+def _class_new_clear_hash(cls) -> int:
+    """A namespace with ``__eq__`` and no ``__hash__`` gets ``__hash__ = None``:
+    the instances are not hashable (Language Reference 3.3.1)."""
+    if _class_own_member(cls, cstr("__eq__")) == 0 or _class_own_member(cls, cstr("__hash__")) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    py_class_add_method(cls, cstr("__hash__"), global_load_ptr("py_None"))
+    return py_class_setattr_raw(cls, cstr("__hash__"), global_load_ptr("py_None"))
+
+
 def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     name_obj = load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)
     if not _ptr_can_have_header(name_obj) or load_i32(name_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
@@ -9257,6 +9307,8 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
                                               ptr_add(slots, _CLASS_OBJECTS_NAMESPACE * C_POINTER_SIZE), 0)
     if status == 0:
         status = _class_new_default_module(slots, tokens)
+    if status == 0:
+        status = _class_new_clear_hash(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
     if status != 0:
         # This fresh class has not escaped. Its partially installed namespace
         # may refer back to it, so detach it now instead of leaving the cycle
@@ -9401,6 +9453,10 @@ def _abc_set_owned_attr(cls, name, value) -> int:
     return status
 
 
+py_abc_metaclass_fill = extern("py_abc_metaclass_fill", (c_ptr,), c_int64)
+py_abc_class_created = extern("py_abc_class_created", (c_ptr,), c_int64)
+
+
 @c_abi_export("py_abc_metaclass")
 def py_abc_metaclass():
     """The canonical abc.ABCMeta, a distinct subclass of builtin type."""
@@ -9419,6 +9475,10 @@ def py_abc_metaclass():
         return null()
     if (_abc_set_text_attr(cls, cstr("__module__"), cstr("abc")) != 0
             or _abc_set_text_attr(cls, cstr("__qualname__"), cstr("ABCMeta")) != 0):
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(19, cstr("abc.ABCMeta: out of memory")))
+        return null()
+    if py_abc_metaclass_fill(cls) != 0:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("abc.ABCMeta: out of memory")))
         return null()
@@ -9923,7 +9983,7 @@ def py_class_init_abc(cls, names: c_ptr, n_names: int, root: int) -> int:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("abc: out of memory computing __abstractmethods__")))
         return -1
-    return 0
+    return py_abc_class_created(cls)
 
 
 def _abc_concat(left, right):

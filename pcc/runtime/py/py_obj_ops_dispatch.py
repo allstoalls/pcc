@@ -8070,6 +8070,21 @@ def _builtin_type_name_for_tag(tag: int):
     return cstr("object")
 
 
+py_abc_instance_check = extern("py_abc_instance_check", (c_ptr, c_ptr), c_int64)
+py_abc_subclass_check = extern("py_abc_subclass_check", (c_ptr, c_ptr), c_int64)
+
+
+def _class_is_plain_abc(cls) -> int:
+    """Whether class ``cls`` has abc.ABCMeta itself as its metaclass, whose
+    checks the runtime calls without a Python call. A metaclass derived from
+    ABCMeta is asked like any other."""
+    bits: int = atomic_load_i64(global_addr("pcc_abc_metaclass_bits"), 0, "acquire")
+    if bits == 0:
+        return 0
+    metaclass = pcc_gc_load_ptr(cls, ptr_add(cls, PYCLASSOBJECT_METACLASS_OFFSET))
+    return 1 if ptr_to_int(metaclass) == bits else 0
+
+
 def _instance_special_check(checker, obj, name) -> int:
     """isinstance's ``__instancecheck__`` and issubclass's ``__subclasscheck__``
     of a classinfo that is an instance, or a class whose metaclass is not
@@ -8189,6 +8204,8 @@ def _obj_isinstance(o, cls, hooks: int) -> int:
             return 1
     # A metaclass's __instancecheck__ decides for its classes.
     if hooks != 0:
+        if _class_is_plain_abc(cls) != 0:
+            return py_abc_instance_check(cls, o)
         class_special: int = _instance_special_check(cls, o, cstr("__instancecheck__"))
         if class_special != -2:
             return class_special
@@ -8327,6 +8344,8 @@ def _obj_issubclass(derived, cls, hooks: int) -> int:
                 index += 1
             return 0
         if ptr_is_null(derived) == 0:
+            if load_i32(cls, 8) == PY_TYPE_CLASS and _class_is_plain_abc(cls) != 0:
+                return py_abc_subclass_check(cls, derived)
             special: int = _instance_special_check(cls, derived, cstr("__subclasscheck__"))
             if special != -2:
                 return special

@@ -1268,8 +1268,10 @@ class UnaryCallLoweringMixin:
         if isinstance(receiver_expr, Name):
             hint = self.env_class_hint.get(receiver_expr.ident)
             if hint is None and receiver_expr.ident in ("self", "cls"):
+                # In a classmethod ``cls`` is no instance of the class.
                 current_class = getattr(self, "current_class", None)
-                if current_class is not None:
+                if current_class is not None and (
+                        (getattr(self, "current_method_kind", None) or "instance") == "instance"):
                     hint = current_class.name
         if hint is None:
             hint = self._class_hint_for_expr(receiver_expr)

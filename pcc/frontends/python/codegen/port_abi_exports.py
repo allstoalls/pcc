@@ -23,6 +23,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PYCLASSMETHODOBJECT_FUNC_OFFSET": {"kind": "constant", "value_kind": "int", "value": 16},
         "PYCLASSOBJECT_ATTRS_OFFSET": {"kind": "constant", "value_kind": "int", "value": 104},
         "PYCLASSOBJECT_BASES_OFFSET": {"kind": "constant", "value_kind": "int", "value": 32},
+        "PYCLASSOBJECT_CHECK_SERIAL_OFFSET": {"kind": "constant", "value_kind": "int", "value": 76},
         "PYCLASSOBJECT_DEL_METHOD_OFFSET": {"kind": "constant", "value_kind": "int", "value": 96},
         "PYCLASSOBJECT_FIELD_NAMES_OFFSET": {"kind": "constant", "value_kind": "int", "value": 80},
         "PYCLASSOBJECT_INSTANCE_SIZE_OFFSET": {"kind": "constant", "value_kind": "int", "value": 88},

@@ -272,6 +272,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         owning_module = info.get("owning_module", "")
         dynamic_field_layout = bool(info.get("dynamic_field_layout", False))
         runtime_layout = bool(info.get("runtime_layout", False))
+        asks_metaclass = bool(info.get("asks_metaclass", False))
         base_inits = []
         for base_name in info.get("base_names", ()):
             resolved_base = resolve_class_base_export(native_exports, owning_module, base_name)
@@ -285,6 +286,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 dynamic_field_layout = True
             if base_info.get("runtime_layout", False):
                 runtime_layout = True
+            if base_info.get("asks_metaclass", False):
+                asks_metaclass = True
             append_fields(base_info)
             for name in base_info.get("class_none_defaults", ()):
                 none_defaults[name] = True
@@ -316,6 +319,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         info["field_types"] = tuple(types.items())
         info["dynamic_field_layout"] = dynamic_field_layout or runtime_layout
         info["runtime_layout"] = runtime_layout
+        info["asks_metaclass"] = asks_metaclass or runtime_layout
         visiting.remove(marker)
         resolved[marker] = init
         return init

@@ -833,6 +833,9 @@ typedef struct PyClassObject {
     int32_t                  n_methods;
     PyClassMethod           *methods;
     int32_t                  n_fields;
+    /* The class's number in ABCMeta's table of remembered answers, 0 until
+     * a check first asks about it (py_abc_runtime.py). */
+    int32_t                  check_serial;
     const char             **field_names;
     int32_t                  instance_size;
     int32_t                  type_tag_alloc;
@@ -860,6 +863,7 @@ PCC_ASSERT_CLASS_OFFSET(mro, 48);
 PCC_ASSERT_CLASS_OFFSET(n_methods, 56);
 PCC_ASSERT_CLASS_OFFSET(methods, 64);
 PCC_ASSERT_CLASS_OFFSET(n_fields, 72);
+PCC_ASSERT_CLASS_OFFSET(check_serial, 76);
 PCC_ASSERT_CLASS_OFFSET(field_names, 80);
 PCC_ASSERT_CLASS_OFFSET(instance_size, 88);
 PCC_ASSERT_CLASS_OFFSET(type_tag_alloc, 92);
