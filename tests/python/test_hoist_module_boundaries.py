@@ -139,7 +139,8 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +80: a class body reads the variables of every enclosing function,
     # a lambda in a nested scope is part of the late-binding scan, and what a
     # class binds is hidden from the lambdas and comprehensions in its body.
-    assert combined_lines <= 6112
+    # +1: any expression over a local is a run-time class base.
+    assert combined_lines <= 6113
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

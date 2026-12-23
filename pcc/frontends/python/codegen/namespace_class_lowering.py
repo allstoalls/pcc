@@ -6,9 +6,12 @@ way round: it creates the class first and stores what the body binds straight
 into it, which nothing can observe while the metaclass is ``type``, ABCMeta
 or a class with no more than an ``__init__``. A metaclass with a ``__new__``
 or ``__prepare__`` of its own does observe it, and so does one that only the
-running program knows. This module emits those statements in CPython's order:
+running program knows. ``*bases`` in the header stands for any number of
+classes, so such a statement takes the same steps. This module emits those
+statements in CPython's order:
 
-1. evaluate the bases and the header's keywords;
+1. evaluate the bases, resolving their ``__mro_entries__``, and the header's
+   keywords;
 2. choose the metaclass and get the namespace from its ``__prepare__``;
 3. run the body once, every binding a store into that mapping (STORE_NAME)
    and every read asking it first (LOAD_NAME);
@@ -33,6 +36,7 @@ from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
 from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
 from pcc.frontends.python.codegen.hoist_lowering import _hoist_uses_class_cell
 from pcc.frontends.python.method_decorators import implicit_classmethod, public_method_name
+from pcc.frontends.python.pipeline_exports import is_unpacked_base
 from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
@@ -104,6 +108,9 @@ def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
     """
     for key, _value in cd.keywords:
         if key == "**" or not lowering._class_keyword_is_noop(cd, key):
+            return True
+    for base in cd.bases:
+        if is_unpacked_base(base):
             return True
     if metaclass_name is not None:
         metaclass = lowering.classes.get(metaclass_name)
@@ -320,6 +327,12 @@ def emit_namespace_class(lowering, cd, info):
     result = roots.hold(parent._new_slot_call_root("class.statement.result"))
     bases = roots.hold(parent._emit_slot_call_operand(
         lowering._class_bases_tuple_expr(cd), "class.statement.bases"))
+    written = None
+    if info.runtime_bases:
+        # Only the running program knows whether these values are classes.
+        written = bases
+        bases = roots.hold(parent._new_slot_call_root("class.statement.bases.resolved"))
+        _runtime_call(parent, "py_class_resolve_bases", (written,), bases, span)
     keywords = roots.hold(parent._emit_slot_call_operand(_header_keywords(cd), "class.statement.keywords"))
     metaclass = roots.hold(parent._new_slot_call_root("class.statement.metaclass"))
     _runtime_call(parent, "py_metaclass_for_bases", (bases, keywords), metaclass, span)
@@ -337,6 +350,10 @@ def emit_namespace_class(lowering, cd, info):
         body.run()
         if cell is not None:
             body.store("__classcell__", cell, span)
+        if written is not None and "__orig_bases__" not in info.namespace_names:
+            status = parent._slot_call_runtime_call(
+                "py_class_record_orig_bases", (namespace, bases, written), span=span)
+            parent._slot_call_check_status(status, "class __orig_bases__", span)
         defaults = None
         if info.dataclass_init_args is not None:
             defaults = roots.hold(lowering._emit_dataclass_defaults_root(cd, info, body.initializer))

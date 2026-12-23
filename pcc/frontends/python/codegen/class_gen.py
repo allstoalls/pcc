@@ -2401,16 +2401,15 @@ class ClassLowering:
         """
         from pcc.frontends.python.pipeline_exports import runtime_base_flags
 
-        value_names = self.module_value_names()
-        imported = self.parent._run_time_import_name_set()
-        if imported:
-            value_names = value_names | imported
-        flags = runtime_base_flags(bases, value_names, self.classes)
+        flags = runtime_base_flags(bases, self._base_value_names(), self.classes)
         any_runtime = False
         merged = []
         for index, runtime in enumerate(flags):
             if index in module_attributes or (index < len(local_flags) and local_flags[index]):
                 runtime = True
+            elif _is_ast_node(bases[index], Subscript):
+                # Normalizing left it: a typing form without a run-time value.
+                runtime = False
             if not runtime and (self._base_names_extension_value(bases[index])
                                 or self._base_names_module_value(bases[index])
                                 or self._base_names_unlisted_value(bases[index], statement)):
@@ -2420,6 +2419,32 @@ class ClassLowering:
         if not any_runtime:
             return ()
         return tuple(merged)
+
+    def _base_value_names(self):
+        """The module's names that hold a value when a class header reads
+        them, those of an import that this compile does not provide too."""
+        value_names = self.module_value_names()
+        imported = self.parent._run_time_import_name_set()
+        return value_names | imported if imported else value_names
+
+    def _class_bases_are_computed(self, cd: ClassDef) -> bool:
+        """Whether a base of ``cd`` is an expression whose value alone tells
+        which classes it stands for. All its bases are then left as written:
+        the statement resolves the ``__mro_entries__`` of each value, and
+        evaluates every base once."""
+        from pcc.frontends.python.pipeline_exports import class_base_root, is_computed_class_base
+
+        value_names = self._base_value_names()
+        local_flags = self.parent._local_class_runtime_bases.get(cd.name, ())
+        for index, base in enumerate(cd.bases):
+            if _is_ast_node(base, Subscript) and self._typing_base_marker(base.obj):
+                continue
+            if is_computed_class_base(base, value_names, self.classes):
+                return True
+            if (index < len(local_flags) and local_flags[index] and class_base_root(base) is not None
+                    and _is_ast_node(base, Subscript)):
+                return True
+        return False
 
     def _base_names_module_value(self, base) -> bool:
         """True when a base names a value that a compiled module computes.
@@ -2439,8 +2464,8 @@ class ClassLowering:
         return isinstance(export, dict) and export.get("kind") == "module_global"
 
     def _base_names_unlisted_value(self, base, statement) -> bool:
-        """True when a bare base name comes from a compiled module whose
-        declarations do not include it.
+        """True when a base comes from a compiled module whose declarations
+        do not include it.
 
         ``from package import Box`` where the package gets Box through a star
         import from a C extension: only the running module holds the base.
@@ -2448,13 +2473,24 @@ class ClassLowering:
         from pcc.frontends.python.pipeline_closed_world import (
             base_is_run_time_value,
             imported_class_base_name,
+            qualified_class_base_name,
         )
 
+        module_body = self.parent.ast_module.body
+        this_module = self.parent.ast_module.name or ""
+        if _is_ast_node(base, Attr):
+            # Only an attribute of an imported class: normalizing the bases
+            # has dealt with those of a module.
+            qualified = qualified_class_base_name(
+                base, module_body, statement, this_module, statement.span.file)
+            owner = qualified.rpartition(".")[0]
+            return (self.parent._native_export_module_in_program(owner.rpartition(".")[0])
+                    and owner not in (self.parent._native_module_exports or {})
+                    and base_is_run_time_value(self.parent._native_module_exports, qualified))
         if not _is_ast_node(base, Name) or base.ident in self.classes:
             return False
         qualified = imported_class_base_name(
-            base.ident, self.parent.ast_module.body, statement,
-            self.parent.ast_module.name or "", statement.span.file,
+            base.ident, module_body, statement, this_module, statement.span.file,
         )
         module_name = qualified.rpartition(".")[0]
         return (self.parent._native_export_module_in_program(module_name)
@@ -2579,12 +2615,10 @@ class ClassLowering:
         that is the origin ``X`` alone: ``class G(B[int])`` has the bases of
         ``class G(B)``. typing's own subscripted forms (Generic[T],
         Protocol[T], List[int], ...) stay with owned-base lowering (None).
+        ``X`` is a name or an attribute: any other base is resolved as the
+        statement runs (_class_bases_are_computed).
         """
         target = base.obj
-        if not (_is_ast_node(target, Name) or _is_ast_node(target, Attr)):
-            raise _classgen_subscripted_base_error(
-                cd.name, "subscripts a computed value as a base; only a named class is lowered"
-            )
         if self._base_is_owned_module_name(target):
             return None
         if not _is_ast_node(target, Name):
@@ -3002,10 +3036,16 @@ class ClassLowering:
         runtime_attributes = []
         changed = False
         bare_protocol = False
+        computed = self._class_bases_are_computed(cd)
         for base in cd.bases:
             if self._typing_base_marker(base) == "typing.Protocol":
                 bare_protocol = True
         for base_index, base in enumerate(cd.bases):
+            if (computed and _is_ast_node(base, Subscript)
+                    and not self._typing_expr_is_compile_time(base)):
+                runtime_attributes.append(len(bases))
+                bases.append(base)
+                continue
             if _is_ast_node(base, Subscript):
                 marker = self._typing_base_marker(base.obj)
                 if marker and self._typing_expr_is_compile_time(base.idx):
@@ -6810,11 +6850,14 @@ class ClassLowering:
                 self.parent._emit_post_call_err_check(cd.span)
                 continue
             if not _is_ast_node(b, Name):
-                # Foreign / qualified bases such as
-                # ``ctypes.Structure`` are left out of the native
+                # A typing form without a run-time value, and a name of a
+                # module this compile does not provide, such as
+                # ``ctypes.Structure``, are left out of the native
                 # base array. The derived class still compiles and can
                 # use attribute fallback paths, but native layout/MRO
                 # does not attempt to model the external base.
+                if not (_is_ast_node(b, Attr) or _is_ast_node(b, Subscript)):
+                    raise ClassLoweringError("class " + repr(cd.name) + " has a base that is not lowered")
                 continue
             if b.ident == "object":
                 # Skip — implicit object root is added by py_class_new

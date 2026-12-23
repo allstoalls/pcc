@@ -344,6 +344,10 @@ def test_published_base_preserves_identity_and_missing_lookup(tmp_path, pcc_runt
     ("class A:\n    pass\n\n\nAlias = A\n", "Alias"),
     ("def make():\n    class B:\n        pass\n    return B\n", "make()"),
     ("class A:\n    pass\n\n\nclass H:\n    pass\n\n\nh = H()\nh.Base = A\n", "h.Base"),
+    ("class H:\n    class A:\n        pass\n", "H.A"),
+    ("class A:\n    pass\n\n\ntable = {'a': A}\n", "table['a']"),
+    ("class A:\n    pass\n\n\nflag = True\n", "A if flag else dict"),
+    ("def make():\n    return list\n", "make()[int]"),
 ])
 def test_run_time_base_builds_the_class_from_the_base_value(header, base):
     assert _runtime_layout_calls(header + "\n\nclass X(" + base + "):\n    pass\n") == 1

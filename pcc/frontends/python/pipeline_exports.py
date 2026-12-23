@@ -492,29 +492,72 @@ def typing_compile_time_names(body) -> tuple:
 def runtime_base_flags(bases, value_names, class_names) -> tuple:
     """Per class base: True when only the class statement's execution knows it.
 
-    CPython evaluates base expressions when the class statement runs. A call
-    (other than a ``*`` unpacking marker) and a name in ``value_names`` that
-    no class statement in ``class_names`` declares have no compile-time class.
-    So has an attribute of such a name (``_message.MessageMeta`` where
-    ``_message`` is an extension module bound by an assignment or a run-time
-    import): dropping it from the class left a class with no base at all.
+    CPython evaluates base expressions when the class statement runs. A name
+    in ``value_names`` that no class statement in ``class_names`` declares has
+    no compile-time class. Nor has an attribute of such a name
+    (``_message.MessageMeta`` where ``_message`` is an extension module bound
+    by an assignment or a run-time import) or of a class, nor any other
+    expression: dropping it from the class left a class with no base at all.
     """
-    from pcc.frontends.python.py_ast import Attr as _Attr, Call as _Call, Name as _Name
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name
     flags = []
     for base in bases:
-        runtime = False
-        root = base
-        while _closed_world_is_node(root, _Attr):
-            root = _py_ast_field_value(root, "obj", None)
-        if _closed_world_is_node(root, _Name):
-            ident = _py_ast_field_value(root, "ident", "")
-            runtime = ident in value_names and ident not in class_names
-        elif _closed_world_is_node(base, _Call):
-            func = _py_ast_field_value(base, "func", None)
-            runtime = not (_closed_world_is_node(func, _Name)
-                           and _py_ast_field_value(func, "ident", "") in ("*", "__starred__"))
+        if is_computed_class_base(base, value_names, class_names):
+            flags.append(True)
+            continue
+        named = _closed_world_is_node(base, _Name)
+        root = class_base_root(base)
+        ident = _py_ast_field_value(root, "ident", "")
+        runtime = ident in value_names and ident not in class_names
+        if not named and _closed_world_is_node(base, _Attr) and ident in class_names:
+            runtime = True
         flags.append(runtime)
     return tuple(flags)
+
+
+def class_base_root(base):
+    """The name a dotted or subscripted class base starts at; None for any
+    other expression."""
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name, Subscript as _Subscript
+
+    if _closed_world_is_node(base, _Subscript):
+        base = _py_ast_field_value(base, "obj", None)
+    while _closed_world_is_node(base, _Attr):
+        base = _py_ast_field_value(base, "obj", None)
+    return base if _closed_world_is_node(base, _Name) else None
+
+
+def is_computed_class_base(base, value_names, class_names) -> bool:
+    """Whether a class base is more than a name or an attribute, and the
+    class it stands for is not one a subscription (``Base[int]``) names.
+
+    ``table["base"]`` and ``Alias[int]`` look alike when the module assigns
+    ``table`` and ``Alias``: their value, and its ``__mro_entries__``, decide.
+    """
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name, Subscript as _Subscript
+
+    if _closed_world_is_node(base, _Name):
+        return False
+    root = class_base_root(base)
+    if root is None:
+        return True
+    if not _closed_world_is_node(base, _Subscript):
+        return False
+    ident = _py_ast_field_value(root, "ident", "")
+    if ident in class_names:
+        return _closed_world_is_node(_py_ast_field_value(base, "obj", None), _Attr)
+    return ident in value_names
+
+
+def is_unpacked_base(base) -> bool:
+    """``*bases`` in a class header."""
+    from pcc.frontends.python.py_ast import Call as _Call, Name as _Name
+
+    if not _closed_world_is_node(base, _Call):
+        return False
+    func = _py_ast_field_value(base, "func", None)
+    return (_closed_world_is_node(func, _Name)
+            and _py_ast_field_value(func, "ident", "") in ("*", "__starred__"))
 
 
 def _closed_world_is_node(node, expected_types) -> bool:

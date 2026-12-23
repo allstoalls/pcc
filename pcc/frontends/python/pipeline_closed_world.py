@@ -120,6 +120,7 @@ def base_is_run_time_value(native_exports, qualified: str) -> bool:
     The module is one of this compile, and either assigns the name or does
     not declare it at all: a star import from a C extension or a write to
     ``globals()`` binds it. Dropping such a base left the class without it.
+    An attribute of a class the module declares is such a value too.
     """
     from pcc.frontends.python.pipeline_import_policy import owned_base_module
 
@@ -128,7 +129,7 @@ def base_is_run_time_value(native_exports, qualified: str) -> bool:
         return False
     exports = native_exports.get(module)
     if exports is None:
-        return False
+        return resolve_class_base_export(native_exports, "", module) is not None
     exported = exports.get(leaf)
     if exported is None:
         return True

@@ -250,8 +250,6 @@ def test_builtin_generic_alias_base_lowers_as_its_origin(subscripted, bare, coun
 
 
 @pytest.mark.parametrize("source,detail", [
-    ("def make():\n    return list\n\n\nclass Sub(make()[int]):\n    pass\n",
-     "subscripts a computed value as a base; only a named class is lowered"),
     ("class Box:\n    def __class_getitem__(cls, item):\n        return cls\n\n\nclass Sub(Box[int]):\n    pass\n",
      "subscripts 'Box', whose __class_getitem__ result and __mro_entries__ are not lowered"),
     ("class Box:\n    pass\n\n\nclass Sub(Box[int]):\n    pass\n",

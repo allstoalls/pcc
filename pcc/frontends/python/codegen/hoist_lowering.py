@@ -68,6 +68,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
 from pcc.frontends.python.class_body_statements import is_run_function
 from pcc.frontends.python.codegen.hoist_free_names import _hoist_cache_key4
 from pcc.frontends.python.method_decorators import public_method_name
+from pcc.frontends.python.pipeline_exports import class_base_root
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.hoist_free_names import compute_free_names as analyze_free_names
 from pcc.frontends.python.codegen.hoist_predicates import body_has_yield, body_needs_nested_rewrite, hoist_stmt_kind
@@ -483,19 +484,19 @@ def _hoist_runtime_base_flags(bases, scope_names, static_classes, body_key):
     """Per base: True when it is a value the class statement reads as it runs.
 
     A local, a parameter or a cell is such a value (CPython evaluates bases
-    when the statement runs); a class statement bound once at the top of the
-    same body, a module class or a builtin keeps a compile-time layout.
+    when the statement runs), and so is what an expression computes from one;
+    a class statement bound once at the top of the same body, a module class
+    or a builtin keeps a compile-time layout.
     """
     flags = []
     for base in bases:
-        runtime = False
-        if isinstance(base, _Name):
-            if (name_in(scope_names, base.ident)
-                    and (body_key, base.ident) not in static_classes):
-                runtime = True
-        elif (isinstance(base, _Call) and isinstance(base.func, _Name)
-                and base.func.ident == CELL_READ):
+        root = class_base_root(base)
+        if root is None:
             runtime = True
+        elif not name_in(scope_names, root.ident):
+            runtime = False
+        else:
+            runtime = (body_key, root.ident) not in static_classes or isinstance(base, _Attr)
         flags.append(runtime)
     return tuple(flags)
 

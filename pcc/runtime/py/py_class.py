@@ -3911,6 +3911,144 @@ def _metaclass_hook_was_skipped(cls, metaclass) -> int:
     return 0
 
 
+# The owned roots of resolving a class statement's bases, whose
+# ``__mro_entries__`` run Python code.
+_RESOLVE_WRITTEN = 0
+_RESOLVE_RESULT = 1
+_RESOLVE_BASE = 2
+_RESOLVE_HOOK = 3
+_RESOLVE_ARGS = 4
+_RESOLVE_ENTRIES = 5
+_RESOLVE_COUNT = 6
+define_global_i32("pcc_class_resolve_bases_map", _RESOLVE_COUNT)
+
+
+def _resolve_slot(slots, index: int):
+    return load_ptr(slots, index * C_POINTER_SIZE)
+
+
+def _resolve_drop(slots, index: int) -> None:
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, index * C_POINTER_SIZE))
+
+
+@c_abi_export("py_class_resolve_bases")
+def py_class_resolve_bases(bases):
+    """``types.resolve_bases(bases)`` for the tuple of a class statement's
+    base values: one that is no class and has an ``__mro_entries__`` gives way
+    to the items of the tuple that returns (Language Reference 3.3.3.1).
+
+    A new reference, to ``bases`` itself when nothing changes, or NULL with
+    an exception set.
+    """
+    slots = stack_alloc(_RESOLVE_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _RESOLVE_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_class_resolve_bases_map"), slots)
+    pcc_gc_store_root(slots, bases)
+    count: int = py_tuple_len(bases)
+    index: int = 0
+    while index < count and py_err_occurred() == 0:
+        store_ptr(slots, _RESOLVE_BASE * C_POINTER_SIZE,
+                  py_tuple_get(_resolve_slot(slots, _RESOLVE_WRITTEN), index))
+        _class_resolve_base(slots, index)
+        _resolve_drop(slots, _RESOLVE_ENTRIES)
+        _resolve_drop(slots, _RESOLVE_BASE)
+        index = index + 1
+    out = null()
+    if py_err_occurred() == 0:
+        if ptr_is_null(_resolve_slot(slots, _RESOLVE_RESULT)) != 0:
+            out = _object_new_ref(_resolve_slot(slots, _RESOLVE_WRITTEN))
+        else:
+            out = py_tuple_from_list(_resolve_slot(slots, _RESOLVE_RESULT))
+    index = 0
+    while index < _RESOLVE_COUNT:
+        _resolve_drop(slots, index)
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+    return out
+
+
+def _class_resolve_base(slots, index: int) -> None:
+    """Add what base ``index`` stands for to the list of a tuple in which a
+    base has given way to others; that first one starts the list."""
+    if _value_is_class(_resolve_slot(slots, _RESOLVE_BASE)) == 0:
+        _class_mro_entries(slots)
+        if py_err_occurred() != 0:
+            return
+    replaced: int = 0
+    if ptr_is_null(_resolve_slot(slots, _RESOLVE_ENTRIES)) == 0:
+        replaced = 1
+    if ptr_is_null(_resolve_slot(slots, _RESOLVE_RESULT)) != 0:
+        if replaced == 0:
+            return
+        store_ptr(slots, _RESOLVE_RESULT * C_POINTER_SIZE, py_list_new(0))
+        if ptr_is_null(_resolve_slot(slots, _RESOLVE_RESULT)) != 0:
+            return
+        _resolve_append(slots, _RESOLVE_WRITTEN, index)
+    if replaced != 0:
+        _resolve_append(slots, _RESOLVE_ENTRIES,
+                        py_tuple_len(_resolve_slot(slots, _RESOLVE_ENTRIES)))
+    else:
+        py_list_append(_resolve_slot(slots, _RESOLVE_RESULT), _resolve_slot(slots, _RESOLVE_BASE))
+
+
+def _resolve_append(slots, source: int, count: int) -> None:
+    """Append the first ``count`` items of the tuple in slot ``source``."""
+    index: int = 0
+    while index < count:
+        item = py_tuple_get(_resolve_slot(slots, source), index)
+        py_list_append(_resolve_slot(slots, _RESOLVE_RESULT), item)
+        py_decref(item)
+        index = index + 1
+
+
+def _class_mro_entries(slots) -> None:
+    """Fill the entries slot with ``base.__mro_entries__(bases)``; leave it
+    empty when the base has no such method or an exception is set."""
+    store_ptr(slots, _RESOLVE_HOOK * C_POINTER_SIZE,
+              py_obj_getattr_maybe(_resolve_slot(slots, _RESOLVE_BASE), cstr("__mro_entries__")))
+    if ptr_is_null(_resolve_slot(slots, _RESOLVE_HOOK)) != 0:
+        return
+    store_ptr(slots, _RESOLVE_ARGS * C_POINTER_SIZE, py_tuple_new(1))
+    if ptr_is_null(_resolve_slot(slots, _RESOLVE_ARGS)) == 0:
+        py_tuple_set_item(_resolve_slot(slots, _RESOLVE_ARGS), 0, _resolve_slot(slots, _RESOLVE_WRITTEN))
+        store_ptr(slots, _RESOLVE_ENTRIES * C_POINTER_SIZE,
+                  py_obj_call(_resolve_slot(slots, _RESOLVE_HOOK), _resolve_slot(slots, _RESOLVE_ARGS), null()))
+    _resolve_drop(slots, _RESOLVE_ARGS)
+    _resolve_drop(slots, _RESOLVE_HOOK)
+    entries = _resolve_slot(slots, _RESOLVE_ENTRIES)
+    if ptr_is_null(entries) == 0 and (is_tagged_int(entries) != 0 or load_i32(
+            entries, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE):
+        _resolve_drop(slots, _RESOLVE_ENTRIES)
+        py_raise_owned(py_exc_new(3, cstr("__mro_entries__ must return a tuple")))
+
+
+def _value_is_class(value) -> int:
+    """1 for a class, a C extension type included."""
+    if _ptr_is_class(value):
+        return 1
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    if pcc_capi_is_type_object_value(value) != 0:
+        return 1
+    return 0
+
+
+@c_abi_export("py_class_record_orig_bases")
+def py_class_record_orig_bases(namespace, bases, written) -> int:
+    """Store the tuple ``written`` as ``__orig_bases__`` when resolving it gave
+    other ``bases``. 0, or -1 with an exception set."""
+    if ptr_eq(bases, written) != 0:
+        return 0
+    key = py_str_new(cstr("__orig_bases__"), 14)
+    if ptr_is_null(key) != 0:
+        return -1
+    status: int = py_obj_setitem(namespace, key, written)
+    py_decref(key)
+    if status != 0 or py_err_occurred() != 0:
+        return -1
+    return 0
+
+
 @c_abi_export("py_metaclass_for_bases")
 def py_metaclass_for_bases(bases, keywords):
     """The metaclass of a class statement: the most derived of the one its
@@ -9561,9 +9699,67 @@ def _class_construct_finish(roots, borrowed, success: int):
     return pcc_gc_take_slot(roots)
 
 
+define_global_i32("pcc_class_over_entries_map", 3)
+
+
+def _class_over_mro_entries(name, bases, n_bases: int, slot_names, n_slots: int, keep_dict: int):
+    """The class a statement makes when one of its base values is no class:
+    each such value gives way to its ``__mro_entries__``, and the class keeps
+    the values the statement wrote as ``__orig_bases__``."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    memset(slots, 0, 3 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_class_over_entries_map"), slots)
+    store_ptr(slots, 0, py_tuple_new(n_bases))
+    index: int = 0
+    while index < n_bases and ptr_is_null(load_ptr(slots, 0)) == 0:
+        py_tuple_set_item(load_ptr(slots, 0), index,
+                          pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE)))
+        index = index + 1
+    if ptr_is_null(load_ptr(slots, 0)) == 0:
+        store_ptr(slots, C_POINTER_SIZE, py_class_resolve_bases(load_ptr(slots, 0)))
+    resolved = load_ptr(slots, C_POINTER_SIZE)
+    if ptr_is_null(resolved) == 0:
+        items = ptr_add(resolved, PYTUPLEOBJECT_ITEMS_OFFSET)
+        count: int = py_tuple_len(resolved)
+        if n_slots < 0:
+            store_ptr(slots, 2 * C_POINTER_SIZE, _class_new_over_classes(name, items, count))
+        else:
+            store_ptr(slots, 2 * C_POINTER_SIZE,
+                      _class_new_slots_over_classes(name, items, count, slot_names, n_slots, keep_dict))
+        if ptr_is_null(load_ptr(slots, 2 * C_POINTER_SIZE)) == 0:
+            if py_class_setattr_raw(load_ptr(slots, 2 * C_POINTER_SIZE), cstr("__orig_bases__"),
+                                    load_ptr(slots, 0)) != 0:
+                py_cleanup_one_root_preserving_exception(ptr_add(slots, 2 * C_POINTER_SIZE))
+    made = load_ptr(slots, 2 * C_POINTER_SIZE)
+    store_ptr(slots, 2 * C_POINTER_SIZE, null())
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, C_POINTER_SIZE))
+    py_cleanup_one_root_preserving_exception(slots)
+    pcc_gc_frame_leave(slots)
+    return made
+
+
+def _runtime_bases_are_classes(bases, n_bases: int) -> int:
+    index: int = 0
+    while index < n_bases:
+        if _value_is_class(pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))) == 0:
+            return 0
+        index = index + 1
+    return 1
+
+
 @c_abi_export("py_class_new_runtime_layout")
 def py_class_new_runtime_layout(name, bases, n_bases: int):
     """Create a class whose bases were values when its statement ran.
+
+    A value that is no class stands for its ``__mro_entries__``.
+    """
+    if _runtime_bases_are_classes(bases, n_bases) == 0:
+        return _class_over_mro_entries(name, bases, n_bases, null(), -1, 0)
+    return _class_new_over_classes(name, bases, n_bases)
+
+
+def _class_new_over_classes(name, bases, n_bases: int):
+    """The class over ``bases``, classes that only the running program knew.
 
     Its methods were compiled without the bases' field layout, so its own
     attributes live in the instance dictionary. The instance keeps the one
@@ -9594,6 +9790,17 @@ def py_class_new_runtime_layout(name, bases, n_bases: int):
 @c_abi_export("py_class_new_runtime_slots_layout")
 def py_class_new_runtime_slots_layout(name, bases, n_bases: int, slot_names, n_slots: int, keep_dict: int):
     """``py_class_new_runtime_layout`` for a class that declares ``__slots__``.
+
+    A value that is no class stands for its ``__mro_entries__``.
+    """
+    if _runtime_bases_are_classes(bases, n_bases) == 0:
+        return _class_over_mro_entries(name, bases, n_bases, slot_names, n_slots, keep_dict)
+    return _class_new_slots_over_classes(name, bases, n_bases, slot_names, n_slots, keep_dict)
+
+
+def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots: int, keep_dict: int):
+    """The class that declares ``__slots__`` over ``bases``, classes that only
+    the running program knew.
 
     Its slots follow the layout its bases share, as CPython lays a slotted
     class out after its base, and its methods reach them by name; a slot a

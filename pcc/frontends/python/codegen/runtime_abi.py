@@ -1352,6 +1352,8 @@ def _runtime_signatures_part_31():
     "py_class_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_type_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_type_new_from_call": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_class_resolve_bases": (_PYOBJ, [_PYOBJ], False),
+    "py_class_record_orig_bases": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_metaclass_for_bases": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_metaclass_prepare": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
