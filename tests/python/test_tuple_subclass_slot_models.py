@@ -439,6 +439,7 @@ class SelectionMemory(TupleViewMemory):
         self.ns['_super_new_prepare']=lambda actual:None
         # No C type is among the model's classes.
         self.ns['_super_c_start']=lambda receiver,origin:None
+        self.ns['_is_c_object']=lambda value:0
 
     def bind_method(self,function,receiver,name):
         assert function.leases>0 and receiver.leases>0

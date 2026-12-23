@@ -474,6 +474,7 @@ class _MissingFieldMemory(_FieldMemory):
             '_attr_res_method_cacheable': lambda: 1,
             '_dynamic_attr_slot': lambda inst: None,
             '_class_lookup_in_mro': lambda cls, name: None,
+            '_class_is_module': lambda cls: 0,
             'py_err_occurred': lambda: self.error is not None,
             'py_current_exception': lambda: self.error,
             'py_raise': lambda error: setattr(self, 'error', error),
