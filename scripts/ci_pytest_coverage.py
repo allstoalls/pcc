@@ -4,8 +4,10 @@ One host cannot run every test: Linux has no Metal and Windows no Mach-O
 linker. Each pytest job runs what its host can and records the rest. This
 job reads the raw reports of all platforms, and of the source lanes that own
 the reference compilers. It fails when a test passed nowhere, unless
-NOT_RUN_IN_CI names it with a reason. The Stage2/Stage3 and GC pressure tests
-have jobs of their own, which must pass on every platform. It runs no test.
+NOT_RUN_IN_CI names it with a reason. A test that the source lanes leave to the
+complete pytest of one platform must pass on that platform, without exception.
+The Stage2/Stage3 and GC pressure tests have jobs of their own, which must pass
+on every platform. It runs no test.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.ci_bootstrap_partition import OWNERS
 from scripts.ci_pytest_shards import SHARD_COUNTS, test_files
+from scripts.ci_validation_owners import COMPLETE_PYTEST_PLATFORMS, read_manifest
 
 PLATFORMS = ("macos-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64")
 METAL = "needs a physical Metal GPU, which no hosted runner has"
@@ -120,7 +123,17 @@ def read_shards(directories, platform, marker, commit, files):
     return expected, sorted(unfinished)
 
 
-def coverage(artifacts, commit, files, marker):
+def owned_tests(root):
+    """Marker group -> test -> the platform whose complete pytest must run it."""
+    owned = {marker: {} for marker in SHARD_COUNTS}
+    for rule in read_manifest(root)[0]["overrides"]:
+        platform = rule["platforms"][0]
+        if platform in COMPLETE_PYTEST_PLATFORMS:
+            owned["integration" if rule["lane"] == "integration" else "not integration"][rule["nodeid"]] = platform
+    return owned
+
+
+def coverage(artifacts, commit, files, marker, owned=None):
     directories = collections.defaultdict(list)
     for path in sorted(artifacts.glob(f"pytest-marker-*/{marker}/receipt.json")):
         receipt = json.loads(path.read_text())
@@ -128,6 +141,7 @@ def coverage(artifacts, commit, files, marker):
     for path in sorted(artifacts.glob("bootstrap-owner-*/receipt.json")):
         directories[json.loads(path.read_text()).get("platform"), "bootstrap"].append(path.parent)
     expected, ran, failed, platforms = set(), set(), [], {}
+    owned, owned_result = owned or {}, {}
     for platform in PLATFORMS:
         shards = directories[platform, "remainder" if marker == "integration" else "all"]
         nodes, unfinished = read_shards(shards, platform, marker, commit, files)
@@ -141,17 +155,21 @@ def coverage(artifacts, commit, files, marker):
             "tests": len(nodes), "passed": len(nodes & passed),
             "not_run_here": len(nodes - passed), "failed_jobs": unfinished}
         failed += [f"{platform} {name}" for name in unfinished]
+        owned_result.update({node: {"platform": platform, "status": "PASS" if node in nodes & passed else "UNRESOLVED"}
+                             for node, owner in owned.items() if owner == platform})
         expected |= nodes
         ran |= passed
     lanes = passed_nodes(sorted(artifacts.glob("coverage-*/**/live.jsonl")))
     missing = sorted(expected - ran - lanes)
+    owned_failed = sorted(node for node, row in owned_result.items() if row["status"] != "PASS")
     unexplained = [node for node in missing if explanation(node) is None]
     return {"commit": commit, "platforms": platforms, "tests": len(expected),
             "passed_on_a_platform": len(expected & ran),
             "passed_only_in_source_lanes": len((expected & lanes) - ran),
             "not_run_in_ci": {node: explanation(node) for node in missing if explanation(node)},
+            "owned_by_complete_pytest": owned_result, "not_passed_on_owner": owned_failed,
             "unexplained": unexplained, "failed_jobs": failed,
-            "status": "FAIL" if unexplained or failed else "PASS"}
+            "status": "FAIL" if unexplained or failed or owned_failed else "PASS"}
 
 
 def main(argv=None):
@@ -163,11 +181,15 @@ def main(argv=None):
     require(args.markers and set(args.markers) <= set(SHARD_COUNTS), "unknown marker group")
     result = {"status": "FAIL", "markers": {}}
     try:
+        owned = owned_tests(ROOT)
+        # A run of one marker group cannot show these; it must not hide them.
+        result["owned_by_unselected_group"] = {
+            marker: tests for marker, tests in owned.items() if marker not in args.markers and tests}
         for marker in args.markers:
             result["markers"][marker] = {"status": "FAIL"}
             try:
                 result["markers"][marker] = coverage(
-                    args.artifacts, os.environ["GITHUB_SHA"], test_files(ROOT), marker)
+                    args.artifacts, os.environ["GITHUB_SHA"], test_files(ROOT), marker, owned[marker])
             except (OSError, ValueError, KeyError) as error:
                 result["markers"][marker]["error"] = type(error).__name__ + ": " + str(error)
         if all(row["status"] == "PASS" for row in result["markers"].values()):
@@ -175,10 +197,12 @@ def main(argv=None):
     finally:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        for marker, tests in result.get("owned_by_unselected_group", {}).items():
+            print("not run here: tests owned by the complete pytest group", repr(marker), json.dumps(tests, indent=2))
         for marker, row in result["markers"].items():
             print(marker, json.dumps({key: value for key, value in row.items() if key != "not_run_in_ci"},
                                      indent=2)[:20000])
-    require(result["status"] == "PASS", "a test failed or passed nowhere")
+    require(result["status"] == "PASS", "a test failed, passed nowhere, or did not pass on the platform that owns it")
 
 
 if __name__ == "__main__":

@@ -1434,6 +1434,61 @@ def test_collection_abort_keeps_completed_shards_and_never_admits_test_bodies(tm
     assert "lane_count" not in receipt and not (out / "raw-inventory.json").exists()
 
 
+@pytest.mark.parametrize("lane,platform,expected", [
+    ("integration", "linux-x86_64", True), ("integration", "macos-arm64", False), ("ordinary", "linux-x86_64", False),
+])
+def test_only_linux_shared_integration_names_a_receipt_selected_compiler(tmp_path, monkeypatch, lane, platform, expected):
+    """Orchestration model only: admission and the records have tests of their own."""
+    from scripts import ci_validation_java_managed as java_managed
+    from scripts import ci_validation_native_inputs as native
+    from scripts import ci_validation_owners as owners
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\naddopts="-n 6 --dist=loadgroup -m \'not integration\'"\n')
+    setup = tmp_path / "tools.json"
+    setup.write_text("{}")
+    source = {"sha": "fixture-source", "files": {}, "ownership_manifest_sha256": "0" * 64,
+              "ownership_manifest": {"default_platform": "linux-x86_64", "overrides": []}}
+    monkeypatch.setenv("PCC_CI_TOOL_RECEIPT", str(setup))
+    monkeypatch.setenv("GITHUB_SHA", "fixture-source")
+    for name in ("PCC_RUSTC_INSTALL_RECEIPT", "GITHUB_STEP_SUMMARY", *run.RECEIPT_COMPILER_NODES):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(run, "ROOT", root)
+    monkeypatch.setattr(run, "identity", lambda: source)
+    monkeypatch.setattr(run, "modules", lambda domain: ["test_a.py"])
+    monkeypatch.setattr(owners, "owner_modules", lambda *a: ["test_a.py"])
+    monkeypatch.setattr(owners, "host_context", lambda platform: ({}, {}))
+    monkeypatch.setattr(owners, "read_manifest", lambda root: (source["ownership_manifest"], "0" * 64))
+    monkeypatch.setattr(tools, "verify_tool_receipt", lambda receipt: {"verified": []})
+    state = {"compiler": "admitted"}
+    monkeypatch.setattr(native, "admit", lambda *a, **k: (state, {"PCC_CURRENT_PCC1": "admitted"}))
+    monkeypatch.setattr(native, "verify_after", lambda root, checked: checked)
+    managed = {"directory": "managed"}
+    monkeypatch.setattr(java_managed, "consumer_inputs", lambda *a: (managed, {}, None))
+    monkeypatch.setattr(java_managed, "admit", lambda *a: managed)
+    out = tmp_path / "campaign"
+    calls = []
+
+    def receipt_inputs(directory, native_inputs, original, environment):
+        assert environment["PCC_CURRENT_PCC1"] == "admitted"
+        calls.append((directory, native_inputs, original))
+        return {"compiler": "copy"}, dict.fromkeys(run.RECEIPT_COMPILER_NODES, "copy")
+
+    def guarded(directory, command, environment, original):
+        assert [environment.get(name) for name in run.RECEIPT_COMPILER_NODES] == ["copy" if expected else None] * 2
+        raise ValueError("model stops at the first collection")
+
+    monkeypatch.setattr(run, "receipt_compiler_inputs", receipt_inputs)
+    monkeypatch.setattr(run, "run_guard", guarded)
+    assert run.run(SimpleNamespace(domain="shared", lane=lane, platform=platform, out=out,
+                                   stage1_bundle=tmp_path / "modeled-stage1-bundle")) == 1
+    assert "model stops at the first collection" in json.loads((out / "receipt.json").read_text())["error"]
+    # The lane uploads its output directory, so the compiler copy is beside it.
+    assert calls == ([(tmp_path / "campaign-stage1-compiler", state, source)] if expected else [])
+    assert (out / "receipt-compiler.json").exists() == expected
+
+
 def test_live_report_records_actual_interrupt_internalerror_worker_and_stop_evidence():
     from scripts.pytest_live_report import LiveReport
     reporter = object.__new__(LiveReport)
@@ -2395,9 +2450,10 @@ def test_cpp_integration_compile_worker_policy_rejects_invalid_owner_lists(extra
 
 
 @pytest.mark.parametrize("fault", (None, "missing", "extra", "group", "width"))
-def test_shared_darwin_packed_link_exact_singleton_inventory(fault):
+def test_shared_darwin_integration_exact_singleton_inventory(fault):
+    assert run.SHARED_MACOS_INTEGRATION_NODES[:2] == run.SHARED_MACOS_PACKED_LINK_NODES
     authored = []
-    for node in run.SHARED_MACOS_PACKED_LINK_NODES:
+    for node in run.SHARED_MACOS_INTEGRATION_NODES:
         file, name = node.split("::")
         entry = row(file, 0, lane="integration")
         entry.update(nodeid=node, canonical_nodeid=node, function=name.split("[")[0])
@@ -2417,7 +2473,8 @@ def test_shared_darwin_packed_link_exact_singleton_inventory(fault):
             planned()
     else:
         batches = planned()
-        assert [[entry["canonical_nodeid"] for entry in batch] for batch in batches] == [[node] for node in run.SHARED_MACOS_PACKED_LINK_NODES]
+        assert [[entry["canonical_nodeid"] for entry in batch] for batch in batches] == [
+            [node] for node in sorted(run.SHARED_MACOS_INTEGRATION_NODES)]
         for batch in batches:
             if fault == "width":
                 with pytest.raises(ValueError, match="compile-worker policy"):

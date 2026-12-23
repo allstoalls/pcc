@@ -100,8 +100,19 @@ SHARED = {
         "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        "tests/python/test_native_text_buffer_compiled.py::test_receipt_pcc1_executes_current_native_text_buffer",
+        "tests/python/test_pcc1_value_argument_field_abi.py::test_pcc1_value_arguments_and_nested_fields_execute",
     ],
 }
+LINK_DRIVER = "tests/python/test_owned_link_driver.py::test_owned_link_driver_large_relocations_execute_natively"
+SHARED_MACOS_INTEGRATION = [
+    *(node for node in SHARED["integration"] if "test_packed_relocation_native_link_executes" in node),
+    LINK_DRIVER + "[pcc0]", LINK_DRIVER + "[pcc1]",
+    "tests/python/test_macho_archive.py::test_parses_the_real_runtime_archive",
+    "tests/python/test_macho_link_bodies_match_ld.py::test_every_function_body_matches_ld_r",
+    "tests/python/test_macho_link_lossless.py::test_merging_runtime_members_loses_no_relocation",
+    "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint",
+]
 
 
 @pytest.mark.parametrize("lane", ["ordinary", "integration"])
@@ -128,11 +139,12 @@ def test_shared_linux_singletons_keep_exact_guards_and_other_components(lane, tm
     assert run.campaign_batch_workers(unrelated, "shared", lane, (), 2, platform="linux-x86_64") == 6
     assert run.campaign_batches(rows, "shared", lane, platform=None) == prior
     if lane == "integration":
-        with pytest.raises(ValueError, match="Darwin packed-link owner inventory changed"):
+        assert list(run.SHARED_MACOS_INTEGRATION_NODES) == SHARED_MACOS_INTEGRATION
+        with pytest.raises(ValueError, match="Darwin shared integration owner inventory changed"):
             run.campaign_batches(rows, "shared", lane, platform="macos-arm64")
-        mac_rows = [_row(nodeid, lane=lane, groups=()) for nodeid in run.SHARED_MACOS_PACKED_LINK_NODES]
+        mac_rows = [_row(nodeid, lane=lane, groups=()) for nodeid in SHARED_MACOS_INTEGRATION]
         mac_plan = run.campaign_batches(mac_rows, "shared", lane, platform="macos-arm64")
-        assert len(mac_plan) == len(mac_rows) == 2 and all([row] in mac_plan for row in mac_rows)
+        assert len(mac_plan) == len(mac_rows) == 8 and all([row] in mac_plan for row in mac_rows)
         for row in mac_rows:
             workers = run.campaign_batch_workers([row], "shared", lane, (), 2, platform="macos-arm64")
             assert workers == 2
@@ -142,6 +154,10 @@ def test_shared_linux_singletons_keep_exact_guards_and_other_components(lane, tm
             assert cmd[cmd.index("--min-tree-rss-bytes") + 1] == "1073741824"
     else:
         assert run.campaign_batches(rows, "shared", lane, platform="macos-arm64") == prior
+        # Every macOS batch of this lane compiles and links, so all of them
+        # have the compile-worker width; the batches themselves stay the same.
+        for batch in prior:
+            assert run.campaign_batch_workers(batch, "shared", lane, (), 2, platform="macos-arm64") == 2
     assert run.campaign_batches(rows, "cpp", lane, platform="linux-x86_64") == prior
     with pytest.raises(ValueError, match="compile-worker policy"):
         run.campaign_batch_workers([witnesses[0]], "shared", lane, (), 6, platform="linux-x86_64")
@@ -190,5 +206,12 @@ def test_one_test_batches_compile_on_three_host_workers():
     assert select(environment, batch(parser, drivers[0]), "shared", "ordinary") is environment
     assert select(environment, batch(parser), "shared", "integration") is environment
     assert select(environment, batch(parser), "cpp", "ordinary") is environment
+    # The macOS link driver is one large host compile as well. The two tests
+    # that select a compiler by receipt start native pcc1 workers.
+    assert select(environment, batch(LINK_DRIVER + "[pcc0]"), "shared", "integration") == widened
+    assert select(environment, batch(LINK_DRIVER + "[pcc1]"), "shared", "integration") is environment
+    for node in run.RECEIPT_COMPILER_NODES.values():
+        assert node in SHARED["integration"]
+        assert select(environment, batch(node), "shared", "integration") is environment
     explicit = {"PCC_PY_FRONTEND_JOBS": "1"}
     assert select(explicit, batch(parser), "shared", "ordinary") is explicit

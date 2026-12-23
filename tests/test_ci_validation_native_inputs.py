@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import pytest
 
 from scripts import ci_validation_native_inputs as native
 from scripts import ci_validation_plan as planner
+from scripts import ci_validation_run as runner
 from tests.test_ci_stage1_bundle import COMMIT, LEASE, SOURCE, product
 
 
@@ -80,15 +83,15 @@ def test_rust_platform_owner_does_not_silently_accept_or_require_a_foreign_archi
 
 
 def test_shared_darwin_source_owner_preserves_linux_stage1_contract(tmp_path, monkeypatch):
-    # The 55 tracked Darwin execution nodes are a separate host-PCC source
-    # owner; they neither consume nor authenticate a Linux x86-64 archive.
+    # The tracked Darwin execution nodes are a separate host-PCC source owner;
+    # they neither consume nor authenticate a Linux x86-64 archive.
     from scripts import ci_validation_coverage as coverage
     from scripts import ci_validation_owners as owners
 
     manifest, _ = owners.read_manifest(Path(__file__).resolve().parents[1])
     darwin_rules = [rule for rule in manifest['overrides'] if rule['domain'] == 'shared'
                     and rule['lane'] == 'ordinary' and 'macos-arm64' in rule['platforms']]
-    assert len(darwin_rules) == 55
+    assert len(darwin_rules) == 239
     handoff_node = ('tests/python/test_indexed_handoff_closed_world.py'
                     '::test_handoff_provider_closed_world_aarch64')
     assert [rule for rule in darwin_rules if rule['nodeid'] == handoff_node] == [
@@ -99,11 +102,13 @@ def test_shared_darwin_source_owner_preserves_linux_stage1_contract(tmp_path, mo
         dict(domain='shared', lane='ordinary', platform='macos-arm64', runner='macos-15')]
     integration_rules = [rule for rule in manifest['overrides'] if rule['domain'] == 'shared'
                          and rule['lane'] == 'integration' and 'macos-arm64' in rule['platforms']]
-    from scripts.ci_validation_run import SHARED_MACOS_PACKED_LINK_NODES
-    assert {rule['nodeid'] for rule in integration_rules} == set(SHARED_MACOS_PACKED_LINK_NODES)
-    assert all(rule['platforms'] == ['linux-x86_64', 'macos-arm64']
-               and rule['tools'] == {'linux-x86_64': [], 'macos-arm64': []}
-               for rule in integration_rules)
+    from scripts.ci_validation_run import SHARED_MACOS_INTEGRATION_NODES, SHARED_MACOS_PACKED_LINK_NODES
+    assert {rule['nodeid'] for rule in integration_rules} == set(SHARED_MACOS_INTEGRATION_NODES)
+    for rule in integration_rules:
+        both = rule['nodeid'] in SHARED_MACOS_PACKED_LINK_NODES
+        assert rule['platforms'] == (['linux-x86_64', 'macos-arm64'] if both else ['macos-arm64'])
+        tools = ['cc'] if 'test_macho_archive' in rule['nodeid'] else []
+        assert rule['tools'] == {platform: tools for platform in rule['platforms']}
     for lane in planner.LANES:
         assert planner.requires_native_inputs('shared', lane)
         assert planner.requires_native_inputs('shared', lane, platform='linux-x86_64')
@@ -238,6 +243,57 @@ def test_ci_contract_native_inputs_require_matching_clean_source(field, value, p
     with pytest.raises(ValueError):
         native.admit(root, directory, domain='ci-contracts', lane='integration', environ=environment())
     assert checked == []
+
+
+def receipt_compiler(product, monkeypatch):
+    directory, root, manifest, _originals, _checked = prepare(product, monkeypatch)
+    state, _updates = native.admit(root, directory, domain='shared', lane='integration', environ=environment())
+    source = {'sha': COMMIT, 'files': {'pcc/a.py': 'a' * 64}}
+    return directory, root / manifest['paths']['compiler'], state, source
+
+
+def test_receipt_selected_tests_get_the_admitted_compiler_and_records_that_name_it(product, monkeypatch, tmp_path):
+    _directory, compiler, state, source = receipt_compiler(product, monkeypatch)
+    out = tmp_path / 'stage1-compiler'
+    receipt, updates = runner.receipt_compiler_inputs(out, state, source, {})
+    copied = out / compiler.name
+    assert updates == {'PCC_INDEXED_EMIT_TEST_COMPILER': str(copied), 'PCC_ABI_TEST_COMPILER': str(copied)}
+    # A copy, not a link: a test that writes to it cannot change the bundle.
+    assert copied.read_bytes() == compiler.read_bytes() and not copied.samefile(compiler)
+    assert copied.stat().st_mode == compiler.stat().st_mode
+    assert json.loads((out / 'source-manifest.json').read_text())['files'] == source['files']
+    written = json.loads((out / 'build-receipt.json').read_text())
+    assert dict(written, compiler=str(copied)) == receipt
+    assert written['status'] == 'SUCCEEDED'
+    assert written['compiler_sha256'] == hashlib.sha256(compiler.read_bytes()).hexdigest()
+    assert written['environment'] == {'PCC_RUNTIME_ARCHIVE': state['runtime']}
+    # The records say which producer they restate and cannot pass for the
+    # records of a build of their own.
+    assert written['restated_from'] == {key: state[key] for key in ('owner', 'lease', 'manifest_sha256', 'source')}
+    from scripts import run_pcc_compile_ab as builds
+    assert written['schema'] != builds.BUILD_RECEIPT_SCHEMA
+
+
+@pytest.mark.parametrize('fault,message', [
+    ('inherited', 'inherited receipt-selected compiler: PCC_ABI_TEST_COMPILER'),
+    ('source', 'source differs from the admitted commit'),
+    ('manifest', 'Stage1 manifest changed after admission'),
+    ('compiler', 'differs from the admitted Stage1 compiler'),
+])
+def test_receipt_selected_compiler_must_be_the_admitted_one(fault, message, product, monkeypatch, tmp_path):
+    directory, compiler, state, source = receipt_compiler(product, monkeypatch)
+    inherited = {'PCC_ABI_TEST_COMPILER': '/other/pcc1'} if fault == 'inherited' else {}
+    if fault == 'source':
+        source['sha'] = 'c' * 40
+    elif fault == 'manifest':
+        path = directory / 'manifest.json'
+        path.write_bytes(path.read_bytes() + b'\n')
+    elif fault == 'compiler':
+        compiler.write_bytes(compiler.read_bytes() + b'changed')
+    out = tmp_path / 'stage1-compiler'
+    with pytest.raises(ValueError, match=message):
+        runner.receipt_compiler_inputs(out, state, source, inherited)
+    assert not (out / 'build-receipt.json').exists() and not (out / 'source-manifest.json').exists()
 
 
 def test_native_runner_admits_before_collection_and_keeps_existing_resource_contracts():
