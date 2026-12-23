@@ -153,6 +153,8 @@ def _harness_source(concurrent: bool) -> str:
         return r"""
 #include "py_runtime.h"
 #include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -166,6 +168,7 @@ typedef union {
 
 static ObjectStorage objects[THREADS * PER_THREAD];
 static void *tokens[THREADS];
+static atomic_int named;
 
 /* A raw pthread that calls into the runtime joins the live set; like a
  * PyGILState_Ensure thread it must leave it before it exits, or every later
@@ -174,6 +177,10 @@ static void *tokens[THREADS];
 static void *track_range(void *raw) {
     intptr_t thread = (intptr_t)raw;
     tokens[thread] = pcc_current_native_thread_token();
+    /* A token is unique among live threads: an exited thread's is used again.
+     * Not registered yet, this thread cannot hold up a stop while it waits. */
+    atomic_fetch_add(&named, 1);
+    while (atomic_load(&named) < THREADS) sched_yield();
     int start = (int)thread * PER_THREAD;
     int end = start + PER_THREAD;
     for (int i = start; i < end; i++) {
