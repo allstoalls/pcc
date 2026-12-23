@@ -257,6 +257,10 @@ class Host:
     def _ir_type_matches(self, left, right):
         return isinstance(left, PointerType) and isinstance(right, PointerType)
 
+    def _gc_frames_unregistered(self):
+        # The text path, where functions still register their frames.
+        return False
+
     def _gc_one_slot_frame_map(self):
         return self.frame_map
 
