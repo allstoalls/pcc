@@ -178,7 +178,8 @@ def parse_use(parser, origin, coord):
         _unsupported(coord, "this template definition cannot use a variable template of this kind")
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.template-argument-count", "a variable template requires its template arguments", coord)
-    symbol = _specialization(parser, origin, parser._explicit_template_arguments(allow_class_types=True), coord)
+    from pcc.frontends.cpp.variable_templates import explicit_arguments
+    symbol = _specialization(parser, origin, explicit_arguments(parser, origin), coord)
     if not symbol.internal_linkage:
         from pcc.frontends.cpp.static_data_members import constant_value
         return constant_value(parser, symbol, coord)
@@ -231,7 +232,8 @@ def specialize(parser, origin, name, dtype, constexpr):
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.template-argument-count",
                             "an explicit specialization of a variable template names its arguments", name.coord)
-    arguments = _arguments(parser, origin, parser._explicit_template_arguments(allow_class_types=True), name.coord)
+    from pcc.frontends.cpp.variable_templates import explicit_arguments
+    arguments = _arguments(parser, origin, explicit_arguments(parser, origin), name.coord)
     if parser._peek().value not in ("=", "{", ";"):
         _unsupported(parser._peek().coord, "this explicit specialization is not implemented")
     entry = parser.instance_registry.get((origin, arguments))

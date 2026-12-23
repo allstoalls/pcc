@@ -19,8 +19,8 @@ therefore select the class's own overriders. Unqualified calls load the
 callee from the table, viewed through the table type of the selected
 member's class; qualified calls call the member directly.
 
-Each translation unit that defines the class emits one internal, read-only
-table. Only the function entries are modeled: there is no offset-to-top,
+Each translation unit that defines the class and stores its table pointer emits
+one internal, read-only table (inline_functions.py drops the others). Only the function entries are modeled: there is no offset-to-top,
 RTTI, typeinfo or cross-compiler table interoperability claim, so tables of
 different translation units are interchangeable but not identical. With a
 single base every subobject is at offset 0, so an overrider receives the
@@ -37,6 +37,7 @@ from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, const
 
 
 VPTR_FIELD = "__pcc_cpp_vptr"
+TABLE_OBJECT = "__pcc_cpp_vtable_object_"
 
 
 def _unsupported(coord, detail):
@@ -87,7 +88,7 @@ def table_tag(dtype):
 
 
 def table_object(dtype):
-    return "__pcc_cpp_vtable_object_" + dtype.c_tag
+    return TABLE_OBJECT + dtype.c_tag
 
 
 def take_virtual(parser, previous):

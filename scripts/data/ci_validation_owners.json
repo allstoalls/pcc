@@ -2644,6 +2644,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_inline_functions_across_units.py::test_a_class_without_objects_needs_no_virtual_functions",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_inline_functions_across_units.py::test_units_share_one_inline_function",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -3429,6 +3436,27 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_nested_casts_and_array_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[casts-bounds-guards-and-classification]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_noexcept_operator.py::test_owned_program[classes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_noexcept_operator.py::test_owned_program[conditions-of-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_noexcept_operator.py::test_owned_program[functions]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4997,6 +5025,55 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_thread_local_scalars.py::test_every_thread_starts_with_the_initial_values",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[categories]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[constructions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[in-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[other-operations]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[properties]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[transforms]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_type_traits.py::test_owned_program[utility]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

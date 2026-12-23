@@ -310,6 +310,26 @@ may have another type. It must precede the first use. Members, partial
 specializations, explicit instantiation and an initializer that names its own
 specialization are diagnosed.
 
+### Type traits
+
+The compiler answers `__is_constructible(T, A...)`, `__is_convertible(T, U)`,
+`__is_trivially_copyable(T)` and the like (`type_traits_queries.py`), and
+`<type_traits>` is built on them. A question about a construction, an
+assignment or a conversion selects the function that the initialization would
+call (`initialization_queries.py`). Only an ill-formed initialization answers
+no. One that pcc does not implement is diagnosed, because "no" would be wrong.
+The [trait tests](../tests/cpp/test_cpp_type_traits.py) compare the answers
+with a reference compiler.
+
+A class whose destructor, or every copy operation, is deleted is not trivially
+copyable, and one without a usable default constructor is not trivial
+([class]/6). Some compilers count these classes as trivial.
+
+`<type_traits>` lacks `common_type`, `invoke_result`, `is_invocable`,
+`aligned_storage`, the swappable traits, the member pointer categories and
+`has_virtual_destructor`. `<utility>` lacks `integer_sequence`, `in_place`
+and `move_if_noexcept`.
+
 ### Class templates and member templates bound per specialization
 
 [Class partial specializations](../tests/cpp/test_cpp_compile_time_class_partials.py)
@@ -434,7 +454,18 @@ The [exception tests](../tests/cpp/test_cpp_exceptions.py) compare the order of
 construction, destruction and handling with a reference compiler, on macOS
 arm64 and on Linux x86-64.
 
-These are diagnosed: function-try-blocks, the `noexcept` operator, `throw()` on
+`noexcept(expression)` counts every function that the expression would call,
+also constructors, conversions and the destructor of its value
+([tests](../tests/cpp/test_cpp_noexcept_operator.py)). The condition in
+`noexcept(condition)` of a function template is bound for each specialization
+that an expression names (`exception_specifications.py`). A member function's
+condition is bound in the complete class, and that of a class template's member
+only when an expression names the member. The condition of a constructor,
+destructor or conversion function that is no template is bound where it is
+written, so it cannot name a member that the class declares later.
+
+These are diagnosed: function-try-blocks, the `noexcept` operator in a template
+definition that does not keep its tokens, `throw()` on
 a free function, exception objects aligned to more than 16 bytes, and all
 exceptions on Windows, where `__cpp_exceptions` is not defined.
 `std::exception_ptr` and `std::terminate` handlers do not exist.
@@ -909,7 +940,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, parameter packs, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
-| Exceptions | Function-try-blocks, the `noexcept` operator, `std::exception_ptr`, Windows; never erase handlers or destructors |
+| Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |
@@ -1428,8 +1459,7 @@ a non-throwing base destructor's specification.
 Unqualified virtual destruction selects the actual D1 vtable slot. An
 explicit call, an automatic object, a member and `delete` accept a
 potentially-throwing destructor. `delete` frees the storage also when the
-destructor throws ([expr.delete]/7). General exception expression evaluation in
-`noexcept(expr)` remains open.
+destructor throws ([expr.delete]/7).
 
 ### Destruction in a derived class
 
@@ -1450,8 +1480,8 @@ For an ordinary class with a single polymorphic base, an inherited virtual
 destructor introduces a public implicit final overrider when the class
 declares none (N4659 [class.dtor], [class.virtual]). An explicitly defaulted
 virtual destructor retains its declared access. Both forms occupy the
-complete-object D1 slot. The table requires a definition even when no
-direct call appears in the translation unit. Class completion checks final
+complete-object D1 slot. A unit that creates an object emits the table, which
+requires a definition even when no direct call appears in the unit. Class completion checks final
 overriders, exception specifications and subobject access before requesting
 the deferred body. It destroys members in reverse order, then the base.
 
@@ -1472,7 +1502,7 @@ specification; the selected overload carries its own contract.
 
 The contract covers neither the arguments of the call nor expanded default
 arguments. An exception from the body of a non-throwing constructor terminates
-the program. More general dependent specifications remain open.
+the program.
 
 ### C++17 platform reference qualification
 

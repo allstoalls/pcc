@@ -135,7 +135,7 @@ def test_tinyxml_mempool_declares_its_virtual_members_in_order():
 def test_table_pointer_is_the_first_field_and_entries_follow_declaration_order():
     parser = CppParser(TARGET)
     ast = parser.parse('struct A{A(){} virtual ~A(){} int x; virtual int f() const {return 1;}'
-                       ' virtual int g()=0;};', 'order.cpp')
+                       ' virtual int g()=0;};struct D:A{int g(){return 2;}};void use(){D d;}', 'order.cpp')
     owner = parser.scope.names['A'].dtype
     assert [decl.name for decl in _record(ast, owner.c_tag).decls] == ['__pcc_cpp_vptr', 'x']
     table = _record(ast, '__pcc_cpp_vtable_' + owner.c_tag)

@@ -83,11 +83,19 @@ def mangle_variable(origin, arguments):
     return "_Z" + name
 
 
+def explicit_arguments(parser, origin):
+    """The `<...>` after the name of a variable template."""
+    pattern = getattr(origin, "retained_variable", None)
+    return parser._explicit_template_arguments(
+        allow_class_types=True, class_argument=True, class_parameters=origin.template_parameters,
+        type_pack=pattern is not None and pattern.variadic and pattern.pack_type is None)
+
+
 def parse_use(parser, origin, coord):
     from pcc.frontends.cpp.parser import Expression
     if parser._peek().value != "<":
         unsupported(coord, "a variable template requires explicit type arguments")
-    explicit = parser._explicit_template_arguments(allow_class_types=True)
+    explicit = explicit_arguments(parser, origin)
     if len(explicit) != len(origin.template_parameters) or any(a.kind != "type" for a in explicit):
         raise CppDiagnostic("cpp.template-argument-kind", "variable template requires its complete type argument list", coord)
     arguments = tuple(a.value for a in explicit)

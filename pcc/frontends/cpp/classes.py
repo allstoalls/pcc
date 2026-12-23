@@ -175,6 +175,8 @@ class ClassDefinition:
         self.default_arguments = []
         # Where members take this class by value before it is complete.
         self.own_value_parameters = []
+        # Member functions whose exception specification awaits the complete class.
+        self.exception_conditions = []
         # Nominal class identities, not copied declarations or access flags.
         # Forward completion must not replace the nominated friend's identity.
         self.friend_classes = []
@@ -290,8 +292,14 @@ class ClassDefinition:
         # [dcl.init.aggr]/1 admits public non-virtual bases in C++17, but their
         # leading base elements are not modeled; keep derived classes outside
         # aggregate initialization (an explicit boundary at its use).
+        return self.base is None and self.standard_aggregate
+
+    @property
+    def standard_aggregate(self):
+        """[dcl.init.aggr]/1, which admits a public base."""
         # The class of a lambda-expression is none ([expr.prim.lambda.closure]/1).
-        return (not self.polymorphic and self.base is None and self.dtype.closure is None
+        return (not self.polymorphic and self.dtype.closure is None
+                and (self.base is None or self.base.access == "public")
                 and all(not getattr(constructor, "constructor_user_provided", True)
                         and not getattr(constructor, "constructor_explicit", False)
                         for constructor in self.constructors.overloads)
@@ -1040,6 +1048,8 @@ def _bind_completed_class_tree(parser, definition):
         _bind_completed_class_tree(parser, nested)
     from pcc.frontends.cpp.class_result_declarations import materialize_completed_class
     materialize_completed_class(parser, definition)
+    from pcc.frontends.cpp.exception_specifications import bind_class
+    bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
     if instantiation is not None:
         instantiation.defer(definition)

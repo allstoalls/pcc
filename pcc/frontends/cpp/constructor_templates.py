@@ -34,7 +34,7 @@ def parse(parser, definition, parameters):
     from pcc.frontends.cpp.constructors import declare_constructor
     from pcc.frontends.cpp.default_arguments import merge
     from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, declaration_ahead, finish
-    from pcc.frontends.cpp.exception_specifications import parse_exception_specification
+    from pcc.frontends.cpp.exception_specifications import parse_exception_specification, record
     from pcc.frontends.cpp.inline_constructors import collect_definition
     from pcc.frontends.cpp.member_template_calls import signature_operation
     from pcc.frontends.cpp.retained_member_templates import retain_tokens
@@ -55,7 +55,7 @@ def parse(parser, definition, parameters):
         signature_operation(parser, parser._parameter_clause, params, parameter_symbols, check_lowering=False,
                             defaults=default_arguments)
         parser._expect(")")
-        exception_specification = parse_exception_specification(parser)
+        exception_specification = parse_exception_specification(parser, template=True)
     finally:
         parser.scope = parent
         parser.bodyless_declaration = parser.dependent_member_types = parser.retained_signature = False
@@ -64,6 +64,7 @@ def parse(parser, definition, parameters):
                                  explicit="explicit" in specifiers, constexpr="constexpr" in specifiers,
                                  exception_specification=exception_specification)
     symbol.template_parameters = parameters
+    record(parser, symbol, exception_specification)
     for previous in definition.constructors.overloads:
         if previous.template_parameters and signature_key(previous) == signature_key(symbol):
             raise CppDiagnostic("cpp.redeclaration", "constructor cannot be redeclared within its class", name.coord)
@@ -83,7 +84,7 @@ def parse(parser, definition, parameters):
 
 _COPIED = ("class_owner", "access", "owner", "constructor", "constructor_explicit", "constexpr",
            "constructor_user_provided", "constructor_defaulted", "constructor_defaulted_on_first_declaration",
-           "constructor_exception_specification", "nonthrowing", "constructor_trivial", "constructor_deleted",
+           "constructor_exception_specification", "constructor_trivial", "constructor_deleted",
            "method_static", "method_const", "internal_linkage", "default_arguments", "deleted")
 
 
@@ -104,6 +105,8 @@ def specialize(origin, arguments):
     for key in _COPIED:
         if hasattr(origin, key):
             setattr(symbol, key, getattr(origin, key))
+    from pcc.frontends.cpp.exception_specifications import specialize as specialize_exceptions
+    specialize_exceptions(symbol, origin)
     if not symbol.internal_linkage and has_tu_local_type(
             arguments + tuple(getattr(owner, "template_arguments", ()) or ()) + parameters):
         # No other unit can name this specialization.

@@ -177,6 +177,23 @@ def _deleted_ahead(tokens, index, defaulted=False):
     return tokens[index].value == "=" and tokens[index + 1].value == ("default" if defaulted else "delete")
 
 
+def _exception_specification_ahead(tokens, index, name):
+    """Whether the member at `index` has one that no typed Pattern has.
+
+    A constructor and a destructor can have one there that does not depend on a parameter.
+    """
+    clause = _parameters_ahead(tokens, index)
+    if clause is None:
+        return False
+    special, index = tokens[clause[0] - 2].value == name, clause[1]
+    while tokens[index].value not in (";", "{", "=", ":") and tokens[index].kind != "EOF":
+        if tokens[index].value == "noexcept" and (not special or tokens[index + 1].value == "("
+                                                  and tokens[index + 3].value != ")"):
+            return True
+        index += 1
+    return False
+
+
 def _defaulted_destructor_ahead(tokens, index):
     while tokens[index].value in ("virtual", "inline"):
         index += 1
@@ -188,6 +205,15 @@ def _function_ahead(tokens, index):
     while tokens[index].value not in ("(", "=", "{", ";"):
         index += 1
     return tokens[index].value == "("
+
+
+def _alias_needs_binding(tokens, index, partial):
+    """Whether the member alias at `index` names a type that has no typed Pattern."""
+    while tokens[index].value != ";" and tokens[index].kind != "EOF":
+        if tokens[index].value in ("&", "&&", "*", "__underlying_type") or partial and tokens[index].value == "typename":
+            return True
+        index += 1
+    return False
 
 
 def _handles_exceptions(tokens, index):
@@ -236,9 +262,13 @@ def belongs(parser, pattern, partial):
             return True
         if "constexpr" in (value, following) and _function_ahead(tokens, start):
             return True
+        if value == "using" and _alias_needs_binding(tokens, start, partial):
+            return True
         if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
         if _class_result_ahead(parser, tokens, start):
+            return True
+        if _exception_specification_ahead(tokens, start, pattern.name):
             return True
         if (_deleted_ahead(tokens, start) or _defaulted_destructor_ahead(tokens, start)
                 or _reference_parameter_ahead(tokens, start, pattern.name)):

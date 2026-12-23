@@ -3,6 +3,9 @@
 Every unit emits a weak body. The linker binds the name to one of them and
 keeps the others without a name. A body that calls a function has a stack map,
 and the maps of the unnamed bodies need identities of their own.
+
+A unit that makes no object of a polymorphic class needs none of its virtual
+functions, so it does not refer to them.
 """
 import pytest
 
@@ -48,6 +51,16 @@ int cpp_test_entry() {
 )
 # first(3) is 43, second(4) is 128 and step() ran eight times.
 EXPECTED = 442808
+DECLARED = r'''
+struct Declared { virtual int f(); virtual ~Declared(); int a; };
+struct Defined { virtual int f() { return 40; } int g() { return 1; } };
+struct Derived : Declared { int f() override; };
+int cpp_test_entry() {
+    Defined object;
+    Defined &use = object;
+    return use.f() + (sizeof(Declared) == 16) + (sizeof(Derived) == 16);
+}
+'''
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')
@@ -61,3 +74,16 @@ def test_units_share_one_inline_function(tmp_path, monkeypatch):
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(tmp_path):
     assert run_reference_cpp(UNITS, tmp_path) == EXPECTED
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_a_class_without_objects_needs_no_virtual_functions(tmp_path, monkeypatch):
+    assert run_owned_cpp([("declared.cpp", DECLARED)], tmp_path, monkeypatch) == 42
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_the_reference_needs_none_either(tmp_path):
+    assert run_reference_cpp([("declared.cpp", DECLARED)], tmp_path) == 42

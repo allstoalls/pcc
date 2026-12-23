@@ -282,6 +282,8 @@ class CppParser:
         # The C names of the functions that are declared not to throw, and the
         # calls whose exceptions terminate the program (exceptions.py).
         self.nonthrowing_functions, self.terminating_calls = set(), set()
+        # The callees of unevaluated virtual calls that are declared not to throw.
+        self.nonthrowing_entries = []
         self.exception_types = None
         self.explicit_instantiations = set()
         # The goto statements and labels of the body that is being bound.
@@ -648,7 +650,7 @@ class CppParser:
         return self.cursor.take()
 
     def _is_type(self, token):
-        if token.value in TYPE_WORDS or token.value in ("const", "volatile", "decltype", "typename"):
+        if token.value in TYPE_WORDS or token.value in ("const", "volatile", "decltype", "typename", "__underlying_type"):
             return True
         if token.kind == "ID" and token.value not in _KEYWORDS or token.value in (":", "::"):
             if token.kind != "ID" and self.cursor.tokens[
@@ -737,6 +739,9 @@ class CppParser:
                 dtype = parse_decltype(self)
                 if member_follows(self):
                     dtype, requires_typename = nested_type(self, dtype), False
+            elif not words and dtype is None and value == "__underlying_type":
+                from pcc.frontends.cpp.type_traits_queries import underlying_type
+                dtype = underlying_type(self)
             elif (alias_declarations is not None and not words and dtype is None
                   and value in _CLASS_KEYS and not requires_typename):
                 dtype = parse_elaborated_alias_type(self, alias_declarations, typedef=typedef)
@@ -976,8 +981,9 @@ class CppParser:
     def _array_bound(self):
         if not self.parsing_template:
             from pcc.frontends.cpp.conversion_functions import constant_operand
+            from pcc.frontends.cpp.static_asserts import constant_expression
             coord = self._peek().coord
-            return constant_operand(self, self._expression(), coord)
+            return constant_operand(self, constant_expression(self), coord)
         coord = self._peek().coord
         bound = self._expression() if self.retained_signature else None
         from pcc.frontends.cpp.arrays import bound_parameter
@@ -1525,22 +1531,9 @@ class CppParser:
                     self._expect(",")
         return tuple(params)
 
-    def _declaration_noexcept(self):
-        token = self._expect("noexcept")
-        if not self._accept("("):
-            return True
-        # The real expression parser retains lookup and typed constant facts;
-        # no token deletion or evaluation in the host language is involved.
-        expression = self._expression()
-        self._expect(")")
-        fact = expression.constant_fact
-        if (fact is None or fact.status != KNOWN
-                or not self.types.integral_operand(expression.dtype)):
-            raise CppDiagnostic("cpp.unsupported.exceptions", "noexcept declaration requires an implemented integral constant expression", token.coord)
-        if fact.value not in (0, 1):
-            raise CppDiagnostic("cpp.narrowing-conversion",
-                                "noexcept requires a non-narrowing constant conversion to bool", token.coord)
-        return bool(fact.value)
+    def _declaration_noexcept(self, template=False, member=None):
+        from pcc.frontends.cpp.exception_specifications import parse_noexcept
+        return parse_noexcept(self, template, member)
 
     def _trailing_result_ahead(self):
         """Whether `auto name(...) ... ->` follows."""
@@ -1756,7 +1749,8 @@ class CppParser:
         try:
             declarator = None if function_pointer_object else DeclaratorParser(self.cursor, lambda: declaration_name(self), parameter_clause, self._array_bound,
                                           on_name=declarator_name,
-                                          parse_noexcept=self._declaration_noexcept,
+                                          parse_noexcept=lambda: self._declaration_noexcept(
+                                              retained, None if self.parsing_template else member_definition),
                                           parse_trailing_type=trailing_type if trailing_result else None).parse()
             is_function = declarator is not None and any(chunk.kind == "function" for chunk in declarator.chunks)
             self._inert_attributes()
@@ -2044,7 +2038,8 @@ class CppParser:
         new_symbol.constexpr_function = member_constexpr is not None
         new_symbol.deleted_template = deleted_template
         new_symbol.variadic = bool(variadic)
-        new_symbol.nonthrowing = bool(exception_specification)
+        from pcc.frontends.cpp.exception_specifications import record
+        record(self, new_symbol, exception_specification)
         new_symbol.noreturn = noreturn
         new_symbol.template_parameters = template_parameters
         new_symbol.scalar_reference_template = scalar_reference_template
@@ -3585,6 +3580,9 @@ class CppParser:
                 from pcc.frontends.cpp.variadic_templates import sizeof_pack
                 return sizeof_pack(self)
             return self._sizeof_expression(token)
+        if token.value == "noexcept":
+            from pcc.frontends.cpp.exceptions import parse_operator
+            return parse_operator(self)
         if token.value == "alignof":
             from pcc.frontends.cpp.size_queries import alignment
             self.cursor.take()
@@ -4059,6 +4057,9 @@ class CppParser:
                 (origin, selected.template_arguments), selected, context=coord,
             )
             selected = entry.value
+        if self.unevaluated_depth:
+            from pcc.frontends.cpp.exceptions import declare_nonthrowing
+            declare_nonthrowing(self, selected)
         from pcc.frontends.cpp.default_arguments import expand
         arguments = expand(self, selected, arguments, coord)
         from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
@@ -4095,10 +4096,18 @@ class CppParser:
         return call_result(call, selected.dtype, coord, allow_class=ordinary_class_result_context(self),
                            selected=selected, constant_fact=fact)
 
+    def _grouped_type_ahead(self):
+        """`* ... (*`, `* ... (&` or `* ... (&&`: an abstract declarator in parentheses."""
+        tokens, index = self.cursor.tokens, self.cursor.position
+        while tokens[index].value in ("*", "const", "volatile"):
+            index += 1
+        return tokens[index].value == "(" and tokens[index + 1].value in ("*", "&", "&&")
+
     def _template_type_argument(self, *, partial_pattern, class_argument, function_type_allowed):
-        dtype = self._abstract_pointer_type(self._type(check_lowering=False),
-                                            partial_pattern=partial_pattern,
-                                            class_argument=class_argument)
+        dtype = self._type(check_lowering=False)
+        if function_type_allowed and self._grouped_type_ahead():
+            return self._alias_declarator_type(self._type_declarator().parse_abstract(), dtype)
+        dtype = self._abstract_pointer_type(dtype, partial_pattern=partial_pattern, class_argument=class_argument)
         if class_argument and self._peek().value == "[":
             from pcc.frontends.cpp.arrays import array_type_argument
             return array_type_argument(self, dtype, partial_pattern)
@@ -4126,7 +4135,7 @@ class CppParser:
         return FunctionType(dtype, [arg for _, arg in parameters], self.language_linkage or "C++")
 
     def _explicit_template_arguments(self, allow_class_types=False, *, partial_pattern=False,
-                                     class_argument=False, class_parameters=()):
+                                     class_argument=False, class_parameters=(), type_pack=False):
         """Parse type-ids or typed expressions, never re-lex or replace tokens.
 
         The expression parser itself owns nested parentheses and function calls.
@@ -4141,8 +4150,8 @@ class CppParser:
             coord = self._peek().coord
             is_type_argument = False
             position = len(arguments)
-            function_type_allowed = (position < len(class_parameters)
-                                     and isinstance(class_parameters[position], TypeParameter))
+            function_type_allowed = (isinstance(class_parameters[position], TypeParameter)
+                                     if position < len(class_parameters) else type_pack)
             if self.cursor.tokens[start + 1].value == "..." and self._peek().value != "sizeof":
                 from pcc.frontends.cpp.variadic_templates import expand_arguments
                 arguments.extend(expand_arguments(self))
@@ -4270,12 +4279,10 @@ class CppParser:
 
     def _primary(self, address_operand=False):
         token = self.cursor.take()
-        if token.value in ("__is_trivially_copyable", "__is_standard_layout"):
-            from pcc.frontends.cpp.type_traits_queries import parse_class_query
-            return parse_class_query(self, token.value, token.coord)
-        if token.value == "__is_base_of":
-            from pcc.frontends.cpp.type_traits_queries import parse_base_of
-            return parse_base_of(self, token.coord)
+        if token.value.startswith("__is_"):
+            from pcc.frontends.cpp.type_traits_queries import QUERIES, parse as parse_query
+            if token.value in QUERIES:
+                return parse_query(self, token.value, token.coord)
         if token.value == "__pcc_cpp_assert_fail":
             from pcc.frontends.cpp.assertions import parse_failure
             return parse_failure(self, token)
@@ -4688,12 +4695,9 @@ class CppParser:
         if kind == "variable-template-value":
             from pcc.frontends.cpp.variable_templates import replay_use
             return replay_use(self, pattern.value, bindings, coord)
-        if kind == "class-query":
-            from pcc.frontends.cpp.type_traits_queries import replay_class_query
-            return replay_class_query(self, pattern.value, bindings, coord)
-        if kind == "base-of-query":
-            from pcc.frontends.cpp.type_traits_queries import replay_base_of
-            return replay_base_of(self, pattern.value, bindings, coord)
+        if kind == "type-query":
+            from pcc.frontends.cpp.type_traits_queries import replay
+            return replay(self, pattern.value, bindings, coord)
         if kind in ("member-static-constant", "concrete-static-constant"):
             from pcc.frontends.cpp.class_template_static_constants import replay_constant
             return replay_constant(self, pattern.value, coord)

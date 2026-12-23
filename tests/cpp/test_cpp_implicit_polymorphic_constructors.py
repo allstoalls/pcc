@@ -79,11 +79,11 @@ def test_former_inline_virtual_destructor_row_compiles(owned_only):
 
 
 @pytest.mark.parametrize('declaration,definition,body', MOVED_DECLARATIONS, ids=[row[0] for row in MOVED_DECLARATIONS])
-def test_eagerly_emitted_tables_still_need_their_virtual_definitions(owned_only, declaration, definition, body):
-    # Valid C++ (no object is created), but the table is emitted anyway.
+def test_only_objects_need_the_virtual_definitions(owned_only, declaration, definition, body):
     from pcc.backend.elf_x86_64 import ElfError
+    compile_host_cpp((('moved.cpp', declaration + 'int cpp_test_entry(){return 42;}'),))
     with pytest.raises(ElfError, match='undefined static ELF symbols: _ZN1S'):
-        compile_host_cpp((('moved.cpp', declaration + 'int cpp_test_entry(){return 42;}'),))
+        compile_host_cpp((('moved.cpp', declaration + 'int cpp_test_entry(){S s;return 42;}'),))
 
 
 @pytest.mark.parametrize('name,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

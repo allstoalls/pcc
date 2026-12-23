@@ -55,7 +55,11 @@ class Symbol:
         self.evaluated_value = None
         # Whether this is `this` in the evaluation of a call.
         self.evaluated_object = False
-        self.nonthrowing = False
+        self._nonthrowing = False
+        # What decides `nonthrowing` when it is first needed, and what does so
+        # for the specializations of a template (exception_specifications.py).
+        self.nonthrowing_condition = None
+        self.bind_condition = None
         self.noreturn = False
         self.overloads = []
         self.template_parameters = ()
@@ -99,6 +103,28 @@ class Symbol:
         # initializer of an object that its first use defines.
         self.constant_node = None
         self.inline_object = None
+
+    @property
+    def nonthrowing(self):
+        """Whether the function is declared not to throw."""
+        condition = self.nonthrowing_condition
+        if condition is not None:
+            self.nonthrowing_condition = self._recursive_condition
+            try:
+                self._nonthrowing = condition()
+                self.nonthrowing_condition = None
+            except CppDiagnostic:
+                self.nonthrowing_condition = condition
+                raise
+        return self._nonthrowing
+
+    def _recursive_condition(self):
+        raise CppDiagnostic("cpp.recursive-exception-specification",
+                            "the exception specification of '" + self.name + "' depends on itself", self.coord)
+
+    @nonthrowing.setter
+    def nonthrowing(self, value):
+        self._nonthrowing = value
 
 
 class Scope:
@@ -779,7 +805,8 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     specialization.template_arguments = bindings
     specialization.explicit_template_arguments = explicit_arguments
     specialization.constexpr = origin.constexpr
-    specialization.nonthrowing = origin.nonthrowing
+    from pcc.frontends.cpp.exception_specifications import specialize as specialize_exceptions
+    specialize_exceptions(specialization, origin)
     # A specialization belongs to its declaration's namespace, not the scope
     # importing or calling the template. In particular, unnamed-namespace
     # instances remain TU-local.

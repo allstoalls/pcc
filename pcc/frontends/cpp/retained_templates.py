@@ -130,7 +130,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if not depth:
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
-                      "auto", "try", "throw")
+                      "auto", "try", "throw", "noexcept")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if (value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None
@@ -173,7 +173,7 @@ def _names_type(parser, token, names):
 
 
 _SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",
-                         "default argument", "redeclaration", "array argument"))
+                         "default argument", "redeclaration", "array argument", "noexcept"))
 
 
 def _names_class(parser, index):
@@ -256,6 +256,8 @@ def _signature_ahead(parser, parameters):
             specifiers.add("reference")
             if tokens[index - 1].value == "(" and depth > 1:
                 specifiers.add("array reference")
+        elif value == "noexcept" and closed and not depth:
+            specifiers.add("noexcept")
         elif value == "*":
             specifiers.add("pointer")
         elif value == "const" and depth == 1 and tokens[index + 1].value in names:

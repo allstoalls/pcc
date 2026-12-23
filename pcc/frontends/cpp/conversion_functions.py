@@ -80,6 +80,8 @@ def parse(parser, definition, explicit, constexpr, inline=False):
     symbol.constexpr = symbol.constexpr_function = constexpr
     symbol = declare_member_function(definition, symbol, const)
     symbol.nonthrowing, symbol.explicit_inline = nonthrowing, inline
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
+    declare_nonthrowing(parser, symbol)
     definition.conversion_functions.append(symbol)
     if declared_only:
         parser._expect(";")

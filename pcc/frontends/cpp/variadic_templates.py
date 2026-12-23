@@ -81,7 +81,7 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord):
     if parser._peek().value == "<" and pack is not None:
         _parse_partial(parser, parameters, pack, pack_type, parent, keyword, name)
         return
-    if parser._peek().value not in ("{", ";"):
+    if parser._peek().value not in ("{", ";", ":"):
         unsupported(name.coord, "this declaration of a variadic class template is not implemented")
     previous = parent.names.get(name.value)
     if previous is None:
@@ -94,11 +94,15 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord):
         if (previous.kind != "class-template" or not pattern.variadic or previous.owner is not parent
                 or parameter_key(pattern.parameters) != parameter_key(parameters) or pattern.pack_type != pack_type):
             raise CppDiagnostic("cpp.redeclaration", "class template conflicts with another declaration", name.coord)
-    if parser._peek().value == "{":
+    if parser._peek().value != ";":
         if pattern.retained_body is not None:
             raise CppDiagnostic("cpp.class-redefinition", "class template is already defined", name.coord)
         pattern.parameters, pattern.pack_name = parameters, pack
-        pattern.retained_body = collect_body(parser)
+        start = parser.cursor.position
+        while parser._peek().value != "{":  # The base clause.
+            parser.cursor.take()
+        collect_body(parser)
+        pattern.retained_body = tuple(parser.cursor.tokens[start:parser.cursor.position])
         pattern.definition_serial = declaration_serial()
         pattern.members = ()
     parser._expect(";")
@@ -150,6 +154,16 @@ def _declare_types(scope, name, types, coord):
     symbol = Symbol(name, "template-pack", coord)
     symbol.pack_types = tuple(types)
     scope.declare(symbol)
+
+
+def expand_types(parser):
+    """The types of `P...` in a list of types, or None if no expansion is ahead."""
+    if parser.cursor.tokens[parser.cursor.position + 1].value != "...":
+        return None
+    arguments = expand_arguments(parser)
+    if any(argument.kind != "type" for argument in arguments):
+        raise CppDiagnostic("cpp.template-argument-kind", "this list takes types", arguments[0].coord)
+    return [argument.value for argument in arguments]
 
 
 def expand_arguments(parser):

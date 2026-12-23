@@ -1,6 +1,7 @@
-// C++17 [utility]: swap, move, forward and pair. A use of the parts that are
-// not provided is diagnosed: exchange, as_const, declval, integer_sequence,
-// piecewise construction and the conversions between pairs of other types.
+// C++17 [utility]: swap, exchange, move, forward, as_const, declval and pair.
+// A use of the parts that are not provided is diagnosed: move_if_noexcept,
+// integer_sequence, in_place, piecewise construction and the conversions
+// between pairs of other types.
 #ifndef _PCC_CXX_UTILITY
 #define _PCC_CXX_UTILITY
 
@@ -27,6 +28,23 @@ inline void swap(_Tp &__left, _Tp &__right) {
   __left = static_cast<_Tp &&>(__right);
   __right = static_cast<_Tp &&>(__temporary);
 }
+
+template <class _Tp, class _Up = _Tp>
+inline _Tp exchange(_Tp &__object, _Up &&__value) {
+  _Tp __old = static_cast<_Tp &&>(__object);
+  __object = static_cast<_Up &&>(__value);
+  return __old;
+}
+
+template <class _Tp>
+constexpr const _Tp &as_const(_Tp &__value) noexcept {
+  return __value;
+}
+template <class _Tp>
+void as_const(const _Tp &&) = delete;
+
+template <class _Tp>
+typename add_rvalue_reference<_Tp>::type declval() noexcept;
 
 template <class _Tp, size_t _Size>
 inline void swap(_Tp (&__left)[_Size], _Tp (&__right)[_Size]) {

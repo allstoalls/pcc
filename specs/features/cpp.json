@@ -1194,7 +1194,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:f5f971693205be7016647f18c6ad4f17bf5495c78a8042b593a262c7c79bd968",
+        "source_revision": "sha256:69ef81818b5b9799cd00f48fb87b5f7f490f7fb86afd97a02c97d315739d6f38",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_prvalues.py",
@@ -1202,15 +1202,15 @@
           },
           {
             "path": "pcc/frontends/cpp/class_values.py",
-            "sha256": "99eed3ef375dc586c70fd99d38eba32db037df3b3cc1f89ea8e28fad8f39d50a"
+            "sha256": "313bbddde988a6efc32b9c3a34b20090ef738bff0a94fb48b50808c655e3af2a"
           },
           {
             "path": "pcc/frontends/cpp/include/type_traits",
-            "sha256": "ffc903173da4439fe703e483611f3cf7bba9b37116603da64feac14c91600154"
+            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
           },
           {
             "path": "pcc/frontends/cpp/inheritance.py",
-            "sha256": "9a1ed8a6a2fea20a9d0e2f0356a93056a25d27ff696c60babcdaa9536641ddc4"
+            "sha256": "9cfa05d3ed7414cbac131005c7a045245ca075a4ada1bd076695ad04e4da686d"
           },
           {
             "path": "pcc/frontends/cpp/operators.py",
@@ -1218,15 +1218,15 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "9e909357ec231899789e1859471bed2ff27d9d97222035d60ea8b07c4a240588"
+            "sha256": "70810b5443cae2e19db7077e3ef91ddcdfb695b5e08d72d885bede5687a5dc7b"
           },
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "fa5760885b1916e5d413fc6b0ba83cd5e493c978235f42f153c907604e980424"
+            "sha256": "bebbe129de0aaec1c194003c4cbfcf289631cf058f3d0d8a755682c02f9188d4"
           },
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
-            "sha256": "1aa6b0fa464c314bfcd2baa288488146bfb45c0b8648ef492888f3d801114b03"
+            "sha256": "505d6284d18670a73bf50acdea906f8e45ac31c1a0d45b0bb9279af82d0a108c"
           }
         ]
       }
@@ -1247,19 +1247,19 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:192f71e3b38c803c28a236bbf910333916cee183798b786066027723f1d7cee6",
+        "source_revision": "sha256:5823644d4512afc578a27aeb56f8d6a0768636d5b555a0ac9fabad1908bbbb15",
         "sources": [
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "fa5760885b1916e5d413fc6b0ba83cd5e493c978235f42f153c907604e980424"
+            "sha256": "bebbe129de0aaec1c194003c4cbfcf289631cf058f3d0d8a755682c02f9188d4"
           },
           {
             "path": "pcc/frontends/cpp/retained_templates.py",
-            "sha256": "d0547514301ebb8dd21310b9171250ba30b390ebcd767948834aaca1a8e3a757"
+            "sha256": "626d4843685eda6f191c53da9abd44a1534d8a5b54010caec4677c7bd2db8532"
           },
           {
             "path": "pcc/frontends/cpp/retained_variable_templates.py",
-            "sha256": "a1ceea3973b4fbc71332f563d7b25689d5f4d61b0687c89441e0dc60c6a0bd11"
+            "sha256": "17463c1e16a9a0c679b52a8c7cd97cfc122b0e675b5ce081ca45a51d7cd7f58c"
           },
           {
             "path": "pcc/frontends/cpp/static_data_members.py",
@@ -1271,11 +1271,11 @@
           },
           {
             "path": "pcc/frontends/cpp/variable_templates.py",
-            "sha256": "2ba5b386e60f6b682b492d740a247c2203893bc6a881f57d4e9a66579df0fa46"
+            "sha256": "5e2449ef42e630107fae3468ddded3f1a4c938423f960a531231346781eba433"
           },
           {
             "path": "pcc/frontends/cpp/variadic_templates.py",
-            "sha256": "793d86fc25cb58220666ccb8dc9ad07bdfb50620a5f8eb4cf4f05ae564a1e180"
+            "sha256": "73733eb19ac8b647fd6275cd0f868626fea5f040e745952cd1f95a98b5224033"
           }
         ]
       }
@@ -1990,7 +1990,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:eeeeea042daa0d3137886479d20ab11df4ede31cf9096c8fcca29e397d9b63a4",
+        "source_revision": "sha256:e44b77f10dd93410444b3a0ae04baa229a1612a3ee582f137181becad55fdddc",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_temporaries.py",
@@ -2002,7 +2002,7 @@
           },
           {
             "path": "pcc/frontends/cpp/constructor_templates.py",
-            "sha256": "979642d9d92cc6709531a360def4e6cc18b563655bded6459fb2359ed7a17440"
+            "sha256": "0c490acf7514e66489aec10d46410b09c1acd8d2f6421866c4f5aa5a3b6ed2fe"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
@@ -2011,6 +2011,43 @@
           {
             "path": "pcc/frontends/cpp/implicit_members.py",
             "sha256": "d261ebc019e8e42927c8c1645ba2e90408490e44f40e0fb54096e7937f858761"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.type-traits",
+      "title": "Compiler type queries and <type_traits>",
+      "chapter_ids": [
+        "class",
+        "special",
+        "temp"
+      ],
+      "scope": "Categories, properties, relations and transformations of types, and whether an object can be constructed, assigned, converted or destroyed, without throwing or trivially. Not common_type, invoke_result, is_invocable, aligned_storage, the swappable traits, the member pointer categories nor has_virtual_destructor. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_type_traits.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:589694155a5fc1a101240f8c8a301219e192b25db4a74dd42cb7781ccefecd13",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/type_traits",
+            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/utility",
+            "sha256": "6ff407ff3e7940a1bda57464a13c13f76684fe88c2ecc335eb55c8182d7807cb"
+          },
+          {
+            "path": "pcc/frontends/cpp/initialization_queries.py",
+            "sha256": "e3e989071245a0e81db07dd172199ad76cc3f177ad82572b6932331d6894e245"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_traits_queries.py",
+            "sha256": "505d6284d18670a73bf50acdea906f8e45ac31c1a0d45b0bb9279af82d0a108c"
           }
         ]
       }
@@ -2547,7 +2584,7 @@
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_rows_declare_an_implicit_constructor",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_rows_link_with_their_virtual_definitions",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_inline_virtual_destructor_row_compiles",
-        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_eagerly_emitted_tables_still_need_their_virtual_definitions",
+        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_only_objects_need_the_virtual_definitions",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_polymorphic_classes_without_user_constructors_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_polymorphic_classes_without_user_constructors_execute_against_real_cpp17_reference",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_the_implicit_constructor_stores_the_table_pointer_in_its_c1",
@@ -3141,6 +3178,35 @@
           {
             "path": "pcc/frontends/cpp/lifetimes.py",
             "sha256": "7ee3b63c45eaacd837233ad62c2e38ea36ce68b96df40e3e059b7115b8289cbd"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.exceptions.noexcept",
+      "title": "The noexcept operator and dependent exception specifications",
+      "chapter_ids": [
+        "expr",
+        "except.spec",
+        "temp"
+      ],
+      "scope": "The operator counts calls, constructors, conversions and the destructor of the value. Conditions of function templates are bound per specialization and those of member functions in the complete class. Not in template definitions that keep no tokens, nor the later members of a class in the condition of its constructor, destructor or conversion function. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_noexcept_operator.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:dddaf7866d947212822369c0400a1c1ad9d73ca9c0d8a3f19869478872683a3a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/exception_specifications.py",
+            "sha256": "e42d76bc2b1057754ee2dfbaaa72ba2fc9a01e6c3f14191ab3d2dfb7e76ea4bb"
+          },
+          {
+            "path": "pcc/frontends/cpp/exceptions.py",
+            "sha256": "30e46bc41ee7223ec9a9b1a2fb5a731a2303d088f3a1abb8bae9982bb60a8373"
           }
         ]
       }
@@ -6091,7 +6157,8 @@
         "cpp.unsupported.atomic-objects",
         "cpp.unsupported.builtin-overflow",
         "cpp.unsupported.const-cast",
-        "cpp.unsupported.trivially-copyable-query"
+        "cpp.unsupported.initialization-query",
+        "cpp.unsupported.type-query"
       ],
       "evidence": []
     },
@@ -7644,11 +7711,19 @@
         }
       },
       {
-        "code": "cpp.unsupported.trivially-copyable-query",
+        "code": "cpp.unsupported.initialization-query",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/initialization_queries.py",
+          "sha256": "e3e989071245a0e81db07dd172199ad76cc3f177ad82572b6932331d6894e245"
+        }
+      },
+      {
+        "code": "cpp.unsupported.type-query",
         "feature_id": "cpp.expression-gaps",
         "source": {
           "path": "pcc/frontends/cpp/type_traits_queries.py",
-          "sha256": "bb3538e254ea4aeaf8d80ca185e67924460a4430b18887604a3570b73cabfa19"
+          "sha256": "505d6284d18670a73bf50acdea906f8e45ac31c1a0d45b0bb9279af82d0a108c"
         }
       },
       {

@@ -257,6 +257,9 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
         from pcc.frontends.cpp.varargs import convert_ellipsis_arguments
         converted += convert_ellipsis_arguments(parser, arguments[len(selected.parameters):], coord)
     function = c_ast.ID(selected.c_name, coord)
+    if parser.unevaluated_depth:
+        from pcc.frontends.cpp.exceptions import declare_nonthrowing
+        declare_nonthrowing(parser, selected)
     if virtual_dispatch and getattr(selected, "method_virtual", False):
         if selected.variadic:
             from pcc.frontends.cpp.variadic_virtuals import check_slot
@@ -264,6 +267,8 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
         # [class.virtual]/16: a qualified name suppresses the virtual call.
         from pcc.frontends.cpp.virtual_functions import callee
         function = callee(selected, c_ast.ID(name, coord), coord)
+        if parser.unevaluated_depth and selected.nonthrowing:
+            parser.nonthrowing_entries.append(function)
     call = c_ast.FuncCall(function, c_ast.ExprList(converted, coord), coord)
     # [expr.call]: postfix-expression (including object) precedes every
     # argument. Capture once before evaluating arguments; do not rely on C's

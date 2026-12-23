@@ -118,10 +118,8 @@ def value_dependent(expression):
         return False
     if pattern.kind == "variable-template-value":
         return any(dependent(argument) for argument in pattern.value[1])
-    if pattern.kind == "class-query":
-        return dependent(pattern.value[1])
-    if pattern.kind == "base-of-query":
-        return any(map(dependent, pattern.value))
+    if pattern.kind == "type-query":
+        return any(map(dependent, pattern.value[1]))
     return (pattern.kind in ("template-value", "dependent-qualified-value")
             or pattern.kind == 'sizeof' and dependent(pattern.value)
             or any(value_dependent(child) for child in pattern.children))

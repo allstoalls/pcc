@@ -132,6 +132,9 @@ def _runtime(parser):
 
 def declare_nonthrowing(parser, symbol):
     """[except.spec]/11: an exception does not leave a function that is declared not to throw."""
+    owner = getattr(symbol, "class_owner", None)
+    if symbol.nonthrowing_condition is not None and owner is not None and not owner.complete:
+        return  # exception_specifications.bind_class() comes back to it.
     if symbol.nonthrowing:
         parser.nonthrowing_functions.add(symbol.c_name)
 
@@ -370,6 +373,45 @@ def finish(parser, unit):
     if available(parser.types.target_triple):
         unit.unwinding = Unwinding(parser.terminating_calls, parser.nonthrowing_functions | set(NONTHROWING))
     return unit
+
+
+def parse_operator(parser):
+    """`noexcept ( expression )`, N4659 [expr.unary.noexcept]: whether the unevaluated expression cannot throw."""
+    token = parser._expect("noexcept")
+    if parser.parsing_template or parser.template_function is not None:
+        unsupported(token.coord, "the noexcept operator in this template definition is not implemented")
+    parser._expect("(")
+    parser.unevaluated_depth += 1
+    try:
+        expression = parser._expression()
+        node, throws = expression.node, False
+        if is_class_type(expression.dtype) and not expression.lvalue and expression.xvalue_object is None:
+            # The operand is a full-expression, so its destructor counts.
+            throws = not unqualified(expression.dtype).definition.destructor_nonthrowing
+        from pcc.frontends.cpp.class_result_guards import pending_node
+        if pending_node(node):
+            from pcc.frontends.cpp.parser import Expression
+            result = Expression(_id("result", token.coord), PointerType(unqualified(expression.dtype)))
+            node = node.emit_into(parser, result, token.coord)
+    finally:
+        parser.unevaluated_depth -= 1
+    parser._expect(")")
+    pending = [node]
+    while pending and not throws:
+        node = pending.pop()
+        if isinstance(node, c_ast.FuncCall):
+            throws = not _declared_nonthrowing(parser, node.name)
+        pending.extend(child for _name, child in node.children())
+    return parser._enum_constant_projection("bool", int(not throws), token.coord)
+
+
+def _declared_nonthrowing(parser, callee):
+    """Unlike `_nonthrowing_callee`, this admits only the library functions that compilers know as builtins."""
+    if any(callee is entry for entry in parser.nonthrowing_entries):
+        return True  # Every overrider makes the promise of the function that it overrides.
+    return isinstance(callee, c_ast.ID) and (
+        callee.name in parser.nonthrowing_functions or callee.name in ("memcpy", "memmove", "memset", "memcmp", "strlen")
+        or callee.name.startswith(("__builtin_", "__atomic_")))
 
 
 def _nonthrowing_callee(parser, callee):

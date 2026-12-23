@@ -136,7 +136,14 @@ def parse_base_clause(parser, definition_keyword, dtype):
             unsupported("this template-id base is not implemented", name.coord)
         from pcc.frontends.cpp.class_templates import specialize
         if not isinstance(dtype, InjectedClassPattern):
+            from pcc.frontends.cpp.template_id_members import member_type_if_present
             base = specialize(parser, symbol, name.coord)
+            # [temp.res]/5: `typename` is implicit here.
+            member = member_type_if_present(parser, base, name.coord, requires_typename=False)
+            if member is not None:
+                base = unqualified(member)
+                if not isinstance(base, ClassType):
+                    raise CppDiagnostic("cpp.invalid-base", "a base specifier requires a class name", name.coord)
             require_complete(base, name.coord)
             if base.is_final:
                 raise CppDiagnostic("cpp.derive-final-class",

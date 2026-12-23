@@ -63,8 +63,10 @@ def make_candidate(parser, origin, bindings):
     candidate.template_origin = origin
     candidate.template_arguments = bindings
     for key in ('class_owner', 'method_const', 'method_static', 'access', 'owner',
-                'internal_linkage', 'variadic', 'nonthrowing', 'noreturn', 'deleted_template'):
+                'internal_linkage', 'variadic', 'noreturn', 'deleted_template'):
         setattr(candidate, key, getattr(origin, key))
+    from pcc.frontends.cpp.exception_specifications import specialize
+    specialize(candidate, origin)
     if hasattr(origin, 'default_arguments'):
         candidate.default_arguments = origin.default_arguments
     candidate.definition_linkage = 'external_odr'

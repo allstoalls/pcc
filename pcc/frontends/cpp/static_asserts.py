@@ -8,17 +8,24 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.string_literals import decode
 
 
+def constant_expression(parser):
+    """An expression that is evaluated here, also in an operand that is not, as in `sizeof(char[N])`."""
+    depth, parser.unevaluated_depth = parser.unevaluated_depth, 0
+    parser.constant_manifest += 1
+    try:
+        return parser._expression()
+    finally:
+        parser.constant_manifest -= 1
+        parser.unevaluated_depth = depth
+
+
 def parse(parser):
     coord = parser._expect("static_assert").coord
     if parser.parsing_template or parser.template_function is not None:
         raise CppDiagnostic("cpp.unsupported.template-static-assert",
                             "dependent static_assert requires replay of its declaration", coord)
     parser._expect("(")
-    parser.constant_manifest += 1
-    try:
-        expression = parser._expression()
-    finally:
-        parser.constant_manifest -= 1
+    expression = constant_expression(parser)
     from pcc.frontends.cpp.conversion_functions import converted
     expression = converted(parser, expression, "bool", coord, direct=True)
     parser._require_value(expression)

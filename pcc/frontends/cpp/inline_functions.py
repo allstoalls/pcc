@@ -4,12 +4,14 @@ They are the inline functions, the functions that a class defines in its body
 ([class.mfct]/1) and the implicit instantiations of templates. Every translation
 unit that uses such a function defines it, as a weak definition. One that does
 not use it emits nothing, so a header adds no reference to what its inline
-functions call. The same holds for the static functions of a unit. An explicit
-instantiation is always emitted ([temp.explicit]).
+functions call. The same holds for the static functions of a unit and for its
+virtual function tables, which only constructors and destructors name. An
+explicit instantiation is always emitted ([temp.explicit]).
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.global_dce import is_attribute_root
 from pcc.frontends.cpp.constants import KNOWN
+from pcc.frontends.cpp.virtual_functions import TABLE_OBJECT
 
 
 def references(node, names):
@@ -28,7 +30,13 @@ def _kept(parser):
     return {instance.c_name for instance in parser.explicit_instantiations}
 
 
+def _name(item):
+    return item.decl.name if isinstance(item, c_ast.FuncDef) else item.name
+
+
 def _discardable(item, kept):
+    if isinstance(item, c_ast.Decl):
+        return item.name is not None and item.name.startswith(TABLE_OBJECT)
     return (isinstance(item, c_ast.FuncDef) and item.decl.name not in kept
             and not is_attribute_root(item.decl)
             and (item.decl.definition_linkage == "external_odr" or "static" in (item.decl.storage or ())))
@@ -40,7 +48,7 @@ def drop_unused(parser, declarations, instances):
     bodies, others = {}, []
     for item in declarations + instances:
         if _discardable(item, kept):
-            bodies[item.decl.name] = item
+            bodies[_name(item)] = item
         else:
             others.append(item)
     if not bodies:
@@ -55,7 +63,7 @@ def drop_unused(parser, declarations, instances):
             reached.extend(references(bodies[name], bodies))
 
     def needed(items):
-        return [item for item in items if not _discardable(item, kept) or item.decl.name in used]
+        return [item for item in items if not _discardable(item, kept) or _name(item) in used]
     return needed(declarations), needed(instances)
 
 

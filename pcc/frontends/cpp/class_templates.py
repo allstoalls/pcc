@@ -634,7 +634,7 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
     try:
         explicit = parser._explicit_template_arguments(
             allow_class_types=True, partial_pattern=partial_pattern, class_argument=True,
-            class_parameters=pattern.parameters,
+            class_parameters=pattern.parameters, type_pack=pattern.variadic and pattern.pack_type is None,
         )
     finally:
         parser.template_function = previous_function
@@ -679,7 +679,7 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
                         and isinstance(node.value, ValueParameter)):
                     destination = substitute(parameter.dtype, bindings)
                     if (alias_owner and isinstance(node, Pattern)
-                            and node.kind in ('sizeof', 'dependent-qualified-value', 'base-of-query')
+                            and node.kind in ('sizeof', 'dependent-qualified-value', 'type-query')
                             and not dependent(destination) and parser.types.integral(destination)):
                         bindings.append(DependentIntegralArgumentPattern(argument.value, destination, argument.coord))
                         continue
