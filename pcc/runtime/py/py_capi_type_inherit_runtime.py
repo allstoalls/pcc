@@ -21,7 +21,7 @@ Owned surface (stable C ABI names):
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_FLAG_CLASS_DICT_SUBCLASS, PY_TYPE_CLASS, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_TUPLE
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -461,16 +461,11 @@ def _inherit_new(type_obj, base) -> None:
 
 
 def _class_mro_at(type_obj, cls, index: int) -> c_ptr:
-    """A pcc class lists its own MRO, object last. The dict of a dict
-    subclass, which only tp_base names, stands before object."""
+    """A pcc class lists its own MRO, object last."""
     classes = load_ptr(cls, 48)  # mro
     last: int = load_i32(cls, 40) - 1  # n_mro
     if not ptr_is_null(classes) and index < last:
         return pcc_capi_class_to_type(load_ptr(classes, index * 8))
-    if (load_i32(cls, 12) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
-        if index == last:
-            return global_addr("PyDict_Type")
-        index -= 1
     if index == last or (last < 0 and index == 1):
         return global_addr("PyBaseObject_Type")
     return null()

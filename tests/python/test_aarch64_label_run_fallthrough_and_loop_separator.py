@@ -248,7 +248,8 @@ def _body(assembly, name):
     return lines[start:end]
 
 
-def test_simple_latch_loses_its_separator_and_call_latch_keeps_it():
+def test_simple_latch_loses_its_separator_and_call_latch_keeps_it(monkeypatch):
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
     assembly = emit_aarch64_darwin_asm(LOOPS, optimize=True)
     sum_body = _body(assembly, "sum")
     assert any(line.startswith("L_pcc_smap_") for line in sum_body[2:]), sum_body

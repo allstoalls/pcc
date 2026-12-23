@@ -679,15 +679,17 @@ class Enum(metaclass=EnumType):
         names = {"__class__", "__doc__", "__eq__", "__hash__", "__module__"}
         if cls._member_type_ is not object:
             names.update(object.__dir__(self))
+        members = cls._member_map_
         for name in self.__dict__:
-            if name[0] != "_":
+            if name[0] != "_" and name not in members:
                 names.add(name)
         for base in cls.__mro__:
-            for name in base.__dict__:
-                if name[0] != "_":
+            for name, value in base.__dict__.items():
+                if name[0] == "_":
+                    continue
+                if name not in members or isinstance(value, property):
                     names.add(name)
-        return sorted([name for name in names
-                       if name not in cls._member_map_ or name in ("name", "value")])
+        return sorted(names)
 
     def __format__(self, spec):
         return format(str(self), spec)

@@ -133,6 +133,7 @@ class CollectionWindow:
         self.backend = backend
         self.clock = 100
         self.events = []
+        self.generations = []
         self.world = False
         self.retries = retries
         self.start = None
@@ -169,6 +170,7 @@ class CollectionWindow:
             "pcc_gc_tracked_materialize": lambda: -1 if gc0_exit == "materialize" else 0,
             "pcc_gc_tracked_dematerialize": lambda acquired: self.advance("dematerialize", 2),
             "pcc_gc_tracked_count_flush": lambda: None,
+            "pcc_gc_note_generation": lambda *args: self.generations.append(args),
             "stack_alloc": lambda _: "stack", "store_ptr": lambda *args: None,
             "_gc_return_free_slabs": lambda: None,
             # An explicit collection makes no young request.
@@ -295,6 +297,10 @@ def test_explicit_collection_counts_one_complete_window_on_five_backends(backend
     state.assert_retirement_window()
     assert state.ns["pcc_gc_telemetry"](32) == (1 if backend == 0 else 5)
     assert state.events[-2:] == ["poll", "callback_stop"]
+    # gc.get_stats(): one collection of generation 0, over one tracked object.
+    [(generation, collections, collected, candidates, elapsed)] = state.generations
+    assert (generation, collections, collected, candidates) == (0, 1, 0, 1)
+    assert elapsed > 0
 
 
 @pytest.mark.parametrize("exit_kind", ["empty", "materialize", "allocation"])

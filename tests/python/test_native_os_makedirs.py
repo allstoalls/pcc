@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import textwrap
 
@@ -29,7 +30,7 @@ def test_os_makedirs_emits_native_no_libpython_call(tmp_path):
         ir_scaffold_mode="on",
     )
     ir_text = ll.read_text(encoding="utf-8")
-    assert "call ptr @py_os_makedirs" in ir_text
+    assert re.search(r"call ptr (?:\([^)]*\) )?@py_os_makedirs\(", ir_text)
     assert count_py_cpy_fallback_calls(ir_text) == 0
 
 

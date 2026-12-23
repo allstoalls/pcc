@@ -309,7 +309,8 @@ def test_temporary_gc_roots_use_lifo_frame_api(tmp_path):
     )
     assert group is not None, body
     assert re.search(r"%pr\.args\.tmp\.root[.\d]* = getelementptr [^\n]*ptr " + re.escape(group[1]), body), body
-    assert body.count(f"@pcc_gc_frame_leave_local_mapped(ptr {group[1]})") >= 2, body
+    left = re.findall(r"@pcc_gc_frame_leave_local\w*\(ptr " + re.escape(group[1]) + r"\)", body)
+    assert len(left) >= 2, body
     assert "pr.args.frame.value" in body
 
 

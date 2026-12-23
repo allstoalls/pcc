@@ -1,10 +1,10 @@
 """Class bases bound to names of compiler-owned modules.
 
-Imports from compiler-owned modules (threading, typing, enum, ...) bind names
-whose uses dedicated lowering implements; most have no native class. A class
-statement naming one as a base (Python Language Reference 8.8, class
-definitions) used to drop the base silently, so ``class Worker(Thread)``
-compiled into a plain class whose ``start`` did not exist, and
+Imports from compiler-owned modules (threading's locks, typing, enum, ...)
+bind names whose uses dedicated lowering implements; most have no native
+class. A class statement naming one as a base (Python Language Reference 8.8,
+class definitions) used to drop the base silently, so ``class Worker(Lock)``
+compiled into a plain class whose ``acquire`` did not exist, and
 ``class Pair(NamedTuple)`` lost its fields. Lowering now rejects such a base
 with a stable diagnostic (specs/features/python.json,
 python.classes.owned-module-bases). The names class lowering itself owns stay
@@ -32,12 +32,12 @@ def _generate(source):
 
 
 @pytest.mark.parametrize("header,base,qualified", [
-    ("from threading import Thread\n", "Thread", "threading.Thread"),
+    ("from threading import Event\n", "Event", "threading.Event"),
     ("from threading import Lock as Base\n", "Base", "threading.Lock"),
-    ("import threading\n", "threading.Thread", "threading.Thread"),
-    ("import threading as th\n", "th.Thread", "threading.Thread"),
-    ("from typing import NamedTuple\n", "NamedTuple", "typing.NamedTuple"),
-    ("import typing\n", "typing.NamedTuple", "typing.NamedTuple"),
+    ("import threading\n", "threading.Condition", "threading.Condition"),
+    ("import threading as th\n", "th.RLock", "threading.RLock"),
+    ("from typing import SupportsInt\n", "SupportsInt", "typing.SupportsInt"),
+    ("import typing\n", "typing.SupportsInt", "typing.SupportsInt"),
     # typing's collections.abc aliases need the module's own import of
     # collections.abc to reach the class.
     ("from typing import Sequence\n", "Sequence", "typing.Sequence"),
@@ -60,7 +60,10 @@ def test_owned_module_name_without_a_native_class_is_rejected(header, base, qual
     "import abc\n\n\nclass A(abc.ABC):\n    pass\n",
     "import abc\n\n\nclass Meta(abc.ABCMeta):\n    pass\n",
     "from abc import ABCMeta as Base\n\n\nclass Meta(Base):\n    pass\n",
-    "class Thread:\n    pass\n\n\nclass W(Thread):\n    pass\n",
+    "class Event:\n    pass\n\n\nclass W(Event):\n    pass\n",
+    # The compiled threading provider defines Thread, Timer and local.
+    "import threading\n\n\nclass W(threading.Thread):\n    pass\n",
+    "from threading import Thread, local\n\n\nclass W(Thread):\n    pass\n\n\nclass L(local):\n    pass\n",
     # A TypedDict class binds a typing form (typeddict_classes.py).
     "from typing import TypedDict\n\n\nclass D(TypedDict):\n    a: int\n\n\nclass E(D, total=False):\n    b: str\n",
     "import typing\n\n\nclass D(typing.TypedDict):\n    a: int\n",
@@ -124,8 +127,8 @@ def test_qualified_owned_markers_run_natively(tmp_path, pcc_runtime_archive):
 @pytest.mark.integration
 def test_compile_time_only_provider_class_base_is_rejected(tmp_path, pcc_runtime_archive):
     source = tmp_path / "meta.py"
-    source.write_text("import typing\n\n\nclass Meta(typing.NamedTuple):\n    pass\n\n\nprint(Meta)\n")
-    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.NamedTuple"):
+    source.write_text("import typing\n\n\nclass Meta(typing.SupportsInt):\n    pass\n\n\nprint(Meta)\n")
+    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.SupportsInt"):
         compile_python(str(source), str(tmp_path / "meta"), backend="self", ir_scaffold_mode="on",
                        runtime_archive=str(pcc_runtime_archive))
 

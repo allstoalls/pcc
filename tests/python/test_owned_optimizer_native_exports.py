@@ -46,6 +46,7 @@ PROVIDERS = (
     (JUMP_THREAD_OWNER, "jump_thread_text", "ptr", ("ptr",)),
     (FUSED_PROTOCOL_OWNER, "fused_protocol_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", "ptr", ("ptr",)),
+    ("pcc.frontends.python.pipeline_pass_config", "owns_passes", "i1", ("ptr",)),
     ("pcc.frontends.python.compiled_default_passes", "_has_py_cpy_call", "i1", ("ptr",)),
     ("pcc.frontends.python.compiled_default_passes", "_mem2reg_function", "ptr", ("ptr",)),
     ("pcc.frontends.python.compiled_default_passes", "_sroa_function", "ptr", ("ptr",)),
@@ -156,7 +157,7 @@ def _assert_inline_definition_limit_calls(text, *, bound_path):
     assert f"declare external ptr @{INLINE_SYMBOL}(ptr, i1, i1, ptr)" in text
     omitted = re.findall(
         rf"^\s*%inline_module\.{re.escape(bound_path)}\.invoke\.[^ ]+ = "
-        r"call i64[^\n]*@py_obj_call_slots\(",
+        r"call i64[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(",
         text, re.M,
     )
     assert len(omitted) == 2
@@ -331,7 +332,7 @@ def bind(text: str):
         assert name + ".import.dynamic." in text
 
     assert re.search(r"call i64[^\n]*@py_func_slot_has_native_entry\(", text)
-    assert re.search(r"call i64[^\n]*@py_obj_call_slots\(", text)
+    assert re.search(r"call i64[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", text)
     _, limit = _assert_inline_definition_limit_calls(text, bound_path="obj.call")
     load = re.search(rf"{re.escape(limit)} = load ptr, ptr (%\S+)$", text, re.M)
     assert load

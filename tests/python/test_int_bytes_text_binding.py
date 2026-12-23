@@ -65,6 +65,8 @@ class _IntTextModel:
             "py_obj_type_tag": self.tag,
             "is_tagged_int": lambda value: int(type(value) is int),
             "py_bytes_data_ptr": self.payload,
+            "py_memoryview_is_contiguous": lambda _view: 1,
+            "py_memoryview_tobytes": lambda view: _Input(bytes(view.value)),
             "pcc_gc_load_ptr": lambda _owner, slot: self.get_pointer(slot),
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
@@ -74,6 +76,8 @@ class _IntTextModel:
             "py_int_mul": self.multiply, "py_int_add": lambda a, b: a + b,
             "py_incref": lambda _obj: None, "py_decref": lambda _obj: None,
             "py_obj_truthy": bool,
+            # No operand is an instance of a str or bytes subclass.
+            "py_str_payload": lambda _value: None, "py_bytes_payload": lambda _value: None,
             "py_int_to_i64": self.to_i64, "py_obj_index": self.index,
             "py_exc_new": self.exception, "py_raise_owned": self.raise_owned,
             "py_err_occurred": lambda: int(self.error is not None),

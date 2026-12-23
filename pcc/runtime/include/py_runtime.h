@@ -916,7 +916,10 @@ int64_t   py_threading_event_wait(PyObject *event);
 int64_t   py_threading_event_wait_vthread(PyObject *event);
 PyObject *py_threading_condition_new(PyObject *lock);
 int64_t   py_threading_condition_acquire(PyObject *cond);
+int64_t   py_threading_condition_acquire_args(PyObject *cond, PyObject *blocking, PyObject *timeout);
 int64_t   py_threading_condition_release(PyObject *cond);
+int64_t   py_threading_condition_locked(PyObject *cond);
+PyObject *py_threading_condition_wait_for(PyObject *cond, PyObject *predicate, PyObject *timeout);
 int64_t   py_threading_condition_wait(PyObject *cond);
 int64_t   py_threading_condition_wait_vthread(PyObject *cond);
 /* wait status: 0 notified, 1 vthread parked, 2 timeout, -1 error.
@@ -926,6 +929,7 @@ int64_t   py_threading_condition_wait_vthread_timeout(PyObject *cond, PyObject *
 int64_t   py_threading_condition_wait_resume(PyObject *cond);
 int64_t   py_threading_condition_wait_cancel(PyObject *cond);
 int64_t   py_threading_condition_notify(PyObject *cond);
+int64_t   py_threading_condition_notify_args(PyObject *cond, PyObject *n);
 int64_t   py_threading_condition_notify_all(PyObject *cond);
 PyObject *py_threading_semaphore_new(int64_t initial);
 int64_t   py_threading_semaphore_acquire(PyObject *sem);
@@ -1534,6 +1538,9 @@ int64_t   py_compiled_module_register_init(const char *module_name,
  * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
 int64_t   py_main_module_publish(const char *storage);
 PyObject *py_main_module(void);
+/* Raise ModuleNotFoundError for the module name. parent is NULL, or the
+ * module that would hold it and is not a package. */
+void      py_raise_module_not_found(const char *name, const char *parent);
 PyObject *py_compiled_module_import_by_name(const char *module_name);
 /* Run the guarded top-init of each '.'-prefix parent package of module_name
  * (CPython imports parents before the child; in-progress parents return
@@ -1728,6 +1735,9 @@ PyObject *py_gen_take_send(PyObject *gen);
 int64_t   py_gen_state(PyObject *gen);
 void      py_gen_set_state(PyObject *gen, int64_t state);
 void      py_gen_set_done(PyObject *gen);
+/* A pending StopIteration that leaves the body of a generator (coroutine 0)
+   or of a coroutine (nonzero) becomes a RuntimeError. */
+void      py_gen_convert_stop(int64_t coroutine);
 int64_t   py_gen_is_done(PyObject *gen);
 PyObject *py_gen_finish(PyObject *gen, PyObject *value);
 
@@ -2167,8 +2177,11 @@ const char *py_path_realpath(const char *path);
  * exposes (e.g. "darwin", "linux"). Picked at C compile time, no
  * libpython dependency. */
 PyObject   *py_sys_platform_str(void);
-/* Boxed `sys.path` value — list of one entry (cwd). */
+/* `sys.path`: one list for the whole program, made at its first read
+ * with the folder of the script as its only entry. */
 PyObject   *py_sys_path_list(void);
+/* `sys.path = value`. */
+void        py_sys_path_set(PyObject *value);
 /* Boxed `platform.machine()` value, e.g. "arm64" or "x86_64". */
 PyObject   *py_platform_machine_str(void);
 /* Boxed `platform.release()` value from uname(2). */

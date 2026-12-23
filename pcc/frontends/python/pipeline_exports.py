@@ -370,6 +370,14 @@ def module_value_binding_names(body) -> set:
     return out
 
 
+def function_bound_module_names(body) -> set:
+    """Module names that only a function binds, after a ``global`` statement."""
+    counts: dict = {}
+    _count_nested_declarations(body, counts, True)
+    bindings = scope_binding_counts(body)
+    return {name for name in counts if bindings.get(name, 0) == counts[name]}
+
+
 _TYPING_RUNTIME_NAMES = ("Generic", "Protocol", "TypeVar")
 
 
@@ -489,32 +497,178 @@ def typing_compile_time_names(body) -> tuple:
     return frozenset(forms), frozenset(typing_modules), frozenset(result)
 
 
+# typing's aliases of collections.abc classes: as a base, ``typing.X[...]``
+# (and bare ``typing.X``) contributes the collections.abc class its
+# __mro_entries__ returns.  Only classes pcc's collections.abc provides.
+TYPING_COLLECTIONS_ABC_BASES = {
+    "typing." + name: name
+    for name in (
+        "Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator", "AsyncGenerator",
+        "Hashable", "Iterable", "Iterator", "Generator", "Reversible", "Sized",
+        "Container", "Collection", "Set", "MutableSet", "Mapping", "MutableMapping",
+        "Sequence", "MutableSequence", "MappingView", "KeysView", "ItemsView", "ValuesView",
+    )
+}
+
+
+def module_import_origins(body) -> dict:
+    """Local name -> (module, attribute) for the imports a module body binds.
+
+    ``attribute`` is "" for ``import module`` bindings. Imports guarded by
+    ``if`` or ``try`` count; a later binding replaces an earlier one.
+    """
+    from pcc.frontends.python.py_ast import If as _If, Import as _Import, ImportFrom as _ImportFrom, Try as _Try
+
+    origins = {}
+    pending = list(body)
+    while pending:
+        stmt = pending.pop(0)
+        if _closed_world_is_node(stmt, _ImportFrom):
+            if stmt.level == 0 and stmt.module:
+                for imported, alias in stmt.names:
+                    origins[alias or imported] = (stmt.module, imported)
+        elif _closed_world_is_node(stmt, _Import):
+            for module_name, alias in stmt.names:
+                if alias:
+                    origins[alias] = (module_name, "")
+                else:
+                    first = module_name.split(".")[0]
+                    origins[first] = (first, "")
+        elif _closed_world_is_node(stmt, _If):
+            pending.extend(stmt.body)
+            pending.extend(stmt.else_body)
+        elif _closed_world_is_node(stmt, _Try):
+            pending.extend(stmt.body)
+            for handler in stmt.handlers:
+                pending.extend(handler.body)
+            pending.extend(stmt.else_body)
+            pending.extend(stmt.finally_body)
+    return origins
+
+
+def abc_class_role(expr, origins, rebound_names) -> str:
+    """"ABC" or "ABCMeta" when ``expr`` is that value of module abc, through
+    an import that no other statement of the module rebinds, else ""."""
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name
+
+    ident = ""
+    exported = ""
+    if _closed_world_is_node(expr, _Name):
+        ident = _py_ast_field_value(expr, "ident", "")
+        origin = origins.get(ident)
+        if origin is not None and origin[0] == "abc":
+            exported = origin[1]
+    elif _closed_world_is_node(expr, _Attr):
+        owner = _py_ast_field_value(expr, "obj", None)
+        if _closed_world_is_node(owner, _Name):
+            ident = _py_ast_field_value(owner, "ident", "")
+            origin = origins.get(ident)
+            if origin is not None and origin[0] == "abc" and not origin[1]:
+                exported = _py_ast_field_value(expr, "name", "")
+    if exported not in ("ABC", "ABCMeta") or ident in rebound_names:
+        return ""
+    return exported
+
+
+def class_declares_interface(stmt) -> bool:
+    """Whether a class statement declares what other classes provide: it
+    names a metaclass, derives from ABC directly, or has an abstract method.
+
+    isinstance() can accept a value of an unrelated class for such a class
+    (abc.ABCMeta.register, ``__subclasshook__``, ``__instancecheck__``), so a
+    test against it says nothing about the value's fields or about what its
+    methods return. Names decide: a false positive only loses that knowledge.
+    """
+    from pcc.frontends.python.py_ast import Attr as _Attr, FuncDef as _FuncDef, Name as _Name
+
+    for key, _value in _py_ast_field_value(stmt, "keywords", ()):
+        if key == "metaclass":
+            return True
+    marks = [(base, "ABC") for base in _py_ast_field_value(stmt, "bases", ())]
+    for member in _py_ast_field_value(stmt, "body", ()):
+        if _closed_world_is_node(member, _FuncDef):
+            for decorator in _py_ast_field_value(member, "decorators", ()):
+                marks.append((decorator, "abstractmethod"))
+    for expr, wanted in marks:
+        leaf = ""
+        if _closed_world_is_node(expr, _Name):
+            leaf = _py_ast_field_value(expr, "ident", "")
+        elif _closed_world_is_node(expr, _Attr):
+            leaf = _py_ast_field_value(expr, "name", "")
+        if leaf == wanted:
+            return True
+    return False
+
+
 def runtime_base_flags(bases, value_names, class_names) -> tuple:
     """Per class base: True when only the class statement's execution knows it.
 
-    CPython evaluates base expressions when the class statement runs. A call
-    (other than a ``*`` unpacking marker) and a name in ``value_names`` that
-    no class statement in ``class_names`` declares have no compile-time class.
-    So has an attribute of such a name (``_message.MessageMeta`` where
-    ``_message`` is an extension module bound by an assignment or a run-time
-    import): dropping it from the class left a class with no base at all.
+    CPython evaluates base expressions when the class statement runs. A name
+    in ``value_names`` that no class statement in ``class_names`` declares has
+    no compile-time class. Nor has an attribute of such a name
+    (``_message.MessageMeta`` where ``_message`` is an extension module bound
+    by an assignment or a run-time import) or of a class, nor any other
+    expression: dropping it from the class left a class with no base at all.
     """
-    from pcc.frontends.python.py_ast import Attr as _Attr, Call as _Call, Name as _Name
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name
     flags = []
     for base in bases:
-        runtime = False
-        root = base
-        while _closed_world_is_node(root, _Attr):
-            root = _py_ast_field_value(root, "obj", None)
-        if _closed_world_is_node(root, _Name):
-            ident = _py_ast_field_value(root, "ident", "")
-            runtime = ident in value_names and ident not in class_names
-        elif _closed_world_is_node(base, _Call):
-            func = _py_ast_field_value(base, "func", None)
-            runtime = not (_closed_world_is_node(func, _Name)
-                           and _py_ast_field_value(func, "ident", "") in ("*", "__starred__"))
+        if is_computed_class_base(base, value_names, class_names):
+            flags.append(True)
+            continue
+        named = _closed_world_is_node(base, _Name)
+        root = class_base_root(base)
+        ident = _py_ast_field_value(root, "ident", "")
+        runtime = ident in value_names and ident not in class_names
+        if not named and _closed_world_is_node(base, _Attr) and ident in class_names:
+            runtime = True
         flags.append(runtime)
     return tuple(flags)
+
+
+def class_base_root(base):
+    """The name a dotted or subscripted class base starts at; None for any
+    other expression."""
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name, Subscript as _Subscript
+
+    if _closed_world_is_node(base, _Subscript):
+        base = _py_ast_field_value(base, "obj", None)
+    while _closed_world_is_node(base, _Attr):
+        base = _py_ast_field_value(base, "obj", None)
+    return base if _closed_world_is_node(base, _Name) else None
+
+
+def is_computed_class_base(base, value_names, class_names) -> bool:
+    """Whether a class base is more than a name or an attribute, and the
+    class it stands for is not one a subscription (``Base[int]``) names.
+
+    ``table["base"]`` and ``Alias[int]`` look alike when the module assigns
+    ``table`` and ``Alias``: their value, and its ``__mro_entries__``, decide.
+    """
+    from pcc.frontends.python.py_ast import Attr as _Attr, Name as _Name, Subscript as _Subscript
+
+    if _closed_world_is_node(base, _Name):
+        return False
+    root = class_base_root(base)
+    if root is None:
+        return True
+    if not _closed_world_is_node(base, _Subscript):
+        return False
+    ident = _py_ast_field_value(root, "ident", "")
+    if ident in class_names:
+        return _closed_world_is_node(_py_ast_field_value(base, "obj", None), _Attr)
+    return ident in value_names
+
+
+def is_unpacked_base(base) -> bool:
+    """``*bases`` in a class header."""
+    from pcc.frontends.python.py_ast import Call as _Call, Name as _Name
+
+    if not _closed_world_is_node(base, _Call):
+        return False
+    func = _py_ast_field_value(base, "func", None)
+    return (_closed_world_is_node(func, _Name)
+            and _py_ast_field_value(func, "ident", "") in ("*", "__starred__"))
 
 
 def _closed_world_is_node(node, expected_types) -> bool:

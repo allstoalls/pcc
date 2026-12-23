@@ -11,6 +11,7 @@ from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
 from pcc.frontends.python.py_ast import Assign, AugAssign, Break, ClassDef, Continue, Delete, DynType, ExprStmt, For, FuncDef, Global, If, Import, ImportFrom, Name, Nonlocal, Pass, Raise, Return, Stmt, Try, While, With
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts, forget_local_slot_classes
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.local_bound_lowering import is_unpublished_def
 from pcc.frontends.python.codegen.layer1_support import _is_import_from_stmt, _is_import_stmt, _stmt_kind_name
 
 
@@ -446,6 +447,8 @@ class StmtDispatchLoweringMixin:
                 )
                 return
 
+            if self.current_func_def is None and is_unpublished_def(self, stmt.name):
+                return
             if self.current_func_def is None and stmt.name in self.functions:
                 decorators = self._func_decorators(stmt)
                 needs_object = bool(

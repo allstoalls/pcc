@@ -284,7 +284,7 @@ py_handled_context_swap = extern("py_handled_context_swap", (c_ptr,), c_ptr)
 py_handled_context_retire = extern("py_handled_context_retire", (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
-py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
+py_stop_iteration_value = extern("py_stop_iteration_value", (c_ptr,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -4633,7 +4633,7 @@ def _resume_generator_owned(vthread, generator) -> int:
         py_decref(generator)
         return result
     if py_exc_matches(current, py_exc_builtin_class(8)) != 0:
-        value = py_exc_get_message(current)
+        value = py_stop_iteration_value(current)
         if ptr_is_null(value):
             value = global_load_ptr("py_None")
         py_incref(value)

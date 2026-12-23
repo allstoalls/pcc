@@ -120,6 +120,7 @@ def test_lldb_hits_source_breakpoint_steps_and_unwinds_real_owned_executable(tmp
     assert 'exited with status = 42' in result.stdout
 
 
+@pytest.mark.integration
 @NEEDS_LLDB
 def test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint(
     tmp_path, monkeypatch, pcc_runtime_archive,

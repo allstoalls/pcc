@@ -167,10 +167,10 @@ def test_owned_urljoin_provider_and_result_handoff_ir(tmp_path, monkeypatch):
     invoke = re.search(r"^define [^\n]*@user_[^\n(]*_invoke\([^\n]*\).*?^}",
                        text, re.M | re.S)
     assert invoke is not None
-    # The argument slot copies the owned local's root, not a loaded pointer.
-    assert re.search(r"@pcc_gc_root_copy_local\(ptr %callback\.[^,]+, ptr %page_url\.addr[^,]*, i64 0\)",
-                     invoke.group(0))
-    assert "@py_obj_call_slots" in invoke.group(0)
+    # The call reads the argument from the owned local's root, not from a
+    # loaded pointer: the source vector holds the root's address.
+    assert re.search(r"store ptr %page_url\.addr[^,\s]*, ptr %", invoke.group(0))
+    assert "@py_obj_call_vector_borrowed_roots(" in invoke.group(0)
 
 
 def test_native_sibling_import_alias_value_position_stays_native():

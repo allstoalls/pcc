@@ -27,8 +27,10 @@ RE_CLOSURE_MODULES = {
     "_sre", "functools", "operator", "sys", "unicodedata", "_sitebuiltins",
     "pcc.driver.python_target", "_pcc_audit",
 }
+# json.encoder writes a frozendict as an object.
+JSON_MODULES = {"json", "json.decoder", "json.encoder", "json.scanner", "_pcc_frozendict"}
 EXPECTED_CLOSURE_MODULES = {
-    PROVIDER, "hashlib", "json", "os", "warnings", "types",
+    PROVIDER, "hashlib", *JSON_MODULES, "os", "warnings", "types",
     "pcc.stdlib._structseq", *RE_CLOSURE_MODULES,
 }
 SECTION = re.compile(r"^; ---- module: ([A-Za-z_][\w.]*) ----$", re.M)
@@ -44,8 +46,8 @@ def _provider_source(name):
         return ROOT / "pcc/stdlib/_structseq.py"
     if name == "pcc.driver.python_target":
         return ROOT / "pcc/driver/python_target.py"
-    if name == "re":
-        return ROOT / "pcc/stdlib/re/__init__.py"
+    if name in {"re", "json"}:
+        return ROOT / "pcc/stdlib" / name / "__init__.py"
     return ROOT / "pcc/stdlib" / (name.replace(".", "/") + ".py")
 
 
@@ -98,13 +100,17 @@ def test_handoff_owned_import_census_source_policy():
     expected_imports = {
         PROVIDER: {"hashlib", "json", "os"},
         "hashlib": {"__future__", "pcc.extern", "pcc.unsafe"},
-        "json": {"__future__", "sys", "pcc.extern"},
+        # The package's own submodules are relative imports.
+        "json": {".decoder", ".encoder", "warnings"},
+        "json.decoder": {"json", "sys", "pcc.extern"},
+        "json.encoder": {"sys", "pcc.extern"},
+        "json.scanner": set(),
+        "_pcc_frozendict": {"pcc.extern", "types", "sys"},
         "os": {"__future__", "os", "sys", "pcc.extern", "pcc.stdlib",
                "pcc.unsafe", "warnings"},
         "warnings": {"__future__", "re", "sys"},
         "pcc.stdlib._structseq": {"pcc.extern"},
         "types": {"__future__", "sys", "pcc.extern"},
-        # The package's own submodules are relative imports.
         "re": {"_sre", "functools", "warnings", "._compiler", "._parser", "._constants"},
         "re._compiler": {"_sre", "sys", "._parser", "._constants", "._casefix"},
         "re._parser": {"unicodedata", "warnings", "._constants"},
@@ -130,7 +136,7 @@ def test_handoff_owned_import_census_source_policy():
             if isinstance(node, ast.Import):
                 imports.update(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level:
-                assert name.split(".")[0] == "re" and node.level == 1, (name, "review new relative provider import")
+                assert name.split(".")[0] in {"re", "json"} and node.level == 1, (name, "review new relative provider import")
                 imports.update(["." + node.module] if node.module
                                else ("." + alias.name for alias in node.names))
             elif isinstance(node, ast.ImportFrom):
@@ -145,10 +151,6 @@ def test_handoff_owned_import_census_source_policy():
     assert any(isinstance(node, ast.ImportFrom) and node.module == "pcc.stdlib"
                and [alias.name for alias in node.names] == ["_structseq"]
                for node in ast.walk(trees["os"]))
-    # The source scanner admits types implicitly for builtin generic aliases
-    # (e.g. json's list[str]); it is a real provider, not a literal import.
-    assert any(isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
-               and node.value.id == "list" for node in ast.walk(trees["json"]))
     # Both sys wrappers dispatch to the same implicit audit provider.
     assert {"audit", "addaudithook"} <= {
         node.func.attr for node in ast.walk(trees["sys"])
@@ -173,8 +175,8 @@ def test_handoff_owned_import_census_source_policy():
     native = tables["NATIVE_BUILTIN_IMPORTS"]
     required = tables["REQUIRED_COMPILED_STDLIB_PROVIDERS"]
     scaffold = tables["SCAFFOLD_IMPORT_MODULES"]
-    assert {"os", "json"} <= required
-    assert {"hashlib", "warnings", "types", "pcc.stdlib._structseq"}.isdisjoint(native)
+    assert "os" in required
+    assert {"hashlib", "json", "warnings", "types", "pcc.stdlib._structseq"}.isdisjoint(native)
     assert {"types", "pcc.stdlib._structseq"}.isdisjoint(scaffold)
     # re is compiled from its owned provider; sys stays a native module.
     assert "sys" in native and "re" not in native
@@ -205,14 +207,14 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
                for alias in node.names}
     assert imports == {"hashlib", "json", "os"}, "review the changed import closure"
     assert not any(isinstance(node, ast.ImportFrom) for node in ast.walk(tree))
-    assert {"json", "os"} <= policy.REQUIRED_COMPILED_STDLIB_PROVIDERS
-    assert {"json", "os"} <= policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
-    assert "hashlib" not in policy.NATIVE_BUILTIN_IMPORTS
+    assert "os" in policy.REQUIRED_COMPILED_STDLIB_PROVIDERS
+    assert "os" in policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
+    assert {"hashlib", "json"}.isdisjoint(policy.NATIVE_BUILTIN_IMPORTS)
     sources = {PROVIDER: SOURCE, **{name: _provider_source(name)
                                   for name in sorted(imports)}}
     # Whole provider closure includes os.fsync's warnings with its re, os.stat_result's
-    # hidden fields, and json's implicit builtin-generic-alias provider.
-    for name in ("warnings", "pcc.stdlib._structseq", "types", *sorted(RE_CLOSURE_MODULES)):
+    # hidden fields, and json's submodules.
+    for name in (*sorted(JSON_MODULES), "warnings", "pcc.stdlib._structseq", "types", *sorted(RE_CLOSURE_MODULES)):
         sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES
     source_hashes = {name: _sha256(path.read_bytes()) for name, path in sources.items()}
@@ -253,7 +255,8 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         assert markers and not text[:markers[0].start()].strip()
         names = [match.group(1) for match in markers]
         assert len(names) == len(set(names)), "duplicate provider sections"
-        assert set(names) == set(sources), ("unexpected/missing owned provider", names)
+        assert set(names) == set(sources), (
+            "unexpected/missing owned provider", set(names) ^ set(sources))
         receipt["closure_modules"] = names
         # Reject native fallback stubs and executed CPython dependencies in
         # the entire closure. Legitimate provider exception branches remain

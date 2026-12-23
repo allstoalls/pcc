@@ -723,6 +723,25 @@ def _gc0_terminal_free_has_no_metadata(o) -> int:
     # consumes its MinorBlock/live or OBJECT/malloc allocation origin.
 
 
+@c_abi_export("pcc_gc_free_terminal_leaf")
+def pcc_gc_free_terminal_leaf(o) -> int:
+    """Free a dead object without references of its own, in one step.
+
+    1 when pcc_gc_note_object_freeing would have recorded nothing for ``o``
+    and pcc_gc_free_object_memory would have retired it with its one
+    lifecycle CAS; 0, with nothing done, when the ordinary disposal must
+    decide. A leaf releases nothing, so it needs no trashcan depth either.
+    """
+    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
+        return 0
+    if _gc0_terminal_free_has_no_metadata(o) == 0:
+        return 0
+    if pcc_allocator_object_retire_live(o) == 0:
+        return 0
+    free(o)
+    return 1
+
+
 @c_abi_export("pcc_gc_free_object_memory")
 def pcc_gc_free_object_memory(o) -> None:
     if ptr_is_null(o) != 0:

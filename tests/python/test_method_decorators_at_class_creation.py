@@ -7,8 +7,9 @@ few no-op decorators on a method; any other decorator -- @unittest.skip(...),
 from compiling. py_lift now splits such a method into its undecorated
 function (a class-body temporary) and the assignment m = dec(m), so the
 decorators run in source order on the function object at class creation and
-every access goes through the bound name. Compared with CPython on five
-collectors; the split itself is checked on the lifted AST.
+every access goes through the bound name. A kind around such a decorator,
+@staticmethod over @deco, is applied with it. Compared with CPython; the
+split itself is checked on the lifted AST.
 """
 
 from __future__ import annotations
@@ -115,6 +116,83 @@ print(Tests("test_kept").test_kept())
 '''
 
 
+MIXED = r'''
+log = []
+
+
+def deco(f):
+    log.append(getattr(f, "__name__", type(f).__name__))
+
+    def inner(*args):
+        return "d", f(*args)
+
+    inner.__name__ = f.__name__
+    return inner
+
+
+def keep(value):
+    log.append(type(value).__name__)
+    return value
+
+
+class C:
+    def __init__(self):
+        self._v = 1
+
+    @staticmethod
+    @deco
+    def s(v):
+        return v * 2
+
+    @classmethod
+    @deco
+    def c(cls, v):
+        return cls.__name__, v
+
+    @property
+    @deco
+    def p(self):
+        return self._v
+
+    @p.setter
+    @deco
+    def p(self, v):
+        self._v = v
+
+    @p.deleter
+    def p(self):
+        self._v = "gone"
+
+    @keep
+    @staticmethod
+    def outer(v):
+        return v + 1
+
+    @keep
+    @property
+    def q(self):
+        return "q", self._v
+
+
+class D(C):
+    @classmethod
+    @deco
+    def c(cls, v):
+        return "D", super().c(v)
+
+
+o = C()
+print(C.s(4), o.s(5), C.c(1), o.c(2), D.c(3), C.s.__name__, C.c.__name__)
+print(o.p, o.outer(1), C.outer(2), o.q)
+o.p = 9
+print(o.p, o.q)
+del o.p
+print(o.p)
+print(log)
+print(type(C.__dict__["s"]).__name__, type(C.__dict__["c"]).__name__, type(C.__dict__["p"]).__name__)
+'''
+
+
 def _class_body(source):
     from pcc.frontends.python.py_lift import parse_and_lift
     module = parse_and_lift(source, "split.py", "split")
@@ -137,13 +215,18 @@ def test_general_decorators_become_a_class_body_assignment():
         "    @staticmethod\n"
         "    @deco\n"
         "    def mixed():\n        return 3\n"
+        "    @abstractmethod\n"
+        "    @deco\n"
+        "    def required(self):\n        return 4\n"
         "    @deco\n"
         "    def __eq__(self, other):\n        return True\n"
         "    @deco\n"
         "    def __init_subclass__(cls):\n        pass\n"
     )
     names = [stmt.name if isinstance(stmt, pa.FuncDef) else type(stmt).__name__ for stmt in body]
-    assert names == [HIDDEN_METHOD_PREFIX + "m", "Assign", "s", "mixed",
+    assert names == [HIDDEN_METHOD_PREFIX + "m", "Assign", "s",
+                     HIDDEN_METHOD_PREFIX + "mixed", "Assign",
+                     HIDDEN_METHOD_PREFIX + "required", "Assign",
                      HIDDEN_METHOD_PREFIX + "__eq__", "Assign", "__init_subclass__"]
     hidden, assign = body[0], body[1]
     assert hidden.decorators == ()
@@ -153,12 +236,136 @@ def test_general_decorators_become_a_class_body_assignment():
     inner = outer.args[0]
     assert isinstance(inner, pa.Call) and isinstance(inner.func, pa.Call)
     assert inner.args[0].ident == HIDDEN_METHOD_PREFIX + "m"
-    # A dunder method is split like any other; native kinds, mixed lists and
-    # the implicit class methods, which type.__new__ wraps only when they are
-    # functions, keep their decorators.
-    assert [len(stmt.decorators) for stmt in body[2:4]] == [1, 2]
-    assert [target.ident for target in body[5].targets] == ["__eq__"]
-    assert len(body[6].decorators) == 1
+    # A list mixing a kind with a general decorator applies both, in order.
+    mixed = body[4].value
+    assert [mixed.func.ident, mixed.args[0].func.ident] == ["staticmethod", "deco"]
+    assert body[3].decorators == ()
+    # An abstract marker among general decorators runs with them: the value
+    # reads its own abstractness.
+    required = body[6].value
+    assert [required.func.ident, required.args[0].func.ident] == ["abstractmethod", "deco"]
+    assert body[5].decorators == ()
+    # A dunder method is split like any other; a kind alone and the implicit
+    # class methods, which type.__new__ wraps only when they are functions,
+    # keep their decorators.
+    assert len(body[2].decorators) == 1
+    assert [target.ident for target in body[8].targets] == ["__eq__"]
+    assert len(body[9].decorators) == 1
+
+
+MIXED_PROGRAM = r'''
+import contextlib
+import functools
+
+
+def tag(name):
+    def decorator(func):
+        @functools.wraps(func)
+        def inner(*args):
+            return (name, func(*args))
+        return inner
+    return decorator
+
+
+class Address:
+    calls = 0
+
+    def __init__(self, value):
+        self.value = value
+
+    @property
+    @functools.lru_cache()
+    def is_private(self):
+        "private?"
+        Address.calls += 1
+        return self.value > 10
+
+    @property
+    @tag("get")
+    def level(self):
+        return self.value
+
+    @level.setter
+    @tag("set")
+    def level(self, value):
+        self.value = value
+
+    @level.deleter
+    def level(self):
+        self.value = None
+
+    @property
+    def plain(self):
+        return self.value
+
+    @plain.setter
+    @tag("plain")
+    def plain(self, value):
+        self.value = value * 2
+
+    @classmethod
+    @contextlib.contextmanager
+    def opened(cls, value):
+        yield cls(value)
+        print("closed")
+
+    @staticmethod
+    @tag("static")
+    def join(a, b):
+        return a + b
+
+    @tag("over")
+    @staticmethod
+    def over(a):
+        return a
+
+    @functools.cached_property
+    @tag("cached")
+    def once(self):
+        print("computing")
+        return self.value
+
+
+class Child(Address):
+    @property
+    @tag("child")
+    def level(self):
+        return super().level
+
+
+a = Address(11)
+print(a.is_private, a.is_private, Address.calls, Address.is_private.__doc__)
+print(a.level)
+a.level = 3
+print(a.level, a.value)
+a.plain = 4
+print(a.plain)
+del a.level
+print(a.value)
+with Address.opened(5) as opened:
+    print(type(opened).__name__, opened.value)
+with Child.opened(6) as opened:
+    print(type(opened).__name__, opened.level)
+print(Address.join(1, 2), a.join("a", "b"), Address.over(1))
+b = Address(9)
+print(b.once, b.once, "once" in b.__dict__)
+print(type(Address.__dict__["level"]).__name__, type(Address.__dict__["opened"]).__name__,
+      type(Address.__dict__["join"]).__name__)
+print(sorted(name for name in vars(Address) if "pcc" in name))
+'''
+
+
+@pytest.mark.integration
+def test_mixed_method_decorators_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "mixed.py"
+    source.write_text(MIXED_PROGRAM, encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert expected.returncode == 0, expected.stderr
+    binary = tmp_path / "mixed"
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")
 
 
 @pytest.mark.parametrize("name,native", (
@@ -180,11 +387,12 @@ def test_native_method_decorators_match_class_gen(name, native):
 
 
 @pytest.mark.integration
-def test_decorated_methods_match_cpython_on_five_collectors(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+@pytest.mark.parametrize("program", (PROGRAM, MIXED), ids=("general", "mixed"))
+def test_decorated_methods_match_cpython(
+    tmp_path, program, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "method_decorators.py"
-    source.write_text(PROGRAM, encoding="utf-8")
+    source.write_text(program, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / "method_decorators"
@@ -192,12 +400,11 @@ def test_decorated_methods_match_cpython_on_five_collectors(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        environment.pop("LC_ALL", None)
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == expected.stdout, f"GC{backend}"
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout == expected.stdout
 
 
 OVERLOADS = r'''

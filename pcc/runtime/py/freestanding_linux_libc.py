@@ -448,6 +448,61 @@ def waitpid_c(pid: i64, status: c_ptr, options: i64) -> i64:
     return result
 
 
+@c_abi_typed_export("getrusage", "i32", ("i32", "ptr"))
+def getrusage_c(who: i64, usage: c_ptr) -> i64:
+    machine = target_platform_machine()
+    number: i64 = 165 if load_i8(machine, 0) == 97 else 98
+    result: i64 = syscall6(number, who, usage, 0, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("getrlimit", "i32", ("i32", "ptr"))
+def getrlimit_c(resource: i64, limits: c_ptr) -> i64:
+    # prlimit64 on the calling process (pid 0), as the C library does it.
+    machine = target_platform_machine()
+    number: i64 = 261 if load_i8(machine, 0) == 97 else 302
+    result: i64 = syscall6(number, 0, resource, 0, limits, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("setrlimit", "i32", ("i32", "ptr"))
+def setrlimit_c(resource: i64, limits: c_ptr) -> i64:
+    machine = target_platform_machine()
+    number: i64 = 261 if load_i8(machine, 0) == 97 else 302
+    result: i64 = syscall6(number, 0, resource, limits, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("getpagesize", "i32", ())
+def getpagesize_c() -> i64:
+    if load_i8(target_platform_machine(), 0) != 97:
+        return 4096
+    # An arm64 kernel has 4, 16 or 64 KiB pages and states which in the
+    # auxiliary vector: pairs of words, AT_PAGESZ is 6 and AT_NULL ends it.
+    size: i64 = 4096
+    entry = stack_alloc(16)
+    fd: i64 = open_file_flags(cstr("/proc/self/auxv"), 0, 0, -100)
+    if fd < 0:
+        return size
+    while read(fd, entry, 16) == 16:
+        kind: i64 = load_i64(entry, 0)
+        if kind == 6:
+            size = load_i64(entry, 8)
+        if kind == 6 or kind == 0:
+            break
+    close(fd)
+    return size
+
+
 @c_abi_typed_export("fcntl", "i32", ("i32", "i32"))
 @c_abi_variadic_export("fcntl")
 def fcntl_c(fd: i64, command: i64) -> i64:

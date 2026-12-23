@@ -103,9 +103,10 @@ def test_ordinary_dynamic_call_uses_direct_literal_without_probe_interception():
         "def probe(capture, value):\n    return capture((value, value))\n"
     )
     body = _probe_function(text)
-    # One tuple holds the two literal elements; the other holds the single
-    # positional argument. This is the unmodified public lowering dispatch.
-    assert len(_calls(body, "py_tuple_from_owned_roots")) == 2
+    # The tuple holds the two literal elements. The call passes its single
+    # argument from a root, so it builds no second one.
+    assert len(_calls(body, "py_tuple_from_owned_roots")) == 1
+    assert len(_calls(body, "py_obj_call_value_roots")) == 1
     assert not _calls(body, "py_tuple_new")
     assert not _calls(body, "py_tuple_set_item")
     assert not _calls(body, "py_list_new")

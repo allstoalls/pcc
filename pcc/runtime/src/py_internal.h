@@ -648,9 +648,23 @@ typedef struct {
     char data[];
 } PyByteArrayObject;
 
+/* A view of the elements of one bytes or bytearray object. base owns that
+ * object and is the only managed reference: a view of a view shares the
+ * base, and release() clears base and start. The base never moves, and an
+ * exported bytearray keeps its storage and length, so start stays valid. */
 typedef struct {
     PyObjectHeader h;
     PyObject *base;
+    void *buffer;     /* the Py_buffer PyMemoryView_GET_BUFFER publishes */
+    char *start;      /* element (0, ..., 0) */
+    int64_t nbytes;   /* product(shape) * itemsize */
+    int64_t itemsize;
+    char format[8];   /* native format, NUL-terminated */
+    int32_t readonly;
+    int32_t ndim;
+    int64_t exports;  /* live PyObject_GetBuffer records of this view */
+    int64_t hash;     /* -1 until hash() computes it */
+    int64_t dims[];   /* ndim lengths, then ndim strides in bytes */
 } PyMemoryViewObject;
 
 /* Private stable wrapper for an owned foreign payload.  The C API-visible
@@ -819,6 +833,9 @@ typedef struct PyClassObject {
     int32_t                  n_methods;
     PyClassMethod           *methods;
     int32_t                  n_fields;
+    /* The class's number in ABCMeta's table of remembered answers, 0 until
+     * a check first asks about it (py_abc_runtime.py). */
+    int32_t                  check_serial;
     const char             **field_names;
     int32_t                  instance_size;
     int32_t                  type_tag_alloc;
@@ -846,6 +863,7 @@ PCC_ASSERT_CLASS_OFFSET(mro, 48);
 PCC_ASSERT_CLASS_OFFSET(n_methods, 56);
 PCC_ASSERT_CLASS_OFFSET(methods, 64);
 PCC_ASSERT_CLASS_OFFSET(n_fields, 72);
+PCC_ASSERT_CLASS_OFFSET(check_serial, 76);
 PCC_ASSERT_CLASS_OFFSET(field_names, 80);
 PCC_ASSERT_CLASS_OFFSET(instance_size, 88);
 PCC_ASSERT_CLASS_OFFSET(type_tag_alloc, 92);

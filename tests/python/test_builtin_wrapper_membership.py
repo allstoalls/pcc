@@ -171,13 +171,14 @@ def test_exact_string_hot_calls_avoid_snapshot_construction(monkeypatch):
 
     monkeypatch.setattr(names, "builtin_function_value_names", snapshot)
     monkeypatch.setattr(values, "builtin_function_value_names", snapshot)
-    call = SimpleNamespace(args=(), kwargs=())
+    # One plain argument: open() without a path is its wrapper's error.
+    call = SimpleNamespace(args=(None,), kwargs=())
     spellings = tuple(values._SOURCES) + ("ordinary_function",)
-    # A call without arguments: only these have no direct lowering for it.
-    wrapped = {"compile", "eval", "exec", "input", "open"}
+    # Every call of a builtin without a direct lowering takes its wrapper.
     for spelling in spellings:
-        assert _Probe(spelling)._builtin_call_takes_wrapper(call, spelling) is (spelling in wrapped)
+        assert (_Probe(spelling)._builtin_call_takes_wrapper(call, spelling)
+                is (spelling in values._WRAPPER_ONLY))
     assert snapshots == []
     for spelling in spellings:
-        assert _legacy(_Probe(spelling), call, spelling) is (spelling in wrapped)
+        assert _legacy(_Probe(spelling), call, spelling) is (spelling in values._WRAPPER_ONLY)
     assert len(snapshots) == len(spellings)

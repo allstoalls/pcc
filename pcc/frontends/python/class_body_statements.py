@@ -30,8 +30,12 @@ it with the class object once the preceding events have run:
 ``__pcc_class_run__(function, names, hidden...)`` is the call class_gen runs;
 ``names`` lists what S may bind, which class_gen declares. A simple statement
 with an assignment expression inside its value runs so too, for the name is
-bound while the rest is still to be evaluated. A class inside S raises
-NotImplementedError rather than run wrongly.
+bound while the rest is still to be evaluated.
+
+A nested class statement runs in such a function as well, as a local class of
+it that keeps the written name and qualified name. Outside a function it
+stays an event, made with the module's own classes, when nothing can tell
+that it is made early (_made_early).
 
 A metaclass with a ``__new__`` or ``__prepare__`` of its own receives the
 namespace before there is a class. Only class_gen knows such a class, and it
@@ -47,12 +51,11 @@ as a function that repeats the declaration and binds the name plainly. A read
 of a ``global`` name becomes a GLOBAL_READ, and so does one of a class name
 that no earlier statement binds, when a function encloses the class and could
 bind the name too. A statement there that reads a class name an earlier one
-may have bound runs as a function, which asks the namespace. A class statement
-binding a declared name, or a statement in a function that binds a ``global``
-name and reads it in a lambda or comprehension body, raises
-NotImplementedError; so does a nested class header, an annotated assignment
-or a decorated method's default that reads a name which may be bound or has
-an assignment expression.
+may have bound runs as a function, which asks the namespace. A statement in a
+function that binds a ``global`` name and reads it in a lambda or
+comprehension body raises NotImplementedError; so does an annotated
+assignment or a decorated method's default that reads a name which may be
+bound or has an assignment expression.
 """
 
 from __future__ import annotations
@@ -112,8 +115,13 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     collect_scope_bindings,
     scope_declared_names,
 )
-from pcc.frontends.python.method_decorators import hidden_definition_name, public_method_name
-from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.method_decorators import (
+    decorator_name,
+    hidden_definition_name,
+    native_method_decorator,
+    public_method_name,
+)
+from pcc.frontends.python.private_names import mangle_private_name, source_name
 
 
 RUN_FUNCTION = "__pcc_class_run__"
@@ -127,6 +135,15 @@ _REPEATABLE_VALUES = (Name, IntLit, FloatLit, BoolLit, StrLit, NoneLit)
 _BINDING_STATEMENTS = (Assign, AugAssign, FuncDef, ClassDef, Import, ImportFrom)
 _CONSTANTS = (IntLit, FloatLit, BoolLit, StrLit, NoneLit)
 _SKIP_FIELDS = ("span", "ty", "annotation", "return_ty")
+# What _runs_code knows to have no effect besides its result.
+_QUIET_CALLS = ("auto", "field", "TypeVar", "frozenset", "set", "dict", "list", "tuple", "object")
+_QUIET_CLASS_DECORATORS = ("dataclass", "unique", "final", "total_ordering", "runtime_checkable")
+_QUIET_BASES = (
+    "object", "type", "int", "str", "float", "bytes", "tuple", "list", "dict", "set", "frozenset",
+    "Exception", "BaseException", "ValueError", "TypeError", "KeyError", "RuntimeError", "LookupError",
+    "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "EnumMeta", "EnumType",
+    "ABC", "ABCMeta", "Protocol", "Generic", "NamedTuple", "TypedDict",
+)
 
 
 def run_call_parts(statement):
@@ -439,7 +456,7 @@ def _optional_statements(block, statements):
 def _statement(block, statement):
     span = statement.span
     if isinstance(statement, ClassDef):
-        _unsupported(statement, "defines a class inside a compound statement")
+        return _class_definition(block, statement)
     if isinstance(statement, (Global, Nonlocal)):
         # lower_class_body_statements collected the declaration; the
         # function declares the names it uses at its head.
@@ -447,6 +464,9 @@ def _statement(block, statement):
     if isinstance(statement, FuncDef):
         return _definition(block, statement)
     if isinstance(statement, Assign):
+        if not statement.has_value and isinstance(statement.targets[0], Name):
+            # ``x: int`` binds nothing.
+            return ()
         value = _read(block, statement.value)
         if len(statement.targets) == 1 and isinstance(statement.targets[0], Name):
             return (block.store(span, statement.targets[0].ident, value),)
@@ -585,6 +605,131 @@ def _definition(block, definition):
     return (block.store(definition.span, definition.name, value),)
 
 
+def _class_definition(block, definition):
+    """A class S defines is a local class of the function under a name the
+    source cannot spell: its methods do not see the names of this class."""
+    span = definition.span
+    if definition.name in block.global_names:
+        # The function declares the name too, and binds it itself.
+        _append_once(block.bound_names, definition.name)
+        local = definition.name
+    else:
+        local = block.temporary()
+    made = replace(
+        definition, name=local, source_name=source_name(definition),
+        body=_with_run_classes(definition),
+        bases=_read_value(block, definition.bases),
+        keywords=_read_value(block, definition.keywords),
+        decorators=_read_value(block, definition.decorators),
+    )
+    if local == definition.name:
+        return (made,)
+    return (made, block.store(span, definition.name, _name(span, local)))
+
+
+def _with_run_classes(definition):
+    """The body of a class that becomes a local one, where nothing makes the
+    classes _made_early left for the hoisting pass to declare."""
+    classes = set()
+    index = 0
+    for statement in definition.body:
+        if isinstance(statement, ClassDef):
+            classes.add(statement.name)
+        elif run_call_parts(statement) is not None:
+            index += 1
+    if not classes:
+        return definition.body
+    name = source_name(definition)
+    out = []
+    for statement in definition.body:
+        if isinstance(statement, ClassDef):
+            index += 1
+            block = _Block(name, index, classes, statement.span, (), (), set())
+            out.extend(_run_statement(block, statement, _statement(block, statement)))
+        else:
+            out.append(statement)
+    return tuple(out)
+
+
+def _calls_unknown(node) -> bool:
+    """Whether evaluating ``node`` calls something not known to have no effect
+    and to depend on nothing an earlier statement does."""
+    if node is None or isinstance(node, (str, int, float, bool, bytes)):
+        return False
+    if isinstance(node, tuple):
+        for item in node:
+            if _calls_unknown(item):
+                return True
+        return False
+    if isinstance(node, Lambda):
+        for param in node.params:
+            if _calls_unknown(param.default):
+                return True
+        return False
+    if isinstance(node, Call) and decorator_name(node.func) not in _QUIET_CALLS:
+        return True
+    for field_name in _dataclass_field_names(node):
+        if field_name not in _SKIP_FIELDS and _calls_unknown(_dataclass_field_value(node, field_name, None)):
+            return True
+    return False
+
+
+def _runs_code(statement) -> bool:
+    """Whether running a class_gen event may do more than bind its name."""
+    if isinstance(statement, FuncDef):
+        for decorator in statement.decorators:
+            if not native_method_decorator(decorator):
+                return True
+        return _calls_unknown(_class_scope_part(statement)[1])
+    if isinstance(statement, ClassDef):
+        for base in statement.bases:
+            if isinstance(base, Subscript):
+                base = base.obj
+            if decorator_name(base) not in _QUIET_BASES:
+                return True
+        for key, value in statement.keywords:
+            if key != "metaclass" or decorator_name(value) not in _QUIET_BASES:
+                return True
+        for decorator in statement.decorators:
+            if decorator_name(decorator) not in _QUIET_CLASS_DECORATORS:
+                return True
+        for inner in statement.body:
+            if _runs_code(inner):
+                return True
+        return False
+    if isinstance(statement, Assign):
+        return _calls_unknown(statement.value)
+    if isinstance(statement, ExprStmt):
+        return _calls_unknown(statement.expr)
+    return not isinstance(statement, (Pass, Global, Nonlocal))
+
+
+def _made_early(statement, earlier, class_names, declared) -> bool:
+    """Whether a class in the body of a module-level class can be made before
+    the outer class statement starts, which lets the hoisting pass declare it
+    with the module's own classes.
+
+    That must not show: its header reads no name of the class except classes
+    made early themselves, which nothing else binds, and either it or every
+    statement before it only binds names.
+    """
+    if statement.name in declared:
+        return False
+    for name in _event_reads(statement, class_names.union(declared)):
+        makers = []
+        for other in earlier:
+            if name in collect_scope_bindings((other,)):
+                makers.append(other)
+        if len(makers) != 1 or not isinstance(makers[0], ClassDef):
+            return False
+    if not _runs_code(statement):
+        return True
+    for other in earlier:
+        if _runs_code(other):
+            return False
+    return True
+
+
 def _static_unpack(target, value) -> bool:
     """class_gen's ``_class_attr_unpack_pairs``: names unpacked from a literal."""
     if not isinstance(target, TupleExpr) or not isinstance(value, TupleExpr):
@@ -663,11 +808,9 @@ def _written_inside(statement) -> tuple:
 
 
 def _keeps_class_gen(statement) -> bool:
-    """Whether only class_gen can run ``statement``: it needs a nested class,
-    an annotation, or the hidden name of a decorated function, which the class
-    must not hold."""
-    return (isinstance(statement, ClassDef)
-            or isinstance(statement, Assign) and statement.annotation is not None
+    """Whether only class_gen can run ``statement``: it needs an annotation,
+    or the hidden name of a decorated function, which the class must not hold."""
+    return (isinstance(statement, Assign) and statement.annotation is not None
             or isinstance(statement, FuncDef) and statement.name != public_method_name(statement.name))
 
 
@@ -676,8 +819,6 @@ def _event_needs_function(statement, declared, uncertain):
     names that are ``uncertain`` to be in the namespace yet."""
     for name in collect_scope_bindings((statement,)):
         if name in declared:
-            if isinstance(statement, ClassDef):
-                _unsupported(statement, "binds a name the class declares global or nonlocal")
             return True
     if not _event_reads(statement, uncertain):
         return False
@@ -695,11 +836,6 @@ def _with_global_reads(statement, class_names, global_names):
         for arg in statement.args:
             args.append(replace(arg, default=_read(reader, arg.default)))
         return replace(statement, args=tuple(args))
-    if isinstance(statement, ClassDef):
-        return replace(
-            statement, bases=_read_value(reader, statement.bases),
-            keywords=_read_value(reader, statement.keywords),
-        )
     if isinstance(statement, Assign):
         return replace(statement, value=_read(reader, statement.value))
     return _rewrite_fields(reader, statement)
@@ -779,6 +915,29 @@ def with_static_attributes(body):
     return tuple(body) + (Assign(span, (target,), TupleExpr(span, ty, values)),)
 
 
+def _run_statement(block, statement, rewritten):
+    """What class_gen gets for S: its hidden functions, the function that runs
+    ``rewritten`` and the call of it."""
+    span = statement.span
+    dyn = _dyn()
+    args = [Arg(block.cls, dyn, None, "pos")]
+    for parameter in block.parameters:
+        args.append(Arg(parameter, dyn, None, "pos"))
+    function = FuncDef(
+        span=span, name=block.function, args=tuple(args), return_ty=dyn,
+        body=rewritten, decorators=(_name(span, "staticmethod"),),
+    )
+    bound = []
+    for name in collect_scope_bindings((statement,)):
+        if name not in block.declared:
+            bound.append(_text(span, block.key(name)))
+    call_args = [_name(span, block.function), TupleExpr(span, dyn, tuple(bound))]
+    for hidden in block.hoisted:
+        call_args.append(_name(span, hidden.name))
+    run = ExprStmt(span, Call(span, dyn, _name(span, RUN_FUNCTION), tuple(call_args)))
+    return tuple(block.hoisted) + (function, run)
+
+
 def lower_class_body_statements(class_name, body, in_function):
     """A class body with each compound statement run by a hidden function.
 
@@ -800,6 +959,7 @@ def lower_class_body_statements(class_name, body, in_function):
     # The class names each statement finds bound, and those it may find.
     bound_names = set()
     possible_names = set()
+    seen = ()
     for statement in statements:
         if declared and isinstance(statement, (Global, Nonlocal)):
             continue
@@ -817,9 +977,15 @@ def lower_class_body_statements(class_name, body, in_function):
                 if name not in written:
                     bound_names.add(name)
         if written and _keeps_class_gen(statement):
-            _unsupported(statement, "binds a name with an assignment expression in a class header, an "
+            _unsupported(statement, "binds a name with an assignment expression in an "
                          "annotated assignment or a decorated method's default")
-        if not written and _class_gen_event(statement):
+        earlier = seen
+        seen = seen + (statement,)
+        if isinstance(statement, ClassDef):
+            if not in_function and not written and _made_early(statement, earlier, class_names, declared):
+                out.append(statement)
+                continue
+        elif not written and _class_gen_event(statement):
             unseen = unbound - before
             if _event_reads(statement, unseen.union(global_names)):
                 statement = _with_global_reads(statement, unseen, global_names)
@@ -841,25 +1007,39 @@ def lower_class_body_statements(class_name, body, in_function):
                         _unsupported(statement, "binds a name the class declares global "
                                      "and reads it in a nested scope")
             rewritten = head + rewritten
-        dyn = _dyn()
-        args = [Arg(block.cls, dyn, None, "pos")]
-        for parameter in block.parameters:
-            args.append(Arg(parameter, dyn, None, "pos"))
-        function = FuncDef(
-            span=span, name=block.function, args=tuple(args), return_ty=dyn,
-            body=rewritten, decorators=(_name(span, "staticmethod"),),
-        )
-        bound = []
-        for name in collect_scope_bindings((statement,)):
-            if name not in declared:
-                bound.append(_text(span, mangle_private_name(class_name, name)))
-        out.extend(block.hoisted)
-        out.append(function)
-        call_args = [_name(span, block.function), TupleExpr(span, dyn, tuple(bound))]
-        for hidden in block.hoisted:
-            call_args.append(_name(span, hidden.name))
-        out.append(ExprStmt(span, Call(span, dyn, _name(span, RUN_FUNCTION), tuple(call_args))))
+        out.extend(_run_statement(block, statement, rewritten))
     return tuple(out)
+
+
+def refuse_conditional_fields(body):
+    """Refuse an annotated name in a compound statement of a dataclass or a
+    NamedTuple. It is a field only when the statement runs, and the compiler
+    lists the fields before that."""
+    for statement in body:
+        blocks = []
+        if isinstance(statement, If):
+            if not _asks_type_checking(statement.cond):
+                blocks.append(statement.body)
+            blocks.append(statement.else_body)
+        elif isinstance(statement, (While, For)):
+            blocks = [statement.body, statement.else_body]
+        elif isinstance(statement, With):
+            blocks.append(statement.body)
+        elif isinstance(statement, Try):
+            blocks = [statement.body, statement.else_body, statement.finally_body]
+            for handler in statement.handlers:
+                blocks.append(handler.body)
+        for block in blocks:
+            for inner in block:
+                if isinstance(inner, Assign) and inner.annotation is not None:
+                    _unsupported(inner, "annotates a field that the class has only when it runs")
+            refuse_conditional_fields(block)
+
+
+def _asks_type_checking(condition) -> bool:
+    if isinstance(condition, Attr):
+        return condition.name == "TYPE_CHECKING"
+    return isinstance(condition, Name) and condition.ident == "TYPE_CHECKING"
 
 
 def class_scope_reads(statements) -> tuple:
@@ -867,6 +1047,15 @@ def class_scope_reads(statements) -> tuple:
     class_reads = []
     _declared_reads(statements, None, False, class_reads, [])
     return tuple(class_reads)
+
+
+def nested_scope_reads(statement, names) -> tuple:
+    """The ``names`` a scope nested in ``statement`` of a class body may read:
+    a lambda, a comprehension or a function. They are not the class's there."""
+    nested_reads = []
+    if names:
+        _declared_reads(statement, names, False, [], nested_reads)
+    return tuple(nested_reads)
 
 
 def is_run_function(definition) -> bool:

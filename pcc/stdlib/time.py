@@ -11,7 +11,7 @@ import sys as _native_sys
 
 from pcc.extern import c_double, c_int, c_int64, c_obj, c_ptr, c_rawptr, c_str, c_void, extern
 from pcc.unsafe import (
-    free, load_i32, load_i64, load_ptr, malloc, null, ptr_is_null,
+    clock_gettime as _clock_gettime, free, load_i32, load_i64, load_ptr, malloc, null, ptr_is_null,
     stack_alloc, store_i32, store_i64, store_ptr, strlen,
 )
 from pcc.stdlib import _structseq
@@ -65,6 +65,36 @@ def perf_counter_ns() -> int:
     if _native_sys.implementation.name != "pcc":
         return int(_native_time.perf_counter_ns())
     return int(_time_perf_counter_ns())
+
+
+def process_time_ns() -> int:
+    """Nanoseconds of CPU time, user and system, this process has used."""
+    if _native_sys.implementation.name != "pcc":
+        return int(_native_time.process_time_ns())
+    buffer = stack_alloc(16)
+    if _clock_gettime(2, buffer) != 0:
+        raise RuntimeError("the processor time used is not available or its value cannot be represented")
+    return load_i64(buffer, 0) * 1000000000 + load_i64(buffer, 8)
+
+
+def process_time() -> float:
+    """Seconds of CPU time, user and system, this process has used."""
+    return process_time_ns() / 1000000000
+
+
+def thread_time_ns() -> int:
+    """Nanoseconds of CPU time the calling thread has used."""
+    if _native_sys.implementation.name != "pcc":
+        return int(_native_time.thread_time_ns())
+    buffer = stack_alloc(16)
+    if _clock_gettime(3, buffer) != 0:
+        raise RuntimeError("the processor time used is not available or its value cannot be represented")
+    return load_i64(buffer, 0) * 1000000000 + load_i64(buffer, 8)
+
+
+def thread_time() -> float:
+    """Seconds of CPU time the calling thread has used."""
+    return thread_time_ns() / 1000000000
 
 
 def strftime(format, /, *time_tuple):

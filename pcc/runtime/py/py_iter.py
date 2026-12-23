@@ -89,7 +89,9 @@ py_str_char_at_byte = extern("py_str_char_at_byte", (c_ptr, c_int64), c_ptr)
 py_str_codepoint_byte_len = extern("py_str_codepoint_byte_len", (c_ptr, c_int64), c_int64)
 py_bytes_len     = extern("py_bytes_len",     (c_ptr,),                 c_int64)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
-py_bytes_getitem = extern("py_bytes_getitem", (c_ptr, c_ptr),           c_ptr)
+py_memoryview_check_iterable = extern("py_memoryview_check_iterable", (c_ptr,), c_int64)
+py_memoryview_item = extern("py_memoryview_item", (c_ptr, c_int64), c_ptr)
+py_memoryview_len = extern("py_memoryview_len", (c_ptr,), c_int64)
 py_int_from_i64  = extern("py_int_from_i64",  (c_int64,),               c_ptr)
 py_dict_keys     = extern("py_dict_keys",     (c_ptr,),                 c_ptr)
 py_set_items     = extern("py_set_items",     (c_ptr,),                 c_ptr)
@@ -124,6 +126,8 @@ pcc_gc_load_ptr  = extern("pcc_gc_load_ptr",  (c_ptr, c_ptr),           c_ptr)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_user_iter_dispatch = extern("py_user_iter_dispatch", (c_ptr,),       c_ptr)
 py_user_next_dispatch = extern("py_user_next_dispatch", (c_ptr,),       c_ptr)
+pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
+PySequence_Check = extern("PySequence_Check", (c_ptr,), c_int32)
 pcc_capi_is_cext_type_tag = extern(
     "pcc_capi_is_cext_type_tag", (c_int64,), c_int64
 )
@@ -641,6 +645,8 @@ def _obj_iter_body(o, unpacking: int):
         or tag == PY_TYPE_BYTEARRAY
         or tag == PY_TYPE_MEMORYVIEW
     ):                                      # list / tuple / str / bytes-like
+        if tag == PY_TYPE_MEMORYVIEW and py_memoryview_check_iterable(o) != 0:
+            return null()
         return _require_result(
             _iter_new(o),
             cstr("py_iter_new"),
@@ -967,21 +973,13 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
             return null()
         item = tag_int(load_i8(py_bytes_data_ptr(seq), index) & 255)
     elif tag == PY_TYPE_MEMORYVIEW:
-        n = py_bytes_len(seq)
+        n = py_memoryview_len(seq)
+        if py_err_occurred() != 0:
+            return null()  # Released while it was iterated.
         if index >= n:
             _iter_exhausted(quiet_exhaustion)
             return null()
-        idx = py_int_from_i64(index)
-        if ptr_is_null(idx):
-            return _require_result(
-                null(),
-                cstr("py_int_from_i64"),
-                cstr("bytes iterator could not allocate its index"),
-            )
-        it_obj = load_ptr(it_slot, 0)
-        seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
-        item = py_bytes_getitem(seq, idx)
-        py_decref(idx)
+        item = py_memoryview_item(seq, index)
     else:
         # CPython's sequence iterator: seq[index], ending at IndexError or
         # StopIteration, after which the iterator drops its sequence.
@@ -1947,7 +1945,27 @@ def _reversed_of(seq):
         # CPython: a __reversed__ member answers (None: not reversible);
         # without one, any type with __getitem__ is a sequence.
         state: int = 0
-        if user != 0:
+        if pcc_capi_is_cext_type_tag(tag) != 0:
+            # A C type: its own __reversed__, else its sq_item.
+            method = pcc_capi_special_bound(seq, cstr("__reversed__"))
+            if ptr_is_null(method) == 0 and ptr_eq(method, global_load_ptr("py_None")) == 0:
+                py_decref(source)
+                call_args = py_tuple_new(0)
+                answer = null()
+                if ptr_is_null(call_args) == 0:
+                    answer = py_obj_call(method, call_args, null())
+                    py_decref(call_args)
+                py_decref(method)
+                return answer
+            if ptr_is_null(method) == 0:
+                py_decref(method)
+                state = 2
+            elif py_err_occurred() != 0:
+                py_decref(source)
+                return null()
+            elif PySequence_Check(seq) == 0:
+                state = 2
+        elif user != 0:
             state = py_obj_special_state(seq, cstr("__reversed__"))
         if state == 1:
             py_decref(source)
@@ -1956,7 +1974,8 @@ def _reversed_of(seq):
             return py_user_special_dispatch(
                 seq, cstr("__reversed__"), null(), null(), 0, 0, null(), handled,
             )
-        if state == 0 and (user == 0 or py_obj_special_present(seq, cstr("__getitem__")) == 0):
+        if (state == 0 and pcc_capi_is_cext_type_tag(tag) == 0
+                and (user == 0 or py_obj_special_present(seq, cstr("__getitem__")) == 0)):
             state = 2
         if state == 2:
             # __reversed__ = None, or neither __reversed__ nor a sequence.

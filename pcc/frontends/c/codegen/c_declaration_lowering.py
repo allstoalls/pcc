@@ -200,6 +200,7 @@ class CDeclarationLoweringMixin:
             global_name = self._static_local_symbol_name(node)
             gv = self._create_bound_global(node.name, ir_type, symbol_name=global_name, storage=node.storage)
             gv.linkage = "internal"
+            self._mark_declared_signedness(gv, node.type)
             if node.init:
                 self._define_static_initializer(gv, node.init, ir_type)
             else:

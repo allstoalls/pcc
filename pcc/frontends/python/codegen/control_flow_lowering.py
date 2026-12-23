@@ -25,6 +25,7 @@ from pcc.frontends.python.py_ast import (
     Name,
     NoneLit,
     NoneType,
+    Pass,
     StrLit,
     Try,
     TupleExpr,
@@ -72,6 +73,23 @@ def _jumping_conditions_enabled() -> bool:
     restores the ``cond.end`` phi lowering."""
     value = str(os.environ.get("PCC_JUMPING_CONDITIONS", "") or "").strip().lower()
     return value not in ("0", "false", "no", "off")
+
+
+def resumable_loop_else(host, stmt):
+    """The statements of a loop with an ``else`` clause in a resumable
+    function: the flag its breaks set is a variable of the frame, so a
+    suspension keeps it."""
+    span = stmt.span
+    broke = Name(span=span, ty=DynType(name="dyn"), ident=host._generator_loop_broke_name(stmt))
+
+    def assign(value):
+        return Assign(span=span, targets=(broke,),
+                      value=BoolLit(span=span, ty=BoolType(name="bool"), value=value))
+    return (
+        assign(False),
+        _replace(stmt, body=_tag_loop_breaks(stmt.body, assign(True)), else_body=()),
+        If(span=span, cond=broke, body=(Pass(span=span),), else_body=stmt.else_body),
+    )
 
 
 def _tag_loop_breaks(stmts, set_broke_true):
@@ -561,6 +579,7 @@ class ControlFlowLoweringMixin:
             if (
                 isinstance(coerced.type, ir.PointerType)
                 and self._is_object(expr.ty)
+                and self._if_expr_branches_are_owned(expr)
                 and not self._expr_returns_unsafe_raw_pointer(selected)
             ):
                 selected_is_owned = (
@@ -690,9 +709,8 @@ class ControlFlowLoweringMixin:
         pcc_owned_result = (
             isinstance(phi_ty, ir.PointerType)
             and not cpy_result
-            and (self._is_object(result_ty)
-                 or isinstance(result_ty, IntType) and self._if_expr_branches_are_owned(expr))
-            and not self._expr_returns_unsafe_raw_pointer(expr)
+            and (self._is_object(result_ty) or isinstance(result_ty, IntType))
+            and self._if_expr_branches_are_owned(expr)
         )
         if pcc_owned_result:
             then_is_owned = (
@@ -774,7 +792,12 @@ class ControlFlowLoweringMixin:
         return phi
 
     def _if_expr_branches_are_owned(self, expr: IfExpr) -> bool:
-        """Whether both branches of an object conditional hand over a reference."""
+        """Whether both branches of an object conditional hand over a reference.
+
+        A runtime module counts references by hand and also selects raw
+        addresses, which have no type of their own, so nothing is retained
+        there: ``a if c else b`` is the selected value, as in an ``if``.
+        """
         return not (
             getattr(self, "_runtime_port_module", False)
             or getattr(self, "_freestanding_module", False)
@@ -798,6 +821,9 @@ class ControlFlowLoweringMixin:
         return self._gc_retain(value, name=self._fresh("ternary.obj." + which + ".retain"))
 
     def _emit_while(self, stmt: While) -> None:
+        if stmt.else_body and self._generator_ctx_stack:
+            self._emit_stmts(resumable_loop_else(self, stmt))
+            return
         if stmt.else_body:
             broke_name = self._fresh("whileelse_broke")
             span = stmt.span
@@ -905,7 +931,7 @@ class ControlFlowLoweringMixin:
         self.loop_stack.pop()
 
         self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)

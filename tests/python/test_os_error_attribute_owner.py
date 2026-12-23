@@ -154,6 +154,7 @@ class ErrorMemory(DecodeMemory):
         n['py_exc_builtin_class_if_made'] = lambda tag: self.class_cache.fields.get(tag * 8)
         dispatch = n.copy()
         dispatch.update(pcc_capi_type_object_getattr=lambda *_: None,
+                        py_builtin_exception_member=lambda *_: None,
                         pcc_capi_builtin_object_getattr=lambda *_: None,
                         pcc_capi_is_cext_type_tag=lambda tag: int(tag >= abi.PY_TYPE_CEXT_TAG_BASE))
         bodies(source / 'pcc/runtime/py/py_obj_ops_dispatch.py', dispatch)

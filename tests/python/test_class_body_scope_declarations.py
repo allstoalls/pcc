@@ -202,10 +202,8 @@ def test_nonlocal_is_declared_only_where_the_class_binds_it():
 @pytest.mark.parametrize("source,message", (
     ("def outer():\n    class C:\n        global f\n        f = 1; f = [f] + [f for _ in range(1)]\n",
      "nested scope"),
-    ("def outer(f):\n    class C:\n        if f:\n            f = 1\n        class D(f):\n            pass\n",
-     "may|only the running program knows"),
-    ("class C:\n    global g\n    class g:\n        pass\n",
-     "binds a name the class declares"),
+    ("def outer(f):\n    class C:\n        if f:\n            f = 1\n        x: int = f\n",
+     "only the running program knows"),
 ))
 def test_unmodelled_declaration_shapes_fail_closed(source, message):
     from pcc.frontends.python.py_lift import LiftError

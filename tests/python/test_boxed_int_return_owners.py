@@ -320,7 +320,7 @@ def probe(fn, n: int) -> None:
         body,
     )
     assert handoff is not None
-    assert "@py_obj_call_slots(" in body[handoff.end():]
+    assert "@py_obj_call_value_roots(" in body[handoff.end():]
 
 
 @pytest.mark.parametrize("freestanding", (False, True))

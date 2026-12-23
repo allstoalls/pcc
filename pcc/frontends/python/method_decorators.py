@@ -33,7 +33,7 @@ _KIND_DECORATORS = frozenset({
     "functools.cached_property",
 })
 # class_gen ``_declare_method`` compiles these as no-ops.
-_IGNORED_DECORATORS = frozenset({
+_ABSTRACT_DECORATORS = frozenset({
     "abstractmethod",
     "abc.abstractmethod",
     "abstractclassmethod",
@@ -42,13 +42,14 @@ _IGNORED_DECORATORS = frozenset({
     "abc.abstractstaticmethod",
     "abstractproperty",
     "abc.abstractproperty",
-    "errstate",
 })
+_IGNORED_DECORATORS = _ABSTRACT_DECORATORS | {"errstate"}
 _IGNORED_SUFFIXES = (".errstate", ".cache", ".cached")
 # functools' caches wrap the method at class creation, as in CPython, so
 # cache_info and cache_clear exist; ``.cache`` above is any other memoizer.
 _APPLIED_CACHES = frozenset({"cache", "functools.cache", "lru_cache", "functools.lru_cache"})
 _TOKEN_CALLS = frozenset({"TOKEN", "lex.TOKEN"})
+_CONTINUATION_SUFFIXES = ("continuation_factory", "transparent_call")
 
 
 def decorator_name(dec):
@@ -80,7 +81,7 @@ def native_method_decorator(dec) -> bool:
     # class_gen recognizes pcc's continuation_factory and transparent_call by
     # their resolved builtin values; any spelling of those names stays with
     # class_gen.
-    if name.endswith("continuation_factory") or name.endswith("transparent_call"):
+    if name.endswith(_CONTINUATION_SUFFIXES):
         return True
     return isinstance(dec, Call) and name in _TOKEN_CALLS
 
@@ -170,16 +171,23 @@ def drop_superseded_overloads(body, overload_names, typing_aliases):
 
 
 def _splittable(fd) -> bool:
-    if not fd.decorators:
-        return False
+    """Whether some decorator of the method is applied at class creation.
+
+    Then all of them are: ``@classmethod`` over ``@contextmanager`` binds
+    ``classmethod(contextmanager(f))``.
+    """
     # type.__new__ makes these class methods only when they are functions.
     if implicit_classmethod(fd.name):
         return False
-    # A method mixing native and general decorators keeps all of them.
+    general = False
     for dec in fd.decorators:
-        if native_method_decorator(dec):
+        name = decorator_name(dec)
+        if name is not None and name.endswith(_CONTINUATION_SUFFIXES):
+            # class_gen resolves these two; they have no run-time value.
             return False
-    return True
+        if not native_method_decorator(dec):
+            general = True
+    return general
 
 
 def _accessor_kind(fd):
@@ -192,10 +200,15 @@ def _accessor_kind(fd):
     return None
 
 
+def _binds_property(fd) -> bool:
+    return bool(fd.decorators) and decorator_name(fd.decorators[0]) == "property"
+
+
 def _bound_by_assignment(body):
     """Indexes of the functions that class_gen, which keeps one method for a
     name, cannot bind itself: those a later ``def`` of the name replaces, and
-    the accessors of a property that defines one kind of accessor twice."""
+    the functions of a property that defines one kind of accessor twice or
+    has an accessor whose value is only known at class creation."""
     chains = {}
     replaced = []
     for index in range(len(body)):
@@ -213,9 +226,15 @@ def _bound_by_assignment(body):
         else:
             chain.append((index, kind))
     for name in chains:
-        kinds = [item[1] for item in chains[name] if item[1] is not None]
-        if len(set(kinds)) != len(kinds):
-            replaced.extend([item[0] for item in chains[name]])
+        chain = chains[name]
+        kinds = [item[1] for item in chain if item[1] is not None]
+        at_creation = False
+        if kinds and _binds_property(body[chain[0][0]]):
+            for item in chain:
+                if _splittable(body[item[0]]):
+                    at_creation = True
+        if at_creation or len(set(kinds)) != len(kinds):
+            replaced.extend([item[0] for item in chain])
     return replaced
 
 
@@ -271,7 +290,10 @@ def split_general_method_decorators(body):
                 accessor = _accessor_kind(replace(stmt, decorators=(dec,)))
                 if accessor is not None:
                     value = _with_accessor(stmt, dyn, accessor, value)
-                elif not _ignored_by_class_gen(dec):
+                elif not _ignored_by_class_gen(dec) or (
+                        decorator_name(dec) in _ABSTRACT_DECORATORS and _splittable(stmt)):
+                    # The value reads its own abstractness, so an abstract
+                    # marker among general decorators has to run too.
                     value = Call(stmt.span, dyn, dec, (value,))
                 position = position - 1
             out.append(Assign(stmt.span, (Name(stmt.span, dyn, stmt.name),), value))

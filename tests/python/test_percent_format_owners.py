@@ -349,6 +349,9 @@ class PercentMemory:
             PY_TYPE_TUPLE=ABI['PY_TYPE_TUPLE'], PY_TYPE_BYTES=ABI['PY_TYPE_BYTES'], PY_TYPE_BYTEARRAY=ABI['PY_TYPE_BYTEARRAY'],
             PY_TYPE_DICT=ABI['PY_TYPE_DICT'], PY_TYPE_INSTANCE=ABI['PY_TYPE_INSTANCE'], PY_TYPE_MEMORYVIEW=ABI['PY_TYPE_MEMORYVIEW'],
             PY_TYPE_USER_CLASS_START=ABI['PY_TYPE_USER_CLASS_START'],
+            PY_TYPE_LIST=ABI['PY_TYPE_LIST'],
+            # No instance in this model has __getitem__.
+            py_obj_special_present=lambda value, name: (self.park(), self.object(value), 0)[2],
             stack_alloc=self.alloc, store_ptr=self.store, load_ptr=self.load,
             store_i64=self.store, load_i64=self.header, load_i32=self.header,
             store_i8=self.store, load_i8=byte, memset=memset,

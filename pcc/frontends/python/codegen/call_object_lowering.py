@@ -53,7 +53,8 @@ from pcc.frontends.python.codegen.static_object_operands import (
     emit_nonmoving_literal_operand,
 )
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
-from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
+from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
+from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, is_unpublished_def
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_slot,
 )
@@ -347,7 +348,7 @@ def frame_operand_sources(host, operands):
         return None
     definition = getattr(host, "current_func_def", None)
     if definition is not None:
-        boxed = getattr(host, "_closure_boxed_params", {}).get(definition.name, ())
+        boxed = closure_boxed_parameters(host, definition)
         if any(operand.ident in boxed for operand in operands):
             return None
     roots = tuple(host._frame_root_slot_for_operand(operand) for operand in operands)
@@ -389,8 +390,7 @@ def stable_parameter_operand_source(host, expr):
             and expr.ident in getattr(host, "_current_param_names", ())
             and not getattr(host, "_generator_ctx_stack", ())
             and getattr(host, "current_func_def", None) is not None
-            and expr.ident not in getattr(host, "_closure_boxed_params", {}).get(
-                host.current_func_def.name, ())):
+            and expr.ident not in closure_boxed_parameters(host, host.current_func_def)):
         source = host._slot_call_name_source(expr)
         if source is not None and source[1]:
             if not hasattr(host, "_slot_call_borrowed_operands"):
@@ -529,7 +529,7 @@ class CallObjectLoweringMixin:
                     if fn.name == symbol:
                         return owner, target
             raise L1CodegenError("imported callable has no authoritative published owner: " + name)
-        if name in getattr(self, "_hoisted_capture_params", {}):
+        if name in getattr(self, "_hoisted_capture_params", {}) or is_unpublished_def(self, name):
             return None
         fd = self._find_user_funcdef(name)
         for statement in self.ast_module.body:
@@ -1179,42 +1179,20 @@ class CallObjectLoweringMixin:
         return None
 
     def _publish_slot_call_owned(self, slot, value, *, label="owned result") -> None:
-        """Immediately transfer a fresh result into an already empty root.
+        """Transfer the one reference ``value`` carries into an empty root.
 
-        An earlier SSA result returned after cleanup is not fresh. Reject it
-        rather than registering a possibly stale pointer after a safepoint.
-        Output-slot producers should instead write directly or root_move.
+        The caller proves that ``value`` is owned. Its producer may already
+        have checked for an exception, released its own operands or joined
+        several edges: the one collector never moves an object, and the cycle
+        collector keeps an object whose count exceeds the references it can
+        see, so a reference held only by an SSA value stays valid until this
+        store.
         """
         self._slot_call_root_record(slot)
         if not isinstance(value.type, ir.PointerType):
             raise L1CodegenError("slot-call publication requires an object: " + label)
-        record = getattr(value, "_instr", value)
-        instructions = self.builder._block._instrs
-        immediate = bool(instructions) and instructions[-1] is record
-        if instructions and not immediate:
-            last = instructions[-1]
-            # Most owned-builder calls/loads do not set Value._instr. Match
-            # the actual destination, never merely the last opcode: a later
-            # cleanup call must not make an older raw result look fresh.
-            immediate = self._record_defines_value(last, value)
-        nonmoving = self._value_is_never_gc_object(value)
-        immortal = isinstance(value, (ir.Constant, ir.GlobalVariable)) or nonmoving
-        if not immediate and not immortal:
-            message = (
-                "slot-call " + label + " lacks an immediate owned-result handoff; "
-                "its producer must publish into the output slot before parking cleanup"
-            )
-            if self._strict_first_cpy_call(self.current_function) is not None:
-                # A value converted out of CPython (str() of a CPython object)
-                # is followed by the bridge's own cleanup. The function already
-                # holds CPython-backed code, so it becomes the strict
-                # fail-closed stub rather than failing the whole compile.
-                raise CPythonValueRequired(message)
-            raise L1CodegenError(message)
         if value.type != _CSTR:
             value = self.builder.bitcast(value, _CSTR, name=self._fresh("call.slot.value"))
-        # No runtime call, pin, registration, header probe or lock acquisition
-        # may be inserted between a producer's return and this first store.
         self.builder.store(value, slot)
         # One collector: publication owes no store barrier and no lease.
         self._slot_call_note_published(slot)
@@ -1577,11 +1555,12 @@ class CallObjectLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_owned_operand_runtime_call(self, expr, runtime_name, arity, operand_exprs=None):
+    def _emit_owned_operand_runtime_call(self, expr, runtime_name, arity, operand_exprs=None, suffix_args=()):
         """Own ``arity`` operands left to right and publish the runtime's NEW result.
 
         The operands are ``expr``'s first ``arity`` arguments, or the given
-        ``operand_exprs`` (a method's receiver). A protocol callback
+        ``operand_exprs`` (a method's receiver). ``suffix_args`` are the
+        constants after them. A protocol callback
         may return any operand; that result is the runtime's own new
         reference, independent of the operand owners.
         """
@@ -1608,7 +1587,8 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call(
-                runtime_name, tuple(operands), result_slot=output, span=expr.span,
+                runtime_name, tuple(operands), result_slot=output, suffix_args=suffix_args,
+                span=expr.span,
             )
             self._release_slot_call_roots(tuple(operands))
             if sink is None:
@@ -1723,21 +1703,49 @@ class CallObjectLoweringMixin:
         The runtime validates the name type and clears only AttributeError;
         every other exception from a property or __getattr__ propagates.
         """
+        return self._emit_owned_test_call(expr, "py_builtin_hasattr", 2)
+
+    def _emit_match_call(self, expr, name):
+        """A call the parser made for a match pattern (py_parse, _lower_pattern)."""
+        runtime_name = "py_match_" + name[len("__pcc_match_"):-2]
+        operands = 0
+        constants = []
+        for argument in expr.args:
+            # The operands come first, then counts and a flag.
+            if isinstance(argument, (IntLit, BoolLit)):
+                constants.append(ir.Constant(_I64, int(argument.value)))
+            else:
+                operands += 1
+        if name in ("__pcc_match_sequence__", "__pcc_match_mapping__", "__pcc_match_type__"):
+            return self._emit_owned_test_call(expr, runtime_name, operands, tuple(constants))
+        return self._emit_owned_operand_runtime_call(
+            expr, runtime_name, operands, suffix_args=tuple(constants),
+        )
+
+    def _emit_owned_test_call(self, expr, runtime_name, arity, suffix_args=()):
+        """A runtime test of ``expr``'s first ``arity`` arguments: an i1.
+
+        The runtime answers 1 or 0, or raises.
+        """
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
         roots = []
         try:
-            for argument, label in ((expr.args[0], "hasattr.object"), (expr.args[1], "hasattr.name")):
+            for index in range(arity):
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                roots.append(self._emit_slot_call_operand(argument, label))
+                roots.append(self._emit_slot_call_operand(
+                    expr.args[index], runtime_name + (".left", ".right")[index],
+                ))
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            status = self._slot_call_runtime_call("py_builtin_hasattr", tuple(roots), span=expr.span)
+            status = self._slot_call_runtime_call(
+                runtime_name, tuple(roots), suffix_args=suffix_args, span=expr.span,
+            )
             self._release_slot_call_roots(tuple(roots))
             return self.builder.icmp_signed(
-                "==", status, ir.Constant(_I64, 1), name=self._fresh("hasattr.result"),
+                "==", status, ir.Constant(_I64, 1), name=self._fresh("test.result"),
             )
         finally:
             self._try_err_block = previous
@@ -2169,7 +2177,7 @@ class CallObjectLoweringMixin:
         for argument in operands:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            item = self._emit_slot_call_operand(argument, label + ".item")
+            item = self._emit_slot_call_operand(argument, label + ".args.item")
             roots.append(item)
             items.append(item)
         source_array = ir.Constant(_CSTR, None)
@@ -2551,9 +2559,8 @@ class CallObjectLoweringMixin:
                 if self._frame_root_slot_for_operand(arg) is None:
                     return None
                 definition = getattr(self, "current_func_def", None)
-                if definition is not None and arg.ident in getattr(
-                    self, "_closure_boxed_params", {},
-                ).get(definition.name, ()):
+                if (definition is not None
+                        and arg.ident in closure_boxed_parameters(self, definition)):
                     return None
         mixed_sources = []
         for arg in operands:
@@ -2685,7 +2692,7 @@ class CallObjectLoweringMixin:
                 self._slot_call_check_status(status, "borrowed object call", expr.span)
                 self._emit_post_call_err_check(expr.span)
             elif (self._vector_values_enabled and bound_self is None and not keywords
-                    and 1 <= len(positional) <= 8
+                    and len(positional) <= 8
                     and not getattr(self, "_generator_ctx_stack", ())
                     and not self._has_unpacked_operands(expr.args, expr.kwargs)
                     and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in positional)):
@@ -2696,9 +2703,13 @@ class CallObjectLoweringMixin:
                     item = self._emit_slot_call_operand(arg, label + ".item")
                     roots.append(item)
                     items.append(item)
-                sources = self._alloca_in_entry(
-                    ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
-                )
+                # A call without arguments passes no source array.
+                source_array = ir.Constant(_CSTR, None)
+                if items:
+                    sources = self._alloca_in_entry(
+                        ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
+                    )
+                    source_array = self._as_gc_ptr(sources)
                 for index, item in enumerate(items):
                     address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
                     self.builder.store(self._as_gc_ptr(item), address)
@@ -2706,7 +2717,7 @@ class CallObjectLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 status = self.builder.call(
                     self.runtime["py_obj_call_value_roots"],
-                    [self._as_gc_ptr(callable_root), self._as_gc_ptr(sources),
+                    [self._as_gc_ptr(callable_root), source_array,
                      ir.Constant(_I64, len(items)), self._as_gc_ptr(output)],
                     name=self._fresh(label + ".invoke.roots"),
                 )

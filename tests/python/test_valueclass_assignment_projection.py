@@ -46,9 +46,10 @@ def test_reassignment_uses_existing_valueclass_storage_before_evaluation():
     body = _function(_emit(PROGRAM))
     assert body.count("@py_valuebox_get_field(") == 4
     # Each kernel.metadata(...) producer is evaluated once, in the loaded
-    # method form (LOAD_ATTR method + call), not as a bound method object.
+    # method form (LOAD_ATTR method + call), not as a bound method object, and
+    # its constant argument is lent without a tuple.
     assert body.count("@py_obj_load_method(") == 2
-    assert body.count("@py_obj_call_loaded_method(") == 2
+    assert body.count("@py_obj_call_vector_borrowed_roots(") == 2
     assert "@py_obj_call_slots(" not in body
 
 

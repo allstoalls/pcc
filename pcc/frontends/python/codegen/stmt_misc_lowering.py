@@ -8,6 +8,7 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_LIST
 from pcc.frontends.python.codegen.for_loop_lowering import _for_prepare_owned_object_target, _for_store_owned_target
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
+from pcc.frontends.python.codegen.lambda_helpers_lowering import lambda_local_slot
 from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
@@ -294,6 +295,9 @@ class StmtMiscLoweringMixin:
         if len(expr.args) != 2:
             raise L1CodegenError("_walrus sentinel expects (target, value) args")
         target, value_expr = expr.args
+        lambda_slot = lambda_local_slot(self, target.ident) if isinstance(target, Name) else None
+        if lambda_slot is not None:
+            return self._emit_lambda_walrus(expr, lambda_slot)
         # direct valueclass constructors store as payloads (mirrors the
         # plain-assignment lowering), not identity instances
         value_payload = self._maybe_emit_valueclass_constructor_payload(
@@ -391,6 +395,45 @@ class StmtMiscLoweringMixin:
                 return boxed
         if result_root is not None:
             return self.builder.load(result_root, name=self._fresh("walrus.current"))
+        return value
+
+    def _emit_lambda_walrus(self, expr: Call, slot: ir.Value) -> ir.Value:
+        """``name := value`` in a lambda, whose locals live in root slots.
+
+        The value stays in an operand root of its own: storing it can release
+        the name's old value and so run a finalizer.
+        """
+        target, value_expr = expr.args
+        result_root = self._slot_call_result_sink(expr)
+        operand = self._emit_slot_call_operand(value_expr, "walrus.value")
+        previous = self._current_try_err_block()
+        saved_cpy = self._cpy_operand_cleanup_block
+        self._try_err_block = self._slot_call_cleanup_block(
+            (operand,), previous if previous is not None else self._ensure_fn_err_exit(),
+        )
+        self._cpy_operand_cleanup_block = self._try_err_block
+        try:
+            binding = self._gc_retain(
+                self.builder.load(operand, name=self._fresh("walrus.current")),
+                name=self._fresh("walrus.binding"),
+            )
+            # The slot owns its value and is empty until the first store.
+            self.builder.call(
+                self.runtime["pcc_gc_store_root_take"], [self._as_gc_ptr(slot), binding],
+            )
+            mark_local_bound(self, target.ident)
+            if result_root is not None:
+                moved = self._emit_root_slot_move(result_root, operand, label="walrus.move")
+                self._slot_call_check_status(moved, "walrus owner move", expr.span)
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if result_root is None:
+            return self._take_slot_call_root(operand, source_expr=expr)
+        self._release_slot_call_roots((operand,))
+        self._slot_call_note_published(result_root)
+        value = self.builder.load(result_root, name=self._fresh("walrus.result"))
+        self._note_owned_object_value(value)
         return value
 
     def _is_walrus_sentinel(self, expr) -> bool:

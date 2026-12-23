@@ -822,11 +822,8 @@ class NameLoweringMixin:
             # call-lowering path handles actual ``super(...)`` semantics;
             # value-position uses (for example copyreg's dispatch table)
             # need a stable, hashable native identity of their own.
-            return self.builder.call(
-                self.runtime["py_builtin_type_for_tag"],
-                [ir.Constant(_I64, -3)],
-                name=self._fresh("super.type.value"),
-            )
+            return self._emit_owned_namespace_runtime_value(
+                "py_builtin_type_for_tag", (ir.Constant(_I64, -3),), expr)
         if expr.ident == "slice":
             # The class every slice is an instance of (immortal, made once).
             return self._emit_owned_namespace_runtime_value("py_slice_type", (), expr)
@@ -1152,9 +1149,10 @@ class NameLoweringMixin:
                     # provider's module object.
                     return self._emit_compiled_module_value(builtin_module, expr.span)
                 return self._emit_cpython_module_value(builtin_module)
-            if getattr(self, "_native_extension_star_module_env", {}):
-                # A star import binds its names in this module's namespace.
-                return self._emit_owned_module_name_lookup(expr)
+            star_val = self._load_from_native_extension_star_imports(expr)
+            if star_val is not None:
+                self._note_owned_object_value(star_val)
+                return star_val
             if (expr.ident in self.functions
                     and self._module_def_binds_decorated_value(expr.ident)):
                 # The decorators' result, as the definition bound it.

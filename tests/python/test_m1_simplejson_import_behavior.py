@@ -192,6 +192,5 @@ def test_real_simplejson_missing_compiled_dependency_has_mode_labeled_diagnostic
     assert run.returncode == 1
     assert run.stderr == (
         "Traceback (most recent call last):\n"
-        "RuntimeError: PCC-PYEXT-IMPORT-001 [pcc-native/no-libpython] "
-        "module not found: simplejson.raw_json\n"
+        "ModuleNotFoundError: No module named 'simplejson.raw_json'\n"
     )

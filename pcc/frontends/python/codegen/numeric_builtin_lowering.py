@@ -25,6 +25,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_FLOAT, PY_TYPE_STR
+from pcc.frontends.python.codegen.generator_expressions import is_generator_expression
 
 
 _I1 = ir.IntType(1)
@@ -587,8 +588,11 @@ class NumericBuiltinLoweringMixin:
         The argument is evaluated completely, as CPython evaluates it (a
         literal list builds every element first); the runtime then iterates
         with CPython's short circuit, so generators, sets, strings, map
-        objects and user iterables stop exactly where CPython stops.
+        objects and user iterables stop exactly where CPython stops. A
+        generator expression runs in place, up to the value that decides.
         """
+        if is_generator_expression(expr.args[0]) and not expr.kwargs:
+            return self._emit_comprehension(expr.args[0], name)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block

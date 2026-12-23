@@ -102,11 +102,7 @@ class NativeGcLoweringMixin:
                 _I32,
                 name=self._fresh("gc.isenabled.i32"),
             )
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [enabled_i32],
-                name=self._fresh("gc.isenabled"),
-            )
+            return self._emit_bit_as_bool_object(enabled_i32, "gc.isenabled")
         if kind == "gc.is_tracked" and len(args) == 1:
             tracked = self.builder.call(
                 self.runtime["py_gc_is_tracked"],
@@ -118,17 +114,9 @@ class NativeGcLoweringMixin:
                 _I32,
                 name=self._fresh("gc.is_tracked.i32"),
             )
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [tracked_i32],
-                name=self._fresh("gc.is_tracked"),
-            )
+            return self._emit_bit_as_bool_object(tracked_i32, "gc.is_tracked")
         if kind == "gc.is_finalized" and len(args) == 1:
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [ir.Constant(_I32, 0)],
-                name=self._fresh("gc.is_finalized"),
-            )
+            return self._emit_bit_as_bool_object(ir.Constant(_I32, 0), "gc.is_finalized")
         if kind == "gc.get_count" and not args:
             return self._emit_gc_i64_3tuple("py_gc_get_count", expr)
         if kind == "gc.get_threshold" and not args:
@@ -278,16 +266,19 @@ class NativeGcLoweringMixin:
         return self._emit_gc_built_result(expr, "gc.tuple", build)
 
     def _emit_gc_garbage(self) -> ir.Value:
-        return self.builder.call(
+        garbage = self.builder.call(
             self.runtime["py_list_new"],
             [ir.Constant(_I64, 0)],
             name=self._fresh("gc.garbage"),
         )
+        self._note_owned_object_value(garbage)
+        return garbage
 
     def _emit_gc_stats(self, expr=None) -> ir.Value:
         # CPython's shape: one dict per generation (three), each with these
-        # five keys. The collector keeps no per-generation history, so every
-        # value is zero.
+        # five keys. A young collection counts for generation 0 and a full
+        # one for generation 2; gc.collect(n) counts for the one it names.
+        # Nothing is uncollectable here: finalizers do not block a cycle.
         span = getattr(expr, "span", None)
 
         def build(output, add_root):
@@ -295,7 +286,7 @@ class NativeGcLoweringMixin:
                 "py_list_new", (), result_slot=output,
                 suffix_args=(ir.Constant(_I64, 3),), span=span,
             )
-            for _generation in range(3):
+            for generation in range(3):
                 stats = add_root("gc.stats.dict")
                 self._slot_call_runtime_call(
                     "py_dict_new", (), result_slot=stats, span=span,
@@ -306,16 +297,30 @@ class NativeGcLoweringMixin:
                 ):
                     key = self._emit_str_literal(key_name)
                     value = add_root("gc.stats.value")
+                    if key_name == "uncollectable":
+                        count = ir.Constant(_I64, 0)
+                    else:
+                        field = {"collections": 0, "collected": 1, "candidates": 2, "duration": 3}[key_name]
+                        count = self.builder.call(
+                            self.runtime["py_gc_get_stat"],
+                            [ir.Constant(_I64, generation), ir.Constant(_I64, field)],
+                            name=self._fresh("gc.stats." + key_name),
+                        )
                     if key_name == "duration":
+                        # The runtime keeps microseconds.
+                        seconds = self.builder.fdiv(
+                            self.builder.sitofp(count, ir.DoubleType(), name=self._fresh("gc.stats.us")),
+                            ir.Constant(ir.DoubleType(), 1000000.0),
+                            name=self._fresh("gc.stats.seconds"),
+                        )
                         self._slot_call_runtime_call(
                             "py_float_from_f64", (), result_slot=value,
-                            suffix_args=(ir.Constant(ir.DoubleType(), 0.0),),
-                            span=span,
+                            suffix_args=(seconds,), span=span,
                         )
                     else:
                         self._slot_call_runtime_call(
                             "py_int_from_i64", (), result_slot=value,
-                            suffix_args=(ir.Constant(_I64, 0),), span=span,
+                            suffix_args=(count,), span=span,
                         )
                     self._slot_call_runtime_call(
                         "py_dict_set", (stats, value), suffix_args=(key,),

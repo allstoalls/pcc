@@ -4879,9 +4879,9 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "clock_gettime":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             logical_kind = self._unsafe_const_i64_arg(expr.args[0])
-            if logical_kind not in (0, 1):
+            if logical_kind not in (0, 1, 2, 3):
                 raise NotImplementedError(
-                    "pcc.unsafe.clock_gettime kind must be literal 0 or 1"
+                    "pcc.unsafe.clock_gettime kind must be a literal from 0 to 3"
                 )
             buffer = self._unsafe_ptr_arg(expr.args[1])
             platform_name = self._target_sys_platform_text()
@@ -4892,7 +4892,8 @@ class UnsafeIntrinsicMixin:
                 # epoch and suspend behavior. Darwin CLOCK_MONOTONIC (6)
                 # includes system sleep; CLOCK_UPTIME_RAW (8) is precisely
                 # mach_absolute_time converted with mach_timebase_info.
-                clock_id = 0 if logical_kind == 0 else 8
+                # CLOCK_PROCESS_CPUTIME_ID is 12, CLOCK_THREAD_CPUTIME_ID 16.
+                clock_id = (0, 8, 12, 16)[logical_kind]
                 clock_fn = self._declare_external_function(
                     "clock_gettime",
                     _I32,
@@ -4915,6 +4916,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.clock_gettime.buffer"),
                 )
+                # The logical kinds are Linux's own clock numbers.
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 228),
                     ir.Constant(_I64, logical_kind),

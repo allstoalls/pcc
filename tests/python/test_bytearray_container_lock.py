@@ -181,6 +181,8 @@ def _functions(heap, names):
         "is_tagged_int": lambda value: value & 1,
         "py_exc_new": lambda kind, message: (kind, message),
         "py_raise_owned": heap.raise_owned,
+        "py_err_occurred": lambda: 1 if heap.calls and heap.calls[-1][0] == "raise" else 0,
+        "store_i32": heap.store,
         "pcc_py_gc_minor_graph_lock": heap.lock,
         "pcc_py_gc_minor_graph_unlock": heap.unlock,
         "pcc_container_lock": heap.table_lock,
@@ -207,7 +209,7 @@ def _functions(heap, names):
 SLICE_HELPERS = ["_bytes_is_none_or_null", "_bytes_slice_lo", "_bytes_slice_hi",
                  "_bytes_normalize_lo", "_bytes_normalize_hi", "_bytearray_length_exact"]
 ITEM_NAMES = ["_bytearray_read_item", "_bytearray_item_locked", "py_bytearray_setitem",
-              "_bytearray_store_item_locked", "_bytearray_length_exact"]
+              "_bytearray_store_item_locked", "_bytearray_length_exact", "_bytearray_index_argument"]
 SHRINK_NAMES = ["_bytearray_shrink", "_bytearray_shrink_locked", "py_bytearray_del_slice",
                 "_bytearray_delete_contiguous", "_bytearray_delete_contiguous_locked",
                 "_bytearray_delete_extended", "_bytearray_delete_extended_locked",
@@ -238,7 +240,8 @@ def test_item_read_and_write(container_mode):
     transactions = _alone(o) if container_mode else _graph()
     raised = [call for call in heap.calls if call[0] == "raise"]
     assert [call[1] for call in raised] == [5, 2]
-    assert [call for call in heap.calls if call[0] != "raise"] == transactions * 6
+    # A byte out of range is refused before the store takes a lock.
+    assert [call for call in heap.calls if call[0] != "raise"] == transactions * 5
 
 
 @pytest.mark.parametrize("container_mode", [1, 0])

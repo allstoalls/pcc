@@ -160,6 +160,8 @@ class Layer1InitMixin:
         self._operand_scratch_slots: list = []
         self._operand_scratch_cursor = -1
         self._slot_call_result_sinks: list = []
+        # Whether each open comprehension is a generator expression.
+        self._comprehension_generators: list = []
         self._slot_call_payload_sinks: list = []
         self._raw_runtime_unpack_sinks: list = []
         # The value of the return statement being lowered: the one place
@@ -254,8 +256,8 @@ class Layer1InitMixin:
         # intrinsics must not consult the host platform during cross-target
         # codegen; the IR triple is only serialized after generation.
         self._target_triple: str = ""
-        self._vector_values_enabled = os.environ.get("PCC_VECTOR_VALUES", "") == "1"
-        self._vector_borrowed_roots_enabled = os.environ.get("PCC_VECTOR_BORROWED_ROOTS", "") == "1"
+        self._vector_values_enabled = os.environ.get("PCC_VECTOR_VALUES", "") != "0"
+        self._vector_borrowed_roots_enabled = os.environ.get("PCC_VECTOR_BORROWED_ROOTS", "") != "0"
         self._cpy_module_flags: dict[str, bool] = {}
         self.env_class_hint: dict[str, str] = {}
         self.env_class_object_hint: dict[str, str] = {}
@@ -413,6 +415,10 @@ class Layer1InitMixin:
         # gc-5backend-exception-referent-roots-no-libpython.md.
         self._except_binding_names: set[str] = set()
         self._current_param_names: set[str] = set()
+        # The flag that ends the comprehension loops being emitted, and the
+        # generator expression of which next() reads one item.
+        self._comprehension_stop = None
+        self._first_item_source = None
         self._unboxed_typed_int_abi_cache: dict[str, bool] = {}
         self._typed_int_abi_call_arg_safety: list[tuple[str, list[bool]]] = []
         self._bounded_int_abi_function_names: list[str] = []

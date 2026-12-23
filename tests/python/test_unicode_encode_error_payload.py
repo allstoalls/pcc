@@ -419,7 +419,7 @@ def _unicode_capi_model():
     namespace.update(global_load_ptr=lambda name: symbols.get(name, memory.none),
                      c_abi_typed_export=lambda *_args: lambda function: function,
                      py_unicode_encode_error_normalize=memory.namespace['py_unicode_encode_error_normalize'])
-    wanted = {'pcc_capi_exception_tag', 'pcc_capi_exception_class', '_exception_token', '_capi_is_unicode_encode_type',
+    wanted = {'pcc_capi_exception_tag', 'pcc_capi_exception_class', '_exception_token', '_program_class', '_capi_is_unicode_encode_type',
               '_capi_set_unicode_encode_value', 'PyErr_SetString', 'PyErr_SetNone', 'PyErr_SetObject'}
     tree = ast.parse((ROOT / 'pcc/runtime/py/py_capi_exc_runtime.py').read_text())
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]

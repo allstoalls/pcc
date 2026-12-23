@@ -263,7 +263,12 @@ print(choose, suspended, converted, factory(1), Box)
         generic = adapter(name + "_native_adapter")
         assert generic.count("@py_tuple_get_known(") == 2
         assert generic.count("@pcc_gc_release(") == 2
-    for name in ("suspended", "converted", r"\w*inner\w*"):
+    # A closure's captures are lent like its arguments: the caller owns the
+    # function, and the function its captures tuple.
+    vector = adapter(r"\w*inner_native_adapter_vector")
+    assert "@pcc_gc_retain(" not in vector and "@pcc_gc_release(" not in vector
+    assert vector.count("load ptr,") == 3 and vector.count("call ") == 1
+    for name in ("suspended", "converted"):
         vector = adapter(name + "_native_adapter_vector")
         assert "@pcc_gc_retain(" in vector and "@pcc_gc_release(" in vector
 

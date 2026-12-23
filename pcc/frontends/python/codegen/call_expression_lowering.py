@@ -63,12 +63,16 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
     builtin_call_is_rebound,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
+from pcc.frontends.python.codegen.import_lowering import first_missing_module
 from pcc.frontends.python.codegen.local_bound_lowering import (
+    load_local_bound,
     local_bound_flag,
     module_locals_are_globals,
     snapshot_local_bindings,
 )
 from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
+from pcc.frontends.python.assignment_expressions import written_name
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
     boxed_int_formal_conversion_has_owner,
@@ -639,12 +643,11 @@ class CallExpressionLoweringMixin:
             for name, boxed in bindings:
                 include = self.current_function.append_basic_block(self._fresh("locals.include"))
                 resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
-                flag = local_bound_flag(self, name)
-                if flag is None:
-                    # A lambda binds its parameters and captures on entry.
+                if local_bound_flag(self, name) is None:
+                    # A lambda has its parameters and captures on entry.
                     self.builder.branch(include)
                 else:
-                    self.builder.cbranch(self.builder.load(flag), include, resume)
+                    self.builder.cbranch(load_local_bound(self, name), include, resume)
                 self.builder.position_at_end(include)
                 # The same read as a source Name preserves managed identity
                 # and roots a fresh box for a scalar until the dict owns it.
@@ -668,7 +671,7 @@ class CallExpressionLoweringMixin:
                     done = self.current_function.append_basic_block(self._fresh("locals.cell.done"))
                     self.builder.cbranch(present, publish, done)
                     self.builder.position_at_end(publish)
-                key = self._emit_str_literal(name)
+                key = self._emit_str_literal(written_name(name))
                 self.builder.call(self.runtime["py_dict_set"], [
                     self.builder.load(output), key, self.builder.load(payload if boxed else value),
                 ])
@@ -703,6 +706,9 @@ class CallExpressionLoweringMixin:
 
         for global_name, (gv, declared_ty) in self._module_globals.items():
             if live_import_global_slot(self, global_name) is not None:
+                continue
+            if global_name.startswith("__pcc_"):
+                # The compiler's own, such as a generator expression's function.
                 continue
             if getattr(self, "_cpy_module_flags", {}).get(global_name, False):
                 continue
@@ -1401,6 +1407,9 @@ class CallExpressionLoweringMixin:
             return self._build_exception_value(expr)
         if name == "__await__":
             return self._emit_await_expr(expr)
+        if name in ("__async_iter__", "__async_next__"):
+            return self._emit_owned_unary_runtime_call(
+                expr, "py_obj_async_iter" if name == "__async_iter__" else "py_obj_async_next")
         # Comprehension sentinels emitted by the parser. Lowered to an
         # explicit loop that appends into a runtime list/dict/set.
         if name in ("__listcomp__", "_list_comp", "_gen_comp", "__genexpr__"):
@@ -1443,11 +1452,8 @@ class CallExpressionLoweringMixin:
                         self._expr_span_or_none(expr),
                     )
                     return self._dead_dunder_import_value()
-                self._emit_builtin_exception_and_branch(
-                    "ModuleNotFoundError",
-                    f"No module named {expr.args[0].value!r}",
-                    self._expr_span_or_none(expr),
-                )
+                emit_module_not_found(self, first_missing_module(self, expr.args[0].value),
+                                      self._expr_span_or_none(expr))
                 return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:
             if len(expr.args) == 5:
@@ -1530,6 +1536,8 @@ class CallExpressionLoweringMixin:
             # Two f-string parts, each a str or a str subclass: concatenate
             # by value into an exact str, as CPython's BUILD_STRING does.
             return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        if expr.builtin_callee and name.startswith("__pcc_match_"):
+            return self._emit_match_call(expr, name)
         if name == "__pcc_format_spec":
             result = self._emit_format_spec_builtin(expr)
             if result is not None:
@@ -2285,11 +2293,12 @@ class CallExpressionLoweringMixin:
             return self._emit_delattr_builtin(expr)
         if name == "getattr" and 2 <= len(expr.args) <= 3:
             return self._emit_getattr_builtin(expr)
-        if name == "type" and len(expr.args) == 3:
+        if name == "type" and len(expr.args) >= 3:
             dynamic_type = self._maybe_emit_dynamic_type_constructor(expr)
             if dynamic_type is not None:
                 return dynamic_type
-        if name == "type" and len(expr.args) == 1:
+        if (name == "type" and len(expr.args) == 1
+                and not self._has_unpacked_operands(expr.args, expr.kwargs) and not expr.kwargs):
             return self._emit_type_builtin(expr)
 
         # Extern-C direct call (P6C.1): name bound to extern("symbol"...).
@@ -2738,8 +2747,11 @@ class CallExpressionLoweringMixin:
         fn = self.functions.get(name)
         if fn is None:
             if getattr(self, "_native_extension_star_module_env", {}):
-                # A star import bound the name in this module's namespace.
-                return self._emit_slot_call_object(expr, name + ".native.star.call")
+                # A run-time star import may have bound the name: call what
+                # the module's global lookup finds.
+                result = self._emit_slot_call_object(expr, name + ".star.call")
+                self._note_owned_dynamic_call_value(result)
+                return result
             # Fallback: route well-known CPython stdlib builtins
             # (``open`` / ``iter`` / ``next`` / ``sorted`` / ``zip`` /
             # ``super`` / ``hasattr`` / etc.) through the libpython

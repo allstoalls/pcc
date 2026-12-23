@@ -1,0 +1,167 @@
+import sys
+
+
+def show(call, *args, **kwargs):
+    try:
+        value = call(*args, **kwargs)
+        print(type(value).__name__, repr(value), "|", value)
+    except BaseException as error:
+        print("raised", type(error).__name__, "|", error)
+
+
+class Mine(ExceptionGroup):
+    def derive(self, excs):
+        return Mine(self.message + "'", excs)
+
+
+class Coded(ExceptionGroup):
+    def __new__(cls, message, excs, code):
+        self = ExceptionGroup.__new__(cls, message, excs)
+        self.code = code
+        return self
+
+    def derive(self, excs):
+        return Coded(self.message, excs, self.code)
+
+
+class Indexed:
+    def __getitem__(self, index):
+        return (ValueError("first"), TypeError("second"))[index]
+
+
+def construct():
+    one = ValueError(1)
+    show(ExceptionGroup, "a", [one])
+    show(ExceptionGroup, "a", (one, TypeError("t")))
+    show(BaseExceptionGroup, "a", [one])
+    show(BaseExceptionGroup, "a", [KeyboardInterrupt()])
+    show(Mine, "m", [one])
+    show(Coded, "m", [one], 7)
+    for args in ((), ("a",), (1, [one]), ("a", 3), ("a", []), ("a", [3]), ("a", [one, ValueError]),
+                 ("a", [KeyboardInterrupt()]), ("a", {one}), ("a", {0: one}), ("a", [one], 3)):
+        show(ExceptionGroup, *args)
+    show(Mine, "m", [SystemExit()])
+    print(ExceptionGroup("a", Indexed()).exceptions)
+    group = ExceptionGroup("g", [one])
+    print(group.message, group.exceptions, group.args, isinstance(group, Exception), group.exceptions[0] is one)
+    for name in ("message", "exceptions"):
+        try:
+            setattr(group, name, 1)
+        except AttributeError as error:
+            print(error)
+    print([kind.__name__ for kind in Mine.__mro__], ExceptionGroup.__module__, BaseExceptionGroup.__name__)
+    print(type(BaseExceptionGroup("a", [one])) is ExceptionGroup, issubclass(ExceptionGroup, Exception))
+
+
+def select():
+    tree = Mine("top", [ValueError(1), ExceptionGroup("in", [TypeError(2), ValueError(3)]), OSError(4)])
+    tree.add_note("noted")
+    for condition in (ValueError, (TypeError, OSError), KeyError, lambda exc: exc.args == (3,), Exception):
+        match, rest = tree.split(condition)
+        print(repr(match), "/", repr(rest), "/", repr(tree.subgroup(condition)))
+        if match is not None:
+            print(match.__notes__, match is tree)
+    show(tree.split, 3)
+    show(tree.split, (ValueError, 3))
+    coded = Coded("c", [ValueError(1), TypeError(2)], 42)
+    match, rest = coded.split(TypeError)
+    print(type(match).__name__, match.code, rest.code, repr(match))
+
+
+def star(error):
+    log = []
+    try:
+        try:
+            raise error
+        except* ValueError as exc:
+            log.append(("value", repr(exc), sys.exception() is exc))
+        except* (TypeError, KeyError) as exc:
+            log.append(("type", repr(exc)))
+            if len(exc.exceptions) > 1:
+                raise RuntimeError("from handler")
+        except* OSError:
+            log.append(("os", repr(sys.exception())))
+            raise
+        else:
+            log.append("else")
+        finally:
+            log.append("finally")
+    except BaseException as escaped:
+        log.append(("escaped", repr(escaped), repr(escaped.__context__)))
+    try:
+        exc
+    except NameError as missing:
+        log.append(type(missing).__name__)
+    log.append(repr(sys.exception()))
+    return log
+
+
+def nested():
+    seen = []
+    for number in range(3):
+        try:
+            try:
+                raise ExceptionGroup("outer", [ValueError(number), TypeError(number)])
+            except* ValueError as outer:
+                try:
+                    raise ExceptionGroup("inner", [KeyError(number), OSError(number)])
+                except* KeyError as inner:
+                    seen.append((repr(outer), repr(inner), repr(inner.__context__)))
+                    if number == 1:
+                        continue_after = number
+                        raise LookupError(continue_after) from inner
+        except ExceptionGroup as rest:
+            seen.append((repr(rest), [type(item).__name__ for item in rest.exceptions]))
+    return seen
+
+
+def bad_types():
+    for kind in (ExceptionGroup, 3, (ValueError, int)):
+        try:
+            try:
+                raise ValueError(1)
+            except* kind:
+                print("unreachable")
+        except TypeError as error:
+            print(error, "|", repr(error.__context__))
+
+
+construct()
+select()
+for error in (ValueError(1), OSError(5), ZeroDivisionError("z"), ExceptionGroup("g", [ValueError(1), ValueError(2)]),
+              ExceptionGroup("g", [ValueError(1), TypeError(2), OSError(3)]),
+              ExceptionGroup("g", [TypeError(1), ExceptionGroup("n", [KeyError(2), ValueError(3)]), LookupError(4)]),
+              BaseExceptionGroup("b", [KeyboardInterrupt(), ValueError(1)]), KeyboardInterrupt()):
+    for line in star(error):
+        print(line)
+for line in nested():
+    print(line)
+bad_types()
+try:
+    pass
+except* ValueError:
+    pass
+else:
+    print("module else")
+try:
+    raise ValueError("module")
+except* ValueError as exc:
+    print(repr(exc), sys.exception() is exc)
+print("exc" in globals(), sys.exception())
+
+
+# Generators, which pcc's exec does not run.
+def steps():
+    try:
+        yield "body"
+        raise ExceptionGroup("g", [ValueError(1), TypeError(2)])
+    except* ValueError as exc:
+        yield repr(exc)
+        yield repr(sys.exception())
+    except* TypeError:
+        got = yield repr(sys.exception())
+        yield got
+
+
+generator = steps()
+print(next(generator), next(generator), next(generator), next(generator), generator.send("sent"), list(generator))

@@ -1,0 +1,288 @@
+"""Asynchronous generators, and the builtins ``aiter`` and ``anext``.
+
+The compiler turns an ``async def`` that yields into a function returning an
+``async_generator``. Its body is a coroutine: what the body awaits passes
+through to the caller, and what it yields arrives as a ``Yielded``.
+"""
+
+from pcc.extern import c_obj, c_ptr, extern
+
+# (coroutine, None, the exception to raise where it is suspended)
+_coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
+
+
+class Yielded:
+    """A value the body yields, not one that its awaits pass out."""
+
+    def __init__(self, value):
+        self.value = value
+
+
+def _error_of(kind, value):
+    """The exception ``throw(kind, value)`` raises."""
+    if isinstance(kind, BaseException):
+        if value is not None:
+            raise TypeError("instance exception may not have a separate value")
+        return kind
+    if isinstance(kind, type) and issubclass(kind, BaseException):
+        if isinstance(value, kind):
+            return value
+        if value is None:
+            return kind()
+        if isinstance(value, tuple):
+            return kind(*value)
+        return kind(value)
+    raise TypeError("exceptions must be classes or instances deriving from BaseException, not "
+                    + type(kind).__name__)
+
+
+class async_generator:
+    def __init__(self, function, arguments, name):
+        self._function = function
+        self._arguments = arguments
+        self._body = None
+        self._finished = False
+        self._closed = False
+        self.ag_running = False
+        self.__name__ = name
+        self.__qualname__ = name
+
+    def __repr__(self):
+        return "<async_generator object " + self.__qualname__ + " at " + hex(id(self)) + ">"
+
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        return async_generator_asend(self, None)
+
+    def asend(self, value):
+        return async_generator_asend(self, value)
+
+    def athrow(self, typ, val=None, tb=None):
+        return async_generator_athrow(self, _error_of(typ, val))
+
+    def aclose(self):
+        return async_generator_athrow(self, None)
+
+    def _finish(self):
+        self._finished = True
+        self._function = None
+        self._arguments = None
+        self._body = None
+
+    def _resume(self, value, error):
+        """What the body passes out next: a Yielded, or an await's value."""
+        if self._finished:
+            raise StopAsyncIteration
+        if self._body is None:
+            if error is not None:
+                self._finish()
+                raise error
+            self._body = self._function(*self._arguments)
+        try:
+            if error is None:
+                return self._body.send(value)
+            return _coroutine_throw(self._body, None, error)
+        except StopIteration:
+            self._finish()
+        except StopAsyncIteration as stop:
+            self._finish()
+            raise RuntimeError("async generator raised StopAsyncIteration") from stop
+        except RuntimeError as failure:
+            self._finish()
+            cause = failure.__cause__
+            if isinstance(cause, StopIteration) and str(failure) == "coroutine raised StopIteration":
+                raise RuntimeError("async generator raised StopIteration") from cause
+            raise
+        except BaseException:
+            self._finish()
+            raise
+        raise StopAsyncIteration
+
+
+_NEW = 0
+_RUNNING = 1
+_CLOSED = 2
+
+
+class async_generator_asend:
+    """What ``__anext__()`` and ``asend(value)`` return: an awaitable whose
+    result is the next value the generator yields."""
+
+    def __init__(self, generator, value):
+        self._generator = generator
+        self._value = value
+        self._state = _NEW
+
+    def __await__(self):
+        return self
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self.send(None)
+
+    def _start(self):
+        if self._state == _CLOSED:
+            raise RuntimeError("cannot reuse already awaited __anext__()/asend()")
+        if self._state == _NEW:
+            if self._generator.ag_running:
+                self._state = _CLOSED
+                raise RuntimeError("anext(): asynchronous generator is already running")
+            self._state = _RUNNING
+            return True
+        return False
+
+    def send(self, value):
+        if self._start() and value is None:
+            value = self._value
+        return self._step(value, None)
+
+    def throw(self, typ, val=None, tb=None):
+        self._start()
+        return self._step(None, _error_of(typ, val))
+
+    def _step(self, value, error):
+        generator = self._generator
+        generator.ag_running = True
+        try:
+            result = generator._resume(value, error)
+        except BaseException as stop:
+            if isinstance(stop, (StopAsyncIteration, GeneratorExit)):
+                generator._closed = True
+            generator.ag_running = False
+            self._state = _CLOSED
+            raise
+        if type(result) is not Yielded:
+            return result
+        generator.ag_running = False
+        self._state = _CLOSED
+        raise StopIteration(result.value)
+
+    def close(self):
+        _close(self)
+
+
+class async_generator_athrow:
+    """What ``athrow(...)`` and ``aclose()`` return."""
+
+    def __init__(self, generator, error):
+        self._generator = generator
+        # None for aclose().
+        self._error = error
+        self._state = _NEW
+
+    def __await__(self):
+        return self
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self.send(None)
+
+    def send(self, value):
+        generator = self._generator
+        if self._state == _CLOSED:
+            raise RuntimeError("cannot reuse already awaited aclose()/athrow()")
+        if generator._finished:
+            self._state = _CLOSED
+            raise StopIteration
+        if self._state == _RUNNING:
+            return self._step(value, None)
+        self._start()
+        if generator._closed:
+            self._state = _CLOSED
+            raise StopAsyncIteration
+        if value is not None:
+            raise RuntimeError("can't send non-None value to a just-started coroutine")
+        self._state = _RUNNING
+        if self._error is None:
+            generator._closed = True
+            return self._step(None, GeneratorExit())
+        return self._step(None, self._error)
+
+    def _start(self):
+        if self._generator.ag_running:
+            self._state = _CLOSED
+            name = "aclose" if self._error is None else "athrow"
+            raise RuntimeError(name + "(): asynchronous generator is already running")
+
+    def throw(self, typ, val=None, tb=None):
+        if self._state == _CLOSED:
+            raise RuntimeError("cannot reuse already awaited aclose()/athrow()")
+        if self._state == _NEW:
+            self._start()
+            self._state = _RUNNING
+        return self._step(None, _error_of(typ, val))
+
+    def _step(self, value, error):
+        generator = self._generator
+        generator.ag_running = True
+        try:
+            result = generator._resume(value, error)
+        except BaseException as stop:
+            generator.ag_running = False
+            self._state = _CLOSED
+            if isinstance(stop, (StopAsyncIteration, GeneratorExit)):
+                generator._closed = True
+                closed = self._error is None
+            else:
+                closed = False
+            if not closed:
+                raise
+        else:
+            if type(result) is not Yielded:
+                return result
+            generator.ag_running = False
+            self._state = _CLOSED
+            if self._error is None:
+                raise RuntimeError("async generator ignored GeneratorExit")
+            raise StopIteration(result.value)
+        raise StopIteration
+
+    def close(self):
+        _close(self)
+
+
+def _close(step):
+    if step._state == _CLOSED:
+        return
+    try:
+        step.throw(GeneratorExit())
+    except (StopIteration, StopAsyncIteration, GeneratorExit):
+        return
+    raise RuntimeError("coroutine ignored GeneratorExit")
+
+
+def _type_name(kind):
+    module = kind.__module__
+    if module == "builtins" or module == "__main__":
+        return kind.__qualname__
+    return module + "." + kind.__qualname__
+
+
+def aiter(iterable):
+    kind = type(iterable)
+    if not hasattr(kind, "__aiter__"):
+        raise TypeError("'" + kind.__name__ + "' object is not an async iterable")
+    iterator = kind.__aiter__(iterable)
+    if not hasattr(type(iterator), "__anext__"):
+        raise TypeError(_type_name(kind) + ".__aiter__() must return an async iterator, not " + _type_name(type(iterator)))
+    return iterator
+
+
+def anext(iterator):
+    kind = type(iterator)
+    if not hasattr(kind, "__anext__"):
+        raise TypeError("'" + kind.__name__ + "' object is not an async iterator")
+    return kind.__anext__(iterator)
+
+
+async def anext_or_default(waited, default):
+    try:
+        return await waited
+    except StopAsyncIteration:
+        return default

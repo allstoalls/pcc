@@ -877,8 +877,10 @@ class AttrLoadLoweringMixin:
             # callable rather than asking the runtime builtin-type ClassInfo
             # for a descriptor it does not own.
             builtin_name = expr.obj.ident
-            if builtin_name in ("str", "tuple"):
-                # The type's own namespace holds its allocator.
+            if builtin_name in (
+                "str", "tuple", "bytes", "bytearray", "dict", "list", "set", "type", "object",
+            ):
+                # The type itself answers with its allocator.
                 return self._take_slot_call_root(
                     self._emit_slot_call_attribute(expr, builtin_name + ".__new__.descriptor")
                 )
@@ -1133,6 +1135,8 @@ class AttrLoadLoweringMixin:
             and expr.obj.func.ident == "type"
             and not builtin_call_is_rebound(self, expr.obj)
             and len(expr.obj.args) == 1
+            and not expr.obj.kwargs
+            and not self._has_unpacked_operands(expr.obj.args, expr.obj.kwargs)
             and not self._expr_looks_cpython(expr.obj.args[0])
         ):
             # NOTE: skip this native ``type(x).__name__`` fast path when ``x`` is
@@ -1376,12 +1380,9 @@ class AttrLoadLoweringMixin:
                         name=self._fresh("sys.platform"),
                     )
                 if builtin_module == "sys" and expr.name == "path":
-                    # Closed-world ``sys.path`` — a list containing cwd
-                    # as its only entry. Sufficient for ``sys.path[0]`` /
-                    # ``len(sys.path)`` style probes; full CPython
-                    # site-packages discovery would require boot-time
-                    # import-machinery wiring that pcc's closed-world
-                    # programs don't run.
+                    # The program's one ``sys.path`` list. It starts with
+                    # the folder of the script; the modules of a program
+                    # are linked into it and not searched for there.
                     return self.builder.call(
                         self.runtime["py_sys_path_list"],
                         [],
@@ -1396,11 +1397,13 @@ class AttrLoadLoweringMixin:
                 if builtin_module == "gc" and expr.name == "garbage":
                     return self._emit_gc_garbage()
                 if builtin_module == "gc" and expr.name == "callbacks":
-                    return self.builder.call(
+                    callbacks = self.builder.call(
                         self.runtime["py_gc_callbacks_list"],
                         [],
                         name=self._fresh("gc.callbacks"),
                     )
+                    self._note_owned_object_value(callbacks)
+                    return callbacks
                 if builtin_module == "os":
                     # POSIX access(2) mode constants — same on every
                     # platform pcc supports (F_OK=0, X_OK=1, W_OK=2,

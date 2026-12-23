@@ -157,7 +157,7 @@ def probe(left: str, make, collect) -> int:
 ''')
     body = _body(text, "probe")
     foreign = body.index("@c_string_pair_probe(")
-    callback_calls = list(re.finditer(r"@py_obj_call_slots\(([^)]*)\)", body))
+    callback_calls = list(re.finditer(r"@py_obj_call_value_roots\(([^)]*)\)", body))
     callbacks = [match.start() for match in callback_calls]
     projections = [m.start() for m in re.finditer("@py_str_utf8\\(", body)]
     assert len(projections) == 2
@@ -165,7 +165,9 @@ def probe(left: str, make, collect) -> int:
     roots = _probe_roots(text)
     for name, callback in zip(("make", "collect"), callback_calls):
         slots = re.findall(r"ptr (%[\w.$]+)", callback[1])
-        assert len(slots) == 4 and len({roots.slot(value[1:]) for value in slots}) == 4
+        # A call without arguments passes its callable and its output only.
+        assert ", ptr null, i64 0, " in callback[1]
+        assert len(slots) == 2 and len({roots.slot(value[1:]) for value in slots}) == 2
         for value in slots:
             roots.require_owning(value[1:], allow_lifo=True)
         copies = [copy for copy in root_copy_calls(body) if copy.destination == slots[0]]

@@ -17,7 +17,7 @@ from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin,
 from pcc.frontends.python.pipeline_frontend_workers import (
     read_worker_error as _read_worker_error,
 )
-from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
+from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 
 
@@ -32,6 +32,54 @@ _DEFERRED_CODEGEN_RESULT = "PCC_DEFERRED_FRONTEND_CODEGEN"
 # retaining large module graphs together. Actual guarded admission still
 # uses each manifest's aggregate bytes and measured worker peak.
 _NATIVE_EXPORT_BATCH_BYTES = 64 * 1024
+
+
+def _small_native_program(src_paths) -> bool:
+    """Whether pcc1 runs the program's metadata stages, and the code
+    generation of a single module, without a child process."""
+    import sys as execution_runtime
+
+    if execution_runtime.implementation.name != "pcc":
+        return False
+    if str(os.environ.get("PCC_PY_FRONTEND_IN_PROCESS_CODEGEN", "") or "").strip().lower() in (
+        "0", "false", "no", "off",
+    ):
+        return False
+    if _worker_tree_budget_bytes(os.environ.get(_WORKER_TREE_BUDGET_ENV, "")) > 0:
+        return False
+    return _small_program(src_paths)
+
+
+def _run_manifests_in_process(
+    manifest_paths, result_paths, run_worker_manifest, pipeline_error, stage: str,
+    *,
+    assembly_text: bool = False,
+) -> None:
+    """Run worker manifests here, with the environment a worker would have."""
+    old_native_object = os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT")
+    old_frontend_jobs = os.environ.get("PCC_PY_FRONTEND_JOBS")
+    if assembly_text:
+        os.environ["PCC_DIRECT_INDEXED_NATIVE_OBJECT"] = "0"
+    os.environ["PCC_PY_FRONTEND_JOBS"] = "1"
+    try:
+        for worker_index, manifest_path in enumerate(manifest_paths):
+            result_code = run_worker_manifest(manifest_path)
+            if int(result_code) != 0:
+                message = "in-process frontend " + stage + " worker failed"
+                detail = _read_worker_error(result_paths[worker_index])
+                if detail:
+                    message += ": " + detail
+                raise pipeline_error(message)
+    finally:
+        if assembly_text:
+            if old_native_object is None:
+                os.environ.pop("PCC_DIRECT_INDEXED_NATIVE_OBJECT", None)
+            else:
+                os.environ["PCC_DIRECT_INDEXED_NATIVE_OBJECT"] = old_native_object
+        if old_frontend_jobs is None:
+            os.environ.pop("PCC_PY_FRONTEND_JOBS", None)
+        else:
+            os.environ["PCC_PY_FRONTEND_JOBS"] = old_frontend_jobs
 
 
 def _bounded_native_export_chunks(src_paths):
@@ -296,10 +344,12 @@ def _build_vthread_effect_summaries(
     run_worker_commands,
     pipeline_error,
     export_batch_size: int = 8,
+    run_worker_manifest_in_process=None,
 ) -> tuple[list[str], int]:
     summary_dir = os.path.join(tmp, "summaries")
     os.makedirs(summary_dir, exist_ok=True)
     result_paths: list[str] = []
+    manifest_paths: list[str] = []
     commands: list[str] = []
     assignments: list[list[int]] = []
     summary_parallel = _summary_worker_parallelism(max_parallel, worker_prefix)
@@ -353,9 +403,16 @@ def _build_vthread_effect_summaries(
         if selected_worker_environment:
             command_environment += " " + selected_worker_environment
         commands.append(command_environment + " " + join_strings(command_parts, " "))
+        manifest_paths.append(manifest_path)
         result_paths.append(result_path)
         assignments.append(assigned)
-    run_worker_commands(commands, max_parallel=summary_parallel)
+    if run_worker_manifest_in_process is not None:
+        _run_manifests_in_process(
+            manifest_paths, result_paths, run_worker_manifest_in_process,
+            pipeline_error, "summary",
+        )
+    else:
+        run_worker_commands(commands, max_parallel=summary_parallel)
     summary_by_index: list[Optional[str]] = [None for _name in module_names]
     for result_index, result_path in enumerate(result_paths):
         if not os.path.isfile(result_path):
@@ -521,11 +578,13 @@ def build_shared_exports(
     write_native_exports_wire,
     profile_counter,
     pipeline_error,
+    run_worker_manifest_in_process=None,
 ) -> str:
     manifest_started = _phase_begin(profile)
     export_dir = os.path.join(tmp, "exports")
     os.makedirs(export_dir, exist_ok=True)
     result_paths: list[str] = []
+    manifest_paths: list[str] = []
     commands: list[str] = []
     export_batch_size = 0
     for worker_index, chunk in enumerate(chunks):
@@ -555,6 +614,7 @@ def build_shared_exports(
             job_kind="export",
         )
         _retain_stage2_export_manifest(manifest_path, module_names, chunk, worker_prefix)
+        manifest_paths.append(manifest_path)
         result_paths.append(result_path)
         command_parts = [shell_quote_arg(part) for part in worker_prefix]
         command_parts.append(shell_quote_arg(worker_arg))
@@ -564,6 +624,13 @@ def build_shared_exports(
         )
 
     _phase_end(profile, "multi_frontend_export_manifests", manifest_started)
+    if run_worker_manifest_in_process is not None:
+        _run_manifests_in_process(
+            manifest_paths, result_paths, run_worker_manifest_in_process,
+            pipeline_error, "export",
+        )
+        commands = []
+        oversized_chunk_count = 0
     if oversized_chunk_count:
         run_worker_commands(
             commands[:oversized_chunk_count],
@@ -731,6 +798,7 @@ def build_shared_exports(
             join_strings=join_strings,
             run_worker_commands=run_worker_commands,
             pipeline_error=pipeline_error,
+            run_worker_manifest_in_process=run_worker_manifest_in_process,
         )
         _phase_end(profile, "multi_frontend_summary_workers", summary_workers_started)
         summary_merge_started = _phase_begin(profile)
@@ -759,7 +827,8 @@ def build_shared_exports(
     # preload index to acquire fresh allocator slabs and left the coordinator
     # within kilobytes of the 8 GiB process-tree breaker.  Collect once at the
     # phase boundary so the index reuses those slots; native_exports remains
-    # live and unchanged.
+    # live and unchanged. A small program has nothing to reclaim there, and
+    # the collection walks the whole loaded compiler (34 ms).
     commands = []
     result_paths = []
     reexport_edges = []
@@ -769,7 +838,7 @@ def build_shared_exports(
     profiled_gc_collect(
         profile,
         "multi_frontend_pre_index_collect",
-        allocations_owned_by_current_process=True,
+        allocations_owned_by_current_process=run_worker_manifest_in_process is None,
     )
 
     class_map_started = _phase_begin(profile)
@@ -1404,6 +1473,13 @@ def compile_parallel_uncached(
         )
         coordinator_memory_phase("exports-before")
         started = profile_begin(profile)
+        small_program = (
+            native_owned_lanes
+            and run_worker_manifest_in_process is not None
+            and not deferred_codegen_plan
+            and not stage2_checkpoint_root
+            and _small_native_program(src_paths)
+        )
         exports_path = build_shared_exports_callback(
             tmp,
             src_paths,
@@ -1420,6 +1496,9 @@ def compile_parallel_uncached(
             ast_dir=ast_dir,
             profile=profile,
             module_dependency_map=module_dependency_map,
+            run_worker_manifest_in_process=(
+                run_worker_manifest_in_process if small_program else None
+            ),
         )
         profile_end(profile, "multi_frontend_export_parallel", started)
         coordinator_memory_phase("exports-returned")
@@ -1760,16 +1839,18 @@ def compile_parallel_uncached(
                 failure_result_bindings.append((command, command_result_paths[worker_index]))
         try:
             started = profile_begin(profile)
-            in_process_codegen = (
+            in_process_request = str(
+                os.environ.get("PCC_PY_FRONTEND_IN_PROCESS_CODEGEN", "") or ""
+            ).strip().lower()
+            in_process_assembly = (
                 native_owned_lanes
                 and run_worker_manifest_in_process is not None
-                and str(
-                    os.environ.get(
-                        "PCC_PY_FRONTEND_IN_PROCESS_CODEGEN", ""
-                    )
-                    or ""
-                ).strip().lower()
-                in ("1", "true", "yes", "on")
+                and in_process_request in ("1", "true", "yes", "on")
+            )
+            # Several modules still use workers: they compile in parallel.
+            in_process_codegen = in_process_assembly or (
+                small_program and len(manifest_paths) == 1
+                and not oversized_assembly_handoff and not in_process_request
             )
             profile_counter(
                 profile,
@@ -1786,34 +1867,10 @@ def compile_parallel_uncached(
                     failure_result_bindings=failure_result_bindings,
                 )
             elif in_process_codegen:
-                old_native_object = os.environ.get(
-                    "PCC_DIRECT_INDEXED_NATIVE_OBJECT"
+                _run_manifests_in_process(
+                    manifest_paths, result_paths, run_worker_manifest_in_process,
+                    pipeline_error, "codegen", assembly_text=in_process_assembly,
                 )
-                old_frontend_jobs = os.environ.get("PCC_PY_FRONTEND_JOBS")
-                os.environ["PCC_DIRECT_INDEXED_NATIVE_OBJECT"] = "0"
-                os.environ["PCC_PY_FRONTEND_JOBS"] = "1"
-                try:
-                    for worker_index, manifest_path in enumerate(manifest_paths):
-                        result_code = run_worker_manifest_in_process(
-                            manifest_path
-                        )
-                        if int(result_code) != 0:
-                            message = "in-process frontend codegen worker failed"
-                            detail = _read_worker_error(result_paths[worker_index])
-                            if detail:
-                                message += ": " + detail
-                            raise pipeline_error(message)
-                finally:
-                    if old_native_object is None:
-                        os.environ.pop("PCC_DIRECT_INDEXED_NATIVE_OBJECT", None)
-                    else:
-                        os.environ[
-                            "PCC_DIRECT_INDEXED_NATIVE_OBJECT"
-                        ] = old_native_object
-                    if old_frontend_jobs is None:
-                        os.environ.pop("PCC_PY_FRONTEND_JOBS", None)
-                    else:
-                        os.environ["PCC_PY_FRONTEND_JOBS"] = old_frontend_jobs
             elif stage2_context is not None:
                 pending_commands = []
                 for worker_index, chunk in enumerate(scheduled_chunks):

@@ -31,8 +31,10 @@ def test_pcc_py_scalar_and_object_constructors_route_through_pcc_gc_alloc():
             # plus the trailing NUL, after the overflow check of the footprint.
             "overhead: int = 48 + 1",
             "pcc_gc_alloc(byte_len + overhead, 18, 0)",
-            # memoryview: header, base and the field at offset 24.
-            "pcc_gc_alloc(32, 19, 0)",
+        ],
+        # memoryview: the fixed fields, then a shape and a stride per dimension.
+        "pcc/runtime/py/py_memoryview_runtime.py": [
+            "pcc_gc_alloc(88 + ndim * 2 * _WORD, 19, 0)",
         ],
         # ``PyClassObject`` is 120 bytes — header (24) + name (8) +
         # bases (8) + n_bases (8) + methods (8) + n_methods (8) +

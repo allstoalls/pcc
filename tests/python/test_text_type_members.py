@@ -28,6 +28,8 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python.codegen.unary_call_lowering import (
+    NATIVE_BYTEARRAY_BOUND_MEMBERS,
+    NATIVE_BYTEARRAY_SPECIAL_MEMBERS,
     NATIVE_BYTEARRAY_TYPE_MEMBERS,
     NATIVE_BYTES_SPECIAL_MEMBERS,
     NATIVE_BYTES_TYPE_MEMBERS,
@@ -220,11 +222,15 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     assert _runtime_table("pcc/runtime/py/py_class.py", "_str_type_member_names") == (
         NATIVE_STR_TYPE_MEMBERS
     )
-    assert _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_member_names") == (
-        NATIVE_BYTES_TYPE_MEMBERS
+    # One table for both types and one for each, plus the allocator.
+    shared = _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_member_names")
+    only_bytes = _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_special_names")
+    only_bytearray = _runtime_table("pcc/runtime/py/py_class.py", "_bytearray_type_member_names")
+    assert shared | only_bytes == (
+        NATIVE_BYTES_TYPE_MEMBERS | NATIVE_BYTES_SPECIAL_MEMBERS | {"__new__"}
     )
-    assert _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_special_names") == (
-        NATIVE_BYTES_SPECIAL_MEMBERS
+    assert shared | only_bytearray == (
+        NATIVE_BYTEARRAY_TYPE_MEMBERS | NATIVE_BYTEARRAY_SPECIAL_MEMBERS | {"__new__"}
     )
     members = (REPO_ROOT / "pcc/runtime/py/py_bytes_members.py").read_text(encoding="utf-8")
     body = members.split("def py_bytes_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
@@ -233,7 +239,11 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     # reaches through its MRO.
     assert set(re.findall(r'cstr\("(\w+)"\)', body)) == NATIVE_BYTEARRAY_TYPE_MEMBERS | {"find"}
     special = members.split("def _special_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
-    assert set(re.findall(r'cstr\("(\w+)"\)', special)) == NATIVE_BYTES_SPECIAL_MEMBERS
+    # ... and one table of the members numbered after them.
+    later = set(re.findall(r"(\w+?)\\x00", body))
+    assert set(re.findall(r'cstr\("(\w+)"\)', special)) | later == (
+        NATIVE_BYTES_SPECIAL_MEMBERS | NATIVE_BYTEARRAY_SPECIAL_MEMBERS | NATIVE_BYTEARRAY_BOUND_MEMBERS
+    )
     # An exact bytes's find keeps its separate bound-method operation.
     assert not NATIVE_BYTES_TYPE_MEMBERS & NATIVE_BYTES_UNBOUND_MEMBERS
 

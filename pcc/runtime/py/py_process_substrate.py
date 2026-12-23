@@ -68,6 +68,7 @@ platform_env_snapshot_free = extern(
 platform_spawnp = extern(
     "pcc_platform_spawnp", (c_ptr, c_ptr, c_int64), c_int64
 )
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 platform_waitpid = extern(
     "pcc_platform_waitpid", (c_int64, c_ptr, c_int64), c_int64
 )
@@ -932,6 +933,9 @@ def py_os_kill(pid_object, signal_object):
         return null()
     if result != 0:
         py_raise_owned(py_exc_new(14, cstr("could not send signal")))
+        return null()
+    # A signal sent to this process has arrived: run its handler now.
+    if py_signal_poll() != 0:
         return null()
     return global_load_ptr("py_None")
 

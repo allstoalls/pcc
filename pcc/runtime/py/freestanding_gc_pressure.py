@@ -139,7 +139,7 @@ def pcc_gc_pressure_poll() -> i64:
         return 0
     before: i64 = atomic_load_i64(global_addr("pcc_gc_pressure_completed"), 0, "acquire")
     store_i32(global_addr("pcc_gc_pressure_owner"), 0, 1)
-    pcc_gc_collect(0)
+    pcc_gc_collect(2)
     store_i32(global_addr("pcc_gc_pressure_owner"), 0, 0)
     completed: i64 = atomic_load_i64(global_addr("pcc_gc_pressure_completed"), 0, "acquire")
     result: i64 = 0

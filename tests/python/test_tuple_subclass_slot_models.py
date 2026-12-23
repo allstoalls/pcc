@@ -56,7 +56,7 @@ class TupleMemory(Memory):
                '_instance_builtin_payload_slot','py_tuple_payload','py_tuple_check',
                '_special_open','_special_error','_special_copy','_special_adopt',
                '_special_drop','_special_close','_special_publish','_special_tuple_item',
-               '_special_validate_arguments','_special_lookup_locked','_special_name_equal',
+               '_special_validate_arguments','_special_lookup_locked','_class_dict_base','_special_name_equal',
                '_special_select_owned','_tuple_new_collect','_tuple_new_body',
                'py_tuple_subclass_new'}
         tree=ast.parse(PORT.read_text())
@@ -437,6 +437,9 @@ class SelectionMemory(TupleViewMemory):
         # super() first asks for it; the model's classes hold theirs from the
         # start.
         self.ns['_super_new_prepare']=lambda actual:None
+        # No C type is among the model's classes.
+        self.ns['_super_c_start']=lambda receiver,origin:None
+        self.ns['_is_c_object']=lambda value:0
 
     def bind_method(self,function,receiver,name):
         assert function.leases>0 and receiver.leases>0

@@ -23,11 +23,25 @@ def _case(kind, data, big, *, replacement=None, copy_failure=False):
                        movable=False)  # The ordinary caller holds its input.
     _put_payload(leaf, data)
     arg = leaf
-    for _ in range(kind.count("view")):
-        view = memory.make("view", abi.PY_TYPE_MEMORYVIEW, movable=False)
-        view.fields[abi.PYMEMORYVIEWOBJECT_BASE_OFFSET] = arg
-        arg = view
+    if kind.startswith("view"):
+        arg = memory.make("view", abi.PY_TYPE_MEMORYVIEW, movable=False)
+        arg.fields[abi.PYMEMORYVIEWOBJECT_BASE_OFFSET] = leaf
     snapshots = []
+
+    def frozen_copy():
+        snapshots.append(leaf.name)
+        if copy_failure:
+            memory.error = (19, "snapshot failure")
+            return None
+        frozen = memory.make("snapshot", abi.PY_TYPE_BYTES, movable=False)
+        _put_payload(frozen, bytes(memory.read(leaf, abi.PYBYTESOBJECT_DATA_OFFSET + i)
+                                   for i in range(memory.read(leaf, abi.PYBYTESOBJECT_BYTE_LEN_OFFSET))))
+        return frozen
+
+    def view_bytes(value):
+        # A view copies its elements through its own export of the leaf.
+        assert memory.depth == 0 and value is arg
+        return frozen_copy()
 
     def snapshot(value):
         # Contract of the existing buffer factory. Its allocation/retry/locked
@@ -36,14 +50,7 @@ def _case(kind, data, big, *, replacement=None, copy_failure=False):
         base = ns["_int_bytes_like_base"](value)
         assert value is leaf and base is leaf and base.tag == abi.PY_TYPE_BYTEARRAY
         assert base.references > 1 and any(memory.read(slot, 0) is base for slot in memory.handles.values())  # Retained under the original graph lock.
-        snapshots.append(base.name)
-        if copy_failure:
-            memory.error = (19, "snapshot failure")
-            return None
-        frozen = memory.make("snapshot", abi.PY_TYPE_BYTES, movable=False)
-        _put_payload(frozen, bytes(memory.read(base, abi.PYBYTESOBJECT_DATA_OFFSET + i)
-                                   for i in range(memory.read(base, abi.PYBYTESOBJECT_BYTE_LEN_OFFSET))))
-        return frozen
+        return frozen_copy()
 
     def allocate(n):
         if mutable:
@@ -56,7 +63,8 @@ def _case(kind, data, big, *, replacement=None, copy_failure=False):
             out.fields[abi.PYINTOBJECT_DIGITS_OFFSET + 4 * i] = 0
         return out
 
-    ns.update(py_bytes_from_obj=snapshot,
+    ns.update(py_bytes_from_obj=snapshot, py_memoryview_tobytes=view_bytes,
+              py_memoryview_bytes_data=lambda value: value,
               _byteorder_is_big=lambda value: big, load_i8=memory.read, load_ptr=memory.read,
               store_i32=memory.write, py_bigint_alloc=allocate, py_bigint_to_pyobject=lambda out: out)
     # Do not replace arithmetic by int.from_bytes: exercise the original
@@ -73,7 +81,7 @@ def _number(memory, out):
     return magnitude * memory.read(out, abi.PYINTOBJECT_SIGN_OFFSET)
 
 
-@pytest.mark.parametrize("kind", ("mutable", "view-mutable", "view-view-mutable", "bytes", "view-bytes"))
+@pytest.mark.parametrize("kind", ("mutable", "view-mutable", "bytes", "view-bytes"))
 @pytest.mark.parametrize("big,signed", ((1, 1), (0, 1), (1, 0), (0, 0)))
 def test_snapshot_precedes_bigint_allocation(kind, big, signed):
     data = b"\x80\x00\x01\x00\xff"
@@ -81,7 +89,7 @@ def test_snapshot_precedes_bigint_allocation(kind, big, signed):
     out = memory.namespace["py_int_from_bytes_signed"](arg, memory.order, signed)
     assert _number(memory, out) == int.from_bytes(
         data, "big" if big else "little", signed=bool(signed))
-    assert snapshots == (["leaf"] if kind.endswith("mutable") else [])
+    assert snapshots == ([] if kind == "bytes" else ["leaf"])
     if snapshots:
         assert not memory.latest["snapshot"].alive and memory.latest["snapshot"].leases == 0
     assert memory.latest["leaf"].references == 1 and memory.latest["leaf"].leases == 0
@@ -101,10 +109,12 @@ def test_length_and_bytes_come_from_one_complete_mutable_state():
     memory.assert_closed()
 
 
-@pytest.mark.parametrize("failure,expected", (("snapshot-root", 7), ("snapshot", 19),
-                                              ("bigint", 19)))
-def test_mutable_snapshot_failure_retires_only_owned_values(failure, expected):
-    memory, view, snapshots = _case("view-mutable", b"\x80", 1,
+@pytest.mark.parametrize("kind,failure,expected", (
+    ("mutable", "snapshot-root", 7), ("mutable", "snapshot", 19), ("mutable", "bigint", 19),
+    ("view-mutable", "snapshot", 19), ("view-mutable", "bigint", 19),
+))
+def test_mutable_snapshot_failure_retires_only_owned_values(kind, failure, expected):
+    memory, view, snapshots = _case(kind, b"\x80", 1,
                                     copy_failure=failure == "snapshot")
     ns = memory.namespace
     if failure == "snapshot-root":

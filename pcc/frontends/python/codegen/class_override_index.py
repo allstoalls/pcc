@@ -48,6 +48,10 @@ def _export_class_graph(native_exports):
                 # defining module is present. Keep every compatible alias;
                 # ambiguity must not justify a direct base-method call.
                 bases.update(names.get(base_name, ()))
+                # ``typing.MutableMapping`` is not a class of ``typing``: the
+                # class statement gets collections.abc's class of that name.
+                if separator:
+                    bases.update(names.get(export_name, ()))
         parents[key] = bases
     return records, parents
 
@@ -260,20 +264,67 @@ def build_export_method_overrides(native_exports):
 
 
 def _method_overrides_for_graph(records, parents):
-    overrides = {}
+    """Class -> the names a possible subclass resolves to another definition.
+
+    A subclass's own definitions override those of every ancestor. So does
+    what it inherits from a class outside an ancestor's own ancestry, which
+    can stand ahead of that ancestor in the subclass's MRO:
+    ``class Rep(Base, MutableSequence)`` takes ``__len__`` from ``Base``, and
+    ``MutableSequence.append`` must not call ``Sized.__len__`` directly.
+    """
+    defined = {}
+    lineages = {}
     for key, info in records.items():
-        methods = set(info.get(CLASS_ATTRIBUTE_NAMES, ()))
+        names = set(info.get(CLASS_ATTRIBUTE_NAMES, ()))
         for method in info.get("methods", ()):
-            methods.add(method["name"])
+            names.add(method["name"])
+        defined[key] = names
+        lineage = {key}
         pending = list(parents[key])
-        seen = {key}
         while pending:
             base = pending.pop()
-            if base in seen:
+            if base in lineage:
                 continue
-            seen.add(base)
-            overrides.setdefault(base, set()).update(methods)
+            lineage.add(base)
             pending.extend(parents.get(base, ()))
+        lineages[key] = lineage
+    resolved = {}
+
+    def resolved_names(key):
+        names = resolved.get(key)
+        if names is None:
+            names = set()
+            for member in lineages[key]:
+                names.update(defined[member])
+            resolved[key] = names
+        return names
+
+    overrides = {}
+    # A base that only the class statement's execution knows (a call, a name
+    # an assignment binds) can be any class. Such a class, and a subclass of
+    # one, may stand below every class with all it defines and inherits.
+    run_time_based = set()
+    for key, lineage in lineages.items():
+        for base in lineage:
+            if base == key:
+                continue
+            found = overrides.setdefault(base, set())
+            found.update(defined[key])
+            outside = lineage - lineages[base]
+            outside.discard(key)
+            if outside:
+                inherited = resolved_names(base)
+                for member in outside:
+                    found.update(defined[member] & inherited)
+        for member in lineage:
+            if records[member].get("runtime_layout", False):
+                run_time_based.update(resolved_names(key))
+                break
+    if run_time_based:
+        for key in records:
+            shadowed = run_time_based & resolved_names(key)
+            if shadowed:
+                overrides.setdefault(key, set()).update(shadowed)
     # A subclass may inherit its hook from a different branch of a multiple
     # inheritance graph, without declaring the hook in its own method table.
     for key in _attribute_interceptors_for_graph(records, parents, "__getattribute__"):

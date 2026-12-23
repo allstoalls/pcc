@@ -35,15 +35,6 @@ _GATE = None if (_CC and _AR and _IS_ARM64_DARWIN) else "needs cc/ar on Darwin a
 pytestmark = pytest.mark.pcc_gate(unavailable=_GATE)
 
 
-def _repo_root() -> Path:
-    cur = Path(__file__).resolve().parent
-    while cur != cur.parent:
-        if (cur / "AGENTS.md").exists():
-            return cur
-        cur = cur.parent
-    raise RuntimeError("AGENTS.md not found above " + __file__)
-
-
 def _unit(name: str, calls: str | None = None) -> str:
     body = [
         ".section __TEXT,__text,regular,pure_instructions\n",
@@ -141,15 +132,10 @@ def test_unsatisfiable_symbols_are_reported_not_swallowed(tmp_path):
     assert pending == {"_nowhere"}, pending
 
 
-def test_parses_the_real_runtime_archive():
+@pytest.mark.integration
+def test_parses_the_real_runtime_archive(pcc_runtime_archive):
     """~2.9MB, BSD extended names, __.SYMDEF SORTED index."""
-    archive = _repo_root() / "pcc" / "runtime" / "libpy_runtime_pcc_py.a"
-    if not archive.exists():
-        raise AssertionError(
-            f"{archive} missing; build it with "
-            "`make -C pcc/runtime libpy_runtime_pcc_py.a`"
-        )
-    members = read_archive(archive.read_bytes())
+    members = read_archive(pcc_runtime_archive.read_bytes())
     assert len(members) > 50, len(members)
     # The index member must not appear as an object.
     assert not any(m.name.startswith("__.SYMDEF") for m in members)

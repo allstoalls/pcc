@@ -22,7 +22,10 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, UNUSED, Context, KernelError, uses_last
-from pcc.proof.linear_search import INTEGER, LINEAR, LinearProof, NoProof
+from pcc.proof import equal_search
+from pcc.proof.lift import Lift, lowered, placed, raised
+from pcc.proof.loop_body import LISTS, LOOPS, LoopBodies, SDone, SNext, SRemember, SStay, SUnpack, closes, path_count
+from pcc.proof.linear_search import INTEGER, LINEAR, RING, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
 from pcc.proof.surface import (
@@ -42,18 +45,34 @@ from pcc.proof.surface import (
     SConst,
     SData,
     SFun,
+    SHole,
     SIf,
+    SBreak,
+    SContinue,
+    SFor,
     SIfStmt,
     SImport,
     SIndex,
     SLambda,
     SLet,
     SMatch,
+    SWhile,
     SName,
     SInvert,
+    SComprehension,
+    SKeyword,
+    SList,
+    SPart,
+    SPass,
+    SRange,
+    SSlice,
+    SStar,
+    SText,
+    STuple,
     SMinus,
     SNot,
     SNum,
+    SRefute,
     SReturn,
 )
 from pcc.proof.terms import (
@@ -61,6 +80,7 @@ from pcc.proof.terms import (
     Const,
     HField,
     HFun,
+    Field,
     HMeta,
     HVar,
     Lam,
@@ -88,9 +108,16 @@ from pcc.proof.terms import (
     level_parts,
     make_level,
     map_levels,
+    mentions_const,
     own_levels,
+    unapply,
     var,
 )
+
+#: Code after an ``if`` is read once per branch, up to this many paths.
+JOIN_ABOVE = 32
+#: Paths read in one declaration.
+PATH_LIMIT = 500
 
 #: Prelude functions that give operators their meaning.
 OPERATOR_FUNCTIONS = {
@@ -110,6 +137,61 @@ def level_unknowns(level):
     return () if isinstance(level, int) else tuple(p for p, _ in level.parts if p < 0)
 
 
+def abstract_terms(term, given):
+    """``term`` under one more variable for each of ``given``, put where that one occurs."""
+    count = len(given)
+
+    def go(node, inner):
+        for position, wanted in enumerate(given):
+            if node == shifted(wanted, inner, 0):
+                return Var(inner + count - 1 - position)
+        if isinstance(node, Var):
+            return node if node.index < inner else Var(node.index + count)
+        if isinstance(node, App):
+            return App(go(node.fn, inner), go(node.arg, inner))
+        if isinstance(node, Lam):
+            return Lam(node.name, go(node.domain, inner), go(node.body, inner + 1))
+        if isinstance(node, Pi):
+            return Pi(node.name, go(node.domain, inner), go(node.codomain, inner + 1))
+        return node
+
+    return go(term, 0)
+
+
+def unknowns_of(term):
+    """The unknown arguments that ``term`` mentions."""
+    found = set()
+    stack = [term]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Meta):
+            found.add(node.ident)
+        elif isinstance(node, App):
+            stack.append(node.fn)
+            stack.append(node.arg)
+        elif isinstance(node, (Lam, Pi)):
+            stack.append(node.domain)
+            stack.append(node.body if isinstance(node, Lam) else node.codomain)
+    return found
+
+
+def shifted(term, amount, inner):
+    """``term`` moved under ``amount`` more binders."""
+    if isinstance(term, Var):
+        return term if term.index < inner else Var(term.index + amount)
+    if isinstance(term, App):
+        return App(shifted(term.fn, amount, inner), shifted(term.arg, amount, inner))
+    if isinstance(term, Lam):
+        return Lam(
+            term.name, shifted(term.domain, amount, inner), shifted(term.body, amount, inner + 1)
+        )
+    if isinstance(term, Pi):
+        return Pi(
+            term.name, shifted(term.domain, amount, inner), shifted(term.codomain, amount, inner + 1)
+        )
+    return term
+
+
 #: What the operators mean once one operand is an integer.
 INTEGER_FUNCTIONS = {
     "+": "int_add",
@@ -124,20 +206,33 @@ INTEGER_FUNCTIONS = {
 }
 
 
-@dataclass(frozen=True)
-class SDone:
-    """An operand that is already elaborated."""
-
-    term: object
-    type_value: object
-    line: int = 0
-
-
 class ElabError(Exception):
-    def __init__(self, message, line=0):
+    def __init__(self, message, line=0, goals=()):
         super().__init__(message)
         self.message = message
         self.line = line
+        self.goals = goals  # of :class:`Goal`, for ``...`` in a declaration
+
+
+@dataclass(frozen=True)
+class Goal:
+    """What belongs in place of one ``...``."""
+
+    line: int
+    type: str
+    names: tuple  # of (name, its type, its value or None)
+    fits: tuple  # expressions of the wanted type
+    forced: str  # the only term that the rest of the expression allows, or None
+
+    def describe(self):
+        lines = [f"line {self.line}: {self.type}"]
+        for name, kind, value in self.names:
+            lines.append(f"  {name}: {kind}" + (f" = {value}" if value is not None else ""))
+        if self.forced is not None:
+            lines.append(f"  it has to be {self.forced}")
+        elif self.fits:
+            lines.append(f"  {', '.join(self.fits)} would do")
+        return lines
 
 
 @dataclass(frozen=True)
@@ -153,6 +248,8 @@ class Global:
     callable: bool = True  # function: declared with def, not as a constant
     level: int = 0  # sort
     special: str = ""
+    names: tuple = ()  # function and constructor: the names of the explicit ones
+    defaults: tuple = ()  # function: a value or ``None`` for each of them
 
 
 BUILTIN_SCOPE = {
@@ -165,6 +262,8 @@ BUILTIN_SCOPE = {
     "Int": Global("data", "Int"),
     "nonneg": Global("constructor", "nonneg", explicit=1),
     "negsuc": Global("constructor", "negsuc", explicit=1),
+    "codes": Global("function", "codes", explicit=1, names=("s",)),
+    "text": Global("constructor", "text", explicit=1, names=("codes",)),
     "Data": Global("special", special="Data"),
     "Pi": Global("special", special="Pi"),
     "Fn": Global("special", special="Fn"),
@@ -172,6 +271,72 @@ BUILTIN_SCOPE = {
     "impossible": Global("special", special="impossible"),
     "rewrite": Global("special", special="rewrite"),
     "linear": Global("special", special="linear"),
+    "follows": Global("special", special="follows"),
+    "decreases": Global("special", special="decreases"),
+    "given": Global("special", special="given"),
+}
+
+DIVISION = "pcc.proof.division"
+
+#: The modules that ``pcc.proof.ring`` itself needs.
+RING_BASE = tuple(f"pcc.proof.{name}" for name in ("prelude", "arithmetic", "linear", "lists", "ring"))
+
+#: What becomes of a condition inside a function: a function of its own, an
+#: argument of ``decided``, or a case distinction that nothing outside sees.
+PARTS, DECIDED, PLAIN = "parts", "decided", "plain"
+
+
+STRINGS = "pcc.proof.strings"
+
+#: Expressions that stand for calls of functions in ``LISTS`` and ``STRINGS``.
+FORMS = (SList, SComprehension, SSlice, SPass, STuple, SText)
+
+#: Python's own types, which every module knows under Python's names.
+PYTHON_NAMES = {"list": "%list", "len": "%length", "str": "%str", "sum": "%total", "tuple": "%tuple2"}
+TUPLES = range(2, 7)
+LIST_SCOPE = {
+    **{f"tuple{count}": Global("data", f"tuple{count}", implicit=(False,) * count) for count in TUPLES},
+    **{
+        f"pack{count}": Global(
+            "constructor", f"pack{count}", positions=tuple(range(count)), leading=count, explicit=count
+        )
+        for count in TUPLES
+    },
+    "str": Global("data", "str"),
+    "list": Global("data", "list", implicit=(False,)),
+    "nil": Global("constructor", "nil", positions=(0,), leading=1),
+    "cons": Global("constructor", "cons", positions=(0,), leading=1, explicit=2),
+}
+
+#: Names that no source writes, and the modules that declare them.
+HIDDEN = {
+    "%Inl": "pcc.proof.prelude",
+    "%Inr": "pcc.proof.prelude",
+    "%Refl": "pcc.proof.prelude",
+    "%monus": "pcc.proof.prelude",
+    "%absurd": "pcc.proof.prelude",
+    "%shorter": LOOPS,
+    "%div": DIVISION,
+    "%mod": DIVISION,
+    "%true_is_not_false": "pcc.proof.linear",
+    "%append": LISTS,
+    "%joined": STRINGS,
+    "%letter": STRINGS,
+    "%letters": STRINGS,
+    "%numbered": LISTS,
+    "%part": STRINGS,
+    "%same": LISTS,
+    "%same_text": STRINGS,
+    "%size": STRINGS,
+    "%zipped": LISTS,
+    "%between": LISTS,
+    "%dropped": LISTS,
+    "%item": LISTS,
+    "%kept": LISTS,
+    "%length": LISTS,
+    "%mapped": LISTS,
+    "%taken": LISTS,
+    "%total": LISTS,
 }
 
 
@@ -187,10 +352,13 @@ class MetaStore:
         self.terms = {}
         """The written form of the solutions that came from an argument."""
         self.scopes = []
+        self.kinds = {}  # the type of each unknown argument
         self.lines = []
         self.levels = []  # solution of each unknown level
         self.level_equations = []  # (left, right) not decided yet
+        self.level_bounds = []  # (left, right) with left <= right, not decided yet
         self.typings = []  # (context, value, type) that must agree on levels
+        self.bound_from = None  # the first variable bound inside the expression
 
     def fresh_level(self):
         self.levels.append(None)
@@ -220,6 +388,84 @@ class MetaStore:
         self.level_equations.append((left, right))
         return True
 
+    def bound_levels(self, left, right):
+        """Require ``left <= right``; false if that is impossible."""
+        left, right = self.level(left), self.level(right)
+        if left == right or left == 0 and not level_unknowns(right):
+            return True
+        if not (level_unknowns(left) or level_unknowns(right)):
+            return level_at_most(left, right)
+        self.level_bounds.append((left, right))
+        return True
+
+    def raise_levels(self, busy=()):
+        """Give unknown levels whose lower bounds are all known the least level.
+
+        ``busy`` unknowns may still get more bounds.  Returns whether any level
+        was found.
+        """
+        known, blocked = {}, set(busy)
+        for equation in self.level_equations:
+            for side in equation:
+                blocked.update(level_unknowns(self.level(side)))
+        for left, right in self.level_bounds:
+            left, right = self.level(left), self.level(right)
+            unknowns = level_unknowns(right)
+            if len(unknowns) != 1 or len(right.parts) != 1 or level_unknowns(left):
+                blocked.update(unknowns)
+                continue
+            (position,) = unknowns
+            known[position] = level_max(
+                known.get(position, 0), self._missing(left, right, position)
+            )
+        found = {position: level for position, level in known.items() if position not in blocked}
+        for position, level in found.items():
+            self.levels[-1 - position] = level
+        return bool(found)
+
+    @staticmethod
+    def _missing(left, right, position):
+        """The least level of the unknown ``position`` for which it alone gives ``left <= right``."""
+        if level_at_most(left, right):
+            return 0
+        offset = dict(right.parts)[position]
+        constant, parts = level_parts(left)
+        return make_level(
+            max(constant - offset, 0), [(name, max(added - offset, 0)) for name, added in parts]
+        )
+
+    def _settle_bounds(self):
+        """Give the unknowns of the bounds their least levels, starting from 0."""
+        while self.raise_levels():
+            pass
+        unknown = {
+            position
+            for bound in self.level_bounds
+            for side in bound
+            for position in level_unknowns(self.level(side))
+        }
+        for position in unknown:
+            self.levels[-1 - position] = 0
+        # A bound can raise each unknown once per other unknown; more is a circle.
+        for _ in range(len(unknown) + 1):
+            failed = None
+            for written_left, written_right in self.level_bounds:
+                left, right = self.level(written_left), self.level(written_right)
+                if level_at_most(left, right):
+                    continue
+                failed = left, right
+                movable = sorted(unknown & set(level_unknowns(written_right)))
+                if not movable:
+                    return failed
+                position = movable[0]
+                self.levels[-1 - position] = level_max(
+                    self.levels[-1 - position], self._missing(left, written_right, position)
+                )
+            if failed is None:
+                self.level_bounds = []
+                return None
+        return failed
+
     def _solve_level(self, one, other):
         """Solve ``one = other`` when only one choice of unknowns can do it."""
         unknowns = level_unknowns(one)
@@ -244,16 +490,16 @@ class MetaStore:
         return True
 
     def settle_levels(self):
-        """Decide every level; returns an equation that fails, or ``None``.
+        """Decide every level; returns ``(left, right, relation)`` that fails, or ``None``.
 
-        What no equation determines is 0, unless an unknown is all that can
+        What no bound or equation determines is 0, unless an unknown is all that can
         reach the other side of an undecided equation.
         """
         while self.level_equations:
             equations, self.level_equations = self.level_equations, []
             for left, right in equations:
                 if not self.unify_levels(left, right):
-                    return self.level(left), self.level(right)
+                    return self.level(left), self.level(right), "to be the same universe as"
             if len(self.level_equations) == len(equations):
                 left, right = (self.level(side) for side in self.level_equations[0])
                 if level_unknowns(right):
@@ -269,6 +515,9 @@ class MetaStore:
                         [(name, max(added - offset, 0)) for name, added in parts],
                     )
                 )
+        failed = self._settle_bounds()
+        if failed is not None:
+            return *failed, "to be no larger than"
         self.levels = [0 if level is None else level for level in self.levels]
         return None
 
@@ -291,13 +540,14 @@ class Local:
     lambda runs, so they must not be bound again.
     """
 
-    __slots__ = ("ctx", "scope", "erased", "captured")
+    __slots__ = ("ctx", "scope", "erased", "captured", "declared")
 
-    def __init__(self, ctx=None, scope=None, erased=frozenset(), captured=frozenset()):
+    def __init__(self, ctx=None, scope=None, erased=frozenset(), captured=frozenset(), declared=None):
         self.ctx = ctx if ctx is not None else Context()
         self.scope = scope if scope is not None else {}
         self.erased = erased
         self.captured = captured
+        self.declared = declared if declared is not None else {}
 
     @property
     def env(self):
@@ -315,23 +565,27 @@ class Local:
             scope = dict(scope)
             scope[name] = (var(level), type_value)
             erased = erased - {name}
-        return Local(self.ctx.extend(name, type_value), scope, erased, self.captured)
+        return Local(self.ctx.extend(name, type_value), scope, erased, self.captured, self.declared)
 
     def with_ctx(self, ctx):
-        return Local(ctx, self.scope, self.erased, self.captured)
+        return Local(ctx, self.scope, self.erased, self.captured, self.declared)
 
     def with_scope(self, ctx, scope):
-        return Local(ctx, scope, self.erased, self.captured)
+        return Local(ctx, scope, self.erased, self.captured, self.declared)
 
     def erase(self, names):
-        return Local(self.ctx, self.scope, self.erased.union(names), self.captured)
+        return Local(self.ctx, self.scope, self.erased.union(names), self.captured, self.declared)
+
+    def declare(self, declared):
+        """``local`` where names are annotated as in ``declared``, name to type."""
+        return Local(self.ctx, self.scope, self.erased, self.captured, {**self.declared, **declared})
 
     def capture(self, expression):
         """Record the names that lambdas in ``expression`` refer to."""
         names = _lambda_names(expression)
         if not names:
             return self
-        return Local(self.ctx, self.scope, self.erased, self.captured.union(names))
+        return Local(self.ctx, self.scope, self.erased, self.captured.union(names), self.declared)
 
     def bind(self, bindings):
         if not bindings:
@@ -339,7 +593,32 @@ class Local:
         scope = dict(self.scope)
         for name, value in bindings.items():
             scope[name] = (value, None)
-        return Local(self.ctx, scope, self.erased.difference(bindings), self.captured)
+        declared = {name: kind for name, kind in self.declared.items() if name not in bindings}
+        return Local(self.ctx, scope, self.erased.difference(bindings), self.captured, declared)
+
+
+def mentions_loop(term, local):
+    """Whether ``term`` reads a value that a loop changes."""
+    loops = [f"{LOOPS}.{name}" for name in ("repeat", "runs", "until")] + [f"{LISTS}.each"]
+    return any(
+        local.ctx.names[level] in ("%flow", "%state", "_loop") for level in free_levels(term, local.depth)
+    ) or any(mentions_const(term, name) for name in loops)
+
+
+def _brief(term, local, otherwise):
+    """``term`` for a message, or ``otherwise`` if it is long."""
+    text = show(term, local.ctx.names)
+    return text if len(text) <= 60 else otherwise
+
+
+def _asks(e):
+    """Whether something in ``e`` has to be shown from what is known around it."""
+    return any(
+        isinstance(node, SIndex)
+        or (isinstance(node, SBin) and node.op in ("-", "//", "%"))
+        or (isinstance(node, SCall) and isinstance(node.fn, SName) and node.fn.name in ("linear", "given", "follows"))
+        for node in _nodes(e)
+    )
 
 
 def _nodes(tree):
@@ -387,7 +666,9 @@ class _Row:
     fate: _Fate
 
 
-class Elaborator:
+class Elaborator(LoopBodies):
+    Error = ElabError
+
     def __init__(self, session, module, path):
         self.session = session
         self.kernel = session.kernel
@@ -398,10 +679,21 @@ class Elaborator:
         self.metas = MetaStore()
         self.pending = []
         self.guessing = False
+        self.abstracting = False
         self.type_depth = 0
         self.level_names = {}  # the current declaration's level parameters
         self.assigned = frozenset()  # names the current body binds anywhere
         self.checked = []
+        self.open_holes = []  # (term, local, goal, line) in the current expression
+        self.goals = []  # of the current declaration
+        self.lifting = PLAIN  # what case distinctions become
+        self.lifted = []  # (name, tree) of parts that use the function itself
+        self.simplified = False  # whether some case distinction was lifted
+        self.current = None  # kernel name of the function being read
+        self.fates = {}  # of the cases in the current declaration, by identity
+        self.frame = None  # the loop whose body is being read
+        self.made = {}  # (type, arity, tree) of a helper function to its name
+        self.paths = 0  # ends of paths read in the current declaration
 
     # -- helpers -------------------------------------------------------------
 
@@ -411,9 +703,43 @@ class Elaborator:
     def machine(self, local):
         return Machine(self.sig, local.ctx.defs, self.metas)
 
-    def show_value(self, local, value):
+    def show_value(self, local, value, fold=True):
         term = map_levels(self.machine(local).quote(value, local.depth), self.metas.level)
+        if fold:
+            term = self._with_names(local, term)
         return show(term, local.ctx.names, tuple(self.level_names))
+
+    def _with_names(self, local, term):
+        """``term`` where the value of a name in a loop is written as the name."""
+        machine = self.kernel.machine(local.ctx)
+        named = {}
+        for name, (value, _) in local.scope.items():
+            if name.startswith("%") and not name.startswith("%was "):
+                continue
+            written = machine.quote(value, local.depth)
+            head, arguments = unapply(written)
+            if arguments and not isinstance(head, Var) and mentions_loop(written, local):
+                if name.startswith("%"):
+                    named.setdefault(written, Const(f"old {name[5:]}"))
+                else:
+                    named[written] = Const(name)
+
+        def go(node, by):
+            if by == 0 and node in named:
+                return named[node]
+            if by:
+                for written, short in named.items():
+                    if node == raised(written, by):
+                        return short
+            if isinstance(node, App):
+                return App(go(node.fn, by), go(node.arg, by))
+            if isinstance(node, Lam):
+                return Lam(node.name, go(node.domain, by), go(node.body, by + 1))
+            if isinstance(node, Pi):
+                return Pi(node.name, go(node.domain, by), go(node.codomain, by + 1))
+            return node
+
+        return go(term, 0) if named else term
 
     def const_type(self, name, levels=()):
         return Machine(self.sig).evaluate(self.sig.type_of(name, levels), ())
@@ -474,6 +800,8 @@ class Elaborator:
         return f"{self.module}.{name}"
 
     def lookup(self, node):
+        if node.name.startswith("%"):
+            return self.hidden(node.name)
         if node.name in self.assigned:
             self.fail(
                 node.line,
@@ -481,11 +809,23 @@ class Elaborator:
                 f"does not see the module's {node.name} here; rename one of them",
             )
         entry = self.scope.get(node.name)
+        if entry is None and node.name in PYTHON_NAMES:
+            return self.hidden(PYTHON_NAMES[node.name])
         if entry is None:
             if node.name in self.level_names:
                 self.fail(node.line, f"{node.name} is a universe level; it is used as Type[{node.name}]")
             self.fail(node.line, f"{node.name} is not defined")
         return entry
+
+    def hidden(self, name):
+        """The meaning of a name that no source can write."""
+        if name in HIDDEN:
+            module = HIDDEN[name]
+            scope = self.scope if module == self.module else self.session.modules[module]
+            return scope[name[1:]]
+        if name[1:] in LIST_SCOPE:
+            return LIST_SCOPE[name[1:]]
+        return BUILTIN_SCOPE[name[1:]]
 
     def reserve(self, name, line):
         if name in self.scope:
@@ -500,6 +840,17 @@ class Elaborator:
     def run(self, module):
         declarations = module.declarations
         position = 0
+        if self.module not in RING_BASE and any(
+            isinstance(node, SBin) and node.op == "*" for node in _nodes(declarations)
+        ):
+            self.session.load(RING.rstrip("."), self.path)
+        if any(isinstance(node, SBin) and node.op in ("//", "%") for node in _nodes(declarations)):
+            self.session.load(DIVISION, self.path)
+        if self.module not in (LISTS, STRINGS) and any(map(self._about_lists, _nodes(declarations))):
+            self.session.load(STRINGS, self.path)
+            self.session.load(LINEAR.rstrip("."), self.path)
+        if any(isinstance(node, SRefute) for node in _nodes(declarations)):
+            self.session.load(LINEAR.rstrip("."), self.path)
         while position < len(declarations):
             declaration = declarations[position]
             position += 1
@@ -604,6 +955,103 @@ class Elaborator:
         return run[: last + 1]
 
     @staticmethod
+    def _about_lists(node):
+        if isinstance(node, SName):
+            return node.name in PYTHON_NAMES
+        return isinstance(node, FORMS) or (
+            isinstance(node, SFor) and node.source is not None
+        )
+
+    def list_form(self, local, e):
+        """A list expression as calls of the functions in ``pcc.proof.lists``."""
+        line = e.line
+
+        def call(name, *arguments):
+            return SCall(SName(name, line), arguments, line)
+
+        if isinstance(e, STuple):
+            if len(e.items) not in TUPLES:
+                self.fail(line, f"a checked tuple has {TUPLES[0]} to {TUPLES[-1]} items")
+            return call(f"%pack{len(e.items)}", *e.items)
+        if isinstance(e, SText):
+            return call("%text", SList(tuple(SNum(ord(letter), line) for letter in e.value), line))
+        if isinstance(e, SPass):
+            if e.name in local.scope or e.name in self.assigned or e.name in self.scope:
+                self.fail(line, f"{e.name} has another meaning here")
+            return call("%numbered" if e.name == "enumerate" else "%zipped", *e.args)
+        if isinstance(e, SList):
+            result = None
+            for item in reversed(e.items):
+                if isinstance(item, SStar) and result is None:
+                    result = self.copied(local, item.value)
+                elif isinstance(item, SStar):
+                    result = call("%append", item.value, result)
+                elif result is None:
+                    result = call("%cons", item, call("%nil"))
+                else:
+                    result = call("%cons", item, result)
+            return result or call("%nil")
+        if isinstance(e, SSlice):
+            if e.start is None and e.stop is None:
+                return self.copied(local, e.base)
+            term, type_value = self.infer(local, e.base)
+            result = SDone(term, type_value, line)
+            if self._is(local, type_value, "str"):
+                start, stop = e.start or SNum(0, line), e.stop or call("%size", result)
+                return call("%part", result, start, stop)
+            if e.start is not None:
+                result = call("%dropped", result, e.start)
+            if e.stop is not None:
+                count = e.stop if e.start is None else call("%monus", e.stop, e.start)
+                result = call("%taken", result, count)
+            return result
+        source = e.source
+        if isinstance(source, SRange):
+            if "range" in local.scope or "range" in self.assigned or "range" in self.scope:
+                self.fail(line, "range has another meaning here")
+            start, count = SNum(0, line), source.stop
+            if source.start is not None:
+                start, count = source.start, call("%monus", source.stop, source.start)
+            source = call("%between", start, count)
+        if e.test is not None:
+            source = call("%kept", source, SLambda((e.target,), e.test, line))
+        if isinstance(e.item, SName) and e.item.name == e.target:
+            return source
+        return call("%mapped", source, SLambda((e.target,), e.item, line))
+
+    def copied(self, local, e):
+        """A copy of a list, which is the same value."""
+        term, type_value = self.infer(local, e)
+        known = self.machine(local).force(type_value)
+        if isinstance(known, VNeutral) and isinstance(known.head, HMeta):
+            level = self.metas.fresh_level()
+            ident = self.fresh_meta(local, e.line)
+            element = VNeutral(HMeta(ident), ())
+            self.metas.kinds[ident] = VSort(level)
+            self.metas.typings.append((local, element, VSort(level)))
+            type_value = VData("list", (element,), (level,))
+            self.constrain(local, known, type_value, e.line)
+        elif not self._is_list(local, type_value):
+            self.fail(e.line, f"this has type {self.show_value(local, type_value)} but a list is needed")
+        return SDone(term, type_value, e.line)
+
+    def _is(self, local, type_value, name):
+        type_value = self.machine(local).force(type_value)
+        return isinstance(type_value, VData) and type_value.name == name
+
+    def _is_list(self, local, type_value):
+        return self._is(local, type_value, "list")
+
+    def part(self, local, e):
+        """One item of a tuple."""
+        term, type_value = self.infer(local, e.base)
+        type_value = self.machine(local).force_type(type_value)
+        if not (isinstance(type_value, VData) and type_value.name == f"tuple{e.count}"):
+            self.fail(e.line, f"this needs a tuple of {e.count} items but has type "
+                              f"{self.show_value(local, type_value)}")
+        return App(Field(f"pack{e.count}", e.index, f"item{e.index}"), term), type_value.args[e.index]
+
+    @staticmethod
     def _family_of(constructor):
         base = constructor.base
         if isinstance(base, SIndex):
@@ -616,6 +1064,8 @@ class Elaborator:
             if name not in exported:
                 self.fail(declaration.line, f"{declaration.module} does not define {name}")
             self.define(local_name, exported[name], declaration.line)
+            if exported[name].name == "text" and not self.session.is_trusted_name(self.module):
+                self.fail(declaration.line, "text builds a string from any numbers; only the library uses it")
             if exported[name].special == "linear":
                 # Its theorems must be declared before any proof uses them.
                 self.session.load(LINEAR.rstrip("."), self.path, declaration.line)
@@ -628,6 +1078,7 @@ class Elaborator:
     def begin_expression(self):
         self.metas = MetaStore()
         self.pending = []
+        self.open_holes = []
 
     def fresh_meta(self, local, line):
         return self.metas.fresh(local.depth, line)
@@ -664,6 +1115,9 @@ class Elaborator:
                 return self._assign(machine, left_meta, right, depth)
             if right_meta is not None:
                 return self._assign(machine, right_meta, left, depth)
+            for one, other in ((left, right), (right, left)):
+                if self._applied(one) and self._assign_applied(machine, one, other, depth):
+                    return True
         if isinstance(left, VLam) or isinstance(right, VLam):
             if not (machine._applicable(left) and machine._applicable(right)):
                 return False
@@ -716,7 +1170,7 @@ class Elaborator:
                     machine, left.head.subject, right.head.subject, depth, solve and self.guessing
                 ):
                     return False
-            elif not self._same_head(left.head, right.head):
+            elif not self._same_head(left.head, right.head, solve and self.guessing):
                 return False
             if isinstance(left.head, HVar):
                 return self._unify_all(machine, left.spine, right.spine, depth, solve)
@@ -741,9 +1195,9 @@ class Elaborator:
             self.metas.level(left) == self.metas.level(right) for left, right in zip(lefts, rights)
         )
 
-    def _same_head(self, left, right):
+    def _same_head(self, left, right, solve=False):
         if isinstance(left, HFun) and isinstance(right, HFun):
-            return left.name == right.name and self._unify_levels(left.levels, right.levels, False)
+            return left.name == right.name and self._unify_levels(left.levels, right.levels, solve)
         return left == right
 
     @staticmethod
@@ -752,24 +1206,58 @@ class Elaborator:
             return value.head.ident
         return None
 
+    @staticmethod
+    def _applied(value):
+        return isinstance(value, VNeutral) and isinstance(value.head, HMeta) and bool(value.spine)
+
+    def _assign_applied(self, machine, call, value, depth):
+        """Solve ``unknown(x, y) = value`` by the function that gives ``value``.
+
+        If the arguments are different variables that the unknown cannot
+        mention otherwise, there is no other solution. As a last guess they may
+        be any terms; the function then replaces each place where one occurs.
+        """
+        ident, count = call.head.ident, len(call.spine)
+        scope = self.metas.scopes[ident]
+        given = [machine.quote(argument, depth) for argument in call.spine]
+        if not self.abstracting and not (
+            all(isinstance(term, Var) and depth - 1 - term.index >= scope for term in given)
+            and len(set(given)) == count
+        ):
+            return False
+        kind = self.metas.kinds.get(ident)
+        domains = []
+        for position in range(count):
+            kind = None if kind is None else machine.force_type(kind)
+            if not isinstance(kind, VPi):
+                return False
+            domains.append((kind.name, machine.quote(kind.domain, depth + position)))
+            kind = machine.apply_closure(kind.closure, var(depth + position))
+        term = machine.quote(value, depth)
+        if any(self.metas.scopes[inner] > scope for inner in unknowns_of(term)):
+            # What it stands for may mention variables that the function would lose.
+            return False
+        term = abstract_terms(term, given)
+        for name, domain in reversed(domains):
+            term = Lam(name, domain, term)
+        return self._assign(
+            machine, ident, machine.evaluate(term, tuple(map(var, range(depth)))), depth
+        )
+
     def _assign(self, machine, ident, value, depth):
         term = machine.quote(value, depth)
-        stack = [term]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, Meta):
-                if node.ident == ident:
-                    return False
-            elif isinstance(node, App):
-                stack.append(node.fn)
-                stack.append(node.arg)
-            elif isinstance(node, (Lam, Pi)):
-                stack.append(node.domain)
-                stack.append(node.body if isinstance(node, Lam) else node.codomain)
+        inner = unknowns_of(term)
+        if ident in inner:
+            return False
         scope = self.metas.scopes[ident]
         for level in free_levels(term, depth):
             if level >= scope:
                 return False
+        for other in inner:
+            # The unknowns inside can mention no more than this one, except those
+            # that stand under a binder of the value and may mention it.
+            if self.metas.scopes[other] <= depth:
+                self.metas.scopes[other] = min(self.metas.scopes[other], scope)
         self.metas.solutions[ident] = value
         return True
 
@@ -782,9 +1270,32 @@ class Elaborator:
         map_levels(term, lambda level: unknown.extend(level_unknowns(self.metas.level(level))) or level)
         return bool(unknown) or contains_meta(term)
 
+    def fits(self, machine, actual, expected, depth, solve=True):
+        """Make every member of ``actual`` one of ``expected``, if that can be.
+
+        A universe holds the members of the smaller ones, and a function type
+        follows its result type. Everything else must be equal.
+        """
+        while True:
+            actual, expected = machine.force_type(actual), machine.force_type(expected)
+            if isinstance(actual, VSort) and isinstance(expected, VSort):
+                if solve:
+                    return self.metas.bound_levels(actual.level, expected.level)
+                return level_at_most(
+                    self.metas.level(actual.level), self.metas.level(expected.level)
+                )
+            if not (isinstance(actual, VPi) and isinstance(expected, VPi)):
+                return self.unify(machine, actual, expected, depth, solve)
+            if not self.unify(machine, actual.domain, expected.domain, depth, solve):
+                return False
+            argument = var(depth)
+            actual = machine.apply_closure(actual.closure, argument)
+            expected = machine.apply_closure(expected.closure, argument)
+            depth += 1
+
     def constrain(self, local, actual, expected, line, what="this expression"):
         machine = self.machine(local)
-        if self.unify(machine, actual, expected, local.depth):
+        if self.fits(machine, actual, expected, local.depth):
             return
         if not self._rigid_clash(machine, actual, expected) and (
             self.has_metas(machine, actual, local.depth)
@@ -807,7 +1318,7 @@ class Elaborator:
             return left.name != right.name
         if isinstance(left, VSort):
             left, right = self.metas.level(left.level), self.metas.level(right.level)
-            return left != right and not (level_unknowns(left) or level_unknowns(right))
+            return not (level_unknowns(left) or level_unknowns(right) or level_at_most(left, right))
         return False
 
     def mismatch(self, local, actual, expected, line, what):
@@ -816,6 +1327,24 @@ class Elaborator:
             f"{what} has type {self.show_value(local, actual)} "
             f"but {self.show_value(local, expected)} is required",
         )
+
+    def settled_context(self, local):
+        """The context with every unknown in it replaced by what was found.
+
+        The kernel reads the types of variables and knows no unknowns.  The
+        answer is ``None`` while the type of one still has some.
+        """
+        first = self.metas.bound_from
+        if first is None or first >= local.depth:
+            return local.ctx
+        machine = self.machine(local)
+        types = list(local.ctx.types)
+        for level in range(first, local.depth):
+            term = map_levels(machine.quote(types[level], level), self.metas.level)
+            if self.has_unknowns(term):
+                return None
+            types[level] = machine.evaluate(term, tuple(map(var, range(level))))
+        return Context(local.ctx.names, tuple(types), local.ctx.defs)
 
     def solve_levels(self, line):
         """Find every unknown level of the current expression."""
@@ -835,19 +1364,38 @@ class Elaborator:
                     # Unknown levels inside it are found from their own typings.
                     remaining.append(item)
                     continue
-                progress = True
                 kind = machine.force_type(type_value)
                 if self.has_metas(machine, kind, local.depth):
                     # What the value is decides the universe it lives in.
-                    found = self.kernel.infer(local.ctx, term)
-                    if not self.unify(machine, found, kind, local.depth):
+                    ctx = self.settled_context(local)
+                    if ctx is None:
+                        remaining.append(item)
+                        continue
+                    found = self.kernel.infer(ctx, term)
+                    if not self.fits(machine, found, kind, local.depth):
                         self.mismatch(local, found, kind, line, "this argument")
+                progress = True
             waiting = remaining
+            if waiting and not progress:
+                progress = self.least_levels(waiting)
         self.metas.typings = waiting
         failed = self.metas.settle_levels()
         if failed is not None:
-            left, right = (show(Sort(level), (), tuple(self.level_names)) for level in failed)
-            self.fail(line, f"this needs {left} and {right} to be the same universe")
+            left, right = (show(Sort(level), (), tuple(self.level_names)) for level in failed[:2])
+            self.fail(line, f"this needs {left} {failed[2]} {right}")
+
+    def least_levels(self, waiting):
+        """Fix levels that nothing but lower bounds restrict.
+
+        They decide the types that contain them.  The levels of the types of
+        ``waiting`` typings may still get more bounds, so they are left open.
+        """
+        busy = set()
+        for local, _, type_value in waiting:
+            kind = self.machine(local).force_type(type_value)
+            if isinstance(kind, VSort):
+                busy.update(level_unknowns(self.metas.level(kind.level)))
+        return self.metas.raise_levels(busy)
 
     def finish_expression(self, line):
         progress = True
@@ -857,7 +1405,7 @@ class Elaborator:
             for item in self.pending:
                 local, actual, expected, item_line, what = item
                 machine = self.machine(local)
-                if self.unify(machine, actual, expected, local.depth):
+                if self.fits(machine, actual, expected, local.depth):
                     progress = True
                 elif not (
                     self.has_metas(machine, actual, local.depth)
@@ -868,7 +1416,12 @@ class Elaborator:
                     remaining.append(item)
             self.pending = remaining
             if not progress:
-                progress = self.guess()
+                progress = self.guess() or bool(self.pending) and self.least_levels(self.metas.typings)
+        if self.open_holes:
+            # What is missing may decide the rest.
+            self.solve_levels(line)
+            self.collect_goals()
+            return
         if self.pending:
             local, actual, expected, item_line, what = self.pending[0]
             self.fail(
@@ -878,24 +1431,77 @@ class Elaborator:
             )
         self.solve_levels(line)
 
-    def guess(self):
-        """Settle one waiting equation by taking equal calls to have equal arguments.
+    def collect_goals(self):
+        """Describe the places of the current expression that are still to be written."""
+        for term, local, goal, line in self.open_holes:
+            machine = self.machine(local)
+            names = []
+            fits = []
+            for name, (value, kind) in local.scope.items():
+                if name.startswith("%"):
+                    continue
+                if kind is None:
+                    # A case distinction may have given the name a new type.
+                    kind = self.kernel.type_of_value(local.ctx, value)
+                shown = self.show_value(local, value, False)
+                names.append((name, self.show_value(local, kind), None if shown == name else shown))
+                if name not in local.erased and self.fits(machine, kind, goal, local.depth, False):
+                    fits.append(name)
+            found = self.metas.solution(term.ident)
+            forced = None if found is None else self.show_value(local, found)
+            self.goals.append(Goal(line, self.show_value(local, goal), tuple(names), tuple(fits), forced))
 
-        The equation stays on the list, and the kernel checks the finished
-        term, so a wrong guess is an error and never a wrong proof.
+    def require_no_goals(self):
+        """Fail with everything that the current declaration still lacks."""
+        if not self.goals:
+            return
+        goals = tuple(sorted(self.goals, key=lambda goal: goal.line))
+        self.goals = []
+        places = "1 place is" if len(goals) == 1 else f"{len(goals)} places are"
+        lines = [f"{places} still to be written"]
+        for goal in goals:
+            lines.extend(goal.describe())
+        raise ElabError("\n  ".join(lines), goals[0].line, goals)
+
+    def guess(self):
+        """Settle one waiting equation by a choice that need not be the only one.
+
+        Equal calls are taken to have equal arguments, and if that leads
+        nowhere, an unknown function to depend on every place where its
+        argument occurs. The equation stays on the list, and the kernel checks
+        the finished term, so a wrong guess is an error and never a wrong proof.
         """
-        for local, actual, expected, _, _ in self.pending:
-            metas = self.metas
-            before = (list(metas.solutions), list(metas.levels), list(metas.level_equations))
-            self.guessing = True
-            try:
-                found = self.unify(self.machine(local), actual, expected, local.depth)
-            finally:
-                self.guessing = False
-            if found and metas.solutions != before[0]:
-                return True
-            metas.solutions[:], metas.levels[:], metas.level_equations[:] = before
+        waiting = sorted(self.pending, key=self._vagueness)
+        return any(
+            self._try_guess(item, abstracting) for abstracting in (False, True) for item in waiting
+        )
+
+    def _try_guess(self, item, abstracting):
+        local, actual, expected, _, _ = item
+        metas = self.metas
+        before = (
+            list(metas.solutions),
+            list(metas.levels),
+            list(metas.level_equations),
+            list(metas.level_bounds),
+            list(metas.scopes),
+        )
+        self.guessing, self.abstracting = True, abstracting
+        try:
+            found = self.fits(self.machine(local), actual, expected, local.depth)
+        finally:
+            self.guessing = self.abstracting = False
+        if found and (metas.solutions, metas.levels) != before[:2]:
+            return True
+        metas.solutions[:], metas.levels[:] = before[:2]
+        metas.level_equations[:], metas.level_bounds[:], metas.scopes[:] = before[2:]
         return False
+
+    def _vagueness(self, item):
+        """How many sides of a waiting equation have unknowns; fewer say more."""
+        local, actual, expected, _, _ = item
+        machine = self.machine(local)
+        return sum(self.has_metas(machine, side, local.depth) for side in (actual, expected))
 
     def zonk(self, local, term, depth=None):
         if depth is None:
@@ -933,13 +1539,49 @@ class Elaborator:
             )
         return term
 
+    def bind(self, local, name, type_value):
+        """``local`` with a variable that the current expression binds."""
+        first = self.metas.bound_from
+        self.metas.bound_from = local.depth if first is None else min(first, local.depth)
+        return local.push(name, type_value)
+
+    def resolved(self, local, term, first):
+        """``term`` with the solutions of the unknowns from ``first`` on.
+
+        A solution names variables by their place in the context, so under a
+        binder it is right only at the depth where it was found. Before the
+        binder is closed the solutions therefore have to be written out.
+        """
+        if len(self.metas.solutions) == first:
+            return term
+        machine = self.machine(local)
+
+        def go(node, depth):
+            if isinstance(node, Meta):
+                solution = self.metas.solution(node.ident) if node.ident >= first else None
+                return node if solution is None else machine.quote(solution, depth)
+            if isinstance(node, App):
+                return App(go(node.fn, depth), go(node.arg, depth))
+            if isinstance(node, Lam):
+                return Lam(node.name, go(node.domain, depth), go(node.body, depth + 1))
+            if isinstance(node, Pi):
+                return Pi(node.name, go(node.domain, depth), go(node.codomain, depth + 1))
+            return node
+
+        return go(term, local.depth)
+
     # -- whole expressions ---------------------------------------------------
 
     def leaf(self, local, expression, goal):
-        """Elaborate ``expression`` against ``goal`` into a closed-up term."""
+        """Elaborate ``expression`` against ``goal`` into a closed-up term.
+
+        The answer is ``None`` when a part of it is still to be written.
+        """
         self.begin_expression()
         term = self.check(local, expression, goal)
         self.finish_expression(expression.line)
+        if self.open_holes:
+            return None
         return self.zonk(local, term)
 
     def standalone(self, local, expression):
@@ -947,6 +1589,8 @@ class Elaborator:
         self.begin_expression()
         term, type_value = self.infer(local, expression)
         self.finish_expression(expression.line)
+        if self.open_holes:
+            self.require_no_goals()  # what follows depends on this value
         term = self.zonk(local, term)
         return term, self.settle(local, type_value, expression.line)
 
@@ -955,6 +1599,7 @@ class Elaborator:
         self.begin_expression()
         term, level = self.type_expression(local, expression)
         self.finish_expression(expression.line)
+        self.require_no_goals()
         return self.zonk(local, term), self.metas.level(level)
 
     def settle(self, local, value, line):
@@ -969,6 +1614,8 @@ class Elaborator:
     # -- expressions ---------------------------------------------------------
 
     def infer(self, local, e):
+        while isinstance(e, FORMS):
+            e = self.list_form(local, e)
         if isinstance(e, SName):
             return self.name(local, e)
         if isinstance(e, SNum):
@@ -990,35 +1637,63 @@ class Elaborator:
             return self.invert(local, e)
         if isinstance(e, SIf):
             test = self.check(local, e.test, VData("Bool", ()))
+            then = self.told(local, test, "true", e.then, None)
+            if then is not None:
+                type_value = then[1]
+                return self.told_apart(local, e, test, then[0], None, type_value), type_value
             then, type_value = self.infer(local, e.then)
+            if _asks(e.orelse):
+                return self.told_apart(local, e, test, None, then, type_value), type_value
             orelse = self.check(local, e.orelse, type_value)
             carrier = self.machine(local).quote(type_value, local.depth)
             return self.conditional(local, type_value, e.line, [carrier, test, then, orelse]), type_value
         if isinstance(e, SAttr):
             return self.projection(local, e)
+        if isinstance(e, SPart):
+            return self.part(local, e)
         if isinstance(e, SLambda):
             self.fail(e.line, "the type of a lambda is not known here; pass it where a function is expected")
+        if isinstance(e, SHole):
+            self.fail(e.line, "what belongs here is not known; write ... where a type is given")
         self.fail(getattr(e, "line", 0), "this expression is outside the checked fragment")
 
     def check(self, local, e, expected):
+        while isinstance(e, FORMS):
+            e = self.list_form(local, e)
         machine = self.machine(local)
+        if isinstance(e, SHole):
+            term = Meta(self.fresh_meta(local, e.line))
+            self.open_holes.append((term, local, expected, e.line))
+            return term
         if isinstance(e, SLambda):
             if len(e.params) != 1:
                 self.fail(e.line, "a checked lambda takes exactly one parameter; nest lambdas")
             function_type = machine.force_type(expected)
+            if self._flexible(function_type) is not None:
+                function_type = self.some_function_type(local, e.line)
+                self.unify(machine, expected, function_type, local.depth)
             if not isinstance(function_type, VPi):
                 self.fail(
                     e.line,
                     f"a lambda is given where {self.show_value(local, expected)} is required",
                 )
             level = local.depth
-            inner = local.push(e.params[0], function_type.domain)
+            first = len(self.metas.solutions)
+            domain, parameter = machine.quote(function_type.domain, level), function_type.domain
+            if first:
+                # The kernel reads the context too, and it knows no unknowns.
+                domain = map_levels(domain, self.metas.level)
+                parameter = machine.evaluate(domain, local.env)
+            inner = self.bind(local, e.params[0], parameter)
             body = self.check(
                 inner, e.body, machine.apply_closure(function_type.closure, var(level))
             )
-            return Lam(e.params[0], machine.quote(function_type.domain, level), body)
+            body = self.resolved(inner, body, first)
+            return Lam(e.params[0], domain, body)
         if isinstance(e, SIf):
             test = self.check(local, e.test, VData("Bool", ()))
+            if _asks(e.then) or _asks(e.orelse):
+                return self.told_apart(local, e, test, None, None, expected)
             then = self.check(local, e.then, expected)
             orelse = self.check(local, e.orelse, expected)
             carrier = machine.quote(expected, local.depth)
@@ -1027,6 +1702,10 @@ class Elaborator:
             return self.rewrite(local, e, expected)
         if self._is_special(local, e, "linear"):
             return self.linear(local, e, expected)
+        if self._is_special(local, e, "follows"):
+            return self.follows(local, e, expected)
+        if self._is_special(local, e, "given"):
+            return self.given(local, e, expected)
         if isinstance(e, (SCall, SIndex)):
             term, type_value = self.application(local, e, expected)
             self.constrain(local, type_value, expected, e.line)
@@ -1036,6 +1715,76 @@ class Elaborator:
             return App(Const("nonneg"), term)
         self.constrain(local, type_value, expected, e.line)
         return term
+
+    def solved(self, local, term):
+        """``term`` with everything that is known of its unknowns by now."""
+        return map_levels(self.resolved(local, term, 0), self.metas.level)
+
+    def told(self, local, test, name, e, expected):
+        """``e`` where the condition ``test`` is known to be ``name``.
+
+        Returns the term, which has one more variable for the fact, and its
+        type, or ``None`` when ``e`` does not ask for facts.
+        """
+        if self.module == self.session.prelude_module or not _asks(e):
+            return None
+        test = self.solved(local, test)
+        if contains_meta(test):
+            return None
+        prelude = self.session.prelude_module
+        fact = apps(Const(f"{prelude}.Eq", (0,)), [Const("Bool"), test, Const(name)])
+        same = self.machine(local).evaluate(fact, local.env)
+        first = len(self.metas.solutions)
+        inner = local.push("_case", same, visible=False)
+        scope = dict(inner.scope)
+        scope[f"%case{local.depth}"] = (var(local.depth), same)
+        inner = inner.with_scope(inner.ctx, scope)
+        if expected is None:
+            term, type_value = self.infer(inner, e)
+            carrier = self.resolved(inner, self.machine(inner).quote(type_value, inner.depth), first)
+            if uses_last(carrier):
+                self.fail(e.line, "the type of this depends on the condition; annotate the value")
+            type_value = self.machine(local).evaluate(raised(carrier, -1), local.env)
+        else:
+            term, type_value = self.check(inner, e, expected), expected
+        return self.resolved(inner, term, first), type_value
+
+    def told_apart(self, local, e, test, then, plain, type_value):
+        """A conditional expression whose cases may use the condition.
+
+        ``then`` is the first case over the fact and ``plain`` the first case
+        without it, if either was read already.
+        """
+        cases = []
+        for name, case, read in (("true", e.then, then), ("false", e.orelse, None)):
+            if read is None and not (name == "true" and plain is not None):
+                found = self.told(local, test, name, case, type_value)
+                read = found[0] if found else raised(self.check(local, case, type_value), 1)
+            cases.append(raised(plain, 1) if read is None else read)
+        carrier = self.machine(local).quote(type_value, local.depth)
+        if not any(uses_last(case) for case in cases):
+            return self.conditional(local, type_value, e.line, [carrier, test, *(raised(case, -1) for case in cases)])
+        return self.by_cases(local, type_value, carrier, test, cases)
+
+    def by_cases(self, local, type_value, carrier, test, cases):
+        prelude = self.session.prelude_module
+        level = self.metas.fresh_level()
+        self.metas.typings.append((local, type_value, VSort(level)))
+        branches = [
+            Lam("_case", apps(Const(f"{prelude}.Eq", (0,)), [Const("Bool"), test, Const(name)]), case)
+            for name, case in zip(("true", "false"), cases)
+        ]
+        return apps(Const(f"{prelude}.decided", (level,)), [carrier, test, *branches])
+
+    def some_function_type(self, local, line):
+        """A function type of which nothing is known yet, for a lambda."""
+        parts = []
+        for _ in range(2):
+            ident = self.fresh_meta(local, line)
+            self.metas.kinds[ident] = VSort(self.metas.fresh_level())
+            self.metas.typings.append((local, VNeutral(HMeta(ident), ()), self.metas.kinds[ident]))
+            parts.append(Meta(ident))
+        return self.machine(local).evaluate(Pi("x", *parts), local.env)
 
     def in_type(self, action, *args):
         """Run ``action`` on source that only the checker reads."""
@@ -1158,6 +1907,16 @@ class Elaborator:
                 head = head.base
         if not (isinstance(head, SName) and head.name not in local.scope):
             if style != "call":
+                term, type_value = self.infer(local, head)
+                base = SDone(term, type_value, e.line)
+                if self._is_list(local, type_value) or self._is(local, type_value, "str"):
+                    return self.item(local, base, e)
+                kind = self.machine(local).force(type_value)
+                if isinstance(kind, VData) and kind.name.startswith("tuple"):
+                    if len(args) != 1 or not isinstance(args[0], SNum) or args[0].value >= len(kind.args):
+                        self.fail(e.line, f"a tuple of {len(kind.args)} items is read at a number below that")
+                    return self.part(local, SPart(base, args[0].value, len(kind.args), e.line))
+            if style != "call":
                 self.fail(e.line, "only a declared type or constructor takes [...]")
             if len(args) != 1:
                 self.fail(e.line, "a function value is called with exactly one argument")
@@ -1165,6 +1924,18 @@ class Elaborator:
             return self.apply_explicit(local, term, type_value, args[0], e.line)
         entry = self.lookup(head)
         name = head.name
+        if entry.name == "tuple2" and name == "tuple":
+            if len(args) not in TUPLES or style != "index":
+                self.fail(e.line, f"a tuple type is written tuple[A, B], with {TUPLES[0]} to {TUPLES[-1]} items")
+            entry = LIST_SCOPE[f"tuple{len(args)}"]
+        if entry.name == f"{LISTS}.length" and name == "len" and len(args) == 1:
+            base = SDone(*self.infer(local, args[0]), e.line)
+            if self._is(local, base.type_value, "str"):
+                entry = self.hidden("%size")
+            e = SCall(head, (base,), e.line)
+            args = e.args
+        if style == "call" and entry.kind in ("constructor", "function"):
+            args = self.arguments(entry, e)
         if entry.kind == "special":
             return self.special(local, entry, e, args, style)
         if entry.kind == "sort":
@@ -1176,15 +1947,17 @@ class Elaborator:
             if style != "index":
                 self.fail(e.line, f"{name} is a type; apply it as {name}[...]")
             flags = entry.implicit
-            if len(args) != len(flags) - sum(1 for flag in flags if flag):
+            explicit = len(flags) - sum(1 for flag in flags if flag)
+            # A family with only its first arguments is a function of the others.
+            if len(args) > explicit or (len(args) < explicit and entry.kind == "alias"):
                 self.fail(
-                    e.line,
-                    f"{name} takes {len(flags) - sum(1 for flag in flags if flag)} "
-                    f"arguments but {len(args)} are given",
+                    e.line, f"{name} takes {explicit} arguments but {len(args)} are given"
                 )
             slots = []
             remaining = list(args)
             for flag in flags:
+                if not (flag or remaining):
+                    break
                 slots.append(("meta", None) if flag else ("type", remaining.pop(0)))
         elif entry.kind == "constructor":
             if style != "call":
@@ -1212,6 +1985,66 @@ class Elaborator:
             local, *self.constant_at(entry.name, e.line), slots, expected, e.line
         )
 
+    def item(self, local, base, e):
+        """``xs[i]``, where ``i`` has to be shown to be below ``len(xs)``."""
+        line = e.line
+        if len(e.args) != 1:
+            self.fail(line, "a list takes one index")
+        natural = VData("Nat", ())
+        index = SDone(self.check(local, e.args[0], natural), natural, line)
+        text = self._is(local, base.type_value, "str")
+        size, _ = self.infer(local, SCall(SName("%size" if text else "%length", line), (base,), line))
+        inside = apps(Const(self.operator("<", line)), [index.term, size])
+        proof, goal = self.shown(local, inside, line)
+        if proof is None:
+            self.fail(
+                line,
+                f"this index must be shown to be below the length; "
+                f"test it with if or assert first",
+            )
+        return self.application(
+            local, SCall(SName("%letter" if text else "%item", line), (base, index, SDone(proof, goal, line)), line), None
+        )
+
+    def shown(self, local, truth, line):
+        """A proof that ``truth``, a term, is true by what is known here, or ``None``."""
+        goal = self.machine(local).evaluate(
+            apps(Const(f"{self.session.prelude_module}.Eq", (0,)), [Const("Bool"), truth, Const("true")]),
+            local.env,
+        )
+        call = SCall(SName("%linear", line), self.equations(local, line), line)
+        try:
+            return self.linear(local, call, goal), goal
+        except ElabError:
+            return None, goal
+
+    def arguments(self, entry, call):
+        """The arguments of ``call`` in the order of the parameters."""
+        args = call.args
+        if len(args) == entry.explicit and not isinstance(args[-1] if args else None, SKeyword):
+            return args
+        name = call.fn.name if isinstance(call.fn, SName) else "this"
+        places = [None] * entry.explicit
+        for position, argument in enumerate(args):
+            if isinstance(argument, SKeyword):
+                if argument.name not in entry.names:
+                    self.fail(call.line, f"{name} has no parameter {argument.name}")
+                position = entry.names.index(argument.name)
+                if places[position] is not None:
+                    self.fail(call.line, f"{name} gets {argument.name} twice")
+                argument = argument.value
+            if position < entry.explicit:
+                places[position] = argument
+        if len(args) <= entry.explicit:
+            for position, default in enumerate(entry.defaults):
+                if places[position] is None:
+                    places[position] = default
+            if None not in places:
+                return tuple(places)
+            if entry.names and any(isinstance(argument, SKeyword) for argument in args):
+                self.fail(call.line, f"{name} needs {entry.names[places.index(None)]}")
+        return args
+
     def apply_explicit(self, local, term, type_value, argument, line):
         machine = self.machine(local)
         function_type = machine.force_type(type_value)
@@ -1238,13 +2071,14 @@ class Elaborator:
                 self.fail(line, "too many arguments")
             ident = self.fresh_meta(local, line)
             idents.append(ident)
+            self.metas.kinds[ident] = preview.domain
             self.metas.typings.append((local, VNeutral(HMeta(ident), ()), preview.domain))
             preview = machine.apply_closure(preview.closure, VNeutral(HMeta(ident), ()))
         if expected is not None and slots:
             # Read implicit arguments off the expected type before the explicit
             # arguments are elaborated.  A failure here is reported below, by
             # the caller, against the real result type.
-            self.unify(machine, preview, expected, local.depth)
+            self.fits(machine, preview, expected, local.depth)
         for index, (kind, argument) in enumerate(slots):
             type_value = machine.force_type(type_value)
             ident = idents[index]
@@ -1311,12 +2145,14 @@ class Elaborator:
                 self.fail(e.line, "a dependent function type is written Pi[A, lambda x: B]")
             domain, domain_level = self.type_expression(local, args[0])
             parameter = args[1].params[0]
-            inner = local.push(parameter, machine.evaluate(domain, local.env))
+            inner = self.bind(local, parameter, machine.evaluate(domain, local.env))
+            first = len(self.metas.solutions)
             codomain, codomain_level = self.type_expression(inner, args[1].body)
+            codomain = self.resolved(inner, codomain, first)
             return Pi(parameter, domain, codomain), VSort(level_max(domain_level, codomain_level))
         if entry.special == "impossible":
             self.fail(e.line, "impossible(...) is written as a whole statement: return impossible(x)")
-        if entry.special in ("rewrite", "linear"):
+        if entry.special in ("rewrite", "linear", "follows", "given"):
             self.fail(
                 e.line,
                 f"the type {entry.special}(...) must have is not known here; return it directly",
@@ -1362,26 +2198,118 @@ class Elaborator:
             Const(f"{prelude}.subst", universes), [carrier, right, left, motive, backwards, value_term]
         )
 
+    def follows(self, local, e, expected):
+        """``follows(e1, e2, lemma)`` proves an equation from others.
+
+        A fact is an equation or a function that proves one, by its name.
+        """
+        goal = self.settle(local, expected, e.line)
+        proof = equal_search.EqualProof(self.kernel, local.ctx)
+        facts = []
+        for argument in e.args:
+            term = self.lemma(local, argument)
+            if term is None:
+                term, type_value = self.infer(local, argument)
+                type_value = self.settle(local, type_value, e.line)
+                term = self.zonk(local, term)
+            else:
+                type_value = self.const_type(term.name, term.levels)
+            facts.append((term, type_value))
+        try:
+            for term, type_value in facts:
+                if not proof.add_fact(term, type_value):
+                    self.fail(e.line, f"{self.show_value(local, type_value)} is not an equation")
+            for term, type_value in self.case_facts(local):
+                proof.add_fact(term, type_value)
+            return self.keeping(local, proof.prove(goal), facts)
+        except equal_search.NoProof as reason:
+            self.fail(
+                e.line, f"these equations do not prove {self.show_value(local, goal)}: {reason}"
+            )
+
+    def lemma(self, local, e):
+        """The function that ``e`` names, for use at any arguments, or ``None``."""
+        if not isinstance(e, SName) or e.name in local.scope or e.name in self.assigned:
+            return None
+        entry = self.lookup(e)
+        if entry.kind != "function":
+            return None
+        info = self.sig.info(entry.name)
+        return Const(entry.name, (0,) * info.nlevels if info.complete else own_levels(info.nlevels))
+
     def linear(self, local, e, expected):
         """``linear(h1, h2)`` proves a goal that follows by linear arithmetic.
 
         The result is an ordinary use of the theorems in ``pcc.proof.linear``.
         """
         machine = self.kernel.machine(local.ctx)
-        proof = LinearProof(machine, local.depth, lambda value: self.show_value(local, value))
+        facts = []
         for argument in e.args:
             term, type_value = self.infer(local, argument)
             type_value = self.settle(local, type_value, e.line)
-            if not proof.add_fact(self.zonk(local, term), type_value):
-                proof.ignored.append(self.show_value(local, type_value))
+            facts.append((self.zonk(local, term), type_value))
         goal = self.settle(local, expected, e.line)
-        try:
-            return proof.prove(goal)
-        except NoProof as reason:
-            self.fail(
-                e.line,
-                f"linear arithmetic does not prove {self.show_value(local, goal)}: {reason}",
+        cases = self.case_facts(local)
+        attempts = [(facts, False), (facts + cases, False)] if cases else [(facts, False)]
+        while attempts:
+            known, multiply = attempts.pop(0)
+            proof = LinearProof(
+                machine, local.depth, lambda value: self.show_value(local, value), multiply
             )
+            for index, (term, type_value) in enumerate(known):
+                if not proof.add_fact(term, type_value) and index < len(facts):
+                    proof.ignored.append(self.show_value(local, type_value))
+            try:
+                return self.keeping(local, proof.prove(goal), facts)
+            except NoProof as failed:
+                reason = failed
+            if proof.settle_differences():
+                try:
+                    return self.keeping(local, proof.prove(goal), facts)
+                except NoProof as failed:
+                    reason = failed
+            if proof.products and not multiply and RING + "worth" in self.sig.functions:
+                attempts.append((known, True))
+        self.fail(
+            e.line, f"linear arithmetic does not prove {self.show_value(local, goal)}: {reason}"
+        )
+
+    def keeping(self, local, proof, facts):
+        """``proof``, where facts that it did not use still count as computed.
+
+        Python computes every argument of ``linear`` and ``follows``, so a
+        recursive call among them has to end even if nothing needs it.
+        """
+        current = self.kernel.declaring
+        for term, type_value in facts:
+            if any(mentions_const(term, name) for name in current):
+                domain = self.kernel.machine(local.ctx).quote(type_value, local.depth)
+                proof = App(Lam("_", domain, raised(proof, 1)), term)
+        return proof
+
+    def given(self, local, e, expected):
+        """``given()``: what an ``if`` around it or a ``while`` above it says."""
+        if e.args:
+            self.fail(e.line, "given() takes nothing")
+        goal = self.settle(local, expected, e.line)
+        facts = self.case_facts(local)
+        machine = self.kernel.machine(local.ctx)
+        for term, type_value in reversed(facts):
+            if machine.conv(type_value, goal, local.depth):
+                return term
+        known = ", ".join(self.show_value(local, type_value) for _, type_value in facts)
+        self.fail(
+            e.line, f"no condition says {self.show_value(local, goal)}; known here: {known or 'none'}"
+        )
+
+    def case_facts(self, local):
+        """What the conditions around the current place say, as terms and types."""
+        machine = self.kernel.machine(local.ctx)
+        return [
+            (machine.quote(value, local.depth), self.kernel.type_of_value(local.ctx, value))
+            for name, (value, _) in local.scope.items()
+            if name.startswith("%case")
+        ]
 
     # -- operators -----------------------------------------------------------
 
@@ -1457,8 +2385,32 @@ class Elaborator:
         nat = VData("Nat", ())
         boolean = VData("Bool", ())
         op = e.op
+        if op in ("+", "+=") and not isinstance(e.left, (SNum, SHole)):
+            left, left_type = self.infer(local, e.left)
+            left = SDone(left, left_type, e.line)
+            if self._is(local, left_type, "str"):
+                return self.application(local, SCall(SName("%joined", e.line), (left, e.right), e.line), None)
+            if self._is_list(local, left_type):
+                if op == "+=":
+                    self.fail(e.line, "xs += ys changes a list that others may share; write xs = xs + ys")
+                return self.application(local, SCall(SName("%append", e.line), (left, e.right), e.line), None)
+            e = SBin("+", left, e.right, e.line)
+        if op == "+=":
+            op = "+"
+            e = SBin("+", e.left, e.right, e.line)
+        if op in ("==", "!=") and not isinstance(e.left, (SNum, SHole)):
+            left, left_type = self.infer(local, e.left)
+            left = SDone(left, left_type, e.line)
+            for kind, name in (("str", "%same_text"), ("list", "%same")):
+                if self._is(local, left_type, kind):
+                    call = SCall(SName(name, e.line), (left, e.right), e.line)
+                    term, _ = self.application(local, call, None)
+                    return (App(Const(self.operator("not", e.line)), term) if op == "!=" else term), boolean
+            e = SBin(op, left, e.right, e.line)
         read = self._integers(local, e)
         if read is not None and read[1]:
+            if op not in INTEGER_FUNCTIONS:
+                self.fail(e.line, f"{op} is checked only on natural numbers")
             left, right = read[0]
             if op in (">", ">="):
                 left, right = right, left
@@ -1471,15 +2423,21 @@ class Elaborator:
             (left, left_type, _), (right, right_type, _) = read[0]
             e = SBin(op, SDone(left, left_type, e.left.line), e.right if op == "-" else
                      SDone(right, right_type, e.right.line), e.line)
+        if op in ("//", "%"):
+            left = self.check(local, e.left, nat)
+            right = self.check(local, e.right, nat)
+            self.require_nonzero(local, right, e)
+            entry = self.hidden("%div" if op == "//" else "%mod")
+            return apps(Const(entry.name), [left, right]), nat
         if op in ("+", "*"):
             left = self.check(local, e.left, nat)
             right = self.check(local, e.right, nat)
             return apps(Const(self.operator(op, e.line)), [left, right]), nat
         if op == "-":
-            if not isinstance(e.right, SNum):
-                self.fail(e.line, "only n - <literal> is checked; use monus(n, m) otherwise")
             machine = self.machine(local)
             left = self.check(local, e.left, nat)
+            if not isinstance(e.right, SNum):
+                return self.difference(local, left, self.check(local, e.right, nat), e), nat
             value = machine.evaluate(left, local.env)
             number = machine.literal(value)
             if number is not None and number >= e.right.value:
@@ -1487,11 +2445,7 @@ class Elaborator:
             for _ in range(e.right.value):
                 value = machine.force(value)
                 if not (isinstance(value, VCon) and value.name == "suc" and len(value.args) == 1):
-                    self.fail(
-                        e.line,
-                        f"n - {e.right.value} is checked only where n is known to be at least "
-                        f"{e.right.value}; match on it first or use monus",
-                    )
+                    return self.difference(local, left, NatLit(e.right.value), e), nat
                 value = value.args[0]
             return machine.quote(value, local.depth), nat
         if op in ("<", "<=", ">", ">="):
@@ -1510,9 +2464,82 @@ class Elaborator:
             return term, boolean
         if op in ("and", "or"):
             left = self.check(local, e.left, boolean)
+            # Python reads the right side only when the left one leaves it open.
+            right = self.told(local, left, "true" if op == "and" else "false", e.right, boolean)
+            if right is not None:
+                term, _ = right
+                if uses_last(term):
+                    cases = [term, Const("false")] if op == "and" else [Const("true"), term]
+                    term = self.by_cases(local, boolean, Const("Bool"), left, cases)
+                else:
+                    term = raised(term, -1)
+                return apps(Const(self.operator(op, e.line)), [left, term]), boolean
             right = self.check(local, e.right, boolean)
             return apps(Const(self.operator(op, e.line)), [left, right]), boolean
         self.fail(e.line, f"operator {op} is outside the checked fragment")
+
+    def difference(self, local, left, right, e):
+        """``left - right``, which is a natural number only if ``left`` is not smaller."""
+        left, right = self.solved(local, left), self.solved(local, right)
+        if not (contains_meta(left) or contains_meta(right)):
+            enough = apps(Const(self.operator("<=", e.line)), [right, left])
+            if self.shown(local, enough, e.line)[0] is not None:
+                return apps(Const(f"{self.session.prelude_module}.monus"), [left, right])
+        shown = _brief(left, local, "the left side"), _brief(right, local, "the right side")
+        self.fail(
+            e.line,
+            f"{shown[0]} - {shown[1]} is checked only where {shown[0]} is known to be at least "
+            f"{shown[1]}; test it first or use monus",
+        )
+
+    def require_nonzero(self, local, divisor, e):
+        """Python raises for a zero divisor, so there must not be one."""
+        divisor = self.solved(local, divisor)
+        machine = self.machine(local)
+        value = machine.force(machine.evaluate(divisor, local.env))
+        if isinstance(value, VCon) and value.name == "suc":
+            return
+        if not (isinstance(value, VCon) or contains_meta(divisor)):
+            positive = apps(Const(self.operator("<", e.line)), [NatLit(0), divisor])
+            if self.shown(local, positive, e.line)[0] is not None:
+                return
+        self.fail(
+            e.line,
+            f"{_brief(divisor, local, 'the divisor')} must be shown not to be 0; test it with if or assert first",
+        )
+
+    def equations(self, local, line):
+        """The names around the current place that prove equations of numbers or truth values."""
+        machine = self.kernel.machine(local.ctx)
+        found = []
+        for name, (value, type_value) in local.scope.items():
+            if name.startswith("%") or name in local.erased:
+                continue
+            if type_value is None:
+                type_value = self.kernel.type_of_value(local.ctx, value)
+            type_value = machine.force(type_value)
+            if isinstance(type_value, VData) and type_value.name == f"{self.session.prelude_module}.Eq":
+                carrier = machine.force(type_value.args[0])
+                if isinstance(carrier, VData) and carrier.name in ("Nat", "Bool"):
+                    found.append(SName(name, line))
+        return tuple(found)
+
+    def refute(self, local, goal, node):
+        """The end of a path that nothing may reach: its facts must clash."""
+        line = node.line
+        facts = self.equations(local, line)
+        linear = SCall(SName("%linear", line), facts, line)
+        try:
+            return self.leaf(local, SCall(SName("%absurd", line), (linear,), line), goal)
+        except ElabError as error:
+            first = error
+        follows = SCall(SName("%true_is_not_false", line), (SCall(SName("%follows", line), facts, line),), line)
+        try:
+            return self.leaf(local, SCall(SName("%absurd", line), (follows,), line), goal)
+        except ElabError:
+            shown = "to hold" if node.what == "assertion" else "never to be reached"
+            first.message = f"this {node.what} is not shown {shown}: {first.message}"
+            raise first from None
 
     # -- statements and case trees -------------------------------------------
 
@@ -1521,34 +2548,62 @@ class Elaborator:
             self.fail(line, "this path does not return a value")
         first = statements[0]
         rest = statements[1:]
-        if isinstance(first, SReturn):
+        if isinstance(first, SUnpack):
+            return self.body(self.unpack(local, first), rest, goal, line)
+        if isinstance(first, SRemember):
+            term, type_value = self.standalone(local, first.value)
+            scope = dict(local.scope)
+            machine = self.kernel.machine(local.ctx)
+            scope[first.name] = (machine.evaluate(term, local.env), type_value)
+            motive = machine.quote(goal, local.depth + 1)
+            inner = local.with_scope(local.ctx, scope).push("_let", type_value, visible=False)
+            return With(term, motive, self.body(inner, rest, goal, line), ())
+        if isinstance(first, (SFor, SWhile)):
+            return self.loop(local, first, rest, goal)
+        if isinstance(first, (SReturn, SNext, SStay, SBreak, SContinue)):
             if rest:
                 self.fail(rest[0].line, "this statement can never run")
-            if self._is_special(local, first.value, "impossible"):
+            self.paths += 1
+            if self.paths > PATH_LIMIT:
+                self.fail(first.line, f"this function has more than {PATH_LIMIT} paths; "
+                                      f"move a part of it into a function of its own")
+            if isinstance(first, SReturn) and self._is_special(local, first.value, "impossible"):
                 return self.impossible(local, first.value)
+            if self.frame is not None or not isinstance(first, SReturn):
+                return self.round_end(local, first, goal)
             return Leaf(self.leaf(local, first.value, goal))
+        if isinstance(first, SRefute):
+            return Leaf(self.refute(local, goal, first))
         if isinstance(first, SLet):
             return self.let(local, first, rest, goal)
         if isinstance(first, SMatch):
-            if rest:
-                self.fail(rest[0].line, "every case must return; nothing may follow a match")
-            return self.match(local, first, goal)
-        if isinstance(first, SIfStmt):
-            if first.orelse and rest:
+            if rest and closes((first,)):
                 self.fail(rest[0].line, "this statement can never run")
-            orelse = first.orelse if first.orelse else rest
-            if not orelse:
+            return self.joined_if_long(local, first, rest, goal) or self.match(local, first, goal, rest)
+        if isinstance(first, SIfStmt):
+            if rest and closes((first,)):
+                self.fail(rest[0].line, "this statement can never run")
+            if not first.orelse and not rest:
                 self.fail(first.line, "the false branch of this if does not return a value")
+            joined = self.joined_if_long(local, first, rest, goal)
+            if joined is not None:
+                return joined
             as_match = SMatch(
                 (first.test,),
                 (
                     SCase((PBool(True, first.line),), first.then, first.line),
-                    SCase((PBool(False, first.line),), orelse, first.line),
+                    SCase((PBool(False, first.line),), first.orelse, first.line),
                 ),
                 first.line,
             )
-            return self.match(local, as_match, goal)
+            return self.match(local, as_match, goal, rest)
         self.fail(getattr(first, "line", line), "this statement is outside the checked fragment")
+
+    def joined_if_long(self, local, first, rest, goal):
+        """One reading of ``rest`` for all cases of ``first``, if there are many paths."""
+        if not rest or path_count((first,))[0] < 2 or sum(path_count((first, *rest))) <= JOIN_ABOVE:
+            return None
+        return self.joined(local, first, rest, goal)
 
     def let(self, local, node, rest, goal):
         """``name = value``: the name stands for the value from here on.
@@ -1559,25 +2614,51 @@ class Elaborator:
         """
         if not rest:
             self.fail(node.line, "this path does not return a value")
-        if node.name in local.scope:
-            self.fail(node.line, f"{node.name} already has a value here; choose another name")
+        if node.name in local.erased:
+            self.fail(node.line, f"{node.name} is a type parameter and cannot be assigned")
         self._require_unbound(local, node.name, node.line)
-        if node.type is None:
+        declared = node.type
+        if declared is None and node.name in local.scope:
+            # An annotated name keeps its annotation, read with the values of now.
+            declared = local.declared.get(node.name)
+        if declared is not None:
+            local = local.declare({node.name: declared})
+        if declared is None:
             if isinstance(node.value, SLambda):
                 self.fail(node.line, f"a local function needs its type: {node.name}: Fn[A, B] = ...")
             term, type_value = self.standalone(local, node.value)
         else:
-            type_term, _ = self.type_leaf(local, node.type)
+            type_term, _ = self.type_leaf(local, declared)
             type_value = self.kernel.machine(local.ctx).evaluate(type_term, local.env)
             term = self.leaf(local, node.value, type_value)
+            if term is None:
+                # Go on for the goals further down, knowing only its type.
+                inner = local.capture(node.value).push(node.name, type_value)
+                return self.body(inner, rest, goal, node.line)
         machine = self.kernel.machine(local.ctx)
         value = machine.evaluate(term, local.env)
         motive = machine.quote(goal, local.depth + 1)
         inner = local.capture(node.value).push("_let", type_value, visible=False)
         scope = dict(inner.scope)
+        if self._is_proof(local, type_value):
+            # Which proof it is never matters, and its value can be very large.
+            value = var(local.depth)
         scope[node.name] = (value, type_value)
         tree = self.body(inner.with_scope(inner.ctx, scope), rest, goal, node.line)
+        if self.lifting == DECIDED and isinstance(tree, Leaf) and tree.body is not None:
+            return Leaf(App(Lam("_let", machine.quote(type_value, local.depth), tree.body), term))
         return With(term, motive, tree, ())
+
+    def _is_proof(self, local, type_value):
+        """Whether the members of a type are proofs of equations."""
+        machine = self.kernel.machine(local.ctx)
+        depth = local.depth
+        type_value = machine.force_type(type_value)
+        while isinstance(type_value, VPi):
+            type_value = machine.force_type(machine.apply_closure(type_value.closure, var(depth)))
+            depth += 1
+        prelude = self.session.prelude_module
+        return isinstance(type_value, VData) and type_value.name in (f"{prelude}.Eq", f"{prelude}.Empty")
 
     def _require_unbound(self, local, name, line):
         if name in local.captured:
@@ -1592,7 +2673,10 @@ class Elaborator:
             return False
         if expression.fn.name in local.scope or expression.fn.name in self.assigned:
             return False
-        entry = self.scope.get(expression.fn.name)
+        name = expression.fn.name
+        if name in ("%linear", "%follows"):
+            return special == name[1:]
+        entry = self.scope.get(name)
         return entry is not None and entry.kind == "special" and entry.special == special
 
     def impossible(self, local, expression):
@@ -1644,7 +2728,8 @@ class Elaborator:
     def _short(name):
         return name.rsplit(".", 1)[-1]
 
-    def match(self, local, node, goal):
+    def match(self, local, node, goal, rest=()):
+        """The cases of ``node``; ``rest`` follows each one that does not return."""
         columns = []
         wrappers = []
         for subject in node.subjects:
@@ -1656,22 +2741,109 @@ class Elaborator:
                     self.require_present(local, subject.name, subject.line)
                     value = candidate
             if value is None:
-                local, goal, columns, wrapper = self.generalize(local, subject, goal, columns)
-                wrappers.append(wrapper)
-                value = var(wrapper[3])
+                local, goal, columns, added, value = self.generalize(local, subject, goal, columns)
+                wrappers.extend(added)
             columns.append(value)
         local = local.capture(node.subjects)
         rows = [
-            _Row([self.pattern(pattern) for pattern in case.patterns], case.body, {}, case.line, _Fate())
+            _Row([self.pattern(pattern) for pattern in case.patterns],
+                case.body if closes(case.body) else case.body + tuple(rest), {}, case.line, self.fate(case))
             for case in node.cases
         ]
         tree = self.compile(local, columns, rows, goal, node.line)
-        for row in rows:
-            if row.fate.impossible and not row.fate.reached:
-                self.fail(row.line, f"case {row.fate.impossible} is impossible here; remove it")
+        if wrappers:
+            call = self.lift(local, tree, goal, wrappers)
+            if call is not None:
+                return call
         for term, motive, rebinds, _ in reversed(wrappers):
             tree = With(term, motive, tree, rebinds)
         return tree
+
+    def fate(self, case):
+        """What became of ``case`` in every copy of the code around it."""
+        return self.fates.setdefault(id(case), (case, _Fate()))[1]
+
+    def require_possible(self):
+        """Reject a case that is impossible wherever its code was used."""
+        for case, fate in self.fates.values():
+            if fate.impossible and not fate.reached:
+                self.fail(case.line, f"case {fate.impossible} is impossible here; remove it")
+
+    def lift(self, local, tree, goal, wrappers):
+        """Declare the cases of computed values as a function and call it."""
+        if self.lifting == PLAIN or self.goals:
+            return None
+        if self.lifting == DECIDED:
+            return self.decided(local, tree, goal, wrappers)
+        outer_size = wrappers[0][3]
+        passed, shown = {}, []
+        for term, _, rebinds, level in wrappers:
+            # What a known condition called must stay in this function.
+            if local.ctx.names[level] == "_let" or any(original < outer_size for original, _ in rebinds):
+                return None
+            passed[level] = lowered(term, level, outer_size)
+            for position, (original, _) in enumerate(rebinds):
+                passed[level + 1 + position] = passed[original]
+            if local.ctx.names[level] in ("_with", "_loop"):
+                shown.append(level)
+        machine = self.kernel.machine(local.ctx)
+        lift = Lift(self.kernel, local.ctx, outer_size, shown, passed)
+        made = lift.function(tree, machine.quote(goal, local.depth))
+        if made is None:
+            return None
+        type_term, arity, body, order = made
+        arguments = lift.arguments(order)
+        if arguments is None:
+            return None
+        self.simplified = True
+        return Leaf(apps(self.helper(type_term, arity, body)[0], arguments))
+
+    def decided(self, local, tree, goal, wrappers):
+        """The two cases of a condition as arguments of ``decided``.
+
+        A recursive call in a case stays in this function, where its arguments
+        can be compared with the parameters; in a function of its own the parts
+        of a parameter would have lost their connection.
+        """
+        if len(wrappers) != 2 or not isinstance(tree, Split) or len(tree.branches) != 2:
+            return None
+        (refl, _, _, outer), (condition, _, rebinds, level) = wrappers
+        cases = dict(tree.branches)
+        if (
+            local.ctx.names[outer] != "_case"
+            or tree.level != level
+            or len(rebinds) != 1
+            or not all(isinstance(case, Leaf) and case.body is not None for case in cases.values())
+        ):
+            return None
+        condition = lowered(condition, level, outer)
+        carrier = self.kernel.machine(local.ctx).quote(goal, local.depth)
+        if any(place >= outer for place in free_levels(carrier, local.depth)):
+            return None
+        equation = Const(f"{self.session.prelude_module}.Eq", (0,))
+        branches = []
+        for name in ("true", "false"):
+            fact = apps(equation, [Const("Bool"), condition, Const(name)])
+            known = {outer: raised(refl, 1), level: Const(name), level + 1: Var(0)}
+            body = placed(cases[name].body, local.depth, outer + 1, known)
+            branches.append(Lam("_case", fact, body))
+        self.simplified = True
+        carrier = placed(carrier, local.depth, outer, {})
+        universe = self.kernel.sort_of_value(local.ctx, goal)
+        head = Const(f"{self.session.prelude_module}.decided", (universe,))
+        return Leaf(apps(head, [carrier, condition, *branches]))
+
+    def helper(self, type_term, arity, tree):
+        """Declare a part of the current function; returns it and whether it computes."""
+        key = (type_term, arity, tree)
+        if key not in self.made:
+            name = f"{self.current}.part{len(self.made) + 1}"
+            complete = self.kernel.add_helper(name, type_term, arity, tree)
+            if not complete:
+                self.kernel.announce_more(name, type_term, arity)
+                self.lifted.append((name, tree))
+            self.made[key] = Const(name, own_levels(len(self.level_names))), complete
+        return self.made[key]
 
     def generalize(self, local, subject, goal, columns):
         """Abstract the goal and the context over the expression ``subject``.
@@ -1680,10 +2852,45 @@ class Elaborator:
         variable whose type mentions the expression, or mentions a variable
         already copied, gets a copy with the generalized type; names in scope
         then refer to the copies.
+
+        For a condition the context also gets the fact that it has the value
+        of the new variable, under a hidden name that ``linear`` looks at.
+        Returns the new context, goal and columns, and what a ``With`` needs
+        for each variable: the term, the motive, the copies and the level, and
+        the value to distinguish the cases of. A value that is already known to
+        be some constructor stands for itself, so only its case is read.
         """
         term, type_value = self.standalone(local, subject)
         machine = self.kernel.machine(local.ctx)
         target = machine.evaluate(term, local.env)
+        wrappers = []
+        known = machine.force(target)
+        if self._saturated(known):
+            level = local.depth
+            wrappers.append((term, machine.quote(goal, level + 1), (), level))
+            return local.push("_let", type_value, visible=False), goal, columns, wrappers, known
+        fact = None
+        boolean = VData("Bool", ())
+        if (
+            self.module != self.session.prelude_module
+            and machine.force_type(type_value) == boolean
+            and isinstance(machine.force(target), VNeutral)
+        ):
+            fact = local.depth
+            prelude = self.session.prelude_module
+            same = VData(f"{prelude}.Eq", (boolean, target, target), (0,))
+            refl = apps(Const(f"{prelude}.Refl", (0,)), [Const("Bool"), term])
+            # A part of this function that knows the condition was given the
+            # fact, and the copy of the fact has to take its place there.
+            motive, _ = self.abstract(local, goal, machine.evaluate(refl, local.env), fact, {}, fact + 1)
+            wrappers.append((refl, motive, (), fact))
+            local = local.push("_case", same, visible=False)
+            goal = self.kernel.machine(local.ctx).evaluate(motive, local.env)
+            scope = dict(local.scope)
+            scope[f"%case{fact}"] = (var(fact), same)
+            local = local.with_scope(local.ctx, scope)
+            term = raised(term, 1)
+            machine = self.kernel.machine(local.ctx)
         with_level = local.depth
         inner = local.ctx.extend("_with", type_value)
         renaming = {}
@@ -1691,9 +2898,13 @@ class Elaborator:
         for level in range(local.depth):
             if self._context_variable(local, var(level)) is None:
                 continue
-            type_term, changed = self.abstract(
-                local, local.ctx.types[level], target, with_level, renaming, inner.size
-            )
+            if level == fact:
+                sides = [Const("Bool"), machine.quote(target, inner.size), Var(inner.size - 1 - with_level)]
+                type_term, changed = apps(Const(f"{prelude}.Eq", (0,)), sides), True
+            else:
+                type_term, changed = self.abstract(
+                    local, local.ctx.types[level], target, with_level, renaming, inner.size
+                )
             if not changed:
                 continue
             rebinds.append((level, type_term))
@@ -1707,8 +2918,8 @@ class Elaborator:
             for name, (value, _) in local.scope.items()
         }
         new_columns = [self.kernel.rename(inner, column, renaming) for column in columns]
-        wrapper = (term, motive, tuple(rebinds), with_level)
-        return local.with_scope(inner, scope), new_goal, new_columns, wrapper
+        wrappers.append((term, motive, tuple(rebinds), with_level))
+        return local.with_scope(inner, scope), new_goal, new_columns, wrappers, var(with_level)
 
     def _saturated(self, value):
         return isinstance(value, VCon) and len(value.args) == self.sig.constructors[value.name].arity
@@ -1722,10 +2933,12 @@ class Elaborator:
         """
         machine = self.kernel.machine(local.ctx)
         changed = [False]
+        # A call that computes something else than a proof is no part of one.
+        computes = isinstance(target, VNeutral) and isinstance(target.head, HFun) and not machine.proves(target)
 
         def go(value, depth):
-            value = machine.force(value)
-            if machine.conv(value, target, depth):
+            value = machine.read(value)
+            if not (computes and machine.proves(value)) and machine.conv(value, target, depth):
                 changed[0] = True
                 return Var(depth - 1 - with_level)
             number = machine.literal(value) if isinstance(value, VCon) else None
@@ -1779,7 +2992,10 @@ class Elaborator:
                 resolved = ("con", "suc", [resolved], pattern.line)
             return resolved
         if isinstance(pattern, PCon):
-            entry = None if pattern.name in self.assigned else self.scope.get(pattern.name)
+            if pattern.name.startswith("%"):
+                entry = self.hidden(pattern.name)
+            else:
+                entry = None if pattern.name in self.assigned else self.scope.get(pattern.name)
             if entry is None:
                 self.fail(pattern.line, f"{pattern.name} is not defined")
             if entry.kind != "constructor" or entry.name == "suc":
@@ -1864,7 +3080,7 @@ class Elaborator:
         for cname in data.constructors:
             status, refined, new_levels = self.kernel.split_branch(local.ctx, level, cname)
             if status == CLASH:
-                # Another branch may still reach the case, so match() decides.
+                # Another branch may still reach the case, so the end of the declaration decides.
                 for candidate in rows:
                     pattern, _ = self._strip(candidate.patterns[pick], column, candidate.bindings)
                     if pattern[0] == "con" and pattern[1] == cname:
@@ -1899,11 +3115,35 @@ class Elaborator:
             pattern = row.patterns[pick]
             while pattern[0] == "as":
                 pattern = pattern[1]
+            if data.name.startswith("tuple") and pattern[0] == "con" and pattern[1] in ("nil", "cons"):
+                pattern = self._tuple_pattern(pattern, data.nparams, line)
+                row.patterns[pick] = self._inside(row.patterns[pick], pattern)
             if pattern[0] == "con" and pattern[1] not in data.constructors:
                 self.fail(
                     pattern[3] or line,
                     f"{self._short(pattern[1])} is not a constructor of {self._short(data.name)}",
                 )
+
+    @staticmethod
+    def _inside(pattern, core):
+        """``pattern`` with ``core`` below its ``as`` bindings."""
+        names = []
+        while pattern[0] == "as":
+            names.append(pattern[2])
+            pattern = pattern[1]
+        for name in reversed(names):
+            core = ("as", core, name)
+        return core
+
+    def _tuple_pattern(self, pattern, count, line):
+        """Python writes ``(a, b)`` and ``[a, b]`` alike in a pattern."""
+        items, line = [], pattern[3] or line
+        while pattern[0] == "con" and pattern[1] == "cons":
+            items.append(pattern[2][0])
+            pattern = pattern[2][1]
+        if pattern[0] != "con" or len(items) != count:
+            self.fail(line, f"this pattern is not one for a tuple of {count} items")
+        return ("con", f"pack{count}", items, line)
 
     def _specialize(self, rows, pick, cname, fields, column):
         result = []
@@ -1954,7 +3194,7 @@ class Elaborator:
         for parameter in parameters:
             term, _ = self.type_leaf(local, parameter.type)
             value = self.kernel.machine(local.ctx).evaluate(term, local.env)
-            local = local.push(parameter.name, value)
+            local = local.push(parameter.name, value).declare({parameter.name: parameter.type})
             binders.append((parameter.name, term))
         return local, binders
 
@@ -1965,7 +3205,52 @@ class Elaborator:
         return result
 
     def functions(self, group):
-        """Declare functions that may call each other."""
+        """Declare functions that may call each other.
+
+        Case distinctions on computed values become functions of their own
+        where the kernel accepts that.
+        """
+        names = [declaration.name for declaration in group]
+        checked, assigned = len(self.checked), self.assigned
+        first = None
+        for lifting in (PARTS, DECIDED, PLAIN):
+            try:
+                self.declare_functions(group, lifting)
+                return
+            except (ElabError, KernelError, MachineError) as error:
+                if lifting != PLAIN and self.simplified:
+                    first = first or error
+                elif first is not None and self._loops_in(group):
+                    # The plain form of a loop body hides what a proof about it needs.
+                    self.kernel.abort()
+                    raise first
+                else:
+                    raise
+            self.kernel.abort()
+            self.goals = []
+            self.assigned = assigned
+            del self.checked[checked:]
+            for name in names:
+                self.scope.pop(name, None)
+
+    @staticmethod
+    def _loops_in(group):
+        bodies = [declaration.body for declaration in group]
+        return any(isinstance(node, (SFor, SWhile)) for node in _nodes(bodies))
+
+    def _proves(self, result):
+        """Whether a result type says something instead of holding data."""
+        while isinstance(result, Pi):
+            result = result.codomain
+        head, _ = unapply(result)
+        prelude = self.session.prelude_module
+        return isinstance(head, Const) and head.name in (f"{prelude}.Eq", f"{prelude}.Empty")
+
+    def declare_functions(self, group, lifting):
+        self.lifted, self.made, self.fates = [], {}, {}
+        self.simplified, self.frame, self.paths = False, None, 0
+        if self._loops_in(group):
+            self.session.load(LOOPS, self.path, group[0].line)
         headers = []
         level_names = []
         for declaration in group:
@@ -1983,6 +3268,9 @@ class Elaborator:
                 local.erase(parameter.name for parameter in tparams),
                 declaration.params,
             )
+            for parameter in declaration.params:
+                if parameter.default is not None:
+                    self.leaf(local, parameter.default, local.scope[parameter.name][1])
             binders = implicit_binders + binders
             result, _ = self.type_leaf(local, declaration.returns)
             headers.append((local, binders, result))
@@ -2003,6 +3291,8 @@ class Elaborator:
                     leading=len(declaration.tparams) - len(level_names[0]),
                     explicit=len(declaration.params),
                     callable=True,
+                    names=tuple(parameter.name for parameter in declaration.params),
+                    defaults=tuple(parameter.default for parameter in declaration.params),
                 )
                 self.define(declaration.name, entry, declaration.line)
                 entries.append((declaration.name, entry))
@@ -2014,21 +3304,31 @@ class Elaborator:
                     local.scope
                 )
                 goal = self.kernel.machine(local.ctx).evaluate(result, local.env)
+                self.lifting = PLAIN if self._proves(result) else lifting
+                self.current = name
                 bodies.append((name, self.body(local, declaration.body, goal, declaration.line)))
-            self.kernel.finish_functions(bodies)
+            self.require_possible()
+            self.require_no_goals()
+            self.kernel.finish_functions(bodies + self.lifted)
         except Exception:
             for name, _ in entries:
                 del self.scope[name]
             raise
         finally:
             self.assigned = frozenset()
+            self.lifting = PLAIN
         for name, entry in entries:
             self.declared(name, entry)
 
     @staticmethod
     def _bound_names(body):
         """Names that patterns and assignments in ``body`` bind."""
-        return [node.name for node in _nodes(body) if isinstance(node, (PVar, PAs, SLet))]
+        names = [node.name for node in _nodes(body) if isinstance(node, (PVar, PAs, SLet))]
+        return names + [node.target for node in _nodes(body) if isinstance(node, SFor)]
+
+    @staticmethod
+    def _mentions(expression, names):
+        return any(isinstance(node, SName) and node.name in names for node in _nodes(expression))
 
     def constant(self, declaration):
         self.reserve(declaration.name, declaration.line)
@@ -2037,6 +3337,7 @@ class Elaborator:
         type_term, _ = self.type_leaf(local, declaration.type)
         goal = self.kernel.machine(local.ctx).evaluate(type_term, ())
         body = self.leaf(local, declaration.value, goal)
+        self.require_no_goals()
         name = self.qualified(declaration.name)
         self.kernel.add_function(name, type_term, 0, Leaf(body))
         entry = Global("function", name, callable=False)
@@ -2152,6 +3453,7 @@ class Elaborator:
                         positions=positions,
                         leading=len(constructor.tparams) - nlevels,
                         explicit=len(constructor.fields),
+                        names=tuple(parameter.name for parameter in constructor.fields),
                     )
                     entries.append((constructor, ctype, entry))
                 needed.append(need)

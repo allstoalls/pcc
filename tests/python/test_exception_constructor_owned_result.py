@@ -158,16 +158,12 @@ def _producer_contract(module, symbol, has_argument):
     assert consumed, "exact exception output root must reach its retaining call-argument consumer"
     assert any(called(ins, "py_err_occurred") for ins in path)
     if argument is not None:
-        releases = [ins for ins in path if called(ins, "pcc_gc_foreign_lease_release")
-                    and slot(args(ins)[0]) == argument]
-        assert releases
-        token = args(releases[0])[1]
-        assert any(called(ins, "pcc_gc_foreign_lease_acquire") and ins.data[0] == token
-                   and slot(args(ins)[0]) == argument for _, _, ins in rows)
+        # One collector: the operand root takes no address lease.
+        assert not any(called(ins, "pcc_gc_foreign_lease_acquire")
+                       or called(ins, "pcc_gc_foreign_lease_release") for _, _, ins in rows)
         clears = [ins for ins in path if called(ins, "pcc_gc_store_root")
                   and args(ins)[1] == "null" and slot(args(ins)[0]) == argument]
         assert len(clears) == 1
-        assert path.index(releases[0]) < path.index(clears[0])
     assert any(called(ins, "py_tls_exc_swap_slot") for _, _, ins in rows)
     addresses.assert_frame_exits()
 
@@ -193,7 +189,7 @@ def test_exception_constructor_actual_producer_slots(tmp_path, monkeypatch, expr
 def test_exception_constructor_shadow_routes_stay_unchanged(tmp_path, monkeypatch, source):
     _, text = _emit(tmp_path, monkeypatch, source)
     body = _body(text)
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_value_roots(" in body
     assert not re.search(r"@py_exc_new(?:_with_value)?\(i64 2,", body)
 
 

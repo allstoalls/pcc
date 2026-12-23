@@ -63,7 +63,7 @@ def test_float_raise_keeps_cleanup_and_caller_error_dispatch(tmp_path):
     assert re.search(r'call double[^\n]*@user_float_error_return_maybe_fail\(i1 1\)\n'
                      r'[^\n]*@py_err_occurred\(\)', main)
     assert '@py_exc_match_handler(' in main
-    assert '@py_obj_call_slots(' in main
+    assert '@py_obj_call_vector_borrowed_roots(' in main
     assert not re.search(r'call[^\n]*@py_cpy_', text)
 
 

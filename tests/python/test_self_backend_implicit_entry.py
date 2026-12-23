@@ -23,7 +23,7 @@ from pcc.backend.self_backend_dispatch import emit_self_asm
     "define i32 @add(i32 %0) {\n  %2 = add i32 %0, 1\n  ret i32 %2\n}\n"
     "define i32 @main() {\n  %value = call i32 @add(i32 41)\n"
     "  ret i32 %value\n}\n",
-])
+], ids=("constant", "phi_of_the_entry", "called_function"))
 def test_implicit_entry_compiles_and_executes(tmp_path, source):
     ir = 'target triple = "arm64-apple-darwin"\n' + source
     sections, undefined = assemble_file(emit_self_asm(ir))

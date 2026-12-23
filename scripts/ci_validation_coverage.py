@@ -206,7 +206,7 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root):
     coverage = dict(schema=1, context=current, host=HOSTS[platform], manifest_sha256=manifest_sha,
                     scope='domain' if complete else 'owned-modules', **partition)
     require(read(directory / 'ownership-manifest.json') == manifest, 'frozen ownership manifest differs')
-    require(receipt.get('transfers') == [dict(row, status='TRANSFER_PENDING') for row in partition['transfers']],
+    require(receipt.get('transfers') == owners.transfer_records(partition['transfers']),
             'transfer declarations differ')
     require(receipt.get('coverage') == coverage, 'coverage declaration differs from tracked owners/raw evidence')
     tool_evidence(directory, partition['obligations'], platform)
@@ -265,13 +265,15 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root):
 
 
 def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
-    result = {'schema': 1, 'status': 'FAIL', 'errors': [], 'obligations': [], 'unresolved': [], 'campaigns': []}
+    result = {'schema': 1, 'status': 'FAIL', 'errors': [], 'obligations': [], 'unresolved': [], 'campaigns': [],
+              'complete_pytest': []}
     try:
         current = context(os.environ if environ is None else environ)
         result['context'] = current
         manifest, manifest_sha = owners.read_manifest(root)
         result['manifest_sha256'] = manifest_sha
-        planned = validate_plan(read(plan_path), manifest, manifest_sha, current)
+        source_plan = read(plan_path)
+        planned = validate_plan(source_plan, manifest, manifest_sha, current)
         source = runner.identity()
         require(source.get('sha') == current['sha'], 'checkout differs from plan source')
         expected = {f"coverage-{item['domain']}-{item['lane']}-{item['platform']}-{current['sha']}-{current['run_attempt']}": item
@@ -289,7 +291,7 @@ def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
                 result['errors'].append(name + ': ' + str(error))
                 result['unresolved'].append(dict(item, status='UNRESOLVED', reason=str(error)))
-        for domain in read(plan_path)['domains']:
+        for domain in source_plan['domains']:
             inventories = [witness['rows'] for key, witness in accepted.items()
                            if key[0] == domain and key[2] == manifest['default_platform']]
             def stable_inventory(rows):
@@ -301,6 +303,19 @@ def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
                 if authority is None:
                     continue
                 for obligation in authority['partition']['obligations']:
+                    if obligation['platform'] in owners.COMPLETE_PYTEST_PLATFORMS:
+                        # No source evidence exists. ci_pytest_coverage.py reads the
+                        # reports of that platform and requires the pass there. The
+                        # plan starts the complete pytest only with the legacy gates.
+                        row = dict(obligation, owner='complete pytest on ' + obligation['platform'])
+                        if source_plan.get('legacy') is True:
+                            row['status'] = 'OWNED_BY_COMPLETE_PYTEST'
+                            result['complete_pytest'].append(row)
+                        else:
+                            row.update(status='UNRESOLVED', reason='this run plans no complete pytest')
+                            result['unresolved'].append(row)
+                        result['obligations'].append(row)
+                        continue
                     key = (domain, lane, obligation['platform'])
                     witness = accepted.get(key)
                     node = obligation['nodeid']
@@ -323,7 +338,7 @@ def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
                                 for row in rows if row['file'] in owned_files]
                     require(metadata(authority['rows']) == metadata(witness['rows']), 'cross-platform raw inventory drift')
         if not result['errors'] and not result['unresolved']:
-            result['status'] = 'PASS'
+            result['status'] = 'COMPLETE_PYTEST_PENDING' if result['complete_pytest'] else 'PASS'
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         result['errors'].append(type(error).__name__ + ': ' + str(error))
     return result
@@ -337,7 +352,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     result = reconcile(args.plan, args.artifacts)
     runner.save(args.out, result)
-    return 0 if result['status'] == 'PASS' else 1
+    # The tests that wait for the complete pytest have a gate of their own.
+    return 0 if result['status'] in ('PASS', 'COMPLETE_PYTEST_PENDING') else 1
 
 
 if __name__ == '__main__':

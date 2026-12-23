@@ -27,6 +27,7 @@ from pcc.unsafe import (
 fflush = extern("fflush", (c_ptr,), c_int32)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 platform_exit = extern("pcc_platform_exit", (c_int,), c_void)
+py_signal_mark_main_thread = extern("py_signal_mark_main_thread", (), c_void)
 
 
 define_global_i32("py_runtime_program_argc", 0)
@@ -38,6 +39,8 @@ define_global_ptr_null("py_runtime_program_args_hook")
 
 @c_abi_export("py_set_program_args")
 def py_set_program_args(argc: int, argv: object) -> None:
+    # Called first by the program's main function, on its main thread.
+    py_signal_mark_main_thread()
     executable = null()
     if argc > 0 and not ptr_is_null(argv):
         executable = load_ptr(argv, 0)

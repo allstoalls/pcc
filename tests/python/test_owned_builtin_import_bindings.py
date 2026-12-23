@@ -256,7 +256,7 @@ def test_cross_module_import_values_share_the_runtime_cache(tmp_path, monkeypatc
     output = tmp_path / "cross-module.ll"
     compile_python_multi(paths, str(output), module_names=names, entry_module="app",
                          emit_llvm_only=True, backend="self",
-                         ir_scaffold_mode="on")
+                         ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     text = output.read_text()
     # Each module publishes its wrapper candidate; the runtime keeps the first.
     assert len(re.findall(r"\bcall\b[^\n]*@py_builtin_function_publish\(", text)) >= 3

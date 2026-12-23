@@ -271,6 +271,11 @@ class AttrStoreLoweringMixin:
                     )
                     self._emit_post_call_err_check(target.span, release_on_error=release_on_error)
                     return
+                if builtin_module == "sys" and target.name == "path":
+                    # One list for the whole program, as the streams are.
+                    self.builder.call(self.runtime["py_sys_path_set"], [value_obj])
+                    self._emit_post_call_err_check(target.span, release_on_error=release_on_error)
+                    return
                 gv = self._native_module_attr_global(builtin_module, target.name)
                 old_value = self.builder.load(
                     gv,

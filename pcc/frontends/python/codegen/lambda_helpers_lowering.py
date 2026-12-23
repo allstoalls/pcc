@@ -37,7 +37,9 @@ from pcc.frontends.python.codegen.class_body_scope import (
     enter_class_nested_scope,
     leave_class_nested_scope,
 )
+from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.generator_lowering import function_qualname
+from pcc.frontends.python.codegen.hoist_predicates import _YIELD_SENTINELS
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
@@ -383,6 +385,8 @@ class LambdaHelperLoweringMixin:
                         "...",
                         "*",
                         "__starred__",
+                        "_walrus",
+                        "__walrus__",
                         "**",
                     )
                 ):
@@ -405,6 +409,30 @@ class LambdaHelperLoweringMixin:
         free_vars: set[str] = set()
         collect(expr.body, set(param_names), free_vars)
         return free_vars
+
+    def _lambda_name_is_global(self, name: str) -> bool:
+        """Whether a name without a binding in scope is looked up in the
+        module when the lambda runs, as in CPython: ``lambda: Later`` finds
+        what the module binds by then, or raises NameError. A local of the
+        enclosing function that has no slot here is no such name."""
+        if getattr(self, "_freestanding_module", False) or getattr(self, "_runtime_port_module", False):
+            return False
+        if name in _YIELD_SENTINELS:
+            return False
+        if name in getattr(self, "_lambda_lexical_shadow_names", set()):
+            return False
+        # A compiler namespace is bound but is no run-time object, and a host
+        # that records no imports cannot tell such a name from an unbound one.
+        namespaces = getattr(self, "_extern_bindings", None)
+        if namespaces is None or name in namespaces:
+            return False
+        enclosing = getattr(self, "current_func_def", None)
+        if not isinstance(enclosing, FuncDef):
+            return True
+        for param in enclosing.args:
+            if param.name == name:
+                return False
+        return name not in function_local_bindings(enclosing)
 
     def _emit_lambda_adapter_name_root(self, expr, label):
         """Copy only an exact owning slot in the currently active adapter."""
@@ -437,6 +465,21 @@ class LambdaHelperLoweringMixin:
             return output
         return None
 
+    def _names_unbound_global(self, name) -> bool:
+        """Whether ``name`` is a global that no statement of the source binds.
+
+        As in a function body, reading it consults the module's namespace when
+        the lambda runs and raises NameError when it is absent. A name the
+        source does bind, but that has no value here, is a variable or a
+        compile-time namespace the lambda cannot read.
+        """
+        if name in _YIELD_SENTINELS:
+            return False
+        if (self.current_func_def is not None
+                and name in function_local_bindings(self.current_func_def)):
+            return False
+        return not self.class_lowering.module_binding_counts().get(name)
+
     def _maybe_emit_native_lambda_func(
         self, expr: Lambda, rejection: Optional[list] = None,
     ) -> Optional[ir.Value]:
@@ -449,7 +492,13 @@ class LambdaHelperLoweringMixin:
         # The separators ``*`` and ``/`` are entries with an empty name.
         formals = tuple(p for p in expr.params if p.name != "")
         param_names = [p.name for p in formals]
-        free_vars = self._lambda_free_vars(expr, param_names)
+        # What the body binds with ``:=``: its own locals, or a parameter again.
+        rebound_names = walrus_target_names(expr.body)
+        local_names = sorted(rebound_names.difference(param_names))
+        if rebound_names and _nested_lambda_reads(expr.body, rebound_names):
+            _record_native_lambda_rejection(rejection, "rebound-capture")
+            return None
+        free_vars = self._lambda_free_vars(expr, param_names + local_names)
         # In a class body the lambda's free names do not see the body's
         # bindings; its defaults do (class_body_scope.py).
         capture_env = class_nested_scope_env(self)
@@ -479,7 +528,9 @@ class LambdaHelperLoweringMixin:
             getattr(self, "_native_builtin_value_aliases", {}).keys()
         )
         for fv in free_vars:
-            if fv not in capture_env and fv not in module_names:
+            if (fv not in capture_env and fv not in module_names
+                    and not self._names_unbound_global(fv)
+                    and not self._lambda_name_is_global(fv)):
                 _record_native_lambda_rejection(rejection, "free-variable")
                 return None
         free_var_names = tuple(sorted(fv for fv in free_vars if fv in capture_env))
@@ -488,6 +539,9 @@ class LambdaHelperLoweringMixin:
             or self._is_valueclass_payload_type(capture_env[name][2])
             for name in free_var_names
         )
+        if legacy_adapter and rebound_names:
+            _record_native_lambda_rejection(rejection, "assignment-expression")
+            return None
         qualname = self._native_lambda_qualname()
 
         if not hasattr(self, "_native_lambda_func_counter"):
@@ -527,7 +581,9 @@ class LambdaHelperLoweringMixin:
         saved_ownership_state = _swap_in_fresh_ownership_state(self)
         saved_adapter_scope = getattr(self, "_lambda_adapter_root_scope", None)
         saved_locals_scope = getattr(self, "_lambda_locals_scope", None)
-        self._lambda_locals_scope = (adapter, tuple(param_names), tuple(free_var_names), expr.body)
+        self._lambda_locals_scope = (
+            adapter, tuple(param_names + local_names), tuple(free_var_names), expr.body,
+        )
         saved_enclosing_qualname = self._lambda_enclosing_qualname
 
         entry = adapter.append_basic_block(name="entry")
@@ -599,7 +655,20 @@ class LambdaHelperLoweringMixin:
                 self.env[name] = (slot, _CSTR, DynType(name="dyn"))
                 bindings.append((name, slot))
 
-            self._lambda_adapter_root_scope = (adapter, tuple(bindings))
+            rebound_slots = {}
+            for name in local_names:
+                slot = self._new_slot_call_root("lambda.local." + name)
+                roots.append(slot)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self.env[name] = (slot, _CSTR, DynType(name="dyn"))
+                self._ensure_owned_local_flag(".bound." + name)
+                rebound_slots[name] = slot
+            for name, slot in bindings:
+                if name in rebound_names:
+                    rebound_slots[name] = slot
+
+            self._lambda_adapter_root_scope = (adapter, tuple(bindings), rebound_slots)
             try:
                 result_root = self._emit_slot_call_operand(expr.body, "lambda.body.result")
                 roots.append(result_root)
@@ -1267,6 +1336,45 @@ class LambdaHelperLoweringMixin:
             name=self._fresh(f"cpy.{sym_base}"),
         )
         return self._mark_owned_cpy_value(result)
+
+
+def _nested_lambda_reads(node, names, inside: bool = False) -> bool:
+    """Whether a lambda within ``node`` reads one of ``names`` from outside it.
+
+    A lambda copies what it captures when it is created, which is the
+    enclosing lambda's value only while nothing binds the name again.
+    """
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            if _nested_lambda_reads(item, names, inside):
+                return True
+        return False
+    if isinstance(node, Name):
+        return inside and node.ident in names
+    in_body = names
+    if isinstance(node, Lambda):
+        in_body = set(names)
+        for param in node.params:
+            in_body.discard(param.name)
+        in_body.difference_update(walrus_target_names(node.body))
+    for field in _dataclass_field_names(node):
+        if field in ("span", "ty"):
+            continue
+        value = _dataclass_field_value(node, field, None)
+        if field == "body" and isinstance(node, Lambda):
+            if _nested_lambda_reads(value, in_body, True):
+                return True
+        elif _nested_lambda_reads(value, names, inside):
+            return True
+    return False
+
+
+def lambda_local_slot(host, name: str):
+    """The root slot of a name the lambda being lowered binds with ``:=``."""
+    scope = getattr(host, "_lambda_adapter_root_scope", None)
+    if scope is None or scope[0] is not host.current_function:
+        return None
+    return scope[2].get(name)
 
 
 def _record_native_lambda_rejection(rejection: Optional[list], code: str) -> None:

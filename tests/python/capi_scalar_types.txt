@@ -40,6 +40,10 @@ TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
 TypeError: must be real number, not scalarprobe.Letters
 TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
 TypeError: must be real number, not scalarprobe.Pair TypeError: type scalarprobe.Pair doesn't define __trunc__ method
+True True False
+FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/x' ["text", 2.25, {"text": 2.25}]
+TypeError: Object of type Pair is not JSON serializable error: required argument is not an integer b'\x02\x00\x00\x00'
+[20, 10, 0] TypeError: 'scalarprobe.Pair' object is not reversible TypeError: unsupported format string passed to scalarprobe.Pair.__format__
 (1.5-2j) 1.5 -2.0 (1.5+2j) (1.5-2j) complex
 (2.5-2j) (2.5-2j) (-1.75-6j) (1.5-3j) (0.75-1j) (-1.75-6j) (-1.5+2j) (1.5-2j) 5.0 False True True
 '(1.5-2j)' '(1.5-2j)' '2j'

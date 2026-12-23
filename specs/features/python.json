@@ -538,7 +538,7 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A class whose single-inheritance chain ends at a base bound by a CPython-backed import calls super().__init__(...) as Base.__init__(receiver, ...): native class creation leaves that base out of the native MRO, so the next __init__ is the base's own and the call takes the explicit call's CPython path. Strict no-libpython compilation turns the method into the same fail-closed stub, so a standalone pcc --python-library compile of a package module whose sibling import is unresolved now succeeds; the closed-world build binds the sibling's native class and runs its initializer. Several bases stay an explicit error; a threading.Thread base is rejected by python.classes.owned-module-bases, and a base bound by assignment is a run-time base (python.classes.module-runtime-bases) whose super() follows the run-time MRO. Host-pcc0 IR obligations, a standalone library compile and a closed-world native program matched with CPython are present; native-pcc1 acceptance is unrecorded.",
+      "scope": "A class whose single-inheritance chain ends at a base bound by a CPython-backed import calls super().__init__(...) as Base.__init__(receiver, ...): native class creation leaves that base out of the native MRO, so the next __init__ is the base's own and the call takes the explicit call's CPython path. Strict no-libpython compilation turns the method into the same fail-closed stub, so a standalone pcc --python-library compile of a package module whose sibling import is unresolved now succeeds; the closed-world build binds the sibling's native class and runs its initializer. Several bases stay an explicit error; a threading.Lock base is rejected by python.classes.owned-module-bases, and a base bound by assignment is a run-time base (python.classes.module-runtime-bases) whose super() follows the run-time MRO. Host-pcc0 IR obligations, a standalone library compile and a closed-world native program matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:26c288395b98144e55fedf043f4f0a32d76c930b93fdfa4f380b8b89fc234c86",
@@ -602,7 +602,7 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Thread, threading.local, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. A typing.NamedTuple base with an unsupported class body retains this diagnostic. Field-only named tuples use the tuple factory. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers or the runtime classes abc.ABC and abc.ABCMeta.",
+      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Lock, threading.Event, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. A typing.NamedTuple base next to another base retains this diagnostic. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers, the runtime classes abc.ABC and abc.ABCMeta or the classes of a compiled provider such as threading.Thread and threading.local.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_owned_module_class_bases.py::test_owned_module_name_without_a_native_class_is_rejected",
@@ -2538,12 +2538,12 @@
     },
     {
       "id": "python.typing.namedtuple-fields",
-      "title": "Field-only NamedTuple classes",
+      "title": "NamedTuple classes",
       "chapter_ids": [
         "compound.class-definitions",
         "library.typing-namedtuple"
       ],
-      "scope": "A module-level class with one unambiguously imported typing.NamedTuple base and an ordered list of field annotations binds a real tuple subclass. Positional and keyword construction, field access, unpacking, replacement and argument errors use collections.namedtuple. This scope excludes defaults, additional class statements, decorators, generic parameters and annotation introspection.",
+      "scope": "A class with one unambiguously imported typing.NamedTuple base binds a real tuple subclass, at module level and inside a function or a class. Its fields may have defaults, and its body may define methods, other class attributes and a docstring. Positional and keyword construction, field access, unpacking, replacement and argument errors use collections.namedtuple. A field annotated in a compound statement of the body is rejected. This scope excludes further bases such as Generic, type parameters and annotation introspection.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:640db74cc4f42dd287222dcd9217678269c742197a6b3c9a9c60c08f6c2adf7e",

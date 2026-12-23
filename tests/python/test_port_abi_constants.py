@@ -93,6 +93,8 @@ PUBLIC_TYPE_TAG_VALUES = set(PUBLIC_TYPE_TAGS.values())
 # weakening the scanner.
 PRIVATE_TAG_DOMAINS: set[tuple[str, str]] = {
     ("py_exc_table.py", "py_exc_builtin_class"),
+    # PyMemberDef.type, a Py_T_* code at the offset of an object's type tag.
+    ("py_capi_type_runtime.py", "_spec_member_offsets"),
 }
 
 # This is deliberately a finite ownership boundary, not a repository-wide

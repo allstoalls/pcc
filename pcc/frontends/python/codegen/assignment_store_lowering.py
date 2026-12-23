@@ -11,6 +11,7 @@ from pcc.frontends.python.py_ast import (
     Attr,
     DynType,
     Expr,
+    FloatType,
     IntType,
     ListExpr,
     Name,
@@ -35,6 +36,7 @@ from pcc.frontends.python.codegen.attr_store_lowering import (
     emit_rooted_attribute_store,
     rooted_attribute_store,
 )
+from pcc.frontends.python.function_annotations import CACHE_PREFIX as ANNOTATIONS_CACHE_PREFIX
 
 _I8 = ir.IntType(8)
 _I1 = ir.IntType(1)
@@ -61,6 +63,11 @@ class AssignmentStoreLoweringMixin:
         the publication call without leaking its original reference.
         """
         if is_cpy_value or self._is_valueclass_payload_type(declared_ty):
+            return
+        if name.startswith(ANNOTATIONS_CACHE_PREFIX):
+            # The compiler's own: the module binds no such name.
+            if value_is_owned and isinstance(value.type, ir.PointerType):
+                self._gc_release(value, self._release_context_label("module_store_tmp"))
             return
         published = marshal.marshal_to_object(
             self.builder,
@@ -387,29 +394,39 @@ class AssignmentStoreLoweringMixin:
                     self.builder.store(ir.Constant(_I1, 0), flag)
                 self._owned_local_has_value.discard(lhs.ident)
             return
-        lhs_kind = type(lhs).__name__
-        if isinstance(lhs, TupleExpr) or lhs_kind == "TupleExpr":
-            for i, sub in enumerate(lhs.elems):
-                idx_box = self.builder.call(
-                    self.runtime["py_int_from_i64"],
-                    [ir.Constant(_I64, i)],
-                    name=self._fresh("unpack.nested.idx.box"),
-                )
-                elem = self.builder.call(
-                    self.runtime["py_obj_getitem"],
-                    [value, idx_box],
-                    name=self._fresh(f"unpack.nested.{i}"),
-                )
-                self._store_unpack_target(
-                    sub,
-                    elem,
-                    DynType(name="dyn"),
-                    value_is_owned=True,
-                )
+        if isinstance(lhs, (TupleExpr, ListExpr)):
+            self._store_nested_unpack_target(lhs, value, value_ty, unpack_value_is_owned)
             return
         raise NotImplementedError(
-            "Layer 1 tuple-unpack target kind " + lhs_kind + " not supported"
+            "Layer 1 tuple-unpack target kind " + type(lhs).__name__ + " not supported"
         )
+
+    def _store_nested_unpack_target(
+        self, lhs: Expr, value: ir.Value, value_ty: Type, value_is_owned: bool,
+    ) -> None:
+        """Unpack ``value`` into a tuple or list target, itself an iterable."""
+        if not self._is_object(value_ty):
+            value = marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, value, value_ty,
+            )
+            value_ty = DynType(name="dyn")
+            value_is_owned = True
+        previous = self._current_try_err_block()
+        error = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        root = self._new_slot_call_root("unpack.nested")
+        self.builder.call(
+            self.runtime["pcc_gc_store_root_take" if value_is_owned else "pcc_gc_store_root"],
+            [self._as_gc_ptr(root), value],
+        )
+        try:
+            self._try_err_block = self._slot_call_cleanup_block((root,), error)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._store_unpack_root_target(lhs, root, value_ty)
+            self._release_slot_call_roots((root,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
 
     def _store_value_at_name(
         self,
@@ -661,10 +678,23 @@ class AssignmentStoreLoweringMixin:
         # (out-of-range list store -> IndexError, an immutable container);
         # without this check the pending exception skips the enclosing
         # try/except and corrupts later dispatch.
-        self._emit_post_call_err_check(target.span)
-        if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in self._cpy_values:
-                self._gc_release(v_obj)
+        owned = self._owned_operands(((k_obj, target.idx), (obj, target.obj))) + self._owned_store_value(
+            value, v_obj, value_ty, release_value)
+        self._emit_post_call_err_check(target.span, release_on_error=owned)
+        self._release_operands(owned)
+
+    def _owned_store_value(
+        self, value: ir.Value, boxed: ir.Value, value_ty: Type, release_value: bool,
+    ) -> tuple[ir.Value, ...]:
+        """The stored value, if the statement has to release it: the target
+        takes its own reference."""
+        if not isinstance(boxed.type, ir.PointerType) or boxed in self._cpy_values:
+            return ()
+        if isinstance(value_ty, (IntType, FloatType)):
+            self._note_scalar_box(value, boxed)
+        if release_value or (boxed is not value and self._value_is_owned_object(boxed)):
+            return (boxed,)
+        return ()
 
     def _store_value_at_attr(
         self,
@@ -705,11 +735,12 @@ class AssignmentStoreLoweringMixin:
             [obj, name_ptr, v_obj],
             name=self._fresh(f"setattr.{target.name}.rc"),
         )
+        # The status is in hand, so the operands end before its check, on
+        # both edges.
+        self._release_operands(self._owned_operands(((obj, target.obj),)) + self._owned_store_value(
+            value, v_obj, value_ty, release_value))
         self._emit_attribute_error_if_status_failed(
             status,
             target.name,
             target.span,
         )
-        if release_value and isinstance(v_obj.type, ir.PointerType):
-            if v_obj not in self._cpy_values:
-                self._gc_release(v_obj)

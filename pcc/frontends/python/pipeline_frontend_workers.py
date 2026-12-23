@@ -480,6 +480,25 @@ def select_native_worker_executable(
     return ""
 
 
+# Below this much source in all, the compiler's own fixed costs exceed the
+# program's: another pcc1 process costs 40 ms, a full collection of the loaded
+# compiler 30 ms, and neither has anything of the program's to save.
+SMALL_PROGRAM_SOURCE_BYTES = 32 * 1024
+
+
+def small_program(src_paths) -> bool:
+    """Whether the program's whole source is under the fixed-cost bound."""
+    source_bytes = 0
+    for src_path in src_paths:
+        try:
+            source_bytes += os.path.getsize(src_path)
+        except OSError:
+            return False
+        if source_bytes > SMALL_PROGRAM_SOURCE_BYTES:
+            return False
+    return True
+
+
 def codegen_chunks(src_paths, jobs: int):
     weighted = []
     index = 0

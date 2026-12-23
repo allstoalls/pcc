@@ -171,7 +171,7 @@ def test_method_operand_calls_the_method_and_publishes_at_return(tmp_path: Path)
     apply_body = re.search(r"^define [^\n]*@user_method_operands_apply\(.*?^}",
                            _ir_text(tmp_path), re.M | re.S).group(0)
     assert re.search(r"\bcall [^\n]*@py_obj_load_method\(", apply_body)
-    assert re.search(r"\bcall [^\n]*@py_obj_call_loaded_method\(", apply_body)
+    assert re.search(r"\bcall [^\n]*@py_obj_call_vector_borrowed_roots\(", apply_body)
     assert not re.search(r"@py_obj_getattr\(", apply_body)
     assert not re.search(r"\bcall [^\n]*@py_obj_call_slots\(", apply_body)
     # The dot result in ``v.dot(acc) % 7`` is stored into its operand slot

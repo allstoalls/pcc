@@ -35,6 +35,13 @@ def _calls(roots, name):
             if roots.called(ins, name)]
 
 
+def _rooted_calls(roots):
+    """The calls through a rooted callable slot, whatever carries the arguments."""
+    return [row for name in ("py_obj_call_slots", "py_obj_call_value_roots",
+                             "py_obj_call_vector_borrowed_roots")
+            for row in _calls(roots, name)]
+
+
 def _successors(block):
     term = block.terminator
     if term.kind == "br":
@@ -132,7 +139,7 @@ def _live_callee_contract(module, tag):
               if roots.slot(roots.args(row[2])[0]) == callee
               and roots.args(row[2])[1] == caches[0][2].data[0]]
     assert len(copies) == 1, "fallback must copy the canonical cache's physical owner"
-    calls = _calls(roots, "py_obj_call_slots")
+    calls = _rooted_calls(roots)
     assert len(calls) == 1
     assert roots.slot(roots.args(calls[0][2])[0]) == callee
     call_point = _position(calls[0])
@@ -212,7 +219,7 @@ def test_distinct_local_shadow_does_not_read_module_binding(tmp_path, monkeypatc
     assert _reference(source)["make_value"](lambda value: value) == "local"
     module, _ = _emit(tmp_path, monkeypatch, source)
     roots = _roots(module)
-    assert len(_calls(roots, "py_obj_call_slots")) == 1
+    assert len(_rooted_calls(roots)) == 1
     assert not _calls(roots, "py_module_attr_get") and not _calls(roots, "py_module_attr_get_site")
     assert not _calls(roots, "py_exc_builtin_class")
     assert not _calls(roots, "py_exc_new")

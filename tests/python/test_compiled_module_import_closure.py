@@ -128,10 +128,11 @@ def _context_only_ir(program_module_names):
 def test_a_module_known_only_from_the_export_table_is_not_a_compiled_sibling():
     outside = _context_only_ir(["user", "elsewhere"])
     assert compiled_module_imports.compiled_module_import_targets(outside) == []
-    # The import raises where it runs, as for any module the closure lacks;
-    # the message constant is byte-escaped.
-    message = "".join("\\%02X" % byte for byte in b"No module named 'context_only'")
-    assert "exc.ModuleNotFoundError" in outside and message in outside
+    # The import raises where it runs, as for any module the closure lacks.
+    # The runtime makes the message from the name, a byte-escaped constant.
+    name = "".join("\\%02X" % byte for byte in b"context_only\0")
+    assert name in outside
+    assert re.search(r"\bcall [^\n]*@py_raise_module_not_found\(", outside)
     inside = _context_only_ir(["user", "context_only"])
     assert compiled_module_imports.compiled_module_import_targets(inside) == ["context_only"]
 

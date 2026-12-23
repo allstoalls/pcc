@@ -22,13 +22,24 @@ not rebuilding all of CPython.
 | `asyncio` | port | Native TCP streams use kqueue on macOS arm64, epoll on Linux x86_64 and arm64, and WSAPoll on Windows x86_64. [Stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
 | `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
+| `colorsys`, `getopt`, `graphlib`, `nturl2path`, `optparse`, `quopri`, `reprlib`, `sched` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
+| `ipaddress`, `queue` | port | CPython 3.15's files, unchanged; see `ipaddress.README.md` and `queue.README.md` |
+| `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
+| `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings` | skeleton+ | `warn`, filters with CPython's defaults of a release build |
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
-| `json` | stub | loads/dumps for JSON subset used by pcc |
+| `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
+| `heapq` | port | The functions of CPython 3.15 `Lib/heapq.py`, `merge`, `nsmallest`, `nlargest` and the max-heap ones included |
+| `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
+| `json` | port | CPython 3.15's `json` package without `json.tool`; see `json.README.md` |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
 | `functools` | skeleton | lru_cache, wraps, partial |
+| `contextlib` | skeleton+ | `contextmanager`, `asynccontextmanager`, `closing`, `aclosing`, `nullcontext`, `suppress` and a basic `ExitStack` |
+| `_pcc_async` | provider | Async generator objects and the builtins `aiter` and `anext`; the compiler adds it to programs that need it |
+| `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
+| `_pcc_frozendict` | provider | The builtin `frozendict` of CPython 3.15; the compiler adds it to programs that name it |
 | `itertools` | skeleton | chain, repeat, islice |
 | `collections` | skeleton | OrderedDict, defaultdict, Counter without its multiset operators, deque; `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.0's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.0/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
@@ -43,8 +54,12 @@ not rebuilding all of CPython.
 | `xml.sax.saxutils` | finite port | `escape`, `unescape` and `quoteattr` with custom entities. SAX parsing and stream I/O are outside this port. |
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
-| `time` | stub | binds libc via extern (time, monotonic, sleep) |
-| `string` | skeleton | ascii_lowercase/uppercase/digits constants |
+| `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
+| `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. No trace or profile hooks. |
+| `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
+| `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
+| `resource` | finite port | `getrusage`, `getrlimit`, `setrlimit` and `getpagesize` on macOS and Linux |
+| `string` | finite port | constants, `capwords`, `Template` with the default syntax, `Formatter` |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
 | `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |

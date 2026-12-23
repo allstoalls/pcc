@@ -83,14 +83,26 @@ def test_lexical_target_bindings_match_cpython_symbol_table(name):
         # PEP 709 exposes inlined iteration slots in the symbol table; their
         # save/restore namespace is still separate from the enclosing owner.
         expected = {item for item in expected if not table.lookup(item).is_comp_iter()}
-    assert set(function_local_bindings(scope)) == expected
+    # A lambda that assigns becomes a nested function under a name of the
+    # compiler's own.
+    bindings = {item for item in function_local_bindings(scope) if not item.startswith("__pcc_lambda")}
+    assert bindings == expected
+
+
+def _free_names(scope):
+    """The free names of ``scope``, with those of the functions that its
+    assigning lambdas became."""
+    free = set(compute_free_names(scope, (), None, PARENT_NAMES, (), lambda unused: (), {}, False, {}))
+    for node in scope.body:
+        if isinstance(node, FuncDef) and node.name.startswith("__pcc_lambda"):
+            free |= _free_names(node)
+    return free - set(function_local_bindings(scope))
 
 
 @pytest.mark.parametrize("name", tuple(name for name in CASES if not name.startswith("child_")))
 def test_free_name_analysis_uses_the_same_lexical_bindings(name):
     scope, table = _scope(CASES[name])
-    free = compute_free_names(scope, (), None, PARENT_NAMES, (), lambda unused: (), {}, False, {})
-    assert set(free) == set(table.get_frees())
+    assert _free_names(scope) == set(table.get_frees())
 
 
 LOCAL_CONTROL_BODIES = {

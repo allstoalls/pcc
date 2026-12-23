@@ -5,6 +5,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import BoolLit, BoolType, DynType, Expr, FloatType, IntLit, IntType, Name, StrLit, Subscript, Type
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.comprehension_stop import emit_decision
 
 
 _I1 = ir.IntType(1)
@@ -84,6 +85,9 @@ class ExprHelperLoweringMixin:
         key_expr,
         val_expr,
     ) -> None:
+        if kind in ("any", "all"):
+            emit_decision(self, kind, elt_expr)
+            return
         expressions = (key_expr, val_expr) if kind == "dict" else (elt_expr,)
         roots = []
         operands = [container]
@@ -115,6 +119,9 @@ class ExprHelperLoweringMixin:
         finally:
             self._try_err_block = old_err
         self._release_rooted_pcc_lifetimes(tuple(roots))
+        if kind == "list" and self._comprehension_stop is not None:
+            # next() takes the first item only.
+            self.builder.store(ir.Constant(_I1, 1), self._comprehension_stop)
 
     def _emit_comprehension_level(
         self,

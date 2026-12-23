@@ -101,12 +101,12 @@ class StringMemory(Memory):
         self.child=self.klass("Child",[self.builtin])
         self.roots[("child",0)]=self.global_addr("child")
         self.global_addr("child").fields[0]=self.child
-        names={"_ptr_is_class","_ptr_can_have_header","_ptr_is_instance",
+        names={"_is_c_object","_ptr_is_class","_ptr_can_have_header","_ptr_is_instance",
             "_ptr_is_class_of_validated_instance","py_class_is_str_subclass",
             "_instance_storage_slot_count","_instance_builtin_payload_slot",
             "_special_open","_special_error","_special_copy","_special_adopt",
             "_special_drop","_special_close","_special_publish","_special_tuple_item",
-            "_special_tuple_new","_special_lookup_locked","_special_name_equal",
+            "_special_tuple_new","_special_lookup_locked","_class_dict_base","_special_name_equal",
             "_special_bind_attribute","_function_binds_instance","_special_bool_classmethod","py_str_getattr","py_str_type_new","_builtin_text_getattr",
             "py_instance_bind_method","_instance_bind_method_body","_wrap_bound_captures",
             "_bound_signature","_func_signature","_func_signature_valid"}

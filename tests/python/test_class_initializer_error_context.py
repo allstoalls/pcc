@@ -130,7 +130,7 @@ def test_class_initializer_nested_errors_reach_owned_emitter(tmp_path, monkeypat
     output = tmp_path / "class_initializers.ll"
     source.write_text(source_text)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     text = output.read_text()
     assert "class.body.unwind" in text
     bodies = re.findall(r'^define[^\n]*\{\n(.*?)^\}', text, re.M | re.S)
@@ -153,7 +153,7 @@ def test_class_literal_controls_reach_owned_emitter(tmp_path, monkeypatch, kind)
     source.write_text("class Holder:\n    values = " + expression +
                       "\ndef main():\n    assert len(Holder.values) == 2\nmain()\n")
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     data = emit_owned_object(output.read_text(), "arm64-apple-darwin")
     assert data[:4] == b"\xcf\xfa\xed\xfe"
 

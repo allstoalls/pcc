@@ -72,8 +72,7 @@ def test_bytes_decode_publishes_before_error_check_and_cleanup(case):
             assert re.search(r'@py_obj_call_slots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, ptr '+re.escape(output)+r'\)',body) is not None
             lookup_name='py_obj_getattr'
         else:
-            invoke=re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_call_loaded_method\([^\n]*\n([^\n]+)',body)
-            assert invoke is not None and 'store ptr '+invoke.group(1)+', ptr '+output in invoke.group(2)
+            assert re.search(r'call i64[^\n]*@py_obj_call_loaded_method_owned_roots\([^\n]*, ptr '+re.escape(output)+r'\)',body) is not None
             lookup_name='py_obj_load_method'
         lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@'+lookup_name+r'\([^\n]*\n([^\n]+)',body)
         assert lookup is not None and 'store ptr '+lookup.group(1) in lookup.group(2)
@@ -114,6 +113,11 @@ class _DecoderModel(BufferModel):
             py_unicode_encode_error=self.encode_error,
             # The operand TypeError names no type here; its code is checked.
             py_obj_type_name=lambda value: None,
+            # No operand is an instance of a bytes subclass.
+            py_bytes_payload=lambda value: None,
+            pcc_capi_exporter_bytes=lambda value: None,
+            py_str_payload=lambda value: value if isinstance(value, tuple)
+                and value[0].tag == abi.PY_TYPE_STR else None,
             py_raise_type_named_error=lambda prefix, value, suffix: self.raise_owned(
                 self.error(3, prefix + suffix)),
             i64=int,
@@ -226,7 +230,7 @@ class _DecoderModel(BufferModel):
         assert all(obj.refs == 0 for obj in self.objects), 'decoder owner leaked'
 
 
-@pytest.mark.parametrize('kind', ('bytes', 'bytearray', 'memoryview', 'nested-view'))
+@pytest.mark.parametrize('kind', ('bytes', 'bytearray', 'memoryview'))
 @pytest.mark.parametrize('encoding,errors,data', (
     ('ascii', 'strict', b'abc'), ('ascii', 'ignore', b'A\xffB'),
     ('utf-8', 'strict', b'A\xc3\xa9\xf0\x9f\x99\x82'),

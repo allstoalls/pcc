@@ -8,15 +8,11 @@ not proved here.
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Cons, Empty, Eq, List, Nil, Refl
-from pcc.proof.rules_check import only_type
-from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Pars, Parts, ParVar, Stay, alike_rename, alike_then, alike_turn, prod_alike, prod_stays, sort_is_no_prod,
-    sort_stays,
-)
+from pcc.proof.rules_check import is_type, sort_type, var_type
+from pcc.proof.rules_fits import Fits, Follow, Grow, Same, alike_fits, fits_then, larger, prod_fits, sort_fits_no_prod
+from pcc.proof.rules_reduction import Alike, Go, Meet, Pars, Parts, ParVar, Stay, alike_rename, alike_turn, prod_stays, sort_stays
 from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var, shift
-from pcc.proof.rules_typing import (
-    At, Convert, Here, LamPart, OfApp, OfProd, OfSort, OfVar, ProdPart, There, Typed, larger, lam_parts, prod_parts,
-)
+from pcc.proof.rules_typing import At, Convert, Here, LamPart, OfApp, OfProd, OfVar, There, Typed, lam_parts
 from pcc.proof.runtime import Bool, Data, Nat, impossible, suc
 
 
@@ -88,12 +84,36 @@ def no_var_parts(a: Term, b: Term, x: Nat, parts: Parts[a, b, Var(x)]) -> Empty:
     return impossible(parts)
 
 
+def prod_no_var(a: Term, b: Term, x: Nat, e: Eq[Prod(a, b), Var(x)]) -> Empty:
+    return impossible(e)
+
+
 def prod_is_no_var(a: Term, b: Term, x: Nat, e: Alike[Prod(a, b), Var(x)]) -> Empty:
     match e:
         case Meet(k, left, right):
             match var_stays(x, right):
                 case Refl():
                     return no_var_parts(a, b, x, prod_stays(a, b, left))
+
+
+def sort_fits_no_var(n: Nat, x: Nat, e: Fits[Sort(n), Var(x)]) -> Empty:
+    match e:
+        case Same(alike):
+            return sort_is_no_var(n, x, alike)
+        case Grow(_, m, _, right, _):
+            return sort_no_var(m, x, var_stays(x, right))
+        case Follow(_, _, p, q, _, right, _, _):
+            return prod_no_var(p, q, x, var_stays(x, right))
+
+
+def prod_fits_no_var(a: Term, b: Term, x: Nat, e: Fits[Prod(a, b), Var(x)]) -> Empty:
+    match e:
+        case Same(alike):
+            return prod_is_no_var(a, b, x, alike)
+        case Grow(_, m, _, right, _):
+            return sort_no_var(m, x, var_stays(x, right))
+        case Follow(_, _, p, q, _, right, _, _):
+            return prod_no_var(p, q, x, var_stays(x, right))
 
 
 class AppParts[ctx: List[Term], f: Term, m: Term](Data):
@@ -133,10 +153,6 @@ def var_place(ctx: List[Term], x: Nat, c: Term, d: Typed[ctx, Var(x), c]) -> Pla
             return var_place(ctx, x, old, d1)
 
 
-def sort_type(ctx: List[Term], n: Nat, c: Term, d: Typed[ctx, Sort(n), c]) -> Alike[Sort(suc(n)), c]:
-    return only_type(ctx, Sort(n), Sort(suc(n)), c, OfSort(), d)
-
-
 class SomeSort[c: Term](Data):
     pass
 
@@ -144,13 +160,17 @@ class SomeSort[c: Term](Data):
 @dataclass(frozen=True)
 class IsSort[c: Term](SomeSort[c]):
     n: Nat
-    alike: Alike[Sort(n), c]
+    fits: Fits[Sort(n), c]
 
 
 def prod_type(ctx: List[Term], a: Term, b: Term, c: Term, d: Typed[ctx, Prod(a, b), c]) -> SomeSort[c]:
-    match prod_parts(ctx, a, b, c, d):
-        case ProdPart(i, j, da, db):
-            return IsSort(larger(i, j), only_type(ctx, Prod(a, b), Sort(larger(i, j)), c, OfProd(i, j, da, db, Refl()), d))
+    match d:
+        case OfProd(i, j, _, _, e):
+            return IsSort(larger(i, j), is_type(Sort(larger(i, j)), c, e))
+        case Convert(old, _, d1, fits, _):
+            match prod_type(ctx, a, b, old, d1):
+                case IsSort(n, one):
+                    return IsSort(n, fits_then(Sort(n), old, c, one, fits))
 
 
 # -- with no variable, nothing finished but a function is applied ------------
@@ -167,11 +187,11 @@ def none_applied(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], done
         case Var(x):
             return nothing_there(x, var_place(Nil(), x, Prod(a, b), d))
         case Sort(n):
-            return sort_is_no_prod(suc(n), a, b, sort_type(Nil(), n, Prod(a, b), d))
+            return sort_fits_no_prod(suc(n), a, b, sort_type(Nil(), n, Prod(a, b), d))
         case Prod(x, y):
             match prod_type(Nil(), x, y, Prod(a, b), d):
-                case IsSort(n, alike):
-                    return sort_is_no_prod(n, a, b, alike)
+                case IsSort(n, fits):
+                    return sort_fits_no_prod(n, a, b, fits)
         case Lam(_, _):
             return impossible(plain)
         case App(Lam(_, _), _):
@@ -185,12 +205,10 @@ def none_applied(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], done
 # -- with one type as the only variable, neither ------------------------------
 
 
-def the_variable(k: Term, small: Alike[k, Sort(0)], x: Nat, c: Term, d: Typed[Cons(k, Nil()), Var(x), c]) -> Alike[Sort(0), c]:
+def the_variable(k: Term, small: Alike[k, Sort(0)], x: Nat, c: Term, d: Typed[Cons(k, Nil()), Var(x), c]) -> Fits[Sort(0), c]:
     match x, var_place(Cons(k, Nil()), x, c, d):
         case (0, IsAt(_, _)):
-            return alike_then(
-                shift(k), alike_turn(alike_rename(suc, k, Sort(0), small)), only_type(Cons(k, Nil()), Var(0), shift(k), c, OfVar(Here(Refl())), d)
-            )
+            return alike_fits(Sort(0), shift(k), c, alike_turn(alike_rename(suc, k, Sort(0), small)), var_type(Cons(k, Nil()), 0, shift(k), Here(Refl()), c, d))
         case (_, IsAt(_, There(_, at, _))):
             return impossible(at)
 
@@ -201,13 +219,13 @@ def one_applied(
 ) -> Empty:
     match t:
         case Var(x):
-            return sort_is_no_prod(0, a, b, the_variable(k, small, x, Prod(a, b), d))
+            return sort_fits_no_prod(0, a, b, the_variable(k, small, x, Prod(a, b), d))
         case Sort(n):
-            return sort_is_no_prod(suc(n), a, b, sort_type(Cons(k, Nil()), n, Prod(a, b), d))
+            return sort_fits_no_prod(suc(n), a, b, sort_type(Cons(k, Nil()), n, Prod(a, b), d))
         case Prod(x, y):
             match prod_type(Cons(k, Nil()), x, y, Prod(a, b), d):
-                case IsSort(n, alike):
-                    return sort_is_no_prod(n, a, b, alike)
+                case IsSort(n, fits):
+                    return sort_fits_no_prod(n, a, b, fits)
         case Lam(_, _):
             return impossible(plain)
         case App(Lam(_, _), _):
@@ -219,22 +237,22 @@ def one_applied(
 
 
 def none_of_it(
-    k: Term, small: Alike[k, Sort(0)], t: Term, c: Term, is_: Alike[c, Var(0)], d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True],
+    k: Term, small: Alike[k, Sort(0)], t: Term, c: Term, is_: Fits[c, Var(0)], d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True],
 ) -> Empty:
     """Nothing finished is a member of an unknown type."""
     match t:
         case Var(x):
-            return sort_is_no_var(0, 0, alike_then(c, the_variable(k, small, x, c, d), is_))
+            return sort_fits_no_var(0, 0, fits_then(Sort(0), c, Var(0), the_variable(k, small, x, c, d), is_))
         case Sort(n):
-            return sort_is_no_var(suc(n), 0, alike_then(c, sort_type(Cons(k, Nil()), n, c, d), is_))
+            return sort_fits_no_var(suc(n), 0, fits_then(Sort(suc(n)), c, Var(0), sort_type(Cons(k, Nil()), n, c, d), is_))
         case Prod(x, y):
             match prod_type(Cons(k, Nil()), x, y, c, d):
-                case IsSort(n, alike):
-                    return sort_is_no_var(n, 0, alike_then(c, alike, is_))
+                case IsSort(n, fits):
+                    return sort_fits_no_var(n, 0, fits_then(Sort(n), c, Var(0), fits, is_))
         case Lam(x, y):
             match lam_parts(Cons(k, Nil()), x, y, c, d):
-                case LamPart(r, _, _, _, _, _, alike):
-                    return prod_is_no_var(x, r, 0, alike_then(c, alike, is_))
+                case LamPart(r, _, _, _, _, _, fits):
+                    return prod_fits_no_var(x, r, 0, fits_then(Prod(x, r), c, Var(0), fits, is_))
         case App(Lam(_, _), _):
             return impossible(done)
         case App(f, m):
@@ -248,15 +266,15 @@ def no_finished_proof(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: 
         case Var(x):
             return nothing_there(x, var_place(Nil(), x, Prod(Sort(0), Var(0)), d))
         case Sort(n):
-            return sort_is_no_prod(suc(n), Sort(0), Var(0), sort_type(Nil(), n, Prod(Sort(0), Var(0)), d))
+            return sort_fits_no_prod(suc(n), Sort(0), Var(0), sort_type(Nil(), n, Prod(Sort(0), Var(0)), d))
         case Prod(x, y):
             match prod_type(Nil(), x, y, Prod(Sort(0), Var(0)), d):
-                case IsSort(n, alike):
-                    return sort_is_no_prod(n, Sort(0), Var(0), alike)
+                case IsSort(n, fits):
+                    return sort_fits_no_prod(n, Sort(0), Var(0), fits)
         case Lam(k, b):
             match lam_parts(Nil(), k, b, Prod(Sort(0), Var(0)), d):
-                case LamPart(r, _, _, _, _, db, alike):
-                    match prod_alike(k, r, Sort(0), Var(0), alike):
+                case LamPart(r, _, _, _, _, db, fits):
+                    match prod_fits(k, r, Sort(0), Var(0), fits):
                         case Both(small, is_):
                             return none_of_it(k, small, b, r, is_, db, other_of(finished(k), finished(b), done))
         case App(Lam(_, _), _):

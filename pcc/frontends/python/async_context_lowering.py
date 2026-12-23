@@ -1,4 +1,4 @@
-"""Lower async context lifetimes through the ordinary try/finally machinery."""
+"""Lower ``async with`` and ``async for`` to ordinary statements and awaits."""
 
 from dataclasses import replace
 
@@ -45,8 +45,46 @@ class _AsyncContexts:
                         body = self.context(span, context, target, body)
                     out.extend(body)
                     continue
+            if isinstance(stmt, pa.For) and stmt.is_async:
+                out.extend(self.iteration(stmt))
+                continue
             out.append(stmt)
         return tuple(out)
+
+    def iteration(self, stmt):
+        """The loop of PEP 492, whose body and else body are lowered already.
+
+        Only waiting for the next item ends it: a StopAsyncIteration from the
+        target's assignment or from the body propagates. The iterator and the
+        waited item are released however the loop is left.
+        """
+        span = stmt.span
+        iterator = self.name(span, "iterator")
+        item = self.name(span, "item")
+        running = self.name(span, "running")
+        none = pa.NoneLit(span=span, ty=pa.NoneType(name="None"))
+        yes = pa.BoolLit(span=span, ty=pa.BoolType(name="bool"), value=True)
+        no = pa.BoolLit(span=span, ty=pa.BoolType(name="bool"), value=False)
+        source = stmt.iter
+        started = self.builtin(source.span, "__async_iter__", (source,))
+        following = self.builtin(source.span, "__async_next__", (iterator,))
+        stopped = pa.Name(span=span, ty=pa.DynType(name="dyn"), ident="StopAsyncIteration")
+        step = pa.Try(
+            span=span, body=(self.assign(item, self.builtin(source.span, "__await__", (following,))),),
+            handlers=(pa.ExceptHandler(span=span, exc_type=stopped, name=None, body=(self.assign(running, no),)),),
+            else_body=(), finally_body=(),
+        )
+        bind = pa.Assign(span=span, targets=(stmt.target,), value=item)
+        loop = pa.While(
+            span=span, cond=running,
+            body=(step, pa.If(span=span, cond=running, body=(bind, self.assign(item, none), *stmt.body))),
+            else_body=stmt.else_body,
+        )
+        return (
+            self.assign(item, none), self.assign(iterator, started), self.assign(running, yes),
+            pa.Try(span=span, body=(loop,), handlers=(), else_body=(),
+                   finally_body=(self.assign(iterator, none), self.assign(item, none))),
+        )
 
     def leave(self, span, exit_method, manager, details):
         """``await exit_method(manager, *details)``"""

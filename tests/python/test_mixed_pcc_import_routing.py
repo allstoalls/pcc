@@ -29,7 +29,7 @@ def test_canonical_mixed_markers_preserve_valueclass_and_raw_fields(tmp_path, mo
     output = tmp_path / "adapter_scope.ll"
     source.write_text(PROGRAM)
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     ir_text = output.read_text()
     assert "@user_pcc___getattr__" not in ir_text
     assert "cpy.fromimport.pcc" not in ir_text
@@ -47,7 +47,7 @@ def probe():
 probe()
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     text = output.read_text()
     assert "cpy.fromimport.pcc" not in text
     assert "@user_pcc___getattr__" not in text
@@ -178,7 +178,7 @@ def test_module_marker_values_are_seeded_before_function_lowering(tmp_path, head
                       + "def local():\n    from pcc import i64 as Make\n    return Make(9)\n"
                       + "print(run(), indirect(), local())\n")
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     text = output.read_text()
     run = re.search(r"^define[^\n]*@user_marker_calls_run\([^\n]*\)[^\n]*\{\n(.*?)^\}", text, re.M | re.S)[1]
     # A successfully encoded NameError path is not a callable implementation.

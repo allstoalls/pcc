@@ -1117,7 +1117,7 @@ def test_transitive_may_park_lowers_to_managed_child_continuations(
     assert "__pcc_vthread_delegate_leaf" in ir_text
     assert "__pcc_vthread_delegate_middle" in ir_text
     assert "py_gen_next" in ir_text
-    assert "py_exc_get_message" in ir_text
+    assert "py_stop_iteration_value" in ir_text
     assert "py_virtual_thread_resume_generator" in ir_text
 
 

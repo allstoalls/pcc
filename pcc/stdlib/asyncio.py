@@ -9,8 +9,11 @@ serve simple stream workloads without falling back to CPython.
 """
 from __future__ import annotations
 
+import sys as _sys
 import time as _time
+import traceback as _traceback
 import contextvars as _contextvars
+import signal as _signal
 from heapq import heappush as _heappush, heappop as _heappop
 
 from pcc.extern import extern, c_int64, c_ptr, c_obj
@@ -99,6 +102,13 @@ def _is_coroutine(value):
     if ptr_is_null(value) or is_tagged_int(value):
         return False
     return load_i32(value, 8) == 20
+
+
+def iscoroutinefunction(func):
+    """Whether ``func`` is an ``async def`` function: its code has the
+    CO_COROUTINE flag."""
+    code = getattr(func, "__code__", None)
+    return code is not None and (code.co_flags & 0x0080) != 0
 
 
 # A stream read step returns this when its fd has no data yet.
@@ -1719,6 +1729,8 @@ class _Loop:
         # fd -> interest currently registered in the waitset. A delivered fd
         # is unregistered (one-shot) and armed again while it still waits.
         self._armed = {}
+        # signal number -> _Handle of add_signal_handler.
+        self._signal_handlers = {}
 
     def create_future(self):
         return Future(loop=self)
@@ -1793,7 +1805,11 @@ class _Loop:
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException as error:
-                self.call_exception_handler({'message': 'exception in event loop callback', 'exception': error})
+                self.call_exception_handler({
+                    'message': f'Exception in callback {handle._callback!r}',
+                    'exception': error,
+                    'handle': handle,
+                })
         for server in _SERVERS:
             if not server._closed:
                 server._accept_once()
@@ -1902,6 +1918,8 @@ class _Loop:
     def close(self):
         if self._running:
             raise RuntimeError('cannot close a running event loop')
+        for sig in list(self._signal_handlers):
+            self.remove_signal_handler(sig)
         self._closed = True
         self._ready = []
         self._timers = []
@@ -1942,15 +1960,45 @@ class _Loop:
         return _time.monotonic()
 
     def set_exception_handler(self, handler):
+        if handler is not None and not callable(handler):
+            raise TypeError(f'A callable object or None is expected, got {handler!r}')
         self._exception_handler = handler
 
-    def call_exception_handler(self, details):
-        if self._exception_handler is not None:
-            self._exception_handler(self, details)
-        else:
-            error = details.get('exception')
-            if error is not None:
-                raise error
+    def get_exception_handler(self):
+        return self._exception_handler
+
+    def default_exception_handler(self, context):
+        """Report an error that no caller can receive, and keep running.
+
+        CPython sends this text to the "asyncio" logger, which prints it to
+        standard error unless the program configures logging. Here it always
+        goes to standard error.
+        """
+        lines = [context.get('message') or 'Unhandled exception in event loop']
+        for key in sorted(context):
+            if key != 'message' and key != 'exception':
+                lines.append(f'{key}: {context[key]!r}')
+        error = context.get('exception')
+        if error is not None:
+            lines.append(''.join(_traceback.format_exception(error)).rstrip('\n'))
+        stream = _sys.stderr
+        if stream is not None:
+            stream.write('\n'.join(lines) + '\n')
+
+    def call_exception_handler(self, context):
+        if self._exception_handler is None:
+            self.default_exception_handler(context)
+            return
+        try:
+            self._exception_handler(self, context)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as error:
+            self.default_exception_handler({
+                'message': 'Unhandled error in exception handler',
+                'exception': error,
+                'context': context,
+            })
 
     def add_reader(self, fd, callback, *args):
         if self._closed:
@@ -1979,6 +2027,50 @@ class _Loop:
         removed = self._writers.pop(fd, None) is not None
         self._forget_fd(fd)
         return removed
+
+    def add_signal_handler(self, sig, callback, *args):
+        """Call callback(*args) from the loop when the signal arrives."""
+        if _is_coroutine(callback) or iscoroutinefunction(callback):
+            raise TypeError('coroutines cannot be used with add_signal_handler()')
+        if _sys.platform == 'win32':
+            raise NotImplementedError
+        self._check_signal(sig)
+        if self._closed:
+            raise RuntimeError('event loop is closed')
+        self._signal_handlers[sig] = _Handle(callback, args, None)
+        try:
+            _signal.signal(sig, self._signal_arrived)
+        except ValueError as error:
+            del self._signal_handlers[sig]
+            raise RuntimeError(str(error))
+        except OSError:
+            del self._signal_handlers[sig]
+            raise RuntimeError(f'sig {sig} cannot be caught')
+
+    def _signal_arrived(self, sig, frame):
+        # Runs between two callbacks, or inside the readiness wait it ends.
+        handle = self._signal_handlers.get(sig)
+        if handle is not None:
+            self._ready.append(handle)
+
+    def remove_signal_handler(self, sig):
+        """Restore the signal's default handler; False when none was added."""
+        if _sys.platform == 'win32':
+            raise NotImplementedError
+        self._check_signal(sig)
+        if self._signal_handlers.pop(sig, None) is None:
+            return False
+        if sig == _signal.SIGINT:
+            _signal.signal(sig, _signal.default_int_handler)
+        else:
+            _signal.signal(sig, _signal.SIG_DFL)
+        return True
+
+    def _check_signal(self, sig):
+        if not isinstance(sig, int):
+            raise TypeError(f'sig must be an int, not {sig!r}')
+        if sig not in _signal.valid_signals():
+            raise ValueError(f'invalid signal number {sig}')
 
     def run_in_executor(self, executor, fn, *args):
         raise NotImplementedError('executor integration is not implemented')
@@ -2023,12 +2115,31 @@ class _Server:
         reader = StreamReader()
         reader.set_transport(transport)
         writer = StreamWriter(transport, None, reader, self._loop)
+        self._loop.call_soon(self._connection_made, transport, reader, writer)
+        return True
+
+    def _connection_made(self, transport, reader, writer):
         result = self._handler(reader, writer)
         # As asyncio.start_server: a coroutine callback runs as a Task, so
-        # it can wait on its streams while the loop serves other work.
+        # it can wait on its streams while the loop serves other work. A
+        # callback that fails or is cancelled cannot close its connection.
         if _is_coroutine(result):
-            self._loop.create_task(result)
-        return True
+            loop = self._loop
+
+            def finished(task):
+                if task.cancelled():
+                    transport.close()
+                    return
+                error = task.exception()
+                if error is not None:
+                    loop.call_exception_handler({
+                        'message': 'Unhandled exception in client_connected_cb',
+                        'exception': error,
+                        'transport': transport,
+                    })
+                    transport.close()
+
+            loop.create_task(result).add_done_callback(finished)
 
 
 def get_event_loop():
@@ -2069,9 +2180,35 @@ def run(awaitable, *, debug=None, loop_factory=None):
     loop = _Loop() if loop_factory is None else loop_factory()
     previous = _LOOP_BOX[0]
     _LOOP_BOX[0] = loop
+    interrupts = 0
+    on_interrupt = None
     try:
-        return loop.run_until_complete(awaitable)
+        task = ensure_future(awaitable, loop=loop)
+
+        def cancel_main_task(signum, frame):
+            # The first Ctrl-C cancels the main task, so it can clean up.
+            nonlocal interrupts
+            interrupts += 1
+            if interrupts == 1 and not task.done():
+                task.cancel()
+                return
+            raise KeyboardInterrupt()
+
+        if _signal.getsignal(_signal.SIGINT) is _signal.default_int_handler:
+            try:
+                _signal.signal(_signal.SIGINT, cancel_main_task)
+                on_interrupt = cancel_main_task
+            except ValueError:
+                pass  # not the main thread
+        try:
+            return loop.run_until_complete(task)
+        except CancelledError:
+            if interrupts > 0 and isinstance(task, Task) and task.uncancel() == 0:
+                raise KeyboardInterrupt()
+            raise
     finally:
+        if on_interrupt is not None and _signal.getsignal(_signal.SIGINT) is on_interrupt:
+            _signal.signal(_signal.SIGINT, _signal.default_int_handler)
         pending = [task for task in _TASKS.values() if task.get_loop() is loop and not task.done()]
         for task in pending:
             task.cancel()

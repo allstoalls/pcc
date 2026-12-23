@@ -86,6 +86,10 @@ def test_l1_and_c_codegen_builder_writes_stay_within_verified_facts():
     # 35 writes since 0df9b0b6a (the bound self-method value adapter's two
     # went with a1572a61d, the vector descriptor added two in 66b12b025);
     # the pin said 37 and every write passed the source checks above.
+    # 91a30fd28 removed the two of the bound class method adapter.
+    # 33 since ad326384e removed _emit_bound_class_method_value.
+    # 35: the function that runs at program end is built with a builder of
+    # its own, which _build_program_end swaps in and restores (6648659e2).
     # CCodeGenerator keeps its initial None and the per-function IRBuilder;
     # b466088c removed _codegen_decl_before_forward_label's entry-block
     # builder swap and its restore.
@@ -356,7 +360,6 @@ def test_classgen_helper_parameters_have_only_proven_callers():
         ("call_expression_lowering.py", "_emit_class_init_call"),
         ("exception_lowering.py", "_build_exception_value"),
         ("native_modules.py", "_maybe_emit_native_module_alias_call"),
-        ("unary_call_lowering.py", "_maybe_emit_builtin_type_method"),
     ]
 
 
@@ -444,7 +447,7 @@ def test_classgen_nested_builder_and_method_function_provenance():
 
 
 def test_classgen_explicit_binder_keeps_custom_host_order_and_errors(monkeypatch):
-    from pcc.frontends.python.codegen import class_gen
+    from pcc.frontends.python.codegen import class_gen, for_loop_lowering
 
     events = []
     cell = object()
@@ -474,8 +477,19 @@ def test_classgen_explicit_binder_keeps_custom_host_order_and_errors(monkeypatch
         events.append(("fresh", name))
         return "fresh"
 
-    def root(name, destination, ty):
-        events.append(("root", name, destination, ty))
+    def entry_alloca(ty, *, name):
+        events.append(("alloca", ty, name))
+        return slot
+
+    def release(value):
+        events.append(("release", value))
+
+    def prepare_owned(host, name, ty):
+        events.append(("prepare", host, name, ty))
+        return slot
+
+    def store_owned(host, name, destination, value):
+        events.append(("store_owned", host, name, destination, value))
 
     class RecordingEnv(dict):
         def __setitem__(self, key, value):
@@ -485,25 +499,35 @@ def test_classgen_explicit_binder_keeps_custom_host_order_and_errors(monkeypatch
     parent = SimpleNamespace(
         builder=Builder(), module=object(),
         runtime={"py_list_new": "new", "py_list_append": "append"},
-        env=RecordingEnv(), _fresh=fresh, _ensure_borrowed_local_gc_root=root,
+        env=RecordingEnv(), _fresh=fresh, _alloca_in_entry=entry_alloca, _gc_release=release,
     )
     monkeypatch.setattr(class_gen.marshal, "marshal_to_object", marshal)
+    monkeypatch.setattr(for_loop_lowering, "_for_prepare_owned_object_target", prepare_owned)
+    monkeypatch.setattr(for_loop_lowering, "_for_store_owned_target", store_owned)
     helper = class_gen._classgen_bind_method_arg
-    assert helper(parent, set(), True, ir_arg, ast_arg, None, bind_ty) is False
+    pointer, scalar = ir.PointerType(ir.IntType(8)), ir.IntType(64)
+    assert helper(parent, set(), True, ir_arg, ast_arg, pointer, bind_ty) is False
     assert events == [] and parent.env == {}
-    for rooted in (False, True):
-        events.clear()
-        assert helper(parent, {"arg"}, rooted, ir_arg, ast_arg, None, bind_ty) is True
-        assert [item[0] for item in events] == [
-            "fresh", "call", "marshal", "call", "alloca", "store", "env",
-        ] + (["root"] if rooted else [])
-        assert events[1][1] == "new" and events[1][3] == {"name": "fresh"}
-        assert events[2][1:] == (parent.builder, parent.module, parent.runtime, ir_arg, bind_ty)
-        assert events[3][1:] == ("append", [cell, initial], {})
-        assert events[5][1:] == (cell, slot)
-        assert parent.env["arg"][0] is slot
-        if rooted:
-            assert events[-1][1:] == ("arg", slot, class_gen._CSTR)
+    for owned in (False, True):
+        for ir_ty in (pointer, scalar):
+            events.clear()
+            assert helper(parent, {"arg"}, owned, ir_arg, ast_arg, ir_ty, bind_ty) is True
+            # A scalar argument was boxed for the cell, which holds its own
+            # reference: the box is released once the cell has it.
+            released = ["release"] if ir_ty is scalar else []
+            bound = ["prepare", "store_owned"] if owned else ["alloca", "store", "env"]
+            assert [item[0] for item in events] == ["marshal", "fresh", "call", "call"] + released + bound
+            assert events[0][1:] == (parent.builder, parent.module, parent.runtime, ir_arg, bind_ty)
+            assert events[2][1] == "new" and events[2][3] == {"name": "fresh"}
+            assert events[3][1:] == ("append", [cell, initial], {})
+            if released:
+                assert events[4][1:] == (initial,)
+            if owned:
+                assert events[-2][1:3] == (parent, "arg")
+                assert events[-1][1:] == (parent, "arg", slot, cell)
+            else:
+                assert events[-2][1:] == (cell, slot)
+                assert parent.env["arg"][0] is slot
 
     def failing(*args):
         events.append(("marshal",))
@@ -513,8 +537,8 @@ def test_classgen_explicit_binder_keeps_custom_host_order_and_errors(monkeypatch
     events.clear()
     import pytest
     with pytest.raises(RuntimeError, match="custom host failure"):
-        helper(parent, {"arg"}, True, ir_arg, ast_arg, None, bind_ty)
-    assert [item[0] for item in events] == ["fresh", "call", "marshal"]
+        helper(parent, {"arg"}, True, ir_arg, ast_arg, pointer, bind_ty)
+    assert [item[0] for item in events] == ["marshal"]
 
 def test_classgen_proven_ir_receivers_keep_direct_calls():
     from pcc.frontends.python.pipeline_context import build_closed_world_context
@@ -560,15 +584,13 @@ def test_classgen_proven_ir_receivers_keep_direct_calls():
         raise AssertionError("proven ir.Function receiver lost direct append_basic_block")
     if "%cpy.fn.append_basic_block" in method:
         raise AssertionError("proven ir.Function receiver entered CPython dispatch")
-    for symbol in (
-        "@user_pcc_ir_ir_IRBuilder_call1",
-        "@user_pcc_ir_ir_IRBuilder_alloca",
-        "@user_pcc_ir_ir_IRBuilder_store",
-    ):
-        if symbol not in helper:
-            raise AssertionError("proven explicit IRBuilder receiver lost " + symbol)
+    # The cell of a captured parameter is built by the shared helper that
+    # functions use too (ownership_lowering.bind_captured_parameter).
+    binder = "@user_pcc_frontends_python_codegen_ownership_lowering_bind_captured_parameter"
+    if binder not in helper:
+        raise AssertionError("captured method parameter lost its direct call of " + binder)
     if "@py_cpy_" in helper:
-        raise AssertionError("proven explicit IRBuilder receiver entered CPython dispatch")
+        raise AssertionError("captured method parameter entered CPython dispatch")
 
 
 def test_classgen_explicit_base_root_helper_provenance():

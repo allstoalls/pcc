@@ -133,7 +133,26 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +13: the names of a class body that is run with a namespace are read
     # there, and a ``def`` in it makes its function again (GLOBAL_READ,
     # FUNCTION_REDEFINE).
-    assert combined_lines <= 5967
+    # +65: a class nested in a class body keeps its place there. Its header
+    # reads the names its siblings were lifted to, and a class or function that
+    # is declared global is made as a local one and then bound.
+    # +80: a class body reads the variables of every enclosing function,
+    # a lambda in a nested scope is part of the late-binding scan, and what a
+    # class binds is hidden from the lambdas and comprehensions in its body.
+    # +1: any expression over a local is a run-time class base.
+    # +3: a local class takes no name that the module binds.
+    # +14: the rename of hoisted names also reaches loop and with targets,
+    # the caught class of a handler and the operands of raise.
+    # -90: the statements that define a module's functions and classes, also
+    # in its blocks, are found by module_block_definitions.py.
+    # +14: a name that no enclosing scope binds is no capture: the body looks
+    # it up when it runs (filter_unbound_capture_names).
+    # -36: module_block_definitions.py also holds the header renaming of
+    # lifted nested classes, and one statement binds a class that a function
+    # declares global.
+    # +3: a module name that only a function binds, after ``global``, is not
+    # the symbol of a class made in a function either.
+    assert combined_lines <= 6021
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():
@@ -144,6 +163,7 @@ def test_hoist_exception_handlers_use_stage_safe_field_access():
         "hoist_free_names.py",
         "hoist_lowering.py",
         "hoist_predicates.py",
+        "module_block_definitions.py",
     ):
         tree = _tree(name)
         for loop in (node for node in ast.walk(tree) if isinstance(node, ast.For)):

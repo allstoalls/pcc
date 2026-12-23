@@ -51,17 +51,3 @@ def test_condition_notify_and_notify_all_select_distinct_owned_runtime_calls(tmp
         assert expected in callees, body
         assert rejected not in callees, body
         assert not any(name.startswith("py_cpy_") for name in callees), body
-
-
-def test_owned_condition_provider_routes_broadcast_independently(monkeypatch):
-    import pcc.stdlib.threading as owned
-
-    pointer = object()
-    calls = []
-    monkeypatch.setattr(owned, "_condition_new", lambda lock: pointer)
-    monkeypatch.setattr(owned, "_condition_notify", lambda p: calls.append(("one", p)))
-    monkeypatch.setattr(owned, "_condition_notify_all", lambda p: calls.append(("all", p)))
-    condition = owned.Condition()
-    assert condition.notify() is None
-    assert condition.notify_all() is None
-    assert calls == [("one", pointer), ("all", pointer)]

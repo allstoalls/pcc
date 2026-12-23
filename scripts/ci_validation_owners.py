@@ -11,6 +11,10 @@ import shutil
 
 MANIFEST = "scripts/data/ci_validation_owners.json"
 PLATFORMS = {"linux-x86_64": "ubuntu-24.04", "macos-arm64": "macos-15"}
+# No source lane runs on these platforms; only their complete pytest jobs do.
+# A test owned here is transferred, never passed, by the source lanes, and
+# scripts/ci_pytest_coverage.py requires it to pass on this very platform.
+COMPLETE_PYTEST_PLATFORMS = ("linux-aarch64", "windows-x86_64")
 DOMAINS = {"cpp", "rust", "java", "go", "shared", "ci-contracts"}
 LANES = {"ordinary", "integration", "reference"}
 
@@ -39,7 +43,8 @@ def validate_manifest(manifest):
         seen.add(key)
         owners, tools = rule["platforms"], rule["tools"]
         if (not isinstance(owners, list) or not owners or
-                any(not isinstance(owner, str) or owner not in PLATFORMS for owner in owners)
+                any(not isinstance(owner, str) or owner not in (*PLATFORMS, *COMPLETE_PYTEST_PLATFORMS)
+                    for owner in owners)
                 or len(set(owners)) != len(owners)):
             raise ValueError("unknown/duplicate ownership platform")
         if not isinstance(tools, dict) or set(tools) != set(owners):
@@ -49,7 +54,19 @@ def validate_manifest(manifest):
                     re.fullmatch(r"[A-Za-z0-9_+.-]+", name) is None for name in names)
                     or len(set(names)) != len(names)):
                 raise ValueError("invalid/duplicate required tool")
+        # The complete pytest has two groups, integration or not, and no receipt
+        # of its tools. So such an owner is the only one and names no tool.
+        if set(owners) & set(COMPLETE_PYTEST_PLATFORMS) and (
+                len(owners) != 1 or tools[owners[0]] or lane == "reference"):
+            raise ValueError("invalid complete pytest owner")
     return manifest
+
+
+def transfer_records(transfers):
+    """The receipt rows of transferred tests; each names the job that must run it."""
+    return [dict(row, status="TRANSFER_PENDING",
+                 **({"owner": "complete pytest on " + row["platform"]}
+                    if row["platform"] in COMPLETE_PYTEST_PLATFORMS else {})) for row in transfers]
 
 
 def _unique_object(pairs):
@@ -72,7 +89,7 @@ def additional_campaigns(domains, manifest):
         raise ValueError("unknown campaign domain")
     keys = {(rule["domain"], rule["lane"], owner) for rule in manifest["overrides"]
             if rule["domain"] in domains for owner in rule["platforms"]
-            if owner != manifest["default_platform"]}
+            if owner in PLATFORMS and owner != manifest["default_platform"]}
     return [dict(domain=domain, lane=lane, platform=owner, runner=PLATFORMS[owner])
             for domain, lane, owner in sorted(keys)]
 
@@ -113,6 +130,9 @@ def partition(rows, manifest, domain, lane, platform, complete=True):
                 raise ValueError("stale ownership node: " + node)
             if by_node[node]["lane"] != rule["lane"]:
                 raise ValueError("ownership lane mismatch: " + node)
+            if (complete and by_node[node]["selected_by_repository"]
+                    and set(rule["platforms"]) & set(COMPLETE_PYTEST_PLATFORMS)):
+                raise ValueError("complete pytest owner of a test this lane can run: " + node)
     groups = {}
     obligations = []
     for row in rows:

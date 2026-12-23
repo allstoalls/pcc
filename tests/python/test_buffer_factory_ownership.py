@@ -59,6 +59,12 @@ class BufferModel:
             pcc_gc_alloc=self.allocate, pcc_gc_load_ptr=self.gc_load,
             pcc_gc_store_ptr=self.store_member, pcc_gc_publish_initialized=self.publish,
             pcc_platform_abort=lambda: pytest.fail('invariant abort'),
+            # A view in this model shows the whole of its base, an exact leaf;
+            # test_memoryview_exporter_attribute runs the view bodies.
+            py_memoryview_whole_base=lambda view: 1,
+            py_memoryview_bytes_len=lambda view: self.check(self.check(view)[0].base)[0].length,
+            py_memoryview_bytes_data=lambda view: self.add(self.check(view)[0].base, 24),
+            py_memoryview_copy_out=self.copy_view,
             py_list_len=self.length, py_tuple_len=self.length,
             py_list_get=self.get, py_tuple_get=self.get,
             py_obj_index_slots=self.index, py_int_to_i64=self.integer,
@@ -75,7 +81,7 @@ class BufferModel:
             '_buffer_error', '_buffer_drop', '_buffer_adopt', '_buffer_copy',
             '_buffer_new_raw', '_buffer_count_fill', '_buffer_sequence_fill',
             '_buffer_payload_fill', '_buffer_fill', '_buffer_convert_owned',
-            'py_bytes_from_obj', 'py_bytearray_from_obj', 'py_memoryview_new',
+            'py_bytes_from_obj', 'py_bytearray_from_obj',
             '_bytes_from_int_sequence', '_bytes_from_integer_count',
             'py_bytes_new', '_bytearray_new_raw', '_type_of', '_bytes_data', 'py_bytes_len',
         }
@@ -99,14 +105,10 @@ class BufferModel:
             value = self.new('source', 9 if kind == 'bytes' else 10)
             value[0].data, value[0].length = bytearray(b'ABC'), 3
             return value
-        if kind in ('memoryview', 'nested-view'):
+        if kind == 'memoryview':
             base = self.make_source('bytearray')
             view = self.new('view', 11)
             view[0].base = base  # Transfer the temporary base owner to this field.
-            if kind == 'nested-view':
-                outer = self.new('outer-view', 11)
-                outer[0].base = view
-                return outer
             return view
         if kind in ('list', 'tuple', 'bad-sequence', 'overflow-sequence', 'index-sequence'):
             source = self.new('source', 7 if kind == 'tuple' else 6)
@@ -209,6 +211,11 @@ class BufferModel:
             obj.data[off - 24] = value
         else:
             raise AssertionError(('unknown store', obj.name, off))
+
+    def copy_view(self, view, out):
+        leaf = self.check(self.check(view)[0].base)
+        self.memcpy(out, self.add(leaf, 24), leaf[0].length)
+        return 0
 
     def memcpy(self, dst, src, size):
         for i in range(size):
@@ -408,7 +415,7 @@ class BufferModel:
         self.drop(value)
 
     def run(self, mode=0):
-        name = ['py_bytes_from_obj', 'py_bytearray_from_obj', 'py_memoryview_new'][mode]
+        name = ['py_bytes_from_obj', 'py_bytearray_from_obj'][mode]
         result = self.ns[name](self.load(self.external, 0))
         self.store(self.external, 8, result)
         self.boundary()
@@ -416,7 +423,7 @@ class BufferModel:
 
     def content(self, value):
         self.check(value)
-        while value[0].tag == 11:
+        if value[0].tag == 11:
             value = self.check(value[0].base)
         return bytes(value[0].data[:value[0].length])
 
@@ -425,7 +432,7 @@ class BufferModel:
 @pytest.mark.parametrize('mode', (0, 1))
 @pytest.mark.parametrize('kind,expected', (
     ('bytes', b'ABC'), ('bytearray', b'ABC'), ('memoryview', b'ABC'),
-    ('nested-view', b'ABC'), ('list', b'ABC'), ('tuple', b'ABC'),
+    ('list', b'ABC'), ('tuple', b'ABC'),
     ('index-sequence', b'ABC'), ('count', b'\0\0\0'),
 ))
 def test_buffer_copy_holds_actual_payload_owner_through_allocation(kind, expected, mode, relocate):
@@ -470,20 +477,6 @@ def test_buffer_copy_cannot_mix_payloads_across_allocating_clear(mode, relocate)
     assert model.content(result) in (before, clears[0])
     assert model.pending is None and not model.pins and not model.raw
     model.clear_root(model.external, None)
-    model.clear_root(model.external + 8, None)
-    assert all(obj.refs == 0 for obj in model.objects)
-
-
-@pytest.mark.parametrize('relocate', (False, True))
-@pytest.mark.parametrize('kind', ('bytes', 'bytearray', 'memoryview', 'nested-view'))
-def test_memoryview_factory_retains_base_before_source_disposal(kind, relocate):
-    model = BufferModel(kind, relocate=relocate)
-    result = model.run(2)
-    assert result[0].tag == 11 and model.content(result) == b'ABC'
-    assert model.source[0].refs == 2
-    model.clear_root(model.external, None)
-    model.boundary()
-    assert model.content(model.load(model.external, 8)) == b'ABC'
     model.clear_root(model.external + 8, None)
     assert all(obj.refs == 0 for obj in model.objects)
 
@@ -541,7 +534,7 @@ def test_sequence_conversion_consumers_preserve_the_original_error(function, fai
 @pytest.mark.parametrize('failure,expected', (
     ('index-error', (2, 'index-callback-error')),
     ('allocation-error', (19, 'byte sequence: out of memory')),
-    ('range-error', (2, 'bytes must be in range(0, 256)')),
+    ('range-error', (2, 'byte must be in range(0, 256)')),
 ))
 def test_slice_assignment_keeps_the_sequence_conversion_error(failure, expected, step):
     # py_bytearray_set_slice converts a list RHS in owning slots

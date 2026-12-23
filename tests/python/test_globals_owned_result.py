@@ -45,6 +45,7 @@ class _Host:
         self.env = {}
         self._module_globals = {}
         self._module_bound_builtin_names = frozenset()
+        self.current_func_def = None
         self.functions = {}
         self.class_lowering = SimpleNamespace(classes={})
         self._native_builtin_value_aliases = {}

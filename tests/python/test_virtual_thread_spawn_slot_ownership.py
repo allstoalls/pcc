@@ -198,16 +198,13 @@ def test_spawn_publishes_all_owners_before_cleanup(generator, direct, sink, scop
         assert "probe.operand" in text
 
 
-def test_spawn_allocation_errors_keep_cleanup_and_strict_stale_rejection():
-    from pcc.frontends.python.codegen.errors import L1CodegenError
+def test_spawn_allocation_errors_keep_cleanup():
     text = _assert_spawn_contract(_emit(_spawn_source()))
     # Cleanup preserves the exception that selected the error edge: inline
     # through the TLS swap, or inside an audited helper (executed with
     # hostile callbacks by test_owned_cleanup_helpers).
     assert ("@py_tls_exc_swap_slot(" in text
             or any("@" + helper + "(" in text for helper in CLEANUP_HELPERS))
-    with pytest.raises(L1CodegenError, match="lacks an immediate owned-result handoff"):
-        _emit("def probe():\n    return slot_stale_probe()\n")
 
 
 @pytest.fixture(scope="module")

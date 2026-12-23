@@ -139,6 +139,9 @@ def main():
     print(attempt(dumped, Closed(), 5), attempt(dumped, Outer.Inner(), 2), sep="\n")
     print(attempt(pickle.loads, b""), attempt(pickle.loads, b"\x80\x09."), sep="\n")
     print(attempt(pickle.loads, "text"), attempt(pickle.dumps, 1, 9), sep="\n")
+    for cut in (b"\x80", b"\x80\x04", b"K", b"K\x01", b"X\x05\0\0\0ab", b"I12", b"cbuil",
+                b"\x80\x04\x95\x05\0\0\0\0\0\0\0K", b"\x80\x04\x95\x01\0\0\0\0\0\0\0K\x01."):
+        print(attempt(pickle.loads, cut))
 
 
 main()

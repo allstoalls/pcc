@@ -130,7 +130,8 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
         # Optional attributes live on the shared module, never in a
         # per-importer override slot.
         return
-    if module_name == "sys" and target.name in SYS_ASSIGNABLE_STREAMS:
+    if module_name == "sys" and (target.name in SYS_ASSIGNABLE_STREAMS or target.name == "path"):
+        # The runtime keeps these for every module of the program.
         return
     host._native_module_attr_global(module_name, target.name)
 
@@ -328,7 +329,6 @@ class ModuleGlobalLoweringMixin:
                         "shutil",
                         "shlex",
                         "math",
-                        "json",
                         "codecs",
                         "gc",
                         "weakref",
@@ -609,7 +609,7 @@ class ModuleGlobalLoweringMixin:
                     if isinstance(target, _Name):
                         targets.add(target.ident)
                 continue
-            for attr in ("body", "orelse", "finalbody", "handlers", "items"):
+            for attr in ("body", "else_body", "finally_body", "handlers"):
                 child = getattr(node, attr, None)
                 # Bodies are tuples on these AST nodes, not lists; matching
                 # only ``list`` silently skipped every function body.
@@ -727,6 +727,12 @@ class ModuleGlobalLoweringMixin:
                     pending.append(s.else_body)
                     for h in s.handlers:
                         pending.append(h.body)
+                        if h.name is not None and h.name in global_names:
+                            # Leaving the handler deletes the global again.
+                            self._ensure_module_global_name(h.name, DynType(name="dyn"))
+                            if getattr(self, "_module_del_target_names", None) is None:
+                                self._module_del_target_names = set()
+                            self._module_del_target_names.add(h.name)
                     pending.append(s.body)
 
     def _declare_module_globals_for(self, stmt: Assign) -> None:

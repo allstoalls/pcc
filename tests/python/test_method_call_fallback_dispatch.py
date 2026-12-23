@@ -30,7 +30,7 @@ CASES = (
     ("dynamic-integer", 'def run(value):\n    return value.bit_length()\n',
      ("py_int_bit_length",)),
     ("dynamic-method", 'def run(value, arg):\n    return value.unknown(arg)\n',
-     ("py_obj_load_method", "py_obj_call_loaded_method")),
+     ("py_obj_load_method", "py_obj_call_vector_borrowed_roots")),
     ("dynamic-keyword", 'def run(value, arg):\n    return value.unknown(named=arg)\n',
      ("py_obj_load_method", "py_obj_call_method_kwargs", "py_obj_call_slots")),
     ("bytearray-clear", 'def run(value: bytearray):\n    value.clear()\n    return value\n',

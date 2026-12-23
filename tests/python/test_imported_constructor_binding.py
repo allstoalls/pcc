@@ -72,6 +72,10 @@ def _body(text, name='probe'):
     'provider.Required(1, 2, c=3, **{"c": 4})',
 ])
 def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, expression):
+    # Tuple and keyword operands share this protocol. Plain positional calls
+    # take it when the tuple-free entries are off.
+    monkeypatch.setenv('PCC_VECTOR_VALUES', '0')
+    monkeypatch.setenv('PCC_VECTOR_BORROWED_ROOTS', '0')
     text = _compile(tmp_path, monkeypatch, 'def probe():\n    return ' + expression + '\n')
     body = _body(text)
     calls = list(re.finditer(r'\bcall [^\n]*@py_obj_call_slots\(([^\n)]*)\)', body))

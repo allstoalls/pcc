@@ -354,13 +354,38 @@ SHARED_SINGLETON_NODES = {
         "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        # Both start the admitted native compiler. Run 51303888732 already had
+        # a ten-test batch of this lane at 970 of its 1024 MiB.
+        "tests/python/test_native_text_buffer_compiled.py::test_receipt_pcc1_executes_current_native_text_buffer",
+        "tests/python/test_pcc1_value_argument_field_abi.py::test_pcc1_value_arguments_and_nested_fields_execute",
     ),
+}
+
+
+# These tests select their compiler by receipt: beside it they read the two
+# records scripts/run_pcc_stage1_build.py writes with the compiler it builds.
+RECEIPT_COMPILER_NODES = {
+    "PCC_INDEXED_EMIT_TEST_COMPILER": SHARED_SINGLETON_NODES["integration"][-2],
+    "PCC_ABI_TEST_COMPILER": SHARED_SINGLETON_NODES["integration"][-1],
 }
 
 
 SHARED_MACOS_PACKED_LINK_NODES = (
     "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc0]",
     "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
+)
+
+# Everything macOS owns in this lane compiles a whole native program, so each
+# test runs in a batch of its own.
+SHARED_MACOS_INTEGRATION_NODES = (
+    *SHARED_MACOS_PACKED_LINK_NODES,
+    "tests/python/test_owned_link_driver.py::test_owned_link_driver_large_relocations_execute_natively[pcc0]",
+    "tests/python/test_owned_link_driver.py::test_owned_link_driver_large_relocations_execute_natively[pcc1]",
+    # These read or link the pcc runtime archive, which only this lane admits.
+    "tests/python/test_macho_archive.py::test_parses_the_real_runtime_archive",
+    "tests/python/test_macho_link_bodies_match_ld.py::test_every_function_body_matches_ld_r",
+    "tests/python/test_macho_link_lossless.py::test_merging_runtime_members_loses_no_relocation",
+    "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint",
 )
 
 
@@ -560,7 +585,7 @@ def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=()
                 any(row["groups"] for row in witnesses)):
             raise ValueError("shared singleton owner inventory changed")
     elif domain == "shared" and platform == "macos-arm64" and lane == "integration":
-        singleton_ids = set(SHARED_MACOS_PACKED_LINK_NODES)
+        singleton_ids = set(SHARED_MACOS_INTEGRATION_NODES)
         witnesses = [row for row in rows if row["lane"] == lane
                      and row["canonical_nodeid"] in singleton_ids]
         if (len(witnesses) != len(singleton_ids) or
@@ -568,7 +593,7 @@ def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=()
                 any(row["groups"] for row in witnesses) or
                 any(row["lane"] == lane and row["selected_by_repository"]
                     and row["canonical_nodeid"] not in singleton_ids for row in rows)):
-            raise ValueError("Darwin packed-link owner inventory changed")
+            raise ValueError("Darwin shared integration owner inventory changed")
     elif domain == "ci-contracts" and lane == "integration":
         singleton_ids = set(CI_CONTRACT_INTEGRATION_SINGLETON_NODES)
         singleton_files = {node.split("::", 1)[0] for node in singleton_ids}
@@ -617,9 +642,14 @@ def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, 
             raise ValueError("shared singleton requires compile-worker policy")
         return compile_workers
     if (domain == "shared" and platform == "macos-arm64" and lane == "integration"
-            and len(batch) == 1 and batch[0]["canonical_nodeid"] in SHARED_MACOS_PACKED_LINK_NODES):
+            and len(batch) == 1 and batch[0]["canonical_nodeid"] in SHARED_MACOS_INTEGRATION_NODES):
         if not 1 <= compile_workers < DEFAULT_WORKERS:
-            raise ValueError("Darwin packed-link singleton requires compile-worker policy")
+            raise ValueError("Darwin shared integration singleton requires compile-worker policy")
+        return compile_workers
+    if domain == "shared" and platform == "macos-arm64" and lane == "ordinary":
+        # The macOS part of this lane compiles, links and runs programs. Six
+        # workers with the C++ frontend loaded reached 957 of the 1024 MiB
+        # allowed, and the runner has three cores.
         return compile_workers
     if (domain == "ci-contracts" and lane == "integration" and len(batch) == 1 and
             batch[0]["canonical_nodeid"] in CI_CONTRACT_INTEGRATION_SINGLETON_NODES):
@@ -644,12 +674,57 @@ def singleton_compile_environment(environment, batch, domain, lane):
     if len(batch) != 1 or "PCC_PY_FRONTEND_JOBS" in environment:
         return environment
     node = batch[0]["canonical_nodeid"]
-    owners = (SHARED_SINGLETON_NODES.get(lane, ()) if domain == "shared" else
-              CI_CONTRACT_INTEGRATION_SINGLETON_NODES
-              if domain == "ci-contracts" and lane == "integration" else ())
-    if node not in owners or node.endswith("[pcc1]"):
+    if domain == "shared":
+        owners = SHARED_SINGLETON_NODES.get(lane, ())
+        if lane == "integration":
+            owners += SHARED_MACOS_INTEGRATION_NODES
+    elif domain == "ci-contracts" and lane == "integration":
+        owners = CI_CONTRACT_INTEGRATION_SINGLETON_NODES
+    else:
+        owners = ()
+    if node not in owners or node.endswith("[pcc1]") or node in RECEIPT_COMPILER_NODES.values():
         return environment
     return dict(environment, PCC_PY_FRONTEND_JOBS="3")
+
+
+def _file_sha256(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def receipt_compiler_inputs(directory, native_inputs, source, environment):
+    """Give the receipt-selected tests this run's admitted Stage1 compiler.
+
+    The same-run bundle carries the compiler with a PASS Stage1 receipt, not
+    the records of a separate scripts/run_pcc_stage1_build.py build. Admission
+    has already proved that the bundle was built from this clean commit, so the
+    two records written here only restate it: the files of the commit and the
+    hash of the compiler. They have schemas of their own and name the bundle
+    they come from. Nothing here is evidence of another build.
+    """
+    inherited = sorted(name for name in RECEIPT_COMPILER_NODES if environment.get(name))
+    if inherited:
+        raise ValueError("refuse inherited receipt-selected compiler: " + ", ".join(inherited))
+    if native_inputs["source"]["commit"] != source["sha"]:
+        raise ValueError("receipt-selected compiler source differs from the admitted commit")
+    manifest_path = Path(native_inputs["bundle"]) / "manifest.json"
+    if _file_sha256(manifest_path) != native_inputs["manifest_sha256"]:
+        raise ValueError("Stage1 manifest changed after admission")
+    manifest = json.loads(manifest_path.read_text())
+    admitted = manifest["files"][manifest["paths"]["compiler"]]["sha256"]
+    directory.mkdir()
+    compiler = directory / Path(native_inputs["compiler"]).name
+    shutil.copy2(native_inputs["compiler"], compiler)
+    if _file_sha256(compiler) != admitted:
+        raise ValueError("receipt-selected compiler differs from the admitted Stage1 compiler")
+    origin = {key: native_inputs[key] for key in ("owner", "lease", "manifest_sha256", "source")}
+    save(directory / "source-manifest.json",
+         {"schema": "pcc.ci-admitted-stage1-source.v1", "restated_from": origin, "files": source["files"]})
+    receipt = {"schema": "pcc.ci-admitted-stage1.v1", "restated_from": origin,
+               "status": "SUCCEEDED", "compiler_sha256": admitted,
+               "environment": {"PCC_RUNTIME_ARCHIVE": native_inputs["runtime"]}}
+    save(directory / "build-receipt.json", receipt)
+    return dict(receipt, compiler=str(compiler)), dict.fromkeys(RECEIPT_COMPILER_NODES, str(compiler))
 
 
 def guarded_command(directory, command):
@@ -874,7 +949,7 @@ def run(args):
     tool_receipt_path = None
     tool_receipt_sha = None
     consumed_rust_receipt = None
-    native_inputs = managed_input = managed_error = None
+    native_inputs = managed_input = managed_error = receipt_compiler = None
     manifest = manifest_digest = required_tools = None
     platform = getattr(args, "platform", None)
     receipt = {"status": "RUNNING", "domain": args.domain, "lane": args.lane,
@@ -973,6 +1048,12 @@ def run(args):
         if args.domain == "java":
             bind_java_darwin_clang(env, tool_receipt)
         env.update(native_updates)
+        if args.domain == "shared" and args.lane == "integration" and platform == "linux-x86_64":
+            # Outside the evidence directory, which is uploaded with every file in it.
+            receipt_compiler, compiler_updates = receipt_compiler_inputs(
+                args.out.with_name(args.out.name + "-stage1-compiler"), native_inputs, original, env)
+            env.update(compiler_updates)
+            save(args.out / "receipt-compiler.json", receipt_compiler)
         shards = collection_plan(files)
         save(args.out / "collection-plan.json", shards)
         receipt["collection_pending_modules"] = [path for shard in shards for path in shard]
@@ -1008,7 +1089,7 @@ def run(args):
             partition = owners.partition(rows, manifest, args.domain, args.lane, platform,
                                          complete=platform == manifest["default_platform"])
             receipt["coverage"].update(partition)
-            receipt["transfers"] = [dict(row, status="TRANSFER_PENDING") for row in partition["transfers"]]
+            receipt["transfers"] = owners.transfer_records(partition["transfers"])
             local_ids = set(partition["local_nodeids"])
             receipt["lane_count"] = len(local_ids)
             # Only the planner copy changes selection. Raw collection and worker
@@ -1068,6 +1149,9 @@ def run(args):
         save(args.out / "source-after.json", final_source)
         if final_source != original:
             raise ValueError("source identity changed after campaign")
+        if receipt_compiler is not None and (
+                _file_sha256(receipt_compiler["compiler"]) != receipt_compiler["compiler_sha256"]):
+            raise ValueError("receipt-selected compiler changed during campaign")
         receipt["status"] = campaign_status(receipt)
     except KeyboardInterrupt as error:
         # Preserve interruption semantics while the existing finally persists

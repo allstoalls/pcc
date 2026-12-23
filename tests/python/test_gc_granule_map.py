@@ -194,7 +194,7 @@ def _run_python_probe(
     body: str,
     runtime_archive: Path,
 ) -> list[str]:
-    """Compile once and require the requested backend to run for GC0..4."""
+    """Compile and run the probe; return what it prints after its collector's number."""
 
     src = tmp_path / f"{name}.py"
     exe = tmp_path / f"{name}.out"
@@ -1200,6 +1200,8 @@ def _build_threaded_granule_harness(
             #include <stdlib.h>
 
             enum { READER_COUNT = 3, SLAB_COUNT = 600, GRANULES = 16 };
+            /* 128-byte span records in 64 KiB arenas. */
+            enum { SPANS_PER_ARENA = 512 };
 
             extern int64_t pcc_allocator_granule_count;
             extern void *pcc_allocator_granule_table;
@@ -1250,7 +1252,8 @@ def _build_threaded_granule_harness(
                 if (index == 64) return 131072;
                 if (index == 128) return 196608;
                 if (index == 256) return 327680;
-                if (index == 512) return 589824;
+                /* The 513th span also opens the second span arena. */
+                if (index == SPANS_PER_ARENA) return 589824 + 65536;
                 return 0;
             }
 
@@ -1270,7 +1273,7 @@ def _build_threaded_granule_harness(
                 int64_t radix_node_count
             ) {
                 int64_t total =
-                    ((slab_count + 511) / 512) * 65536
+                    ((slab_count + SPANS_PER_ARENA - 1) / SPANS_PER_ARENA) * 65536
                     + radix_node_count * 32768;
                 for (int64_t cap = 256; cap <= table_cap; cap *= 2) {
                     int64_t bytes = 64 + cap * 16;

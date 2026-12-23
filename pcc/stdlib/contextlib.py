@@ -32,6 +32,19 @@ class closing:
         self.thing.close()
 
 
+class aclosing:
+    """Return an asynchronous generator and await its aclose on every exit."""
+
+    def __init__(self, thing):
+        self.thing = thing
+
+    async def __aenter__(self):
+        return self.thing
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.thing.aclose()
+
+
 class suppress:
     """Context manager to suppress specified exceptions."""
 
@@ -238,5 +251,60 @@ def contextmanager(fn):
     @wraps(fn)
     def helper(*args, **kwargs):
         return _GeneratorContextManager(fn(*args, **kwargs))
+
+    return helper
+
+
+class _AsyncGeneratorContextManager:
+    """One asynchronous generator per call of a decorated factory."""
+
+    def __init__(self, gen):
+        self.gen = gen
+
+    async def __aenter__(self):
+        try:
+            return await self.gen.__anext__()
+        except StopAsyncIteration:
+            raise RuntimeError("generator didn't yield") from None
+
+    async def __aexit__(self, exc_type, value, traceback):
+        if exc_type is None:
+            try:
+                await self.gen.__anext__()
+            except StopAsyncIteration:
+                return False
+            try:
+                raise RuntimeError("generator didn't stop")
+            finally:
+                await self.gen.aclose()
+
+        if value is None:
+            value = exc_type()
+        try:
+            await self.gen.athrow(value)
+        except StopAsyncIteration as stopped:
+            return stopped is not value
+        except BaseException as error:
+            # The generator reports either stop exception thrown into it as a
+            # RuntimeError caused by it (PEP 479).
+            if error is value or (isinstance(error, RuntimeError)
+                                  and isinstance(value, (StopIteration, StopAsyncIteration))
+                                  and error.__cause__ is value):
+                value.__traceback__ = traceback
+                return False
+            raise
+        try:
+            raise RuntimeError("generator didn't stop after athrow()")
+        finally:
+            await self.gen.aclose()
+
+
+def asynccontextmanager(fn):
+    """Adapt an asynchronous generator factory to ``async with``."""
+    from functools import wraps
+
+    @wraps(fn)
+    def helper(*args, **kwargs):
+        return _AsyncGeneratorContextManager(fn(*args, **kwargs))
 
     return helper

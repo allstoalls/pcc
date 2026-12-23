@@ -178,7 +178,7 @@ def literal_join(values: list[str]) -> str:
     body = _body(local_text, "owned_pass_worker_commands")
     assert "strict.nolib.stub" not in body
     assert "@py_str_join(" not in body
-    # Rooted current receiver → getattr(join) → rooted callable → call.
+    # Rooted current receiver → load method join → rooted callable → call.
     copy = re.search(
         r"@pcc_gc_root_copy_local\(ptr (%[\w.]+), ptr %shlex\.addr\.[\w.]+, i64 0\)",
         body,
@@ -190,7 +190,7 @@ def literal_join(values: list[str]) -> str:
     )
     assert receiver is not None
     lookup = re.search(
-        r"(%[\w.]+) = call ptr [^\n]*@py_obj_getattr\(ptr "
+        r"(%[\w.]+) = call ptr [^\n]*@py_obj_load_method\(ptr "
         + re.escape(receiver.group(1)) + r", [^\n]*@\.pyattr\.join[,)]",
         body,
     )
@@ -200,7 +200,7 @@ def literal_join(values: list[str]) -> str:
         body, re.M,
     )
     assert callable_slot is not None
-    assert re.search(r"@py_obj_call_slots\(ptr " + re.escape(callable_slot.group(1)) + r",", body)
+    assert re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|loaded_method_owned_roots)\(ptr " + re.escape(callable_slot.group(1)) + r",", body)
     assert "@py_str_join(" in _body(local_text, "literal_join")
 
 

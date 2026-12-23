@@ -12,8 +12,9 @@ import time
 import pytest
 
 from pcc.runtime.py.py_abi_constants import (
-    PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, PY_TYPE_BOOL,
-    PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_THREAD_CONDITION,
+    PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_FLAG_GC_PINNED,
+    PY_TYPE_BOOL, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_THREAD_CONDITION,
+    PY_TYPE_THREAD_LOCK, PY_TYPE_THREAD_RLOCK, PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET,
 )
 
 
@@ -40,7 +41,13 @@ class _ConditionOracle:
     old address, rewriting only the registered borrowed frame and scheduler
     roots. Queue operations cannot read that stale address, and safepoints
     cannot hold the primitive mutex.
+
+    ``mutex`` is the condition's guard; ``lock_object`` is the RLock that the
+    program holds around wait and notify. The other party runs as another
+    thread, which takes that lock itself.
     """
+
+    MAIN, OTHER = 1, 2
 
     def __init__(self):
         self.now = 10_000_000
@@ -70,15 +77,47 @@ class _ConditionOracle:
             value = _Raw()
             value.slots[0] = None if name.endswith("free_py") else 0
             self.globals[name] = value
+        self.thread = self.MAIN
         self.condition = _Raw()
         self.mutex = _Mutex()
+        self.lock_object = _Raw()
+        self.lock_object.slots = {
+            8: PY_TYPE_THREAD_RLOCK, 12: 0, 16: self.new_mutex(), 24: 0, 32: 0,
+            40: object(), 48: None, 56: None}
         self.condition.slots = {8: PY_TYPE_THREAD_CONDITION, 12: 0,
-                                16: self.mutex, 24: object(), 32: None, 40: None}
+                                16: self.mutex, 24: object(), 32: None, 40: None,
+                                48: self.lock_object}
         self.namespace = self._namespace()
         parsed = ast.parse(PORT.read_text(), filename=str(PORT))
         functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)]
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(PORT), "exec"),
              self.namespace)
+
+    new_mutex = _Mutex
+
+    def acquire(self):
+        assert self.namespace["py_threading_condition_acquire"](self.condition) == 0
+
+    def release(self):
+        assert self.namespace["py_threading_condition_release"](self.condition) == 0
+
+    @property
+    def held(self):
+        """Whether the waiting thread holds the condition's lock."""
+        slots = self.lock_object.slots
+        vthread = self.current
+        owner = self.MAIN if vthread is None else -vthread.slots[PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET]
+        return slots[32] > 0 and (slots[8] == PY_TYPE_THREAD_LOCK or slots[24] == owner)
+
+    def act(self, action):
+        """Another thread takes the lock, runs ``action`` and releases it."""
+        current, self.current, self.thread = self.current, None, self.OTHER
+        self.acquire()
+        try:
+            action()
+        finally:
+            self.release()
+            self.current, self.thread = current, self.MAIN
 
     def load(self, value, offset):
         assert value.alive, "read from stale relocated receiver"
@@ -137,7 +176,7 @@ class _ConditionOracle:
 
         The mutex is released for the wait; a collector may run (and move
         the receiver) because the thread is exited; another party may act
-        once per 1 ms tick while holding the mutex; any broadcast or signal
+        once per 1 ms tick while holding the lock; any broadcast or signal
         since the wait began wakes it. Returns 0 when woken and 1 when
         ``interval`` ms (None: no deadline) passed, with the mutex held.
         """
@@ -146,22 +185,14 @@ class _ConditionOracle:
         start = self.broadcasts
         self.unlock(mutex)
         self.exited()
-        self.lock(mutex)
-        try:
-            self.on_exit()
-        finally:
-            self.unlock(mutex)
+        self.act(self.on_exit)
         elapsed = 0
         while self.broadcasts == start and (interval is None or elapsed < interval):
             assert interval is not None or elapsed < 100_000, "untimed wait was never woken"
             elapsed += 1
             self.ticks += 1
             self.now += 1000
-            self.lock(mutex)
-            try:
-                self.on_poll()
-            finally:
-                self.unlock(mutex)
+            self.act(self.on_poll)
         self.lock(mutex)
         return 0 if self.broadcasts != start else 1
 
@@ -208,8 +239,9 @@ class _ConditionOracle:
         if self.relocate:
             self._relocate()
 
-    def broadcast(self, _cond):
-        self.broadcasts += 1
+    def broadcast(self, cond):
+        if cond is self.condition.slots[24]:  # not that of the lock
+            self.broadcasts += 1
         return 0
 
     def vm_sleep(self, vm, delay):
@@ -242,6 +274,12 @@ class _ConditionOracle:
             "PY_TYPE_INT": PY_TYPE_INT, "PY_TYPE_FLOAT": PY_TYPE_FLOAT,
             "PY_TYPE_BOOL": PY_TYPE_BOOL, "PY_FLAG_GC_PINNED": PY_FLAG_GC_PINNED,
             "PYOBJECTHEADER_FLAGS_OFFSET": PYOBJECTHEADER_FLAGS_OFFSET,
+            "PYOBJECTHEADER_TYPE_TAG_OFFSET": PYOBJECTHEADER_TYPE_TAG_OFFSET,
+            "PY_TYPE_THREAD_LOCK": PY_TYPE_THREAD_LOCK, "PY_TYPE_THREAD_RLOCK": PY_TYPE_THREAD_RLOCK,
+            "pcc_current_thread_id": lambda: self.thread,
+            "py_virtual_thread_current_identity": lambda: 0 if self.current is None
+                else self.current.slots[PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET],
+            "PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET": PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET,
             "_VTHREAD_WAITER_POOL_LIMIT": 4096,
             "null": lambda: None, "ptr_is_null": lambda value: value is None,
             "ptr_eq": lambda first, second: first is second,
@@ -262,7 +300,7 @@ class _ConditionOracle:
             "atomic_load_i64": lambda value, offset, _order: self.load(value, offset),
             "atomic_store_i64": lambda value, offset, item, _order: self.store(value, offset, item),
             "atomic_cas_i64": cas,
-            "pcc_mutex_new": _Mutex, "pcc_mutex_free": lambda _value: None,
+            "pcc_mutex_new": self.new_mutex, "pcc_mutex_free": lambda _value: None,
             "pcc_mutex_lock": self.lock, "pcc_mutex_unlock": self.unlock,
             "pcc_cond_wait": self.cond_wait,
             "pcc_cond_timedwait_ms": self.timedwait,
@@ -298,13 +336,20 @@ class _ConditionOracle:
         }
 
     def wait(self, timeout):
-        self.lock(self.mutex)
+        self.acquire()
         result = self.namespace["py_threading_condition_wait_timeout"](self.condition, timeout)
-        assert self.mutex.held
-        self.unlock(self.mutex)
+        assert self.held and not self.mutex.held
+        self.release()
+        assert self.lock_object.slots[32] == 0
         assert not self.frames and not self.roots and self.vm_roots == 0
         assert self.load(self.condition, 32) is None and self.load(self.condition, 40) is None
         return result
+
+
+def _vthread(flags=0, identity=7):
+    vm = _Raw()
+    vm.slots.update({12: flags, PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET: identity})
+    return vm
 
 
 def test_native_poll_never_succeeds_without_notify_and_heals_receiver():
@@ -363,8 +408,7 @@ def test_notify_after_native_deadline_cannot_turn_elapsed_wait_into_success():
 @pytest.mark.parametrize("prior_pin", [0, PY_FLAG_GC_PINNED])
 def test_native_fallback_roots_and_pins_current_vm_until_carrier_wait_returns(prior_pin):
     memory = _ConditionOracle()
-    vm = _Raw()
-    vm.slots[12] = prior_pin
+    vm = _vthread(prior_pin)
     memory.current = vm
     memory.relocate = True
     assert memory.wait(0.002) == 2
@@ -416,9 +460,11 @@ class _InjectedPollOracle(_ConditionOracle):
         exec(compile(ast.Module(body=[native_wait], type_ignores=[]), str(PORT), "exec"),
              self.namespace)
 
+    new_mutex = _ConcurrentMutex
+
     def _namespace(self):
         result = super()._namespace()
-        result["pcc_mutex_new"] = _ConcurrentMutex
+        result["pcc_current_thread_id"] = threading.get_ident
         return result
 
     def lock(self, mutex):
@@ -457,7 +503,12 @@ class _InjectedPollOracle(_ConditionOracle):
 
     def cond_wait(self, _condition, mutex):
         name = threading.current_thread().name
-        assert mutex is self.mutex and mutex.owner == name
+        assert mutex.owner == name
+        if mutex is not self.mutex:  # a contended acquire of the program's lock
+            self.unlock(mutex)
+            time.sleep(0.0001)
+            self.lock(mutex)
+            return 0
         if name != "condition-owner":
             self.followers.add(name)
             # The kernel wait runs exited: a stop counts it as stopped.
@@ -478,9 +529,10 @@ class _InjectedPollOracle(_ConditionOracle):
         mutex.owner = name
         return 0
 
-    def broadcast(self, _condition):
-        assert self.mutex.owner == threading.current_thread().name
-        self.kernel_condition.notify_all()
+    def broadcast(self, condition):
+        if condition is self.condition.slots[24]:
+            assert self.mutex.owner == threading.current_thread().name
+            self.kernel_condition.notify_all()
         return 0
 
 
@@ -490,9 +542,9 @@ def test_emitted_latch_poll_holding_condition_cannot_strand_other_native_waiters
 
     def worker():
         try:
-            memory.lock(memory.mutex)
+            memory.acquire()
             results.append(memory.namespace["py_threading_condition_wait"](memory.condition))
-            memory.unlock(memory.mutex)
+            memory.release()
         except BaseException as error:
             errors.append(error)
 
@@ -505,9 +557,9 @@ def test_emitted_latch_poll_holding_condition_cannot_strand_other_native_waiters
         progressed = memory.all_parked.wait(timeout=0.1)
     finally:
         memory.release_stop.set()
-        memory.lock(memory.mutex)
+        memory.acquire()
         memory.namespace["py_threading_condition_notify_all"](memory.condition)
-        memory.unlock(memory.mutex)
+        memory.release()
         for thread in threads:
             thread.join(timeout=1)
     assert not any(thread.is_alive() for thread in threads)
@@ -519,65 +571,107 @@ def test_emitted_latch_poll_holding_condition_cannot_strand_other_native_waiters
 
 def test_vm_timer_and_spurious_resume_do_not_report_notification():
     memory = _ConditionOracle()
-    vm = _Raw()
-    vm.slots[12] = PY_FLAG_GC_PINNED
-    memory.current = vm
-    memory.lock(memory.mutex)
+    vm = memory.current = _vthread(PY_FLAG_GC_PINNED)
     wait = memory.namespace["py_threading_condition_wait_vthread_timeout"]
     resume = memory.namespace["py_threading_condition_wait_resume"]
+    memory.acquire()
+    memory.acquire()  # entered twice: wait gives up both, and restores them
     assert wait(memory.condition, 0.015) == 1
-    assert not memory.mutex.held and memory.vm_roots == 1
-    memory.lock(memory.mutex)
+    assert not memory.held and memory.vm_roots == 1
+    memory.acquire()
     memory.now += 1000
     assert resume(memory.condition) == 1
-    assert not memory.mutex.held and memory.vm_roots == 1
-    memory.lock(memory.mutex)
+    assert not memory.held and memory.vm_roots == 1
+    memory.acquire()
     memory.now += 20_000
     assert resume(memory.condition) == 2
-    assert memory.mutex.held and memory.vm_roots == 0
-    assert not memory.roots and not memory.timers
+    assert memory.held and memory.lock_object.slots[32] == 2 and memory.vm_roots == 0
+    assert not memory.mutex.held and not memory.roots and not memory.timers
     assert vm.slots[12] == PY_FLAG_GC_PINNED  # Existing pins are retained.
 
 
-def test_mixed_fifo_notify_all_keeps_native_tokens_and_retires_vm_nodes():
+def test_mixed_fifo_notify_all_keeps_the_tokens_until_their_owners_resume():
     memory = _ConditionOracle()
     cond_root = _Raw()
     cond_root.slots[0] = memory.condition
-    vm_root = _Raw()
-    vm_root.slots[0] = _Raw()
-    vm_root.slots[0].slots[12] = 0
-    memory.lock(memory.mutex)
+    vm = memory.current = _vthread()
     enqueue = memory.namespace["_condition_enqueue"]
     first = enqueue(cond_root, None, -1)
-    second = enqueue(cond_root, vm_root, 0)
+    memory.acquire()
+    assert memory.namespace["py_threading_condition_wait_vthread"](memory.condition) == 1
     third = enqueue(cond_root, None, -1)
-    assert memory.namespace["py_threading_condition_notify"](memory.condition) == 0
+    second = memory.load(memory.condition, 32).slots[8]
+    memory.act(lambda: memory.namespace["py_threading_condition_notify"](memory.condition))
     assert first.slots[24] == -2 and len(memory.roots) == 3
     assert memory.load(memory.condition, 32) is second
-    assert memory.namespace["py_threading_condition_notify_all"](memory.condition) == 0
-    assert third.slots[24] == -2 and len(memory.roots) == 2
-    assert memory.vm_roots == 0 and memory.unparked == [vm_root.slots[0]]
-    assert memory.load(memory.condition, 32) is None
+    memory.act(lambda: memory.namespace["py_threading_condition_notify_all"](memory.condition))
+    assert third.slots[24] == -2 and memory.unparked == [vm]
+    # The notified task has yet to resume. Another notify passes it over.
+    memory.act(lambda: memory.namespace["py_threading_condition_notify"](memory.condition))
+    assert memory.unparked == [vm] and memory.load(memory.condition, 32) is second
+    memory.acquire()
+    assert memory.namespace["py_threading_condition_wait_resume"](memory.condition) == 0
+    assert memory.held and memory.vm_roots == 0 and memory.load(memory.condition, 32) is None
     memory.namespace["_condition_retire"](first)
     memory.namespace["_condition_retire"](third)
     assert not memory.roots
 
 
+def test_notify_wakes_as_many_waiters_as_it_is_told_to():
+    memory = _ConditionOracle()
+    cond_root = _Raw()
+    cond_root.slots[0] = memory.condition
+    memory.acquire()
+    tokens = [memory.namespace["_condition_enqueue"](cond_root, None, -1) for _ in range(5)]
+    notify = memory.namespace["py_threading_condition_notify_args"]
+    for count, woken in ((0, 0), (-3, 0), (2, 2), (1, 3), (9, 5)):
+        assert notify(memory.condition, count) == 0
+        assert [token.slots[24] for token in tokens] == [-2] * woken + [-1] * (5 - woken)
+
+
+@pytest.mark.parametrize("tag", [PY_TYPE_THREAD_LOCK, PY_TYPE_THREAD_RLOCK])
+def test_wait_and_notify_need_the_lock(tag):
+    memory = _ConditionOracle()
+    memory.lock_object.slots[8] = tag
+    if tag == PY_TYPE_THREAD_LOCK:
+        memory.lock_object.slots.update({24: object(), 40: None})
+    for entry, text in (("py_threading_condition_wait", "cannot wait on un-acquired lock"),
+                        ("py_threading_condition_notify", "cannot notify on un-acquired lock"),
+                        ("py_threading_condition_notify_all", "cannot notify on un-acquired lock")):
+        memory.error = None
+        assert memory.namespace[entry](memory.condition) == -1
+        assert memory.error == (7, text)
+    memory.error = None
+    assert memory.wait(0) == 2 and memory.error is None
+
+
 def test_expired_vm_does_not_consume_notification_and_cancel_cleans_timer():
     memory = _ConditionOracle()
-    vm = _Raw()
-    vm.slots[12] = 0
-    memory.current = vm
-    memory.lock(memory.mutex)
+    memory.current = _vthread()
+    memory.acquire()
     assert memory.namespace["py_threading_condition_wait_vthread_timeout"](memory.condition, 0.001) == 1
-    memory.lock(memory.mutex)
     memory.now += 2000
-    assert memory.namespace["py_threading_condition_notify"](memory.condition) == 0
+    memory.act(lambda: memory.namespace["py_threading_condition_notify"](memory.condition))
     assert not memory.unparked and len(memory.roots) == 1
-    memory.unlock(memory.mutex)
     assert memory.namespace["py_threading_condition_wait_cancel"](memory.condition) == 0
     assert not memory.roots and not memory.timers and memory.vm_roots == 0
-    assert memory.mutex.held
+    assert memory.held
+
+
+def test_cancelling_a_notified_vm_passes_the_notification_on():
+    memory = _ConditionOracle()
+    first = memory.current = _vthread(identity=7)
+    wait = memory.namespace["py_threading_condition_wait_vthread"]
+    memory.acquire()
+    assert wait(memory.condition) == 1
+    second = memory.current = _vthread(identity=8)
+    memory.acquire()
+    assert wait(memory.condition) == 1
+    memory.act(lambda: memory.namespace["py_threading_condition_notify"](memory.condition))
+    assert memory.unparked == [first]
+    memory.current = first
+    assert memory.namespace["py_threading_condition_wait_cancel"](memory.condition) == 0
+    assert memory.unparked == [first, second] and memory.held
 
 
 @pytest.mark.parametrize("triple", [
@@ -620,8 +714,9 @@ def test_condition_token_protocol_reaches_owned_emitter(tmp_path, monkeypatch, t
     assert "@pcc_cond_wait(" in wait_until.group(1)
     assert "@pcc_cond_timedwait_ms(" in wait_until.group(1)
     # Follow the actual generated CFG, including inlined helper branches.
-    # A kernel condition wait requires the primitive mutex: every wait is
-    # entered holding it (the kernel releases it atomically while exited).
+    # A kernel condition wait requires the guard: every wait is entered holding
+    # it (the kernel releases it atomically while exited). Giving up the
+    # condition's lock takes and leaves that lock's own mutex in between.
     blocks = {}
     label = None
     for line in body.splitlines():
@@ -631,7 +726,7 @@ def test_condition_token_protocol_reaches_owned_emitter(tmp_path, monkeypatch, t
             blocks[label] = []
         elif label and line.strip():
             blocks[label].append(line)
-    pending = [("entry", True)]
+    pending = [("entry", 0)]
     visited = set()
     waits = 0
     while pending:
@@ -641,11 +736,11 @@ def test_condition_token_protocol_reaches_owned_emitter(tmp_path, monkeypatch, t
         visited.add((label, held))
         for line in blocks[label]:
             if re.search(r"\bcall [^\n]*@pcc_mutex_unlock\(", line):
-                held = False
+                held -= 1
             elif re.search(r"\bcall [^\n]*@pcc_mutex_lock\(", line):
-                held = True
+                held += 1
             elif re.search(r"\bcall [^\n]*@(user_py_threading__wait_until|pcc_cond_wait|pcc_cond_timedwait_ms)\(", line):
-                assert held, label
+                assert held >= 1, label  # 2 after a failed lock of the other mutex
                 waits += 1
         successors = re.findall(r"\blabel %([-.\w]+)", blocks[label][-1])
         pending.extend((successor, held) for successor in successors)
@@ -678,7 +773,7 @@ main()
 """)
     output = tmp_path / "condition_calls.ll"
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     text = output.read_text()
     calls = set(re.findall(r"\bcall i64[^\n]*@([^(\s]+)\(", text))
     for name in ("py_threading_condition_wait_vthread_timeout",
@@ -719,7 +814,7 @@ def _load_dynamic_condition_functions(memory):
 
     namespace.update({
         "PY_TYPE_THREAD_CONDITION": PY_TYPE_THREAD_CONDITION,
-        "PY_TYPE_THREAD_EVENT": -101, "PY_TYPE_THREAD_SEMAPHORE": -102,
+        "PY_TYPE_THREAD_EVENT": -101, "PY_TYPE_THREAD_SEMAPHORE": -102, "PY_TYPE_THREAD": -103,
         "py_tuple_new": tuple_new,
         "py_tuple_get": lambda value, index: value.items[index],
         "py_tuple_set_item": lambda value, index, item: value.items.__setitem__(index, item),
@@ -749,9 +844,9 @@ def test_dynamic_wait_uses_standard_signature_and_preserves_receiver_ownership()
     assert defaults.items == [memory.globals["py_None"]]
     args = _Raw()
     args.items = [0.002]
-    memory.lock(memory.mutex)
+    memory.acquire()
     result = fn.entry(captures, args)
-    assert result is memory.globals["py_False"] and memory.mutex.held
+    assert result is memory.globals["py_False"] and memory.held
     assert released.count(memory.condition) == 1
     assert not memory.frames and not memory.roots
     assert memory.condition.slots[12] == 0
@@ -764,7 +859,7 @@ def test_dynamic_notify_all_selects_distinct_entry_and_retires_every_native_toke
     assert fn.entry is namespace["_py_sync_notify_all_entry"]
     cond_root = _Raw()
     cond_root.slots[0] = memory.condition
-    memory.lock(memory.mutex)
+    memory.acquire()
     first = memory.namespace["_condition_enqueue"](cond_root, None, -1)
     second = memory.namespace["_condition_enqueue"](cond_root, None, -1)
     assert fn.entry(fn.captures, None) is memory.globals["py_None"]
@@ -783,10 +878,10 @@ def test_dynamic_wait_preserves_timeout_type_error_and_restores_pins():
     invalid.slots.update({8: 4, 12: 0})
     args = _Raw()
     args.items = [invalid]
-    memory.lock(memory.mutex)
+    memory.acquire()
     assert fn.entry(fn.captures.items[0], args) is None
     assert memory.error[0] == 3
-    assert memory.mutex.held and memory.polls == 0
+    assert memory.held and memory.polls == 0
     assert released.count(memory.condition) == released.count(invalid) == 1
     assert invalid.slots[12] == memory.condition.slots[12] == 0
 
@@ -808,19 +903,6 @@ def test_dynamic_condition_dispatch_reaches_owned_emitter(tmp_path, monkeypatch)
     assert re.search(r"\bcall i64[^\n]*@py_threading_condition_wait_timeout\(", text)
     assert re.search(r"\bcall i64[^\n]*@py_threading_condition_notify_all\(", text)
     assert len(emit_owned_object(text, "arm64-apple-darwin")) > 64
-
-
-def test_owned_condition_provider_forwards_optional_timeout(monkeypatch):
-    import pcc.stdlib.threading as owned
-    pointer = object()
-    calls = []
-    monkeypatch.setattr(owned, "_condition_new", lambda _lock: pointer)
-    monkeypatch.setattr(owned, "_condition_wait_timeout",
-                        lambda receiver, timeout: calls.append((receiver, timeout)) or 2)
-    condition = owned.Condition()
-    for timeout in (None, 0, -1, 0.02):
-        assert condition.wait(timeout=timeout) is False
-    assert calls == [(pointer, timeout) for timeout in (None, 0, -1, 0.02)]
 
 
 PROGRAM = '''import gc
@@ -947,7 +1029,7 @@ def test_condition_semantic_program_reaches_owned_emitter(tmp_path):
     source.write_text(PROGRAM)
     output = tmp_path / "condition_semantics.ll"
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     assert len(emit_owned_object(output.read_text(), "arm64-apple-darwin")) > 64
 
 

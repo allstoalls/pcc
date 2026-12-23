@@ -92,6 +92,9 @@ pcc_stop_the_world = extern("pcc_stop_the_world", (), c_int64)
 pcc_resume_world = extern("pcc_resume_world", (), c_int64)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
+pcc_gc_note_generation = extern(
+    "pcc_gc_note_generation", (c_int64, c_int64, c_int64, c_int64, c_int64), c_void
+)
 pcc_gc_record_collection_stw_pause = extern(
     "pcc_gc_record_collection_stw_pause", (c_int64, c_int64), c_void
 )
@@ -1197,7 +1200,11 @@ def _stop(begin: i64) -> i64:
             budget = 0
         result = _advance(start + budget, 0)
     pcc_gc_default_table_unlock()
-    pcc_gc_record_collection_stw_pause(start, pcc_platform_monotonic_us())
+    stopped: i64 = pcc_platform_monotonic_us()
+    pcc_gc_record_collection_stw_pause(start, stopped)
+    # A slice of the full collection; the young collection that completes
+    # it counts the collection itself.
+    pcc_gc_note_generation(2, 0, 0, 0, stopped - start)
     pcc_resume_world()
     return result
 

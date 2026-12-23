@@ -883,6 +883,12 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.async_generators"] = {
+        "lower_async_generators": _function_export(
+            ("dyn",), (("dyn",), ("dyn",)),
+            (_export_arg("module", ("dyn",)), _export_arg("filename", ("dyn",))),
+        ),
+    }
     out["pcc.frontends.python.builtin_function_values"] = {
         "inject_builtin_function_values": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
@@ -903,6 +909,28 @@ def _populate_static_native_exports_2(out):
             (("dyn",), ("dyn",), ("dyn",)),
             (_export_arg("class_name", ("dyn",)), _export_arg("body", ("dyn",)),
              _export_arg("in_function", ("dyn",))),
+        ),
+        "refuse_conditional_fields": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+        ),
+    }
+    out["pcc.frontends.python.assignment_expressions"] = {
+        "bind_generator_walruses": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("args", ("dyn",)), _export_arg("body", ("dyn",)),
+             _export_arg("names", ("dyn",))),
+        ),
+        "walrus_declarations": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("span", ("dyn",)), _export_arg("names", ("dyn",)),
+             _export_arg("global_names", ("dyn",))),
+        ),
+        "spell_lambda_locals": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("params", ("dyn",)), _export_arg("body", ("dyn",))),
         ),
     }
     out["pcc.frontends.python.private_names"] = {
@@ -1139,13 +1167,13 @@ def _populate_static_native_exports_8(out):
                     ),
                 ),
                 ("_List", ("elems", "line", "start_line", "col", "end_line", "end_col")),
-                ("_MatchAs", ("pattern", "name", "line")),
-                ("_Module", ("body",)),
+                ("_Module", ("body", "type_parameters")),
                 ("_Name", ("ident", "line", "start_line", "col", "end_line", "end_col")),
                 ("_None", ("line", "start_line", "col", "end_line", "end_col")),
                 ("_Nonlocal", ("names", "line")),
                 ("_Num", ("text", "line", "is_int", "start_line", "col", "end_line", "end_col")),
                 ("_Pass", ("line",)),
+                ("_Pattern", ("kind", "line", "value", "name", "keys", "items")),
                 ("_Raise", ("exc", "cause", "line")),
                 ("_Return", ("value", "line")),
                 ("_Set", ("elems", "line", "start_line", "col", "end_line", "end_col")),
@@ -2341,6 +2369,12 @@ def _populate_owned_optimizer_exports(out):
     }
     # The provider accepts a Python int, not a fixed-width machine integer.
     out[owner]["inline_module"]["box_int_abi"] = True
+    owner = "pcc.frontends.python.pipeline_pass_config"
+    out[owner] = {
+        "owns_passes": _native_function_object_export(
+            owner, "owns_passes", flag, (text_list,), (_export_arg("names", text_list),),
+        ),
+    }
     owner = "pcc.frontends.python.compiled_default_passes"
     out[owner] = {
         "_has_py_cpy_call": _native_function_object_export(

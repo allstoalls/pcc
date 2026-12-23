@@ -62,6 +62,7 @@ class ImportMemory(_Memory):
             py_err_occurred=lambda: int(self.error is not None),
             py_exc_new=lambda tag, message: (tag, self.text(message)),
             py_raise_owned=self.raise_error, py_clear_exception=self.clear_error,
+            py_raise_module_not_found=self.module_not_found,
             py_runtime_error_if_unset=self.runtime_error,
             py_current_exception=lambda: self.error, py_exc_builtin_class=lambda tag: tag,
             py_exc_matches=lambda error, tag: int(tag == 6 and error.text == NO_PATH),
@@ -93,6 +94,15 @@ class ImportMemory(_Memory):
         # Capsule representation itself is separately owned; this boundary
         # validates that import supplies its current, live leased argument.
         self.ns['pcc_py_capsule_get_pointer'] = self.capsule_pointer
+        # Every module here is a plain one: it has no __path__, so the names of
+        # a from-list are not submodules to import.
+        self.ns['_module_attr'] = self.module_attr
+
+    def module_attr(self, module, name):
+        assert isinstance(module, int) or module.alive, 'stale import module'
+        assert self.text(name) == '__path__'
+        self.gate('attribute')
+        return None
 
     def publish_datetime(self, module):
         raise AssertionError('only datetime.datetime_CAPI asks for this capsule')
@@ -298,6 +308,13 @@ class ImportMemory(_Memory):
         if self.error is None:
             self.raise_error(self.text(message))
 
+    def module_not_found(self, name, parent):
+        # py_compiled_module_runtime makes the message and sets ``name``.
+        text = "No module named '" + self.text(name) + "'"
+        if parent is not None:
+            text += "; '" + self.text(parent) + "' is not a package"
+        self.raise_error((21, text))
+
     def abort(self):
         raise AssertionError('lease protocol abort')
 
@@ -363,7 +380,7 @@ def test_builtin_missing_top_preserves_capi_diagnostic_through_cleanup():
     m.providers['pkg.child'] = lambda: m.object('module')
     m.module_cleanup = lambda: m.raise_error('cleanup ignored')
     assert builtin(m) is None
-    assert m.error.text[0] == 7 and 'module not found: pkg' in m.error.text[1]
+    assert m.error.text == (21, "No module named 'pkg'")
     m.assert_balanced()
 
 
@@ -423,11 +440,21 @@ def test_builtin_preserves_prior_pin_and_tagged_cache_values():
     ('', 2, 'Empty module name'),
     ('pkg\0child', 2, 'module name contains a null character'),
     ('missing', 21, "No module named 'missing'"),
+    ('missing.child', 21, "No module named 'missing'"),
 ])
 def test_builtin_validation_and_missing_errors_survive_frame_cleanup(name, code, message):
     m = ImportMemory(phase='store')
     assert builtin(m, name) is None
     assert m.error.text == (code, message)
+    m.assert_balanced()
+
+
+def test_missing_child_of_a_plain_module_names_its_parent():
+    m = ImportMemory(phase='store')
+    m.providers['plain'] = lambda: m.object('module')
+    assert builtin(m, 'plain.child') is None
+    assert m.error.text == (21, "No module named 'plain.child'; 'plain' is not a package")
+    assert not any(o.alive and o.kind == 'module' for o in m.objects)
     m.assert_balanced()
 
 
@@ -460,8 +487,7 @@ def test_changed_import_consumers_emit_immediate_roots_and_correct_frame_abi(tmp
     verify_ir_text(text)
     if module == 'py_capi_import_runtime':
         body = _ir_body(text, 'user_' + module + '__builtin_import_body')
-        for callee in ('py_native_extension_import_by_name', 'py_compiled_module_import_by_name',
-                       'PyImport_ImportModule'):
+        for callee in ('user_' + module + '__import_by_name', 'PyImport_ImportModule'):
             _assert_new_is_published(body, callee)
         wrapper = _ir_body(text, 'user_' + module + '__import_with_roots')
         _assert_new_is_published(wrapper, 'PyImport_ImportModule')

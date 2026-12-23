@@ -40,11 +40,11 @@ logic: what a name refers to, what a statement means, and what a cache claims.
 | 4 | Accessibility library for recursion on any well-founded order | Worklists, passes, collectors, user loops | no, already checks | 150-300 |
 | 5 | Universe levels as declaration parameters | Libraries, equality between types | yes | 200-400 |
 | 6 | Mutual families, record eta, descent through fields (done) | IR syntax trees, runtime state | yes | 400-600 |
-| 7 | Rewriting and congruence automation | All proofs | no | 800-1,200 |
+| 7 | Rewriting and congruence automation (`follows`; not under binders) | All proofs | no | 800-1,200 |
 | 8 | Holes, named goals, machine-readable errors, step limits | Proofs written by agents | small | 1,000-2,000 |
 | 9 | Validators for stack maps and register allocation | Native backends | no | 4,000-8,000 |
 | 10 | Executable IR semantics and a simulation library | Every IR pass | no | 5,000-10,000 |
-| 11 | Contracts, invariants and obligations on Python source | User programs | no | 3,000-6,000 |
+| 11 | Contracts, invariants and obligations on Python source (loops with invariants, lists, tuples, strings, `assert` and unreachable `raise` done; mutable objects, dictionaries and caught exceptions open) | User programs | no | 3,000-6,000 |
 | 12 | Heap logic with ownership and reachability | Runtime, collector, mutable objects | probably none | 5,000-25,000 |
 
 Capability 2 exists since 2026-12-22, first for natural numbers. In checked source,
@@ -144,8 +144,9 @@ These are targets that are still open.
 
 - A proof about the source the user reads. Verified systems commonly start
   after the front end, whose errors then escape the theorem.
-- Proofs that the kernel's rules are consistent, checked by the kernel itself as
-  far as that is possible.
+- A proof that the kernel's rules are consistent with inductive families
+  included. For the core without them it is done, one number of universes at a
+  time.
 - One file that is both the running program and the proof, with the agreement
   of the two readings proved instead of tested.
 - Run-time guards where unverified callers enter verified code, so that a
@@ -164,9 +165,11 @@ compare a natural number with itself, where uniqueness is provable.
 | --- | --- | --- |
 | A. Keep strict equality everywhere | All set-level mathematics and program proofs. Univalence is refuted once equality of types can be stated | none |
 | B. Allow the deletion step only at first-order data such as `Nat`, `Bool` and syntax trees | Existing proofs keep checking, by the measurement above. A theorem may take univalence as a hypothesis; it would not compute | about 300 kernel lines; index injectivity, descent and solution order must change together; needs capability 5 |
-| C. B, and later a separate kernel whose equality is a path | Univalence that computes, and quotients | 10,000-17,000 further lines and a second theory to keep sound |
+| C. B, and a separate kernel whose equality is a path | Univalence that computes, and quotients | a second theory to keep sound; about 2,100 lines are trusted |
 
-**Decided: B**, with C left open as a separate kernel. B is implemented:
+**Decided: B** on 2026-12-22, and C was added on 2026-12-23 as the
+[path theory](agda-class-proof-checker-exploration.md#a-second-kernel-equality-as-a-path).
+B is implemented:
 
 - The kernel drops `t = t` only at a type it recognizes as first-order data.
 - An indexed constructor is taken apart only if its index types are such data.
@@ -193,8 +196,9 @@ Capability 5, universe levels as parameters, exists since 2026-12-22:
   `Eq[Nat, Bool]`, `List[Type]` and transport along an equation between types
   need no family of their own.
 
-The trusted files grew from 2,003 to 2,235 lines. A type does not move to a
-larger universe by itself, and a level that the source leaves open is 0.
+The trusted files grew from 2,003 to 2,235 lines. Since
+2026-12-23 a universe holds the members of the smaller ones, and a level that the
+source leaves open is the least that fits.
 
 ## Choice 2: what "required" means
 

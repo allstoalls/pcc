@@ -33,6 +33,7 @@ def recursion_setter_model():
         "atomic_store_i32": store,
         "py_exc_new": lambda code, message: (code, message),
         "py_raise_owned": errors.append,
+        "py_recursion_entry_limit_publish": lambda: writes.append("entry limit"),
     }
     tree = ast.parse(RUNTIME.read_text(encoding="utf-8"))
     setter = next(node for node in tree.body
@@ -69,7 +70,7 @@ def test_raw_recursion_limit_accepts_c_int_max(recursion_setter_model, limit):
     assert setter(limit) == 1
     assert errors == []
     assert state == {"pcc_py_recursion_limit": limit, "pcc_py_recursion_depth": 4}
-    assert writes == [("pcc_py_recursion_limit", limit)]
+    assert writes == [("pcc_py_recursion_limit", limit), "entry limit"]
 
 
 SETTER_CALLS = ("sys.setrecursionlimit", "change")

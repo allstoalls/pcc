@@ -94,6 +94,10 @@ class DirMemory(Memory):
             "py_tls_exc_swap_slot": self.swap_error,
             "py_runtime_error_if_unset": self.runtime_error,
             "_special_native_instance": lambda obj: isinstance(obj, Object) and obj.tag == abi.PY_TYPE_INSTANCE,
+            "_ptr_is_class": lambda obj: isinstance(obj, Object) and obj.tag == abi.PY_TYPE_CLASS,
+            "py_type_builtin": lambda obj: self.make("extension type", abi.PY_TYPE_CEXT_TAG_BASE),
+            # The names of ordinary classes and instances are not modelled.
+            "py_dict_new": lambda: None,
             "global_load_ptr": lambda name: self.module_class if name == "pcc_runtime_module_class_cache" else self.none,
             "global_addr": self.runtime_global,
             "py_obj_special_call_slots": self.special_call,
@@ -198,7 +202,7 @@ class DirMemory(Memory):
         assert key is None and compare is None and reverse == 0
         return self.invoke(lambda: sorted(value.value), result)
 
-    def run(self, receiver, pending=None):
+    def run(self, receiver, pending=None, tag=abi.PY_TYPE_INSTANCE):
         cls = self.module_class if type(receiver) is ModuleType else self.make("ordinary", abi.PY_TYPE_CLASS)
         bases = [cls]
         if isinstance(receiver, ModuleType) and cls is not self.module_class:
@@ -206,7 +210,7 @@ class DirMemory(Memory):
         cls.fields[abi.PYCLASSOBJECT_N_MRO_OFFSET] = len(bases)
         cls.fields[abi.PYCLASSOBJECT_MRO_OFFSET] = Block()
         cls.fields[abi.PYCLASSOBJECT_MRO_OFFSET].fields = {index * abi.C_POINTER_SIZE: base for index, base in enumerate(bases)}
-        value = self.make(receiver, abi.PY_TYPE_INSTANCE)
+        value = self.make(receiver, tag)
         value.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET] = cls
         caller = Block()
         self.write(caller, 0, value)
@@ -291,12 +295,12 @@ def test_dir_custom_error_and_pending_exception_keep_identity():
     assert memory.error is pending
 
 
-@pytest.mark.parametrize("value", (object(), type("Plain", (), {})(), type("Class", (), {}), 42, []))
-def test_default_dir_fails_explicitly_until_namespaces_are_complete(value):
+def test_default_dir_of_a_c_extension_object_fails_explicitly():
+    # tests/fixtures/native/dir_of_objects.py has the objects of other types.
     memory = DirMemory("release")
-    status, result = memory.run(value)
+    status, result = memory.run(object(), tag=abi.PY_TYPE_CEXT_TAG_BASE)
     assert status == -1 and result is None
-    assert "complete class and builtin namespaces" in memory.error[1]
+    assert "C extension types" in memory.error[1]
 
 
 DIR_MODULE_SOURCE = '''alpha = 1

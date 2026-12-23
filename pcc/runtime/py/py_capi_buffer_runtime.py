@@ -1,21 +1,22 @@
 """pcc-Python owners for the no-libpython buffer/memoryview surface.
 
 Replaces the PyObject_CheckBuffer / PyObject_GetBuffer / PyMemoryView_*
-block of the removed py_capi_shim.c. The buffer probe follows whole views
-to a borrowed bytes/bytearray leaf; PyBuffer_Release lives in py_capi_misc_runtime.py.
+block of the removed py_capi_shim.c. A buffer lies in a bytes or bytearray
+leaf, which a memoryview holds as its base; PyBuffer_Release lives in
+py_capi_misc_runtime.py.
 
 Py_buffer layout (CPython): buf@0, obj@8, len@16, itemsize@24,
 readonly@32 (i32), ndim@36 (i32), format@40, shape@48, strides@56,
 suboffsets@64, internal@72.
 PccBufferMeta: shape@0 (i64), strides@8 (i64).
 Bytes/bytearray payloads use the shared py_bytes_data_ptr accessor.
-PyMemoryViewObject: base@16, owned Py_buffer allocation@24.
+PyMemoryViewObject is declared in py_internal.h.
 
-The owned allocation is 96 bytes: the public 80-byte Py_buffer followed by
-inline shape@80 and strides@88 words.  Py_buffer.obj is a derived borrowed
-alias of the memoryview's owned base reference; the GC visits base@16 and the
-refresh hook rewrites obj/buf. The opaque internal@72 word stays NULL: the
-one collector never moves the payload, so no exporter record exists.
+A view caches one public 80-byte Py_buffer for PyMemoryView_GET_BUFFER. Its
+obj is a borrowed alias of the view's base reference, which the GC visits;
+its format, shape and strides point into the view. The opaque internal@72
+word stays NULL: the one collector never moves the payload, so no exporter
+record exists.
 
 Owned surface (stable C ABI names):
 
@@ -36,6 +37,15 @@ from pcc.runtime.py.py_abi_constants import (
     PYBYTEARRAYOBJECT_CAPACITY_OFFSET,
     PYBYTEARRAYOBJECT_DATA_OFFSET,
     PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
+    PYMEMORYVIEWOBJECT_BASE_OFFSET,
+    PYMEMORYVIEWOBJECT_DIMS_OFFSET,
+    PYMEMORYVIEWOBJECT_EXPORTS_OFFSET,
+    PYMEMORYVIEWOBJECT_FORMAT_OFFSET,
+    PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET,
+    PYMEMORYVIEWOBJECT_NBYTES_OFFSET,
+    PYMEMORYVIEWOBJECT_NDIM_OFFSET,
+    PYMEMORYVIEWOBJECT_READONLY_OFFSET,
+    PYMEMORYVIEWOBJECT_START_OFFSET,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_MEMORYVIEW,
@@ -45,6 +55,7 @@ from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, exte
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
+    atomic_rmw_i64,
     call_c_abi,
     cstr,
     define_global_i32,
@@ -76,6 +87,8 @@ PyType_GetSlot = extern("PyType_GetSlot", (c_ptr, c_int32), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
+py_memoryview_is_contiguous = extern("py_memoryview_is_contiguous", (c_ptr,), c_int64)
+py_memoryview_is_fortran_contiguous = extern("py_memoryview_is_fortran_contiguous", (c_ptr,), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -119,12 +132,13 @@ _GET_ROOT_BYTES = 16
 _GET_UNSUPPORTED = -1
 _GET_READONLY = -2
 _GET_NO_ROOTS = -3
+_GET_RELEASED = -4
+_GET_REFUSED = -5
 define_global_i32("pcc_capi_buffer_get_borrowed_map", -2)
 
-# The public Py_buffer and its inline shape/stride stay exactly 96 bytes.
-# Its opaque internal word stays NULL (no exporter record).
+# The cached Py_buffer; its opaque internal word stays NULL.
 _OWNED_BUFFER_INTERNAL = 72
-_OWNED_BUFFER_BYTES = 96
+_OWNED_BUFFER_BYTES = 80
 
 
 def _not_a_buffer(obj, before) -> None:
@@ -147,26 +161,24 @@ def _value_error(message) -> None:
     py_raise_owned(py_exc_new(2, message))  # PY_EXC_VALUEERROR
 
 
-def _buffer_data(obj, buf_ptr, len_ptr, ro_ptr) -> c_ptr:
-    # Return the borrowed leaf that owns these bytes, or NULL on failure.
-    # This is the existing data walk, not a root or an address lease.
+def _buffer_leaf(obj) -> c_ptr:
+    """The bytes or bytearray that holds an exporter's bytes, borrowed: the
+    object itself, or a memoryview's base. NULL for a released view and for
+    any other object."""
     if ptr_is_null(obj) or is_tagged_int(obj):
         return null()
     tag: int = load_i32(obj, 8)
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-        # GetBuffer's validation-only walk needs the terminal, not an address
-        # or a length from before its record allocation.
-        if not ptr_is_null(buf_ptr):
-            store_ptr(buf_ptr, 0, py_bytes_data_ptr(obj))
-            store_i64(len_ptr, 0, load_i64(obj, 16))
-            store_i32(ro_ptr, 0, 1 if tag == PY_TYPE_BYTES else 0)
         return obj
-    if tag == PY_TYPE_MEMORYVIEW:  # PY_TYPE_MEMORYVIEW
-        base = pcc_gc_load_ptr(
-            obj, ptr_add(obj, 16)
-        )  # view->base
-        return _buffer_data(base, buf_ptr, len_ptr, ro_ptr)
+    if tag == PY_TYPE_MEMORYVIEW:
+        return pcc_gc_load_ptr(obj, ptr_add(obj, PYMEMORYVIEWOBJECT_BASE_OFFSET))
     return null()
+
+
+def _is_view(obj) -> int:
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return 0
+    return 1 if load_i32(obj, 8) == PY_TYPE_MEMORYVIEW else 0
 
 
 def _bytearray_from_memory(data, length: int) -> c_ptr:
@@ -201,13 +213,7 @@ def PyByteArray_FromStringAndSize(data, size: int) -> c_ptr:
 
 @c_abi_typed_export("PyObject_CheckBuffer", "i32", ("ptr",))
 def PyObject_CheckBuffer(obj) -> int:
-    buf_ptr = stack_alloc(8)
-    len_ptr = stack_alloc(8)
-    ro_ptr = stack_alloc(4)
-    store_ptr(buf_ptr, 0, null())
-    store_i64(len_ptr, 0, 0)
-    store_i32(ro_ptr, 0, 1)
-    if not ptr_is_null(_buffer_data(obj, buf_ptr, len_ptr, ro_ptr)):
+    if _is_view(obj) != 0 or not ptr_is_null(_buffer_leaf(obj)):
         return 1
     type_obj = pcc_capi_cext_type_for_object(obj)
     if not ptr_is_null(type_obj) and not ptr_is_null(PyType_GetSlot(type_obj, 1)):
@@ -216,17 +222,18 @@ def PyObject_CheckBuffer(obj) -> int:
 
 
 def _buffer_get_open_roots(obj, flags: int, roots) -> int:
-    # The C caller keeps its input alive. A whole view owns its immediate
-    # base; no release/rebinding happens to an active view's chain here.
+    # The C caller keeps its input alive, and a view owns its base.
     # Caller has already entered no-park. Validate and initialize both
     # borrowed cells before that guard's first exit. Invalid native inputs
     # are never registered, and flag errors precede fallible registration.
     pcc_py_gc_minor_graph_lock()
-    leaf = _buffer_data(obj, null(), null(), null())
+    leaf = _buffer_leaf(obj)
     status: int = 0
     if ptr_is_null(leaf):
-        status = _GET_UNSUPPORTED
-    elif (flags & 0x0001) != 0 and load_i32(leaf, 8) == PY_TYPE_BYTES:
+        status = _GET_RELEASED if _is_view(obj) != 0 else _GET_UNSUPPORTED
+    elif _is_view(obj) != 0 and not ptr_is_null(_view_request_error(obj, flags)):
+        status = _GET_REFUSED
+    elif _is_view(obj) == 0 and (flags & 0x0001) != 0 and load_i32(leaf, 8) == PY_TYPE_BYTES:
         status = _GET_READONLY
     else:
         store_ptr(roots, _GET_ORIGINAL, obj)
@@ -251,6 +258,48 @@ def _buffer_get_close_roots(roots, registered: int) -> None:
     store_ptr(roots, _GET_LEAF, null())
     if registered == 1:
         pcc_gc_note_frame_leave_local(roots)
+
+
+def _view_request_error(obj, flags: int) -> c_ptr:
+    """memory_getbuf's refusal of a live view's request, or NULL."""
+    if (flags & 0x0001) != 0 and load_i32(obj, PYMEMORYVIEWOBJECT_READONLY_OFFSET) != 0:
+        return cstr("memoryview: underlying buffer is not writable")
+    contiguous: int = py_memoryview_is_contiguous(obj)
+    strides: int = 1 if (flags & 0x0018) == 0x0018 else 0
+    # PyBUF_C_CONTIGUOUS, and any request that does not take strides.
+    if contiguous == 0 and ((flags & 0x0038) == 0x0038 or strides == 0):
+        return cstr("memoryview: underlying buffer is not C-contiguous")
+    if load_i32(obj, PYMEMORYVIEWOBJECT_NDIM_OFFSET) > 1 or contiguous == 0:
+        # In one dimension the two orders are the same.
+        if (flags & 0x0058) == 0x0058 and py_memoryview_is_fortran_contiguous(obj) == 0:
+            return cstr("memoryview: underlying buffer is not Fortran contiguous")
+    if (flags & 0x0098) == 0x0098 and contiguous == 0 and py_memoryview_is_fortran_contiguous(obj) == 0:
+        return cstr("memoryview: underlying buffer is not contiguous")
+    if (flags & 0x0008) == 0 and (flags & 0x0004) != 0:
+        return cstr("memoryview: cannot cast to unsigned bytes if the format flag is present")
+    return null()
+
+
+def _view_describe(obj, view, flags: int) -> None:
+    """Publish a memoryview's own layout in a Py_buffer. shape and strides
+    point into the view, which view->obj keeps alive and whose release()
+    waits for the record counted here."""
+    ndim: int = load_i32(obj, PYMEMORYVIEWOBJECT_NDIM_OFFSET)
+    store_ptr(view, 0, load_ptr(obj, PYMEMORYVIEWOBJECT_START_OFFSET))
+    store_i64(view, 16, load_i64(obj, PYMEMORYVIEWOBJECT_NBYTES_OFFSET))
+    store_i64(view, 24, load_i64(obj, PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET))
+    store_i32(view, 32, load_i32(obj, PYMEMORYVIEWOBJECT_READONLY_OFFSET))
+    if (flags & 0x0004) != 0:
+        store_ptr(view, 40, ptr_add(obj, PYMEMORYVIEWOBJECT_FORMAT_OFFSET))
+    if (flags & 0x0008) != 0:
+        store_i32(view, 36, ndim)
+        # A 0-dimension view publishes no shape; the record starts zeroed.
+        shape = ptr_add(obj, PYMEMORYVIEWOBJECT_DIMS_OFFSET)
+        if ndim > 0:
+            store_ptr(view, 48, shape)
+        if ndim > 0 and (flags & 0x0018) == 0x0018:
+            store_ptr(view, 56, ptr_add(shape, ndim * 8))
+    atomic_rmw_i64("add", obj, PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, 1, "acq_rel")
 
 
 @c_abi_typed_export("PyObject_GetBuffer", "i32", ("ptr", "ptr", "i32"))
@@ -282,6 +331,12 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
         return -1
     if registered == _GET_NO_ROOTS:
         _runtime_error(cstr("out of memory creating buffer view"))
+        return -1
+    if registered == _GET_RELEASED:
+        _value_error(cstr("operation forbidden on released memoryview object"))
+        return -1
+    if registered == _GET_REFUSED:
+        py_raise_owned(py_exc_new(62, _view_request_error(obj, flags)))  # PY_EXC_BUFFERERROR
         return -1
     meta = PyMem_Malloc(40)
     if ptr_is_null(meta):
@@ -322,7 +377,7 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
         store_ptr(view, 40, null())
     if (flags & 0x0008) != 0:
         store_ptr(view, 48, meta)  # shape
-        if (flags & 0x0018) != 0:  # PyBUF_STRIDES
+        if (flags & 0x0018) == 0x0018:  # PyBUF_STRIDES
             store_ptr(view, 56, ptr_add(meta, 8))  # strides
         else:
             store_ptr(view, 56, null())
@@ -331,6 +386,8 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
         store_ptr(view, 56, null())
     store_ptr(view, 64, null())  # suboffsets
     store_ptr(view, 72, meta)  # internal
+    if _is_view(obj) != 0:
+        _view_describe(obj, view, flags)
     pcc_py_gc_minor_graph_unlock()
     py_incref(obj)  # The installed record pins the original across this call.
     _buffer_get_close_roots(roots, registered)
@@ -410,15 +467,7 @@ def PyMemoryView_Check(obj) -> int:
 
 @c_abi_typed_export("PyMemoryView_FromObject", "ptr", ("ptr",))
 def PyMemoryView_FromObject(obj) -> c_ptr:
-    buf_ptr = stack_alloc(8)
-    len_ptr = stack_alloc(8)
-    ro_ptr = stack_alloc(4)
-    store_ptr(buf_ptr, 0, null())
-    store_i64(len_ptr, 0, 0)
-    store_i32(ro_ptr, 0, 1)
-    if ptr_is_null(_buffer_data(obj, buf_ptr, len_ptr, ro_ptr)):
-        _not_a_buffer(obj, cstr("memoryview: "))
-        return null()
+    # py_memoryview_new names the wrong type or the released view itself.
     return py_memoryview_new(obj)
 
 
@@ -467,9 +516,9 @@ def _memoryview_owned_buffer(obj) -> c_ptr:
         obj, ptr_add(obj, 16)
     )
     if ptr_is_null(base):
-        _runtime_error(cstr("memoryview has no base object"))
+        _value_error(cstr("operation forbidden on released memoryview object"))
         return null()
-    candidate = PyMem_Malloc(96)
+    candidate = PyMem_Malloc(_OWNED_BUFFER_BYTES)
     if ptr_is_null(candidate):
         _runtime_error(cstr("out of memory creating memoryview buffer"))
         return null()
