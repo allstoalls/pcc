@@ -133,7 +133,7 @@ def test_path_parents_use_compiled_provider_and_owned_dirname(tmp_path, target):
     for method in ("parent", "_parent_raw_paths"):
         body = function_body(emitted["pathlib"], "user_pathlib_PurePath_" + method)
         assert re.search(r"call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(", body)
-        assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", body)
+        assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|loaded_method_owned_roots)\(", body)
         assert "@py_os_path_dirname(" not in body
         bodies.append(body)
     for body in bodies:

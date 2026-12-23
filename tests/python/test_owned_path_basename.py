@@ -176,8 +176,8 @@ def test_path_name_uses_compiled_os_provider_and_owned_basename(tmp_path, target
         emitted[name] = text
     name_body = function_body(emitted["pathlib"], "user_pathlib_PurePath_name")
     assert "@py_compiled_module_import_by_name(" in emitted["pathlib"]
-    assert re.search(r"call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(", name_body)
-    assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", name_body)
+    assert re.search(r"call[^\n]*@py_(?:obj_load_method|obj_getattr|module_attr_get(?:_site)?)\(", name_body)
+    assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|loaded_method_owned_roots)\(", name_body)
     assert "@py_os_path_basename(" not in name_body
     basename = function_body(emitted["os"], "user_os__path_basename")
     assert re.search(r"call ptr[^\n]*@py_os_path_basename\(", basename)

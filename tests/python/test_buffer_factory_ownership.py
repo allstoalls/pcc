@@ -534,7 +534,7 @@ def test_sequence_conversion_consumers_preserve_the_original_error(function, fai
 @pytest.mark.parametrize('failure,expected', (
     ('index-error', (2, 'index-callback-error')),
     ('allocation-error', (19, 'byte sequence: out of memory')),
-    ('range-error', (2, 'bytes must be in range(0, 256)')),
+    ('range-error', (2, 'byte must be in range(0, 256)')),
 ))
 def test_slice_assignment_keeps_the_sequence_conversion_error(failure, expected, step):
     # py_bytearray_set_slice converts a list RHS in owning slots

@@ -101,7 +101,7 @@ class StringMemory(Memory):
         self.child=self.klass("Child",[self.builtin])
         self.roots[("child",0)]=self.global_addr("child")
         self.global_addr("child").fields[0]=self.child
-        names={"_ptr_is_class","_ptr_can_have_header","_ptr_is_instance",
+        names={"_is_c_object","_ptr_is_class","_ptr_can_have_header","_ptr_is_instance",
             "_ptr_is_class_of_validated_instance","py_class_is_str_subclass",
             "_instance_storage_slot_count","_instance_builtin_payload_slot",
             "_special_open","_special_error","_special_copy","_special_adopt",

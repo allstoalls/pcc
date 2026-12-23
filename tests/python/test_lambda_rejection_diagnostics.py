@@ -454,10 +454,9 @@ def test_real_codegen_exhaustion_keeps_native_preflight_receipt(prefer_native):
 
     codegen = L1CodeGen(Module(name="lambda_rejected", body=()), ir_scaffold_mode="on")
     codegen._prefer_native_callable_values = prefer_native
-    # A compiler namespace has no run-time value that the lambda could read.
-    codegen._extern_bindings["missing"] = "missing"
     with pytest.raises(NotImplementedError) as caught:
-        # A lambda that yields has no native adapter.
+        # Lifting makes a yielding lambda a function; a yield that reached
+        # here has no native adapter and is no global named "_yield".
         codegen._emit_expr_impl(lambda_expr(("a", "b", "c", "d"), body="_yield"))
     message = str(caught.value)
     assert type(caught.value) is NotImplementedError

@@ -417,6 +417,8 @@ class LambdaHelperLoweringMixin:
         enclosing function that has no slot here is no such name."""
         if getattr(self, "_freestanding_module", False) or getattr(self, "_runtime_port_module", False):
             return False
+        if name in _YIELD_SENTINELS:
+            return False
         if name in getattr(self, "_lambda_lexical_shadow_names", set()):
             return False
         # A compiler namespace is bound but is no run-time object, and a host
