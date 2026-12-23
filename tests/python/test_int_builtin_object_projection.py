@@ -120,6 +120,29 @@ def test_int_object_consumer_family_matches_python(tmp_path, int_object_runtime)
     _assert_native_matches_python(tmp_path, CONSUMERS)
 
 
+def test_containers_with_mixed_elements_keep_big_integers(tmp_path, int_object_runtime):
+    _assert_native_matches_python(tmp_path, """class Counter:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def big(self) -> int:
+        return self.n * 2**64
+
+
+def mixed(value: object, c: Counter) -> None:
+    print([int(value), value], (int(value), value), {int(value), value})
+    print({"a": int(value), "b": value, int(value): value})
+    print([c.n, value], [c.big(), value], (value, c.n + 1))
+    print([value, *[int(value)], int(value)])
+
+
+c = Counter(2**70)
+mixed(2**63, c)
+mixed(5, Counter(1))
+mixed(True, Counter(-(2**63)))
+""")
+
+
 def test_int_object_consumers_emit_object_runtime_calls(tmp_path):
     source = tmp_path / "projection_ir.py"
     output = tmp_path / "projection_ir.ll"
