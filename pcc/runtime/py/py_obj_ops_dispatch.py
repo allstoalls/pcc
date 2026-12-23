@@ -376,6 +376,7 @@ pcc_capi_cext_truthy = extern("pcc_capi_cext_truthy", (c_ptr,), c_int64)
 pcc_capi_cext_object_getattr = extern(
     "pcc_capi_cext_object_getattr", (c_ptr, c_ptr), c_ptr
 )
+PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_capi_cext_object_setattr = extern(
     "pcc_capi_cext_object_setattr", (c_ptr, c_ptr, c_ptr), c_int64
 )
@@ -6617,6 +6618,16 @@ def _instance_remove(o, name) -> int:
     return _instance_store_status(o, name)
 
 
+def _extension_store(o, name, v) -> int:
+    """object.__setattr__ (``v`` NULL: __delattr__) on an instance of a C type."""
+    name_obj = py_str_new(name, strlen(name))
+    if ptr_is_null(name_obj) != 0:
+        return -1
+    status: int = PyObject_GenericSetAttr(o, name_obj, v)
+    py_decref(name_obj)
+    return status
+
+
 @c_abi_export("py_obj_generic_setattr")
 def py_obj_generic_setattr(o, name, v) -> int:
     """``object.__setattr__(o, name, v)``: no ``__setattr__`` of ``o``'s
@@ -6624,6 +6635,8 @@ def py_obj_generic_setattr(o, name, v) -> int:
     as ``setattr`` does, except a class, which object refuses."""
     if ptr_is_null(o) == 0 and ptr_is_null(name) == 0 and is_tagged_int(o) == 0:
         tag: int = load_i32(o, 8)
+        if pcc_capi_is_cext_type_tag(tag) != 0:
+            return _extension_store(o, name, v)
         if _is_instance_tag(tag) != 0:
             return _instance_store(o, name, v)
         if tag == PY_TYPE_CLASS:
@@ -6636,6 +6649,8 @@ def py_obj_generic_delattr(o, name) -> int:
     """``object.__delattr__(o, name)`` under py_obj_generic_setattr's rules."""
     if ptr_is_null(o) == 0 and ptr_is_null(name) == 0 and is_tagged_int(o) == 0:
         tag: int = load_i32(o, 8)
+        if pcc_capi_is_cext_type_tag(tag) != 0:
+            return _extension_store(o, name, null())
         if _is_instance_tag(tag) != 0:
             return _instance_remove(o, name)
         if tag == PY_TYPE_CLASS:

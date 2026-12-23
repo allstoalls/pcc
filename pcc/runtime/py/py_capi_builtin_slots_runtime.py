@@ -925,6 +925,11 @@ def _container(token, sequence, mapping) -> None:
     store_ptr(token, 224, function_addr("pcc_capi_value_iter"))
 
 
+def _collected(token) -> None:
+    """Its instances hold objects, so CPython's collector tracks them."""
+    store_i64(token, 176, load_i64(token, 176) | 0x4000)  # Py_TPFLAGS_HAVE_GC
+
+
 def _general(token, hashable: int) -> None:
     """The slots every object has; one filled before stays."""
     _store_missing(token, 96, function_addr("pcc_capi_any_repr"))
@@ -1062,6 +1067,16 @@ def pcc_capi_builtin_slots_ready() -> None:
     _general(global_addr("_PyNone_Type"), 1)
     _general(global_addr("_PyNotImplemented_Type"), 1)
     _general(global_addr("PyEllipsis_Type"), 1)
+    _collected(global_addr("PyList_Type"))
+    _collected(global_addr("PyDict_Type"))
+    _collected(global_addr("PySet_Type"))
+    _collected(global_addr("PyFrozenSet_Type"))
+    _collected(global_addr("PyTuple_Type"))
+    _collected(global_addr("PySlice_Type"))
+    _collected(global_addr("PyMemoryView_Type"))
+    _collected(global_addr("PyModule_Type"))
+    _collected(global_addr("PyFunction_Type"))
+    _collected(global_addr("PyCFunction_Type"))
     # The size a C type inherits when it names none of its own.
     store_i64(global_addr("PyFloat_Type"), 40, 32)
     store_i64(global_addr("PyComplex_Type"), 40, 40)

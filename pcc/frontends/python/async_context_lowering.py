@@ -48,17 +48,27 @@ class _AsyncContexts:
             out.append(stmt)
         return tuple(out)
 
+    def leave(self, span, exit_method, manager, details):
+        """``await exit_method(manager, *details)``"""
+        return self.builtin(span, "__await__", (self.call(span, exit_method, (manager,) + details),))
+
     def context(self, span, expression, target, body):
+        """``async with expression as target: body``.
+
+        ``__aexit__`` is awaited in the handler of the body's exception, which
+        is the handled one there and the context of what ``__aexit__`` raises.
+        The outer ``finally`` serves the other ways out of the body, a
+        ``return`` or ``break`` included.
+        """
         dyn = pa.DynType(name="dyn")
         manager = self.name(span, "manager")
         exit_method = self.name(span, "exit")
         entered = self.name(span, "entered")
-        error = self.name(span, "error")
-        error_type = self.name(span, "error_type")
-        traceback = self.name(span, "traceback")
+        failed = self.name(span, "failed")
         caught = self.name(span, "caught")
         suppressed = self.name(span, "suppressed")
         none = pa.NoneLit(span=span, ty=pa.NoneType(name="None"))
+        boolean = pa.BoolType(name="bool")
         manager_type = self.builtin(span, "type", (manager,))
         exit_value = pa.Attr(span=span, ty=dyn, obj=manager_type, name="__aexit__")
         enter_value = pa.Attr(span=expression.span, ty=dyn, obj=manager_type, name="__aenter__")
@@ -67,20 +77,20 @@ class _AsyncContexts:
         prefix = [self.assign(manager, expression), self.assign(exit_method, exit_value), self.assign(entered, awaited_enter)]
         if target is not None:
             prefix.append(pa.Assign(span=span, targets=(target,), value=entered))
-        prefix.extend([self.assign(error, none), self.assign(error_type, none), self.assign(traceback, none)])
-        handler = pa.ExceptHandler(span=span, exc_type=None, name=caught.ident, body=(
-            self.assign(error, caught),
-            self.assign(error_type, self.builtin(span, "type", (caught,))),
-            self.assign(traceback, pa.Attr(span=span, ty=dyn, obj=caught, name="__traceback__")),
-        ))
-        exit_call = self.call(span, exit_method, (manager, error_type, error, traceback))
-        exit_await = self.builtin(span, "__await__", (exit_call,))
-        has_error = pa.Compare(span=span, ty=pa.BoolType(name="bool"), lhs=error, op="is not", rhs=none)
-        not_suppressed = pa.UnaryOp(span=span, ty=pa.BoolType(name="bool"), op="not", operand=suppressed)
-        propagate = pa.If(span=span, cond=has_error, body=(pa.If(span=span, cond=not_suppressed,
-            body=(pa.Raise(span=span, exc=error, cause=None),)),))
-        prefix.append(pa.Try(span=span, body=body, handlers=(handler,), else_body=(),
-            finally_body=(self.assign(suppressed, exit_await), propagate)))
+        prefix.append(self.assign(failed, pa.BoolLit(span=span, ty=boolean, value=False)))
+        handled = pa.Try(span=span, body=body, handlers=(pa.ExceptHandler(
+            span=span, exc_type=None, name=caught.ident, body=(
+                self.assign(failed, pa.BoolLit(span=span, ty=boolean, value=True)),
+                self.assign(suppressed, self.leave(span, exit_method, manager, (
+                    self.builtin(span, "type", (caught,)), caught,
+                    pa.Attr(span=span, ty=dyn, obj=caught, name="__traceback__"),
+                ))),
+                pa.If(span=span, cond=pa.UnaryOp(span=span, ty=boolean, op="not", operand=suppressed),
+                      body=(pa.Raise(span=span, exc=None, cause=None),)),
+            )),), else_body=(), finally_body=())
+        leave = pa.ExprStmt(span=span, expr=self.leave(span, exit_method, manager, (none, none, none)))
+        prefix.append(pa.Try(span=span, body=(handled,), handlers=(), else_body=(), finally_body=(
+            pa.If(span=span, cond=pa.UnaryOp(span=span, ty=boolean, op="not", operand=failed), body=(leave,)),)))
         return tuple(prefix)
 
 

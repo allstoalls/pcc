@@ -64,6 +64,30 @@ async def run_async(manager):
     print("after", names(sys.exception()))
 
 
+async def leave_async():
+    for step in range(3):
+        async with Manager():
+            if step == 0:
+                continue
+            break
+    print("step", step)
+    async with Manager(error=KeyError("exit")):
+        return "returned"
+
+
+class Unprintable:
+    def __str__(self):
+        raise ValueError("no text")
+
+
+def shows():
+    try:
+        print(Unprintable())
+        return "not reached"
+    except ValueError as error:
+        return error.args
+
+
 def nested():
     with Manager(result=False, error=KeyError("outer")):
         with Manager(result=False, error=IndexError("inner")):
@@ -95,4 +119,11 @@ except OSError:
     print("around", names(sys.exception()))
 asyncio.run(run_async(Manager()))
 asyncio.run(run_async(Manager(error=RuntimeError("replaced"))))
+asyncio.run(run_async(Manager(result=False)))
+asyncio.run(run_async(Manager(again=True)))
+try:
+    asyncio.run(leave_async())
+except KeyError as error:
+    print("left async", names(error))
+print(shows())
 print("end", names(sys.exception()))

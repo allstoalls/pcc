@@ -45,3 +45,19 @@ print(c.m == c.m, c.m == d.m, E.made == E.made, hash(c.m) == hash(c.m), {c.m: 1}
 replacement = classmethod(lambda cls, value: ("new", cls.__name__, value))
 setattr(E, "made", replacement)
 print(E.made(1), vars(E)["made"] is replacement)
+
+
+class F(C):
+    @staticmethod
+    def helper(value):
+        return "old", value
+
+
+F.helper = staticmethod(lambda value: ("replaced", value))
+C.fixed = staticmethod(lambda value: ("base replaced", value))
+print(F.helper(1), F().helper(2), F.fixed(3), C.fixed(4))
+del F.helper
+try:
+    F.helper(1)
+except AttributeError as error:
+    print(error)

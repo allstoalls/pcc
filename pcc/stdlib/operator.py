@@ -173,9 +173,9 @@ def length_hint(obj, default=0, /):
     if hint is NotImplemented:
         return default
     if not isinstance(hint, int):
-        raise TypeError("__length_hint__ must be an integer, not %s" % type(hint).__name__)
+        raise TypeError("%s.__length_hint__() must return an int, not %s" % (kind.__name__, type(hint).__name__))
     if hint < 0:
-        raise ValueError("__length_hint__() should return >= 0")
+        raise ValueError("%s.__length_hint__() must return a non-negative int" % kind.__name__)
     return hint
 
 

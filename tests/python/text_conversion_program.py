@@ -1,3 +1,6 @@
+import re
+
+
 class S(str):
     def __repr__(self):
         return "S<" + str.__repr__(self) + ">"
@@ -24,9 +27,9 @@ class SX(str):
 def show(label, call):
     try:
         text = repr(call())
-        print(label, "<memory>" if text.startswith("<memory at 0x") else text)
     except Exception as error:
-        print(label, type(error).__name__, error)
+        text = type(error).__name__ + " " + str(error)
+    print(label, re.sub("<memory at 0x[0-9a-f]+>", "<memory>", text))
 
 
 def dyn(value):
