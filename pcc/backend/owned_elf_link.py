@@ -4,12 +4,12 @@ import os
 import hashlib
 
 from .elf_x86_64 import (
-    EM_AARCH64, ElfError, _link_static_executable_image, parse_static_executable,
+    EM_AARCH64, EM_X86_64, ElfError, _link_static_executable_image, parse_static_executable,
 )
 from .owned_elf_inputs import ElfInputStore, file_sha256
 from .macho_internal_inputs import read_internal_input_manifest
 from .self_backend_target_match import is_aarch64_linux_triple, is_x86_64_linux_triple
-
+from pcc.tools.compiler_identity import image_seal
 
 
 _IMAGE_CHUNK_BYTES = 1024 * 1024
@@ -116,6 +116,40 @@ def _write_function_map(stream, image: bytearray, target: str,
         }) + "\n")
 
 
+def _native_image(target: str, ordered, archives, entry: str,
+                  expected_archive_identity: tuple, coordinator_timing):
+    """The image linked from the raw input tables, or None when the general
+    linker must do it, be it for its diagnostics or on a hosted compiler."""
+    from . import elf_native_link
+    if not ordered or not elf_native_link.available() or any(kind != "PCO" for kind, _path in ordered):
+        return None
+    from .linux_thread_intrinsics import assembly as thread_assembly
+    started = 0
+    if coordinator_timing is not None:
+        started = coordinator_timing.begin("elf_link_image")
+    image = None
+    try:
+        payloads = []
+        for path in archives:
+            with open(path, "rb") as stream:
+                payloads.append(stream.read())
+            if (expected_archive_identity and path == expected_archive_identity[0]
+                    and hashlib.sha256(payloads[-1]).hexdigest() != expected_archive_identity[1]):
+                return None
+        arm = is_aarch64_linux_triple(target)
+        image = elf_native_link.link_image(
+            [path for _kind, path in ordered],
+            [_thread_pointer_object(target), assemble(thread_assembly(arm), target)],
+            payloads, entry=entry, machine=EM_AARCH64 if arm else EM_X86_64,
+        )
+    except (elf_native_link.Unproven, ElfError, OSError):
+        image = None
+    finally:
+        if coordinator_timing is not None:
+            coordinator_timing.complete("elf_link_image", started)
+    return image
+
+
 def link_inputs(*, target: str, output: str, assembly=(), objects=(),
                 archives=(), manifest: str = "", entry: str = "_start",
                 map_path: str = "", coordinator_timing=None,
@@ -169,67 +203,78 @@ def link_inputs(*, target: str, output: str, assembly=(), objects=(),
            for candidate in (output, output + ".pcc-link.tmp")
            for path in protected_inputs):
         raise ElfError("link output aliases an input")
-    stage_started = 0
-    if coordinator_timing is not None:
-        stage_started = coordinator_timing.begin("elf_stage_inputs")
-    store = ElfInputStore(target, archives)
-    inputs = [store.stage(path, kind=kind) for kind, path in ordered]
-    if not inputs:
-        raise ElfError("owned ELF link requires an input")
-    expected = EM_AARCH64 if is_aarch64_linux_triple(target) else 62
-    if any(obj.machine != expected for obj in inputs):
-        raise ElfError("input machine differs from selected ELF target")
-    inputs.append(_thread_pointer_object(target))
-    from .linux_thread_intrinsics import assembly as thread_assembly
-    inputs.append(assemble(thread_assembly(expected == EM_AARCH64), target))
-    if coordinator_timing is not None:
-        coordinator_timing.complete("elf_stage_inputs", stage_started)
     selections = [] if map_path else None
-    image_started = 0
-    if coordinator_timing is not None:
-        image_started = coordinator_timing.begin("elf_link_image")
     function_ranges = [] if function_map_path else None
-    try:
-        if function_ranges is not None:
-            image = _link_static_executable_image(
-                inputs, entry=entry, archive_selections=selections, _input_store=store,
-                coordinator_timing=coordinator_timing, export_symbols=export_symbols,
-                function_ranges=function_ranges,
-            )
-        elif export_symbols:
-            image = _link_static_executable_image(
-                inputs, entry=entry, archive_selections=selections, _input_store=store,
-                coordinator_timing=coordinator_timing, export_symbols=export_symbols,
-            )
-        elif coordinator_timing is not None:
-            image = _link_static_executable_image(
-                inputs, entry=entry, archive_selections=selections, _input_store=store,
-                coordinator_timing=coordinator_timing,
-            )
-        else:
-            image = _link_static_executable_image(
-                inputs, entry=entry, archive_selections=selections, _input_store=store,
-            )
-        if coordinator_timing is not None:
-            coordinator_timing.complete("elf_link_image", image_started)
-    finally:
-        verify_started = 0
+    store = None
+    image = None
+    verify_started = 0
+    if not (map_path or function_map_path or export_symbols):
+        image = _native_image(target, ordered, archives, entry,
+                              expected_archive_identity, coordinator_timing)
+    if image is not None:
         if coordinator_timing is not None:
             verify_started = coordinator_timing.begin("elf_verify_inputs")
-        store.clear()
-    store.verify()
-    if expected_archive_identity:
-        expected_path, expected_hash = expected_archive_identity
-        # The inventory verifier ran before staging. Bind that verified archive
-        # to the exact bytes consumed, not only to the pathname it once occupied.
-        if len(store.archive_hashes) != len(archives):
-            raise ElfError("verified ELF archive was not staged")
-        for path, digest in zip(archives, store.archive_hashes):
-            if path == expected_path and digest != expected_hash:
-                raise ElfError("verified ELF archive identity changed before staging: " + path)
+    else:
+        stage_started = 0
+        if coordinator_timing is not None:
+            stage_started = coordinator_timing.begin("elf_stage_inputs")
+        store = ElfInputStore(target, archives)
+        inputs = [store.stage(path, kind=kind) for kind, path in ordered]
+        if not inputs:
+            raise ElfError("owned ELF link requires an input")
+        expected = EM_AARCH64 if is_aarch64_linux_triple(target) else 62
+        if any(obj.machine != expected for obj in inputs):
+            raise ElfError("input machine differs from selected ELF target")
+        inputs.append(_thread_pointer_object(target))
+        from .linux_thread_intrinsics import assembly as thread_assembly
+        inputs.append(assemble(thread_assembly(expected == EM_AARCH64), target))
+        if coordinator_timing is not None:
+            coordinator_timing.complete("elf_stage_inputs", stage_started)
+        image_started = 0
+        if coordinator_timing is not None:
+            image_started = coordinator_timing.begin("elf_link_image")
+        try:
+            if function_ranges is not None:
+                image = _link_static_executable_image(
+                    inputs, entry=entry, archive_selections=selections, _input_store=store,
+                    coordinator_timing=coordinator_timing, export_symbols=export_symbols,
+                    function_ranges=function_ranges,
+                )
+            elif export_symbols:
+                image = _link_static_executable_image(
+                    inputs, entry=entry, archive_selections=selections, _input_store=store,
+                    coordinator_timing=coordinator_timing, export_symbols=export_symbols,
+                )
+            elif coordinator_timing is not None:
+                image = _link_static_executable_image(
+                    inputs, entry=entry, archive_selections=selections, _input_store=store,
+                    coordinator_timing=coordinator_timing,
+                )
+            else:
+                image = _link_static_executable_image(
+                    inputs, entry=entry, archive_selections=selections, _input_store=store,
+                )
+            if coordinator_timing is not None:
+                coordinator_timing.complete("elf_link_image", image_started)
+        finally:
+            verify_started = 0
+            if coordinator_timing is not None:
+                verify_started = coordinator_timing.begin("elf_verify_inputs")
+            store.clear()
+        store.verify()
+        if expected_archive_identity:
+            expected_path, expected_hash = expected_archive_identity
+            # The inventory verifier ran before staging. Bind that verified archive
+            # to the exact bytes consumed, not only to the pathname it once occupied.
+            if len(store.archive_hashes) != len(archives):
+                raise ElfError("verified ELF archive was not staged")
+            for path, digest in zip(archives, store.archive_hashes):
+                if path == expected_path and digest != expected_hash:
+                    raise ElfError("verified ELF archive identity changed before staging: " + path)
     if manifest and file_sha256(manifest) != manifest_hash:
         raise ElfError("staged ELF manifest identity changed: " + manifest)
     parse_static_executable(image)
+    image.extend(image_seal(image))
     if coordinator_timing is not None:
         coordinator_timing.complete("elf_verify_inputs", verify_started)
     map_text = ""

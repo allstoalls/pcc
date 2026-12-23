@@ -918,7 +918,7 @@ def test_mock_elf_tail_keeps_operation_and_cleanup_error_precedence(
         if name == failure:
             raise error
 
-    staged, thread, intrinsic, image = types.SimpleNamespace(machine=62), object(), object(), object()
+    staged, thread, intrinsic, image = types.SimpleNamespace(machine=62), object(), object(), bytearray()
     manifest_reads = []
 
     def manifest_hash(path):

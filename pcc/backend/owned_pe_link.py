@@ -7,6 +7,7 @@ from .coff_x86_64_layout import (
 )
 from .pe_x86_64 import link_executable
 from .macho_internal_inputs import read_internal_input_manifest
+from pcc.tools.compiler_identity import image_seal
 
 
 def link_inputs(*, output, assembly=(), objects=(), archives=(), manifest="",
@@ -33,6 +34,7 @@ def link_inputs(*, output, assembly=(), objects=(), archives=(), manifest="",
     try:
         with open(temporary, "wb") as stream:
             stream.write(image)
+            stream.write(image_seal(image))
         os.replace(temporary, output)
     finally:
         if os.path.exists(temporary):

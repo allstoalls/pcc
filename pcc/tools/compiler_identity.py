@@ -1,10 +1,30 @@
 """Content identity of the running native compiler without its source tree."""
 
 import hashlib
+import os
+
+# The ELF and PE linkers end an image of this size, in practice a compiler,
+# with its own SHA-256. A compiler of 285 MB took five seconds to hash itself
+# at the start of every C compile.
+SEALED_IMAGE_BYTES = 64 * 1024 * 1024
+_SEAL = b"pcc.image-seal.sha256.v1\0\0\0\0\0\0\0\0"
+_SEAL_BYTES = 64
+_CHUNK_BYTES = 1048576
+
+
+def image_seal(image, minimum: int = SEALED_IMAGE_BYTES) -> bytes:
+    """What to write after a finished image: its SHA-256 if it is large."""
+    if len(image) < minimum:
+        return b""
+    digest = hashlib.sha256()
+    for offset in range(0, len(image), _CHUNK_BYTES):
+        digest.update(bytes(image[offset:offset + _CHUNK_BYTES]))
+    return _SEAL + digest.digest()
 
 
 def native_executable_identity(path: str) -> str:
-    """Use the kernel-validated Mach-O signature, or hash an unsigned image.
+    """Use the kernel-validated Mach-O signature or the linker's seal, or hash
+    the whole image.
 
     pcc's Mach-O UUID is fixed, so it is not a compiler identity. The embedded
     signature contains hashes of every executable page and is much smaller
@@ -52,9 +72,16 @@ def native_executable_identity(path: str) -> str:
                     raise ValueError("invalid compiler signature magic")
                 digest.update(signature)
                 return digest.hexdigest()
+        size = os.path.getsize(path)
+        if size >= _SEAL_BYTES:
+            stream.seek(size - _SEAL_BYTES)
+            seal = stream.read(_SEAL_BYTES)
+            if len(seal) == _SEAL_BYTES and seal[:32] == _SEAL:
+                digest.update(seal)
+                return digest.hexdigest()
         stream.seek(0)
         while True:
-            chunk = stream.read(1048576)
+            chunk = stream.read(_CHUNK_BYTES)
             if not chunk:
                 break
             digest.update(chunk)
