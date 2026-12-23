@@ -28,7 +28,7 @@ Owned surface (stable C ABI names):
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_TYPE_STR
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -127,6 +127,8 @@ pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_
 pcc_capi_member_get = extern("pcc_capi_member_get", (c_ptr, c_ptr), c_ptr)
 pcc_capi_member_set = extern("pcc_capi_member_set", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
+py_builtin_method_for_call = extern("py_builtin_method_for_call", (c_ptr, c_ptr), c_ptr)
+py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_type_add_operators = extern("pcc_capi_type_add_operators", (c_ptr, c_ptr), c_int32)
 pcc_capi_wrapper_call = extern(
     "pcc_capi_wrapper_call", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
@@ -852,8 +854,9 @@ def pcc_capi_super_getattr(start_type, from_type, receiver, name) -> c_ptr:
 
 @c_abi_typed_export("pcc_capi_value_type_getattr", "ptr", ("ptr", "ptr", "ptr"))
 def pcc_capi_value_type_getattr(token, obj, name) -> c_ptr:
-    """A builtin value type's method for a C subtype: read from the exact
-    value ``obj`` stands for, or from the class when ``obj`` is NULL."""
+    """A builtin value type's attribute for a C subtype: read from the exact
+    value ``obj`` stands for, or from the class when ``obj`` is NULL. A method
+    of float or complex is bound to ``obj``, whose type its errors name."""
     if ptr_is_null(obj):
         source = pcc_capi_type_to_class(token)
     else:
@@ -861,8 +864,17 @@ def pcc_capi_value_type_getattr(token, obj, name) -> c_ptr:
     if ptr_is_null(source):
         return null()
     result = py_obj_getattr(source, name)
-    if not is_tagged_int(source):
-        py_decref(source)
+    if is_tagged_int(source):
+        return result
+    if not ptr_is_null(result) and not ptr_is_null(obj):
+        tag: int = load_i32(source, 8)
+        if tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
+            method = py_builtin_method_for_call(source, name)
+            if not ptr_is_null(method):
+                py_decref(result)
+                result = py_instance_bind_method(method, obj, name)
+                py_decref(method)
+    py_decref(source)
     return result
 
 
