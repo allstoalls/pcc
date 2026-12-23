@@ -214,6 +214,7 @@ class CppParser:
         self.unevaluated_depth = 0
         self.instantiating_template = False
         self.signature_parameters = None
+        self.cpp20 = False
 
     def parse(self, text, filename=""):
         from pcc.frontends.cpp.driver import CPP20_MARK

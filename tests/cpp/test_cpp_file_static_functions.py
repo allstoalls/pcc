@@ -132,7 +132,6 @@ def test_static_prototype_and_definition_share_canonical_identity():
     ('namespace N{int f();static int f(){return 1;}}', 'cpp.conflicting-function-linkage'),
     ('static int main(){return 0;}', 'cpp.invalid-main-linkage'),
     ('static static int f(){return 0;}', 'cpp.invalid-storage-specifier'),
-    ('namespace N{inline int f();}', 'cpp.unsupported.inline-declarations'),
 ))
 def test_unsupported_or_conflicting_linkage_never_reaches_projection(source, code):
     with pytest.raises(CppDiagnostic) as error:

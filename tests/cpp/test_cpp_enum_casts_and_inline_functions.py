@@ -50,6 +50,7 @@ ADMITTED = (
     'int f();inline int f(){return 1;}int g(){return f();}',
     'inline int f();int g(){return f();}inline int f(){return 1;}',
     'inline int f();int f(){return 1;}int g(){return f();}',
+    'namespace N{inline int f();}int g(){return 1;}',
     'static int f();inline int f(){return 1;}int g(){return f();}',
     'enum E{A};int f(int *p){return (E)(long)p;}',
     'enum E:int;int f(){return (E)3;}',

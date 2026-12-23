@@ -123,6 +123,7 @@ int cpp_test_entry() {
 )
 EXPECTED = {'friend-functions': 21645, 'friend-templates': 6192}
 ADMITTED = (
+    'struct A { int v; friend bool operator>(A a, A b) { return a.v > b.v; } friend int operator>>(A a, int n) { return a.v >> n; } friend bool operator<(A a, A b) { return a.v < b.v; } friend int operator<<(A a, int n); template<class T> friend bool operator>=(A a, T b) { return a.v >= b; } }; int operator<<(A a, int n) { return a.v << n; } int main() { A a{4}, b{2}; return (a > b) + (a >> 1) + (a < b) + (a << 1) + (a >= 3); }',
     'class A; class B { int v = 1; friend int peek(B&); friend class A; }; int peek(B& b) { return b.v; } int main() { B b; return peek(b); }',
     'class B { int v = 1; friend int peek(B&); }; int peek(int); int peek(B& b) { return b.v; } int peek(int) { return 2; } int main() { B b; return peek(b) + peek(3); }',
     'namespace n { class B { int v = 1; friend int peek(B& b) { return b.v; } }; } int main() { n::B b; return peek(b); }',

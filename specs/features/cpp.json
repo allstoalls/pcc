@@ -1320,7 +1320,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:dce679bd9d9141a67fbb64964ef264d2135f9c426b3a41c645a54ac991bbd8f9",
+        "source_revision": "sha256:89c81bd9e4a853d406c669569156433738045cf769f8fa977723c94b3a852ac1",
         "sources": [
           {
             "path": "pcc/frontends/cpp/friend_classes.py",
@@ -1328,7 +1328,7 @@
           },
           {
             "path": "pcc/frontends/cpp/friend_functions.py",
-            "sha256": "7b26ee1c45952d5dc881dad838b1b08512401507f963683f55478bce0d53ed5f"
+            "sha256": "f649c822bbb79c5735bfca69b094dca983425ef18c255cbce2600c898048fa43"
           }
         ]
       }

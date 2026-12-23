@@ -83,6 +83,11 @@ class FriendDeclaration:
         self.language_linkage = language_linkage
         self.template = tokens[0].value == 'template'
         self.coord = tokens[name].coord
+        end = name + 1
+        if tokens[name].value == 'operator':
+            from pcc.frontends.cpp.operators import name_end
+            end = name_end(tokens, name)
+        self.template_id = tokens[end].value == '<'
 
     @property
     def qualified(self):
@@ -265,10 +270,9 @@ def _binding(parser, definition):
 def _declare(parser, definition, item):
     from pcc.frontends.cpp.retained_class_templates import enter, leave
     tokens = item.tokens
-    template_id = tokens[item.opening - 1].value in ('>', '>>')
     scope = FriendScope(definition)
     parameters, serial = _binding(parser, definition)
-    if item.template and template_id:
+    if item.template and item.template_id:
         invalid(tokens[item.opening - 1], 'a friend template cannot name specializations')
     if item.template and item.qualified:
         scope.nominated, tokens = _nominated_template(parser, scope, item)
@@ -277,7 +281,7 @@ def _declare(parser, definition, item):
         parser.language_linkage = item.language_linkage
         if item.template:
             parser._template()
-        elif item.qualified or template_id:
+        elif item.qualified or item.template_id:
             _declare_named(parser, scope, item)
         else:
             declaration = parser._function()
