@@ -130,7 +130,8 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
         # Optional attributes live on the shared module, never in a
         # per-importer override slot.
         return
-    if module_name == "sys" and target.name in SYS_ASSIGNABLE_STREAMS:
+    if module_name == "sys" and (target.name in SYS_ASSIGNABLE_STREAMS or target.name == "path"):
+        # The runtime keeps these for every module of the program.
         return
     host._native_module_attr_global(module_name, target.name)
 

@@ -1376,12 +1376,9 @@ class AttrLoadLoweringMixin:
                         name=self._fresh("sys.platform"),
                     )
                 if builtin_module == "sys" and expr.name == "path":
-                    # Closed-world ``sys.path`` — a list containing cwd
-                    # as its only entry. Sufficient for ``sys.path[0]`` /
-                    # ``len(sys.path)`` style probes; full CPython
-                    # site-packages discovery would require boot-time
-                    # import-machinery wiring that pcc's closed-world
-                    # programs don't run.
+                    # The program's one ``sys.path`` list. It starts with
+                    # the folder of the script; the modules of a program
+                    # are linked into it and not searched for there.
                     return self.builder.call(
                         self.runtime["py_sys_path_list"],
                         [],

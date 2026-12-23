@@ -1267,6 +1267,7 @@ def _runtime_signatures_part_29():
     "py_os_uname": (_PYOBJ, [], False),
     "py_sys_platform_str": (_PYOBJ, [], False),
     "py_sys_path_list": (_PYOBJ, [], False),
+    "py_sys_path_set": (_VOID, [_PYOBJ], False),
     "py_platform_machine_str": (_PYOBJ, [], False),
     "py_platform_release_str": (_PYOBJ, [], False),
     # ---- Exceptions (Phase 3) -------------------------------------

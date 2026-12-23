@@ -2170,8 +2170,11 @@ const char *py_path_realpath(const char *path);
  * exposes (e.g. "darwin", "linux"). Picked at C compile time, no
  * libpython dependency. */
 PyObject   *py_sys_platform_str(void);
-/* Boxed `sys.path` value — list of one entry (cwd). */
+/* `sys.path`: one list for the whole program, made at its first read
+ * with the folder of the script as its only entry. */
 PyObject   *py_sys_path_list(void);
+/* `sys.path = value`. */
+void        py_sys_path_set(PyObject *value);
 /* Boxed `platform.machine()` value, e.g. "arm64" or "x86_64". */
 PyObject   *py_platform_machine_str(void);
 /* Boxed `platform.release()` value from uname(2). */

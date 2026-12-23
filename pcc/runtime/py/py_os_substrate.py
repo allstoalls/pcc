@@ -23,14 +23,18 @@ from pcc.extern import (
     c_void,
 )
 from pcc.unsafe import (
+    atomic_cas_i64,
+    atomic_load_i64,
     cstr,
     define_global_i32,
+    define_global_i64,
     define_global_ptr_null,
     frame_address,
     free,
     global_load_ptr,
     global_store_ptr,
     global_addr,
+    int_to_ptr,
     is_tagged_int,
     load_i8,
     load_i32,
@@ -40,8 +44,11 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_add,
+    ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     stack_alloc,
+    store_i32,
     store_i64,
     store_ptr,
     strlen,
@@ -113,6 +120,13 @@ pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
+pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
+pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
+pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int32)
+pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int32)
+py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
+py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
 
 _ERRNO_EXCEPTION = 0
 _ERRNO_NUMBER = 1
@@ -406,8 +420,93 @@ def py_os_getcwd_str():
     return result
 
 
+# sys.path is one list for the whole program: every module reads it, and
+# the program changes it in place or assigns another one.
+define_global_ptr_null("pcc_sys_path_value")
+define_global_i32("pcc_sys_path_rooted", 0)
+define_global_i64("pcc_sys_path_mutex_bits", 0)
+
+
+def _sys_path_mutex() -> c_ptr:
+    slot = global_addr("pcc_sys_path_mutex_bits")
+    bits: int = atomic_load_i64(slot, 0, "acquire")
+    if bits != 0:
+        return int_to_ptr(bits)
+    candidate = pcc_mutex_new()
+    if ptr_is_null(candidate):
+        return null()
+    installed: int = atomic_cas_i64(slot, 0, 0, ptr_to_int(candidate), "acq_rel", "acquire")
+    if installed != 0:
+        pcc_mutex_free(candidate)
+        return int_to_ptr(installed)
+    return candidate
+
+
+def _sys_path_keep(value, replace: int):
+    """Make ``value`` the program's ``sys.path``; with ``replace`` 0 only
+    while it has none. NEW reference to the value it has afterwards, or NULL
+    with an exception set."""
+    mutex = _sys_path_mutex()
+    if ptr_is_null(mutex) or pcc_mutex_lock(mutex) != 0:
+        py_raise_owned(py_exc_new(7, cstr("sys.path lock failed")))
+        return null()
+    slot = global_addr("pcc_sys_path_value")
+    if load_i32(global_addr("pcc_sys_path_rooted"), 0) == 0:
+        if ptr_is_null(pcc_gc_scheduler_root_register_handle(slot)):
+            pcc_mutex_unlock(mutex)
+            py_raise_owned(py_exc_new(19, cstr("sys.path root registration failed")))
+            return null()
+        store_i32(global_addr("pcc_sys_path_rooted"), 0, 1)
+    pcc_py_gc_minor_graph_lock()
+    old = pcc_gc_load_ptr(null(), slot)
+    kept = value
+    if not ptr_is_null(old):
+        py_incref(old)
+        if replace == 0:
+            kept = old
+    if ptr_eq(kept, value):
+        pcc_gc_store_root(slot, value)
+    py_incref(kept)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_mutex_unlock(mutex)
+    # The displaced value may run a finalizer: no lock is held here.
+    if not ptr_is_null(old):
+        py_decref(old)
+    return kept
+
+
 @c_abi_export("py_sys_path_list")
 def py_sys_path_list():
+    """``sys.path``, made when it is first read."""
+    pcc_py_gc_minor_graph_lock()
+    current = pcc_gc_load_ptr(null(), global_addr("pcc_sys_path_value"))
+    if not ptr_is_null(current):
+        py_incref(current)
+    pcc_py_gc_minor_graph_unlock()
+    if not ptr_is_null(current):
+        return current
+    made = _sys_path_new()
+    if ptr_is_null(made):
+        return null()
+    current = _sys_path_keep(made, 0)
+    py_decref(made)
+    return current
+
+
+@c_abi_export("py_sys_path_set")
+def py_sys_path_set(value) -> None:
+    """``sys.path = value``."""
+    kept = _sys_path_keep(value, 1)
+    if ptr_is_null(kept):
+        return
+    py_decref(kept)
+    # Code that holds the module object reads the name in its namespace.
+    if not ptr_is_null(py_module_attrs_dict(cstr("sys"), 0)):
+        py_module_attr_store(cstr("sys"), cstr("path"), value)
+
+
+def _sys_path_new():
+    """The list a program starts with: the folder of its script."""
     path0 = null()
     mode: int = py_program_mode()
     if mode == 3 or mode == 4:
