@@ -208,6 +208,43 @@ def dup(fd, /):
     return result
 
 
+def _descriptor_status_flags(number):
+    result = fd_control(number, 3, 0)  # F_GETFL
+    if result < 0:
+        _os_error(-result)
+    return result
+
+
+def get_blocking(fd, /):
+    """Whether the descriptor blocks: its O_NONBLOCK flag is clear."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.get_blocking(fd)
+    number = _native_c_int(fd)
+    if _platform_name == "win32":
+        raise NotImplementedError("native os.get_blocking requires an owned Windows provider")
+    nonblocking = 4 if _platform_name == "darwin" else 2048
+    return (_descriptor_status_flags(number) & nonblocking) == 0
+
+
+def set_blocking(fd, blocking, /):
+    """Clear the descriptor's O_NONBLOCK flag when ``blocking`` is true, set
+    it otherwise."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.set_blocking(fd, blocking)
+    number = _native_c_int(fd)
+    if _platform_name == "win32":
+        raise NotImplementedError("native os.set_blocking requires an owned Windows provider")
+    nonblocking = 4 if _platform_name == "darwin" else 2048
+    flags = _descriptor_status_flags(number)
+    wanted = flags | nonblocking
+    if blocking:
+        wanted = flags & ~nonblocking
+    if wanted != flags:
+        result = fd_control(number, 4, wanted)  # F_SETFL
+        if result < 0:
+            _os_error(-result)
+
+
 def lseek(fd, position, whence, /):
     """Set the position of a file descriptor and return the new position."""
     if _native_sys.implementation.name != "pcc":
