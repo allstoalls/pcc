@@ -45,6 +45,7 @@ _module_attribute = extern("py_module_attr_get", (c_str, c_str), c_obj)
 
 # c_obj results transfer an independent owner (or the immortal None). Keep
 # each result in an ordinary local until the pending exception is checked.
+_settle_executable = extern("py_sys_executable_resolve", (), c_rawptr)
 _os_platform = extern("py_sys_platform_str", (), c_obj)
 _os_getcwd = extern("py_os_getcwd_str", (), c_obj)
 _os_cpu_count = extern("py_os_cpu_count", (), c_obj)
@@ -807,6 +808,8 @@ def chdir(path):
     encoded = fsencode(path)
     if b"\0" in encoded:
         raise ValueError("embedded null byte")
+    # sys.executable is resolved against the directory the program started in.
+    _settle_executable()
     # The local keeps the bytes, and their final NUL, alive during the call.
     status = change_directory(_bytes_data(encoded))
     if status < 0:

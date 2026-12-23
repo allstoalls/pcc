@@ -2063,6 +2063,7 @@ const char *py_program_argv(int64_t index);
 const char *py_program_executable(void);
 int32_t py_program_mode(void); /* 0=direct, 1=script, 2=module, 3=-c, 4=stdin */
 void py_process_exit(int64_t code);
+const char *py_sys_executable_resolve(void);
 PyObject *py_sys_executable_str(void);
 PyObject *py_sys_prefix_str(int64_t kind);
 PyObject *py_os_getpid(void);

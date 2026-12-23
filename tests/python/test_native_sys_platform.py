@@ -7,6 +7,7 @@ attribute access.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import textwrap
@@ -144,31 +145,49 @@ def test_platform_guard_respects_shadowed_sys(tmp_path):
     assert "@platform_probe(" in _function_body(ir, "shadow")
 
 
-def test_sys_executable_runtime_uses_program_argv0(tmp_path):
+def test_sys_executable_names_the_started_file(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "prog.py"
-    exe = tmp_path / "prog.out"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = bindir / "prog.out"
     src.write_text(
         textwrap.dedent(
             """
+            import os
             import sys
 
-            def main() -> None:
-                print(sys.executable.endswith("prog.out"))
-
-            if __name__ == "__main__":
-                main()
+            if "--move" in sys.argv:
+                os.environ["PATH"] = "/nowhere"
+                os.chdir("/")
+            print(sys.executable)
             """
         ).lstrip(),
         encoding="utf-8",
     )
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
-    run = subprocess.run(
-        [str(exe)],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    assert run.returncode == 0, run.stderr
-    assert run.stdout == "True\n"
+    link = tmp_path / "linked.out"
+    link.symlink_to(exe)
+    here = os.path.realpath(tmp_path)
+    environment = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"])
+
+    def reported(command, *arguments):
+        run = subprocess.run(
+            [command, *arguments], executable=str(exe), cwd=here, env=environment,
+            capture_output=True, text=True, timeout=20,
+        )
+        assert run.returncode == 0, run.stderr
+        return run.stdout.rstrip("\n")
+
+    # The same answers as CPython gives for its own argv[0].
+    assert reported(str(exe)) == str(exe)
+    assert reported(str(link)) == str(link)
+    assert reported("prog.out") == str(exe)
+    assert reported("./bin/prog.out") == here + "/bin/prog.out"
+    assert reported("bin/../bin/prog.out") == here + "/bin/../bin/prog.out"
+    assert reported("no-such-program") == ""
+    # It stays the same when the program changes its directory and PATH.
+    assert reported("prog.out", "--move") == str(exe)
+    assert reported("./bin/prog.out", "--move") == here + "/bin/prog.out"
+

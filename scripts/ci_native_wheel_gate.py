@@ -248,9 +248,18 @@ def main() -> None:
             "print(sys.version_info)\n",
             encoding="utf-8",
         )
+        c_source = root / "main.c"
+        c_source.write_text(
+            "#include <stdio.h>\n\n"
+            "int main(void) {\n"
+            '    printf("%d\\n", 20 + 22);\n'
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
         environment["PCC_HOST_PYTHON"] = str(root / "no-host-python")
         environment["PCC_RUNTIME_CC"] = str(root / "no-host-compiler")
-        expected = "42\n" + str(target_version) + "\n"
+        programs = [(source, "42\n" + str(target_version) + "\n"), (c_source, "42\n")]
         # By its path, by its bare name as a shell passes it for a command on
         # PATH, and through the link that a tool installer creates elsewhere.
         launches = [(native, str(native)), (native, native.name)]
@@ -260,17 +269,18 @@ def main() -> None:
             (links / native.name).symlink_to(native)
             launches.append((links / native.name, native.name))
         for number, (executable, name) in enumerate(launches):
-            output = root / f"program{number}{'.exe' if os.name == 'nt' else ''}"
             path = os.pathsep.join([str(executable.parent), environment.get("PATH", "")])
-            _run([name, str(source), "-o", str(output)], cwd=root, executable=executable,
-                 env={**environment, "PATH": path}, timeout=600)
-            if not output.is_file():
-                raise RuntimeError(
-                    "installed pcc1 returned success without a native output"
-                )
-            stdout = _run([str(output)], cwd=root, env=environment, timeout=30)
-            if stdout != expected:
-                raise RuntimeError(f"native program printed {stdout!r}, expected {expected!r}")
+            for program, expected in programs:
+                output = root / f"{program.suffix[1:]}{number}{'.exe' if os.name == 'nt' else ''}"
+                _run([name, str(program), "-o", str(output)], cwd=root, executable=executable,
+                     env={**environment, "PATH": path}, timeout=600)
+                if not output.is_file():
+                    raise RuntimeError(
+                        "installed pcc1 returned success without a native output"
+                    )
+                stdout = _run([str(output)], cwd=root, env=environment, timeout=30)
+                if stdout != expected:
+                    raise RuntimeError(f"native {program.name} printed {stdout!r}, expected {expected!r}")
     print("installed pcc and pcc1: native compile and execution passed", flush=True)
 
 

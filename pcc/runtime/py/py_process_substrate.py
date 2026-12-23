@@ -17,6 +17,7 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     define_global_i32,
+    define_global_ptr_null,
     global_addr,
     memset,
     target_sys_platform,
@@ -27,6 +28,7 @@ from pcc.unsafe import (
     cstr,
     free,
     global_load_ptr,
+    global_store_ptr,
     load_i8,
     load_i32,
     load_i64,
@@ -57,6 +59,7 @@ access = extern("pcc_platform_access", (c_ptr, c_int64), c_int64)
 pclose = extern("pclose", (c_ptr,), c_int32)
 popen = extern("popen", (c_ptr, c_ptr), c_ptr)
 getpid = extern("pcc_platform_getpid", (), c_int64)
+platform_getcwd = extern("pcc_platform_getcwd", (c_ptr, c_int64), c_ptr)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 platform_env_snapshot = extern("pcc_platform_env_snapshot", (), c_ptr)
 platform_env_snapshot_free = extern(
@@ -933,12 +936,67 @@ def py_os_kill(pid_object, signal_object):
     return global_load_ptr("py_None")
 
 
+define_global_ptr_null("py_sys_executable_path")
+
+
+def _locate_program(name):
+    """The absolute path of the program started as ``name``, or NULL."""
+    if load_i8(name, 0) == 0:
+        return null()
+    # The resolver copies a name with a directory and searches PATH for others.
+    argv = stack_alloc(16)
+    store_ptr(argv, 0, name)
+    store_ptr(argv, 8, null())
+    envp = platform_env_snapshot()
+    found = platform_process_resolve(argv, envp)
+    platform_env_snapshot_free(envp)
+    if ptr_is_null(found):
+        return null()
+    windows: int = 1 if load_i8(target_sys_platform(), 0) == 119 else 0
+    first: int = load_i8(found, 0)
+    if first == 47 or (windows and (first == 92 or load_i8(found, 1) == 58)):
+        return found
+    start: int = 0
+    while load_i8(found, start) == 46 and load_i8(found, start + 1) == 47:
+        start += 2
+    size: int = strlen(ptr_add(found, start)) + 1
+    path = malloc(8193 + size)
+    if ptr_is_null(path):
+        free(found)
+        return null()
+    if ptr_is_null(platform_getcwd(path, 8192)):
+        free(path)
+        free(found)
+        return null()
+    length: int = strlen(path)
+    if load_i8(path, length - 1) != 47:
+        store_i8(path, length, 92 if windows else 47)
+        length += 1
+    memcpy(ptr_add(path, length), ptr_add(found, start), size)
+    free(found)
+    return path
+
+
+@c_abi_export("py_sys_executable_resolve")
+def py_sys_executable_resolve():
+    """The running program's absolute path, or an empty string.
+
+    CPython settles this at startup from argv[0], the working directory and
+    PATH. Here the first use does, so a change of either one calls this first.
+    """
+    path = global_load_ptr("py_sys_executable_path")
+    if ptr_is_null(path):
+        path = _locate_program(py_program_executable())
+        if ptr_is_null(path):
+            path = cstr("")
+        global_store_ptr("py_sys_executable_path", path)
+    return path
+
+
 @c_abi_export("py_sys_executable_str")
 def py_sys_executable_str():
-    arg0 = py_program_executable()
-    if ptr_is_null(arg0):
-        return _empty_str()
-    return py_str_new(arg0, strlen(arg0))
+    path = py_sys_executable_resolve()
+    return py_str_new(path, strlen(path))
 
 
 @c_abi_export("py_sys_prefix_str")

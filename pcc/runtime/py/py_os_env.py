@@ -32,6 +32,8 @@ env_snapshot_count = extern(
 env_snapshot_entry = extern(
     "pcc_platform_env_snapshot_entry", (c_int64,), c_ptr
 )
+# sys.executable was found through the PATH that the program started with.
+settle_executable = extern("py_sys_executable_resolve", (), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 
@@ -146,6 +148,17 @@ def py_os_environ_contains(key) -> int:
     return 1
 
 
+def _is_search_path(name) -> int:
+    return (load_i8(name, 0) == 80 and load_i8(name, 1) == 65 and load_i8(name, 2) == 84
+            and load_i8(name, 3) == 72 and load_i8(name, 4) == 0)
+
+
+def _set_variable(name, value) -> None:
+    if _is_search_path(name):
+        settle_executable()
+    setenv(name, value, 1)
+
+
 @c_abi_export("py_os_putenv")
 def py_os_putenv(key, value):
     k_item, k_owned = _coerce_to_str(key)
@@ -166,7 +179,7 @@ def py_os_putenv(key, value):
     v_raw = py_str_utf8(v_item)
     if not ptr_is_null(k_raw):
         if not ptr_is_null(v_raw):
-            setenv(k_raw, v_raw, 1)
+            _set_variable(k_raw, v_raw)
     if not ptr_is_null(k_owned):
         py_decref(k_owned)
     if not ptr_is_null(v_owned):
@@ -220,7 +233,7 @@ def py_os_environ_setitem(key, value):
     v_raw = py_str_utf8(value)
     if ptr_is_null(k_raw) == 0:
         if ptr_is_null(v_raw) == 0:
-            setenv(k_raw, v_raw, 1)
+            _set_variable(k_raw, v_raw)
     return global_load_ptr("py_None")
 
 
@@ -233,6 +246,8 @@ def py_os_unsetenv(key):
         return global_load_ptr("py_None")
     raw = py_str_utf8(item)
     if not ptr_is_null(raw):
+        if _is_search_path(raw):
+            settle_executable()
         unsetenv(raw)
     if not ptr_is_null(owned):
         py_decref(owned)
