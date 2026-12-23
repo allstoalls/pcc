@@ -220,6 +220,9 @@ files = [
     "tests/python/test_native_module_attr_pointer_storage.py",
     "tests/python/test_native_sealed_pool.py",
     "tests/python/test_pcc_json_whole_string_paths.py",
+    # Its nested six-worker pytest runs beside six workers of the lane
+    # reached 1,185 MB on macOS.
+    "tests/test_xdist_cpu_budget.py",
 ]
 
 # The C++ integration inventory has many real compiler/reference pairs
