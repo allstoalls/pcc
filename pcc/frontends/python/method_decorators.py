@@ -175,11 +175,14 @@ def _splittable(fd) -> bool:
     # type.__new__ makes these class methods only when they are functions.
     if implicit_classmethod(fd.name):
         return False
-    # A method mixing native and general decorators keeps all of them.
+    general = False
     for dec in fd.decorators:
-        if native_method_decorator(dec):
+        if not native_method_decorator(dec):
+            general = True
+        elif _ignored_by_class_gen(dec):
+            # Nothing would be left of it on the assigned value.
             return False
-    return True
+    return general
 
 
 def _accessor_kind(fd):
@@ -195,7 +198,8 @@ def _accessor_kind(fd):
 def _bound_by_assignment(body):
     """Indexes of the functions that class_gen, which keeps one method for a
     name, cannot bind itself: those a later ``def`` of the name replaces, and
-    the accessors of a property that defines one kind of accessor twice."""
+    the accessors of a property that defines one kind of accessor twice or
+    has another decorator on one of them."""
     chains = {}
     replaced = []
     for index in range(len(body)):
@@ -214,7 +218,8 @@ def _bound_by_assignment(body):
             chain.append((index, kind))
     for name in chains:
         kinds = [item[1] for item in chains[name] if item[1] is not None]
-        if len(set(kinds)) != len(kinds):
+        split = [item for item in chains[name] if kinds and _splittable(body[item[0]])]
+        if split or len(set(kinds)) != len(kinds):
             replaced.extend([item[0] for item in chains[name]])
     return replaced
 
