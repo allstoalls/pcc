@@ -11,6 +11,11 @@ bytearray ranges, pop one shared bytearray while bytes() copies it (every
 copy is a prefix of the original); and read a shared dict with get() while
 writers insert. Equal-hash keys of another type still compare equal through
 the rooted operation.
+
+An insert grows the table after its transaction, so four carriers that start
+on one new set can fill its eight slots before the first of them has grown
+it. The other operations then met a table without an empty slot, and one
+carrier raised RuntimeError in most rounds of the second program.
 """
 from __future__ import annotations
 
@@ -272,3 +277,62 @@ def test_sets_bytearrays_and_dict_gets_stay_consistent_under_four_carriers(
         ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=180,
                              env=dict(os.environ, PATH="/nonexistent"))
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), run
+
+
+SMALL_SETS = r'''
+import threading
+
+WORKERS = 4
+ROUNDS = 400
+sets = [set() for _ in range(ROUNDS)]
+progress = [0] * WORKERS
+errors = []
+
+
+def worker(seed):
+    turn = 0
+    while turn < ROUNDS:
+        shared = sets[turn]
+        progress[seed] = turn + 1
+        other = 0
+        while other < WORKERS:  # all four start on this round's set together
+            if progress[other] > turn:
+                other += 1
+        try:
+            step = 0
+            while step < 6:
+                item = seed * 100 + step
+                shared.add(item)
+                if item not in shared:
+                    errors.append(("lost", str(item)))
+                if (item + 1000) in shared:
+                    errors.append(("extra", str(item)))
+                shared.discard(item + 1000)
+                step += 1
+        except Exception as error:
+            errors.append((type(error).__name__, str(error)))
+        turn += 1
+
+
+threads = [threading.Thread(target=worker, args=(seed,)) for seed in range(WORKERS)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+expected = sorted(seed * 100 + step for seed in range(WORKERS) for step in range(6))
+print(len(errors), sorted(set(errors))[:3], sum(1 for shared in sets if sorted(shared) != expected))
+'''
+
+
+@pytest.mark.integration
+def test_carriers_that_fill_a_new_set_together_lose_nothing(tmp_path, threaded_pcc_runtime_archive):
+    source = tmp_path / "small_sets.py"
+    source.write_text(SMALL_SETS, encoding="utf-8")
+    executable = tmp_path / "small_sets"
+    compile_python(str(source), str(executable), backend="self",
+                   ir_scaffold_mode="on",
+                   runtime_archive=str(threaded_pcc_runtime_archive))
+    for run in range(3):
+        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=180,
+                             env=dict(os.environ, PATH="/nonexistent"))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, "0 [] 0\n", ""), run

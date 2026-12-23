@@ -665,6 +665,68 @@ def test_set_call_equality_candidate_is_leased_across_rehash(phase):
     assert memory.on_equal is None
 
 
+def _full_table_lookup(memory, item, mode):
+    """One lookup of ``item`` in a set whose 32 slots all hold live keys."""
+    slots, tokens = Block(), Block()
+    for index in range(10):
+        memory.write(slots, index * 8, None)
+        memory.write(tokens, index * 8, -1)
+    target = memory.wrap(set(range(32)))
+    assert target.fields[24] == target.fields[16] == target.fields[32] == 32
+    target.leases = 1
+    memory.write(slots, 0, target)
+    memory.write(slots, 56, item)
+    status = memory.ns["_set_call_lookup"](slots, tokens, 0, hash(item), mode)
+    assert memory.depth == 0
+    return status, target
+
+
+@pytest.mark.parametrize("mode", (0, 1))
+def test_contains_and_discard_answer_on_a_full_table(mode):
+    # Inserts of other carriers can fill a table before one of them grows it.
+    # An absent key is absent all the same, not a RuntimeError.
+    memory = Memory("none")
+    status, target = _full_table_lookup(memory, 40, mode)
+    assert (status, memory.error) == (0, None)
+    assert memory.values(target) == set(range(32))
+    status, target = _full_table_lookup(memory, 9, mode)
+    assert (status, memory.error) == (1, None)
+    assert memory.values(target) == set(range(32)) - ({9} if mode == 1 else set())
+
+
+def test_add_to_a_full_table_grows_it_and_inserts():
+    memory = Memory("none")
+    growths = []
+
+    def grow(owner):
+        assert memory.depth == 0, "growth allocates outside the locks"
+        growths.append(owner.fields[24])
+        if owner.fields[24] == 32:
+            bigger = memory.new_set()
+            bigger.fields.update({24: 64, 40: Block()})
+            memory.write(bigger.fields[40], 64 * 16, 0)
+            for key in range(32):
+                memory.write(bigger.fields[40], key * 16, key)
+                memory.write(bigger.fields[40], key * 16 + 8, key)
+            owner.fields.update({24: 64, 40: bigger.fields[40]})
+        return 0
+
+    memory.ns["_maybe_grow"] = grow
+    status, target = _full_table_lookup(memory, 40, 2)
+    assert (status, memory.error) == (0, None)
+    assert memory.values(target) == set(range(32)) | {40}
+    assert target.fields[16] == target.fields[32] == 33
+    assert growths == [32, 64]  # for the full table, then after the insert
+
+
+def test_add_to_a_full_table_that_cannot_grow_is_a_memory_error():
+    memory = Memory("none")
+    memory.ns["_maybe_grow"] = lambda owner: -1
+    status, target = _full_table_lookup(memory, 40, 2)
+    assert status == 0 and memory.error == (19, "set table allocation failed")
+    assert memory.values(target) == set(range(32))
+
+
 @pytest.mark.parametrize("kind", ("identity", "equal"))
 def test_set_call_removal_revalidates_candidate_at_commit(kind):
     memory = Memory("none")

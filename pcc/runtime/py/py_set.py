@@ -454,106 +454,100 @@ def _rehash_find_empty_slot(
 
 
 def _rehash(s, new_capacity: int) -> int:
+    """Move ``s``'s keys to a table of ``new_capacity`` slots, dropping the
+    tombstones.
+
+    The new table is allocated outside the locks and filled under them from
+    the table as it is then, so keys that other carriers added or removed
+    meanwhile do not matter: the new table has room for every slot of the
+    old one. Returns 0 when the set got a new table, from this call or from
+    another carrier, and -1, with the table unchanged, when this call could
+    not allocate one.
+    """
     if ptr_is_null(s) != 0 or new_capacity <= 0:
         return -1
-    owner_slot = stack_alloc(8)
-    store_ptr(owner_slot, 0, s)
 
-    attempt: int = 0
-    while attempt < 8:
-        attempt = attempt + 1
-        _set_graph_table_lock(s)
-        old_entries = load_ptr(s, 40)
-        old_capacity: int = load_i64(s, 24)
-        old_size: int = load_i64(s, 16)
-        old_fill: int = load_i64(s, 32)
-        _set_graph_table_unlock(s)
-        if ptr_is_null(old_entries) != 0:
-            break
-        if old_capacity <= 0 or new_capacity < old_capacity:
-            break
-        if old_size < 0 or old_size > new_capacity:
-            break
-        if old_fill < old_size or old_fill > old_capacity:
-            break
-
-        new_entries = _alloc_entries(new_capacity)
-        slot_pairs = malloc(old_capacity * 16)
-        if ptr_is_null(new_entries) != 0 or ptr_is_null(slot_pairs) != 0:
-            free(slot_pairs)
-            free(new_entries)
-            break
-        memset(slot_pairs, 0, old_capacity * 16)
-
-        _set_graph_table_lock(s)
-        if (
-            ptr_eq(load_ptr(s, 40), old_entries) == 0
-            or load_i64(s, 24) != old_capacity
-            or load_i64(s, 16) != old_size
-            or load_i64(s, 32) != old_fill
-        ):
-            _set_graph_table_unlock(s)
-            free(slot_pairs)
-            free(new_entries)
-            continue
-
-        dummy = global_load_ptr("py_set_dummy")
-        old_index: int = 0
-        new_size: int = 0
-        pair_count: int = 0
-        copy_valid: int = 1
-        while old_index < old_capacity:
-            old_off: int = old_index * 16
-            key = _entry_key(s, old_entries, old_off)
-            if ptr_is_null(key) == 0:
-                if ptr_eq(key, dummy) == 0:
-                    hash_value: int = load_i64(old_entries, old_off)
-                    target_slot: int = _rehash_find_empty_slot(
-                        new_entries, new_capacity, hash_value
-                    )
-                    if target_slot < 0:
-                        copy_valid = 0
-                        break
-                    new_off: int = target_slot * 16
-                    store_i64(new_entries, new_off, hash_value)
-                    store_ptr(new_entries, new_off + 8, key)
-                    store_ptr(
-                        slot_pairs,
-                        pair_count * 16,
-                        ptr_add(old_entries, old_off + 8),
-                    )
-                    store_ptr(
-                        slot_pairs,
-                        pair_count * 16 + 8,
-                        ptr_add(new_entries, new_off + 8),
-                    )
-                    pair_count = pair_count + 1
-                    new_size = new_size + 1
-            old_index = old_index + 1
-
-        retargeted: int = 0
-        if copy_valid != 0:
-            retargeted = 1
-        if copy_valid == 0 or retargeted == 0:
-            _set_graph_table_unlock(s)
-            free(slot_pairs)
-            free(new_entries)
-            break
-        pair_index: int = 0
-        while pair_index < pair_count:
-            new_slot = load_ptr(slot_pairs, pair_index * 16 + 8)
-            pair_index = pair_index + 1
-        store_i64(new_entries, new_capacity * 16, load_i64(old_entries, old_capacity * 16) + 1)
-        store_ptr(s, 40, new_entries)
-        store_i64(s, 24, new_capacity)
-        atomic_store_i64(s, 16, new_size, "release")
-        store_i64(s, 32, new_size)
-        _set_graph_table_unlock(s)
-        free(old_entries)
-        free(slot_pairs)
+    _set_graph_table_lock(s)
+    old_entries = load_ptr(s, 40)
+    old_capacity: int = load_i64(s, 24)
+    old_fill: int = load_i64(s, 32)
+    _set_graph_table_unlock(s)
+    if ptr_is_null(old_entries) != 0 or old_capacity <= 0:
+        return -1
+    if new_capacity < old_capacity or old_fill <= (old_capacity * 2) // 3:
+        # Another carrier replaced the table after _maybe_grow read it.
         return 0
 
-    return -1
+    new_entries = _alloc_entries(new_capacity)
+    slot_pairs = malloc(old_capacity * 16)
+    if ptr_is_null(new_entries) != 0 or ptr_is_null(slot_pairs) != 0:
+        free(slot_pairs)
+        free(new_entries)
+        return -1
+    memset(slot_pairs, 0, old_capacity * 16)
+
+    _set_graph_table_lock(s)
+    if ptr_eq(load_ptr(s, 40), old_entries) == 0 or load_i64(s, 24) != old_capacity:
+        _set_graph_table_unlock(s)
+        free(slot_pairs)
+        free(new_entries)
+        return 0
+
+    dummy = global_load_ptr("py_set_dummy")
+    old_index: int = 0
+    new_size: int = 0
+    pair_count: int = 0
+    copy_valid: int = 1
+    while old_index < old_capacity:
+        old_off: int = old_index * 16
+        key = _entry_key(s, old_entries, old_off)
+        if ptr_is_null(key) == 0:
+            if ptr_eq(key, dummy) == 0:
+                hash_value: int = load_i64(old_entries, old_off)
+                target_slot: int = _rehash_find_empty_slot(
+                    new_entries, new_capacity, hash_value
+                )
+                if target_slot < 0:
+                    copy_valid = 0
+                    break
+                new_off: int = target_slot * 16
+                store_i64(new_entries, new_off, hash_value)
+                store_ptr(new_entries, new_off + 8, key)
+                store_ptr(
+                    slot_pairs,
+                    pair_count * 16,
+                    ptr_add(old_entries, old_off + 8),
+                )
+                store_ptr(
+                    slot_pairs,
+                    pair_count * 16 + 8,
+                    ptr_add(new_entries, new_off + 8),
+                )
+                pair_count = pair_count + 1
+                new_size = new_size + 1
+        old_index = old_index + 1
+
+    retargeted: int = 0
+    if copy_valid != 0:
+        retargeted = 1
+    if copy_valid == 0 or retargeted == 0:
+        _set_graph_table_unlock(s)
+        free(slot_pairs)
+        free(new_entries)
+        return -1
+    pair_index: int = 0
+    while pair_index < pair_count:
+        new_slot = load_ptr(slot_pairs, pair_index * 16 + 8)
+        pair_index = pair_index + 1
+    store_i64(new_entries, new_capacity * 16, load_i64(old_entries, old_capacity * 16) + 1)
+    store_ptr(s, 40, new_entries)
+    store_i64(s, 24, new_capacity)
+    atomic_store_i64(s, 16, new_size, "release")
+    store_i64(s, 32, new_size)
+    _set_graph_table_unlock(s)
+    free(old_entries)
+    free(slot_pairs)
+    return 0
 
 
 def _maybe_grow(s) -> int:
@@ -1209,7 +1203,13 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
             position = (position * 5 + perturb + 1) & mask
             probes = probes + 1
         if restart == 0:
-            if tombstone >= 0 and mode == 2:
+            # Every slot was probed and none was empty. An insert grows the
+            # table after its transaction, so inserts of other carriers can
+            # fill it first.
+            if mode != 2:
+                _set_graph_table_unlock(s)
+                return 0
+            if tombstone >= 0:
                 committed = _set_call_insert_prepare(slots, target, entries,
                     capacity, tombstone, hash_value, insertion_plan)
                 _set_graph_table_unlock(s)
@@ -1218,8 +1218,9 @@ def _set_call_lookup(slots, tokens, target: int, hash_value: int, mode: int) -> 
                     return 0
             else:
                 _set_graph_table_unlock(s)
-                _set_call_error(7, cstr("set call lookup exhausted its table"))
-                return 0
+                if _maybe_grow(_set_call_load(slots, target)) < 0:
+                    _set_call_error(19, cstr("set table allocation failed"))
+                    return 0
     return 0
 
 
