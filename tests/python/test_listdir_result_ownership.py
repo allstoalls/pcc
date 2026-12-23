@@ -25,11 +25,20 @@ class ListdirModel(BufferModel):
             directory_error=self.directory_error, directory_close=self.close,
             py_list_new=self.list_new, py_str_new=self.string_new,
             py_list_append=self.append, strlen=self.strlen,
+            # The modelled provider reports a failed open without an errno.
+            pcc_errno_set=lambda number: None, pcc_errno_get=lambda: 0,
+            py_os_raise_path_errno=self.raise_path_errno,
         )
         _functions(RUNTIME, {
             '_listdir_error', '_listdir_drop', '_listdir_adopt',
             '_listdir_read', '_listdir_owned', 'py_os_listdir',
         }, self.ns)
+
+    def raise_path_errno(self, number, path):
+        self.boundary()
+        self.check(path)
+        assert number > 0
+        self.pending = self.error(14, 'could not read directory')
 
     def stringify(self, source):
         self.boundary()
