@@ -155,6 +155,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.class_body_statements import is_run_function, namespace_run_body, run_call_parts
+from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX
 from pcc.frontends.python.dataclass_bodies import IMPORTED_CLASS, TYPES_ATTRIBUTE, UNKNOWN
 from pcc.frontends.python.method_decorators import (
     implicit_classmethod,
@@ -6603,7 +6604,7 @@ class ClassLowering:
             if self._emit_class_init(cd, info) is None:
                 return
         parent = self.parent
-        if parent._builder_block_is_terminated():
+        if parent._builder_block_is_terminated() or cd.name.startswith(REBOUND_NAME_PREFIX):
             return
         # A completed class statement binds its decorated result immediately.
         # A later cyclic import must see this class before the final module
