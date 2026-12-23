@@ -1,7 +1,8 @@
 """Windows platform primitives over named system DLL ABIs, without a CRT.
 
 Public pcc paths remain UTF-8. Only the platform boundary converts to UTF-16.
-File descriptors above the three standard streams are native HANDLE values.
+File descriptors above the three standard streams are numbers of table entries,
+which hold the native HANDLE or SOCKET.
 """
 
 from pcc import i64
@@ -11,7 +12,7 @@ from pcc.extern import (
 from pcc.unsafe import (
     int_to_ptr, ptr_to_int, ptr_add, ptr_is_null, null, stack_alloc,
     load_i8, load_i32, load_i64, load_ptr, store_i8, store_i32, store_i64,
-    store_ptr, malloc, free, cstr,
+    store_ptr, malloc, calloc, free, cstr,
     define_global_ptr_null, define_global_i64, define_global_i8,
     define_global_i32, define_global_null_ptr_array,
     define_thread_local_i32, define_thread_local_ptr_null,
@@ -156,7 +157,14 @@ def utf8(text: c_ptr) -> c_ptr:
     return result
 
 
+# Descriptor record: next@0, fd@8, HANDLE or SOCKET@16, 1 for a socket@24,
+# status flags@32, descriptor flags@40. Numbers are never used again, so the
+# records are found through a hash table of 1 << bits chains, not an array. The
+# first 64 chains need no allocation; the pointer is null while they serve.
 define_global_ptr_null("pcc_win_descriptors")
+define_global_null_ptr_array("pcc_win_descriptor_reserve", 64)
+define_global_i64("pcc_win_descriptor_bits", 6)
+define_global_i64("pcc_win_descriptor_count", 0)
 define_global_i64("pcc_win_next_descriptor", 3)
 define_global_i8("pcc_win_descriptor_lock", 0)
 
@@ -170,6 +178,65 @@ def fd_lock() -> None:
 @c_abi_export("pcc_windows_fd_unlock")
 def fd_unlock() -> None:
     atomic_clear(global_addr("pcc_win_descriptor_lock"), 0, "release")
+
+
+@c_abi_export("pcc_windows_descriptor_chain")
+def descriptor_chain(fd: i64) -> c_ptr:
+    """Where the chain for ``fd`` starts. The caller holds the lock.
+
+    The factor is 2**32 over the golden ratio: chains stay short when the open
+    descriptors are consecutive and when a program keeps every n-th one.
+    """
+    table = global_load_ptr("pcc_win_descriptors")
+    if ptr_is_null(table):
+        table = global_addr("pcc_win_descriptor_reserve")
+    bits: i64 = load_i64(global_addr("pcc_win_descriptor_bits"), 0)
+    return ptr_add(table, ((fd * 2654435769 & 4294967295) >> (32 - bits)) * 8)
+
+
+@c_abi_export("pcc_windows_descriptor_slot")
+def descriptor_slot(fd: i64) -> c_ptr:
+    """Where the pointer to the record of ``fd`` is, or the null that ends its
+    chain. The caller holds the lock."""
+    slot = descriptor_chain(fd)
+    record = load_ptr(slot, 0)
+    while not ptr_is_null(record) and load_i64(record, 8) != fd:
+        slot = record
+        record = load_ptr(slot, 0)
+    return slot
+
+
+@c_abi_export("pcc_windows_descriptor_grow")
+def descriptor_grow(bits: i64) -> None:
+    """Double the 1 << bits chains. Without memory they only get longer."""
+    size: i64 = 1 << bits
+    larger = calloc(size * 2, 8)
+    if ptr_is_null(larger):
+        return
+    fd_lock()
+    if load_i64(global_addr("pcc_win_descriptor_bits"), 0) != bits:
+        # Another thread has grown the table.
+        fd_unlock()
+        free(larger)
+        return
+    allocated = global_load_ptr("pcc_win_descriptors")
+    table = allocated
+    if ptr_is_null(table):
+        table = global_addr("pcc_win_descriptor_reserve")
+    global_store_ptr("pcc_win_descriptors", larger)
+    store_i64(global_addr("pcc_win_descriptor_bits"), 0, bits + 1)
+    index: i64 = 0
+    while index < size:
+        record = load_ptr(table, index * 8)
+        while not ptr_is_null(record):
+            following = load_ptr(record, 0)
+            slot = descriptor_chain(load_i64(record, 8))
+            store_ptr(record, 0, load_ptr(slot, 0))
+            store_ptr(slot, 0, record)
+            record = following
+        index = index + 1
+    fd_unlock()
+    free(allocated)
 
 
 @c_abi_export("pcc_windows_close_raw")
@@ -200,9 +267,15 @@ def fd_register_value(value: c_ptr, kind: i64) -> i64:
     store_i64(record, 24, kind)
     store_i64(record, 32, 0)
     store_i64(record, 40, 1)
-    store_ptr(record, 0, global_load_ptr("pcc_win_descriptors"))
-    global_store_ptr("pcc_win_descriptors", record)
+    slot = descriptor_chain(fd)
+    store_ptr(record, 0, load_ptr(slot, 0))
+    store_ptr(slot, 0, record)
+    count: i64 = load_i64(global_addr("pcc_win_descriptor_count"), 0) + 1
+    store_i64(global_addr("pcc_win_descriptor_count"), 0, count)
+    bits: i64 = load_i64(global_addr("pcc_win_descriptor_bits"), 0)
     fd_unlock()
+    if count > 1 << bits:
+        descriptor_grow(bits)
     return fd
 
 
@@ -220,14 +293,11 @@ def socket_register(value: i64) -> i64:
 def handle(fd: i64) -> c_ptr:
     if fd >= 0 and fd <= 2:
         return GetStdHandle(-10 - fd)
-    fd_lock()
-    record = global_load_ptr("pcc_win_descriptors")
     result = int_to_ptr(-1)
-    while not ptr_is_null(record):
-        if load_i64(record, 8) == fd:
-            result = load_ptr(record, 16)
-            break
-        record = load_ptr(record, 0)
+    fd_lock()
+    record = load_ptr(descriptor_slot(fd), 0)
+    if not ptr_is_null(record):
+        result = load_ptr(record, 16)
     fd_unlock()
     return result
 
@@ -286,21 +356,16 @@ def close(fd: i64) -> i64:
             return 0
         return error()
     fd_lock()
-    previous = null()
-    record = global_load_ptr("pcc_win_descriptors")
-    while not ptr_is_null(record) and load_i64(record, 8) != fd:
-        previous = record
-        record = load_ptr(record, 0)
+    slot = descriptor_slot(fd)
+    record = load_ptr(slot, 0)
     if ptr_is_null(record):
         fd_unlock()
         return -9
     value = load_ptr(record, 16)
     kind: i64 = load_i64(record, 24)
-    following = load_ptr(record, 0)
-    if ptr_is_null(previous):
-        global_store_ptr("pcc_win_descriptors", following)
-    else:
-        store_ptr(previous, 0, following)
+    store_ptr(slot, 0, load_ptr(record, 0))
+    count: i64 = load_i64(global_addr("pcc_win_descriptor_count"), 0) - 1
+    store_i64(global_addr("pcc_win_descriptor_count"), 0, count)
     free(record)
     result: i64 = 0 if close_raw(value, kind) == 0 else error()
     fd_unlock()
@@ -872,14 +937,11 @@ def initial_environ() -> c_ptr:
 
 @c_abi_export("pcc_windows_descriptor_field")
 def descriptor_field(fd: i64, offset: i64) -> i64:
-    fd_lock()
-    record = global_load_ptr("pcc_win_descriptors")
     result: i64 = -9
-    while not ptr_is_null(record):
-        if load_i64(record, 8) == fd:
-            result = load_i64(record, offset)
-            break
-        record = load_ptr(record, 0)
+    fd_lock()
+    record = load_ptr(descriptor_slot(fd), 0)
+    if not ptr_is_null(record):
+        result = load_i64(record, offset)
     fd_unlock()
     return result
 
@@ -903,16 +965,14 @@ def fd_control(fd: i64, command: i64, value: i64) -> i64:
     if command == 2:
         if SetHandleInformation(handle(fd), 1, 0 if value & 1 else 1) == 0:
             return error()
+    result: i64 = -9
     fd_lock()
-    record = global_load_ptr("pcc_win_descriptors")
-    while not ptr_is_null(record):
-        if load_i64(record, 8) == fd:
-            store_i64(record, 40 if command == 2 else 32, value)
-            fd_unlock()
-            return 0
-        record = load_ptr(record, 0)
+    record = load_ptr(descriptor_slot(fd), 0)
+    if not ptr_is_null(record):
+        store_i64(record, 40 if command == 2 else 32, value)
+        result = 0
     fd_unlock()
-    return -9
+    return result
 
 
 @c_abi_export("pcc_win_poll_fd")
