@@ -102,6 +102,7 @@ def _write_blocking_primitives_case(path: Path) -> None:
             event = threading.Event()
             cond = threading.Condition()
             sem = threading.Semaphore(0)
+            waiting = []
 
             def event_waiter():
                 event.wait()
@@ -115,14 +116,20 @@ def _write_blocking_primitives_case(path: Path) -> None:
 
             def cond_waiter():
                 cond.acquire()
+                waiting.append(1)
                 cond.wait()
                 cond.release()
                 return 9
                 vt.yield_now()
 
             def cond_notifier():
-                vt.yield_now()
+                # A notification that comes before the wait wakes nobody, and
+                # the carriers run both threads at once.
                 cond.acquire()
+                while not waiting:
+                    cond.release()
+                    vt.yield_now()
+                    cond.acquire()
                 cond.notify()
                 cond.release()
                 return 10
@@ -144,7 +151,7 @@ def _write_blocking_primitives_case(path: Path) -> None:
                 d = vt.spawn(cond_notifier)
                 e = vt.spawn(sem_waiter)
                 f = vt.spawn(sem_releaser)
-                print(vt.run(3, 30))
+                print(vt.run(3, 1000000))
                 print(vt.result(a))
                 print(vt.result(b))
                 print(vt.result(c))
