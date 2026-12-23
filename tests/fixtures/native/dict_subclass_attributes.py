@@ -203,6 +203,20 @@ def pickled_once():
     print(sorted(vars(made)))
 
 
+def allocators():
+    for cls in (Named, Row, Tags):
+        made = cls.__new__(cls, [1])
+        print(cls.__name__, hasattr(cls, "__new__"), type(made).__name__, len(made))
+    print(Named.__new__ is dict.__new__, Row.__new__ is list.__new__, Tags.__new__ is set.__new__)
+    print(dict.__new__(dict, [(1, 2)]), list.__new__(list, [1]), type(dict.__new__(Named)).__name__)
+    print(Named(a=1), Row([1]), Tags([1]))
+    for make in (lambda: dict.__new__(int), lambda: list.__new__(Named), lambda: set.__new__(3)):
+        try:
+            make()
+        except TypeError as error:
+            print(error)
+
+
 def cycles():
     t = Table()
     t["self"] = t
@@ -324,6 +338,7 @@ def main():
     copies()
     through_methods()
     pickled_once()
+    allocators()
     cycles()
     states()
     collections_classes()

@@ -3238,6 +3238,46 @@ def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     )
 
 
+def _dict_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _container_new(PY_TYPE_DICT, args)
+
+
+def _list_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _container_new(PY_TYPE_LIST, args)
+
+
+def _set_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _container_new(PY_TYPE_SET, args)
+
+
+def _container_new(tag: int, args: c_ptr) -> c_ptr:
+    """``dict.__new__(cls, ...)``, or list's or set's: an empty ``cls``; only
+    __init__ reads the other arguments."""
+    cls = py_tuple_get(args, 0)
+    if ptr_is_null(cls) != 0:
+        return null()
+    result = null()
+    if not _ptr_is_class(cls):
+        _number_new_type_error(tag, cls, 0)
+    elif py_builtin_type_class_tag(cls) == tag:
+        if tag == PY_TYPE_DICT:
+            result = py_dict_new()
+        elif tag == PY_TYPE_LIST:
+            result = py_list_new(0)
+        else:
+            result = py_set_new()
+    else:
+        inherits: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS
+        if tag != PY_TYPE_DICT:
+            inherits = _class_has_container_base(cls, tag)
+        if inherits != 0:
+            result = py_instance_new(cls)
+        else:
+            _number_new_type_error(tag, cls, 1)
+    py_decref(cls)
+    return result
+
+
 def _object_new_cache_fill(root, result_slot) -> None:
     """Called with the owned cache mutex, without the GC graph lock."""
     attrs = py_class_attrs_dict(root, 1)
@@ -3251,8 +3291,15 @@ def _object_new_cache_fill(root, result_slot) -> None:
             captures = _object_new_captures()
             function = null()
             if ptr_is_null(captures) == 0 and py_err_occurred() == 0:
-                if py_builtin_type_class_tag(root) == PY_TYPE_STR:
+                tag: int = py_builtin_type_class_tag(root)
+                if tag == PY_TYPE_STR:
                     function = py_func_new_bound(_str_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_DICT:
+                    function = py_func_new_bound(_dict_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_LIST:
+                    function = py_func_new_bound(_list_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_SET:
+                    function = py_func_new_bound(_set_new_entry, captures, cstr("__new__"), null())
                 else:
                     function = py_func_new_bound(_object_new_entry, captures, cstr("__new__"), null())
             py_decref(captures)
@@ -3335,7 +3382,8 @@ def _class_new_lookup(cls) -> c_ptr:
                     py_incref(value)
                     return _class_new_return_value(value, key)
                 j = j + 1
-            if py_builtin_type_class_tag(owner) == PY_TYPE_STR:
+            tag: int = py_builtin_type_class_tag(owner)
+            if tag == PY_TYPE_STR or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET:
                 py_decref(key)
                 return _object_new_cached(owner)
         i = i + 1
@@ -16133,8 +16181,14 @@ def _number_type_member_names(tag: int):
 
 
 def _number_type_name(tag: int):
-    """The name of int, float, complex, memoryview or (for __new__) bytes or
-    bytearray."""
+    """The name of int, float, complex, memoryview or (for __new__) bytes,
+    bytearray, dict, list or set."""
+    if tag == PY_TYPE_DICT:
+        return cstr("dict")
+    if tag == PY_TYPE_LIST:
+        return cstr("list")
+    if tag == PY_TYPE_SET:
+        return cstr("set")
     if tag == PY_TYPE_BYTEARRAY:
         return cstr("bytearray")
     if tag == PY_TYPE_BYTES:

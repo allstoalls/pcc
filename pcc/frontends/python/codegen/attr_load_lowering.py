@@ -877,8 +877,8 @@ class AttrLoadLoweringMixin:
             # callable rather than asking the runtime builtin-type ClassInfo
             # for a descriptor it does not own.
             builtin_name = expr.obj.ident
-            if builtin_name in ("str", "tuple", "bytes", "bytearray"):
-                # The type's own namespace holds its allocator.
+            if builtin_name in ("str", "tuple", "bytes", "bytearray", "dict", "list", "set"):
+                # The type itself answers with its allocator.
                 return self._take_slot_call_root(
                     self._emit_slot_call_attribute(expr, builtin_name + ".__new__.descriptor")
                 )
