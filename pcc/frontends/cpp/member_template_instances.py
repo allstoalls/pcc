@@ -15,7 +15,7 @@ def mangle_member_instance(origin, arguments, substitutions=None):
     from pcc.frontends.cpp.parameter_packs import encoded
     from pcc.frontends.cpp.template_abi import has_private_name, mangle_function_arguments, mangle_template_type
     private, declared = has_private_name(origin, arguments), origin.template_parameters
-    origin, arguments, pack = encoded(origin, arguments)
+    origin, arguments, packs = encoded(origin, arguments)
     owner = origin.class_owner
     constructor = getattr(origin, 'constructor', False)
     operator = encoded_operator(origin.name, len(origin.parameters) + 1)
@@ -35,7 +35,7 @@ def mangle_member_instance(origin, arguments, substitutions=None):
             prefix = prefix[1:-1]
         name = 'C1' if constructor else operator or str(len(origin.name)) + origin.name
         substitutions.append(key)
-    args = mangle_function_arguments(declared, arguments, substitutions, private, pack)
+    args = mangle_function_arguments(declared, arguments, substitutions, private, packs)
     result = '_ZN' + ('K' if origin.method_const else '') + prefix + name + 'I' + args + 'EE'
     if not constructor:  # 5.1.5.1: a constructor's return type is not encoded.
         result += mangle_template_type(origin.dtype, substitutions, private)

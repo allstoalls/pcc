@@ -172,13 +172,13 @@ def _operand(dtype, move, const):
 def _selected(parser, definition, part, owner, group, move, const, *, receiver=False):
     """The function of `owner` that copies this part, usable where `definition` is a member's class."""
     from pcc.frontends.cpp.inheritance import BaseSlot, require_member_access
-    from pcc.frontends.cpp.members import select_member_overload
+    from pcc.frontends.cpp.member_template_calls import selected_member
     from pcc.frontends.cpp.parser import Expression
     coord = definition.dtype.coord
     source = part.dtype if not const or getattr(part, "mutable", False) else qualify_const(part.dtype)
     if receiver:
-        selected = select_member_overload(parser, group, Expression(None, PointerType(part.dtype)),
-                                          [Expression(None, source, not move)], coord)
+        selected = selected_member(parser, group, Expression(None, PointerType(part.dtype)),
+                                   [Expression(None, source, not move)], coord)
     else:
         selected = resolve_overload(group, [source], parser.types, coord, [False], [not move])
     if getattr(selected, "deleted", False) or getattr(selected, "constructor_deleted", False):

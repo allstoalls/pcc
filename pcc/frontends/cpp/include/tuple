@@ -1,0 +1,470 @@
+// C++17 [tuple]: tuple, make_tuple, tie, ignore, forward_as_tuple, get,
+// tuple_cat, apply, make_from_tuple, comparisons and swap. A use of the parts
+// that are not provided is diagnosed: allocators, deduction guides and an
+// apply() of a pointer to member.
+#ifndef _PCC_CXX_TUPLE
+#define _PCC_CXX_TUPLE
+
+#pragma GCC system_header
+
+#include <cstddef>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+
+template <class... _Tp>
+class tuple;
+
+template <class... _Tp>
+struct tuple_size<tuple<_Tp...>> : integral_constant<size_t, sizeof...(_Tp)> {};
+
+template <size_t _Index, class _Head, class... _Rest>
+struct tuple_element<_Index, tuple<_Head, _Rest...>> : tuple_element<_Index - 1, tuple<_Rest...>> {};
+template <class _Head, class... _Rest>
+struct tuple_element<0, tuple<_Head, _Rest...>> {
+  typedef _Head type;
+};
+
+template <size_t _Index, class... _Tp>
+constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &get(tuple<_Tp...> &__t) noexcept;
+template <size_t _Index, class... _Tp>
+constexpr const typename tuple_element<_Index, tuple<_Tp...>>::type &get(const tuple<_Tp...> &__t) noexcept;
+template <size_t _Index, class... _Tp>
+constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &&get(tuple<_Tp...> &&__t) noexcept;
+template <size_t _Index, class... _Tp>
+constexpr const typename tuple_element<_Index, tuple<_Tp...>>::type &&get(const tuple<_Tp...> &&__t) noexcept;
+
+// Whether an operation is valid for each pair of a _Tp and a _Up. Lists of
+// different lengths do not match.
+template <class... _Tp>
+struct __pcc_types;
+template <class _To, class _From>
+struct __pcc_all_constructible : false_type {};
+template <>
+struct __pcc_all_constructible<__pcc_types<>, __pcc_types<>> : true_type {};
+template <class _Tp, class... _To, class _Up, class... _From>
+struct __pcc_all_constructible<__pcc_types<_Tp, _To...>, __pcc_types<_Up, _From...>>
+    : conjunction<is_constructible<_Tp, _Up>,
+                  __pcc_all_constructible<__pcc_types<_To...>, __pcc_types<_From...>>> {};
+template <class _To, class _From>
+struct __pcc_all_convertible : false_type {};
+template <>
+struct __pcc_all_convertible<__pcc_types<>, __pcc_types<>> : true_type {};
+template <class _Tp, class... _To, class _Up, class... _From>
+struct __pcc_all_convertible<__pcc_types<_Tp, _To...>, __pcc_types<_Up, _From...>>
+    : conjunction<is_convertible<_Up, _Tp>,
+                  __pcc_all_convertible<__pcc_types<_To...>, __pcc_types<_From...>>> {};
+template <class _To, class _From>
+struct __pcc_all_assignable : false_type {};
+template <>
+struct __pcc_all_assignable<__pcc_types<>, __pcc_types<>> : true_type {};
+template <class _Tp, class... _To, class _Up, class... _From>
+struct __pcc_all_assignable<__pcc_types<_Tp, _To...>, __pcc_types<_Up, _From...>>
+    : conjunction<is_assignable<_Tp &, _Up>,
+                  __pcc_all_assignable<__pcc_types<_To...>, __pcc_types<_From...>>> {};
+
+struct __pcc_tuple_each {};   // The arguments that follow are one for each element.
+struct __pcc_tuple_whole {};  // The argument that follows is a tuple or a pair.
+
+// The elements from _Index on. Each level holds one of them and the rest.
+template <size_t _Index, class... _Tp>
+struct __pcc_elements;
+template <size_t _Index, class _Tp>
+struct __pcc_elements<_Index, _Tp> {
+  _Tp __head;
+
+  constexpr __pcc_elements() : __head() {}
+  template <class _Up>
+  constexpr explicit __pcc_elements(__pcc_tuple_each, _Up &&__first) : __head(std::forward<_Up>(__first)) {}
+  template <class _From>
+  constexpr explicit __pcc_elements(__pcc_tuple_whole, _From &&__from)
+      : __head(std::get<_Index>(std::forward<_From>(__from))) {}
+
+  template <class _From>
+  void __assign(_From &&__from) {
+    __head = std::get<_Index>(std::forward<_From>(__from));
+  }
+  void __swap(__pcc_elements &__other) {
+    using std::swap;
+    swap(__head, __other.__head);
+  }
+};
+template <size_t _Index, class _Tp, class _Next, class... _Rest>
+struct __pcc_elements<_Index, _Tp, _Next, _Rest...> {
+  _Tp __head;
+  __pcc_elements<_Index + 1, _Next, _Rest...> __rest;
+
+  constexpr __pcc_elements() : __head(), __rest() {}
+  template <class _Up, class... _Vp>
+  constexpr explicit __pcc_elements(__pcc_tuple_each __tag, _Up &&__first, _Vp &&...__others)
+      : __head(std::forward<_Up>(__first)), __rest(__tag, std::forward<_Vp>(__others)...) {}
+  template <class _From>
+  constexpr explicit __pcc_elements(__pcc_tuple_whole __tag, _From &&__from)
+      : __head(std::get<_Index>(std::forward<_From>(__from))), __rest(__tag, std::forward<_From>(__from)) {}
+
+  template <class _From>
+  void __assign(_From &&__from) {
+    __head = std::get<_Index>(std::forward<_From>(__from));
+    __rest.__assign(std::forward<_From>(__from));
+  }
+  void __swap(__pcc_elements &__other) {
+    using std::swap;
+    swap(__head, __other.__head);
+    __rest.__swap(__other.__rest);
+  }
+};
+
+// The element _Steps levels below. _Tp is its type, const for a const tuple.
+template <size_t _Steps>
+struct __pcc_element_at {
+  template <class _Tp, class _Elements>
+  static constexpr _Tp &__get(_Elements &__e) noexcept {
+    return __pcc_element_at<_Steps - 1>::template __get<_Tp>(__e.__rest);
+  }
+};
+template <>
+struct __pcc_element_at<0> {
+  template <class _Tp, class _Elements>
+  static constexpr _Tp &__get(_Elements &__e) noexcept {
+    return __e.__head;
+  }
+};
+
+// Whether a tuple of _Types can be made from a _From that holds _Elements. A
+// tuple of one element gives way to a conversion of _From to that element.
+template <class _Types, class _From, class _Elements>
+struct __pcc_tuple_from : __pcc_all_constructible<_Types, _Elements> {};
+template <class _Tp, class _From, class _Up>
+struct __pcc_tuple_from<__pcc_types<_Tp>, _From, __pcc_types<_Up>>
+    : conjunction<negation<is_same<_Tp, typename decay<_Up>::type>>, is_constructible<_Tp, _Up>,
+                  negation<is_convertible<_From, _Tp>>, negation<is_constructible<_Tp, _From>>> {};
+
+// Whether a tuple of _Types can be made from one argument for each element.
+template <class _Tuple, class _Types, class _Arguments>
+struct __pcc_tuple_of : __pcc_all_constructible<_Types, _Arguments> {};
+template <class _Tuple>
+struct __pcc_tuple_of<_Tuple, __pcc_types<>, __pcc_types<>> : false_type {};
+template <class _Tuple, class _Tp, class _Up>
+struct __pcc_tuple_of<_Tuple, __pcc_types<_Tp>, __pcc_types<_Up>>
+    : conjunction<negation<is_same<_Tuple, typename decay<_Up>::type>>, is_constructible<_Tp, _Up>> {};
+
+template <class _Valid, class _To, class _From>
+using __pcc_if_implicit = typename enable_if<conjunction<_Valid, __pcc_all_convertible<_To, _From>>::value, int>::type;
+template <class _Valid, class _To, class _From>
+using __pcc_if_explicit =
+    typename enable_if<conjunction<_Valid, negation<__pcc_all_convertible<_To, _From>>>::value, int>::type;
+
+struct __pcc_not_assigned;
+
+template <class... _Tp>
+class tuple {
+  typedef __pcc_types<_Tp...> __types;
+  typedef __pcc_types<const _Tp &...> __copies;
+
+public:
+  template <class _Dummy = void,
+            typename enable_if<conjunction<is_void<_Dummy>, is_default_constructible<_Tp>...>::value, int>::type = 0>
+  constexpr tuple() : __elements() {}
+
+  template <class _Self = tuple,
+            __pcc_if_implicit<__pcc_tuple_of<_Self, __types, __copies>, __types, __copies> = 0>
+  constexpr tuple(const _Tp &...__values) : __elements(__pcc_tuple_each(), __values...) {}
+  template <class _Self = tuple,
+            __pcc_if_explicit<__pcc_tuple_of<_Self, __types, __copies>, __types, __copies> = 0>
+  constexpr explicit tuple(const _Tp &...__values) : __elements(__pcc_tuple_each(), __values...) {}
+
+  template <class... _Up, __pcc_if_implicit<__pcc_tuple_of<tuple, __types, __pcc_types<_Up...>>, __types,
+                                            __pcc_types<_Up...>> = 0>
+  constexpr tuple(_Up &&...__values) : __elements(__pcc_tuple_each(), std::forward<_Up>(__values)...) {}
+  template <class... _Up, __pcc_if_explicit<__pcc_tuple_of<tuple, __types, __pcc_types<_Up...>>, __types,
+                                            __pcc_types<_Up...>> = 0>
+  constexpr explicit tuple(_Up &&...__values) : __elements(__pcc_tuple_each(), std::forward<_Up>(__values)...) {}
+
+  tuple(const tuple &) = default;
+  tuple(tuple &&) = default;
+
+  template <class... _Up,
+            __pcc_if_implicit<__pcc_tuple_from<__types, const tuple<_Up...> &, __pcc_types<const _Up &...>>, __types,
+                              __pcc_types<const _Up &...>> = 0>
+  constexpr tuple(const tuple<_Up...> &__from) : __elements(__pcc_tuple_whole(), __from) {}
+  template <class... _Up,
+            __pcc_if_explicit<__pcc_tuple_from<__types, const tuple<_Up...> &, __pcc_types<const _Up &...>>, __types,
+                              __pcc_types<const _Up &...>> = 0>
+  constexpr explicit tuple(const tuple<_Up...> &__from) : __elements(__pcc_tuple_whole(), __from) {}
+  template <class... _Up, __pcc_if_implicit<__pcc_tuple_from<__types, tuple<_Up...>, __pcc_types<_Up...>>, __types,
+                                            __pcc_types<_Up...>> = 0>
+  constexpr tuple(tuple<_Up...> &&__from) : __elements(__pcc_tuple_whole(), std::move(__from)) {}
+  template <class... _Up, __pcc_if_explicit<__pcc_tuple_from<__types, tuple<_Up...>, __pcc_types<_Up...>>, __types,
+                                            __pcc_types<_Up...>> = 0>
+  constexpr explicit tuple(tuple<_Up...> &&__from) : __elements(__pcc_tuple_whole(), std::move(__from)) {}
+
+  template <class _U1, class _U2,
+            __pcc_if_implicit<__pcc_all_constructible<__types, __pcc_types<const _U1 &, const _U2 &>>, __types,
+                              __pcc_types<const _U1 &, const _U2 &>> = 0>
+  constexpr tuple(const pair<_U1, _U2> &__from) : __elements(__pcc_tuple_whole(), __from) {}
+  template <class _U1, class _U2,
+            __pcc_if_explicit<__pcc_all_constructible<__types, __pcc_types<const _U1 &, const _U2 &>>, __types,
+                              __pcc_types<const _U1 &, const _U2 &>> = 0>
+  constexpr explicit tuple(const pair<_U1, _U2> &__from) : __elements(__pcc_tuple_whole(), __from) {}
+  template <class _U1, class _U2,
+            __pcc_if_implicit<__pcc_all_constructible<__types, __pcc_types<_U1, _U2>>, __types,
+                              __pcc_types<_U1, _U2>> = 0>
+  constexpr tuple(pair<_U1, _U2> &&__from) : __elements(__pcc_tuple_whole(), std::move(__from)) {}
+  template <class _U1, class _U2,
+            __pcc_if_explicit<__pcc_all_constructible<__types, __pcc_types<_U1, _U2>>, __types,
+                              __pcc_types<_U1, _U2>> = 0>
+  constexpr explicit tuple(pair<_U1, _U2> &&__from) : __elements(__pcc_tuple_whole(), std::move(__from)) {}
+
+  // [tuple.assign]: an assignment to an element that is a reference goes
+  // through it. Without these functions the implicit ones are deleted.
+  tuple &operator=(typename conditional<conjunction<is_copy_assignable<_Tp>...>::value, const tuple &,
+                                        const __pcc_not_assigned &>::type __from) {
+    __elements.__assign(__from);
+    return *this;
+  }
+  tuple &operator=(typename conditional<conjunction<is_move_assignable<_Tp>...>::value, tuple &&,
+                                        __pcc_not_assigned &&>::type __from) {
+    __elements.__assign(std::move(__from));
+    return *this;
+  }
+  template <class... _Up>
+  typename enable_if<__pcc_all_assignable<__types, __pcc_types<const _Up &...>>::value, tuple &>::type operator=(
+      const tuple<_Up...> &__from) {
+    __elements.__assign(__from);
+    return *this;
+  }
+  template <class... _Up>
+  typename enable_if<__pcc_all_assignable<__types, __pcc_types<_Up...>>::value, tuple &>::type operator=(
+      tuple<_Up...> &&__from) {
+    __elements.__assign(std::move(__from));
+    return *this;
+  }
+  template <class _U1, class _U2>
+  typename enable_if<__pcc_all_assignable<__types, __pcc_types<const _U1 &, const _U2 &>>::value, tuple &>::type
+  operator=(const pair<_U1, _U2> &__from) {
+    __elements.__assign(__from);
+    return *this;
+  }
+  template <class _U1, class _U2>
+  typename enable_if<__pcc_all_assignable<__types, __pcc_types<_U1, _U2>>::value, tuple &>::type operator=(
+      pair<_U1, _U2> &&__from) {
+    __elements.__assign(std::move(__from));
+    return *this;
+  }
+
+  void swap(tuple &__other) { __elements.__swap(__other.__elements); }
+
+  // Not private: get() reads it. Its name is reserved.
+  __pcc_elements<0, _Tp...> __elements;
+};
+
+template <>
+class tuple<> {
+public:
+  void swap(tuple &) {}
+};
+
+template <size_t _Index, class... _Tp>
+constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &get(tuple<_Tp...> &__t) noexcept {
+  return __pcc_element_at<_Index>::template __get<typename tuple_element<_Index, tuple<_Tp...>>::type>(__t.__elements);
+}
+template <size_t _Index, class... _Tp>
+constexpr const typename tuple_element<_Index, tuple<_Tp...>>::type &get(const tuple<_Tp...> &__t) noexcept {
+  return __pcc_element_at<_Index>::template __get<const typename tuple_element<_Index, tuple<_Tp...>>::type>(
+      __t.__elements);
+}
+template <size_t _Index, class... _Tp>
+constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &&get(tuple<_Tp...> &&__t) noexcept {
+  return static_cast<typename tuple_element<_Index, tuple<_Tp...>>::type &&>(std::get<_Index>(__t));
+}
+template <size_t _Index, class... _Tp>
+constexpr const typename tuple_element<_Index, tuple<_Tp...>>::type &&get(const tuple<_Tp...> &&__t) noexcept {
+  return static_cast<const typename tuple_element<_Index, tuple<_Tp...>>::type &&>(std::get<_Index>(__t));
+}
+
+// The position of _Tp, which must be there once.
+template <class _Tp, class... _Up>
+struct __pcc_type_position;
+template <class _Tp, class _Head, class... _Rest>
+struct __pcc_type_position<_Tp, _Head, _Rest...> : integral_constant<size_t, __pcc_type_position<_Tp, _Rest...>::value + 1> {};
+template <class _Tp, class... _Rest>
+struct __pcc_type_position<_Tp, _Tp, _Rest...> : integral_constant<size_t, 0> {
+  static_assert(!disjunction<is_same<_Tp, _Rest>...>::value, "the type occurs more than once");
+};
+
+template <class _Tp, class... _Up>
+constexpr _Tp &get(tuple<_Up...> &__t) noexcept {
+  return std::get<__pcc_type_position<_Tp, _Up...>::value>(__t);
+}
+template <class _Tp, class... _Up>
+constexpr const _Tp &get(const tuple<_Up...> &__t) noexcept {
+  return std::get<__pcc_type_position<_Tp, _Up...>::value>(__t);
+}
+template <class _Tp, class... _Up>
+constexpr _Tp &&get(tuple<_Up...> &&__t) noexcept {
+  return std::get<__pcc_type_position<_Tp, _Up...>::value>(std::move(__t));
+}
+template <class _Tp, class... _Up>
+constexpr const _Tp &&get(const tuple<_Up...> &&__t) noexcept {
+  return std::get<__pcc_type_position<_Tp, _Up...>::value>(std::move(__t));
+}
+
+struct __pcc_ignore {
+  template <class _Tp>
+  constexpr const __pcc_ignore &operator=(const _Tp &) const {
+    return *this;
+  }
+};
+inline constexpr __pcc_ignore ignore{};
+
+template <class... _Tp>
+constexpr tuple<typename __pcc_unwrapped<typename decay<_Tp>::type>::type...> make_tuple(_Tp &&...__values) {
+  return tuple<typename __pcc_unwrapped<typename decay<_Tp>::type>::type...>(std::forward<_Tp>(__values)...);
+}
+template <class... _Tp>
+constexpr tuple<_Tp &...> tie(_Tp &...__values) noexcept {
+  return tuple<_Tp &...>(__values...);
+}
+template <class... _Tp>
+constexpr tuple<_Tp &&...> forward_as_tuple(_Tp &&...__values) noexcept {
+  return tuple<_Tp &&...>(std::forward<_Tp>(__values)...);
+}
+
+// [tuple.creation]: the element types of all the tuples in one list, and for
+// each of them the position of its tuple and its position there.
+template <class _Tp>
+struct __pcc_tuple_types;
+template <class... _Tp>
+struct __pcc_tuple_types<tuple<_Tp...>> {
+  typedef __pcc_types<_Tp...> type;
+};
+template <class _T1, class _T2>
+struct __pcc_tuple_types<pair<_T1, _T2>> {
+  typedef __pcc_types<_T1, _T2> type;
+};
+template <class _Done, class... _Tuples>
+struct __pcc_tuple_cat;
+template <class... _Tp>
+struct __pcc_tuple_cat<__pcc_types<_Tp...>> {
+  typedef tuple<_Tp...> type;
+};
+template <class... _Tp, class... _Up, class... _Tuples>
+struct __pcc_tuple_cat<__pcc_types<_Tp...>, __pcc_types<_Up...>, _Tuples...>
+    : __pcc_tuple_cat<__pcc_types<_Tp..., _Up...>, _Tuples...> {};
+
+template <size_t _Which, class _Outer, class _Inner, class... _Sizes>
+struct __pcc_cat_positions {
+  typedef _Outer __outer;
+  typedef _Inner __inner;
+};
+template <size_t _Which, size_t... _Op, size_t... _Ip, size_t... _Np, class... _Sizes>
+struct __pcc_cat_positions<_Which, index_sequence<_Op...>, index_sequence<_Ip...>, index_sequence<_Np...>, _Sizes...>
+    : __pcc_cat_positions<_Which + 1, index_sequence<_Op..., (_Np - _Np + _Which)...>, index_sequence<_Ip..., _Np...>,
+                          _Sizes...> {};
+
+template <class _Result, class _Kinds, class _Tuples, size_t... _Outer, size_t... _Inner>
+constexpr _Result __pcc_cat(_Tuples __tuples, index_sequence<_Outer...>, index_sequence<_Inner...>) {
+  return _Result(std::get<_Inner>(
+      static_cast<typename tuple_element<_Outer, _Kinds>::type>(std::get<_Outer>(__tuples)))...);
+}
+template <class... _Tuples>
+constexpr typename __pcc_tuple_cat<__pcc_types<>, typename __pcc_tuple_types<typename decay<_Tuples>::type>::type...>::type
+tuple_cat(_Tuples &&...__tuples) {
+  typedef typename __pcc_tuple_cat<__pcc_types<>,
+                                   typename __pcc_tuple_types<typename decay<_Tuples>::type>::type...>::type __result;
+  typedef __pcc_cat_positions<0, index_sequence<>, index_sequence<>,
+                              make_index_sequence<tuple_size<typename decay<_Tuples>::type>::value>...>
+      __positions;
+  return std::__pcc_cat<__result, tuple<_Tuples &&...>>(tuple<_Tuples &...>(__tuples...),
+                                                        typename __positions::__outer(),
+                                                        typename __positions::__inner());
+}
+template <>
+constexpr tuple<> tuple_cat<>() {
+  return tuple<>();
+}
+
+template <class _Fp, class _Tuple, size_t... _Index>
+constexpr auto __pcc_apply(_Fp &&__f, _Tuple &&__t, index_sequence<_Index...>)
+    -> decltype(std::forward<_Fp>(__f)(std::get<_Index>(std::forward<_Tuple>(__t))...)) {
+  return std::forward<_Fp>(__f)(std::get<_Index>(std::forward<_Tuple>(__t))...);
+}
+template <class _Fp, class _Tuple>
+constexpr auto apply(_Fp &&__f, _Tuple &&__t)
+    -> decltype(std::__pcc_apply(std::forward<_Fp>(__f), std::forward<_Tuple>(__t),
+                                 make_index_sequence<tuple_size<typename decay<_Tuple>::type>::value>())) {
+  return std::__pcc_apply(std::forward<_Fp>(__f), std::forward<_Tuple>(__t),
+                          make_index_sequence<tuple_size<typename decay<_Tuple>::type>::value>());
+}
+template <class _Tp, class _Tuple, size_t... _Index>
+constexpr _Tp __pcc_from_tuple(_Tuple &&__t, index_sequence<_Index...>) {
+  return _Tp(std::get<_Index>(std::forward<_Tuple>(__t))...);
+}
+template <class _Tp, class _Tuple>
+constexpr _Tp make_from_tuple(_Tuple &&__t) {
+  return std::__pcc_from_tuple<_Tp>(std::forward<_Tuple>(__t),
+                                    make_index_sequence<tuple_size<typename decay<_Tuple>::type>::value>());
+}
+
+template <size_t _Index, size_t _Size>
+struct __pcc_tuple_order {
+  template <class _Tp, class _Up>
+  static constexpr bool __equal(const _Tp &__t, const _Up &__u) {
+    return bool(std::get<_Index>(__t) == std::get<_Index>(__u)) &&
+           __pcc_tuple_order<_Index + 1, _Size>::__equal(__t, __u);
+  }
+  template <class _Tp, class _Up>
+  static constexpr bool __less(const _Tp &__t, const _Up &__u) {
+    return bool(std::get<_Index>(__t) < std::get<_Index>(__u)) ||
+           (!bool(std::get<_Index>(__u) < std::get<_Index>(__t)) &&
+            __pcc_tuple_order<_Index + 1, _Size>::__less(__t, __u));
+  }
+};
+template <size_t _Size>
+struct __pcc_tuple_order<_Size, _Size> {
+  template <class _Tp, class _Up>
+  static constexpr bool __equal(const _Tp &, const _Up &) {
+    return true;
+  }
+  template <class _Tp, class _Up>
+  static constexpr bool __less(const _Tp &, const _Up &) {
+    return false;
+  }
+};
+
+template <class... _Tp, class... _Up>
+constexpr bool operator==(const tuple<_Tp...> &__t, const tuple<_Up...> &__u) {
+  static_assert(sizeof...(_Tp) == sizeof...(_Up), "tuples of different sizes are not comparable");
+  return __pcc_tuple_order<0, sizeof...(_Tp)>::__equal(__t, __u);
+}
+template <class... _Tp, class... _Up>
+constexpr bool operator!=(const tuple<_Tp...> &__t, const tuple<_Up...> &__u) {
+  return !(__t == __u);
+}
+template <class... _Tp, class... _Up>
+constexpr bool operator<(const tuple<_Tp...> &__t, const tuple<_Up...> &__u) {
+  static_assert(sizeof...(_Tp) == sizeof...(_Up), "tuples of different sizes are not comparable");
+  return __pcc_tuple_order<0, sizeof...(_Tp)>::__less(__t, __u);
+}
+template <class... _Tp, class... _Up>
+constexpr bool operator>(const tuple<_Tp...> &__t, const tuple<_Up...> &__u) {
+  return __u < __t;
+}
+template <class... _Tp, class... _Up>
+constexpr bool operator<=(const tuple<_Tp...> &__t, const tuple<_Up...> &__u) {
+  return !(__u < __t);
+}
+template <class... _Tp, class... _Up>
+constexpr bool operator>=(const tuple<_Tp...> &__t, const tuple<_Up...> &__u) {
+  return !(__t < __u);
+}
+
+template <class... _Tp>
+void swap(tuple<_Tp...> &__t, tuple<_Tp...> &__u) {
+  __t.swap(__u);
+}
+
+}  // namespace std
+
+#endif

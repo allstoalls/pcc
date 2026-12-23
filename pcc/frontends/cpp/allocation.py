@@ -25,7 +25,7 @@ def validate_declaration(parser, name, result, parameters, nonthrowing,
              static=member is not None and storage is not None, variadic=variadic)
     if name.value == 'operator=':
         from pcc.frontends.cpp.references import ordinary_class_result_context
-        if template_parameters or (defining and not ordinary_class_result_context(parser)):
+        if defining and not template_parameters and not ordinary_class_result_context(parser):
             raise CppDiagnostic('cpp.unsupported.assignment-operators',
                                 'assignment operator template bodies require their own semantic owner', name.coord)
         return

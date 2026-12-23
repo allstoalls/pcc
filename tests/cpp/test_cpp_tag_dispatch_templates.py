@@ -116,6 +116,8 @@ ADMITTED = (
     'struct E{};template<class T>int g(){return sizeof(T{});}int run(){return g<E>()+g<int>();}',
     'template<class T>int g(){return T{};}int run(){return g<int>()+g<char>()+3;}',
     'struct D{using type=int;};template<class G,class T=typename G::type*>int f(T const&a){return *a;}int run(){int x=4;return f<D>(&x);}',
+    'struct E{};template<class T>int f(T,int a){return a;}int run(){return f(E{},3);}',
+    'template<class T>int g(T const a){return a;}int run(){return g(4);}',
 )
 INVALID = (
     ('template<class T>int g(T const a){a=1;return a;}int run(){return g(4);}', 'cpp.const-assignment'),

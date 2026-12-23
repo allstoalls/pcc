@@ -911,7 +911,7 @@ class CppParser:
         return qualify_const(result) if "const" in qualifiers else result
 
     def _reference(self, dtype, token):
-        if isinstance(dtype, ReferenceType) and not self.parsing_template and self.template_function is None:
+        if isinstance(dtype, ReferenceType):  # check_reference_chunks() leaves only a name that denotes it.
             from pcc.frontends.cpp.references import collapsed
             return collapsed(dtype, token.value == '&&')
         if token.value == '&&' and (
@@ -941,9 +941,11 @@ class CppParser:
                 raise CppDiagnostic("cpp.invalid-reference-type",
                                     "a type-id cannot form a pointer or reference to a reference", self._peek().coord)
             if class_argument:
-                from pcc.frontends.cpp.references import lvalue_reference, rvalue_reference
+                from pcc.frontends.cpp.references import collapsed, lvalue_reference, rvalue_reference
                 make_reference = rvalue_reference if token.value == "&&" else lvalue_reference
-                dtype = make_reference(dtype, token.coord)
+                # No declarator precedes this one, so a name denotes such a reference.
+                dtype = (collapsed(dtype, token.value == "&&") if isinstance(dtype, ReferenceType)
+                         else make_reference(dtype, token.coord))
             else:
                 dtype = self._reference(dtype, token)
         return dtype
@@ -1291,6 +1293,13 @@ class CppParser:
         typename = c_ast.Typename(None, [], self._scalar_type(None, dtype, coord), coord)
         return c_ast.Cast(typename, expression.node, coord)
 
+    def _type_parameter_ahead(self):
+        """[temp.param]/2: `typename` before a qualified name gives the type of a non-type parameter."""
+        tokens, index = self.cursor.tokens, self.cursor.position
+        if tokens[index].value != "typename" or tokens[index + 1].kind != "ID":
+            return tokens[index].value in ("class", "typename")
+        return tokens[index + 2].value in (",", ">", "=")
+
     def _template_parameter_name(self, coord):
         """[temp.param]/1: the name is optional. An unnamed parameter declares nothing."""
         return CppToken("ID", "", coord) if self._peek().value in (",", ">", "=") else self._identifier()
@@ -1354,7 +1363,7 @@ class CppParser:
                 parse_declaration(self, (), parent, explicit=True)
                 return
             while True:
-                if self._peek().value in ("class", "typename"):
+                if self._type_parameter_ahead():
                     self.cursor.take()
                     if self._peek().value == "...":
                         from pcc.frontends.cpp.variadic_templates import parse_declaration as parse_variadic
@@ -1571,6 +1580,15 @@ class CppParser:
             index = attribute_end(tokens, index) if tokens[index + 1].value == "(" else index + 1
         return tokens[index].value == "->"
 
+    def _placeholder_variable_ahead(self):
+        """Whether `[const] auto name = ...` follows, not a function with a deduced return type."""
+        tokens, index = self.cursor.tokens, self.cursor.position
+        if not placeholder_ahead(self):
+            return False
+        while tokens[index].value in ("const", "auto", "*"):
+            index += 1
+        return tokens[index].kind == "ID" and tokens[index + 1].value != "("
+
     def _function(self, template_parameters=(), declaration_scope=None, implicit_extern=False,
                   member_definition=None):
         noreturn = False
@@ -1652,6 +1670,8 @@ class CppParser:
             if trailing_result:
                 self.cursor.take()
                 result_type = None  # The declarator gives it.
+            elif namespace_declaration and not template_parameters and self._placeholder_variable_ahead():
+                result_type = deduced_type(self)
             else:
                 result_type = self._type(check_lowering=False, storage_specifiers=storage_specifiers,
                                          inline_specifiers=inline_specifiers)
@@ -1829,7 +1849,9 @@ class CppParser:
             if constexpr is not None:
                 raise CppDiagnostic("cpp.unsupported.constexpr-templates",
                                     "constexpr variable template semantics are not implemented", constexpr.coord)
-            if inline_specifiers:
+            namespace_variable = (member_owner is None and namespace_owner is None and not template_parameters
+                                  and self.scope.kind == "namespace")
+            if inline_specifiers and not namespace_variable and (member_owner is None or member_definition is not None):
                 code = ("cpp.unsupported.inline-declarations" if member_owner is None or
                         storage is not None and storage.value == "static" else "cpp.invalid-inline-specifier")
                 raise CppDiagnostic(code, "this inline member specifier requires a function definition", name.coord)
@@ -1847,13 +1869,20 @@ class CppParser:
                     raise CppDiagnostic("cpp.invalid-member-storage",
                                         "a constexpr data member must be static", name.coord)
                 return parse_static_data_member(self, name, result_type, storage, member_definition, member_owner,
-                                                constexpr=member_constexpr)
+                                                constexpr=member_constexpr, inline=bool(inline_specifiers))
             if template_parameters:
                 raise CppDiagnostic("cpp.unsupported.variable-templates",
                                     "variable templates require instantiation and ODR semantics", name.coord)
             objects = []
             while True:
-                if member_constexpr is not None:
+                from pcc.frontends.cpp.inline_variables import define_variable, owns
+                inline, constant = bool(inline_specifiers), member_constexpr is not None
+                kept = owns(self, result_type, storage, inline, constant)
+                if kept:
+                    define_variable(self, name, result_type, storage, inline=inline, constexpr=constant)
+                    if self._peek().value != ",":
+                        self._expect(";")
+                elif constant:
                     # [dcl.constexpr]/1,9: implicitly const, with a constant value.
                     if self._peek().value not in ("=", "{"):
                         raise CppDiagnostic("cpp.invalid-constexpr-object",
@@ -1864,8 +1893,8 @@ class CppParser:
                         raise CppDiagnostic("cpp.unsupported.constexpr-objects",
                                             "constexpr objects are implemented for arithmetic and enumeration types only",
                                             name.coord)
-                declaration = parse_namespace_object(self, name, result_type, storage, implicit_extern,
-                                                     constexpr=member_constexpr is not None)
+                declaration = None if kept else parse_namespace_object(
+                    self, name, result_type, storage, implicit_extern, constexpr=constant)
                 if declaration is not None:
                     objects.append(declaration)
                 if not self._accept(","):
@@ -1889,6 +1918,8 @@ class CppParser:
         if self.scope.lookup_lexical(name.value) is not None and self.scope.lookup_lexical(name.value).kind in ("template-type", "template-value"):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
                                 "function name shadows a template parameter", name.coord)
+        if not template_parameters and self._peek().value != "{":
+            self._complete_value_types((result_type, *(dtype for param, dtype in params)), member_definition)
         from pcc.frontends.cpp.class_result_declarations import admitted_signature
         class_result_projection = (is_class_type(result_type) and admitted_signature(
             self, result_type, member_definition, template_parameters, name.coord))
@@ -2273,6 +2304,19 @@ class CppParser:
         return bind_body(self, symbol, parameter_scope.parent, parameter_symbols,
                          lambda: self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                                           declaration, this_symbol, member_owner, name.coord))
+
+    @staticmethod
+    def _complete_value_types(signature, member_definition):
+        """Instantiate the class template specializations that a declaration passes or returns by value.
+
+        [dcl.fct]/9 lets such a type stay incomplete until a call or the definition,
+        but the C declaration that is emitted here depends on its layout.
+        """
+        for dtype in map(unqualified, signature):
+            complete_layout = getattr(dtype, "complete_layout", None)
+            if (is_class_type(dtype) and not dtype.complete and complete_layout is not None
+                    and (member_definition is None or dtype is not member_definition.dtype)):
+                complete_layout(None)
 
     def _class_value_parameter(self, dtype, name, signature_index, member_owner, variadic, retained,
                                template_parameters):

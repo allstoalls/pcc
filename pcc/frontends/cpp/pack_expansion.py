@@ -19,7 +19,11 @@ signature with one element, where the first token of an expansion is marked.
 The definition of a class, alias or variable template is written out in the same way
 for each number of arguments (variadic_templates.py). A member template in a class body
 can have a pack of its own. Its expansions stay, because only a call gives their number.
+If one of them names the pack of the class as well, that name becomes one that tells
+the number of elements, and the expansion is written out with the member template.
 """
+import re
+
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
@@ -36,6 +40,14 @@ def unsupported(coord, message):
 
 def element_name(pack, index):
     return "__pcc_pack_" + pack + "_" + str(index)
+
+
+_OUTER = re.compile("__pcc_outer_([0-9]+)_([tv])_(.*)")
+
+
+def outer_name(pack, types, size):
+    """The name of a class's pack in an expansion that a member template writes out."""
+    return "__pcc_outer_" + str(size) + ("_t_" if types else "_v_") + pack
 
 
 class Group:
@@ -160,22 +172,22 @@ def ellipsis(items):
 
 
 class Expansion:
-    """Writes the items of one template with `count` elements in its pack.
+    """Writes the items of one template. `counts` has the number of elements of each pack that its header declares.
 
     With `encoding`, for the symbol name: the one element stands for the expansion.
     """
 
-    def __init__(self, parser, count, encoding=False):
-        self.parser, self.count, self.encoding = parser, count, encoding
+    def __init__(self, parser, counts, encoding=False):
+        self.parser, self.counts, self.encoding = parser, counts, encoding
         # The template parameter packs and the function parameter packs, each with whether it names types,
         # and their numbers of elements.
         self.packs, self.sizes = {}, {}
         self.kept = set()  # The packs of member templates.
         self.expanding = frozenset()  # The elements that are expansions themselves, of a pack of unknown length.
         self.elements = []  # The positions of the packs' elements in the template parameters.
-        # The number of template parameters before the pack, and of function parameters that are no pack.
-        self.fixed = self.others = 0
-        self.position = None  # That of the function parameter pack.
+        self.declared = []  # The packs of the header, each with the number of parameters and packs before it.
+        self.others = 0  # The number of function parameters that are no pack.
+        self.position, self.length = None, 0  # Those of the function parameter pack.
         self.parameters = None  # The group of the function's parameters.
         self.placeholder = False  # Whether the one template parameter stands for an empty list.
 
@@ -187,33 +199,33 @@ class Expansion:
         return tokens
 
     def write_partial(self, keyword, header, name, rest):
-        """A class partial specialization. `count` maps each pack to its number of elements."""
-        tokens = [keyword, *self._header(header), *self._list(name, "", True), *self.class_definition(rest)]
-        self.require_expanded(tokens)
+        """A class partial specialization."""
+        tokens = [keyword, *self._header(header, True), *self._list(name, "", True), *self.class_definition(rest)]
+        self.require_expanded(tokens, self.packs)
         return tokens
 
-    def require_expanded(self, tokens):
-        for name, token in self._names(tokens):
+    def require_expanded(self, tokens, packs=None):
+        for name, token in self._names(tokens, packs):
+            outer = self._outer(name)
+            name = name if outer is None else outer[3]
             raise CppDiagnostic("cpp.invalid-pack", "the parameter pack '" + name + "' is not expanded here", token.coord)
 
-    def _header(self, group):
+    def _header(self, group, partial=False):
         """The template parameters: `class... A` declares the pack."""
         written = []
         for index, (clause, _) in enumerate(clauses(group.items)):
             at = ellipsis(clause)
             if at and at[0] + 2 >= len(clause):
-                if self.packs and not isinstance(self.count, dict):
-                    unsupported(clause[at[0]].coord, "a function template with two packs is not implemented")
                 name = clause[at[0] + 1].value if len(clause) == at[0] + 2 else ""
-                count = self.count[name] if isinstance(self.count, dict) else self.count
+                count = self.counts[len(self.declared)]
                 kind = [_value(item) for item in clause[:at[0]]]
                 self._add(name, kind in (["class"], ["typename"]), count)
-                self.fixed = index
+                self.declared.append(index)
                 self.elements += range(len(written), len(written) + count)
                 written += [self._declared(clause[:at[0]], name, element) for element in range(count)]
             else:
                 written.append(self._list(clause, "<", True))
-        if not written and not isinstance(self.count, dict):
+        if not written and not partial:
             # `template<>` would start an explicit specialization.
             self.placeholder = True
             written = [[self._token(token.kind, token.value, group.opening.coord)
@@ -222,6 +234,10 @@ class Expansion:
 
     def _add(self, name, types, size):
         self.packs[name], self.sizes[name] = types, size
+
+    def _outer(self, name):
+        """The match of a name that outer_name gave, for a pack that this template does not declare."""
+        return None if name in self.packs else _OUTER.fullmatch(name)
 
     def _token(self, kind, value, coord):
         from pcc.frontends.cpp.parser import CppToken
@@ -233,9 +249,9 @@ class Expansion:
 
     def _names(self, tokens, packs=None):
         """The packs that these tokens name, and where."""
-        packs = self.packs if packs is None else packs
         for index, token in enumerate(tokens):
-            if token.kind != "ID" or token.value not in packs:
+            if token.kind != "ID" or token.value not in (self.packs if packs is None else packs) and (
+                    packs is not None or self._outer(token.value) is None):
                 continue
             before = tokens[index - 1].value if index else ""
             if before in (".", "->", "::") or before == ":" and index > 1 and tokens[index - 2].value == ":":
@@ -244,11 +260,12 @@ class Expansion:
 
     def _length(self, pattern, coord):
         """[temp.variadic]/5: the number of elements of the packs in a pattern, or None if it names none."""
-        sizes = {self.sizes[name] for name, _ in self._names(pattern)}
-        if not sizes:
+        names = {name for name, _ in self._names(pattern)}
+        if not names:
             return None
-        if any(self._names(pattern, self.kept)):
-            unsupported(coord, "an expansion of a class's pack together with that of a member is not implemented")
+        if self.encoding and names & self.packs.keys():
+            return 1
+        sizes = {self.sizes[name] if name in self.packs else int(self._outer(name)[1]) for name in names}
         if len(sizes) > 1:
             raise CppDiagnostic("cpp.invalid-pack", "the packs of this expansion have different lengths", coord)
         return sizes.pop()
@@ -258,9 +275,27 @@ class Expansion:
             unsupported(coord, "the length of a pack that is another expansion is not implemented")
 
     def _renamed(self, tokens, index):
-        found = {id(token) for _, token in self._names(tokens)}
-        return [self._token(token.kind, element_name(token.value, index), token.coord) if id(token) in found
+        named = {id(token): self._element(name, index, tokens) for name, token in self._names(tokens)}
+        return [self._token(token.kind, named[id(token)], token.coord) if id(token) in named
                 else token for token in tokens]
+
+    def _element(self, name, index, tokens):
+        outer = self._outer(name)
+        if outer is None:
+            return element_name(name, index)
+        if index < int(outer[1]):
+            return element_name(outer[3], index)
+        # The signature with one element of a member's pack, in a class whose own pack is empty.
+        types = outer[2] == "t"
+        return next((element_name(own, index) for own, _ in self._names(tokens) if self.packs.get(own) is types), "0")
+
+    def _mixed(self, tokens):
+        """The tokens of an expansion that a member template writes out, or None if the class's pack is not in it."""
+        if not any(self._names(tokens, self.kept)) or not any(self._names(tokens, self.packs)):
+            return None
+        named = {id(token): name for name, token in self._names(tokens, self.packs)}
+        return [self._token(token.kind, outer_name(token.value, self.packs[token.value], self.sizes[token.value]),
+                            token.coord) if id(token) in named else token for token in tokens]
 
     def _list(self, items, kind, typed):
         """`kind` is the bracket around the items. With `typed`, `T &&...` is a type."""
@@ -297,7 +332,7 @@ class Expansion:
             unsupported(next(tokens_of(clause)).coord,
                         "two function parameter packs of one function are not implemented")
         else:
-            self.position = self.others
+            self.position, self.length = self.others, len(copies)
 
     def _clause(self, clause, kind, typed):
         """The copies of a clause that expands a pack, or None for any other one."""
@@ -305,6 +340,10 @@ class Expansion:
         if not at or at[0] == 0:
             return None  # `...` alone is a parameter list or a handler that takes anything.
         pattern, after, coord = self._list(clause[:at[0]], "", typed), clause[at[0] + 1:], clause[at[0]].coord
+        mixed = self._mixed(pattern)
+        if mixed is not None:
+            self.kept.update([item.value for item in after if getattr(item, "kind", None) == "ID"])
+            return [[*mixed, clause[at[0]], *tokens_of(after)]]
         count = self._length(pattern, coord)
         if count is None:
             if len(after) == 1 and getattr(after[0], "kind", None) == "ID" and any(self._names(pattern, self.kept)):
@@ -409,6 +448,9 @@ class Expansion:
             return None
         operator = before[-1] if before else after[0]
         first, last = self._list(before[:-1], "", typed), self._list(after[1:], "", typed)
+        mixed = self._mixed(first + last)
+        if mixed is not None:
+            return [*mixed[:len(first)], *before[-1:], items[at], *after[:1], *mixed[len(first):]]
         right = any(self._names(first))
         pattern, start = (first, last) if right else (last, first)
         count = self._length(pattern, coord)
@@ -436,7 +478,8 @@ class Expansion:
         """Whether `item` ends the name of a type, so that `item &&...` is a type as well."""
         if isinstance(item, Group):
             return False
-        return self.packs.get(item.value, False)
+        outer = self._outer(item.value)
+        return outer[2] == "t" if outer is not None else self.packs.get(item.value, False)
 
     def _empty_fold(self, operator, coord):
         text = {"&&": "true", "||": "false", ",": "void()"}.get(operator.value)
@@ -498,5 +541,5 @@ def written(parser, tokens, packs, form, expanding=frozenset()):
         result = expansion.class_definition(items)
     else:
         result = expansion._list(items, "<" if form == "type" else "", form == "type")
-    expansion.require_expanded(result)
+    expansion.require_expanded(result, expansion.packs)
     return result

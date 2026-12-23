@@ -110,7 +110,7 @@ INVALID = [
 GAPS = [
     ('int main(){const long&r=static_cast<const long&>(1);return r-1;}', 'cpp.unsupported.static-cast'),
     ('int main(){int x=3,y=4;return (x,static_cast<int&&>(y));}', 'cpp.unsupported.references'),
-    ('constexpr const char*s=static_cast<const char*>("ab");', 'cpp.unsupported.constexpr-objects'),
+    ('constexpr const char*s=static_cast<const char*>("ab");', 'cpp.unsupported.static-initialization-analysis'),
 ]
 
 

@@ -81,12 +81,12 @@ class Symbol:
         self.bind_signature_type = None
         # For a function template with a parameter pack (parameter_packs.py):
         # its declarations and the position of the pack, or, for the
-        # template that a number of elements gives, that number and the
-        # function parameters from the pack.
+        # template that the numbers of elements give, those numbers and the
+        # function and template parameters from a pack.
         self.pack_template = self.pack_position = self.pack_variant = None
         # Why another such template cannot be called.
         self.pack_gap = None
-        self.pack_elements, self.pack_placeholder = (), False
+        self.pack_elements, self.pack_parameters, self.pack_placeholder = (), frozenset(), False
         self.parameter_symbols = []
         # Objects of the body for named parameters that the C function lacks.
         self.parameter_objects = ()
@@ -117,6 +117,7 @@ class Symbol:
         # initializer of an object that its first use defines.
         self.constant_node = None
         self.inline_object = None
+        self.inline_variable = False
 
     @property
     def nonthrowing(self):
@@ -601,7 +602,9 @@ class Scope:
         element = symbol.dtype
         while array_type(element):
             element = element.element  # an array of const elements is const-qualified
-        local_name = storage == "static" or isinstance(element, ConstType) and storage != "extern"
+        # [basic.link]/3.2: an inline const variable keeps external linkage.
+        local_name = storage == "static" or (isinstance(element, ConstType) and storage != "extern"
+                                             and not symbol.inline_variable)
         symbol.internal_linkage = local_name or self.internal_linkage
         # [dcl.link] specifies the language of external variable *names*.
         # In particular a block-form static/const object does not join the

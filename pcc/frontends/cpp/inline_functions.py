@@ -4,9 +4,10 @@ They are the inline functions, the functions that a class defines in its body
 ([class.mfct]/1) and the implicit instantiations of templates. Every translation
 unit that uses such a function defines it, as a weak definition. One that does
 not use it emits nothing, so a header adds no reference to what its inline
-functions call. The same holds for the static functions of a unit and for its
-virtual function tables, which only constructors and destructors name. An
-explicit instantiation is always emitted ([temp.explicit]).
+functions call. The same holds for the static functions of a unit, for its
+inline variables and for its virtual function tables, which only constructors
+and destructors name. An explicit instantiation is always emitted
+([temp.explicit]).
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.global_dce import is_attribute_root
@@ -45,7 +46,8 @@ def _discardable(item, kept):
 def drop_unused(parser, declarations, instances):
     """Both lists without the discardable definitions that nothing else reaches."""
     kept = _kept(parser)
-    bodies, others = {}, []
+    objects = {item.name: item for item in parser.inline_constant_objects}
+    bodies, others = dict(objects), []
     for item in declarations + instances:
         if _discardable(item, kept):
             bodies[_name(item)] = item
@@ -54,7 +56,7 @@ def drop_unused(parser, declarations, instances):
     if not bodies:
         return declarations, instances
     reached, used = [], set()
-    for item in others + parser.inline_constant_objects:
+    for item in others:
         reached.extend(references(item, bodies))
     while reached:
         name = reached.pop()
@@ -64,6 +66,7 @@ def drop_unused(parser, declarations, instances):
 
     def needed(items):
         return [item for item in items if not _discardable(item, kept) or _name(item) in used]
+    parser.inline_constant_objects = [item for name, item in objects.items() if name in used]
     return needed(declarations), needed(instances)
 
 
