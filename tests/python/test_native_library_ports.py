@@ -1,6 +1,6 @@
-"""CPython's ipaddress, csv, queue and logging, compiled.
+"""Library modules taken from CPython, compiled.
 
-The four modules are CPython 3.15's own files; ``_csv``, which CPython
+The modules are CPython 3.15's own files; ``_csv``, which CPython
 writes in C, is a Python port. Each program prints the same under CPython
 and compiled with pcc's self backend. The port is also compared with
 CPython's ``_csv`` directly, over random dialects, lines and rows.
@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
+_UNCHANGED = ("colorsys", "getopt", "graphlib", "nturl2path", "optparse", "quopri", "reprlib", "sched")
 
 _PROGRAMS = {
     "ipaddress": r'''
@@ -159,6 +161,9 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
+_PROGRAMS["small_modules"] = (_FIXTURES / "small_library_modules.py").read_text(encoding="utf-8")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("name", sorted(_PROGRAMS))
 def test_library_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
@@ -287,3 +292,12 @@ def test_copied_modules_are_cpythons(name):
 
     readme = (_STDLIB / (name.split("/")[0].removesuffix(".py") + ".README.md")).read_text(encoding="utf-8")
     assert hashlib.sha256((_STDLIB / name).read_bytes()).hexdigest() in readme
+
+
+@pytest.mark.parametrize("name", _UNCHANGED)
+def test_unchanged_modules_are_cpythons(name):
+    import hashlib
+
+    readme = (_STDLIB / "unchanged_modules.README.md").read_text(encoding="utf-8")
+    digest = hashlib.sha256((_STDLIB / f"{name}.py").read_bytes()).hexdigest()
+    assert f"| `Lib/{name}.py` |" in readme and digest in readme
