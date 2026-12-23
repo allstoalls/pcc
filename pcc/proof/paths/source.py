@@ -247,8 +247,11 @@ class Module:
         if [name for name, _ in self.type_params(node)] != [name for name, _ in self.type_params(parent)]:
             raise Wrong(node.lineno, f"{node.name} takes the parameters of {parent.name}")
         base = node.bases[0]
-        given = ast.unparse(base.slice) if isinstance(base, ast.Subscript) else ""
-        if [name.strip(" ()") for name in given.split(",") if name.strip(" ()")] != [name for name, _ in self.type_params(parent)]:
+        given = []
+        if isinstance(base, ast.Subscript):
+            given = base.slice.elts if isinstance(base.slice, ast.Tuple) else [base.slice]
+        names = [item.id if isinstance(item, ast.Name) else None for item in given]
+        if names != [name for name, _ in self.type_params(parent)]:
             raise Wrong(node.lineno, f"{node.name} is written {node.name}[...]({parent.name}[...]) with one list")
         fields, dims, sides, level = [], (), (), 0
         fields_done = False

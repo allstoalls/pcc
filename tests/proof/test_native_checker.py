@@ -18,7 +18,8 @@ from tests.proof.support import write_module
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARIES = (
     "arithmetic", "bounded_loop", "candidate_revalidation", "collection", "collector_verdict",
-    "handover", "heap_safety", "integer", "linear", "reachability", "root_slots", "vectors",
+    "handover", "heap_safety", "induction", "integer", "linear", "lists", "numbers", "reachability",
+    "ring", "root_slots", "sorting", "strings", "vectors",
 )
 # name -> (source, words of the expected error)
 REJECTED = {
@@ -42,6 +43,25 @@ REJECTED = {
 }
 
 
+#: The path theory: files to check, what they compute, and one that is wrong.
+PATHS_SHOWN = ("none", "twice", "back_three", "there_and_back")
+PATHS_WRONG = "from pcc.proof.paths.basics import Nat, Suc, Zero\n\n\ndef f(n: Nat) -> Nat:\n    return f(Suc(n))\n"
+
+
+def build(tmp_path, name, module, archive):
+    """The program ``python -m module`` compiled by pcc."""
+    source = tmp_path / f"{name}.py"
+    source.write_text(f"import sys\n\nfrom {module} import main\n\nsys.exit(main())\n", encoding="utf-8")
+    binary = tmp_path / name
+    done = subprocess.run(
+        [sys.executable, "-m", "pcc", "--backend=self", "-o", str(binary), str(source)],
+        cwd=ROOT, capture_output=True, text=True, timeout=600,
+        env=dict(os.environ, PCC_NO_AUTO_PCC1="1", PCC_RUNTIME_ARCHIVE=str(archive)),
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return str(binary)
+
+
 def run(command, paths):
     done = subprocess.run(
         [*command, "check", *map(str, paths)], cwd=ROOT, capture_output=True, text=True, timeout=300
@@ -50,23 +70,15 @@ def run(command, paths):
 
 
 def test_compiled_checker(tmp_path, pcc_runtime_archive):
-    source = tmp_path / "checker.py"
-    source.write_text("import sys\n\nfrom pcc.proof.__main__ import main\n\nsys.exit(main())\n", encoding="utf-8")
-    binary = tmp_path / "checker"
-    build = subprocess.run(
-        [sys.executable, "-m", "pcc", "--backend=self", "-o", str(binary), str(source)],
-        cwd=ROOT, capture_output=True, text=True, timeout=600,
-        env=dict(os.environ, PCC_NO_AUTO_PCC1="1", PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive)),
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
+    binary = build(tmp_path, "checker", "pcc.proof.__main__", pcc_runtime_archive)
     host = [sys.executable, "-m", "pcc.proof"]
     accepted = [ROOT / "pcc" / "proof" / f"{name}.py" for name in LIBRARIES]
-    native = run([str(binary)], accepted)
+    native = run([binary], accepted)
     assert native[0] == 0, native[2]
     assert native == run(host, accepted)
     # Both write the same certificate, and the second checker accepts it.
     written = []
-    for command, name in ((host, "host"), ([str(binary)], "native")):
+    for command, name in ((host, "host"), ([binary], "native")):
         certificate = tmp_path / f"{name}.proof"
         exported = subprocess.run(
             [*command, "export", str(certificate), *map(str, accepted)],
@@ -79,10 +91,29 @@ def test_compiled_checker(tmp_path, pcc_runtime_archive):
     for name, (text, words) in REJECTED.items():
         path = write_module(tmp_path, text, name)
         expected = run(host, [path])
-        actual = run([str(binary)], [path])
+        actual = run([binary], [path])
         assert expected[0] == 1 and words in expected[2], (name, expected)
         if name == "syntax":
             # The words of a SyntaxError belong to each Python implementation.
             assert actual[0] == 1 and actual[2].startswith(f"{path}:"), (name, actual)
         else:
             assert actual == expected, name
+
+
+def test_compiled_path_checker(tmp_path, pcc_runtime_archive):
+    native = [build(tmp_path, "paths", "pcc.proof.paths.__main__", pcc_runtime_archive)]
+    host = [sys.executable, "-m", "pcc.proof.paths"]
+    library = ROOT / "pcc" / "proof" / "paths"
+    wrong = tmp_path / "wrong.py"
+    wrong.write_text(PATHS_WRONG, encoding="utf-8")
+    for code, arguments in (
+        (0, ["check", str(library / "univalence.py"), str(library / "quotients.py")]),
+        (0, ["show", str(library / "circle.py"), *PATHS_SHOWN]),
+        (1, ["check", str(wrong)]),
+    ):
+        expected, actual = (
+            subprocess.run([*command, *arguments], cwd=ROOT, capture_output=True, text=True, timeout=300)
+            for command in (host, native)
+        )
+        assert expected.returncode == code, expected.stderr
+        assert (actual.returncode, actual.stdout, actual.stderr) == (code, expected.stdout, expected.stderr)
