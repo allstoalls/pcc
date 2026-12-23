@@ -1800,6 +1800,19 @@ def _gc_return_free_slabs() -> None:
     pcc_allocator_trim_objects()
 
 
+def _gc_full_turn() -> int:
+    # One turn of the running full collection. A handover that has begun is
+    # brought to its end, in further stops of the same bound: waiting for
+    # the next request would halve the rate at which garbage goes.
+    stepped: int = pcc_gc_backend0_full_step()
+    more: int = 8
+    while (stepped == 1 and more > 0
+            and atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") != 0):
+        stepped = pcc_gc_backend0_full_step()
+        more = more - 1
+    return stepped
+
+
 def _gc_maybe_auto_collect() -> None:
     # The automatic collection pending for GC0..GC3 (they share the flag
     # that compiled gates poll with GC4's automatic step). py_gc_track
@@ -1826,7 +1839,7 @@ def _gc_maybe_auto_collect() -> None:
     stepped: int = 0
     if (load_i32(global_addr("pcc_gc_full_phase"), 0) != 0
             and load_i32(global_addr("py_gc_collecting"), 0) == 0):
-        stepped = pcc_gc_backend0_full_step()
+        stepped = _gc_full_turn()
     if atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") != 0:
         # A young view must not decide on only part of the full candidates.
         # A subsequent allocation tick (or the worker) advances the handover.
@@ -1863,8 +1876,24 @@ def _gc_maybe_auto_collect() -> None:
     else:
         pcc_gc_young_request_set(1)
         pcc_gc_collect(0)
+        # The full collection hands its candidates over in pieces. One turn
+        # judges a few of them, each in a stop of its own, so that garbage
+        # goes about as fast as allocation asks the cycle to work.
+        pieces: int = 1
+        while (completed != 0 and pieces < 4
+                and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0
+                and load_i32(global_addr("py_gc_collecting"), 0) == 0
+                and _gc_automatic_collection_enabled() != 0
+                and _gc_full_turn() == 2):
+            atomic_store_i32(global_addr("pcc_gc_full_finished"), 0, 0, "release")
+            pcc_gc_collect(0)
+            pieces = pieces + 1
         pcc_gc_young_request_set(0)
-        if completed != 0:
+        if pieces > 1:
+            # The request of the last piece is served. Allocation paces the
+            # next turn: garbage must not take every safepoint in between.
+            atomic_store_i32(pending, 0, 0, "release")
+        if completed != 0 and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:
             # That young collection completed the full one.
             _gc_return_free_slabs()
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)

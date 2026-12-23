@@ -679,6 +679,9 @@ def _visit_young_log(out, capacity: i64, required: i64, build_view: i64) -> i64:
             return -1
         chunk = load_ptr(chunk, _YOUNG_CHUNK_NEXT)
     block = global_load_ptr("pcc_gc_young_handover_blocks")
+    if atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") != 0:
+        # Part of a piece: judged alone it would keep garbage of the rest.
+        block = null()
     while ptr_is_null(block) == 0:
         total = _collect_logged_items(
             ptr_add(block, _HANDOVER_ITEMS), load_i64(block, _HANDOVER_COUNT),
@@ -719,8 +722,10 @@ def _collect_logged_items(
 @c_abi_export("pcc_gc_young_log_reset")
 def _young_log_reset() -> None:
     """Stopped world: clear active chains and free retired carrier chains."""
-    block = global_load_ptr("pcc_gc_young_handover_blocks")
-    global_store_ptr("pcc_gc_young_handover_blocks", null())
+    block = null()
+    if atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") == 0:
+        block = global_load_ptr("pcc_gc_young_handover_blocks")
+        global_store_ptr("pcc_gc_young_handover_blocks", null())
     while ptr_is_null(block) == 0:
         following = load_ptr(block, _HANDOVER_NEXT)
         free(block)
@@ -909,11 +914,11 @@ def pcc_gc_tracked_materialize() -> i64:
         # place. Objects that already have a node are skipped below.
         borrowed_young = 1
         outer_head = global_load_ptr("py_gc_head")
-    elif (load_i32(global_addr("pcc_gc_backend0_young_request"), 0) != 0
-          and atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") == 0):
-        # Admission outside the stop can race the beginning of handover.
-        # In the race retain the full-view path below, which can decide
-        # exactly and aborts the approximate cycle, rather than use a prefix.
+    elif load_i32(global_addr("pcc_gc_backend0_young_request"), 0) != 0:
+        # Admission outside the stop can race the beginning of a handover.
+        # The view then leaves the incomplete piece out. After a lost log
+        # the flags show its prefix too: any subset is safe to judge, and
+        # the next full collection finds what this one keeps.
         young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
         if young != 0:
             required = _TRACKED | young

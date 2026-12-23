@@ -99,7 +99,7 @@ define_global_i32("pcc_gc_full_worker_shutdown", 0)
 define_global_i32("pcc_gc_full_worker_atexit", 0)
 define_global_i32("pcc_gc_full_worker", 0)
 define_global_i32("pcc_gc_full_finished", 0)
-# Defer young collection while an incomplete full-candidate batch ages.
+# 1 while the handover of a piece of full candidates is incomplete.
 define_global_i32("pcc_gc_full_handover_active", 0)
 define_global_i64("pcc_gc_full_work_done", 0)
 define_global_i64("pcc_gc_full_work_due", 0)

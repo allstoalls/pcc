@@ -2,7 +2,8 @@
 
 ``python -m pcc.proof.extract`` reads the collector's source and prints
 ``pcc/proof/collector_source.py``, and with the argument ``disposal`` it prints
-``pcc/proof/collector_disposal_source.py``. A test repeats this, so the source
+``pcc/proof/collector_disposal_source.py``, with ``groups``
+``pcc/proof/collector_groups_source.py``. A test repeats this, so the source
 cannot change without its proofs being checked against the new text.
 
 This translator is trusted, so it is small and refuses what it does not know.
@@ -100,6 +101,9 @@ SILENT = (
 )
 COUNTED = {"py_incref": "retain", "py_decref": "release"}
 PENDING = {"py_user_del_pending": 0, "pcc_capi_cext_finalize_pending": 1}
+
+#: How the full collection joins the garbage that references connect.
+GROUPS = ("freestanding_gc_backend0_incremental.py", ("_group_root", "_group_join"))
 
 PAIR = "And[Int, Int]"
 LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
@@ -785,5 +789,27 @@ def translate_disposal(root=RUNTIME):
     return DISPOSAL_HEADER.format(files=files, function=function, rest=rest, uses=uses, omitted=omitted) + text
 
 
+GROUPS_HEADER = '''"""How unreached objects become groups, translated from the runtime's source.
+
+Written by ``python -m pcc.proof.extract groups``. Do not edit: change
+``{file}`` and write it again.
+"""
+from __future__ import annotations
+
+from pcc.proof.memory import Done, Link, Memory, Out, Ptr, Unfinished, World, bind, load_ptr, same_ptr, store
+from pcc.proof.prelude import Tt, Unit
+from pcc.proof.runtime import Nat
+
+
+'''
+
+
+def translate_groups(root=RUNTIME):
+    module = Module()
+    name, functions = GROUPS
+    module.read(os.path.join(root, name), functions)
+    return GROUPS_HEADER.format(file=name) + "\n\n".join(module.lines)
+
+
 if __name__ == "__main__":
-    sys.stdout.write(translate_disposal() if sys.argv[1:] == ["disposal"] else translate())
+    sys.stdout.write({"disposal": translate_disposal, "groups": translate_groups}.get("".join(sys.argv[1:]), translate)())

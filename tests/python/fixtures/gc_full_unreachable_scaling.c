@@ -1,4 +1,4 @@
-/* n [grouped|sliced|racing-young|disabled|abort-sweep]: native full-to-young handover. */
+/* n [grouped|sliced|racing-young|disabled|abort-sweep|pieces]: native full-to-young handover. */
 #include "py_runtime.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -13,7 +13,9 @@ extern int32_t pcc_gc_young_log_lost;
 extern int32_t pcc_gc_full_slice_pending;
 extern int32_t pcc_gc_backend4_auto_step_pending;
 /* pcc_gc_backend0_full_counter(3) reports the internal phase ordinal. */
-enum { SWEEP_PHASE = 4, HANDOVER_PHASE = 5 };
+enum { SWEEP_PHASE = 5, HANDOVER_PHASE = 7 };
+/* _PIECE_ITEMS: a piece takes whole groups until it has this many objects. */
+enum { PIECE_ITEMS = 1024 };
 static int continuation_roots(void) {
     int32_t descriptor = 64;
     PyObject *slots[64];
@@ -83,12 +85,66 @@ static int repeat_exact(void) {
     return 0;
 }
 
+/* n separate rings of RING lists, all garbage. No stop may judge more than one
+ * piece, no ring may be split between two (its garbage would survive this
+ * cycle), and no piece may follow before the last one is judged. */
+static int pieces(int n) {
+    enum { RING = 3 };
+    PyObject **first = calloc((size_t)n, sizeof(*first));
+    PyObject **last = calloc((size_t)n, sizeof(*last));
+    if (!first || !last) return 40;
+    py_gc_init();
+    py_gc_disable();
+    /* Layer by layer: the members of a ring lie far from each other. */
+    for (int i = 0; i < n; i++) first[i] = last[i] = py_list_new(0);
+    for (int k = 1; k < RING; k++)
+        for (int i = 0; i < n; i++) {
+            PyObject *next = py_list_new(0);
+            py_list_append(next, last[i]);
+            if (last[i] != first[i]) py_decref(last[i]);
+            last[i] = next;
+        }
+    for (int i = 0; i < n; i++) {
+        py_list_append(first[i], last[i]);
+        py_decref(last[i]);
+    }
+    if (py_gc_collect() != 0) return 41;
+    for (int i = 0; i < n; i++) py_decref(first[i]);
+    free(first);
+    free(last);
+    py_gc_enable();
+    if (!pcc_gc_backend0_full_begin()) return 42;
+    int64_t total = 0, largest = 0, handed = 0;
+    int judged = 0;
+    while (pcc_gc_backend0_full_counter(3) != 0) {
+        if (pcc_gc_backend0_full_step() != 2) continue;
+        int64_t candidates = pcc_gc_backend0_full_counter(2);
+        if (pcc_gc_backend0_full_counter(3) != 0
+            && (pcc_gc_backend0_full_step() != 1 || pcc_gc_backend0_full_counter(2) != candidates))
+            return 43;
+        pcc_gc_young_request_set(1);
+        int64_t reclaimed = pcc_gc_collect(0);
+        pcc_gc_young_request_set(0);
+        if (reclaimed != candidates - handed) return 44;
+        handed = candidates;
+        total += reclaimed;
+        if (reclaimed > largest) largest = reclaimed;
+        judged++;
+    }
+    printf("rings %d pieces %d largest %lld stw max %lld us\n", n, judged, (long long)largest,
+        (long long)pcc_gc_telemetry(PCC_GC_COUNTER_COLLECTION_STW_MAX_US));
+    if (total != (int64_t)n * RING || py_gc_get_count(0) != 0) return 45;
+    if (largest >= PIECE_ITEMS + RING || judged != (n * RING + PIECE_ITEMS) / (PIECE_ITEMS + RING - 1)) return 46;
+    return pcc_gc_backend0_full_counter(0) != 1;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "continuation-roots") == 0) return continuation_roots();
     if (argc == 2 && strcmp(argv[1], "repeat-exact") == 0) return repeat_exact();
     if (argc == 2 && strcmp(argv[1], "mixed") == 0) return mixed_cycle();
     if (argc != 2 && argc != 3) return 2;
     const char *mode = argc == 3 ? argv[2] : "flat";
+    if (strcmp(mode, "pieces") == 0) return pieces(atoi(argv[1]));
     const int grouped = strcmp(mode, "grouped") == 0;
     const int mixed_log = strcmp(mode, "mixed-log") == 0;
     const int racing = strcmp(mode, "racing-young") == 0;
@@ -152,16 +208,18 @@ int main(int argc, char **argv) {
                 if (pcc_gc_backend0_full_counter(2) != 0 || py_gc_get_count(0) != n + 1)
                     return 13;
                 if (racing) {
-                    /* A young request that raced admission must not see a partial cycle. */
+                    /* A young request that raced admission must leave the
+                     * incomplete piece alone, and must not fall back to one
+                     * stop over the whole heap. */
                     pcc_gc_young_request_set(1);
                     int64_t reclaim = py_gc_collect();
                     pcc_gc_young_request_set(0);
-                    return reclaim != n + 1 || py_gc_get_count(0) != 0
-                        || pcc_gc_backend0_full_counter(3) != 0;
+                    if (reclaim != 0 || py_gc_get_count(0) != n + 1
+                        || pcc_gc_backend0_full_counter(3) != HANDOVER_PHASE) return 15;
                 }
                 if (disabled) {
                     py_gc_disable();
-                } else if (slices) {
+                } else if (!racing) {
                     /* Normal admission should advance without collecting a partial batch. */
                     pcc_gc_full_slice_pending = 0;
                     pcc_gc_backend4_auto_step_pending = 1;
@@ -175,7 +233,7 @@ int main(int argc, char **argv) {
     }
     printf("demote steps %d\n", demote_steps);
     if (slices && demote_steps <= 1) return 14;
-    if (racing || abort_sweep) return 15;
+    if (abort_sweep) return 15;
     if (disabled) {
         if (py_gc_get_count(0) != n + 1) return 16;
         py_gc_enable();

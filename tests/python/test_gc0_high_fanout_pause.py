@@ -22,7 +22,7 @@ def test_large_old_list_is_scanned_in_multiple_stops(
 
 @pytest.mark.parametrize(
     "layout",
-    ["flat", "large-handover", "mixed-log", "grouped", "mixed", "continuation-roots", "sliced", "racing-young", "disabled", "abort-sweep", "repeat-exact"],
+    ["flat", "large-handover", "mixed-log", "grouped", "mixed", "continuation-roots", "sliced", "racing-young", "disabled", "abort-sweep", "pieces", "repeat-exact"],
 )
 def test_large_unreachable_component_survives_handover_until_exact_reclaim(
     tmp_path: Path, pcc_runtime_archive: Path, layout: str,

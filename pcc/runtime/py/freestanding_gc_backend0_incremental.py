@@ -9,10 +9,16 @@ many short stops and leaves the decision to a young collection:
 2. subtract: every node's object subtracts the references it holds to other
    nodes, so a node keeps the count of its referrers outside the view;
 3. mark: nodes with outside referrers, and what they reach, are reached;
-4. sweep: the nodes leave the index. Detached blocks store unreached
-   candidate addresses in their already retired prefix;
-5. demote: candidate ages are updated across stops. Young collection waits
-   for the whole handover; if admission raced it, a full view decides instead.
+4. group: unreached nodes that a reference joins become one group;
+5. sweep: the nodes leave the index. Blocks without candidates are freed;
+6. pack: the candidates are written out group by group, in pieces of whole
+   groups. A piece ends with the group that brings it to _PIECE_ITEMS;
+7. demote: the candidates of one piece become young across stops. A young
+   collection then decides about this piece before the next one starts, so
+   its stop grows with the piece and not with all the garbage. A piece has
+   every candidate that refers to one of its own, so no verdict keeps
+   garbage because of another piece. A young collection that runs before
+   the piece's handover is complete leaves the piece alone.
 
 The world runs between two stops, so the counts and edges the cycle read
 may be stale. That only changes which objects become candidates: a young
@@ -158,6 +164,12 @@ _NODE_BYTES: i64 = 40
 # Node bits of this cycle; the stopped-world collector owns bits 1 to 32.
 _FULL_VIEW: i64 = 64
 _FULL_REACHED: i64 = 128
+_FULL_GROUPED: i64 = 256
+_FULL_PACKED: i64 = 512
+# After the mark the outside count and the unused previous link hold the
+# groups: a parent on the way to the group's root, and a ring of its nodes.
+_NODE_PARENT: i64 = 8
+_NODE_RING: i64 = 24
 
 _IMMORTAL: i64 = 1
 _TRACKED: i64 = 2
@@ -181,21 +193,38 @@ _STATE_LARGE: i64 = 64          # cursor over large objects (three words)
 _STATE_LARGE_DONE: i64 = 80
 _STATE_GRAY: i64 = 88           # head of reached but unscanned block-owned nodes
 _STATE_GRAY_COUNT: i64 = 96
-_STATE_CANDIDATES: i64 = 112    # retired blocks holding packed candidate addresses
+_STATE_KEPT: i64 = 104          # swept blocks with candidates, until packed
+_STATE_CANDIDATES: i64 = 112    # packed blocks of candidate addresses
 _STATE_CANDIDATE_TAIL: i64 = 120
-_STATE_SWEEP_SAVED: i64 = 128   # packed entries in the current sweep block
+_STATE_SWEEP_SAVED: i64 = 128   # grouped nodes in the current sweep block
 _STATE_ROOTS_SCANNED: i64 = 136
 _STATE_DISCARD: i64 = 144       # release the view without candidates
 _STATE_SLOT_CURSOR: i64 = 152   # an ordinal in the current object's current layout
 _STATE_MARK_NODE: i64 = 160     # block-owned node, never a retained raw slot
 _STATE_DEMOTED: i64 = 168       # publish the count only for a complete handover
-_STATE_BYTES: i64 = 176
+_STATE_RING: i64 = 176          # next node of the group being packed
+_STATE_RING_FIRST: i64 = 184
+_STATE_PIECE_ITEMS: i64 = 192   # addresses in the piece being packed
+_STATE_PIECE_CLOSED: i64 = 200  # the next group starts a new piece
+_STATE_PIECE_OPEN: i64 = 208    # the handover of a piece has begun
+_STATE_HANDED: i64 = 216        # the cycle has handed a piece over
+_STATE_BYTES: i64 = 224
+
+# A packed block: the next block, its count, then the addresses. The last
+# word is 1 when the piece goes on in the next block.
+_PACK_ITEMS: i64 = 1024
+_PACK_MORE: i64 = 8208
+_PACK_BYTES: i64 = 8216
+# A piece takes whole groups until it has this many addresses.
+_PIECE_ITEMS: i64 = 1024
 
 _PHASE_BUILD: i64 = 1
 _PHASE_SUBTRACT: i64 = 2
 _PHASE_MARK: i64 = 3
-_PHASE_SWEEP: i64 = 4
-_PHASE_DEMOTE: i64 = 5
+_PHASE_GROUP: i64 = 4
+_PHASE_SWEEP: i64 = 5
+_PHASE_PACK: i64 = 6
+_PHASE_DEMOTE: i64 = 7
 
 _BATCH: i64 = 64
 _SLOT_BATCH: i64 = 128
@@ -207,6 +236,7 @@ _SLOT_SLICE_BYTES: i64 = 16
 _PASS_MORE: i64 = 0
 _PASS_DONE: i64 = 1
 _PASS_NEEDS_STOP: i64 = 2
+_PASS_PIECE: i64 = 3
 # The work one allocation tick asks of the cycle (1020 tracked containers,
 # sixteen node visits each): a cycle of four passes then completes while
 # the tracked population turns over by a quarter.
@@ -343,11 +373,11 @@ def _enter(state, phase: i64) -> None:
     store_i64(state, _STATE_INDEX, 0)
     store_i64(state, _STATE_SLOT_CURSOR, 0)
     store_ptr(state, _STATE_MARK_NODE, null())
+    if phase == _PHASE_PACK:
+        store_ptr(state, _STATE_BLOCK, load_ptr(state, _STATE_KEPT))
     if phase == _PHASE_SWEEP:
         store_ptr(state, _STATE_GRAY, null())
         store_i64(state, _STATE_GRAY_COUNT, 0)
-    if phase == _PHASE_DEMOTE:
-        atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 1, "release")
     store_i32(global_addr("pcc_gc_full_phase"), 0, phase)
 
 
@@ -452,7 +482,8 @@ def _subtract_slot(slot, role: i64, context) -> None:
 @c_abi_export("pcc_gc_backend0_full_scan")
 def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
     """Visit one slice of the node's current slots; return the next ordinal
-    or _SLOT_DONE. Reacquire all object ownership for each slice."""
+    or _SLOT_DONE. Reacquire all object ownership for each slice. The
+    visitor subtracts (marking 0), marks (1) or groups (2)."""
     obj = load_ptr(node, _NODE_OBJECT)
     if ptr_is_null(obj) != 0:
         return _SLOT_DONE
@@ -482,8 +513,10 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             locked = 1
 
     visitor = function_addr("pcc_gc_backend0_full_subtract_slot")
-    if marking != 0:
+    if marking == 1:
         visitor = function_addr("pcc_gc_backend0_full_mark_slot")
+    elif marking == 2:
+        visitor = function_addr("pcc_gc_backend0_full_group_slot")
     slice_out = stack_alloc(_SLOT_SLICE_BYTES)
     handled: i64 = pcc_gc_visit_object_slots_slice(
         obj, cursor, _SLOT_BATCH, visitor, context, slice_out
@@ -660,12 +693,99 @@ def _mark(state, deadline: i64, concurrent: i64) -> i64:
     return outcome
 
 
+@c_abi_export("pcc_gc_backend0_full_group_root")
+def _group_root(node):
+    parent = load_ptr(node, _NODE_PARENT)
+    while ptr_eq(parent, node) == 0:
+        # Halve the way for the next caller.
+        above = load_ptr(parent, _NODE_PARENT)
+        store_ptr(node, _NODE_PARENT, above)
+        node = above
+        parent = load_ptr(node, _NODE_PARENT)
+    return node
+
+
+@c_abi_export("pcc_gc_backend0_full_group_start")
+def _group_start(node) -> None:
+    """A node seen for the first time is a group of its own."""
+    bits: i64 = load_i32(node, _NODE_BITS)
+    if (bits & _FULL_GROUPED) == 0:
+        store_i32(node, _NODE_BITS, bits | _FULL_GROUPED)
+        store_ptr(node, _NODE_PARENT, node)
+        store_ptr(node, _NODE_RING, node)
+
+
+@c_abi_export("pcc_gc_backend0_full_group_join")
+def _group_join(first, second) -> None:
+    first_root = _group_root(first)
+    second_root = _group_root(second)
+    if ptr_eq(first_root, second_root) != 0:
+        return
+    store_ptr(second_root, _NODE_PARENT, first_root)
+    # Exchanging one link of each of two separate rings makes them one.
+    following = load_ptr(first_root, _NODE_RING)
+    store_ptr(first_root, _NODE_RING, load_ptr(second_root, _NODE_RING))
+    store_ptr(second_root, _NODE_RING, following)
+
+
+@c_abi_export("pcc_gc_backend0_full_group_slot")
+def _group_slot(slot, role: i64, context) -> None:
+    if role == 3:
+        return
+    child = pcc_gc_load_ptr(null(), slot)
+    if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
+        return
+    concurrent: i64 = 1
+    if ptr_is_null(context) != 0:
+        concurrent = 0
+    node = _find(child, concurrent)
+    if ptr_is_null(node) != 0:
+        return
+    if (load_i32(node, _NODE_BITS) & (_FULL_VIEW | _FULL_REACHED)) == _FULL_VIEW:
+        _group_start(node)
+        _group_join(load_ptr(global_load_ptr("pcc_gc_full_state"), _STATE_MARK_NODE), node)
+
+
+@c_abi_export("pcc_gc_backend0_full_group")
+def _group(state, deadline: i64, concurrent: i64) -> i64:
+    """Join each unreached node to the unreached nodes it refers to."""
+    block = load_ptr(state, _STATE_BLOCK)
+    index: i64 = load_i64(state, _STATE_INDEX)
+    units: i64 = 0
+    while ptr_is_null(block) == 0:
+        count: i64 = load_i64(block, _BLOCK_COUNT)
+        while index < count:
+            node = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
+            next_slot: i64 = _SLOT_DONE
+            if (load_i32(node, _NODE_BITS) & _FULL_REACHED) == 0 and ptr_is_null(load_ptr(node, _NODE_OBJECT)) == 0:
+                _group_start(node)
+                store_ptr(state, _STATE_MARK_NODE, node)
+                next_slot = _scan(state, node, load_i64(state, _STATE_SLOT_CURSOR), 2, concurrent)
+            if next_slot == _SLOT_DONE:
+                store_i64(state, _STATE_SLOT_CURSOR, 0)
+                index = index + 1
+            else:
+                store_i64(state, _STATE_SLOT_CURSOR, next_slot)
+            units = units + 1
+            if (units & 31) == 0:
+                _work(32)
+            if (next_slot != _SLOT_DONE or (units & 31) == 0) and _time_up(deadline) != 0:
+                _work(units & 31)
+                store_ptr(state, _STATE_BLOCK, block)
+                store_i64(state, _STATE_INDEX, index)
+                return _PASS_MORE
+        block = load_ptr(block, _BLOCK_NEXT)
+        index = 0
+    _work(units & 31)
+    return _PASS_DONE
+
+
 @c_abi_export("pcc_gc_backend0_full_sweep")
 def _sweep(state, deadline: i64, concurrent: i64) -> i64:
-    """Take the next nodes out of the index and keep the unreached objects.
-    The view is gone when the pass is done. With the world running, a
-    node leaves the index under its shard's lock, so no untrack still holds
-    it when its block is freed."""
+    """Take the next nodes out of the index. A grouped node keeps the address
+    of its object, which is only a hint from then on. The view is gone when
+    the pass is done. With the world running, a node leaves the index under
+    its shard's lock, so no untrack still holds it when its block is freed."""
     block = load_ptr(state, _STATE_BLOCKS)
     index: i64 = load_i64(state, _STATE_INDEX)
     saved: i64 = load_i64(state, _STATE_SWEEP_SAVED)
@@ -675,6 +795,7 @@ def _sweep(state, deadline: i64, concurrent: i64) -> i64:
         while index < count:
             node = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
             obj = load_ptr(node, _NODE_OBJECT)
+            grouped: i64 = load_i32(node, _NODE_BITS) & _FULL_GROUPED
             if ptr_is_null(obj) == 0:
                 live: i64 = 1
                 if concurrent != 0:
@@ -689,15 +810,11 @@ def _sweep(state, deadline: i64, concurrent: i64) -> i64:
                 else:
                     py_gc_index_remove(obj)
                     store_ptr(node, _NODE_OBJECT, null())
-                if (
-                    live != 0
-                    and (load_i32(node, _NODE_BITS) & _FULL_REACHED) == 0
-                    and load_i64(state, _STATE_DISCARD) == 0
-                ):
-                    # saved <= index: this word lies in a node already
-                    # detached from the index, never a future live node.
-                    store_ptr(block, _BLOCK_FIRST + saved * 8, obj)
-                    saved = saved + 1
+                if live != 0 and grouped != 0:
+                    store_ptr(node, _NODE_OBJECT, obj)
+            if grouped != 0:
+                # A dead node too: the ring of its group passes through it.
+                saved = saved + 1
             index = index + 1
             units = units + 1
             if (units & 31) == 0:
@@ -710,16 +827,8 @@ def _sweep(state, deadline: i64, concurrent: i64) -> i64:
         if saved == 0 or load_i64(state, _STATE_DISCARD) != 0:
             free(block)
         else:
-            # The whole block has left the index. Its count and link now
-            # describe the packed candidate block, not full-view nodes.
-            store_i64(block, _BLOCK_COUNT, saved)
-            store_ptr(block, _BLOCK_NEXT, null())
-            tail = load_ptr(state, _STATE_CANDIDATE_TAIL)
-            if ptr_is_null(tail) != 0:
-                store_ptr(state, _STATE_CANDIDATES, block)
-            else:
-                store_ptr(tail, _BLOCK_NEXT, block)
-            store_ptr(state, _STATE_CANDIDATE_TAIL, block)
+            store_ptr(block, _BLOCK_NEXT, load_ptr(state, _STATE_KEPT))
+            store_ptr(state, _STATE_KEPT, block)
         block = following
         index = 0
         saved = 0
@@ -733,17 +842,118 @@ def _sweep(state, deadline: i64, concurrent: i64) -> i64:
     return _PASS_DONE
 
 
+@c_abi_export("pcc_gc_backend0_full_pack_one")
+def _pack_one(state, obj) -> None:
+    tail = load_ptr(state, _STATE_CANDIDATE_TAIL)
+    closed: i64 = load_i64(state, _STATE_PIECE_CLOSED)
+    if ptr_is_null(tail) != 0 or closed != 0 or load_i64(tail, _BLOCK_COUNT) >= _PACK_ITEMS:
+        fresh = malloc(_PACK_BYTES)
+        if ptr_is_null(fresh) != 0:
+            store_i64(state, _STATE_DISCARD, 1)
+            return
+        store_ptr(fresh, _BLOCK_NEXT, null())
+        store_i64(fresh, _BLOCK_COUNT, 0)
+        store_i64(fresh, _PACK_MORE, 0)
+        if ptr_is_null(tail) != 0:
+            store_ptr(state, _STATE_CANDIDATES, fresh)
+        else:
+            store_ptr(tail, _BLOCK_NEXT, fresh)
+            if closed == 0:
+                store_i64(tail, _PACK_MORE, 1)
+        store_i64(state, _STATE_PIECE_CLOSED, 0)
+        store_ptr(state, _STATE_CANDIDATE_TAIL, fresh)
+        tail = fresh
+    used: i64 = load_i64(tail, _BLOCK_COUNT)
+    store_ptr(tail, _BLOCK_FIRST + used * 8, obj)
+    store_i64(tail, _BLOCK_COUNT, used + 1)
+    store_i64(state, _STATE_PIECE_ITEMS, load_i64(state, _STATE_PIECE_ITEMS) + 1)
+
+
+@c_abi_export("pcc_gc_backend0_full_pack")
+def _pack(state, deadline: i64) -> i64:
+    """Write the candidates out, one group after the other. Nothing else
+    knows these nodes, so the pass needs no stop and no lock of its own."""
+    units: i64 = 0
+    while load_i64(state, _STATE_DISCARD) == 0:
+        node = load_ptr(state, _STATE_RING)
+        block = load_ptr(state, _STATE_BLOCK)
+        if ptr_is_null(node) == 0:
+            store_i32(node, _NODE_BITS, load_i32(node, _NODE_BITS) | _FULL_PACKED)
+            obj = load_ptr(node, _NODE_OBJECT)
+            if ptr_is_null(obj) == 0:
+                _pack_one(state, obj)
+            following = load_ptr(node, _NODE_RING)
+            if ptr_eq(following, load_ptr(state, _STATE_RING_FIRST)) != 0:
+                following = null()
+                if load_i64(state, _STATE_PIECE_ITEMS) >= _PIECE_ITEMS:
+                    store_i64(state, _STATE_PIECE_CLOSED, 1)
+                    store_i64(state, _STATE_PIECE_ITEMS, 0)
+            store_ptr(state, _STATE_RING, following)
+        elif ptr_is_null(block) == 0:
+            index: i64 = load_i64(state, _STATE_INDEX)
+            if index < load_i64(block, _BLOCK_COUNT):
+                first = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
+                if (load_i32(first, _NODE_BITS) & (_FULL_GROUPED | _FULL_PACKED)) == _FULL_GROUPED:
+                    store_ptr(state, _STATE_RING, first)
+                    store_ptr(state, _STATE_RING_FIRST, first)
+                store_i64(state, _STATE_INDEX, index + 1)
+            else:
+                store_ptr(state, _STATE_BLOCK, load_ptr(block, _BLOCK_NEXT))
+                store_i64(state, _STATE_INDEX, 0)
+        else:
+            _work(units & 31)
+            return _release_kept(state, deadline)
+        units = units + 1
+        if (units & 31) == 0:
+            _work(32)
+            if _time_up(deadline) != 0:
+                return _PASS_MORE
+    return _release_kept(state, deadline)
+
+
+@c_abi_export("pcc_gc_backend0_full_release_kept")
+def _release_kept(state, deadline: i64) -> i64:
+    block = load_ptr(state, _STATE_KEPT)
+    while ptr_is_null(block) == 0:
+        following = load_ptr(block, _BLOCK_NEXT)
+        free(block)
+        store_ptr(state, _STATE_KEPT, following)
+        block = following
+        if ptr_is_null(block) == 0 and _time_up(deadline) != 0:
+            return _PASS_MORE
+    return _PASS_DONE
+
+
+@c_abi_export("pcc_gc_backend0_full_awaits_verdict")
+def _awaits_verdict(state) -> i64:
+    """1 while the piece handed over last still waits for its young
+    collection. The next one would only make that stop longer. Without a
+    complete log the piece is known by its flags only; the collection that
+    reads them completes the log again."""
+    if (load_i64(state, _STATE_HANDED) == 0 or load_i64(state, _STATE_PIECE_OPEN) != 0
+            or load_i64(state, _STATE_DISCARD) != 0):
+        return 0
+    if ptr_is_null(global_load_ptr("pcc_gc_young_handover_blocks")) == 0:
+        return 1
+    return atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire")
+
+
 @c_abi_export("pcc_gc_backend0_full_demote")
 def _demote(state, deadline: i64) -> i64:
-    """Visit candidates in bounded batches under the stopped world.
-    Young collection cannot use the partial age changes. A candidate
+    """Visit one piece's candidates in bounded batches under the stopped
+    world. Young collection cannot use the partial age changes. A candidate
     address counts only while it is a live tracked object."""
+    if _awaits_verdict(state) != 0:
+        return _PASS_MORE
     discard: i64 = load_i64(state, _STATE_DISCARD)
     young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
     block = load_ptr(state, _STATE_CANDIDATES)
     demoted: i64 = load_i64(state, _STATE_DEMOTED)
     index: i64 = load_i64(state, _STATE_INDEX)
     units: i64 = 0
+    if discard == 0:
+        store_i64(state, _STATE_PIECE_OPEN, 1)
+        atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 1, "release")
     while ptr_is_null(block) == 0:
         count: i64 = load_i64(block, _BLOCK_COUNT)
         while discard == 0 and index < count:
@@ -765,6 +975,7 @@ def _demote(state, deadline: i64) -> i64:
                 store_i64(state, _STATE_DEMOTED, demoted)
                 return _PASS_MORE
         following = load_ptr(block, _BLOCK_NEXT)
+        more: i64 = load_i64(block, _PACK_MORE)
         # The stopped young verdict revalidates these addresses against the
         # current flags, including objects allocated at a recycled address.
         if discard == 0 and atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire") == 0:
@@ -776,19 +987,45 @@ def _demote(state, deadline: i64) -> i64:
         index = 0
         store_ptr(state, _STATE_CANDIDATES, block)
         store_i64(state, _STATE_INDEX, 0)
+        if discard == 0 and more == 0 and ptr_is_null(block) == 0:
+            store_i64(state, _STATE_PIECE_OPEN, 0)
+            store_i64(state, _STATE_HANDED, 1)
+            store_i64(state, _STATE_DEMOTED, 0)
+            _count_candidates(demoted)
+            atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 0, "release")
+            return _PASS_PIECE
         # Freeing blocks also counts against the deadline (including discard).
         if ptr_is_null(block) == 0 and _time_up(deadline) != 0:
             store_i64(state, _STATE_DEMOTED, demoted)
             return _PASS_MORE
+    _count_candidates(demoted)
+    return _PASS_DONE
+
+
+@c_abi_export("pcc_gc_backend0_full_count_candidates")
+def _count_candidates(demoted: i64) -> None:
     atomic_rmw_i64(
         "add", global_addr("pcc_gc_full_candidates_found"), 0, demoted, "relaxed"
     )
-    return _PASS_DONE
+
+
+@c_abi_export("pcc_gc_backend0_full_offer")
+def _offer() -> None:
+    """A mutator runs the young collection that decides among them."""
+    atomic_store_i32(global_addr("pcc_gc_full_finished"), 0, 1, "release")
+    atomic_store_i32(
+        global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
+    )
 
 
 @c_abi_export("pcc_gc_backend0_full_finish")
 def _finish(state) -> None:
     # Gray links belong to the node blocks, discarded during sweep/abort.
+    kept = load_ptr(state, _STATE_KEPT)
+    while ptr_is_null(kept) == 0:
+        following = load_ptr(kept, _BLOCK_NEXT)
+        free(kept)
+        kept = following
     candidates = load_ptr(state, _STATE_CANDIDATES)
     while ptr_is_null(candidates) == 0:
         following = load_ptr(candidates, _BLOCK_NEXT)
@@ -868,7 +1105,8 @@ def _start() -> None:
 def _advance(deadline: i64, concurrent: i64) -> i64:
     """Work on the cycle until ``deadline``. 1: it advanced. 2: its
     candidates were handed to the young generation and it ended. 3 (on the
-    collector thread only): its next step needs the world stopped."""
+    collector thread only): its next step needs the world stopped.
+    2 also when it handed one piece over and has more of them."""
     state = global_load_ptr("pcc_gc_full_state")
     atomic_rmw_i64("add", global_addr("pcc_gc_full_slices"), 0, 1, "relaxed")
     if (
@@ -896,22 +1134,26 @@ def _advance(deadline: i64, concurrent: i64) -> i64:
             advanced = _mark(state, deadline, concurrent)
         elif phase == _PHASE_SWEEP:
             advanced = _sweep(state, deadline, concurrent)
+        elif phase == _PHASE_GROUP:
+            advanced = _group(state, deadline, concurrent)
+        elif phase == _PHASE_PACK:
+            advanced = _pack(state, deadline)
         elif concurrent != 0:
             # The age writes still require the stopped world.
             return 3
         else:
-            if _demote(state, deadline) == _PASS_MORE:
+            handed: i64 = _demote(state, deadline)
+            if handed == _PASS_MORE:
                 return 1
+            if handed == _PASS_PIECE:
+                _offer()
+                return 2
             discarded: i64 = load_i64(state, _STATE_DISCARD)
             _finish(state)
             if discarded != 0:
                 return 1
             atomic_rmw_i64("add", global_addr("pcc_gc_full_cycles"), 0, 1, "relaxed")
-            # A mutator runs the young collection that decides among them.
-            atomic_store_i32(global_addr("pcc_gc_full_finished"), 0, 1, "release")
-            atomic_store_i32(
-                global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
-            )
+            _offer()
             return 2
         if advanced == _PASS_MORE:
             running = 0
@@ -965,14 +1207,17 @@ def _concurrent_batch() -> i64:
     """One batch of the cycle with the world running, under the
     object-graph lock. Its holder cannot be stopped, so no collection
     begins, no stop of this cycle runs and nothing aborts it meanwhile.
-    0: a stopped-world collection owns the tracked nodes, or no cycle
-    runs; otherwise _advance's result."""
+    0: a stopped-world collection owns the tracked nodes, no cycle runs,
+    or a mutator has yet to judge the last piece; otherwise _advance's
+    result."""
     pcc_py_gc_minor_graph_lock()
     outcome: i64 = 0
     if (
         load_i32(global_addr("pcc_gc_full_phase"), 0) != 0
         and load_i32(global_addr("py_gc_collecting"), 0) == 0
         and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0
+        and (load_i32(global_addr("pcc_gc_full_phase"), 0) != _PHASE_DEMOTE
+             or _awaits_verdict(global_load_ptr("pcc_gc_full_state")) == 0)
     ):
         budget: i64 = load_i64(global_addr("pcc_gc_full_slice_us"), 0)
         if budget < 0:
@@ -1083,7 +1328,7 @@ def pcc_gc_backend0_full_begin() -> i64:
 def pcc_gc_backend0_full_step() -> i64:
     """A mutator's part in the running cycle, once per allocation tick or
     automatic-collection request. 0: no cycle runs. Otherwise it took one
-    bounded stop (2 when that ended the cycle), or, with a collector
+    bounded stop (2 when that handed candidates over), or, with a collector
     thread, none because the work done covers what allocation has asked
     for so far."""
     if load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:

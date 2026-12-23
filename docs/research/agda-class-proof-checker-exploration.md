@@ -743,12 +743,9 @@ says what exists.
 
 The compiler that turns this source into machine code is a separate part of P6.
 
-The next goal after this one, set the same day, is a pause that does not grow
-with the heap or with the garbage. The verdict and the root scan then run beside
-the program or in bounded parts. The present pauses are measured first. The
-change counts as done only when the model and the runtime source are both
-proved. References change during such a verdict, so locks and memory ordering
-are part of that proof and not premises.
+The goal after this one, set the same day, is a pause that does not grow with
+the heap or with the garbage. The change counts as done only when the model and
+the runtime source are both proved. "Garbage in pieces" below says how far it is.
 
 ### What is proved about the source
 
@@ -876,6 +873,53 @@ names. The epoch is unbounded. The generated file lists the statements that the
 translation leaves out, which are signals, traces and root snapshots. Not proved:
 that a stop is reached in the end, that the runtime reads and writes a container
 only under its lock, and that a borrowed reference is covered by a counted one.
+
+#### Garbage in pieces
+
+A full collection already ran in bounded stops or on its own thread, but one
+last stop judged and freed all candidates. It now groups the candidates that
+references connect, writes them out in pieces of whole groups with at least 1024
+objects, and lets one young collection judge each piece before the next is
+handed over. A young collection that comes in the middle of a handover leaves
+the piece alone. Before, it judged the whole heap in one stop.
+
+Which objects a piece holds cannot make it unsafe, because the safety theorem
+holds for any batch. A bad piece could only keep garbage. These theorems say
+that a piece of whole groups does not:
+
+| Theorem | What it says |
+| --- | --- |
+| [`piece_frees_as_much`](../../pcc/proof/collector_pieces.py) | If no reference joins a piece to other candidates, its verdict frees each of its objects that one verdict on all candidates frees |
+| [`one_ring`](../../pcc/proof/collector_rings.py) | Exchanging one link of each of two rings makes one ring through the members of both and nothing else |
+| [`joins_groups`](../../pcc/proof/collector_groups.py) | The source of `_group_root` and `_group_join`, run for any list of references, ends normally, writes only the two links of nodes, and leaves the ends of each reference in one group |
+
+[The tests](../../tests/proof/test_collector_groups.py) repeat the translation
+and refuse seven wrong edits.
+[A native test](../../tests/python/fixtures/gc_full_unreachable_scaling.c)
+checks that no stop frees more than one piece, that no ring is split and that a
+piece waits for the verdict on the last one.
+
+Measured on an arm64 Mac under heavy load from other work, for one collection of
+old garbage. A node here is two tracked objects:
+
+| Garbage | Stops | Under 0.1 ms | Under 1 ms | Under 10 ms | Longer |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 rings of ten nodes, with a collector thread | 93 | 60 | 33 | 0 | 0 |
+| 10,000 rings of ten nodes, with a collector thread | 851 | 495 | 353 | 3 | 0 |
+| 100,000 rings of ten nodes, with a collector thread | 7525 | 3910 | 3599 | 16 | 0 |
+| 100,000 rings of ten nodes, one thread | 6194 | 1932 | 4164 | 96 | 2 |
+| One ring of 1,000,000 nodes, one thread | 2395 | 17 | 2377 | 0 | 1, of 805 ms |
+
+One ring is one group, so its verdict still takes one stop that grows with it.
+Judging it beside the program would need a barrier on every new reference. A
+second scan alone does not do, because a reference can move between two objects
+without a change of any count. These stops grow as well: an explicit
+`gc.collect()`, the first collection after `gc.enable()`, a collection after the
+log of new objects overflowed, and the scan of the roots.
+
+Not proved about the source here: the pass that visits the references, the
+writing of the pieces and the handover. A node is a block of its own in the
+model, while in the runtime many nodes share a block.
 
 Not proved yet about the source: that the state after the selection, the holds,
 the finalizers and the weak references meets the premises of the disposal, and
