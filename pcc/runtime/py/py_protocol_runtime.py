@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_DICT,
+    PYCLASSOBJECT_FIELD_NAMES_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
@@ -80,6 +81,7 @@ from pcc.unsafe import (
 
 
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
 py_instances_lack_eq = extern("py_instances_lack_eq", (c_ptr, c_ptr), c_int64)
 py_instances_eq_function = extern("py_instances_eq_function", (c_ptr, c_ptr), c_int64)
@@ -1727,7 +1729,8 @@ def py_dict_items_loop_source(o):
 
     An exact dict walks itself. A dict subclass instance walks its item
     storage while ``o.items`` still resolves to dict's own method: neither
-    its class nor its instance __dict__ defines ``items``. Anything else
+    its class nor its instance __dict__ defines ``items``, and its class
+    keeps no field of that name. Anything else
     answers NULL without an exception; the loop then calls ``o.items()`` and
     iterates the result. NULL with an exception is a failure.
     """
@@ -1738,8 +1741,15 @@ def py_dict_items_loop_source(o):
         return o
     if _class_is_dict_subclass(o) == 0:
         return null()
-    if ptr_is_null(py_class_lookup(_instance_class(o), cstr("items"))) == 0:
+    cls = _instance_class(o)
+    if ptr_is_null(py_class_lookup(cls, cstr("items"))) == 0:
         return null()
+    field_names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    field: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) - 1
+    while field >= 0:
+        if strcmp(load_ptr(field_names, field * C_POINTER_SIZE), cstr("items")) == 0:
+            return null()
+        field = field - 1
     env = pcc_gc_load_ptr(o, _dict_subclass_slot(o, 0))
     if ptr_is_null(env) == 0:
         name = py_str_new(cstr("items"), 5)

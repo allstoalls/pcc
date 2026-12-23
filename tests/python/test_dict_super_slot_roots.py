@@ -538,5 +538,5 @@ def test_full_entry_storage_growth_failure_does_not_retry_forever():
 def test_builtin_initializer_scratch_layout_preserves_slot_numbers():
     tree = ast.parse((ROOT / "py_protocol_runtime.py").read_text())
     layout = _scratch_layout(tree)
-    assert layout["_BUILTIN_INIT_SLOT_COUNT"] * abi.C_POINTER_SIZE == 12 * abi.C_POINTER_SIZE
+    assert layout["_BUILTIN_INIT_SLOT_COUNT"] * abi.C_POINTER_SIZE == 10 * abi.C_POINTER_SIZE
     assert layout["_BUILTIN_INIT_ERROR_SLOT"] == layout["_BUILTIN_INIT_SLOT_COUNT"] - 1

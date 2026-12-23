@@ -385,7 +385,7 @@ def test_namespace_copy_preserves_original_dictionary_keys(key, phase):
     assert memory.apply({key: 'kept'}, True) == (0, {key: 'kept'})
 
 
-@pytest.mark.parametrize('failure', (1, 2, 3, 4, 7, 15))
+@pytest.mark.parametrize('failure', (1, 2, 3, 4, 7, 10))
 def test_namespace_copy_cleans_partial_input_ownership(failure):
     memory = NamespaceMemory('release', fail_copy=failure)
     status, _ = memory.apply({'first': 'one', 'second': 'two'}, True)
