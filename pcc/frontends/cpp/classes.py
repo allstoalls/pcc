@@ -723,9 +723,13 @@ def _parse_class_definition(parser, keyword, dtype):
                     alias = definition.scope.names[added]
                     alias.access, alias.class_owner = definition.access, dtype
                 continue
-            if token.value == "~":
+            inline_destructor = (token.value == "inline"
+                                 and parser.cursor.tokens[parser.cursor.position + 1].value == "~")
+            if token.value == "~" or inline_destructor:
                 from pcc.frontends.cpp.destructors import parse_destructor
-                _append_member(definition, parse_destructor(parser, definition))
+                if inline_destructor:
+                    parser.cursor.take()
+                _append_member(definition, parse_destructor(parser, definition, inline=inline_destructor))
                 continue
             special = _special_member_specifiers(parser, dtype)
             if special is not None:
@@ -733,15 +737,11 @@ def _parse_class_definition(parser, keyword, dtype):
                 if parser._peek().value == "operator":
                     from pcc.frontends.cpp.conversion_functions import parse as parse_conversion
                     definition.method_declarations.append(parse_conversion(
-                        parser, definition, explicit, constexpr))
+                        parser, definition, explicit, constexpr, inline))
                     continue
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(
-                    parser, definition, explicit=explicit, constexpr=constexpr))
-                if inline and parser.cursor.tokens[parser.cursor.position - 2].value not in (
-                        "default", "delete") and definition.constructors.overloads[-1].coord not in (
-                            item.coord for item in definition.inline_constructors):
-                    _unsupported(token, "an inline constructor requires its definition in the class")
+                    parser, definition, explicit=explicit, constexpr=constexpr, inline=inline))
                 continue
             if token.value == "virtual":
                 from pcc.frontends.cpp.virtual_functions import parse_virtual_member

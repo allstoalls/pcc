@@ -1,4 +1,5 @@
-// C++17 [basic.string], [string.cons], [string.accessors], [string.append].
+// C++17 [basic.string], [string.cons], [string.accessors], [string.append],
+// [string.compare], [string.comparison].
 // Contiguous, independently owned text. No small-string ABI is assumed.
 #ifndef _PCC_CXX_STRING
 #define _PCC_CXX_STRING
@@ -36,6 +37,15 @@ class basic_string {
         __data[__n] = 0;
         __size = __n;
         __capacity = __n;
+    }
+    int __compare(const CharT *__s, size_t __n) const {
+        for (size_t __i = 0; __i < __size && __i < __n; ++__i) {
+            if (__data[__i] == __s[__i]) continue;
+            if (sizeof(CharT) == 1)
+                return static_cast<unsigned char>(__data[__i]) < static_cast<unsigned char>(__s[__i]) ? -1 : 1;
+            return __data[__i] < __s[__i] ? -1 : 1;
+        }
+        return __size == __n ? 0 : __size < __n ? -1 : 1;
     }
 
 public:
@@ -147,6 +157,10 @@ public:
         size_t __rest = __size - __pos;
         return basic_string(__data + __pos, __n < __rest ? __n : __rest);
     }
+    // char_traits<char> orders characters as unsigned char, the other traits
+    // by value ([char.traits.specializations]).
+    int compare(const basic_string &__other) const { return __compare(__other.__data, __other.__size); }
+    int compare(const CharT *__s) const { return __compare(__s, __length(__s)); }
     size_t find_last_of(const CharT *__s, size_t __pos, size_t __n) const {
         size_t __i = __pos < __size ? __pos + 1 : __size;
         while (__i > 0) {
@@ -164,6 +178,78 @@ public:
     }
     size_t find_last_of(CharT __c, size_t __pos = npos) const { return find_last_of(&__c, __pos, 1); }
 };
+template<class CharT, class Traits, class Allocator>
+bool operator==(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return __a.compare(__b) == 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator==(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
+    return __a.compare(__b) == 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator==(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return 0 == __b.compare(__a);
+}
+template<class CharT, class Traits, class Allocator>
+bool operator!=(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return __a.compare(__b) != 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator!=(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
+    return __a.compare(__b) != 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator!=(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return 0 != __b.compare(__a);
+}
+template<class CharT, class Traits, class Allocator>
+bool operator<(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return __a.compare(__b) < 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator<(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
+    return __a.compare(__b) < 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator<(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return 0 < __b.compare(__a);
+}
+template<class CharT, class Traits, class Allocator>
+bool operator<=(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return __a.compare(__b) <= 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator<=(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
+    return __a.compare(__b) <= 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator<=(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return 0 <= __b.compare(__a);
+}
+template<class CharT, class Traits, class Allocator>
+bool operator>(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return __a.compare(__b) > 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator>(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
+    return __a.compare(__b) > 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator>(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return 0 > __b.compare(__a);
+}
+template<class CharT, class Traits, class Allocator>
+bool operator>=(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return __a.compare(__b) >= 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator>=(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
+    return __a.compare(__b) >= 0;
+}
+template<class CharT, class Traits, class Allocator>
+bool operator>=(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
+    return 0 >= __b.compare(__a);
+}
 using string = basic_string<char>;
 using wstring = basic_string<wchar_t>;
 #if defined(__cpp_unicode_characters) && __cpp_unicode_characters >= 200704L

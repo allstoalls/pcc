@@ -908,6 +908,143 @@
       }
     },
     {
+      "id": "cpp.hint-attributes",
+      "title": "Standard attributes that advise only",
+      "chapter_ids": [
+        "dcl.dcl",
+        "stmt"
+      ],
+      "scope": "nodiscard, maybe_unused, deprecated, fallthrough, carries_dependency, C++20 likely and unlikely, and clang::lifetimebound, wherever an attribute list can stand. They are accepted without the diagnostics that they recommend. Every other attribute keeps its own rule. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_hint_attributes.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:11ce9f12706e8beab6550a6055481b797adadc617cee4939346a9309a8c51a5a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/attributes.py",
+            "sha256": "7cf60ab0580fddf6437b28c565141f9a854aec86a797af8279474aa5b918b34b"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "8e8a0dcd54ff6773e3b14702365e05162cd5999f79c2be81a0ee6b65f83582a7"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.inline-members-after-class",
+      "title": "Inline members defined after their class",
+      "chapter_ids": [
+        "class.mfct",
+        "dcl.inline"
+      ],
+      "scope": "Member functions, static ones, constructors, destructors and conversion functions whose declaration in the class, definition after it or both say inline. A unit that uses one has a weak definition. Not virtual functions, or constexpr members without a body in the class. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_inline_members_after_class.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1557bd082e35e5f4169a25f016d71084651f23b29ef766ce555daaf7b563099f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "b92a78a65f30bd0c9aea7dd06cb7669c22a00edea35af2c52eebc45e0eb427c4"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "c8e94b4e7c2a37765da9dd0c4cc0933884550d4ac03805a1cc990f4fe8046336"
+          },
+          {
+            "path": "pcc/frontends/cpp/conversion_functions.py",
+            "sha256": "375e2407c8914bd8740dccad0c95e204fb9743de9dff37f5dfa4f4dd2091a3a5"
+          },
+          {
+            "path": "pcc/frontends/cpp/destructors.py",
+            "sha256": "3b04af810025ab6c6a899e63c3b042ec04a8fa2a77252813bee6971564da9829"
+          },
+          {
+            "path": "pcc/frontends/cpp/inline_methods.py",
+            "sha256": "17a2c266c43f9e2c864b982710e164c1f1ac8888004bfb577173ff134c360cad"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "8e8a0dcd54ff6773e3b14702365e05162cd5999f79c2be81a0ee6b65f83582a7"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.thread-local-scalars",
+      "title": "Internal thread_local scalars of a namespace",
+      "chapter_ids": [
+        "basic.start.static"
+      ],
+      "scope": "Arithmetic, enumeration and pointer objects with internal linkage, with a constant initializer or none. static, thread_local and C++20 constinit stand in any order. Not external linkage, arrays, dynamic initialization, or class objects without constinit. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_thread_local_scalars.py",
+        "tests/cpp/test_cpp_constinit_thread_local.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a210f3e0eb36b7eb47343c198c3b969aa52d26340258f4f38eb468bbe6d6119d",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "22e593ae08742df60f0ad45974d38b4743d75409f40e8cbe071860ebea55d58b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.numeric-limits",
+      "title": "Numeric limits, infinities and NaNs",
+      "chapter_ids": [
+        "dcl.constexpr"
+      ],
+      "scope": "The owned <limits>, <cfloat> and <float.h>, with values of the target, and __builtin_huge_val, __builtin_inf and __builtin_nan with an empty payload, as constants of each floating type. Not signaling_NaN(), extended integer types, the functions of a binary128 long double, or numeric_limits on Windows, which lacks weak definitions. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_limits_headers.py"
+      ],
+      "diagnostics": [
+        "cpp.unsupported.nan-payload"
+      ],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4015eebda829371e26915d8964ca4e485814cd02073997fa5a6ce7212d49f70c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "4ec8256e35046c19d7de33a2afe8037b58caa9978dbf241b49ed069d1ba28f3a"
+          },
+          {
+            "path": "pcc/frontends/cpp/floating_constants.py",
+            "sha256": "c5e72b3873817d71b05b590f62dc917b89b48e2e1bf71eb312fc4eb2baf52e73"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/cfloat",
+            "sha256": "b11c5a05e149a4a77109387d09a3a47534ae8524fe390c39e267d7ab0e2c1424"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/float.h",
+            "sha256": "27d14116f39245ce2e00d43227940e261e926cd38929368b8ce9a477126a7971"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/limits",
+            "sha256": "0da27f6955b7e5066d6093a7186627a69824e9b5412d3512ffc656a9bf0ab585"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.half-storage",
       "title": "The binary16 storage type __fp16 on AArch64",
       "chapter_ids": [
@@ -7276,6 +7413,14 @@
         "source": {
           "path": "pcc/frontends/cpp/variadic_templates.py",
           "sha256": "66c0a4e2e43fb0c0fd04f21a4f08ee48cd92d1f257b8ea7544940159b7582bfd"
+        }
+      },
+      {
+        "code": "cpp.unsupported.nan-payload",
+        "feature_id": "cpp.standard-library.numeric-limits",
+        "source": {
+          "path": "pcc/frontends/cpp/builtins.py",
+          "sha256": "4ec8256e35046c19d7de33a2afe8037b58caa9978dbf241b49ed069d1ba28f3a"
         }
       }
     ],

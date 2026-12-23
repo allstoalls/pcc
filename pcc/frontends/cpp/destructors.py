@@ -153,7 +153,7 @@ def parse_virt_specifiers(parser):
     return tuple(specifiers)
 
 
-def parse_destructor(parser, definition=None, *, virtual_token=None):
+def parse_destructor(parser, definition=None, *, virtual_token=None, inline=False):
     parent = parser.scope
     outside = definition is None
     if outside:
@@ -207,6 +207,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
         symbol.defined = True
     else:
         symbol = declare_destructor(definition, name, exception_specification=exception_specification)
+        symbol.explicit_inline = inline
     if deleted:
         if virtual_token is not None or specifiers or definition.base is not None:
             raise CppDiagnostic("cpp.unsupported.inline-member-functions",
@@ -239,6 +240,8 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
     if not outside:
         parser._expect(";")
         return function_declaration
+    from pcc.frontends.cpp.inline_methods import define_outside
+    define_outside(parser, symbol, function_declaration, inline, name.coord)
     return bind_destructor_body(parser, definition, symbol, parameter_scope, function_declaration, this, name.coord)
 
 

@@ -1,5 +1,6 @@
 // C++17 [stringbuf], [ostringstream]. Narrow streams and the initial sequence.
-// Extraction by value, positioning, movement and locale operations are pending.
+// Replacement of the sequence, positioning, movement and locale operations are
+// pending.
 #ifndef _PCC_CXX_SSTREAM
 #define _PCC_CXX_SSTREAM
 #include <ios>
@@ -44,6 +45,10 @@ class basic_stringbuf : public streambuf {
     basic_stringbuf(const basic_stringbuf &) = delete;
     basic_stringbuf &operator=(const basic_stringbuf &) = delete;
     ~basic_stringbuf() { ::operator delete(__storage); }
+    // Each unit has its own copy, as of basic_string::substr.
+    __attribute__((internal_linkage)) basic_string<CharT, Traits, Allocator> str() const {
+        return basic_string<CharT, Traits, Allocator>(__storage, __length);
+    }
 };
 
 template<class CharT, class Traits, class Allocator>
@@ -61,6 +66,9 @@ class basic_ostringstream : public ostream {
     basic_ostringstream &operator=(const basic_ostringstream &) = delete;
     ~basic_ostringstream() {}
     stringbuf *rdbuf() const { return const_cast<stringbuf *>(&__buffer); }
+    __attribute__((internal_linkage)) basic_string<CharT, Traits, Allocator> str() const {
+        return __buffer.str();
+    }
 };
 }
 #endif

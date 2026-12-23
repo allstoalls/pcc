@@ -171,6 +171,8 @@ def _from_floating(fact, destination, types, coord):
         return unmodeled(destination, "this constant conversion is not implemented", coord)
     if destination == "bool":
         return known(destination, int(bool(fact.value)), coord)
+    if not floating_constants.finite(fact.value):
+        return not_constant(destination, "an infinity or a NaN has no integral value", coord)
     value = int(fact.value)  # truncates toward zero
     minimum, maximum = _range(destination, types)
     if not minimum <= value <= maximum:

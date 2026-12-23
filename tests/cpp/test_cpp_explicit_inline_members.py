@@ -74,10 +74,7 @@ INVALID = (
     ('const-write', 'struct S{int n;inline int f()const{n=1;return n;}};', 'cpp.const-assignment'),
 )
 DEFERRED = (
-    ('in-class-prototype-only', 'struct S{inline int f();};', 'cpp.unsupported.inline-member-declarations'),
-    ('static-prototype-only', 'struct S{static inline int f();};', 'cpp.unsupported.inline-member-declarations'),
     ('inline-static-variable', 'struct S{inline static int n=42;};', 'cpp.unsupported.inline-declarations'),
-    ('out-of-class-inline-definition', 'struct S{int f();};inline int S::f(){return 42;}', 'cpp.unsupported.inline-declarations'),
 )
 
 

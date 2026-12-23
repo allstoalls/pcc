@@ -144,6 +144,12 @@ def test_native_output(name, tmp_path, monkeypatch):
     assert run_owned_cpp([("test.cpp", source)], tmp_path, monkeypatch) == 42
 
 
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"])
+def test_formatted_output_on_other_targets(target):
+    source = "#include <ostream>\nvoid f(std::ostream &o, double d) { o << d << 1.5f << true << &d; }"
+    CppParser(target).parse(preprocess_cpp(source, target_triple=target))
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("name", PROGRAMS)
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)

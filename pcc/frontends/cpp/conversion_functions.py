@@ -61,7 +61,7 @@ def _declaration(parser, symbol, coord):
     return declaration, this
 
 
-def parse(parser, definition, explicit, constexpr):
+def parse(parser, definition, explicit, constexpr, inline=False):
     from pcc.frontends.cpp.inline_constructors import collect_body
     from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
     from pcc.frontends.cpp.members import declare_member_function
@@ -79,7 +79,7 @@ def parse(parser, definition, explicit, constexpr):
     symbol.conversion_explicit = explicit
     symbol.constexpr = symbol.constexpr_function = constexpr
     symbol = declare_member_function(definition, symbol, const)
-    symbol.nonthrowing = nonthrowing
+    symbol.nonthrowing, symbol.explicit_inline = nonthrowing, inline
     definition.conversion_functions.append(symbol)
     if declared_only:
         parser._expect(";")
@@ -114,8 +114,9 @@ def definition_ahead(parser):
         return _owner(parser) is not None
 
 
-def parse_definition(parser):
+def parse_definition(parser, inline=False):
     """`C::operator T() const {...}`, whose type is looked up in the class."""
+    from pcc.frontends.cpp.inline_methods import define_outside
     from pcc.frontends.cpp.members import declare_member_function
     from pcc.frontends.cpp.classes import require_complete
     parent, coord = parser.scope, parser._peek().coord
@@ -143,6 +144,7 @@ def parse_definition(parser):
     finally:
         parser.scope = parent
     declaration, this = _declaration(parser, symbol, coord)
+    define_outside(parser, symbol, declaration, inline, coord)
     return parser._bind_function_body(symbol, dtype, scope, [], declaration, this, definition, coord)
 
 

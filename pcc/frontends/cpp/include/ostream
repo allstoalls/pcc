@@ -1,9 +1,15 @@
 // C++17 [ostream], [ostream.inserters.arithmetic], [ostream.unformatted].
 // Narrow output with the initial decimal format and stream buffer dispatch.
-// No manipulators, locale changes, floating formatting or exception masks.
+// Floating values have the default format, six significant digits as with %g,
+// and pointers the one of %p. The C library formats both, with the decimal
+// point of its current locale. No manipulators, locale changes or exception
+// masks, and no binary128 long double.
 #ifndef _PCC_CXX_OSTREAM
 #define _PCC_CXX_OSTREAM
+#include <cstddef>
 #include <streambuf>
+// <cstdio> needs the target's va_list, which some targets do not have yet.
+extern "C" int snprintf(char *, size_t, const char *, ...);
 namespace std {
 template<class CharT, class Traits>
 class basic_ostream {
@@ -43,6 +49,24 @@ class basic_ostream {
     basic_ostream &write(const CharT *__s, streamsize __n) {
         if (!__bad && __buf->sputn(__s, __n) != __n) __bad = true;
         return *this;
+    }
+    basic_ostream &operator<<(bool __v) { return __signed_decimal(__v); }
+    basic_ostream &operator<<(short __v) { return __signed_decimal(__v); }
+    basic_ostream &operator<<(unsigned short __v) { return __decimal(__v, false); }
+    basic_ostream &operator<<(float __v) { return *this << static_cast<double>(__v); }
+    basic_ostream &operator<<(double __v) {
+        char __text[32];
+        return write(__text, ::snprintf(__text, sizeof(__text), "%.6g", __v));
+    }
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+    basic_ostream &operator<<(long double __v) {
+        char __text[32];
+        return write(__text, ::snprintf(__text, sizeof(__text), "%.6Lg", __v));
+    }
+#endif
+    basic_ostream &operator<<(const void *__v) {
+        char __text[32];
+        return write(__text, ::snprintf(__text, sizeof(__text), "%p", __v));
     }
     basic_ostream &operator<<(int __v) { return __signed_decimal(__v); }
     basic_ostream &operator<<(long __v) { return __signed_decimal(__v); }

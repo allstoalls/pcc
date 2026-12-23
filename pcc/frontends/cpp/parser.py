@@ -37,11 +37,12 @@ from pcc.frontends.cpp.constants import (
 )
 from pcc.frontends.cpp.conditional_expressions import expression_sequence
 from pcc.frontends.cpp.enums import enum_name_ahead, parse_enum, parse_enum_specifier
+from pcc.frontends.cpp.attributes import without_hints
 from pcc.frontends.cpp.arrays import (
     const_array_elements, deduce_list_bound, lower_array_initializer, make_array_type,
     require_complete_array,
 )
-from pcc.frontends.cpp.objects import parse_namespace_object
+from pcc.frontends.cpp.objects import parse_namespace_object, parse_thread_local, thread_local_ahead
 from pcc.frontends.cpp.placeholder_types import (
     ahead as placeholder_ahead, class_template_ahead, deduced_class_type, deduced_type,
 )
@@ -50,7 +51,7 @@ from pcc.frontends.cpp.types import (
     composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
     pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
 )
-from pcc.frontends.cpp.inline_methods import static_definitions
+from pcc.frontends.cpp.inline_methods import define_outside, static_definitions
 from pcc.frontends.cpp.retained_types import here as retained_type_ahead, take as take_retained_type
 from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
 from pcc.frontends.cpp.templates import (
@@ -286,7 +287,7 @@ class CppParser:
         self.constexpr_if_depth = 0
         self.default_argument_binding = None
         self.language_linkage = None
-        tokens = self._tokenize(text, filename)
+        tokens = without_hints(self._tokenize(text, filename))
         self.projection_names = {token.value for token in tokens if token.kind == "ID"}
         if "__pcc_cpp_assert_fail" in self.projection_names:
             # The assertion projection calls the target C runtime, not a
@@ -395,11 +396,8 @@ class CppParser:
             elif value == "static_assert":
                 from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
                 parse_static_assert(self)
-            elif (value in ("constinit", "thread_local")
-                  and self.cursor.tokens[self.cursor.position + 1].value ==
-                  ("thread_local" if value == "constinit" else "constinit")):
-                from pcc.frontends.cpp.objects import parse_constinit_thread_local
-                declarations.append(parse_constinit_thread_local(self))
+            elif value in ("constinit", "static", "thread_local") and thread_local_ahead(self):
+                declarations.append(parse_thread_local(self))
             elif value in ("using", "typedef"):
                 self._alias(declarations)
             elif value == "template" and explicit_instantiation_ahead(self):
@@ -414,16 +412,9 @@ class CppParser:
                 if definition is not None:
                     declarations.append(definition)
             else:
-                from pcc.frontends.cpp.constructors import constructor_ahead, parse_constructor
-                from pcc.frontends.cpp.conversion_functions import definition_ahead, parse_definition
-                from pcc.frontends.cpp.destructors import destructor_ahead, parse_destructor
-                if destructor_ahead(self):
-                    declaration = parse_destructor(self)
-                elif definition_ahead(self):
-                    declaration = parse_definition(self)
-                elif constructor_ahead(self):
-                    declaration = parse_constructor(self)
-                else:
+                from pcc.frontends.cpp.inline_methods import parse_special_definition
+                special, declaration = parse_special_definition(self)
+                if not special:
                     declaration = self._function(implicit_extern=single)
                 if isinstance(declaration, list):
                     declarations.extend(declaration)
@@ -1917,10 +1908,6 @@ class CppParser:
         definition = self._peek().value == "{" or deleted_template
         from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, finish as finish_deleted
         deleted = not template_parameters and deleted_ahead(self)
-        if (inline_specifiers and member_owner is not None and member_definition is None
-                and not template_parameters):
-            raise CppDiagnostic("cpp.unsupported.inline-declarations",
-                                "out-of-class non-template inline member definitions require separate ODR tracking", name.coord)
         if inline_specifiers and template_parameters and member_owner is None and not retained:
             raise CppDiagnostic('cpp.unsupported.inline-declarations',
                                 'inline free function templates require separate ODR tracking', name.coord)
@@ -1930,10 +1917,11 @@ class CppParser:
                                     "a constexpr function declaration requires separate definition tracking", name.coord)
             if not inline_specifiers:
                 inline_specifiers.append(member_constexpr)  # [dcl.constexpr]/1
-        if ((inline_specifiers or member_constexpr is not None) and not definition and not deleted
-                and member_owner is not None):
+        if (not definition and not deleted and member_owner is not None
+                and (member_constexpr is not None or inline_specifiers and virtual_specifier is not None)):
             raise CppDiagnostic("cpp.unsupported.inline-member-declarations",
-                                "explicit inline member declarations without an in-class body need separate ODR tracking", name.coord)
+                                "a constexpr or virtual inline member function requires its definition in the class",
+                                name.coord)
         if variadic and any(isinstance(t, ReferenceType) for _, t in params):
             raise CppDiagnostic("cpp.unsupported.references", "variadic reference signatures require dedicated va_start/ABI admission", name.coord)
         scalar_reference_template = bool(template_parameters and member_owner is None and not retained
@@ -2205,13 +2193,15 @@ class CppParser:
             if not definition:
                 self._expect(';')
                 return declaration
-            if external_scope and inline_specifiers and not symbol.internal_linkage:
+            if member_owner is None and external_scope and inline_specifiers and not symbol.internal_linkage:
                 from pcc.backend.definition_linkage import supports_external_odr_function_definitions
                 if not supports_external_odr_function_definitions(self.types.target_triple):
                     raise CppDiagnostic('cpp.unsupported.inline-declarations',
                                         'external inline functions require external-ODR definition linkage', name.coord)
                 symbol.explicit_inline = True
                 symbol.definition_linkage = declaration.definition_linkage = 'external_odr'
+            elif member_owner is not None:
+                define_outside(self, symbol, declaration, bool(inline_specifiers), name.coord)
             return self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                             declaration, this_symbol, member_owner, name.coord)
         declaration = self._decl(symbol.c_name, result_type, name.coord)
@@ -2235,7 +2225,7 @@ class CppParser:
                 this_symbol, collect_body(self), name.coord,
             ))
             return declaration
-        if external_scope and inline_specifiers and not symbol.internal_linkage:
+        if member_owner is None and external_scope and inline_specifiers and not symbol.internal_linkage:
             from pcc.backend.definition_linkage import supports_external_odr_function_definitions
             if not supports_external_odr_function_definitions(self.types.target_triple):
                 raise CppDiagnostic("cpp.unsupported.inline-declarations",
@@ -2244,6 +2234,8 @@ class CppParser:
             # the body: do not turn one inline static local into one per TU.
             symbol.explicit_inline = True
             symbol.definition_linkage = declaration.definition_linkage = "external_odr"
+        elif member_owner is not None:
+            define_outside(self, symbol, declaration, bool(inline_specifiers), name.coord)
         from pcc.frontends.cpp.constant_calls import bind_body
         return bind_body(self, symbol, parameter_scope.parent, parameter_symbols,
                          lambda: self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,

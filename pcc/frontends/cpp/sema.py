@@ -80,6 +80,8 @@ class Symbol:
         self.internal_linkage = False
         # A member function that is static in this unit whatever its class is.
         self.static_definition = False
+        # Whether a declaration of this function says `inline`.
+        self.explicit_inline = False
         # The names of the block statics that the units defining this function share.
         self.shared_statics = set()
         # Function type/name and external object-name language linkage belong

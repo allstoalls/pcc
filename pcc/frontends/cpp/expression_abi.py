@@ -541,7 +541,7 @@ class _Reader:
     def _unqualified(self, symbol, level, coord):
         """A name that is not the name of a function, or None."""
         from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, dependent
-        if symbol is None or symbol.kind == "function":
+        if symbol is None or symbol.kind in ("function", "variable-template"):
             return None
         position = getattr(symbol, "signature_operand", None)
         if position is not None:
@@ -569,7 +569,7 @@ class _Reader:
         _unsupported(coord, "the symbol name of a signature with '" + symbol.name + "' is not implemented")
 
     def _function_name(self, symbol, start, levels, coord):
-        if symbol is not None and symbol.kind != "function":
+        if symbol is not None and symbol.kind not in ("function", "variable-template"):
             return self._constant(symbol, coord)
         arguments = levels[-1][1] or ()
         named = any(argument.dependent for argument in arguments)

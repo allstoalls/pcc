@@ -174,7 +174,9 @@ and substitutions, including the dependent return type. Two translation units
 can instantiate the same function.
 
 Inline functions, functions that a class defines in its body and implicit
-instantiations are weak definitions. A unit emits only those that it calls or
+instantiations are weak definitions. So is a member that is defined after its class
+and says `inline` in the class, at the definition or at both, except a virtual one
+([tests](../tests/cpp/test_cpp_inline_members_after_class.py)). A unit emits only those that it calls or
 whose address it needs, so a header adds no reference to what its unused inline
 functions call. An explicit instantiation is always emitted. A branch of an
 `if` statement that a constant condition never takes is checked, but it is not
@@ -426,7 +428,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | Construction | Status | Boundary |
 | --- | --- | --- |
 | In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
-| Internal `constinit thread_local` objects | supported | An integral initializer or same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
+| Internal `thread_local` objects | supported | A scalar, including a pointer or a floating value, with a constant initializer or none, or a `constinit` class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
 | General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies and separate `constexpr` declarations remain diagnosed under `cpp.unsupported.classes`. |
 
 A call of a `constexpr` function in a constant expression takes its value from
@@ -462,8 +464,10 @@ and temporary materialization for a const reference remain
 and the last uses `cpp.unsupported.reference-temporaries`.
 
 The [thread storage tests](../tests/cpp/test_cpp_constinit_thread_local.py)
-use C++20 [dcl.constinit] as the reference for this extension. Both orders
-of the two leading specifiers work in an unnamed namespace. The initializer
+use C++20 [dcl.constinit] as the reference for this extension. `static`,
+`thread_local` and `constinit` stand in any order, in an unnamed namespace or
+with `static` ([scalar tests](../tests/cpp/test_cpp_thread_local_scalars.py)).
+The initializer
 binds the selected constructor by overload and uses its parameter positions
 and default member values in declaration order. A thread-local address is
 never a static address constant. A block may declare a scalar or an array of
@@ -911,10 +915,19 @@ parts, and a map of `std::function` at namespace scope.
 [GNU attributes](../tests/cpp/test_cpp_gnu_attributes.py) without a C++ meaning,
 such as `unused`, `noinline`, `format` and `fallthrough`, can stand before and
 after declarators. An attribute that changes alignment, layout or linkage is
-rejected. `__fp16` is the [binary16 storage type](../tests/cpp/test_cpp_half_storage.py)
+rejected. The [standard attributes that only advise](../tests/cpp/test_cpp_hint_attributes.py),
+such as `[[nodiscard]]`, `[[maybe_unused]]` and C++20's `[[likely]]`, are accepted
+wherever they can stand, without the warnings that they recommend. `__fp16` is the [binary16 storage type](../tests/cpp/test_cpp_half_storage.py)
 of AArch64 targets: a distinct type that each operation promotes to `float`. pcc
 rejects two calling forms that can leave the object: a class of one to four such
 members by value, and such an argument on the macOS stack.
+
+The owned `<limits>`, `<cfloat>` and `<float.h>` take every value from the
+target ([tests](../tests/cpp/test_cpp_limits_headers.py)). `__builtin_huge_val`,
+`__builtin_inf` and `__builtin_nan("")` are constants of each floating type.
+`signaling_NaN()`, the functions of `numeric_limits` for a binary128
+`long double`, and `<limits>` on Windows, whose object format has no weak
+definitions yet, are diagnosed.
 
 The owned `<inttypes.h>` and `<cinttypes>` supply the C++17 integer format
 macros and C declarations. The [format tests](../tests/cpp/test_cpp_integer_formats.py)
@@ -961,15 +974,17 @@ reference-counted storage.
 
 At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
 the three insertion operators from the pinned Highway `base.h` in isolation.
-The owned `<ostream>` and `<streambuf>` support narrow characters, strings and
-decimal integers. Single-character output uses the put area first, then
+The owned `<ostream>` and `<streambuf>` support narrow characters, strings,
+decimal integers, `bool`, and floating values and pointers in the default
+format, which the target's `snprintf` writes. Single-character output uses the put area first, then
 calls the virtual `overflow` with an unsigned character value. Block output
 and synchronization dispatch to `xsputn` and `sync`. The
 [dispatch tests](../tests/cpp/test_cpp_streambuf_dispatch.py) cover full
 buffers, embedded zeros, partial writes and derived overrides. The retained
 class template instantiator requests definitions for non-null table entries
 and records direct member calls for construction checks. Manipulators,
-locales, floating formatting and exception masks remain outside this subset.
+locales, exception masks and a binary128 `long double` remain outside this
+subset.
 
 The [stream declaration tests](../tests/cpp/test_cpp_iosfwd.py) check
 `<iosfwd>` aliases on four targets. Including `<ostream>` later completes
@@ -978,8 +993,8 @@ the same narrow stream and buffer types. The
 `ostringstream` and `stringbuf`, read embedded zeros and unsigned bytes and
 check the input position after growth. Buffers own their storage and
 respect the input and output bits of the initial open mode. The
-initially empty narrow streams still lack `str()` value transport,
-seeking, putback and moves. File streams, wide stream operations and
+initially empty narrow streams return their contents from `str()` and still
+lack replacement of the contents, seeking, putback and moves. File streams, wide stream operations and
 position types also remain open.
 
 The owned [memory header](../pcc/frontends/cpp/include/memory) implements
@@ -998,7 +1013,8 @@ The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
 and wide strings in independent, contiguous, null-terminated buffers.
 [String tests](../tests/cpp/test_cpp_string_storage.py) cover counted input,
 embedded zeros, copying, element and iterator access, swap, reserve and
-appending a range that aliases the old allocation, `find_last_of` and `substr`.
+appending a range that aliases the old allocation, `find_last_of`, `substr`,
+`compare` and the comparison operators.
 The assignment operator
 captures its right operand before evaluating the destination. A reference
 keeps the source object live through the call. A pointer parameter receives
