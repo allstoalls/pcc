@@ -1411,7 +1411,7 @@ class CppParser:
                 parse_declaration(self, tuple(parameters), parent)
             else:
                 from pcc.frontends.cpp import retained_variable_templates
-                if retained_variable_templates.definition_ahead(self, member_definition, parent):
+                if retained_variable_templates.definition_ahead(self, member_definition, parent, parameters):
                     retained_variable_templates.parse_definition(self, tuple(parameters), parent)
                     return
                 from pcc.frontends.cpp.retained_templates import require_parameter_lane

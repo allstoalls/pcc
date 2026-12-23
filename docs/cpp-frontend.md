@@ -212,7 +212,7 @@ specialization (`retained_templates.py`) when one of these holds:
   reference other than `T&`, or takes a class by value
 - its signature names `typename T::type`, or has a trailing result type
 - it has a parameter of enumeration type or of function pointer type
-- its body has a dependent cast, a static variable template, a name such as `T::member`, `T{}`, a compiler
+- its body has a dependent cast, a variable template bound per specialization, a name such as `T::member`, `T{}`, a compiler
   builtin, a jump, `throw`, `try`, a class template-id, or a call `f<T>(x)` of another such template
 
 A nondependent name is still looked up as of the template's definition; only
@@ -290,15 +290,22 @@ diagnosed.
 (`explicit_specializations.py`). It must come before the first use of that
 specialization. Explicit specializations of members are diagnosed.
 
-### Static variable templates
+### Variable templates
 
 `template<...> static T v[] = {...};` keeps its tokens, and each use binds them
 for its arguments (`retained_variable_templates.py`). The template can have
 every kind of parameter that a function template can have. Its type is a scalar
 or an array, also of classes with trivial special members, and its initializer
-must be constant. It can be `constexpr`. It needs `static` or an unnamed
-namespace: external variable templates keep the older lane, which has no arrays
-and no `constexpr`. `template <> ... v<A> = ...;` replaces the initializer and
+must be constant. It can be `constexpr`.
+
+A variable template with external linkage must be `constexpr`, with or without
+`inline`, and have arithmetic or enumeration type
+([tests](../tests/cpp/test_cpp_external_variable_templates.py)). Its uses are values.
+It becomes an object only where its address is needed, and all units share that
+object. The last parameter of either kind can be a pack, as in
+`template<class T, class... A> constexpr bool v = ...;`.
+
+`template <> ... v<A> = ...;` replaces the initializer and
 may have another type. It must precede the first use. Members, partial
 specializations, explicit instantiation and an initializer that names its own
 specialization are diagnosed.
@@ -348,7 +355,7 @@ Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
 Partial ordering between member templates, and overload sets with an ellipsis,
 are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
 
-A trailing parameter pack of a class or namespace alias template may hold
+A trailing parameter pack of a class, variable or namespace alias template may hold
 types or integral and enumeration
 constants. Expansions work in template argument lists, and `sizeof...` counts a
 pack. Unnamed packs such as the one in C++17 `std::void_t` still check

@@ -3,9 +3,8 @@
 One declaration-bound Pattern, one shared InstanceRegistry specialization per
 concrete type argument tuple, one real readonly ODR object if evaluated. A
 target without weak data uses the value only and rejects the address.
-Explicit inline is required in this initial slice; other storage, partial
-specializations, non-type parameters and defaults remain explicit gaps. Static
-variable templates are those of retained_variable_templates.py.
+The template says `inline`, and each parameter is a type without a default. The
+others are those of retained_variable_templates.py.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
@@ -73,7 +72,9 @@ def mangle_variable(origin, arguments):
     substitutions.append(("variable-template-prefix", origin))
     from pcc.frontends.cpp.template_abi import mangle_function_arguments
     name = (str(len(origin.name)) + origin.name + "I"
-            + mangle_function_arguments(origin.template_parameters, arguments, substitutions) + "E")
+            + mangle_function_arguments(origin.template_parameters, arguments, substitutions,
+                                        pack=getattr(getattr(origin, "retained_variable", None), "variadic", False),
+                                        overloadable=False) + "E")
     if path == ("std",):
         name = "St" + name
     elif path:

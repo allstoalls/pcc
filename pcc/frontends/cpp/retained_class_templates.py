@@ -221,7 +221,8 @@ def belongs(parser, pattern, partial):
         end += 1
     for at in range(index, end - 1):
         named = named_symbol(parser, at) if tokens[at + 1].value == "<" else None
-        if named is not None and named.kind == "alias-template":
+        if named is not None and (named.kind == "alias-template"
+                                  or getattr(named, "retained_variable", None) is not None):
             return True
     from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")

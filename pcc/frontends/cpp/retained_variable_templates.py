@@ -1,4 +1,4 @@
-"""Variable templates with internal linkage: `template<typename T> static S v[] = {...};`.
+"""Variable templates that are bound for each specialization.
 
 N4659 [temp]/1, [temp.inst]/6, [basic.start.static]. The tokens of the
 definition are kept and bound for each specialization, as function template
@@ -7,10 +7,15 @@ on types, constants, enumerators and functions. A use gives the specialization
 its type and its static initializer, which follow the rules of an object at
 namespace scope (objects.py). Dynamic initialization stays diagnosed.
 
-Only templates at namespace scope that are `static` or in an unnamed namespace
-belong here. One with external linkage needs a weak definition, which Mach-O
-objects do not have here. A `constexpr` one is a constant arithmetic or
-enumeration object, and its initializer must have a constant value.
+Templates at namespace scope that are `static` or in an unnamed namespace belong
+here, `template<typename T> static S v[] = {...};`. So does one with external
+linkage that is `constexpr`, unless variable_templates.py implements it. A
+`constexpr` one is a constant arithmetic or enumeration object, and its
+initializer must have a constant value. One with external linkage is used by
+value, like a constexpr member (static_data_members.py), and has an object only
+where its address is needed. Its last parameter can be a pack
+(variadic_templates.py). Without `inline` it has external linkage all the same
+(CWG2387).
 
 `template<> T v<A> = ...;` defines the one specialization for its arguments
 ([temp.expl.spec]). It has the linkage of the template and a type of its own.
@@ -20,6 +25,7 @@ Partial specializations are explicit gaps.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 from pcc.frontends.cpp.types import ConstType, ReferenceType, array_type, is_enum_type, qualify_const, unqualified
@@ -32,15 +38,64 @@ def _unsupported(coord, message):
 class RetainedVariable:
     """The definition of one variable template."""
 
-    def __init__(self, tokens, scope):
+    def __init__(self, tokens, scope, parameters, pack):
         self.tokens = tokens
         self.scope = scope
         self.serial = declaration_serial()
+        self.parameters, self.coord = tuple(parameters), tokens[0].coord
+        self.variadic = pack is not None
+        self.pack_name, self.pack_type = pack or (None, None)
+
+
+def _constant_name_ahead(parser, scope):
+    """The index of the name in `constexpr T v = ...;` with external linkage, or None."""
+    from pcc.frontends.cpp.retained_templates import attribute_end
+    if scope.kind != "namespace" or scope.internal_linkage:
+        return None
+    tokens, index, depth, constexpr = parser.cursor.tokens, parser.cursor.position, 0, False
+    while depth or tokens[index].value not in (";", "=", "{", "["):
+        value = tokens[index].value
+        if value == "__attribute__":
+            index = attribute_end(tokens, index)
+            continue
+        if tokens[index].kind == "EOF" or not depth and value in ("(", "operator", "static", "extern"):
+            return None
+        constexpr = constexpr or value == "constexpr"
+        depth += {"<": 1, ">": -1, ">>": -2}.get(value, 0)
+        index += 1
+    named = tokens[index - 1].kind == "ID" and tokens[index - 2].value not in (":", "::")
+    return index - 1 if constexpr and named and tokens[index].value in ("=", "{") else None
+
+
+def _constant_ahead(parser, scope, parameters):
+    """Whether a constexpr definition with external linkage needs this lane."""
+    from pcc.frontends.cpp.retained_templates import attribute_end, names_retained_variable
+    from pcc.frontends.cpp.template_defaults import has_default
+    from pcc.frontends.cpp.templates import TypeParameter
+    index = _constant_name_ahead(parser, scope)
+    if index is None:
+        return False
+    tokens, start = parser.cursor.tokens, parser.cursor.position
+    if (all(tokens[at].value != "inline" for at in range(start, index)) or any(map(has_default, parameters))
+            or not all(isinstance(parameter, TypeParameter) for parameter in parameters)):
+        return True
+    end = index
+    while tokens[end].kind != "EOF" and tokens[end].value != ";":
+        end += 1
+        if tokens[end].value == "<" and names_retained_variable(parser, end):
+            return True
+    with parser.cursor.tentative():
+        while parser._peek().value in ("inline", "constexpr", "__attribute__"):
+            parser.cursor.position = (attribute_end(tokens, parser.cursor.position)
+                                      if parser._peek().value == "__attribute__" else parser.cursor.position + 1)
+        try:
+            return not parser.types.integral(unqualified(parser._type(check_lowering=False)))
+        except CppDiagnostic:
+            return True
 
 
 def _name_ahead(parser, scope):
     """The index of the declared name, or None when this is no variable with internal linkage."""
-    from pcc.frontends.cpp.retained_templates import attribute_end
     tokens, index, static = parser.cursor.tokens, parser.cursor.position, False
     while tokens[index].value not in (";", "=", "{", "["):
         value = tokens[index].value
@@ -55,13 +110,23 @@ def _name_ahead(parser, scope):
     return index - 1 if static or internal else None
 
 
-def definition_ahead(parser, member_definition, scope):
-    return member_definition is None and _name_ahead(parser, scope) is not None
+def definition_ahead(parser, member_definition, scope, parameters):
+    return member_definition is None and (_name_ahead(parser, scope) is not None
+                                          or _constant_ahead(parser, scope, parameters))
 
 
-def parse_definition(parser, parameters, scope):
-    """Keep the definition; the cursor is after `template <...>`."""
+def pack_definition_ahead(parser, member_definition, scope):
+    """Whether a variable template whose last parameter is a pack follows."""
+    return member_definition is None and (_name_ahead(parser, scope) is not None
+                                          or _constant_name_ahead(parser, scope) is not None)
+
+
+def parse_definition(parser, parameters, scope, pack=None):
+    """Keep the definition; the cursor is after `template <...>`. `pack` is the name and type of its pack."""
     index = _name_ahead(parser, scope)
+    internal = index is not None
+    if not internal:
+        index = _constant_name_ahead(parser, scope)
     name = parser.cursor.tokens[index]
     if name.kind != "ID":
         _unsupported(name.coord, "this variable template declaration is not implemented")
@@ -69,11 +134,11 @@ def parse_definition(parser, parameters, scope):
         _unsupported(name.coord, "a qualified variable template declaration is not implemented")
     if scope.kind != "namespace":
         _unsupported(name.coord, "static member variable templates are not implemented")
-    if any(parameter.name == name.value for parameter in parameters):
+    if any(parameter.name == name.value for parameter in parameters) or pack is not None and pack[0] == name.value:
         raise CppDiagnostic("cpp.template-parameter-shadowing", "variable template shadows a parameter", name.coord)
     symbol = Symbol(name.value, "variable-template", name.coord, dtype=None)
     symbol.template_parameters = tuple(parameters)
-    symbol.internal_linkage = True
+    symbol.internal_linkage = internal
     from pcc.frontends.cpp.retained_templates import declare
     declare(parser, symbol)
     scope.declare(symbol)
@@ -86,7 +151,7 @@ def parse_definition(parser, parameters, scope):
         depth += {"{": 1, "(": 1, "[": 1, "}": -1, ")": -1, "]": -1}.get(token.value, 0)
         if token.value == ";" and not depth:
             break
-    symbol.retained_variable = RetainedVariable(tuple(tokens), scope)
+    symbol.retained_variable = RetainedVariable(tuple(tokens), scope, parameters, pack)
 
 
 def retained(symbol):
@@ -110,10 +175,13 @@ def parse_use(parser, origin, coord):
     """`v<arguments>`, an lvalue that names one specialization."""
     from pcc.frontends.cpp.parser import Expression
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
-        _unsupported(coord, "this template definition cannot use a static variable template")
+        _unsupported(coord, "this template definition cannot use a variable template of this kind")
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.template-argument-count", "a variable template requires its template arguments", coord)
     symbol = _specialization(parser, origin, parser._explicit_template_arguments(allow_class_types=True), coord)
+    if not symbol.internal_linkage:
+        from pcc.frontends.cpp.static_data_members import constant_value
+        return constant_value(parser, symbol, coord)
     fact = parser._symbol_constant_fact(symbol, coord)
     return Expression(c_ast.ID(symbol.c_name, coord), symbol.dtype, True, symbol, constant_fact=fact,
                       discarded_known=unqualified(symbol.dtype) == "nullptr",
@@ -121,9 +189,17 @@ def parse_use(parser, origin, coord):
 
 
 def _arguments(parser, origin, explicit, coord):
+    pattern = origin.retained_variable
+    if pattern.variadic:
+        from pcc.frontends.cpp.variadic_templates import bind_arguments
+        return bind_arguments(pattern, explicit,
+                              lambda parameters, given: _bind_parameters(parser, origin, parameters, given, coord))
+    return _bind_parameters(parser, origin, origin.template_parameters, explicit, coord)
+
+
+def _bind_parameters(parser, origin, parameters, explicit, coord):
     from pcc.frontends.cpp.retained_templates import default_argument
     from pcc.frontends.cpp.templates import bind_explicit
-    parameters = origin.template_parameters
     if len(explicit) > len(parameters):
         raise CppDiagnostic("cpp.template-argument-count", "too many template arguments", explicit[-1].coord)
     bindings = bind_explicit(parameters, explicit, parser.types, origin.bind_signature_type)
@@ -179,7 +255,7 @@ def _request(parser, origin, arguments, coord):
     """The registered, still undefined, specialization for these arguments."""
     from pcc.frontends.cpp.variable_templates import VariableTemplateInstance, mangle_variable
     symbol = Symbol(origin.name, "value", coord, c_name=mangle_variable(origin, arguments), dtype=None)
-    symbol.namespace_object = symbol.internal_linkage = True
+    symbol.namespace_object, symbol.internal_linkage = True, origin.internal_linkage
     symbol.owner = origin.owner
     symbol.template_origin, symbol.template_arguments = origin, arguments
     parser.instance_registry.request((origin, arguments), symbol, VariableTemplateInstance(None, symbol, arguments))
@@ -188,8 +264,10 @@ def _request(parser, origin, arguments, coord):
 
 def _define(parser, origin, symbol, arguments, request_coord):
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    from pcc.frontends.cpp.variadic_templates import declare_pack
     pattern = origin.retained_variable
     parameters = parameter_scope(pattern.scope, origin.template_parameters, arguments)
+    declare_pack(parameters, pattern, arguments)
     saved = enter(parser, pattern.tokens, Scope(parameters), parameters, pattern.serial)
     try:
         declaration = _bind(parser, symbol)
@@ -198,12 +276,13 @@ def _define(parser, origin, symbol, arguments, request_coord):
                             + " requested at " + str(request_coord) + ")", error.coord)
     finally:
         leave(parser, saved)
-    parser.variable_definitions.append(declaration)
+    if declaration is not None:
+        parser.variable_definitions.append(declaration)
 
 
 def _bind(parser, symbol):
     constexpr = False
-    while parser._peek().value in ("static", "constexpr", "__attribute__"):
+    while parser._peek().value in ("static", "constexpr", "inline", "__attribute__"):
         if parser._peek().value == "__attribute__":
             parser._inert_attribute()
         elif parser.cursor.take().value == "constexpr":
@@ -218,7 +297,10 @@ def _bind(parser, symbol):
 
 
 def _object(parser, symbol, dtype, constexpr, coord):
-    """The definition of one specialization, with the cursor at its initializer."""
+    """The definition of one specialization, with the cursor at its initializer.
+
+    A constant with external linkage has none here: its uses decide whether it needs an object.
+    """
     from pcc.frontends.cpp.objects import array_initializer, check_static_array, static_initializer, zero_initializer
     if isinstance(dtype, ReferenceType):
         raise CppDiagnostic("cpp.unsupported.references",
@@ -251,6 +333,13 @@ def _object(parser, symbol, dtype, constexpr, coord):
         symbol.constant_fact = proof
     symbol.constexpr_object = constexpr
     symbol.defined = symbol.initialization_complete = True
+    if not symbol.internal_linkage:
+        if not constexpr:
+            _unsupported(coord, "a specialization with external linkage must be constexpr here")
+        if symbol.constant_fact is None or symbol.constant_fact.status not in (KNOWN, floating_constants.FLOATING):
+            _unsupported(coord, "the value of this constexpr variable is not computed here")
+        symbol.constexpr_variable, symbol.object_declaration = True, None
+        return None
     declaration = parser._decl(symbol.c_name, dtype, coord, initializer)
     declaration.storage = ["static"]
     return declaration

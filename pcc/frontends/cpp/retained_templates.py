@@ -114,11 +114,10 @@ def _names_class_template(parser, index):
     return symbol is not None and symbol.kind == "class-template"
 
 
-def _names_static_variable(parser, tokens, index):
+def names_retained_variable(parser, index):
     """Whether the `<` at `index` follows a variable template that keeps its tokens."""
-    if tokens[index - 1].kind != "ID" or tokens[index - 2].value in (".", "->"):
-        return False
-    symbol = parser.scope.lookup(tokens[index - 1].value)
+    from pcc.frontends.cpp.template_defaults import named_symbol
+    symbol = named_symbol(parser, index - 1)
     return symbol is not None and getattr(symbol, "retained_variable", None) is not None
 
 
@@ -142,7 +141,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if following == "(" and _deduces_retained_template(parser, tokens, index):
             return True
         if value == "<" and (_calls_retained_template(parser, tokens, index, names)
-                             or _names_static_variable(parser, tokens, index)
+                             or names_retained_variable(parser, index)
                              or _names_class_template(parser, index)
                              or _names_dependent_alias(parser, tokens, index, names)):
             return True

@@ -1194,7 +1194,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:335344d7dbffc88ea04af2ad757883bfcbb3b41157cad7e6fad65e3cec902b19",
+        "source_revision": "sha256:f5f971693205be7016647f18c6ad4f17bf5495c78a8042b593a262c7c79bd968",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_prvalues.py",
@@ -1218,15 +1218,64 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
+            "sha256": "9e909357ec231899789e1859471bed2ff27d9d97222035d60ea8b07c4a240588"
           },
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "d62c24c842fced57a32dd0abc791d652868fd719a8ca486088123bbfaa87c5ea"
+            "sha256": "fa5760885b1916e5d413fc6b0ba83cd5e493c978235f42f153c907604e980424"
           },
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
             "sha256": "1aa6b0fa464c314bfcd2baa288488146bfb45c0b8648ef492888f3d801114b03"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.external-variable-templates",
+      "title": "Constexpr variable templates with external linkage and parameter packs",
+      "chapter_ids": [
+        "temp",
+        "temp.inst",
+        "dcl.constexpr"
+      ],
+      "scope": "`constexpr T v = e;` templates at namespace scope, with or without inline: value parameters, default arguments, arithmetic and enumeration types that can depend on a parameter, and a last parameter that is a pack. Used by value, with one weak object shared by all units where an address needs it, on targets with such definitions. Internal variable templates can have a pack as well. Not partial specializations, class types, pointers, member variable templates, or a pack anywhere but last. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_external_variable_templates.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:192f71e3b38c803c28a236bbf910333916cee183798b786066027723f1d7cee6",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "fa5760885b1916e5d413fc6b0ba83cd5e493c978235f42f153c907604e980424"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "d0547514301ebb8dd21310b9171250ba30b390ebcd767948834aaca1a8e3a757"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "a1ceea3973b4fbc71332f563d7b25689d5f4d61b0687c89441e0dc60c6a0bd11"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_data_members.py",
+            "sha256": "512c827640277791876b5baeb710e8754da7f5c9b10d4f75996805cddd5da8ba"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "d5323140e2eefda0d225f8fa2c328522663eba670fa7e915f8b0db63e0e5bea1"
+          },
+          {
+            "path": "pcc/frontends/cpp/variable_templates.py",
+            "sha256": "2ba5b386e60f6b682b492d740a247c2203893bc6a881f57d4e9a66579df0fa46"
+          },
+          {
+            "path": "pcc/frontends/cpp/variadic_templates.py",
+            "sha256": "793d86fc25cb58220666ccb8dc9ad07bdfb50620a5f8eb4cf4f05ae564a1e180"
           }
         ]
       }

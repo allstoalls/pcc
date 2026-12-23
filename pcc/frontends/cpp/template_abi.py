@@ -19,21 +19,29 @@ def has_private_name(function, arguments):
             or owner is not None and getattr(owner, 'internal_linkage', False))
 
 
-def mangle_function_arguments(parameters, arguments, substitutions, private=False):
-    """Encode the declaration of a dependent non-type parameter before its value."""
+def mangle_function_arguments(parameters, arguments, substitutions, private=False, pack=False, overloadable=True):
+    """Encode the declaration of a dependent non-type parameter before its value.
+
+    With `pack`, the arguments after those of the parameters are one argument pack. Only a template
+    that can be overloaded needs the declaration.
+    """
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, ValueParameter, dependent, mangle_argument
 
     parts = []
     for index, argument in enumerate(arguments):
+        if pack and index == len(parameters):
+            parts.append('J')
         if isinstance(argument, VALUE_ARGUMENTS):
-            parameter = parameters[index]
-            if isinstance(parameter, ValueParameter) and dependent(parameter.dtype):
+            parameter = parameters[index] if index < len(parameters) else None
+            if overloadable and isinstance(parameter, ValueParameter) and dependent(parameter.dtype):
                 # The declaration's type can be substituted again in later
                 # arguments, the return type and the function parameters.
                 parts.append('Tn' + mangle_template_type(parameter.dtype, substitutions, private))
             parts.append(mangle_argument(argument, substitutions))
         else:
             parts.append(_mangle_type(argument, substitutions))
+    if pack:
+        parts.append('E' if len(arguments) > len(parameters) else 'JE')
     return ''.join(parts)
 
 

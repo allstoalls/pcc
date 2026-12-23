@@ -50,7 +50,7 @@ UNSUPPORTED = (
 )
 OTHER_BOUNDARIES = (
     ('struct S{};inline extern S value;', 'cpp.unsupported.inline-declarations'),
-    ('struct S{};thread_local extern S value;', 'cpp.unsupported.syntax'),
+    ('struct S{};thread_local extern S value;', 'cpp.unsupported.static-class-lifetime'),
     ('template<class T>extern T value;', 'cpp.unsupported.variable-templates'),
     ('struct S{};void f(){extern S value;}', 'cpp.unsupported.syntax'),
 )

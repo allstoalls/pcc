@@ -1,8 +1,8 @@
 """Templates with one parameter pack ([temp.variadic]).
 
-A class or alias template's pack is its last parameter, of types or of constants of one
-integral or enumeration type. The body of the template is kept as tokens and
-bound for each specialization (retained_class_templates.py), where the pack
+The pack of a class, alias or variable template is its last parameter, of types or of
+constants of one integral or enumeration type. The body of the template is kept as tokens and
+bound for each specialization (retained_class_templates.py, retained_variable_templates.py), where the pack
 names the remaining arguments. `sizeof...(P)`, an expansion `pattern...` in a
 braced list and `P...` in a template argument list read them. A partial
 specialization can end its own argument list with its pack.
@@ -57,6 +57,10 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
         parse_alias(parser, parameters, parent, member_definition, pack=(pack, pack_type))
         return
     if parser._peek().value not in ("class", "struct"):
+        from pcc.frontends.cpp import retained_variable_templates
+        if retained_variable_templates.pack_definition_ahead(parser, member_definition, parent):
+            retained_variable_templates.parse_definition(parser, parameters, parent, (pack, pack_type))
+            return
         if member_definition is None and _declared_only(parser):
             _declare_only(parser, parent)
             return
