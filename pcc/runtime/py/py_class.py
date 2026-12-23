@@ -77,6 +77,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_FLAG_GC_MALLOC_ALLOC,
+    PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_IMMORTAL,
     PYPROPERTYOBJECT_FDEL_OFFSET,
     PYPROPERTYOBJECT_FGET_OFFSET,
@@ -186,6 +187,12 @@ define_global_ptr_null("pcc_set_namespace")
 define_global_i32("pcc_builtin_namespaces_registered", 0)
 define_global_i32("pcc_class_construct_owned_frame_map", 5)
 define_global_i32("pcc_class_construct_borrowed_frame_map", -2)
+# Every finished class, oldest first, for type.__subclasses__. The entries are
+# addresses, not owners: py_class_dealloc takes a class out before its memory
+# goes. The graph lock guards the array, its count and its capacity.
+define_global_ptr_null("pcc_class_list")
+define_global_i64("pcc_class_list_count", 0)
+define_global_i64("pcc_class_list_capacity", 0)
 
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -301,6 +308,10 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
 py_exc_has_member = extern("py_exc_has_member", (c_ptr, c_ptr), c_int64)
 py_exc_bind_keywords = extern("py_exc_bind_keywords", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -3114,9 +3125,12 @@ def py_class_metaclass_call(cls, args, kwargs):
 
 
 def _class_bases_tuple(cls):
-    """NEW tuple: ``cls.__bases__``, ``(object,)`` for a class without bases."""
+    """NEW tuple: ``cls.__bases__``, ``(object,)`` for a class without bases
+    and empty for object itself."""
     n_bases: int = load_i32(cls, PYCLASSOBJECT_N_BASES_OFFSET)
     bases = load_ptr(cls, PYCLASSOBJECT_BASES_OFFSET)
+    if ptr_eq(cls, global_load_ptr("py_object_root_cache")) != 0:
+        return py_tuple_new(0)
     if n_bases <= 0 or ptr_is_null(bases) != 0:
         result = py_tuple_new(1)
         if ptr_is_null(result) == 0:
@@ -3192,7 +3206,10 @@ def py_class_getattr(cls, name):
             return meta_attr
     method = py_class_lookup(cls, name)
     if ptr_is_null(method) == 0:
-        py_incref(method)
+        # __name__ and __mro__ are made for each reading; the others belong
+        # to the class.
+        if _cstr_is_dunder_name(name) == 0 and _cstr_is_dunder_mro(name) == 0:
+            py_incref(method)
         return method
     if py_err_occurred() == 0 and py_class_derives_type(cls) != 0:
         # type's own methods come before object's: type.__init__.
@@ -3214,7 +3231,7 @@ def py_class_getattr(cls, name):
             return _builtin_type_name_part(cls, 1)
         if _strs_eq(name, cstr("__qualname__")) != 0:
             return _builtin_type_name_part(cls, 0)
-    if py_err_occurred() == 0 and _type_check_member_name(name) != 0:
+    if py_err_occurred() == 0 and _type_method_name(name) != 0:
         # Any other class binds them (its metaclass is type), as no class or
         # metaclass before type defines them.
         type_member = _type_namespace_get(name)
@@ -3408,6 +3425,53 @@ def py_class_attrs_retarget(source, destination) -> int:
     return 0
 
 
+def _class_solid_base(cls):
+    """The class of ``cls``'s MRO that its instance layout comes from: the
+    first builtin type, or a class with non-empty ``__slots__`` (CPython's
+    solid_base)."""
+    root = global_load_ptr("py_object_root_cache")
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_eq(m, root) == 0 and _mro_entry_is_builtin(m) != 0:
+            return m
+        if (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+            if load_i32(m, PYCLASSOBJECT_N_FIELDS_OFFSET) > 0:
+                return m
+        index = index + 1
+    return root
+
+
+def _mro_entry_is_builtin(m) -> int:
+    return 1 if (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0 else 0
+
+
+def _class_best_base(cls):
+    """``cls.__base__``, borrowed: the base with the most derived layout, the
+    first of them; None for object itself."""
+    n_bases: int = load_i32(cls, PYCLASSOBJECT_N_BASES_OFFSET)
+    bases = load_ptr(cls, PYCLASSOBJECT_BASES_OFFSET)
+    if n_bases <= 0 or ptr_is_null(bases) != 0:
+        if ptr_eq(cls, global_load_ptr("py_object_root_cache")) != 0:
+            return global_load_ptr("py_None")
+        return py_subs_object_root()
+    best = pcc_gc_load_ptr(cls, bases)
+    if n_bases == 1:
+        return best
+    winner = _class_solid_base(best)
+    index: int = 1
+    while index < n_bases:
+        base = pcc_gc_load_ptr(cls, ptr_add(bases, index * C_POINTER_SIZE))
+        solid = _class_solid_base(base)
+        if ptr_eq(solid, winner) == 0 and _class_mro_holds(solid, winner) != 0:
+            winner = solid
+            best = base
+        index = index + 1
+    return best
+
+
 @c_abi_export("py_class_lookup")
 def py_class_lookup(cls, name):
     if not _ptr_is_class(cls):
@@ -3435,11 +3499,7 @@ def py_class_lookup(cls, name):
             i = i + 1
         return t
     if _strs_eq(name, cstr("__base__")) != 0:
-        n_bases: int = load_i32(cls, PYCLASSOBJECT_N_BASES_OFFSET)
-        bases = load_ptr(cls, PYCLASSOBJECT_BASES_OFFSET)
-        if n_bases <= 0 or ptr_is_null(bases) != 0:
-            return global_load_ptr("py_None")
-        return pcc_gc_load_ptr(cls, bases)
+        return _class_best_base(cls)
     return _class_lookup_in_mro(cls, name)
 
 
@@ -5908,24 +5968,64 @@ def _type_delattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _type_store_entry(args, cstr("__delattr__"), 1)
 
 
-def _type_check_member_name(name) -> int:
-    if _strs_eq(name, cstr("__instancecheck__")) != 0:
-        return 1
-    if _strs_eq(name, cstr("__subclasscheck__")) != 0:
-        return 1
-    return 0
+def _type_no_arguments(slots, name) -> int:
+    """0 when a method of type got nothing besides the class; the error names
+    the class, as for a method bound to it."""
+    receiver = load_ptr(slots, 0)
+    owner = cstr("type")
+    if _ptr_is_class(receiver):
+        owner = load_ptr(receiver, PYCLASSOBJECT_NAME_OFFSET)
+    return _member_call_check(slots, owner, name, 1, 0)
+
+
+def _type_subclasses_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # type.__subclasses__(cls)
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    name = cstr("__subclasses__")
+    if _type_receiver_check(slots, 1, name) != 0 and _type_no_arguments(slots, name) == 0:
+        result = _class_subclasses(load_ptr(slots, 0))
+    _object_call_release(slots)
+    return result
+
+
+def _type_mro_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # type.mro(cls): the method resolution order as a new list.
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _type_receiver_check(slots, 1, cstr("mro")) != 0 and _type_no_arguments(slots, cstr("mro")) == 0:
+        order = py_obj_getattr(load_ptr(slots, 0), cstr("__mro__"))
+        if ptr_is_null(order) == 0:
+            result = py_list_new(0)
+            count: int = py_tuple_len(order)
+            index: int = 0
+            while index < count and ptr_is_null(result) == 0:
+                entry = py_tuple_get(order, index)
+                py_list_append(result, entry)
+                py_decref(entry)
+                index = index + 1
+            py_decref(order)
+    _object_call_release(slots)
+    return result
+
+
+def _type_method_name(name) -> int:
+    """Whether ``name`` is a method of type that every class reads bound."""
+    return _names_contain(cstr(" __instancecheck__ __subclasscheck__ __subclasses__ mro "), name)
 
 
 def _type_namespace_get(name):
     """A NEW member of builtin type's namespace, or NULL: ``__call__``,
     ``__init__``, ``__setattr__`` and ``__delattr__``, which super() reaches
-    from a metaclass, and ``__instancecheck__`` and ``__subclasscheck__``, which
-    every class also reads as an attribute."""
+    from a metaclass, and the methods every class also reads as an attribute
+    (_type_method_name)."""
     is_call: int = _strs_eq(name, cstr("__call__"))
     is_store: int = _strs_eq(name, cstr("__setattr__"))
     is_delete: int = _strs_eq(name, cstr("__delattr__"))
     is_init: int = _strs_eq(name, cstr("__init__"))
-    if is_call + is_store + is_delete + is_init == 0 and _type_check_member_name(name) == 0:
+    if is_call + is_store + is_delete + is_init == 0 and _type_method_name(name) == 0:
         return null()
     captures = _object_member_captures(cstr("self"))
     if ptr_is_null(captures) != 0:
@@ -5941,8 +6041,12 @@ def _type_namespace_get(name):
         function = py_func_new_bound(_type_delattr_entry, captures, cstr("__delattr__"), null())
     elif _strs_eq(name, cstr("__instancecheck__")) != 0:
         function = py_func_new_bound(_type_instancecheck_entry, captures, cstr("__instancecheck__"), null())
-    else:
+    elif _strs_eq(name, cstr("__subclasscheck__")) != 0:
         function = py_func_new_bound(_type_subclasscheck_entry, captures, cstr("__subclasscheck__"), null())
+    elif _strs_eq(name, cstr("__subclasses__")) != 0:
+        function = py_func_new_bound(_type_subclasses_entry, captures, cstr("__subclasses__"), null())
+    else:
+        function = py_func_new_bound(_type_mro_entry, captures, cstr("mro"), null())
     py_decref(captures)
     return function
 
@@ -8555,10 +8659,157 @@ def py_class_abort_definition_slots(class_slot: c_ptr) -> None:
     pcc_gc_frame_leave(error)
 
 
+def _class_list_add(cls) -> int:
+    """Enter a finished class in the class list; -1 without memory."""
+    pcc_py_gc_minor_graph_lock()
+    classes = global_load_ptr("pcc_class_list")
+    count: int = load_i64(global_addr("pcc_class_list_count"), 0)
+    capacity: int = load_i64(global_addr("pcc_class_list_capacity"), 0)
+    if count == capacity:
+        capacity = 128 if capacity == 0 else capacity + capacity
+        classes = realloc(classes, capacity * C_POINTER_SIZE)
+        if ptr_is_null(classes) != 0:
+            pcc_py_gc_minor_graph_unlock()
+            return -1
+        global_store_ptr("pcc_class_list", classes)
+        store_i64(global_addr("pcc_class_list_capacity"), 0, capacity)
+    store_ptr(classes, count * C_POINTER_SIZE, cls)
+    store_i64(global_addr("pcc_class_list_count"), 0, count + 1)
+    pcc_py_gc_minor_graph_unlock()
+    return 0
+
+
+def _class_list_remove(cls) -> None:
+    """Take a dying class out of the class list, if it was finished. The
+    search starts at the youngest: classes that die are mostly young."""
+    pcc_py_gc_minor_graph_lock()
+    classes = global_load_ptr("pcc_class_list")
+    count: int = load_i64(global_addr("pcc_class_list_count"), 0)
+    place: int = count - 1
+    while place >= 0 and ptr_eq(load_ptr(classes, place * C_POINTER_SIZE), cls) == 0:
+        place = place - 1
+    if place >= 0:
+        memmove(ptr_add(classes, place * C_POINTER_SIZE), ptr_add(classes, (place + 1) * C_POINTER_SIZE),
+                (count - place - 1) * C_POINTER_SIZE)
+        store_i64(global_addr("pcc_class_list_count"), 0, count - 1)
+    pcc_py_gc_minor_graph_unlock()
+
+
+def _class_retain_live(cls) -> int:
+    """Take a reference to a listed class unless its last one is gone. The
+    caller holds the graph lock, so the class is still in memory."""
+    flags: int = atomic_load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET, "acquire")
+    if (flags & PY_FLAG_IMMORTAL) != 0:
+        return 1
+    if (flags & PY_FLAG_GC_DEALLOCATING) != 0:
+        return 0
+    while True:
+        references: int = atomic_load_i64(cls, PYOBJECTHEADER_REFCOUNT_OFFSET, "relaxed")
+        if references <= 0:
+            return 0
+        if atomic_cas_i64(cls, PYOBJECTHEADER_REFCOUNT_OFFSET, references, references + 1,
+                          "relaxed", "relaxed") == references:
+            return 1
+
+
+def _class_has_direct_base(cls, base) -> int:
+    """Whether ``base`` is in ``cls.__bases__``."""
+    count: int = load_i32(cls, PYCLASSOBJECT_N_BASES_OFFSET)
+    bases = load_ptr(cls, PYCLASSOBJECT_BASES_OFFSET)
+    if count <= 0 or ptr_is_null(bases) != 0:
+        return 1 if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0 and ptr_eq(cls, base) == 0 else 0
+    index: int = 0
+    while index < count:
+        if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(bases, index * C_POINTER_SIZE)), base) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+def _exception_class_index(cls) -> int:
+    """The index of a builtin exception class in py_exc_classes, else -1."""
+    index: int = 0
+    while index < 65:
+        if ptr_eq(load_ptr(global_addr("py_exc_classes"), index * C_POINTER_SIZE), cls) != 0:
+            return index
+        index = index + 1
+    return -1
+
+
+def _append_exception_subclasses(result, cls) -> int:
+    """Append the builtin exception classes based on ``cls``. The runtime makes
+    each when it is first used; CPython lists its static ones by name."""
+    last = null()
+    while True:
+        found = null()
+        index: int = 0
+        while index < 65:
+            candidate = py_exc_builtin_class(index)
+            if ptr_is_null(candidate) != 0:
+                return -1
+            name = load_ptr(candidate, PYCLASSOBJECT_NAME_OFFSET)
+            if (_class_has_direct_base(candidate, cls) != 0
+                    and (ptr_is_null(last) != 0 or strcmp(name, last) > 0)
+                    and (ptr_is_null(found) != 0
+                         or strcmp(name, load_ptr(found, PYCLASSOBJECT_NAME_OFFSET)) < 0)):
+                found = candidate
+            index = index + 1
+        if ptr_is_null(found) != 0:
+            return 0
+        py_list_append(result, found)
+        if py_err_occurred() != 0:
+            return -1
+        last = load_ptr(found, PYCLASSOBJECT_NAME_OFFSET)
+
+
+def _class_subclasses(cls):
+    """NEW list: the live classes whose bases include ``cls``, oldest first."""
+    result = py_list_new(0)
+    if ptr_is_null(result) != 0:
+        return null()
+    is_exception: int = 1 if _exception_class_index(cls) >= 0 else 0
+    if is_exception != 0 and _append_exception_subclasses(result, cls) != 0:
+        py_decref(result)
+        return null()
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_int")) != 0:
+        # bool is made when it is first used, too.
+        py_decref(py_builtin_type_for_tag(PY_TYPE_BOOL))
+    pcc_py_gc_minor_graph_lock()
+    classes = global_load_ptr("pcc_class_list")
+    count: int = load_i64(global_addr("pcc_class_list_count"), 0)
+    held = malloc((count + 1) * C_POINTER_SIZE)
+    n_held: int = 0
+    index: int = 0
+    while index < count and ptr_is_null(held) == 0:
+        candidate = load_ptr(classes, index * C_POINTER_SIZE)
+        if (_class_has_direct_base(candidate, cls) != 0
+                and (is_exception == 0 or _exception_class_index(candidate) < 0)
+                and _class_retain_live(candidate) != 0):
+            store_ptr(held, n_held * C_POINTER_SIZE, candidate)
+            n_held = n_held + 1
+        index = index + 1
+    pcc_py_gc_minor_graph_unlock()
+    if ptr_is_null(held) != 0:
+        py_raise_owned(py_exc_new(19, cstr("subclass list allocation failed")))
+    index = 0
+    while index < n_held:
+        candidate = load_ptr(held, index * C_POINTER_SIZE)
+        if py_err_occurred() == 0:
+            py_list_append(result, candidate)
+        py_decref(candidate)
+        index = index + 1
+    free(held)
+    if py_err_occurred() != 0:
+        py_decref(result)
+        return null()
+    return result
+
+
 @c_abi_export("py_class_dealloc")
 def py_class_dealloc(o) -> None:
     if ptr_is_null(o) != 0:
         return
+    _class_list_remove(o)
     attrs = pcc_gc_load_ptr(o, ptr_add(o, PYCLASSOBJECT_ATTRS_OFFSET))
     if ptr_is_null(attrs) == 0:
         store_ptr(o, PYCLASSOBJECT_ATTRS_OFFSET, null())
@@ -9332,6 +9583,9 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     doc_slot = ptr_add(roots, 4 * C_POINTER_SIZE)
     pcc_gc_store_root(doc_slot, global_load_ptr("py_None"))
     if py_class_write_namespace_slots(roots, cstr("__doc__"), doc_slot, 0) != 0:
+        return _class_construct_finish(roots, borrowed, 0)
+    if _class_list_add(pcc_gc_load_ptr(null(), roots)) != 0:
+        py_raise_owned(py_exc_new(19, cstr("class list allocation failed")))
         return _class_construct_finish(roots, borrowed, 0)
     # A class is a collectable container, as a CPython heap type is: its
     # namespace usually refers back to it (methods, __class__ cells).
@@ -12817,8 +13071,6 @@ py_range_getitem = extern("py_range_getitem", (c_ptr, c_ptr), c_ptr)
 py_range_contains = extern("py_range_contains", (c_ptr, c_ptr), c_int64)
 py_range_count = extern("py_range_count", (c_ptr, c_ptr), c_ptr)
 py_range_index = extern("py_range_index", (c_ptr, c_ptr), c_ptr)
-py_list_new = extern("py_list_new", (c_int64,), c_ptr)
-py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_tuple_from_list = extern("py_tuple_from_list", (c_ptr,), c_ptr)
 
 
@@ -12997,7 +13249,6 @@ def py_tuple_subclass_new(cls, args, kwargs):
     return pcc_gc_take_slot(output)
 
 
-py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
 py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int64)
 py_obj_isinstance_real = extern("py_obj_isinstance_real", (c_ptr, c_ptr), c_int64)

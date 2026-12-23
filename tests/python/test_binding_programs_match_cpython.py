@@ -23,6 +23,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "attribute_store_hooks",
     "bytearray_members",
     "class_receivers",
+    "class_relations",
     "closure_context_managers",
     "collections_abc_checks",
     "collections_abc_mixins",
