@@ -3072,6 +3072,12 @@ class GeneratorLoweringMixin:
             )
         none_gv = declare_runtime_global(self.module, "py_None")
         none_obj = self.builder.load(none_gv, name=self._fresh("gen.none"))
+        empties_operands = bulk_frame_init and self._generator_frame_helper("set").name == "py_gen_frame_set"
+        if empties_operands and len(frame_names) > source_frame_count:
+            self.builder.call(
+                self.runtime["py_gen_frame_empty_from"],
+                [frame, ir.Constant(_I64, source_frame_count)],
+            )
         for frame_index, name in enumerate(frame_names):
             arg_entry = arg_by_name.get(name)
             cell = None
@@ -3080,6 +3086,8 @@ class GeneratorLoweringMixin:
                     # An unpublished call result is NULL, not the Python None
                     # object. The slot-call ABI requires an actually empty
                     # destination on first entry and after suspension.
+                    if empties_operands:
+                        continue
                     obj = ir.Constant(_CSTR, None)
                 elif bulk_frame_init:
                     continue
@@ -3272,6 +3280,8 @@ class GeneratorLoweringMixin:
                 name=self._fresh("gen.entry.state"),
             )
 
+        receiver_name = fd.args[0].name if fd.args else ""
+        receiver_type = _resume_receiver_type(self, fd, class_info, method_kind)
         frame_slots: dict[str, tuple[int, ir.Value]] = {}
         for idx, local_name in enumerate(frame_names):
             # Root registration is hoisted ahead of the first application
@@ -3280,8 +3290,6 @@ class GeneratorLoweringMixin:
             # the later parameter/None/restored-owner stores retain their order.
             slot = self._alloca_in_entry(
                 _CSTR, name=f"{local_name}.addr", init_null=True,
-        receiver_name = fd.args[0].name if fd.args else ""
-        receiver_type = _resume_receiver_type(self, fd, class_info, method_kind)
             )
             if first_entry_init and local_name not in argument_names:
                 # The private factory filled these slots with immortal None.

@@ -1697,6 +1697,8 @@ void      py_gen_frame_set(PyObject *frame, int64_t index, PyObject *value);
  * unchanged. On 0 reload the caller root and retain the serial setter/error
  * sequence. Managed generator terminal lowering may try this primitive. */
 int64_t py_gen_frame_clear_group(PyObject *frame, int64_t start, int64_t count);
+/* Empty the cells from start on in a frame its factory just filled with None. */
+void      py_gen_frame_empty_from(PyObject *frame, int64_t start);
 /* Save compiler-owned, rooted local slots. Returns 0 without mutation when
  * the collector/frame is not eligible; callers retain their ordinary path. */
 int64_t py_gen_frame_save(PyObject *frame, void *slot_addresses, int64_t slot_count);

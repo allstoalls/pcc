@@ -318,27 +318,6 @@ def py_list_loop_item(lst: c_ptr, i: int) -> c_ptr:
     return result
 
 
-
-@c_abi_export("py_gen_frame_take_group")
-def py_gen_frame_take_group(lst: c_ptr, start: int, count: int, outputs: c_ptr) -> int:
-    """Decline the bounded group move: return 0 without consuming a cell.
-
-    The caller reloads its frame root and takes the cells one by one. Only
-    the retired relocating protocol took a group here.
-    """
-    return 0
-
-
-@c_abi_export("py_gen_frame_clear_group")
-def py_gen_frame_clear_group(lst: c_ptr, start: int, count: int) -> int:
-    """Decline the bounded group clear: return 0 and change no cell.
-
-    The caller reloads its frame owner and uses the serial setters, in their
-    error order. Only the retired relocating protocol cleared a group here.
-    """
-    return 0
-
-
 pcc_list_body_py_list_getitem = extern(
     "pcc_list_body_py_list_getitem", (c_ptr, c_int64), c_ptr
 )

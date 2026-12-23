@@ -214,6 +214,87 @@ def py_gen_frame_take(frame, index: int):
     return value
 
 
+_GEN_FRAME_GROUP_MAX = 16
+
+
+def _inline_frame_cells(frame, start: int, count: int):
+    """The first of ``count`` cells of an inline frame, or NULL when they are
+    not 2 to 16 cells of one."""
+    if ptr_is_null(frame) != 0 or is_tagged_int(frame) != 0:
+        return null()
+    if load_i32(frame, 8) != PY_TYPE_GEN or (load_i32(frame, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) == 0:
+        return null()
+    if start < 0 or count < 2 or count > _GEN_FRAME_GROUP_MAX:
+        return null()
+    if start > load_i64(frame, PYINLINEGENOBJECT_LENGTH_OFFSET) - count:
+        return null()
+    return ptr_add(frame, PYINLINEGENOBJECT_ITEMS_OFFSET + start * C_POINTER_SIZE)
+
+
+@c_abi_export("py_gen_frame_take_group")
+def py_gen_frame_take_group(frame, start: int, count: int, outputs) -> int:
+    """Move the owners out of consecutive cells, as py_gen_frame_take does
+    one. 0 moved none: the caller reloads its frame and takes them singly.
+
+    Each value reaches its rooted, empty output before its cell is emptied,
+    so a marker always finds it in one of the two.
+    """
+    cells = _inline_frame_cells(frame, start, count)
+    if ptr_is_null(cells) != 0 or ptr_is_null(outputs) != 0:
+        return 0
+    offset: int = 0
+    end: int = count * C_POINTER_SIZE
+    while offset < end:
+        store_ptr(outputs, offset, load_ptr(cells, offset))
+        store_ptr(cells, offset, null())
+        offset = offset + C_POINTER_SIZE
+    return 1
+
+
+@c_abi_export("py_gen_frame_clear_group")
+def py_gen_frame_clear_group(frame, start: int, count: int) -> int:
+    """Store None in consecutive cells that own nothing: NULL, a tagged int
+    or None. 0 changed none, because a cell owns an object: the caller
+    clears them singly, in the order that runs their finalizers.
+    """
+    cells = _inline_frame_cells(frame, start, count)
+    if ptr_is_null(cells) != 0:
+        return 0
+    none = global_load_ptr("py_None")
+    offset: int = 0
+    end: int = count * C_POINTER_SIZE
+    while offset < end:
+        held = load_ptr(cells, offset)
+        if ptr_is_null(held) == 0 and is_tagged_int(held) == 0 and ptr_eq(held, none) == 0:
+            return 0
+        offset = offset + C_POINTER_SIZE
+    offset = 0
+    while offset < end:
+        store_ptr(cells, offset, none)
+        offset = offset + C_POINTER_SIZE
+    return 1
+
+
+@c_abi_export("py_gen_frame_empty_from")
+def py_gen_frame_empty_from(frame, start: int) -> None:
+    """Empty the cells from ``start`` on in a frame its factory just made.
+
+    A new frame is filled with None, which is what an unbound local reads.
+    An operand cell has to be empty instead: NULL is no result yet.
+    """
+    length: int = py_gen_frame_len(frame)
+    index: int = start
+    if ptr_is_null(frame) == 0 and load_i32(frame, 8) == PY_TYPE_GEN:
+        # The factory's None owns nothing.
+        while index < length:
+            store_ptr(frame, PYINLINEGENOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE, null())
+            index = index + 1
+        return
+    while index < length:
+        py_gen_frame_set(frame, index, null())
+        index = index + 1
+
+
 @c_abi_export("py_gen_frame_set")
 def py_gen_frame_set(frame, index: int, value) -> None:
     """Retaining frame store; caller keeps the private frame alive.
