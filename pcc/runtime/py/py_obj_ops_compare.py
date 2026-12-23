@@ -651,6 +651,10 @@ def py_obj_abs(o):
         magnitude = pcc_capi_cext_unary_number(o, 64)
         if ptr_is_null(magnitude) == 0 or py_err_occurred() != 0:
             return magnitude
+        # abs() reads a C type's nb_absolute and nothing else. A type below
+        # str has no number slots of a second base, whose __abs__ a lookup
+        # along the MRO would still find.
+        return _abs_operand_error(o)
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
         r = py_user_abs_dispatch(o)
         if ptr_is_null(r) == 0:
