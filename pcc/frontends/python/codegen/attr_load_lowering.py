@@ -653,6 +653,7 @@ class AttrLoadLoweringMixin:
             ret_ty = method_fn.function_type.return_type
             if isinstance(ret_ty, ir.VoidType):
                 self.builder.call(method_fn, forwarded)
+                marshal.emit_null_return_if_raised(self.builder, self.runtime, adapter)
                 none_gv = declare_runtime_global(self.module, "py_None")
                 self.builder.ret(self.builder.load(none_gv, name="none"))
             else:
@@ -660,6 +661,7 @@ class AttrLoadLoweringMixin:
                 if isinstance(ret_ty, ir.PointerType):
                     self.builder.ret(result)
                 else:
+                    marshal.emit_null_return_if_raised(self.builder, self.runtime, adapter)
                     boxed = marshal.marshal_to_object(
                         self.builder,
                         self.module,

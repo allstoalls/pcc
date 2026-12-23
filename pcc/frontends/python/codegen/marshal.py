@@ -769,3 +769,22 @@ __all__ = [
     "marshal_to_object",
     "marshal_from_object",
 ]
+
+
+def emit_null_return_if_raised(builder: ir.IRBuilder, runtime: Mapping, function: ir.Function) -> None:
+    """Return NULL from an object adapter whose native callee raised.
+
+    A callee that returns nothing or a machine scalar has no value that means
+    "raised". Its adapter does: callers of an object callable read NULL as the
+    exception, and take ``None`` or a boxed zero for a result.
+    """
+    pending = builder.call(runtime["py_err_occurred"], [], name="callee.raised")
+    raised = function.append_basic_block(name="callee.raise")
+    returned = function.append_basic_block(name="callee.returned")
+    builder.cbranch(
+        builder.icmp_signed("!=", pending, ir.Constant(_I64, 0), name="callee.raised.flag"),
+        raised, returned,
+    )
+    builder.position_at_end(raised)
+    builder.ret(ir.Constant(function.function_type.return_type, None))
+    builder.position_at_end(returned)

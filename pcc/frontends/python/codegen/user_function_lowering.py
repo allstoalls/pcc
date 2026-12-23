@@ -2594,6 +2594,7 @@ class UserFunctionLoweringMixin:
             for owned in owned_inputs:
                 self._gc_release(owned, "native_adapter_input")
             self._try_err_block = None
+            marshal.emit_null_return_if_raised(self.builder, self.runtime, self.current_function)
             none_gv = declare_runtime_global(self.module, "py_None")
             self.builder.ret(self.builder.load(none_gv, name="none"))
         else:
@@ -2604,6 +2605,7 @@ class UserFunctionLoweringMixin:
             if isinstance(ret_ty, ir.PointerType):
                 self.builder.ret(result)
             else:
+                marshal.emit_null_return_if_raised(self.builder, self.runtime, self.current_function)
                 boxed = self._emit_valueclass_payload_to_object(
                     result,
                     return_ty or DynType(name="dyn"),
