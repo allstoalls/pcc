@@ -380,3 +380,20 @@ def test_program_below_a_checkout_does_not_compile_the_extern_declarations(tmp_p
     targets = closure._top_level_import_targets(
         str(root), "from pcc.extern import extern\n", top_level_only=True, importer_src=importer)
     assert "pcc.extern" in [name for _, name in targets]
+
+
+def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_path):
+    """time uses pcc.stdlib._structseq, a module of the compiler's package.
+
+    Its ``from pcc.extern import ...`` counted as a same-package import, so a
+    two-line program compiled pcc.extern, types, re, os and 20 more modules.
+    """
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    program = tmp_path / "prog.py"
+    program.write_text("import time\nprint(time.time_ns() > 0)\n")
+    modules = closure._prepare_multi_source_compile_closure(
+        [str(program)], ["prog"], ir_scaffold_mode="on", recursive_stdlib=True,
+        entry_module="prog")[1]
+    assert {"prog", "time", "pcc.stdlib._structseq", "sys"} <= set(modules)
+    assert not {"pcc.extern", "types", "re", "os"} & set(modules)

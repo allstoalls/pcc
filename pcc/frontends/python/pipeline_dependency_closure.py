@@ -522,6 +522,12 @@ def _package_import_targets(
                 if package_attribute_needed:
                     candidate_mods.insert(0, _join_dotted_parts(base_pkg))
         elif module_name and include_same_package_absolute:
+            if module_name == "pcc.extern" and _native_stdlib_root_for_path(src_path) is not None:
+                # The compiler consumes a stdlib port's extern declarations,
+                # as _top_level_import_targets does. pcc.stdlib._structseq
+                # shares the compiler's package, so every program importing
+                # time compiled pcc.extern, and with it types, re and os.
+                continue
             mod_parts = module_name.split(".")
             if mod_parts and mod_parts[0] == package_root:
                 candidate_mods.append(module_name)
