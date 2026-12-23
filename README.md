@@ -62,7 +62,7 @@ sets three levels. Each includes the ones before it.
 | Value types | Local variables, arguments and return values can stay unboxed. An `int` field is 64 bits wide. Some conversions to objects are incomplete. |
 | GPU | Python kernels run on Apple silicon through Metal, in programs compiled by pcc0. |
 | Proofs | The checker accepts proofs about models of the collector. It runs on CPython and is not yet compiled by pcc. |
-| Performance | Annotated number loops run 2–3 times faster than on CPython. Dictionaries, closures, text and objects run about 1.5–3 times slower. See the [measurements](#performance). |
+| Performance | Annotated number loops run 2–3 times faster than on CPython. Dictionaries, closures, text and objects run about 1.5–3.5 times slower. See the [measurements](#performance). |
 | C | Single files, multi-file programs and Makefile projects compile. The tests build SQLite, zlib and PCRE. |
 | C++, Go, Rust and Java | Small single-file programs compile on macOS arm64. |
 
@@ -316,14 +316,14 @@ CPython 3.15.0 on 2026-12-23 on an M2 Max:
 
 | Program | CPU time relative to CPython |
 |---|---|
-| Starting and exiting | 0.18 |
+| Starting and exiting | 0.22 |
 | Loop over annotated integers | 0.35 |
-| Loop over annotated floats | 0.42 |
-| Recursive function calls | 1.14 |
-| Dictionary insertions | about 1.6 |
-| Calling closures from a list | about 1.8 |
-| Text formatting, splitting and sorting | about 2.1 |
-| Creating objects and calling methods | about 2.8 |
+| Loop over annotated floats | 0.40 |
+| Recursive function calls | 1.13 |
+| Dictionary insertions | 1.53 |
+| Calling closures from a list | 1.83 |
+| Text formatting, splitting and sorting | 2.19 |
+| Creating objects and calling methods | 3.53 |
 
 Below 1, pcc is faster. The [full results](docs/performance/python-programs-2026-12-23.md)
 list the programs, the conditions and the command to repeat the run. The goal
