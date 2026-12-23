@@ -9641,8 +9641,7 @@ class ClassLowering:
                     if found is not None:
                         return found
         # Dict-subclass inherited methods (collections.Counter.get, ...) are
-        # not statically declared anywhere — the ``dict`` base is dropped from
-        # the native MRO — but the runtime resolves them per-instance via
+        # not statically declared anywhere, but the runtime resolves them per-instance via
         # py_dict_subclass_getattr. Report them as known-with-no-static-global
         # (``(None, DynType)``) so ``_class_attr_needs_runtime_lookup`` routes
         # ``obj.get(...)`` through py_obj_getattr + py_obj_call instead of

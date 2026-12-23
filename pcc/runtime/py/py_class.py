@@ -1946,9 +1946,9 @@ def py_class_number_base(cls) -> int:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float and bytes ``cls``'s MRO holds:
-    each keeps its value in the one appended payload owner, so two
-    conflict."""
+    """How many of str, tuple, int, float, bytes, dict, list and set
+    ``cls``'s MRO holds: each keeps its value or its items in the one
+    appended payload owner, so two conflict."""
     if not _ptr_is_class(cls):
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -1958,10 +1958,20 @@ def _class_payload_bases(cls) -> int:
     while index < n_mro:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
-                or tag == PY_TYPE_BYTES):
+                or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET):
             count = count + 1
         index = index + 1
     return count
+
+
+def _class_reserve_payload(cls) -> None:
+    """Give the instances of a new class the payload owner, if py_class_new
+    did not see a builtin in its MRO."""
+    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
+    if n_fields < 0:
+        n_fields = 0
+    if _instance_storage_slot_count(cls) < n_fields + 2:
+        store_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, PYINSTANCEOBJECT_SIZE + (n_fields + 2) * C_POINTER_SIZE)
 
 
 def _class_has_exception_base(cls) -> int:
@@ -1969,8 +1979,8 @@ def _class_has_exception_base(cls) -> int:
     BaseException state (args aside: cause, context, the suppress flag and
     the traceback records) in a native exception object held in the
     appended payload owner, as CPython keeps it in the PyBaseExceptionObject
-    layout, so an exception base conflicts with a str, tuple, int or float
-    one. While BaseException itself is being built no class derives from
+    layout, so an exception base conflicts with any of those builtins.
+    While BaseException itself is being built no class derives from
     it yet, so the lookup never builds it."""
     base = py_exc_builtin_class_if_made(0)  # PY_EXC_BASE
     if ptr_is_null(base) != 0 or not _ptr_is_class(cls):
@@ -2007,13 +2017,15 @@ def _instance_exc_member(cls, name) -> int:
         return 0
     if ptr_is_null(_class_lookup_in_mro(cls, name)) == 0:
         return 0
-    if ptr_is_null(_class_attr_lookup_in_mro(cls, name)) == 0:
+    attribute = _class_attr_lookup_in_mro(cls, name)
+    if ptr_is_null(attribute) == 0:
+        py_decref(attribute)
         return 0
     return 1
 
 
 def _instance_builtin_payload_slot(inst, cls):
-    # The immutable builtin payload follows the pre-existing reserved owner.
+    # The builtin payload follows the pre-existing reserved owner.
     count: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) + 1
     if count < 1:
         count = 1
@@ -2144,7 +2156,13 @@ def py_tuple_check(value) -> int:
 
 @c_abi_export("py_instance_copy_builtin_payload")
 def py_instance_copy_builtin_payload(source, destination) -> None:
+    """Give a copy the immutable value a str, tuple, int, float or bytes
+    subclass instance holds. The items of a dict, list or set subclass are
+    copied one by one (py_pickle_copy_runtime)."""
     if not _ptr_is_instance(source) or not _ptr_is_instance(destination):
+        return
+    if (load_i32(load_ptr(source, PYINSTANCEOBJECT_CLS_OFFSET), PYOBJECTHEADER_FLAGS_OFFSET)
+            & (PY_FLAG_CLASS_DICT_SUBCLASS | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS)) != 0:
         return
     if _class_has_exception_base(load_ptr(source, PYINSTANCEOBJECT_CLS_OFFSET)) != 0:
         # An exception's payload is its mutable BaseException state, which
@@ -6774,8 +6792,69 @@ def _object_sizeof_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _slot_state(receiver, cls):
+    """A NEW dict of the bound ``__slots__`` of an instance, those of the most
+    derived class first, as copyreg._slotnames lists them; NULL when none is
+    bound, or with an exception on failure."""
+    state = null()
+    value_out = stack_alloc(C_POINTER_SIZE)
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        n_slots: int = 0
+        if (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_CLASS_SLOTS_ONLY | _SLOT_FIELDS_CLASS_FLAG)) != 0:
+            n_slots = load_i32(owner, PYCLASSOBJECT_N_FIELDS_OFFSET)
+        names = load_ptr(owner, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+        position: int = 0
+        while position < n_slots:
+            name = load_ptr(names, position * C_POINTER_SIZE)
+            field: int = _lookup_field_index(cls, name)
+            store_ptr(value_out, 0, null())
+            # A layout repeats the slots of the bases: they come on their turn.
+            if field >= 0 and _slot_of_later_base(cls, index, name) == 0:
+                if _instance_field_load(receiver, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE,
+                                        value_out) != 0:
+                    if ptr_is_null(state) == 0:
+                        py_decref(state)
+                    return null()
+            value = load_ptr(value_out, 0)
+            if ptr_is_null(value) == 0:
+                if ptr_is_null(state) != 0:
+                    state = py_dict_new()
+                key = _field_name_key(owner, position)
+                if ptr_is_null(state) == 0 and ptr_is_null(key) == 0:
+                    py_dict_set(state, key, value)
+                if ptr_is_null(key) == 0:
+                    py_decref(key)
+                py_decref(value)
+                if py_err_occurred() != 0:
+                    if ptr_is_null(state) == 0:
+                        py_decref(state)
+                    return null()
+            position = position + 1
+        index = index + 1
+    return state
+
+
+def _slot_of_later_base(cls, index: int, name) -> int:
+    """Whether a class after position ``index`` of the MRO lays out slot ``name``."""
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index = index + 1
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ((load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_CLASS_SLOTS_ONLY | _SLOT_FIELDS_CLASS_FLAG)) != 0
+                and _lookup_field_index(owner, name) >= 0):
+            return 1
+        index = index + 1
+    return 0
+
+
 def _object_getstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # object_getstate_default: None for an empty instance dict, else the dict.
+    # object_getstate_default: the instance dict, None for an empty or missing
+    # one; with bound __slots__ a pair of that and the dict of the slots.
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
     result = null()
@@ -6783,15 +6862,25 @@ def _object_getstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         receiver = load_ptr(slots, 0)
         cls = _object_receiver_class(receiver)
         if ptr_is_null(cls) == 0 and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
-            py_raise_owned(py_exc_new(11, cstr(
-                "object.__getstate__() of a __slots__ instance is not implemented natively")))
+            result = _object_new_ref(global_load_ptr("py_None"))
         else:
-            state = py_obj_vars(receiver)
-            if ptr_is_null(state) == 0 and py_dict_len(state) == 0:
-                py_decref(state)
+            result = py_obj_vars(receiver)
+            if ptr_is_null(result) == 0 and py_dict_len(result) == 0:
+                py_decref(result)
                 result = _object_new_ref(global_load_ptr("py_None"))
-            else:
-                result = state
+        if ptr_is_null(result) == 0 and ptr_is_null(cls) == 0 and _ptr_is_instance(receiver):
+            slot_values = _slot_state(receiver, cls)
+            if ptr_is_null(slot_values) == 0:
+                pair = py_tuple_new(2)
+                if ptr_is_null(pair) == 0:
+                    py_tuple_set_item(pair, 0, result)
+                    py_tuple_set_item(pair, 1, slot_values)
+                py_decref(slot_values)
+                py_decref(result)
+                result = pair
+            elif py_err_occurred() != 0:
+                py_decref(result)
+                result = null()
     _object_call_release(slots)
     return result
 
@@ -8154,9 +8243,9 @@ def py_dict_namespace_member(name):
 # its entry from the native namespaces built here, so user definitions earlier
 # in the MRO win, and super(), the class call's __init__, attribute access and
 # every special-method protocol find list's and set's own members. An instance
-# keeps its container in the reserved hidden slot's environment, as a dict
-# subclass keeps its items. A member acts on an exact list or set receiver as
-# well; anything else gets CPython's descriptor TypeError.
+# keeps its container in the appended payload slot, as a dict subclass keeps
+# its items. A member acts on an exact list or set receiver as well; anything
+# else gets CPython's descriptor TypeError.
 
 
 def _container_type_name(tag: int):
@@ -8189,39 +8278,47 @@ def _container_storage(inst, tag: int, create: int):
     cls = _object_receiver_class(inst)
     if ptr_is_null(cls) != 0:
         return null()
-    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
-    if n_fields < 0:
-        n_fields = 0
-    slot = ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + n_fields * C_POINTER_SIZE)
-    env = pcc_gc_load_ptr(inst, slot)
-    if ptr_is_null(env) != 0:
-        if create == 0:
-            return null()
-        env = py_dict_new()
-        if ptr_is_null(env) != 0:
-            return null()
-        pcc_gc_store_ptr(inst, slot, env)
-        py_decref(env)
-        env = pcc_gc_load_ptr(inst, slot)
-    key = py_str_new(cstr("\x00pcc.container"), 14)
-    if ptr_is_null(key) != 0:
+    slot = _instance_builtin_payload_slot(inst, cls)
+    if ptr_is_null(slot) != 0:
         return null()
-    storage = py_dict_get(env, key)
-    if ptr_is_null(storage) != 0 and create != 0 and py_err_occurred() == 0:
-        if tag == PY_TYPE_LIST:
-            storage = py_list_new(0)
-        else:
-            storage = py_set_new()
-        if ptr_is_null(storage) == 0:
-            py_dict_set(env, key, storage)
-    py_decref(key)
-    if ptr_is_null(storage) != 0:
+    storage = pcc_gc_load_ptr(inst, slot)
+    if ptr_is_null(storage) == 0 or create == 0:
+        return storage
+    if tag == PY_TYPE_LIST:
+        fresh = py_list_new(0)
+    else:
+        fresh = py_set_new()
+    if ptr_is_null(fresh) != 0:
         return null()
-    # The environment keeps the container; return it borrowed.
-    py_decref(storage)
-    if py_err_occurred() != 0:
-        return null()
-    return storage
+    # Another thread may have stored one first; the slot then keeps that one.
+    cls = _object_receiver_class(inst)
+    pcc_gc_store_field_ptr_if_empty(inst, _instance_builtin_payload_slot(inst, cls), fresh)
+    py_decref(fresh)
+    return pcc_gc_load_ptr(inst, _instance_builtin_payload_slot(inst, cls))
+
+
+@c_abi_export("py_class_keeps_builtin_items")
+def py_class_keeps_builtin_items(cls, pairs: int) -> int:
+    """1 when ``cls``, a dict (``pairs``) or list subclass, yields and takes
+    its items as the builtin does: ``items`` and ``__setitem__``, or
+    ``__iter__`` and ``append``, are the builtin's own."""
+    if pairs != 0:
+        return _builtin_member_kept(cls, 2, cstr("items")) & _builtin_member_kept(cls, 2, cstr("__setitem__"))
+    return _builtin_member_kept(cls, 3, cstr("__iter__")) & _builtin_member_kept(cls, 3, cstr("append"))
+
+
+def _builtin_member_kept(cls, namespace_index: int, name) -> int:
+    attribute = _class_attr_lookup_in_mro(cls, name)
+    if ptr_is_null(attribute) == 0:
+        py_decref(attribute)
+        return 0
+    found = _class_lookup_in_mro(cls, name)
+    if ptr_is_null(found) != 0:
+        return 1  # dict's members come after this search (_dict_defines)
+    own = _builtin_namespace_get(namespace_index, name)
+    if ptr_is_null(own) == 0:
+        py_decref(own)
+    return 1 if ptr_eq(found, own) != 0 else 0
 
 
 @c_abi_export("py_container_subclass_storage")
@@ -8776,6 +8873,7 @@ def py_class_mark_builtin_container_subclass(cls) -> None:
     # it cannot build them: publish both before any instance exists.
     _builtin_namespace(3)
     _builtin_namespace(4)
+    _class_reserve_payload(cls)
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET,
                    PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS, "relaxed")
 
@@ -10360,13 +10458,14 @@ def py_class_mark_valueclass(cls) -> None:
 @c_abi_export("py_class_mark_dict_subclass")
 def py_class_mark_dict_subclass(cls) -> None:
     # PY_FLAG_CLASS_DICT_SUBCLASS: this class subclasses the builtin
-    # ``dict``, so dict-inherited item storage / methods are routed to a
-    # backing dict in the instance's __dict__ slot (py_protocol_runtime.py).
+    # ``dict``, so dict-inherited item storage / methods are routed to the
+    # dict in the instance's payload slot (py_protocol_runtime.py).
     if ptr_is_null(cls) != 0:
         return
     # Special-method lookup reads dict's native namespace under the graph
     # lock, where it cannot build it: publish it before any instance exists.
     _builtin_namespace(2)
+    _class_reserve_payload(cls)
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_CLASS_DICT_SUBCLASS, "relaxed")
 
 
@@ -13450,9 +13549,7 @@ def _dir_add_keys(slots, tokens, class_body: int) -> int:
             return -1
         # The compiler keeps the type's qualified name in its own dictionary.
         # CPython consumes that class-body entry into the type descriptor.
-        # A dict subclass instance keeps its items under a private name.
-        if ((class_body == 0 and _special_name_equal(load_ptr(key, 0), cstr("\x00pcc.dict.items"), 15) == 0)
-                or (class_body != 0 and _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0)):
+        if class_body == 0 or _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0:
             py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE),
                         load_ptr(key, 0), global_load_ptr("py_None"))
         _special_drop(slots, tokens, _DIR_KEY)

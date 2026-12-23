@@ -76,6 +76,9 @@ class OrderedDict(dict):
 
 
 class defaultdict(dict):
+    # A member of the C type in CPython: instances have no __dict__.
+    __slots__ = ("default_factory",)
+
     def __init__(self, default_factory=None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.default_factory = default_factory
@@ -88,6 +91,13 @@ class defaultdict(dict):
 
     def copy(self):
         return type(self)(self.default_factory, self)
+
+    def __copy__(self):
+        return type(self)(self.default_factory, self)
+
+    def __reduce__(self):
+        args = () if self.default_factory is None else (self.default_factory,)
+        return type(self), args, None, None, iter(self.items())
 
     def __or__(self, other):
         if not isinstance(other, dict):
@@ -127,6 +137,9 @@ class Counter(dict):
 
     def copy(self):
         return self.__class__(self)
+
+    def __reduce__(self):
+        return self.__class__, (dict(self),)
 
     def __delitem__(self, key) -> None:
         if key in self:

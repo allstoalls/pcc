@@ -81,6 +81,11 @@ py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_copy_builtin_payload = extern("py_instance_copy_builtin_payload", (c_ptr, c_ptr), c_void)
+py_class_keeps_builtin_items = extern("py_class_keeps_builtin_items", (c_ptr, c_int64), c_int64)
+py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
+py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
+py_set_payload = extern("py_set_payload", (c_ptr,), c_ptr)
+py_obj_vars = extern("py_obj_vars", (c_ptr,), c_ptr)
 py_instance_load_stored_field = extern(
     "py_instance_load_stored_field", (c_ptr, c_int64, c_ptr), c_int64,
 )
@@ -356,41 +361,31 @@ def _memo_set(memo, obj, value) -> int:
     return 0
 
 
-def _copy_shallow_list(obj):
-    length: int = py_list_len(obj)
-    out = py_list_new(length)
-    if ptr_is_null(out) != 0:
-        return null()
+def _fill_list(out, source, memo, deep: int) -> int:
+    """Append the items of list ``source`` to list ``out``; -1 on failure."""
     i: int = 0
-    while i < length:
-        item = py_list_get(obj, i)
-        py_list_append(out, item)
-        if ptr_is_null(item) == 0:
+    while i < py_list_len(source):
+        value = py_list_get(source, i)
+        if deep != 0 and ptr_is_null(value) == 0:
+            item = value
+            value = _copy_object_deep(item, memo)
             py_decref(item)
+        if ptr_is_null(value) != 0:
+            py_runtime_error_if_unset(cstr("copy"), cstr("list item lookup failed"))
+            return -1
+        py_list_append(out, value)
+        py_decref(value)
         i = i + 1
-    return out
+    return 0
 
 
-def _copy_deep_list(obj, memo):
-    length: int = py_list_len(obj)
-    out = py_list_new(length)
+def _copy_list(obj, memo, deep: int):
+    out = py_list_new(py_list_len(obj))
     if ptr_is_null(out) != 0:
         return null()
-    if _memo_set(memo, obj, out) != 0:
+    if (deep != 0 and _memo_set(memo, obj, out) != 0) or _fill_list(out, obj, memo, deep) != 0:
         py_decref(out)
         return null()
-    i: int = 0
-    while i < length:
-        item = py_list_get(obj, i)
-        item_copy = _copy_object_deep(item, memo)
-        if ptr_is_null(item) == 0:
-            py_decref(item)
-        if ptr_is_null(item_copy) != 0:
-            py_decref(out)
-            return null()
-        py_list_append(out, item_copy)
-        py_decref(item_copy)
-        i = i + 1
     return out
 
 
@@ -445,53 +440,44 @@ def _copy_deep_tuple(obj, memo):
     return out
 
 
-def _copy_shallow_dict(obj):
-    out = py_dict_new()
-    if ptr_is_null(out) != 0:
-        return null()
-    entries_used: int = py_dict_entries_used(obj)
+def _fill_dict(out, source, memo, deep: int) -> int:
+    """Store the entries of dict ``source`` in dict ``out``; -1 on failure."""
     i: int = 0
-    while i < entries_used:
-        key = py_dict_entry_key_at(obj, i)
+    while i < py_dict_entries_used(source):
+        key = py_dict_entry_key_at(source, i)
         if ptr_is_null(key) == 0:
-            value = py_dict_entry_value_at(obj, i)
-            py_dict_set(out, key, value)
-            py_decref(key)
+            value = py_dict_entry_value_at(source, i)
+            if deep != 0:
+                old_key = key
+                old_value = value
+                key = _copy_object_deep(old_key, memo)
+                value = null()
+                if ptr_is_null(key) == 0:
+                    value = _copy_object_deep(old_value, memo)
+                py_decref(old_key)
+                if ptr_is_null(old_value) == 0:
+                    py_decref(old_value)
+            if ptr_is_null(key) == 0 and ptr_is_null(value) == 0:
+                py_dict_set(out, key, value)
+            else:
+                py_runtime_error_if_unset(cstr("copy"), cstr("dict entry lookup failed"))
             if ptr_is_null(value) == 0:
                 py_decref(value)
+            if ptr_is_null(key) == 0:
+                py_decref(key)
+            if py_err_occurred() != 0:
+                return -1
         i = i + 1
-    return out
+    return 0
 
 
-def _copy_deep_dict(obj, memo):
+def _copy_dict(obj, memo, deep: int):
     out = py_dict_new()
     if ptr_is_null(out) != 0:
         return null()
-    if _memo_set(memo, obj, out) != 0:
+    if (deep != 0 and _memo_set(memo, obj, out) != 0) or _fill_dict(out, obj, memo, deep) != 0:
         py_decref(out)
         return null()
-    entries_used: int = py_dict_entries_used(obj)
-    i: int = 0
-    while i < entries_used:
-        key = py_dict_entry_key_at(obj, i)
-        if ptr_is_null(key) == 0:
-            value = py_dict_entry_value_at(obj, i)
-            key_copy = _copy_object_deep(key, memo)
-            value_copy = _copy_object_deep(value, memo)
-            py_decref(key)
-            if ptr_is_null(value) == 0:
-                py_decref(value)
-            if ptr_is_null(key_copy) != 0 or ptr_is_null(value_copy) != 0:
-                if ptr_is_null(key_copy) == 0:
-                    py_decref(key_copy)
-                if ptr_is_null(value_copy) == 0:
-                    py_decref(value_copy)
-                py_decref(out)
-                return null()
-            py_dict_set(out, key_copy, value_copy)
-            py_decref(key_copy)
-            py_decref(value_copy)
-        i = i + 1
     return out
 
 
@@ -940,6 +926,86 @@ def _copy_c_object(obj, memo, deep: int):
     return copied
 
 
+def _copy_set_instance(obj, items, cls, memo, deep: int):
+    """A set subclass instance as set.__reduce__ describes it: its class
+    called with a list of the items."""
+    listed = py_set_items(items)
+    if deep != 0 and ptr_is_null(listed) == 0:
+        source = listed
+        listed = _copy_list(source, memo, 1)
+        py_decref(source)
+    if ptr_is_null(listed) != 0:
+        return null()
+    out = null()
+    args = py_tuple_new(1)
+    if ptr_is_null(args) == 0:
+        py_tuple_set_item(args, 0, listed)
+        out = py_obj_call(cls, args, null())
+        py_decref(args)
+    py_decref(listed)
+    return out
+
+
+def _copy_held_items(obj, out, memo, deep: int) -> int:
+    """Give ``out`` the items of a dict or list subclass instance ``obj``, as
+    copy._reconstruct does: through ``out[key] = value`` or ``out.append``
+    where a class of the program defines them. -1 on failure."""
+    source = py_dict_payload(obj)
+    pairs: int = 1
+    if ptr_is_null(source) != 0:
+        source = py_list_payload(obj)
+        pairs = 0
+    if ptr_is_null(source) != 0:
+        return 0
+    if py_class_keeps_builtin_items(_instance_class(obj), pairs) != 0:
+        if pairs != 0:
+            return _fill_dict(py_dict_payload(out), source, memo, deep)
+        return _fill_list(py_list_payload(out), source, memo, deep)
+    if pairs == 0:
+        return _add_items(out, obj, memo, deep, 0)
+    items = _call_without_arguments(obj, cstr("items"))
+    if ptr_is_null(items) != 0:
+        return -1
+    failed: int = _add_items(out, items, memo, deep, 1)
+    py_decref(items)
+    return failed
+
+
+def _call_without_arguments(obj, name):
+    """NEW result of ``obj.name()``, or NULL."""
+    method = py_obj_getattr(obj, name)
+    if ptr_is_null(method) != 0:
+        return null()
+    result = null()
+    empty = py_tuple_new(0)
+    if ptr_is_null(empty) == 0:
+        result = py_obj_call(method, empty, null())
+        py_decref(empty)
+    py_decref(method)
+    return result
+
+
+def _copy_saved_state(obj, out, memo, deep: int) -> int:
+    """Give ``out`` the state ``obj.__getstate__()`` returns, through its
+    ``__setstate__`` if it has one. An exception's state is its ``__dict__``.
+    -1 on failure."""
+    if _is_exception_instance(obj) != 0:
+        state = py_obj_vars(obj)
+    else:
+        state = _call_without_arguments(obj, cstr("__getstate__"))
+    if deep != 0 and ptr_is_null(state) == 0:
+        source = state
+        state = _copy_object_deep(source, memo)
+        py_decref(source)
+    if ptr_is_null(state) != 0:
+        return -1
+    failed: int = 0
+    if _is_none(state) == 0:
+        failed = _apply_state(out, state)
+    py_decref(state)
+    return failed
+
+
 def _copy_instance(obj, memo, deep: int):
     if _is_c_object(obj) != 0:
         return _copy_c_object(obj, memo, deep)
@@ -968,6 +1034,10 @@ def _copy_instance(obj, memo, deep: int):
             return null()
     elif _defines_reduction(obj) != 0:
         return _copy_by_reduction(obj, memo, deep)
+    elif ptr_is_null(py_set_payload(obj)) == 0:
+        out = _copy_set_instance(obj, py_set_payload(obj), cls, memo, deep)
+        if ptr_is_null(out) != 0:
+            return null()
     else:
         out = py_instance_new(cls)
         if ptr_is_null(out) != 0:
@@ -976,21 +1046,24 @@ def _copy_instance(obj, memo, deep: int):
     if deep != 0 and _memo_set(memo, obj, out) != 0:
         py_decref(out)
         return null()
-    getstate = _lookup_method(obj, cstr("__getstate__"))
-    setstate = _lookup_method(out, cstr("__setstate__"))
-    if deep == 0 and ptr_is_null(getstate) == 0 and ptr_is_null(setstate) == 0:
-        state = _call_unary(getstate, obj)
-        if ptr_is_null(state) != 0:
-            py_decref(out)
-            return null()
-        result = _call_binary(setstate, out, state)
-        py_decref(state)
-        if ptr_is_null(result) != 0 and py_err_occurred() != 0:
-            py_decref(out)
-            return null()
-        if ptr_is_null(result) == 0:
-            py_decref(result)
-        return out
+    own_state: int = 0
+    if ptr_is_null(_lookup_method(obj, cstr("__setstate__"))) == 0:
+        own_state = 1
+    elif ptr_is_null(_lookup_method(obj, cstr("__getstate__"))) == 0 and _is_exception_instance(obj) == 0:
+        own_state = 1
+    if own_state != 0:
+        failed: int = _copy_saved_state(obj, out, memo, deep)
+    else:
+        failed = _copy_stored_state(obj, out, cls, memo, deep)
+    if failed != 0 or _copy_held_items(obj, out, memo, deep) != 0:
+        py_decref(out)
+        return null()
+    return out
+
+
+def _copy_stored_state(obj, out, cls, memo, deep: int) -> int:
+    """Copy the fields and the instance dict of ``obj`` to ``out``, another
+    instance of ``cls``; -1 on failure."""
     n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
     # A source whose marked dict holds its fields has empty slots, except for
     # the __slots__ of its bases: the copied dict carries the fields, marked
@@ -1002,8 +1075,7 @@ def _copy_instance(obj, memo, deep: int):
         # An empty slot is absent from the saved state. Ordinary attribute
         # lookup here would synthesize a class default or raise AttributeError.
         if py_instance_load_stored_field(obj, i, field_out) != 0:
-            py_decref(out)
-            return null()
+            return -1
         value = load_ptr(field_out, 0)
         if ptr_is_null(value) == 0:
             copied = value
@@ -1011,8 +1083,7 @@ def _copy_instance(obj, memo, deep: int):
                 copied = _copy_object_deep(value, memo)
             if ptr_is_null(copied) != 0:
                 py_decref(value)
-                py_decref(out)
-                return null()
+                return -1
             py_instance_set_field(out, i, copied)
             if deep != 0:
                 py_decref(copied)
@@ -1026,15 +1097,14 @@ def _copy_instance(obj, memo, deep: int):
             if deep != 0:
                 dynamic_copy = _copy_object_deep(dynamic_attrs, memo)
             else:
-                dynamic_copy = _copy_shallow_dict(dynamic_attrs)
+                dynamic_copy = _copy_dict(dynamic_attrs, null(), 0)
             if ptr_is_null(dynamic_copy) != 0:
-                py_decref(out)
-                return null()
+                return -1
             if fields_in_dict != 0:
                 py_dict_mark_instance_fields(dynamic_copy)
             pcc_gc_store_ptr(out, dst_slot, dynamic_copy)
             py_decref(dynamic_copy)
-    return out
+    return 0
 
 
 def _refuse_view_copy():
@@ -1050,11 +1120,11 @@ def _copy_object_shallow(obj):
         return obj
     tag: int = _type_of(obj)
     if tag == PY_TYPE_LIST:
-        return _copy_shallow_list(obj)
+        return _copy_list(obj, null(), 0)
     if tag == PY_TYPE_TUPLE:
         return _copy_shallow_tuple(obj)
     if tag == PY_TYPE_DICT:
-        return _copy_shallow_dict(obj)
+        return _copy_dict(obj, null(), 0)
     if tag == PY_TYPE_SET:
         return _copy_set(obj, null(), 0)
     if tag == PY_TYPE_EXC:
@@ -1086,11 +1156,11 @@ def _copy_object_deep(obj, memo):
     if ptr_is_null(memo_value) == 0 or py_err_occurred() != 0:
         return memo_value
     if tag == PY_TYPE_LIST:
-        return _copy_deep_list(obj, memo)
+        return _copy_list(obj, memo, 1)
     if tag == PY_TYPE_TUPLE:
         return _copy_deep_tuple(obj, memo)
     if tag == PY_TYPE_DICT:
-        return _copy_deep_dict(obj, memo)
+        return _copy_dict(obj, memo, 1)
     if tag == PY_TYPE_SET:
         return _copy_set(obj, memo, 1)
     if tag == PY_TYPE_EXC:

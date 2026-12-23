@@ -233,10 +233,7 @@ class NamespaceMemory(DictMemory):
             self.mutate_source = False
             source = self.read(self.caller, 8)
             if source.tag != abi.PY_TYPE_DICT:
-                env = self.read(source, abi.PYINSTANCEOBJECT_FIELDS_OFFSET)
-                source = next(self.read(self.read(env, abi.PYDICTOBJECT_ENTRIES_OFFSET), index * abi.DICTENTRY_SIZE + abi.DICTENTRY_VALUE_OFFSET)
-                    for index in range(self.read(env, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET))
-                    if self.unwrap(self.read(self.read(env, abi.PYDICTOBJECT_ENTRIES_OFFSET), index * abi.DICTENTRY_SIZE + abi.DICTENTRY_KEY_OFFSET)) == '\x00pcc.dict.items')
+                source = self.read(source, abi.PYINSTANCEOBJECT_FIELDS_OFFSET + 8)
             self.read(source, abi.PYDICTOBJECT_ENTRIES_OFFSET).fields.clear()
             self.write(source, abi.PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)
             self.write(source, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
@@ -298,7 +295,8 @@ class NamespaceMemory(DictMemory):
         ))
         receiver = self.make('mapping', abi.PY_TYPE_USER_CLASS_START)
         receiver.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET] = cls
-        receiver.fields[abi.PYINSTANCEOBJECT_FIELDS_OFFSET] = self.wrap({'\x00pcc.dict.items': items})
+        # No declared fields: the items follow the attribute dict's slot.
+        receiver.fields[abi.PYINSTANCEOBJECT_FIELDS_OFFSET + 8] = self.wrap(items)
         return receiver
 
     def apply(self, items, subclass=False, raw=False):
