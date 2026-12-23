@@ -71,6 +71,70 @@ def qualified_class_base_name(base, body, before, mod_name: str, src_path: str) 
     return owner + "." + ".".join(parts)
 
 
+def imported_class_base_name(name: str, body, before, mod_name: str, src_path: str) -> str:
+    """The module.name a bare base name denotes when an import of the module
+    body binds it ahead of the class statement ``before``, else "".
+
+    Imports guarded by ``if`` or ``try`` count, and a later one replaces an
+    earlier one. A name no import spells out may come from a star import; a
+    builtin's name keeps its builtin meaning then.
+    """
+    from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
+    from pcc.frontends.python.pipeline_import_policy import owned_base_module
+    from pcc.frontends.python.py_ast import If, ImportFrom, Try
+
+    named = ""
+    starred = ""
+    pending = list(reversed(body))
+    while pending:
+        statement = pending.pop()
+        if statement is before:
+            break
+        if _closed_world_is_node(statement, If):
+            pending.extend(reversed(_py_ast_field_value(statement, "else_body", ())))
+            pending.extend(reversed(_py_ast_field_value(statement, "body", ())))
+        elif _closed_world_is_node(statement, Try):
+            pending.extend(reversed(_py_ast_field_value(statement, "finally_body", ())))
+            pending.extend(reversed(_py_ast_field_value(statement, "else_body", ())))
+            for handler in reversed(_py_ast_field_value(statement, "handlers", ())):
+                pending.extend(reversed(_py_ast_field_value(handler, "body", ())))
+            pending.extend(reversed(_py_ast_field_value(statement, "body", ())))
+        elif _closed_world_is_node(statement, ImportFrom):
+            module = _resolve_ast_import_from_module(src_path, mod_name, statement)
+            for imported, alias in _py_ast_field_value(statement, "names", ()):
+                if imported == "*":
+                    if not owned_base_module(module):
+                        starred = module + "." + name
+                elif (alias or imported) == name:
+                    named = module + "." + imported
+    if named:
+        return named
+    if is_builtin_name(name):
+        return ""
+    return starred
+
+
+def base_is_run_time_value(native_exports, qualified: str) -> bool:
+    """Whether an imported base is a value only running its module gives.
+
+    The module is one of this compile, and either assigns the name or does
+    not declare it at all: a star import from a C extension or a write to
+    ``globals()`` binds it. Dropping such a base left the class without it.
+    """
+    from pcc.frontends.python.pipeline_import_policy import owned_base_module
+
+    module, separator, leaf = qualified.rpartition(".")
+    if not separator or owned_base_module(module):
+        return False
+    exports = native_exports.get(module)
+    if exports is None:
+        return False
+    exported = exports.get(leaf)
+    if exported is None:
+        return True
+    return isinstance(exported, dict) and exported.get("kind") == "module_global"
+
+
 def resolve_class_base_export(native_exports, owner: str, name: str):
     """Look up a local/re-exported or canonical qualified class identity."""
     exported = native_exports.get(owner, {}).get(name)
@@ -273,9 +337,12 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         dynamic_field_layout = bool(info.get("dynamic_field_layout", False))
         runtime_layout = bool(info.get("runtime_layout", False))
         base_inits = []
+        base_origins = dict(info.get("base_origins", ()))
         for base_name in info.get("base_names", ()):
             resolved_base = resolve_class_base_export(native_exports, owning_module, base_name)
             if resolved_base is None:
+                if base_is_run_time_value(native_exports, base_origins.get(base_name, base_name)):
+                    runtime_layout = True
                 continue
             _base_module, base_info = resolved_base
             base_init = resolve(base_info)

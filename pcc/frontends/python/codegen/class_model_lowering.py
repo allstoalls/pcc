@@ -228,7 +228,7 @@ class ClassModelLoweringMixin:
             return None
         if isinstance(expr.func, Name):
             name = expr.func.ident
-            if name in self.class_lowering.classes:
+            if self._names_class(name):
                 return name
             # A rebind such as ``cls = Decoder; cls()`` stores a class object
             # in a normal Python local.  Its call result is an instance of the

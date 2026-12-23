@@ -63,8 +63,26 @@ class ClassAliasLoweringMixin:
     def _resolve_class_alias(self, name: str) -> str:
         return self._class_aliases.get(name, name)
 
+    def _local_hides_class(self, name: str) -> bool:
+        """Whether a parameter or local holds ``name`` here, so that it is not
+        the class statement of that name. A class statement in the function
+        publishes the class it bound as the local's class object."""
+        if self.current_func_def is None or name not in self.env:
+            return False
+        bound = self.env_class_object_hint.get(name)
+        if bound is None:
+            return True
+        info = self.class_lowering.classes.get(name)
+        return info is None or info.name != bound
+
+    def _names_class(self, name: str) -> bool:
+        """Whether a bare ``name`` denotes the class statement of that name."""
+        return name in self.class_lowering.classes and not self._local_hides_class(name)
+
     def _class_object_hint_for_expr(self, expr) -> str | None:
         if isinstance(expr, Name):
+            if self._local_hides_class(expr.ident):
+                return self.env_class_object_hint.get(expr.ident)
             class_name = self._resolve_class_alias(expr.ident)
             if class_name in self.class_lowering.classes:
                 return class_name

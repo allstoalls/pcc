@@ -56,7 +56,7 @@ def test_distinct_publishers_keep_every_code_owner_after_forced_head_collision(w
     names = [memory.cstr("extension_" + str(i)) for i in range(workers)]
     handles = [memory.malloc(8) for _ in names]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(memory.ns["_retain_extension_code"], name, handle)
+        futures = [pool.submit(memory.ns["_retain_extension_code"], name, handle, None)
                    for name, handle in zip(names, handles)]
         assert [future.result(timeout=10) for future in futures] == [0] * workers
     assert memory.initial_reads == [None] * workers
@@ -82,7 +82,7 @@ def test_owner_allocation_failure_does_not_publish_or_close_caller_handle():
     memory = ExtensionMemory()
     handle = memory.malloc(8)
     memory.ns["malloc"] = lambda size: None
-    assert memory.ns["_retain_extension_code"](memory.cstr("extension"), handle) == -1
+    assert memory.ns["_retain_extension_code"](memory.cstr("extension"), handle, None) == -1
     assert memory.globals.get("pcc_extension_code_owners") is None
     assert handle.alive and not memory.closed
 
@@ -99,7 +99,20 @@ def test_name_allocation_failure_releases_only_private_record():
         records.append(record)
         return record
     memory.ns["malloc"] = allocate
-    assert memory.ns["_retain_extension_code"](name, handle) == -1
+    assert memory.ns["_retain_extension_code"](name, handle, memory.cstr("/site/extension.so")) == -1
     assert len(records) == 1 and not records[0].alive
     assert memory.globals.get("pcc_extension_code_owners") is None
     assert handle.alive and not memory.closed
+
+
+@pytest.mark.parametrize("name, path, length", [
+    ("pkg.sub.mod", "/site/pkg/sub/mod.so", 6),
+    ("pkg.sub.mod", "/site/pkg/sub/mod.pcc3-native-arm64.so", 6),
+    ("mod", "/mod/mod.mod.so", 5),
+    ("pkg.mod", "/site/other/mod.so", -1),
+    ("pkg", "/site/pkg/__init__.so", -1),
+    ("pkg.mod", "pkg/mod.so", -1),
+])
+def test_origin_site_is_the_directory_the_module_name_is_relative_to(name, path, length):
+    memory = ExtensionMemory()
+    assert memory.ns["_origin_site_length"](memory.cstr(name), memory.cstr(path)) == length

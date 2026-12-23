@@ -378,7 +378,7 @@ class DeleteLoweringMixin:
                 if isinstance(target.obj, Name):
                     if (
                         hasattr(self, "class_lowering")
-                        and target.obj.ident in self.class_lowering.classes
+                        and self._names_class(target.obj.ident)
                     ):
                         class_info = self.class_lowering.classes[target.obj.ident]
                         if self._emit_metaclass_data_descriptor_delete(
@@ -418,7 +418,7 @@ class DeleteLoweringMixin:
                 if (
                     isinstance(target.obj, Name)
                     and hasattr(self, "class_lowering")
-                    and target.obj.ident in self.class_lowering.classes
+                    and self._names_class(target.obj.ident)
                 ):
                     if not hasattr(self, "_class_attr_runtime_state"):
                         self._class_attr_runtime_state = {}

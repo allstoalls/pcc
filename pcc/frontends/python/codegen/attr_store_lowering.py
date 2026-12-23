@@ -191,7 +191,7 @@ class AttrStoreLoweringMixin:
         if isinstance(target.obj, Name):
             if (
                 hasattr(self, "class_lowering")
-                and target.obj.ident in self.class_lowering.classes
+                and self._names_class(target.obj.ident)
             ):
                 info = self.class_lowering.classes[target.obj.ident]
                 metaclass_descr = self._metaclass_data_descriptor_info(
@@ -629,9 +629,10 @@ class AttrStoreLoweringMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
             return
-        if isinstance(target.obj, Name) and hasattr(self, "class_lowering"):
-            info = self.class_lowering.classes.get(target.obj.ident)
-            if info is not None and self.class_lowering.uses_live_class_attribute(info, target.name, value_expr.ty):
+        if (isinstance(target.obj, Name) and hasattr(self, "class_lowering")
+                and self._names_class(target.obj.ident)):
+            info = self.class_lowering.classes[target.obj.ident]
+            if self.class_lowering.uses_live_class_attribute(info, target.name, value_expr.ty):
                 self.class_lowering.emit_live_class_attribute_store(target, value_expr, info)
                 return
         if (

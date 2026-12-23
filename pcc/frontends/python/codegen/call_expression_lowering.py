@@ -639,7 +639,12 @@ class CallExpressionLoweringMixin:
             for name, boxed in bindings:
                 include = self.current_function.append_basic_block(self._fresh("locals.include"))
                 resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
-                self.builder.cbranch(self.builder.load(local_bound_flag(self, name)), include, resume)
+                flag = local_bound_flag(self, name)
+                if flag is None:
+                    # A lambda binds its parameters and captures on entry.
+                    self.builder.branch(include)
+                else:
+                    self.builder.cbranch(self.builder.load(flag), include, resume)
                 self.builder.position_at_end(include)
                 # The same read as a source Name preserves managed identity
                 # and roots a fresh box for a scalar until the dict owns it.
@@ -928,10 +933,11 @@ class CallExpressionLoweringMixin:
             return None
         if class_name not in classes:
             return None
-        if receiver_is_self and self.class_lowering.has_subclass(class_name):
-            # This body can run with a subclass receiver, whose
-            # ``self.__class__`` is that subclass.  Folding the construction
-            # to the lexical class made ``Sub().clone()`` return a ``Base``.
+        if self.class_lowering.receiver_can_be_subclass(class_name):
+            # The receiver can be an instance of a subclass, declared here or
+            # in another module, whose ``__class__`` is that subclass. Folding
+            # the construction to the hinted class made ``Sub().clone()``
+            # return a ``Base``.
             # Read the class off the instance at runtime and call that --
             # ``getattr(self, "__class__")`` already resolves correctly, so
             # this stays libpython-free rather than falling through to a
@@ -2270,6 +2276,7 @@ class CallExpressionLoweringMixin:
         if (
             hasattr(self, "class_lowering")
             and class_name in self.class_lowering.classes
+            and (classmethod_receiver or not self._local_hides_class(name))
         ):
             class_info = self.class_lowering.classes.get(class_name)
             binding_owner = self._resolve_method_mro(class_name, "__init__")
@@ -2622,11 +2629,12 @@ class CallExpressionLoweringMixin:
         # Runtime bindings shadow same-named FuncDefs. This matters for
         # Python patterns such as ``f = obj.f; return f(...)`` inside a
         # function named ``f``.
+        # A parameter or local of the same name hides an imported function.
         semantic_cross_module = name in getattr(
             self,
             "_cross_module_semantic_functions",
             {},
-        )
+        ) and not (self.current_func_def is not None and name in self.env)
         if (
             not raw_pointer_import
             and (

@@ -870,7 +870,7 @@ class OwnershipLoweringMixin:
         return (
             isinstance(expr.func, Name)
             and hasattr(self, "class_lowering")
-            and expr.func.ident in self.class_lowering.classes
+            and self._names_class(expr.func.ident)
         )
 
     def _raw_scaffold_object_rhs_is_owned(self, expr: Expr) -> bool:
@@ -998,6 +998,8 @@ class OwnershipLoweringMixin:
         if not isinstance(expr, Call) or not isinstance(expr.func, Name):
             return False
         if not hasattr(self, "class_lowering"):
+            return False
+        if self._local_hides_class(expr.func.ident):
             return False
         class_name = self._resolve_class_alias(expr.func.ident)
         info = self.class_lowering.classes.get(class_name)

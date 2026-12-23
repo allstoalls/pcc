@@ -2376,7 +2376,7 @@ class ClassLowering:
         self._uniq += 1
         return identifier_symbol(hint) + "." + str(self._uniq)
 
-    def _module_runtime_base_flags(self, bases, local_flags, module_attributes) -> tuple:
+    def _module_runtime_base_flags(self, bases, local_flags, module_attributes, statement) -> tuple:
         """Per base: True when only the class statement's execution knows it.
 
         CPython evaluates the base expressions when the class statement runs.
@@ -2402,7 +2402,8 @@ class ClassLowering:
             if index in module_attributes or (index < len(local_flags) and local_flags[index]):
                 runtime = True
             if not runtime and (self._base_names_extension_value(bases[index])
-                                or self._base_names_module_value(bases[index])):
+                                or self._base_names_module_value(bases[index])
+                                or self._base_names_unlisted_value(bases[index], statement)):
                 runtime = True
             merged.append(runtime)
             any_runtime = any_runtime or runtime
@@ -2426,6 +2427,28 @@ class ClassLowering:
             return False
         export = exports.get(qualified[separator + 1:])
         return isinstance(export, dict) and export.get("kind") == "module_global"
+
+    def _base_names_unlisted_value(self, base, statement) -> bool:
+        """True when a bare base name comes from a compiled module whose
+        declarations do not include it.
+
+        ``from package import Box`` where the package gets Box through a star
+        import from a C extension: only the running module holds the base.
+        """
+        from pcc.frontends.python.pipeline_closed_world import (
+            base_is_run_time_value,
+            imported_class_base_name,
+        )
+
+        if not _is_ast_node(base, Name) or base.ident in self.classes:
+            return False
+        qualified = imported_class_base_name(
+            base.ident, self.parent.ast_module.body, statement,
+            self.parent.ast_module.name or "", statement.span.file,
+        )
+        module_name = qualified.rpartition(".")[0]
+        return (self.parent._native_export_module_in_program(module_name)
+                and base_is_run_time_value(self.parent._native_module_exports, qualified))
 
     def _base_names_extension_value(self, base) -> bool:
         """True when a base names a value of an imported C extension module.
@@ -3264,7 +3287,7 @@ class ClassLowering:
 
         runtime_bases = self._module_runtime_base_flags(
             cd.bases, self.parent._local_class_runtime_bases.get(cd.name, ()),
-            runtime_attributes,
+            runtime_attributes, cd,
         )
         self._reject_owned_module_bases(cd, runtime_bases)
         if not runtime_bases:
@@ -6641,8 +6664,9 @@ class ClassLowering:
         mark_local_bound(parent, cd.name)
         parent.env_class_object_hint[cd.name] = info.name
 
-    def _emit_class_cell_fill(self, cd: ClassDef, info: ClassInfo, class_root) -> None:
-        """Fill the ``__class__`` cell with the class this statement built.
+    def _emit_class_cell_fill(self, cd: ClassDef, info: ClassInfo, current) -> None:
+        """Fill the ``__class__`` cell with ``current``, the class this
+        statement built.
 
         CPython's type.__new__ sets the cell once the body has run and before
         __set_name__, __init_subclass__ and decorators can call a method, so
@@ -6652,7 +6676,6 @@ class ClassLowering:
         """
         parent = self.parent
         builder = parent.builder
-        current = builder.load(class_root, name=self._fresh("class.cell.value"))
         cell_name = parent._local_class_cells.get(cd.name)
         if cell_name is not None:
             cell = parent._emit_name(Name(span=cd.span, ty=DynType(name="dyn"), ident=cell_name))
@@ -7366,7 +7389,9 @@ class ClassLowering:
                     self.parent.env.pop(attr_name, None)
                 else:
                     self.parent.env[attr_name] = old_env
-        self._emit_class_cell_fill(cd, info, class_body_root)
+        self._emit_class_cell_fill(
+            cd, info, builder.load(class_body_root, name=self._fresh("class.cell.value")),
+        )
         hash_attr = info.class_attr_values.get("__hash__")
         hash_is_none = _is_ast_node(hash_attr, NoneLit)
         eq_clears_hash = (
@@ -7401,6 +7426,8 @@ class ClassLowering:
         self._emit_class_metaclass_init(cd, info, class_body_root, class_abort_flag)
         if info.dynamic_layout:
             cls_ptr = self._emit_class_finish_native_bases(cd, cls_ptr, class_body_root)
+            # A C base replaced the class the body filled.
+            self._emit_class_cell_fill(cd, info, cls_ptr)
         self.parent._leave_container_temp_root(class_body_root)
         self.parent._try_err_block = class_error_target
         if info.dataclass_frozen and not info.valueclass:
@@ -9459,6 +9486,14 @@ class ClassLowering:
                 return True
         return False
 
+    def receiver_can_be_subclass(self, class_name: str) -> bool:
+        """True unless an instance hinted as ``class_name`` is exactly of it:
+        this module declares no subclass, and in a program of several modules
+        no other module does."""
+        if self.has_subclass(class_name):
+            return True
+        return self.parent._native_module_exports is not None and self.subclass_possible(class_name)
+
     def subclass_possible(self, class_name: str) -> bool:
         """False only if the closed world proves ``class_name`` has no subclass.
 
@@ -9530,7 +9565,8 @@ class ClassLowering:
         for other in candidates:
             if other is info:
                 continue
-            if method_name not in other.methods and not other.binds_attribute(method_name):
+            if (method_name not in other.methods and method_name not in other.properties
+                    and not other.binds_attribute(method_name)):
                 # A sibling base can supply the hook of a derived class.
                 if (method_name != "__getattribute__" or not other.bases_ast
                         or self.parent._resolve_method_mro(other.name, method_name) is None):
@@ -9645,6 +9681,18 @@ class ClassLowering:
             gv,
             name=self._fresh(f"classattr.{info.name}.{attr_name}"),
         )
+
+    def class_accessor(self, info: ClassInfo, name: str) -> str:
+        """The runtime function that does ``name`` (py_class_getattr or
+        py_class_setattr) on ``info``'s class object.
+
+        A class whose bases only its statement's execution knows can turn out
+        to be the type object of an extension type's subclass, which the
+        functions for pcc's own class objects do not take.
+        """
+        if info.dynamic_layout:
+            return name.replace("py_class_", "py_obj_")
+        return name
 
     def emit_class_attr_store(
         self,

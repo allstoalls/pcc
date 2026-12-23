@@ -928,7 +928,7 @@ class MethodCallExpressionLoweringMixin:
         if isinstance(callee, Name):
             if callee.ident == "super":
                 return True
-            if callee.ident in self.class_lowering.classes:
+            if self._names_class(callee.ident):
                 made = callee.ident
             else:
                 made = self.env_class_object_hint.get(callee.ident)
@@ -2380,7 +2380,7 @@ class MethodCallExpressionLoweringMixin:
         # Case 2: ``ClassName.method(...)`` — direct static/classmethod
         # dispatch on a bare class reference (no instance).
         obj_ident = _method_ident(attr.obj)
-        if _method_is_name(attr.obj) and obj_ident in self.class_lowering.classes:
+        if _method_is_name(attr.obj) and self._names_class(obj_ident):
             class_info = self.class_lowering.classes[obj_ident]
             info = self._resolve_method_mro(obj_ident, attr.name)
             class_attr_known = (
@@ -2977,7 +2977,7 @@ class MethodCallExpressionLoweringMixin:
     def _name_holds_class_object(self, ident) -> bool:
         """Whether ``ident`` names a class object other than a class
         statement's own name, which ``ClassName.method(...)`` handles."""
-        if ident in self.class_lowering.classes:
+        if self._names_class(ident):
             return False
         if getattr(self, "env_class_object_hint", {}).get(ident) is not None:
             return True

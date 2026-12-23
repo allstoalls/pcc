@@ -43,6 +43,7 @@ from pcc.frontends.python.pipeline_exports import (
 from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
 from pcc.frontends.python.pipeline_closed_world import (
+    imported_class_base_name,
     qualified_class_base_name,
     resolve_class_base_export,
     _closed_world_boxed_int_functions,
@@ -1226,10 +1227,15 @@ def build_closed_world_context(
                             )
                         )
             base_names = []
+            base_origins = []
             for base in stmt_bases:
                 base_ident = _py_ast_field_value(base, "ident", "")
                 if _closed_world_is_node(base, _Name) and base_ident != "object":
                     base_names.append(base_ident)
+                    if base_ident not in top_level_class_names:
+                        origin = imported_class_base_name(base_ident, ast_body, stmt, mod_name, src)
+                        if origin:
+                            base_origins.append((base_ident, origin))
                 elif _closed_world_is_node(base, _Attr):
                     qualified_base = qualified_class_base_name(base, ast_body, stmt, mod_name, src)
                     if qualified_base:
@@ -1267,6 +1273,7 @@ def build_closed_world_context(
                 "class_name": stmt_name,
                 "qualified_name": f"{mod_name}.{stmt_name}",
                 "base_names": tuple(base_names),
+                "base_origins": tuple(base_origins),
                 "field_names": tuple(field_names),
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,
